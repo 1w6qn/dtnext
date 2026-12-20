@@ -450,8 +450,8 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
                             Ok(())
                         }).await
                     }
-                    Work::Apply(delivery) => {
-                        let applied = apply_outcome(&state, &delivery.uid, delivery.args.clone(), now).await;
+                    Work::Apply(mut delivery) => {
+                        let applied = apply_outcome(&state, &delivery.uid, delivery.args.take(), now).await;
                         if !applied {
                             tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome");
                         }

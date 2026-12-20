@@ -10,9 +10,10 @@ fn save_campaign_receipt(
     body: &[u8],
 ) -> ShardResult<()> {
     let body = std::str::from_utf8(body).map_err(|error| ShardError::internal(error.to_string()))?;
-    dtnext_rules::ext::ext_set(
-        state, &["battle", "pendingBattle", name], serde_json::json!({ "key": key, "body": body }),
-    )?;
+    let mut receipt = serde_json::json!({});
+    receipt["key"] = key;
+    receipt["body"] = body.into();
+    dtnext_rules::ext::ext_set(state, &["battle", "pendingBattle", name], receipt)?;
     Ok(())
 }
 
@@ -55,13 +56,13 @@ impl ShardWorker {
         ]);
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let login = dtnext_rules::login_time_of(&mut player.player);
-        if let Some(pending) = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
+        if let Some(mut pending) = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
             .filter(|pending| pending["loginTime"].as_i64() == Some(login) && pending["campaignStart"].is_object())
         {
             let settled = pending["settled"].as_i64() == Some(1);
             let same = pending["campaignStart"]["key"] == key;
             if same && !settled {
-                return quest_battle::battle_receipt(player, &pending["campaignStart"]);
+                return quest_battle::battle_receipt(player, pending["campaignStart"].take());
             }
             // 无时间戳的请求只能在未结算时去重，结算后新一局可以沿用原编队。
             if !settled || (same && start_ts.is_some()) {
@@ -131,7 +132,7 @@ impl ShardWorker {
         if let Some(receipt) = dtnext_rules::ext::ext_get(
             &mut player.player, &["battle", "pendingBattle", "campaignFinish"],
         ).filter(|receipt| receipt["key"].as_str() == Some(key.as_str())) {
-            return quest_battle::battle_receipt(player, &receipt);
+            return quest_battle::battle_receipt(player, receipt);
         }
         let store_available = self.store.is_some();
         self.commit_event_request(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, |player, package| {

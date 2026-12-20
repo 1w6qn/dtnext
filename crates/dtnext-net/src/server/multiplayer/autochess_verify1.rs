@@ -146,7 +146,7 @@ pub(crate) async fn get_friend_char_assist_list(
     }
     let mut args = json!({"actId": request.act_id, "charId": request.char_id});
     match assist_list(state, uid, now, &args).await {
-        Ok(entries) => args["assistList"] = json!(entries),
+        Ok(entries) => args["assistList"] = Value::Array(entries),
         Err(response) => return response,
     }
     player
@@ -170,11 +170,12 @@ pub(crate) async fn set_chess_pool_assist(
     {
         return bad_request();
     }
-    let Some(friend) = state.social.read(|social| {
+    let Some(alias) = state.social.read(|social| {
         social
             .friends(uid)
-            .into_iter()
+            .iter()
             .find(|friend| &friend.uid == lender)
+            .map(|friend| friend.alias.clone())
     }) else {
         return bad_request();
     };
@@ -185,9 +186,10 @@ pub(crate) async fn set_chess_pool_assist(
         Err(response) => return response,
     };
     let mut slot = candidate["slot"].take();
-    slot["assistInfo"]["alias"] = json!(friend.alias);
-    let args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id,
-            "assistUid": lender, "assistSlot": slot});
+    slot["assistInfo"]["alias"] = Value::String(alias);
+    let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id,
+            "assistUid": lender});
+    args["assistSlot"] = slot;
     player
         .execute(AutoChessVerify1 {
             action: "setChessPoolAssist",
@@ -359,13 +361,17 @@ async fn assist_list(
     now: i64,
     query: &Value,
 ) -> Result<Vec<Value>, PlayerResponse> {
-    let friends = state.social.read(|social| social.friends(uid));
+    let friends = state.social.read(|social| {
+        social.friends(uid).iter().filter(|friend| friend.uid != uid)
+            .map(|friend| (friend.uid.clone(), friend.alias.clone()))
+            .collect::<Vec<_>>()
+    });
     let mut entries = Vec::new();
-    for friend in friends {
-        if friend.uid == uid || !state.autochess_uid_is_valid(&friend.uid) {
+    for (friend, alias) in friends {
+        if !state.autochess_uid_is_valid(&friend) {
             continue;
         }
-        let mut candidate = assist_candidate(state, &friend.uid, now, query).await?;
+        let mut candidate = assist_candidate(state, &friend, now, query).await?;
         if candidate.is_null() {
             continue;
         }
@@ -375,10 +381,10 @@ async fn assist_list(
         let Some(entry) = candidate.get_mut("entry").filter(|entry| entry.is_object()) else {
             return Err(service_unavailable());
         };
-        entry["aliasName"] = json!(friend.alias);
+        entry["aliasName"] = Value::String(alias);
         entry["isFriend"] = json!(true);
         entry["canRequestFriend"] = json!(false);
-        entries.push((rank, friend.uid, entry.take()));
+        entries.push((rank, friend, entry.take()));
     }
     entries.sort_unstable_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
     Ok(entries

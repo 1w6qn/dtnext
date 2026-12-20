@@ -112,23 +112,25 @@ impl Observation {
         if !game["theme"].is_string() { return Self::default(); }
         let cursor = state.get(&["rlv2", "current", "player", "cursor"]).unwrap_or_default();
         let trace = state.get(&["rlv2", "current", "player", "trace"]).unwrap_or_default();
-        let relics = state.get(&["rlv2", "current", "inventory", "relic"]).unwrap_or_default();
-        let operators = state.get(&["rlv2", "current", "troop", "chars"]).unwrap_or_default();
+
         Self {
             game, at: point(&cursor),
             trace: trace.as_array().into_iter().flatten().filter_map(point).collect(),
-            relics: relics.as_object().into_iter().flatten().filter_map(|(key, row)| {
-                Some((key.clone(), row["id"].as_str().filter(|s| token(s))?.to_owned()))
-            }).collect(),
-            operators: operators.as_object().into_iter().flatten().filter_map(|(key, row)| {
-                let id = row["charId"].as_str().filter(|s| token(s))?;
-                let kind = match row["type"].as_str() {
-                    Some("FREE" | "THIRD" | "THIRD_LOW") => Action::Temporary,
-                    Some("ASSIST") => Action::Assist,
-                    _ => Action::Recruit,
-                };
-                Some((key.clone(), (id.to_owned(), kind)))
-            }).collect(),
+            relics: state.object_rows(&["rlv2", "current", "inventory", "relic"])
+                .into_iter().flatten().filter_map(|(key, row)| {
+                    let id = row.get_str("id").filter(|s| token(s))?;
+                    Some((key.to_string(), id.into_owned()))
+                }).collect(),
+            operators: state.object_rows(&["rlv2", "current", "troop", "chars"])
+                .into_iter().flatten().filter_map(|(key, row)| {
+                    let id = row.get_str("charId").filter(|s| token(s))?;
+                    let kind = match row.get_str("type").as_deref() {
+                        Some("FREE" | "THIRD" | "THIRD_LOW") => Action::Temporary,
+                        Some("ASSIST") => Action::Assist,
+                        _ => Action::Recruit,
+                    };
+                    Some((key.to_string(), (id.into_owned(), kind)))
+                }).collect(),
         }
     }
 
@@ -277,24 +279,24 @@ pub fn project(current: &Value) -> Value {
                         })
                         .take(12)
                         .collect::<Vec<_>>();
-                    nodes.push(json!({
+                    let mut visible = json!({
                         "x":x, "y":y, "kind":if hidden {kind::UNKNOWN} else {raw_kind},
                         "stage":if hidden {None} else {label(&node["stage"])},
                         "hidden":hidden, "battleFog":hidden && fog == 2,
                         "end":!hidden && node["zone_end"].as_bool().unwrap_or(false),
-                        "current":here, "visited":seen, "next":edges,
-                    }));
+                        "current":here, "visited":seen,
+                    });
+                    visible["next"] = Value::Array(edges);
+                    nodes.push(visible);
                     node_count += 1;
                 }
             }
-            zones.push((
-                key,
-                json!({
-                    "key":key, "id":label(&zone["id"]), "index":zone["index"].as_i64(),
-                    "special":zone["type"].as_str()==Some("SP"),
-                    "nodes":nodes
-                }),
-            ));
+            let mut visible = json!({
+                "key":key, "id":label(&zone["id"]), "index":zone["index"].as_i64(),
+                "special":zone["type"].as_str()==Some("SP"),
+            });
+            visible["nodes"] = Value::Array(nodes);
+            zones.push((key, visible));
         }
     }
     zones.sort_by_key(|(key, _)| *key);
@@ -309,7 +311,7 @@ pub fn project(current: &Value) -> Value {
     } else {
         label(&player["state"])
     };
-    let projection = json!({
+    let mut projection = json!({
         "active":true, "theme":theme, "mode":label(&game["mode"]),
         "grade":game["modeGrade"].as_i64(), "state":state,
         "currentZone":current_zone, "level":property["level"].as_i64(),
@@ -324,8 +326,9 @@ pub fn project(current: &Value) -> Value {
         "operators":current["troop"]["chars"].as_object().map(|rows| rows.len()),
         "relics":current["inventory"]["relic"].as_object().map(|rows| rows.len()),
         "steps":current["module"]["gridZone"]["stepRemain"].as_i64(),
-        "zones":zones, "limited":limited,
+        "zones":null, "limited":limited,
     });
+    projection["zones"] = Value::Array(zones);
     if serde_json::to_vec(&projection).is_ok_and(|bytes| bytes.len() <= MAX_BYTES) {
         projection
     } else {

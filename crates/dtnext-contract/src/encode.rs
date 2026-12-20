@@ -12,7 +12,17 @@ pub enum Part<'a> {
 /// 字段名已在生成期校验，不做转义。调用方须提供合法的 JSON 片段。
 /// Delta 只接收对象内部的键值对，OptionalJson 为 None 时省略整个字段。
 pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(32 + parts.len() * 16);
+    let capacity = parts.iter().fold(2, |size, (name, part)| {
+        let value_len = match part {
+            Part::I64(_) => 20,
+            Part::Bool(_) => 5,
+            Part::Json(raw) | Part::OptionalJson(Some(raw)) => raw.len(),
+            Part::OptionalJson(None) => return size,
+            Part::Delta(inner) => inner.len() + 2,
+        };
+        size + name.len() + 4 + value_len
+    });
+    let mut out = Vec::with_capacity(capacity);
     out.push(b'{');
     let fields = parts
         .iter()
@@ -25,7 +35,7 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
         out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(b"\":");
         match part {
-            Part::I64(value) => out.extend_from_slice(value.to_string().as_bytes()),
+            Part::I64(value) => serde_json::to_writer(&mut out, value).expect("encode i64"),
             Part::Bool(value) => out.extend_from_slice(if *value { b"true" } else { b"false" }),
             Part::Json(raw) | Part::OptionalJson(Some(raw)) => out.extend_from_slice(raw),
             Part::OptionalJson(None) => unreachable!(),

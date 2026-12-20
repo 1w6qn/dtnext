@@ -26,11 +26,17 @@ pub(crate) fn append_encoded(
     if added.peek().is_none() {
         return Ok(push);
     }
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(dtnext_json::from_slice)
-        .transpose()?
-        .unwrap_or_default();
-    messages.extend(added);
-    serde_json::to_vec(&messages).map(Some).map_err(ShardError::from)
+    // 只接收本模块和契约编码器生成的紧凑数组，追加时保留已编码的消息。
+    let mut bytes = push.unwrap_or_else(|| b"[]".to_vec());
+    if bytes.first() != Some(&b'[') || bytes.pop() != Some(b']') {
+        return Err(ShardError::internal("无效的活动推送列表"));
+    }
+    for message in added {
+        if bytes.len() > 1 {
+            bytes.push(b',');
+        }
+        serde_json::to_writer(&mut bytes, &message)?;
+    }
+    bytes.push(b']');
+    Ok(Some(bytes))
 }

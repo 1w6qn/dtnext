@@ -204,7 +204,7 @@ fn record_purchase(
     if !found {
         list.push(json!({ "id": good_id, "count": count }));
     }
-    state.set_value(&["shop", store, "info"], node["info"].clone())?;
+    state.set_value(&["shop", store, "info"], &node["info"])?;
     Ok(())
 }
 
@@ -260,7 +260,7 @@ fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Resu
     if !found {
         list.push(json!({ "id": good_id, "count": 1 }));
     }
-    state.set_value(&["shop", "GP", sub, "info"], node["info"].clone())?;
+    state.set_value(&["shop", "GP", sub, "info"], &node["info"])?;
     Ok(())
 }
 

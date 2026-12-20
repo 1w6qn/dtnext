@@ -14,14 +14,14 @@ pub(super) struct Review {
 }
 
 impl Review {
-    pub(super) fn observe(&mut self, asset: &dtnext_unityfs::TextAsset) -> bool {
+    pub(super) fn observe(&mut self, asset: &mut dtnext_unityfs::TextAsset) -> bool {
         if !asset.name.is_ascii()
             || crate::tables::canonical_table(&asset.name) != Some("story_review_table")
         {
             return false;
         }
         match &self.script {
-            None => self.script = Some(asset.script.clone()),
+            None => self.script = Some(std::mem::take(&mut asset.script)),
             Some(previous) if previous != &asset.script => self.ambiguous = true,
             _ => {}
         }

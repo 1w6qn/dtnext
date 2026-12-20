@@ -202,15 +202,6 @@ impl BattleLedger {
     }
 }
 
-fn frame(tag: u8, payload: Vec<u8>) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(HEADER + payload.len());
-    bytes.extend_from_slice(MAGIC);
-    bytes.push(tag);
-    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&crc32fast::hash(&payload).to_le_bytes());
-    bytes.extend_from_slice(&payload);
-    bytes
-}
 fn expected_tag(name: &str) -> u8 {
     match name {
         "inventory" => INVENTORY,
@@ -220,9 +211,13 @@ fn expected_tag(name: &str) -> u8 {
     }
 }
 
-pub(crate) fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
+fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
     let tag = expected_tag(name);
-    let payload = match tag {
+    let mut bytes = Vec::with_capacity(HEADER + json.len());
+    bytes.extend_from_slice(MAGIC);
+    bytes.push(tag);
+    bytes.resize(HEADER, 0);
+    match tag {
         INVENTORY => {
             let map = object(dtnext_json::from_slice(json)?, "inventory")?;
             let balances = map
@@ -234,7 +229,7 @@ pub(crate) fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
                     })
                 })
                 .collect::<Result<_>>()?;
-            serde_json::to_vec(&Inventory { balances })?
+            serde_json::to_writer(&mut bytes, &Inventory { balances })?
         }
         STATUS => {
             let mut profile = object(dtnext_json::from_slice(json)?, "status")?;
@@ -242,19 +237,22 @@ pub(crate) fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
             for (index, field) in WALLET_FIELDS.iter().enumerate() {
                 wallet[index] = profile.remove(*field).map(integer).transpose()?;
             }
-            serde_json::to_vec(&Status { wallet, profile })?
+            serde_json::to_writer(&mut bytes, &Status { wallet, profile })?
         }
         EXTENSIONS => {
             let mut domains = object(dtnext_json::from_slice(json)?, "extensions")?;
             let battles = take(&mut domains, "battle", BattleLedger::project)?;
-            serde_json::to_vec(&Extensions { battles, domains })?
+            serde_json::to_writer(&mut bytes, &Extensions { battles, domains })?
         }
         _ => {
             dtnext_json::from_slice::<serde::de::IgnoredAny>(json)?;
-            json.to_vec()
+            bytes.extend_from_slice(json);
         }
-    };
-    Ok(frame(tag, payload))
+    }
+    let (header, payload) = bytes.split_at_mut(HEADER);
+    header[9..17].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+    header[17..21].copy_from_slice(&crc32fast::hash(payload).to_le_bytes());
+    Ok(bytes)
 }
 
 pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -323,24 +321,14 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&value)?)
 }
 
-pub(crate) fn encode_parts(parts: &[(String, Vec<u8>)]) -> Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn encode_parts(parts: &[(String, Vec<u8>)]) -> Result<Vec<(&str, Vec<u8>)>> {
     parts
         .iter()
         .map(|(name, bytes)| {
             Ok((
-                name.clone(),
+                name.as_str(),
                 encode(name, bytes).with_context(|| format!("encode player partition {name}"))?,
             ))
-        })
-        .collect()
-}
-pub(crate) fn decode_parts(parts: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>> {
-    parts
-        .into_iter()
-        .map(|(name, bytes)| {
-            let json =
-                decode(&name, &bytes).with_context(|| format!("decode player partition {name}"))?;
-            Ok((name, json))
         })
         .collect()
 }

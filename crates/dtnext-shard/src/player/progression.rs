@@ -362,30 +362,29 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         // 首次响应丢失后重试，仍重送该活动的状态和余额。
-        let mut lottery_delta = |family: &str, id: &str| {
-            self.take_delta_part_with_forced(&[
-                &["activity", family, id],
-                &["status", "diamondShard"],
-            ])
-        };
-        let part = match action {
-            CheckinAction::PrayReward { activity_id: Some(id), .. } => lottery_delta("PRAY_ONLY", id),
-            CheckinAction::GridGacha { activity_id: Some(id) } => lottery_delta("GRID_GACHA", id),
-            CheckinAction::GridGachaV2 { activity_id: Some(id) } => lottery_delta("GRID_GACHA_V2", id),
-            CheckinAction::FloatParade { activity_id, .. } => lottery_delta("FLOAT_PARADE", activity_id),
+        let forced: &[&[&str]] = match action {
+            CheckinAction::PrayReward { activity_id: Some(id), .. } =>
+                &[&["activity", "PRAY_ONLY", id], &["status", "diamondShard"]],
+            CheckinAction::GridGacha { activity_id: Some(id) } =>
+                &[&["activity", "GRID_GACHA", id], &["status", "diamondShard"]],
+            CheckinAction::GridGachaV2 { activity_id: Some(id) } =>
+                &[&["activity", "GRID_GACHA_V2", id], &["status", "diamondShard"]],
+            CheckinAction::FloatParade { activity_id, .. } =>
+                &[&["activity", "FLOAT_PARADE", activity_id], &["status", "diamondShard"]],
             CheckinAction::FlipRaffle { activity_id: Some(id), .. }
             | CheckinAction::FlipGrandReward { activity_id: Some(id) } =>
-                self.take_delta_part_with_forced(&[&["activity", "FLIP_ONLY", id]]),
+                &[&["activity", "FLIP_ONLY", id]],
             CheckinAction::SwitchReward { activity_id: Some(id), .. } =>
-                self.take_delta_part_with_forced(&[&["activity", "SWITCH_ONLY", id]]),
-            CheckinAction::Year5Reward { activity_id, .. } => self.take_delta_part_with_forced(&[
+                &[&["activity", "SWITCH_ONLY", id]],
+            CheckinAction::Year5Reward { activity_id, .. } => &[
                 &["activity", "YEAR_5_GENERAL", activity_id],
                 &["consumable", "ap_supply_lt_010"],
                 &["consumable", "randomMaterial_10"],
-            ]),
-            _ => self.take_delta_part(),
+            ],
+            _ => &[],
         };
         if matches!(action, CheckinAction::FloatParade { .. }) {
+            let part = self.take_delta_part_with_forced(forced);
             let encode = |key: &str| {
                 serde_json::to_vec(&fields[key])
                     .map_err(|error| ShardError::internal(error.to_string()))
@@ -398,13 +397,7 @@ impl PlayerWorker {
                 part.as_bytes(),
             )));
         }
-        let serde_json::Value::Object(mut response) = fields else {
-            return Err(ShardError::internal("活动签到规则返回了非对象响应"));
-        };
-        let delta = dtnext_json::from_str(&format!("{{{part}}}"))?;
-        response.insert("playerDataDelta".to_string(), delta);
-        let bytes = serde_json::to_vec(&serde_json::Value::Object(response))?;
-        Ok(ShardReply::plain(bytes))
+        ShardReply::json_with_delta(&fields, &mut self.player, forced, "活动签到规则返回了非对象响应")
     }
 
     pub(crate) fn long_term_check_in_reward_response(

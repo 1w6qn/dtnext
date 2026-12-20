@@ -375,7 +375,7 @@ pub(super) fn start_battle_at_node(
     if theme == "rogue_5" {
         runes.extend(super::jiyuan_combat::battle_runes(pkg, &current, &stage_id, zone));
         if super::jiyuan_combat::update_copper_owned(pkg, &mut current) {
-            state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
         }
     }
     if theme == "rogue_1" {
@@ -465,7 +465,7 @@ pub(super) fn start_battle_at_node(
         super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"][&zone_key]);
         for section in ["inventory", "troop"] {
             if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
-                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+                state.set_value(&["rlv2", "current", section], &current[section])?;
             }
         }
     }
@@ -673,7 +673,7 @@ fn start_queued_battle_inner(
     if theme == "rogue_2" {
         let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
         if super::caerula_combat::update_battle_layers(pkg, &mut current, None) {
-            state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
         }
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
         let (dice, boxes) = super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0);
@@ -691,7 +691,7 @@ fn start_queued_battle_inner(
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
             runes.extend(super::jiyuan_combat::battle_runes(pkg, &current, &stage, zone));
             if super::jiyuan_combat::update_copper_owned(pkg, &mut current) {
-                state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+                state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
             }
         }
         battle.insert("unKeepBuff".into(), json!(runes));
@@ -1220,7 +1220,7 @@ fn battle_finish_inner(
         super::sami_chaos::battle_result(&mut current, pkg, sami_perfect);
         super::sami_chaos::growth_reward(state, pkg, &current, &mut player, before);
         super::sami_chaos::record_changes(state, pkg, &current, now)?;
-        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+        state.set_value(&["rlv2", "current", "module"], &current["module"])?;
         super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
         if !victory {
             discard_shop_loot(&mut player, node_type);
@@ -1256,7 +1256,7 @@ fn battle_finish_inner(
                     for key in ["inventory", "buff", "module", "troop"] {
                         if let Some(value) = current.get(key) {
                             if state.get(&["rlv2", "current", key]).as_ref() != Some(value) {
-                                state.set_value(&["rlv2", "current", key], value.clone())?;
+                                state.set_value(&["rlv2", "current", key], value)?;
                             }
                         }
                     }
@@ -1289,7 +1289,7 @@ fn battle_finish_inner(
             if *after != before {
                 state.set_value(
                     &["rlv2", "current", "module", "gridZone", "stepRemain"],
-                    after.clone(),
+                    after,
                 )?;
             }
         }
@@ -2019,7 +2019,7 @@ fn battle_finish_inner(
     } else {
         state.set_value(
             &["rlv2", "current", "player", "property"],
-            player["property"].clone(),
+            &player["property"],
         )?;
         if victory {
             if let Some(ending) = ending.as_deref() {
@@ -2034,7 +2034,7 @@ fn battle_finish_inner(
                     let ending = player["toEnding"].as_str().unwrap_or_default().to_owned();
                     super::caerula_modes::finish_investigation(pkg, &current, &mut player, &snapshot, &ending);
                     if !player["innerMission"].is_null() {
-                        state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
+                        state.set_value(&["rlv2", "current", "player", "innerMission"], &player["innerMission"])?;
                     }
                 }
             }
@@ -2062,7 +2062,7 @@ fn battle_finish_inner(
             }
         }
         if matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_5") && !player["innerMission"].is_null() {
-            state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
+            state.set_value(&["rlv2", "current", "player", "innerMission"], &player["innerMission"])?;
         }
         let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
         let event = summary.event(state, event_index);

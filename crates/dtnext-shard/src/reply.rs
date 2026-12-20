@@ -1,4 +1,31 @@
 use crate::*;
+use serde_json::Value;
+
+impl ShardReply {
+    pub(super) fn json_with_delta(
+        body: &Value,
+        player: &mut PlayerState,
+        forced: &[&[&str]],
+        invalid_body: &'static str,
+    ) -> ShardResult {
+        let fields = body.as_object().ok_or_else(|| ShardError::internal(invalid_body))?;
+        let mut bytes = Vec::with_capacity(128);
+        bytes.push(b'{');
+        for (name, value) in fields {
+            if name == "playerDataDelta" {
+                continue;
+            }
+            serde_json::to_writer(&mut bytes, name)?;
+            bytes.push(b':');
+            serde_json::to_writer(&mut bytes, value)?;
+            bytes.push(b',');
+        }
+        bytes.extend_from_slice(br#""playerDataDelta":{"#);
+        player.write_delta_fields(&mut bytes, forced);
+        bytes.extend_from_slice(b"}}");
+        Ok(Self::plain(bytes))
+    }
+}
 
 impl ShardWorker {
     pub(super) fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
@@ -18,17 +45,6 @@ impl ShardWorker {
             .to_string()
             .into_bytes(),
         )
-    }
-
-    /// 手拼 depot 详情响应：凭证体 + playerDataDelta（详情端点没有可展开的 response layout）。
-    pub(super) fn depot_merged_body(body: serde_json::Value, part: &str) -> Result<Vec<u8>, ShardError> {
-        let mut body = body;
-        let delta: serde_json::Value = dtnext_json::from_str(&format!("{{{part}}}"))?;
-        let map = body
-            .as_object_mut()
-            .ok_or_else(|| ShardError::internal("depot 响应体不是对象"))?;
-        map.insert("playerDataDelta".to_string(), delta);
-        serde_json::to_vec(&body).map_err(ShardError::from)
     }
 
     pub(super) fn take_player_delta_part(&mut self, uid: &str) -> String {

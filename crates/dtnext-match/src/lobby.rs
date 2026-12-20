@@ -73,7 +73,7 @@ pub struct Member {
 impl Member {
     fn new(profile: Value, position: i32, stage: &str) -> Self {
         let group = stage.rsplit_once('_').map_or(stage, |(group, _)| group);
-        let squads = serde_json::from_value(profile["squads"][group].clone()).unwrap_or_default();
+        let squads = Vec::deserialize(&profile["squads"][group]).unwrap_or_default();
         Self {
             profile,
             token: crate::random_token(),

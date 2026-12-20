@@ -31,7 +31,7 @@ impl ShardWorker {
             |player: &mut super::PlayerWorker, package: Option<&dtnext_data::Package>| {
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("罗德岛促融共竞内容包不可用"))?;
-                let mut response = multiplay_verify2::execute(
+                let response = multiplay_verify2::execute(
                     &mut player.player,
                     package,
                     uid,
@@ -39,12 +39,11 @@ impl ShardWorker {
                     action,
                     args,
                 )?;
-                if !matches!(action, Action::RecordOutcome | Action::QueryMatch) {
-                    let delta: Value =
-                        dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
-                    response["playerDataDelta"] = delta;
+                if matches!(action, Action::RecordOutcome | Action::QueryMatch) {
+                    ShardReply::json(&response)
+                } else {
+                    ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
                 }
-                ShardReply::json(&response)
             };
         if action == Action::ClaimMilestone {
             self.commit_event_request(uid, now, persist::OP_MULTIPLAY_VERIFY2, apply)

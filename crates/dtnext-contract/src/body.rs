@@ -33,6 +33,7 @@ impl std::fmt::Display for BodyError {
 
 impl std::error::Error for BodyError {}
 
+/// 契约保证请求中的字段别名互不重叠。字符串、字符串列表和 JSON 字段只取一次。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Body {
     object: Option<Map<String, Value>>,
@@ -67,13 +68,20 @@ impl Body {
         })
     }
 
+    fn take(&mut self, aliases: &[&'static str]) -> Option<Value> {
+        let object = self.object.as_mut()?;
+        aliases.iter().find_map(|name| {
+            object.get_mut(*name).map(Value::take).filter(|value| !value.is_null())
+        })
+    }
+
     fn primary_name(aliases: &[&'static str]) -> &'static str {
         aliases.first().copied().unwrap_or("?")
     }
 
     // 这些字段由领域按活动类型、配置或玩家状态决定何时必需。原始类型不符时留空。
-    pub(crate) fn project_string(&self, aliases: &[&'static str]) -> Option<String> {
-        self.lookup(aliases)?.as_str().map(str::to_owned)
+    pub(crate) fn project_string(&mut self, aliases: &[&'static str]) -> Option<String> {
+        self.string(aliases).ok().flatten()
     }
 
     pub(crate) fn project_i64(&self, aliases: &[&'static str]) -> Option<i64> {
@@ -84,7 +92,7 @@ impl Body {
         self.lookup(aliases)?.as_array()?.iter().map(Value::as_i64).collect()
     }
 
-    pub(crate) fn project_string_list(&self, aliases: &[&'static str]) -> Option<Vec<String>> {
+    pub(crate) fn project_string_list(&mut self, aliases: &[&'static str]) -> Option<Vec<String>> {
         self.string_list(aliases).ok().flatten()
     }
 
@@ -93,59 +101,62 @@ impl Body {
         Some(items.iter().map(Value::as_i64).collect())
     }
 
-    pub(crate) fn project_string_items(&self, aliases: &[&'static str]) -> Option<Vec<Option<String>>> {
-        let items = self.lookup(aliases)?.as_array()?;
-        Some(items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
+    pub(crate) fn project_string_items(&mut self, aliases: &[&'static str]) -> Option<Vec<Option<String>>> {
+        let Value::Array(items) = self.take(aliases)? else { return None };
+        Some(items.into_iter().map(|item| match item {
+            Value::String(text) => Some(text),
+            _ => None,
+        }).collect())
     }
 
-    pub fn string(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.lookup(aliases) {
+    pub fn string(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
+        match self.take(aliases) {
             None => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::String(text)) => Ok(Some(text)),
             Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
-    pub fn required_string(&self, aliases: &[&'static str]) -> Result<String, BodyError> {
+    pub fn required_string(&mut self, aliases: &[&'static str]) -> Result<String, BodyError> {
         self.string(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
     // 必填可空字段以第一个出现的别名为准，显式 null 也算出现。
     pub fn required_nullable_string(
-        &self,
+        &mut self,
         aliases: &[&'static str],
     ) -> Result<Option<String>, BodyError> {
-        let value = self.object.as_ref()
-            .and_then(|object| aliases.iter().find_map(|name| object.get(*name)))
+        let value = self.object.as_mut()
+            .and_then(|object| aliases.iter().find_map(|name| object.get_mut(*name).map(Value::take)))
             .ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))?;
         match value {
             Value::Null => Ok(None),
-            Value::String(text) => Ok(Some(text.clone())),
+            Value::String(text) => Ok(Some(text)),
             _ => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
     /// 可选"字符串或数字"字段（客户端旧版本会把 id 发成数字）。
-    pub fn string_or_number(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.lookup(aliases) {
+    pub fn string_or_number(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
+        match self.take(aliases) {
             None => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::String(text)) => Ok(Some(text)),
             Some(Value::Number(number)) => Ok(Some(number.to_string())),
             Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
     /// HGSDK 的平台字段兼容枚举名与有符号整数。
-    pub fn string_or_integer(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.lookup(aliases) {
+    pub fn string_or_integer(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
+        match self.take(aliases) {
             None => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::String(text)) => Ok(Some(text)),
             Some(value) => value.as_i64().map(|n| Some(n.to_string()))
                 .ok_or_else(|| BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
-    pub fn required_string_or_integer(&self, aliases: &[&'static str]) -> Result<String, BodyError> {
+    pub fn required_string_or_integer(&mut self, aliases: &[&'static str]) -> Result<String, BodyError> {
         self.string_or_integer(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
@@ -182,17 +193,16 @@ impl Body {
         self.i64_list(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    pub fn required_string_list(&self, aliases: &[&'static str]) -> Result<Vec<String>, BodyError> {
+    pub fn required_string_list(&mut self, aliases: &[&'static str]) -> Result<Vec<String>, BodyError> {
         self.string_list(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    pub fn json(&self, aliases: &[&'static str]) -> Result<Value, BodyError> {
-        Ok(self.lookup(aliases).cloned().unwrap_or(Value::Null))
+    pub fn json(&mut self, aliases: &[&'static str]) -> Result<Value, BodyError> {
+        Ok(self.take(aliases).unwrap_or(Value::Null))
     }
 
-    pub fn required_json(&self, aliases: &[&'static str]) -> Result<Value, BodyError> {
-        self.lookup(aliases)
-            .cloned()
+    pub fn required_json(&mut self, aliases: &[&'static str]) -> Result<Value, BodyError> {
+        self.take(aliases)
             .ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
@@ -214,20 +224,15 @@ impl Body {
         self.bool(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    pub fn string_list(&self, aliases: &[&'static str]) -> Result<Option<Vec<String>>, BodyError> {
-        match self.lookup(aliases) {
+    pub fn string_list(&mut self, aliases: &[&'static str]) -> Result<Option<Vec<String>>, BodyError> {
+        let invalid = || BodyError::FieldType(Self::primary_name(aliases));
+        match self.take(aliases) {
             None => Ok(None),
-            Some(Value::Array(items)) => {
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    match item {
-                        Value::String(text) => out.push(text.clone()),
-                        _ => return Err(BodyError::FieldType(Self::primary_name(aliases))),
-                    }
-                }
-                Ok(Some(out))
-            }
-            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
+            Some(Value::Array(items)) => items.into_iter().map(|item| match item {
+                Value::String(text) => Ok(text),
+                _ => Err(invalid()),
+            }).collect::<Result<_, _>>().map(Some),
+            Some(_) => Err(invalid()),
         }
     }
 }

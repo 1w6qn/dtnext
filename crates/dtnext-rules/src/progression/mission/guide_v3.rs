@@ -300,7 +300,7 @@ pub(super) fn refresh(
             group_done &= !mission.required;
             if let Some(value) = row.as_ref().and_then(|row| binary_progress(row, phase)) {
                 if value == 0 && group_open && completed(state, package, mission) {
-                    state.set_value(&path, nodes[1].clone())?;
+                    state.set_value(&path, &nodes[1])?;
                     touched += 1;
                 }
                 continue;
@@ -314,7 +314,7 @@ pub(super) fn refresh(
             let done = fulfilled || group_open && completed(state, package, mission);
             let next = &nodes[usize::from(done)];
             if node.as_ref() != Some(next) {
-                state.set_value(&path, next.clone())?;
+                state.set_value(&path, next)?;
                 touched += 1;
             }
         }

@@ -389,7 +389,7 @@ pub(in crate::rlv2) fn start_hunt_layers(
     if changed {
         state.set_value(
             &["rlv2", "current", "inventory", "relic"],
-            current["inventory"]["relic"].clone(),
+            &current["inventory"]["relic"],
         )?;
     }
     Ok(())

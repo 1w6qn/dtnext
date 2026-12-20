@@ -244,8 +244,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
     }
     let round_indices = match args.get("roundIndices") {
         Some(indices) => {
-            let indices: Vec<usize> =
-                serde_json::from_value(indices.clone()).map_err(|_| invalid_result())?;
+            let indices = Vec::<usize>::deserialize(indices).map_err(|_| invalid_result())?;
             if indices.len() != rounds as usize
                 || indices.last().is_some_and(|&i| i >= mode.max_rounds as usize)
                 || indices.windows(2).any(|w| w[0] >= w[1])

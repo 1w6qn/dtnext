@@ -29,6 +29,7 @@ macro_rules! operations {
 
 operations! {
     fn player_ids() -> Result<Vec<String>>;
+    fn load_player(uid: &str) -> Result<Option<PlayerSnapshot>>;
     fn max_player_seq() -> Result<u64>;
     fn has_player(uid: &str) -> Result<bool>;
 
@@ -52,16 +53,6 @@ impl PlayerStore {
             crate::validate_player_store_directory(dir)?;
         }
         Ok(Self(Backend::Sqlite(Sqlite::open(path, cache)?)))
-    }
-
-    pub fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
-        let snapshot = match &self.0 {
-            Backend::Redb(db) => db.load_player(uid)?,
-            Backend::Sqlite(db) => db.load_player(uid)?,
-        };
-        snapshot
-            .map(|(seq, parts)| Ok((seq, crate::codec::decode_parts(parts)?)))
-            .transpose()
     }
 
     pub fn compact(&mut self) -> Result<bool> {

@@ -68,10 +68,14 @@ pub fn ext_set_i64(
 }
 
 pub fn ext_object_keys(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
-    match ext_get(state, path) {
-        Some(Value::Object(map)) => map.keys().cloned().collect(),
-        _ => Vec::new(),
-    }
+    with_ext_path(path, |keys| {
+        state
+            .object_rows(keys)
+            .into_iter()
+            .flatten()
+            .map(|(key, _)| key.to_string())
+            .collect()
+    })
 }
 
 pub const ONBOARDING_PHASE: &[&str] = &["onboarding", "phase"];

@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize;
 
 mod battle;
 mod comments;
@@ -50,7 +51,7 @@ fn read_crisis_v2(state: &mut PlayerState) -> Value {
 }
 
 fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
-    Ok(state.set_value(&["crisisV2"], root.clone())?)
+    Ok(state.set_value(&["crisisV2"], root)?)
 }
 
 fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
@@ -138,7 +139,7 @@ impl Schedule {
             "expected one permanent map"
         );
         let schedule = if let Some(rules) = doc.get("serverRules") {
-            serde_json::from_value(rules.clone())?
+            Schedule::deserialize(rules)?
         } else {
             let rotations = stages
                 .as_object()

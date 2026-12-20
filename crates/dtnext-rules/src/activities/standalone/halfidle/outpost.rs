@@ -237,7 +237,7 @@ pub(super) fn finish(
     {
         return Err(RuleError::bad_request("支点建设战报无效"));
     }
-    let info: BattleSettlement = serde_json::from_value(settlement.clone())
+    let info = BattleSettlement::deserialize(settlement)
         .map_err(|_| RuleError::bad_request("支点建设结算数据格式错误"))?;
     if !(0..=100).contains(&info.battle_process)
         || !(0..=2).contains(&info.boss_state)

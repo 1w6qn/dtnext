@@ -30,7 +30,7 @@ impl PlayerState {
         String::from_utf8(out).expect("delta is utf8")
     }
 
-    fn write_delta_fields(&mut self, out: &mut Vec<u8>, forced: &[&[&str]]) {
+    pub fn write_delta_fields(&mut self, out: &mut Vec<u8>, forced: &[&[&str]]) {
         let deleted = self.deleted_entries();
         let mut modified = self.dirty_entries(&[]);
         for path in forced {

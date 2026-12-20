@@ -397,7 +397,7 @@ pub(in crate::rlv2) fn on_enter(
         consumable_add(current, KIT, 2);
         state.set_value(
             &["rlv2", "current", "inventory", "consumable", KIT],
-            current["inventory"]["consumable"][KIT].clone(),
+            &current["inventory"]["consumable"][KIT],
         )?;
     }
     Ok(())
@@ -1170,7 +1170,7 @@ pub(in crate::rlv2) fn final_roster(
     }
     current["troop"]["expedition"] = json!(removed);
     current["troop"]["expeditionDetails"] = json!(details);
-    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     Ok(())
 }
 
@@ -1310,12 +1310,12 @@ pub(in crate::rlv2) fn on_new_floor(
                 reward["count"] = json!(player["property"]["gold"].as_i64().unwrap_or_default() - before);
             }
         }
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
     }
     if !back.is_empty() {
         current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": rewards});
         current["troop"]["hasExpeditionReturn"] = json!(true);
-        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     }
     Ok(())
 }

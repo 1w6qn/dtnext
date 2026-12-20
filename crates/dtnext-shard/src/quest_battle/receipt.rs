@@ -33,11 +33,10 @@ impl FinishEntry<'_> {
         let bytes = reply.body(None, &delta);
         let body =
             String::from_utf8(bytes).map_err(|error| ShardError::internal(error.to_string()))?;
-        dtnext_rules::ext::ext_set(
-            state,
-            &["battle", "pendingBattle", "finishReceipt"],
-            serde_json::json!({ "key": key, "body": body, "loneTrail": self.lone_trail }),
-        )?;
+        let mut receipt = serde_json::json!({ "key": key });
+        receipt["body"] = Value::String(body);
+        receipt["loneTrail"] = Value::Bool(self.lone_trail);
+        dtnext_rules::ext::ext_set(state, &["battle", "pendingBattle", "finishReceipt"], receipt)?;
         Ok(())
     }
 }
@@ -97,27 +96,19 @@ fn cached_finish(
     }) else {
         return Ok(None);
     };
-    battle_receipt(player, &cached).map(Some)
+    battle_receipt(player, cached).map(Some)
 }
 
-pub(crate) fn battle_receipt(player: &mut PlayerWorker, cached: &Value) -> ShardResult {
-    let reply = cached["body"]
-        .as_str()
-        .ok_or_else(|| ShardError::internal("战斗回执无效"))?;
-    let mut body: Value =
-        dtnext_json::from_str(reply)?;
-    let bytes = if cached_delta_current(&mut player.player, &body["playerDataDelta"]) {
-        reply.as_bytes().to_vec()
-    } else {
-        // 奖励保留原回执，只替换已过期的绝对值增量。
-        let mut candidate = player.player.fork();
-        body["playerDataDelta"] =
-            dtnext_json::from_str(&format!("{{{}}}", candidate.take_delta_fields(&[])))?;
-        let bytes = serde_json::to_vec(&body)?;
-        player.player = candidate;
-        bytes
+pub(crate) fn battle_receipt(player: &mut PlayerWorker, mut cached: Value) -> ShardResult {
+    let Some(Value::String(reply)) = cached.get_mut("body").map(Value::take) else {
+        return Err(ShardError::internal("战斗回执无效"));
     };
-    Ok(ShardReply::plain(bytes))
+    let body: Value = dtnext_json::from_str(&reply)?;
+    if cached_delta_current(&mut player.player, &body["playerDataDelta"]) {
+        return Ok(ShardReply::plain(reply));
+    }
+    // 奖励保留原回执，只替换已过期的绝对值增量。
+    ShardReply::json_with_delta(&body, &mut player.player, &[], "战斗回执无效")
 }
 
 // 战斗重试可以返回原奖励；只有仍吻合当前存档的绝对值补丁才能重发。

@@ -11,7 +11,7 @@ use dtnext_ops::backup::{BackupAction, BackupError, BackupOperation};
 use dtnext_ops::gold::{GoldEdit, GoldError};
 use dtnext_ops::mail::{MailDraft, MailError, MailOperation};
 use dtnext_ops::read_timing;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
 use hyper::service::service_fn;
@@ -107,10 +107,10 @@ async fn dispatch<B: Backend>(
     state: Arc<State<B>>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let started = Instant::now();
-    let method = req.method().clone();
-    let path = req.uri().path().to_string();
+    let (parts, incoming) = req.into_parts();
+    let path = parts.uri.path();
     let rid = rand_hex::<8>();
-    let resp = match route(req, &state, &rid).await {
+    let resp = match route(&parts.method, &parts.uri, parts.headers, incoming, &state, &rid).await {
         Ok(resp) => resp,
         Err(err) => err.into_response(&rid),
     };
@@ -122,7 +122,7 @@ async fn dispatch<B: Backend>(
     };
     let resp = with_security(resp, cache);
     tracing::debug!(
-        method = %method,
+        method = %parts.method,
         path = %path,
         status = resp.status().as_u16(),
         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -132,24 +132,24 @@ async fn dispatch<B: Backend>(
 }
 
 async fn route<B: Backend>(
-    req: Request<Incoming>,
+    method: &Method,
+    uri: &hyper::Uri,
+    headers: HeaderMap,
+    incoming: Incoming,
     state: &State<B>,
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     // 带 Origin 的请求必须先过来源校验（跨站写/读一律拒绝）。
-    if !auth::origin_allowed(req.headers(), &state.ctx.cfg.allowed_origins) {
+    if !auth::origin_allowed(&headers, &state.ctx.cfg.allowed_origins) {
         return Err(ApiError::forbidden_origin());
     }
 
-    let (parts, incoming) = req.into_parts();
-    let method = parts.method.clone();
-    let path = parts.uri.path().to_string();
-    let query = parts.uri.query().unwrap_or("").to_string();
-    let headers = parts.headers;
+    let path = uri.path();
+    let query = uri.query().unwrap_or("");
 
     // 内置控制台：静态资源本身不鉴权（脚本自行处理 401）。
     if path == "/console" || path.starts_with("/console/") {
-        return console(&state.ctx, &method, &path);
+        return console(&state.ctx, method, path);
     }
 
     let Some(rest) = path.strip_prefix("/admin/v1") else {
@@ -164,9 +164,9 @@ async fn route<B: Backend>(
 
     if let [players, uid, action] = segs.as_slice() {
         if players == "players" && action == "import-save" {
-            only_post(&method)?;
+            only_post(method)?;
             require_write(state, &headers)?;
-            let mode = match query_param(&query, "mode").as_deref() {
+            let mode = match query_param(query, "mode").as_deref() {
                 Some("preview") => SaveImportMode::Preview,
                 Some("create") => SaveImportMode::Create,
                 Some("replace") => SaveImportMode::Replace,
@@ -190,20 +190,20 @@ async fn route<B: Backend>(
     };
 
     if segs.first().is_some_and(|segment| segment == "stronghold") {
-        return stronghold(state, &headers, &method, &segs[1..], &query, &body, rid).await;
+        return stronghold(state, &headers, method, &segs[1..], query, &body, rid).await;
     }
 
     match segs.as_slice() {
         [resource, path @ ..] if resource == "capture" => {
-            capture::route(state, &headers, &method, path, &query, &body, rid).await
+            capture::route(state, &headers, method, path, query, &body, rid).await
         }
         [one] => match one.as_str() {
             "health" => {
-                only_get(&method)?;
+                only_get(method)?;
                 health(state, &headers, rid).await
             }
             "overview" | "metrics" | "shards" => {
-                only_get(&method)?;
+                only_get(method)?;
                 require_read(state, &headers)?;
                 let stats = timed(state.ctx.backend.shard_stats()).await?;
                 if one == "shards" {
@@ -227,44 +227,44 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, data))
             }
             "players" => {
-                only_get(&method)?;
-                players(state, &headers, &query, rid).await
+                only_get(method)?;
+                players(state, &headers, query, rid).await
             }
             "config" => {
-                only_get(&method)?;
+                only_get(method)?;
                 config(state, &headers, rid).await
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
         [a, b] => match (a.as_str(), b.as_str()) {
             ("catalog", module) => {
-                only_get(&method)?;
-                catalog(state, &headers, module, &query, rid)
+                only_get(method)?;
+                catalog(state, &headers, module, query, rid)
             }
             ("shards", id) => {
-                only_get(&method)?;
+                only_get(method)?;
                 shard_detail(state, &headers, id, rid).await
             }
             ("players", uid) => {
-                only_get(&method)?;
+                only_get(method)?;
                 player_detail(state, &headers, uid, rid).await
             }
             ("session", "ticket") => {
-                only_post(&method)?;
+                only_post(method)?;
                 session_ticket(state, &headers, &body, rid).await
             }
             ("session", "login") => {
-                only_post(&method)?;
+                only_post(method)?;
                 session_login(state, &body, rid).await
             }
             ("session", "logout") => {
-                only_post(&method)?;
+                only_post(method)?;
                 session_logout(state, &headers, rid).await
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
         [a, uid, collection] if a == "players" && collection == "friends" => {
-            only_get(&method)?;
+            only_get(method)?;
             require_read(state, &headers)?;
             if !state.local_listener {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可查看好友"));
@@ -274,12 +274,12 @@ async fn route<B: Backend>(
             Ok(json_ok(rid, friends))
         }
         [a, uid, action] if a == "players" && action == "lua-console-grant" => {
-            only_post(&method)?;
+            only_post(method)?;
             require_write(state, &headers)?;
             issue_gold_grant(state, uid, rid).await
         }
         [a, uid, action] if a == "players" && action == "lua-console-gold" => {
-            only_post(&method)?;
+            only_post(method)?;
             use_gold_grant(state, &headers, uid, &body, rid).await
         }
         [a, uid, backups] if a == "players" && backups == "backups" => {
@@ -287,7 +287,7 @@ async fn route<B: Backend>(
                 require_read(state, &headers)?;
                 BackupOperation::List
             } else {
-                only_post(&method)?;
+                only_post(method)?;
                 require_write(state, &headers)?;
                 let action: BackupAction = dtnext_json::from_slice(&body)
                     .map_err(|_| ApiError::invalid_param("备份操作请求无效"))?;
@@ -297,22 +297,22 @@ async fn route<B: Backend>(
         }
         [a, b, c, d] => match (a.as_str(), b.as_str(), c.as_str()) {
             ("players", uid, "mails") if d == "inbox" => {
-                only_get(&method)?;
+                only_get(method)?;
                 require_read(state, &headers)?;
-                let offset = query_param(&query, "offset").map_or(Ok(0), |value| {
+                let offset = query_param(query, "offset").map_or(Ok(0), |value| {
                     value.parse::<usize>().map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))
                 })?;
                 operator_mail(state, uid, MailOperation::List { offset }, rid).await
             }
             ("players", uid, "mails") if d == "revoke" => {
-                only_post(&method)?;
+                only_post(method)?;
                 require_write(state, &headers)?;
                 let request: OperatorMailTarget = dtnext_json::from_slice(&body)
                     .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
                 operator_mail(state, uid, MailOperation::Revoke { id: request.id }, rid).await
             }
             ("players", uid, "mails") if matches!(d.as_str(), "preview" | "send" | "update") => {
-                only_post(&method)?;
+                only_post(method)?;
                 require_write(state, &headers)?;
                 let request: OperatorMailBody = dtnext_json::from_slice(&body)
                     .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
@@ -325,7 +325,7 @@ async fn route<B: Backend>(
                 operator_mail(state, uid, operation, rid).await
             }
             ("players", uid, "replays") => {
-                only_get(&method)?;
+                only_get(method)?;
                 require_read(state, &headers)?;
                 let (stage, record) = d.split_once('~').map_or((d.as_str(), None), |(s, id)| (s, Some(id)));
                 if stage.len() > 120 || stage.is_empty()
@@ -338,7 +338,7 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, json!({ "stageId": stage, "recordId": record, "battleReplay": replay })))
             }
             ("players", uid, "friends") if d == "edit" => {
-                only_post(&method)?;
+                only_post(method)?;
                 require_write(state, &headers)?;
                 if !state.local_listener {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友"));
@@ -354,7 +354,7 @@ async fn route<B: Backend>(
                 let (caller, input) = if method == Method::GET {
                     (require_read(state, &headers)?, None)
                 } else {
-                    only_post(&method)?;
+                    only_post(method)?;
                     let caller = require_write(state, &headers)?;
                     let claim = dtnext_json::from_slice(&body)
                         .map_err(|_| ApiError::invalid_param("需要提交预览返回的存档版本"))?;
@@ -381,7 +381,7 @@ async fn route<B: Backend>(
             }
             ("players", uid, "squads") => {
                 use dtnext_ops::squad::EditError;
-                only_post(&method)?;
+                only_post(method)?;
                 let caller = require_write(state, &headers)?;
                 if !caller.is_operator() {
                     return Err(ApiError::new(
@@ -421,7 +421,7 @@ async fn route<B: Backend>(
                     }
                     None
                 } else {
-                    only_post(&method)?;
+                    only_post(method)?;
                     let caller = require_write(state, &headers)?;
                     if !state.local_listener || !caller.is_operator() {
                         return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
@@ -447,7 +447,7 @@ async fn route<B: Backend>(
             }
             ("players", uid, "building") if d == "rooms" => {
                 use dtnext_ops::building_room::EditError;
-                only_post(&method)?;
+                only_post(method)?;
                 let caller = require_write(state, &headers)?;
                 if !state.local_listener || !caller.is_operator() {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_ROOM_LOCAL_ONLY",
@@ -470,14 +470,14 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, result))
             }
             ("players", uid, "building") if d == "fast-forward" => {
-                only_post(&method)?;
+                only_post(method)?;
                 require_write(state, &headers)?;
                 let edit = dtnext_json::from_slice(&body)
                     .map_err(|_| ApiError::invalid_param("基建快进需要 deltaTime（整数秒）"))?;
                 building_fast_forward(state, uid, edit, rid).await
             }
             ("players", uid, "partitions") => {
-                only_get(&method)?;
+                only_get(method)?;
                 partition(state, &headers, uid, d, rid).await
             }
             _ => Err(ApiError::not_found("接口不存在")),
@@ -1176,36 +1176,27 @@ fn check_declared_len(headers: &HeaderMap, max: usize) -> Result<(), ApiError> {
 }
 
 /// 限量读取请求体：先按 content-length 拒绝，再按实际字节数兜底（防 chunked 绕过）。
-async fn read_body(mut body: Incoming, max: usize) -> Result<Bytes, ApiError> {
-    let mut out: Vec<u8> = Vec::new();
-    loop {
-        let frame = match body.frame().await {
-            Some(Ok(frame)) => frame,
-            Some(Err(err)) => {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "ADMIN_INVALID_PARAM",
-                    format!("读取请求体失败: {err}"),
-                ));
-            }
-            None => break,
-        };
-        if let Some(data) = frame.data_ref() {
-            if out.len() + data.len() > max {
-                return Err(ApiError::too_large(format!("请求体超过上限 {} 字节", max)));
-            }
-            out.extend_from_slice(data);
+async fn read_body(body: Incoming, max: usize) -> Result<Bytes, ApiError> {
+    let collected = Limited::new(body, max).collect().await.map_err(|err| {
+        if err.is::<LengthLimitError>() {
+            ApiError::too_large(format!("请求体超过上限 {} 字节", max))
+        } else {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "ADMIN_INVALID_PARAM",
+                format!("读取请求体失败: {err}"),
+            )
         }
-    }
-    Ok(Bytes::from(out))
+    })?;
+    Ok(collected.to_bytes())
 }
 
 fn json_field(body: &Bytes, name: &str) -> Option<String> {
-    let value: Value = dtnext_json::from_slice(body).ok()?;
-    value
-        .get(name)
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+    let mut value: Value = dtnext_json::from_slice(body).ok()?;
+    match value.get_mut(name)?.take() {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
 }
 
 fn json_response(status: StatusCode, body: Value) -> Response<Full<Bytes>> {
@@ -1217,10 +1208,9 @@ fn json_response(status: StatusCode, body: Value) -> Response<Full<Bytes>> {
 }
 
 fn json_ok(rid: &str, data: Value) -> Response<Full<Bytes>> {
-    json_response(
-        StatusCode::OK,
-        json!({ "ok": true, "requestId": rid, "data": data }),
-    )
+    let mut body = json!({ "ok": true, "requestId": rid });
+    body["data"] = data;
+    json_response(StatusCode::OK, body)
 }
 
 fn with_security(mut resp: Response<Full<Bytes>>, cache: &'static str) -> Response<Full<Bytes>> {

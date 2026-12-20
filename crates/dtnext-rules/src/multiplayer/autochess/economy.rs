@@ -2078,7 +2078,7 @@ impl Economy {
         args: &Value,
         native_local_layout: bool,
     ) -> Result<(), RuleError> {
-        let mut positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
+        let mut positions = Vec::<Position>::deserialize(&args["positions"])
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
         let legacy_season = shop.data.is_legacy();
         if !legacy_season && self.board_cells.battlefield == solo_boss_cells(SOLO_BOSS_FIRST_ROW) {

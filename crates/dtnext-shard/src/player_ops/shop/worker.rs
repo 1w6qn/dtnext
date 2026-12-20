@@ -27,8 +27,7 @@ impl ShardWorker {
             if payment_unavailable {
                 dtnext_rules::shop::project_shop_without_payment(kind, &mut body, package.as_deref(), &mut player.player);
             }
-            let bytes = Self::depot_merged_body(body, &player.take_delta_part())?;
-            Ok(ShardReply::plain(bytes))
+            ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
         };
         use dtnext_rules::ShopListKind as Kind;
         if !matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social) {
@@ -65,10 +64,8 @@ impl ShardWorker {
             .and_then(serde_json::Value::as_object)
             .map(|map| map.len())
             .unwrap_or(0);
-        let part = player.take_delta_part();
         tracing::info!(count, "shop getGoodPurchaseState");
-        let bytes = Self::depot_merged_body(body, &part)?;
-        Ok(ShardReply::plain(bytes))
+        ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
     }
 
     fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_config::PurchaseRestrictions> {

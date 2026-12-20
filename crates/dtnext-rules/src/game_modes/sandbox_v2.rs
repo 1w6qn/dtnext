@@ -204,7 +204,7 @@ pub fn refresh(
             if ctx.save.is_null() {
                 world::initial(&mut ctx)?;
                 ctx.player
-                    .set_value(&[PARTITION, "template", TEMPLATE, topic], ctx.save.clone())?;
+                    .set_value(&[PARTITION, "template", TEMPLATE, topic], &ctx.save)?;
                 write_summary(&mut ctx)?;
             }
         }
@@ -247,7 +247,7 @@ pub fn apply(
                 world::initial(&mut ctx)?;
             }
             ctx.player
-                .set_value(&[PARTITION, "template", TEMPLATE, topic], ctx.save.clone())?;
+                .set_value(&[PARTITION, "template", TEMPLATE, topic], &ctx.save)?;
             write_summary(&mut ctx)?;
         }
         player.set_value(&[PARTITION, key], Value::from(topic))?;
@@ -366,7 +366,7 @@ fn publish_delta<'a>(
             if let Some(prior) = old.get(key) {
                 publish_delta(player, path, prior, value)?;
             } else {
-                player.set_value(path, value.clone())?;
+                player.set_value(path, value)?;
             }
             path.pop();
         }
@@ -376,7 +376,7 @@ fn publish_delta<'a>(
             path.pop();
         }
     } else {
-        player.set_value(path, new.clone())?;
+        player.set_value(path, new)?;
     }
     Ok(())
 }

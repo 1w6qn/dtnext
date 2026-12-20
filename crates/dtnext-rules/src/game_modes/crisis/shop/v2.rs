@@ -465,7 +465,7 @@ fn buy_progress(
     state.set_value(&["crisisV2", "shop"], shop)?;
     for (path, id) in group.paths() {
         if state.get(&path[..2]).is_some_and(|value| value.is_object()) {
-            state.set_value(&[path[0], path[1], path[2], id], projection.clone())?;
+            state.set_value(&[path[0], path[1], path[2], id], &projection)?;
         }
     }
     Ok(granted.reward_items)

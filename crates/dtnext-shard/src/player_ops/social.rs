@@ -32,7 +32,7 @@ player_operation! {
 player_operation! {
     SocialProfile {
         context: Option<Arc<SocialProfileContext>>,
-        sort_keys: Vec<String>,
+        sort_keys: Arc<[String]>,
         nickname: Option<Arc<(String, String)>>,
     }
     [Skip] |worker, uid, _now|

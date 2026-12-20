@@ -56,7 +56,7 @@ pub(in crate::rlv2) fn enter_floor(
         }
     }
     if mutation {
-        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
         super::super::caerula_progress::note_symbols(state, current)?;
     }
     if zone != 3 || grade(current) < 2 {
@@ -78,7 +78,7 @@ pub(in crate::rlv2) fn enter_floor(
     if relic == "rogue_2_relic_curse_3" {
         if let Some(detail) = detail.as_ref() {
             super::super::dice::grant_immediate_mutation(state, detail, current, now, relic)?;
-            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+            state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
             super::super::caerula_progress::note_symbols(state, current)?;
         }
     }

@@ -125,20 +125,8 @@ const ROOM_FIELDS: [&str; 11] = [
 ];
 
 fn load_meeting(state: &mut PlayerState) -> Option<(String, Value)> {
-    let rooms = state.get(&["building", "rooms", "MEETING"])?;
-    let map = rooms.as_object()?;
-    let (slot_id, room) = map.iter().next()?;
-    Some((slot_id.clone(), room.clone()))
-}
-
-fn store_room(
-    state: &mut PlayerState,
-    slot_id: &str,
-    field: &str,
-    value: Value,
-) -> Result<(), RuleError> {
-    state.set_value(&["building", "rooms", "MEETING", slot_id, field], value)?;
-    Ok(())
+    let (slot_id, room) = state.object_rows(&["building", "rooms", "MEETING"])?.next()?;
+    Some((slot_id.to_string(), room.to_value()))
 }
 
 fn commit_room(
@@ -148,8 +136,8 @@ fn commit_room(
     new: &Value,
 ) -> Result<(), RuleError> {
     for field in ROOM_FIELDS {
-        let before = old.get(field).cloned().unwrap_or(Value::Null);
-        let after = new.get(field).cloned().unwrap_or(Value::Null);
+        let before = &old[field];
+        let after = &new[field];
         if before == after {
             continue;
         }
@@ -162,7 +150,7 @@ fn commit_room(
                 }
             }
         }
-        store_room(state, slot_id, field, after)?;
+        state.set_value(&["building", "rooms", "MEETING", slot_id, field], after)?;
     }
     Ok(())
 }
@@ -393,11 +381,7 @@ fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
         {
             continue;
         }
-        let insts = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default();
-        for inst in insts.iter().filter_map(Value::as_i64).filter(|id| *id > 0) {
+        for inst in room_members(state, &slot_id) {
             let key = inst.to_string();
             if let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
                 char_ids.push(char_id);
@@ -591,15 +575,7 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
         {
             continue;
         }
-        let members = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default();
-        for inst in members
-            .iter()
-            .filter_map(Value::as_i64)
-            .filter(|id| *id > 0)
-        {
+        for inst in room_members(state, &slot_id) {
             let key = inst.to_string();
             let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
                 continue;
@@ -686,12 +662,13 @@ fn gathering_speed(package: &Package) -> i64 {
         .unwrap_or(100)
 }
 
-fn meeting_members(state: &mut PlayerState, slot: &str) -> Vec<i64> {
+fn room_members(state: &mut PlayerState, slot: &str) -> Vec<i64> {
     state
         .get(&["building", "roomSlots", slot, "charInstIds"])
-        .and_then(|ids| ids.as_array().cloned())
-        .unwrap_or_default()
+        .as_ref()
+        .and_then(Value::as_array)
         .into_iter()
+        .flatten()
         .filter_map(|id| id.as_i64().filter(|id| *id > 0))
         .collect()
 }
@@ -736,7 +713,7 @@ impl SoloConsumption {
         slot: &str,
         enabled_at: i64,
     ) -> Option<Self> {
-        let members = meeting_members(state, slot);
+        let members = room_members(state, slot);
         let mut sole = None;
         for &inst in &members {
             let key = inst.to_string();
@@ -1200,7 +1177,7 @@ fn meeting_speed_at(
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
-    let members = meeting_members(state, slot_id);
+    let members = room_members(state, slot_id);
     if members.is_empty() {
         return Ok(None);
     }
@@ -1334,15 +1311,11 @@ fn meeting_speed_at(
     }
     skill_bonus += hire_clue_bonus(state, package, extra_recruit_slots);
     let total_comfort: i64 = state
-        .get(&["building", "rooms", "DORMITORY"])
-        .and_then(|value| value.as_object().cloned())
-        .map(|rooms| {
-            rooms
-                .values()
-                .map(|room| room.get("comfort").and_then(Value::as_i64).unwrap_or(0))
-                .sum()
-        })
-        .unwrap_or(0);
+        .object_rows(&["building", "rooms", "DORMITORY"])
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, room)| room.get_i64("comfort"))
+        .sum();
     let multiplier = phase_efficiency(level)
         + comfort_clue_bonus(total_comfort)
         + deficit
@@ -1371,23 +1344,18 @@ fn board_of(room: &Value) -> Value {
 }
 
 fn clear_board_entry(room: &mut Value, clue_id: &str) -> bool {
-    let mut board = board_of(room);
-    let mut changed = false;
-    if let Some(map) = board.as_object_mut() {
-        let dead: Vec<String> = map
-            .iter()
-            .filter(|(_, id)| id.as_str() == Some(clue_id))
-            .map(|(ty, _)| ty.clone())
-            .collect();
-        for ty in dead {
-            map.remove(&ty);
-            changed = true;
-        }
+    let Some(map) = room.get_mut("board").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let dead: Vec<String> = map
+        .iter()
+        .filter(|(_, id)| id.as_str() == Some(clue_id))
+        .map(|(ty, _)| ty.clone())
+        .collect();
+    for ty in &dead {
+        map.remove(ty);
     }
-    if changed {
-        room["board"] = board;
-    }
-    changed
+    !dead.is_empty()
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1458,7 +1426,7 @@ pub fn get_daily_clue(
     });
     own.push(clue.clone());
     room["ownStock"] = Value::Array(own);
-    room["dailyReward"] = clue.clone();
+    room["dailyReward"] = clue;
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, constants.output_basic_bonus)?;
     refresh_clue_flag(state, &room)?;
@@ -1537,26 +1505,16 @@ pub fn send_clue_auto(
     constants: &ClueConstants,
     now: i64,
 ) -> Result<SendClueOutcome, RuleError> {
-    let mut outcome = SendClueOutcome::default();
+    let outcome = SendClueOutcome::default();
     let Some((_, room)) = load_meeting(state) else {
         return Ok(outcome);
     };
-    let own = array_of(&room, "ownStock");
-    let Some(first) = own.first() else {
+    let Some(first) = room["ownStock"].as_array().and_then(|own| own.first()) else {
         return Ok(outcome);
     };
-    let clue_id = first
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let friend_id = first
-        .get("uid")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    outcome = send_clue_inner(state, constants, &clue_id, &friend_id, now)?;
-    Ok(outcome)
+    let clue_id = first["id"].as_str().unwrap_or_default();
+    let friend_id = first["uid"].as_str().unwrap_or_default();
+    send_clue_inner(state, constants, clue_id, friend_id, now)
 }
 
 fn giftable_clue(clue: &Value, now: i64) -> bool {
@@ -1676,20 +1634,18 @@ pub fn prepare_clue_gift(
     }
     let (slot_id, old) =
         load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
-    let mut own = old
-        .get("ownStock")
-        .and_then(Value::as_array)
-        .cloned()
+    let mut room = old.clone();
+    let own = room
+        .get_mut("ownStock")
+        .and_then(Value::as_array_mut)
         .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
-    let index = find_clue(&own, clue_id).ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
+    let index = find_clue(own, clue_id).ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
     validate_clue_gift(constants, &own[index], now)?;
     if proven_received_clue(state, &own[index], &source_uid) {
         return Err(RuleError::bad_request("好友赠送的线索不能再次赠送"));
     }
     let mut gift = own.remove(index);
     gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
-    let mut room = old.clone();
-    room["ownStock"] = Value::Array(own);
     commit_room(state, &slot_id, &old, &room)?;
     add_social_point(state, constants.transfer_bonus)?;
     if count_mission {
@@ -1718,14 +1674,12 @@ pub fn accept_clue_gift(
     }
     let (slot_id, old) =
         load_meeting(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
-    let mut receive = match old.get("receiveStock") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(receive)) => receive.clone(),
-        Some(_) => return Err(RuleError::bad_request("线索接收库存无效")),
-    };
-    receive.push(gift.clone());
     let mut room = old.clone();
-    room["receiveStock"] = Value::Array(receive);
+    match room.get_mut("receiveStock") {
+        None | Some(Value::Null) => room["receiveStock"] = Value::Array(vec![gift.clone()]),
+        Some(Value::Array(receive)) => receive.push(gift.clone()),
+        Some(_) => return Err(RuleError::bad_request("线索接收库存无效")),
+    }
     commit_room(state, &slot_id, &old, &room)?;
     refresh_clue_flag(state, &room)
 }
@@ -1949,14 +1903,11 @@ pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> Result<BoardOu
     };
     room["board"] = board;
     for key in ["ownStock", "receiveStock"] {
-        let mut list = array_of(&room, key);
-        let mut touched = false;
-        if let Some(index) = find_clue(&list, &clue_id) {
+        let Some(list) = room.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        if let Some(index) = find_clue(list, &clue_id) {
             list[index]["inUse"] = json!(0);
-            touched = true;
-        }
-        if touched {
-            room[key] = Value::Array(list);
         }
     }
     commit_room(state, &slot_id, &old, &room)?;
@@ -1984,15 +1935,14 @@ pub fn delete_own_clue(
         return Ok(outcome);
     };
     let mut room = old.clone();
-    let own = array_of(&room, "ownStock");
-    if find_clue(&own, clue_id).is_none() {
+    let Some(own) = room.get_mut("ownStock").and_then(Value::as_array_mut) else {
+        return Ok(outcome);
+    };
+    let before = own.len();
+    own.retain(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id));
+    if own.len() == before {
         return Ok(outcome);
     }
-    let kept: Vec<Value> = own
-        .into_iter()
-        .filter(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id))
-        .collect();
-    room["ownStock"] = Value::Array(kept);
     clear_board_entry(&mut room, clue_id);
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, constants.recycle_bonus)?;
@@ -2014,15 +1964,14 @@ pub fn delete_receive_clue(
         return Ok(outcome);
     };
     let mut room = old.clone();
-    let receive = array_of(&room, "receiveStock");
-    if find_clue(&receive, clue_id).is_none() {
+    let Some(receive) = room.get_mut("receiveStock").and_then(Value::as_array_mut) else {
+        return Ok(outcome);
+    };
+    let before = receive.len();
+    receive.retain(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id));
+    if receive.len() == before {
         return Ok(outcome);
     }
-    let kept: Vec<Value> = receive
-        .into_iter()
-        .filter(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id))
-        .collect();
-    room["receiveStock"] = Value::Array(kept);
     clear_board_entry(&mut room, clue_id);
     commit_room(state, &slot_id, &old, &room)?;
     refresh_clue_flag(state, &room)?;

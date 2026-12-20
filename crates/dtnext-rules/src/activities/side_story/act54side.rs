@@ -195,7 +195,7 @@ pub fn compile(package: &Package) -> Option<Config> {
 
 fn load(saved: Option<&Value>) -> Result<Progress, RuleError> {
     match saved.filter(|value| !value.is_null()) {
-        Some(value) => serde_json::from_value(value.clone())
+        Some(value) => Progress::deserialize(value)
             .map_err(|error| RuleError::internal(format!("今日答案存档无效：{error}"))),
         None => Ok(Progress::default()),
     }

@@ -275,7 +275,7 @@ pub(in crate::rlv2) fn finish(
     if update_battle_layers(pkg, current, Some(outcome)) || protected {
         state.set_value(
             &["rlv2", "current", "inventory", "relic"],
-            current["inventory"]["relic"].clone(),
+            &current["inventory"]["relic"],
         )?;
     }
 
@@ -300,7 +300,7 @@ pub(in crate::rlv2) fn finish(
         let count = current["module"]["dice"]["count"].as_i64().unwrap_or(0);
         current["module"]["dice"]["count"] = json!(count.saturating_add(dice));
     }
-    state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    state.set_value(&["rlv2", "current", "module"], &current["module"])?;
     Ok(PostBattle {
         damage: (shield_loss, hp_loss),
         hp: final_hp - combat_hp,

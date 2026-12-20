@@ -8,6 +8,7 @@ use dtnext_rules_core::mission::{
     activity_missions, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MissionDef,
 };
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{AutoChessData, season::state_path};
@@ -541,7 +542,7 @@ pub fn claim_milestones(
             continue;
         }
         let reward =
-            serde_json::from_value::<RewardBundle>(row["rewardItem"].clone()).map_err(|err| {
+            RewardBundle::deserialize(&row["rewardItem"]).map_err(|err| {
                 RuleError::internal(format!("无效的卫戍协议历史功勋奖励 {id}: {err}"))
             })?;
         rewards.push(reward);

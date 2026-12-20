@@ -28,18 +28,28 @@ pub struct Receipt {
 
 impl Receipt {
     fn bounded(mut self) -> Self {
-        self.subject = short(&self.subject);
-        self.action = short(&self.action);
-        self.kind = short(&self.kind);
+        fn shorten(text: &mut String) {
+            let mut remaining = 96;
+            text.retain(|c| {
+                if c.is_control() || remaining == 0 {
+                    return false;
+                }
+                remaining -= 1;
+                true
+            });
+        }
+        shorten(&mut self.subject);
+        shorten(&mut self.action);
+        shorten(&mut self.kind);
         self.shortened |= self.gifts.len() > 24 || self.first.len() > 16 || self.amounts.len() > 8;
         self.gifts.truncate(24);
         self.first.truncate(16);
         self.amounts.truncate(8);
         for (id, _) in self.gifts.iter_mut().chain(&mut self.first) {
-            *id = short(id);
+            shorten(id);
         }
         for (id, _, _) in &mut self.amounts {
-            *id = short(id);
+            shorten(id);
         }
         self
     }
@@ -52,7 +62,7 @@ pub(crate) fn receipts(value: &Value) -> Vec<Receipt> {
         .flatten()
         .rev()
         .take(CAP)
-        .filter_map(|row| serde_json::from_value::<Receipt>(row.clone()).ok())
+        .filter_map(|row| Receipt::deserialize(row).ok())
         .filter(|row| matches!(row.kind.as_str(), "battle" | "draw" | "shop" | "store" | "squad"))
         .map(Receipt::bounded)
         .collect::<Vec<_>>();
@@ -69,12 +79,14 @@ pub fn record(state: &mut PlayerState, mut row: Receipt) -> Result<(), crate::Ru
     row.seq = rows.last().map_or(1, |prev| prev.seq.saturating_add(1));
     rows.push(row.bounded());
     let mut size = 0;
+    let mut encoded = Vec::new();
     let keep = rows
         .iter()
         .rev()
         .take(CAP)
         .take_while(|row| {
-            size += serde_json::to_vec(row).map_or(BYTE_CAP, |b| b.len() + 1);
+            encoded.clear();
+            size += serde_json::to_writer(&mut encoded, row).map_or(BYTE_CAP, |_| encoded.len() + 1);
             size <= BYTE_CAP
         })
         .count();

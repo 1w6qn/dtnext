@@ -4,6 +4,7 @@ use super::super::blackstream_effects::{
 };
 use super::super::blackstream_story::{self as story, BEACON, BLUEPRINT, PACT, PILGRIMAGE};
 use super::super::*;
+use serde::Deserialize;
 use crate::rlv2::map::rogue6::{generate_rogue6_floor, Rogue6FloorOptions, Rogue6Route};
 
 const THEME: &str = "rogue_6";
@@ -252,7 +253,7 @@ pub(in crate::rlv2) fn finish_hunt(
     }
     state.set_value(
         &["rlv2", "current", "map", "zones", &zone_key, "nodes", node],
-        original.clone(),
+        original,
     )?;
     crate::ext::ext_remove(state, HUNT)?;
     if victory {
@@ -449,8 +450,8 @@ pub(in crate::rlv2) fn enter_floor(
         seed(now, THEME, &format!("weather|{map_seed}")),
         roll,
     ).unwrap_or_default();
-    let previous = current.pointer("/module/weather").cloned()
-        .and_then(|value| serde_json::from_value::<Weather>(value).ok()).unwrap_or_default();
+    let previous = current.pointer("/module/weather")
+        .and_then(|value| Weather::deserialize(value).ok()).unwrap_or_default();
     for id in previous.covered_nodes().filter(|id| weather.main_at(id).is_none()) {
         state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
     }
@@ -667,8 +668,7 @@ pub(in crate::rlv2) fn active_weather(current: &Value, zone: i64) -> Weather {
     if (1000..=1005).contains(&zone) {
         current
             .pointer("/module/weather")
-            .cloned()
-            .and_then(|value| serde_json::from_value(value).ok())
+            .and_then(|value| Weather::deserialize(value).ok())
             .unwrap_or_default()
     } else {
         Weather::default()

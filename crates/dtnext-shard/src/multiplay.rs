@@ -37,7 +37,7 @@ impl ShardWorker {
         };
         self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY, durability, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("缺少多维合作内容包"))?;
-            let mut response =
+            let response =
                 multiplay::execute(&mut player.player, package, uid, now, action, args)?;
             if matches!(
                 action,
@@ -49,11 +49,10 @@ impl ShardWorker {
                     | Action::BattleFinish
                     | Action::StartMatch
             ) {
-                let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
-                response["playerDataDelta"] = delta;
+                ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
+            } else {
+                ShardReply::json(&response)
             }
-            let bytes = serde_json::to_vec(&response)?;
-            Ok(ShardReply::plain(bytes))
         })
     }
 }

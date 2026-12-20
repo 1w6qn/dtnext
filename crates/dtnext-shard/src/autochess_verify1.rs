@@ -82,14 +82,12 @@ impl ShardWorker {
                 if reply.get("pushMessage").is_none() {
                     reply["pushMessage"] = json!([]);
                 }
-                let delta = player.take_delta_part_with_forced(&[&[
-                    "activity",
-                    autochess_verify1::FAMILY,
-                    autochess_verify1::ID,
-                ]]);
-                reply["playerDataDelta"] =
-                    dtnext_json::from_str(&format!("{{{delta}}}"))?;
-                ShardReply::json(&reply)
+                ShardReply::json_with_delta(
+                    &reply,
+                    &mut player.player,
+                    &[&["activity", autochess_verify1::FAMILY, autochess_verify1::ID]],
+                    "无效的卫戍协议响应",
+                )
             },
         )
     }

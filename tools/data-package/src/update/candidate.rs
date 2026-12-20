@@ -108,11 +108,13 @@ fn stage_package(
                 schemas.join("gacha_table.json").display()
             );
         }
-        let version: Value = if let Some(game) = installed {
-            game.version.clone()
+        let remote_version;
+        let version: &Value = if let Some(game) = installed {
+            &game.version
         } else {
             eprintln!("DTNEXT-PHASE 正在检查官方资源版本。");
-            dtnext_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?
+            remote_version = dtnext_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
+            &remote_version
         };
         let observed = version["clientVersion"].as_str();
         if let Some(expected) = &cfg.client_version {
@@ -136,23 +138,27 @@ fn stage_package(
             }
         }
         let assets = cfg.assets_url.replace("{resVersion}", res);
-        let hot_bytes = if let Some(game) = installed {
-            game.bytes.clone()
+        enum BundleSource<'a> {
+            Installed(&'a installed::Installed),
+            Remote(Value),
+        }
+        let downloaded;
+        let (hot_bytes, source) = if let Some(game) = installed {
+            (game.bytes.as_slice(), BundleSource::Installed(game))
         } else {
             eprintln!("DTNEXT-PHASE 正在读取资源清单。");
-            get(client, &format!("{}/hot_update_list.json", assets.trim_end_matches('/')), MAX_JSON, cfg.retries)?
-        };
-        let hot: Value = dtnext_json::from_slice(&hot_bytes)?;
-        if let Some(v) = hot["versionId"].as_str() {
-            if v != res {
+            downloaded = get(client, &format!("{}/hot_update_list.json", assets.trim_end_matches('/')), MAX_JSON, cfg.retries)?;
+            let hot: Value = dtnext_json::from_slice(&downloaded)?;
+            if hot["versionId"].as_str().is_some_and(|v| v != res) {
                 bail!("hot_update_list version does not match resVersion");
             }
-        }
-        let hot_hash = resources::sha256(&hot_bytes);
+            (downloaded.as_slice(), BundleSource::Remote(hot))
+        };
+        let hot_hash = resources::sha256(hot_bytes);
         let inputs = excel_inputs(&schemas, &hot_hash, installed)?;
         let fingerprint = resources::sha256(&inputs);
         let hot_path = stage.join("hot_update_list.json");
-        fs::write(&hot_path, &hot_bytes)?;
+        fs::write(&hot_path, hot_bytes)?;
         let mut reused = reuse_excel(update.baseline.as_ref(), stage, &fingerprint, manifest)?;
         if !reused {
             if let Some(previous) = installed
@@ -162,15 +168,18 @@ fn stage_package(
             }
         }
         if !reused {
-            if let Some(game) = installed {
-                game.build(&hot_path, stage)?;
-                eprintln!("DTNEXT-PHASE 已读完安装表包，正在构建和校验。");
-            } else {
-                let bundle_dir = update.cache.join("bundles");
-                let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
-                eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建和校验内容包。");
-                crate::package::build(&bundle_dir, &hot_path, stage)?;
-                dtnext_log::diagnostic!("excel: downloaded={count} cached={cached} res_version={res}");
+            match source {
+                BundleSource::Installed(game) => {
+                    game.build(&hot_path, stage)?;
+                    eprintln!("DTNEXT-PHASE 已读完安装表包，正在构建和校验。");
+                }
+                BundleSource::Remote(hot) => {
+                    let bundle_dir = update.cache.join("bundles");
+                    let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
+                    eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建和校验内容包。");
+                    crate::package::build(&bundle_dir, &hot_path, stage)?;
+                    dtnext_log::diagnostic!("excel: downloaded={count} cached={cached} res_version={res}");
+                }
             }
             let mut packages: Vec<_> =
                 fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
@@ -199,7 +208,7 @@ fn stage_package(
         manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);
         fs::write(
             stage.join("version.json"),
-            serde_json::to_vec_pretty(&version)?,
+            serde_json::to_vec_pretty(version)?,
         )?;
         fs::write(stage.join("excel-input.json"), inputs)?;
         manifest.files.insert("hot_update_list.json".into(), hot_hash);
@@ -247,7 +256,7 @@ fn cache_bundles(
             bail!("invalid anon bundle name");
         }
         let file = format!("anon_{stem}.dat");
-        if !names.insert(file.clone()) {
+        if !names.insert(stem) {
             bail!("duplicate bundle name");
         }
         let size = bundle["totalSize"]

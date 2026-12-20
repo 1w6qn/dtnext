@@ -256,11 +256,11 @@ async fn handle_inner(
     state: Arc<ServerState>,
     draft: &mut crate::capture::CaptureDraft,
 ) -> Result<PlayerResponse, Infallible> {
-    let method = req.method().clone();
+    let method = req.method();
 
     let request_path = req.uri().path();
-    let Some(endpoint) = contract_endpoint(&method, request_path) else {
-        return Ok(not_found(&method, request_path));
+    let Some(endpoint) = contract_endpoint(method, request_path) else {
+        return Ok(not_found(method, request_path));
     };
     let path = endpoint.path;
     let post = match endpoint.route {
@@ -269,7 +269,7 @@ async fn handle_inner(
             return Ok(handlers::dispatch_get(get, ctx, req.uri().query().unwrap_or_default()).await);
         }
         Some(Route::Post(post)) => post,
-        None => return Ok(not_found(&method, path)),
+        None => return Ok(not_found(method, path)),
     };
 
     let uid = if endpoint.auth {
@@ -313,13 +313,16 @@ async fn handle_inner(
     };
     let external = path.starts_with("/pay/external/");
     let payment_request = external || matches!(post, PostRoute::Payments(Payments::CreateOrder | Payments::CreateOrderV2));
-    let external_headers = payment_request.then(|| req.headers().clone());
     let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);
     let sdk_sensitive = handlers::account::is_account_handler(post);
-    let loginout_secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode == crate::AuthMode::Managed)
-        .then(|| req.headers().get("secret").cloned())
-        .flatten();
+    let (incoming, loginout_secret, external_headers) = {
+        let (mut parts, incoming) = req.into_parts();
+        let secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode == crate::AuthMode::Managed)
+            .then(|| parts.headers.remove("secret"))
+            .flatten();
+        (incoming, secret, payment_request.then_some(parts.headers))
+    };
     let limit = if sdk_sensitive {
         8 * 1024
     } else if payment_request || is_appstore_payment(post) {
@@ -334,7 +337,7 @@ async fn handle_inner(
         POST_BODY_LIMIT
     };
     // 完整消费正常请求体以保留 HTTP/1.1 keep-alive。
-    let Some(body) = read_body(req.into_body(), limit).await else {
+    let Some(body) = read_body(incoming, limit).await else {
         let mut response = bad_request();
         response.headers_mut().insert(
             hyper::header::CONNECTION,

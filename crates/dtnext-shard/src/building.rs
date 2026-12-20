@@ -6,16 +6,14 @@ use dtnext_state::PlayerState;
 use crate::resources::ShardResources;
 
 pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
-    player
-        .object_keys(&["building", "roomSlots"])
-        .unwrap_or_default()
-        .iter()
-        .any(|slot| {
-            player
-                .get(&["building", "roomSlots", slot, "charInstIds"])
-                .and_then(|ids| ids.as_array().cloned())
-                .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(target)))
+    player.object_rows(&["building", "roomSlots"]).is_some_and(|mut rooms| {
+        rooms.any(|(_, room)| {
+            let Some(serde_json::Value::Array(ids)) = room.get_value("charInstIds") else {
+                return false;
+            };
+            ids.iter().any(|id| id.as_i64() == Some(target))
         })
+    })
 }
 
 pub(super) fn apply_workshop(

@@ -2,6 +2,7 @@ use dtnext_data::Package;
 use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
@@ -150,7 +151,7 @@ impl<'a> Activities<'a> {
             .flatten();
         let obsidian_entry = pending
             .get("obsidian")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
+            .and_then(|value| ObsidianBattleEntry::deserialize(value).ok());
         Some(Self {
             package,
             pending,

@@ -477,7 +477,7 @@ pub(in crate::rlv2) fn retreat(
                 .unwrap_or(Value::Null);
         }
     }
-    state.set_value(&["rlv2", "current", "player"], player.clone())?;
+    state.set_value(&["rlv2", "current", "player"], &*player)?;
     ext_remove(state, &["rlv2", "battle"])?;
     Ok(true)
 }

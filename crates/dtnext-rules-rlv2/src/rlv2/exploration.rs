@@ -909,7 +909,7 @@ pub(super) fn move_to_event(
         let inventory_before = current["inventory"].clone();
         super::caerula_combat::enter_nonbattle(state, pkg, &detail, &mut current, zone, node_type, now)?;
         if current["inventory"] != inventory_before {
-            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
         }
     }
     let mut player = current
@@ -962,7 +962,7 @@ pub(super) fn move_to_event(
     if theme == super::sarkaz_mechanics::THEME {
         for section in ["inventory", "troop"] {
             if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
-                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+                state.set_value(&["rlv2", "current", section], &current[section])?;
             }
         }
     }
@@ -975,10 +975,10 @@ pub(super) fn move_to_event(
     }
     if let Some((buff, inventory)) = phantom_before {
         if current["buff"] != buff {
-            state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+            state.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
         }
         if current["inventory"] != inventory {
-            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
         }
     }
     Ok(())

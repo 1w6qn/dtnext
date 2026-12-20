@@ -415,7 +415,7 @@ pub(crate) fn medal_progress(
                 *id != excluded
                     && scores
                         .get(*id)
-                        .and_then(|value| serde_json::from_value::<Score>(value.clone()).ok())
+                        .and_then(|value| Score::deserialize(value).ok())
                         .is_some_and(|score| score.net() >= min_net)
             })
             .count() as i64,

@@ -508,9 +508,9 @@ pub(in crate::rlv2) fn finish_initial_event(
     candidate.set_value(&["rlv2", "current", "player"], player)?;
     candidate.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
-    candidate.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    candidate.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     *state = candidate;
     Ok(true)
 }

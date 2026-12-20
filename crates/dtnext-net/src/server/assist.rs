@@ -39,7 +39,11 @@ impl AssistRefresh {
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !cache.contains_key(uid) && cache.len() >= 8192 {
+        if let Some(cached) = cache.get_mut(uid) {
+            cached.last_used = now;
+            return Arc::clone(&cached.entry);
+        }
+        if cache.len() >= 8192 {
             cache.retain(|_, cached| Arc::strong_count(&cached.entry) > 1
                 || now.saturating_sub(cached.last_used) < 600);
             if cache.len() >= 8192 {
@@ -62,14 +66,11 @@ impl AssistRefresh {
 
 impl RefreshEntry {
     fn view(&mut self, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
-        if !self.quest_seen {
-            self.quest_seen = true;
-            self.last_battle = battle.clone();
-        }
-        if self.last_battle != battle {
+        if self.quest_seen && self.last_battle != battle {
             self.rotation = self.rotation.wrapping_add(1);
-            self.last_battle = battle;
         }
+        self.quest_seen = true;
+        self.last_battle = battle;
         if ask && now >= self.allow_ask {
             if self.last_refresh.is_none_or(|last| now.saturating_sub(last) >= 600) {
                 self.consecutive = 0;
@@ -142,18 +143,17 @@ pub(super) async fn quest_list(
         Ok(profiles) => profiles,
         Err(out) => return out,
     };
-    let ids: Vec<String> = profiles
+    let ids: BTreeSet<_> = profiles
         .iter()
         .flat_map(slots)
         .filter(|(_, base, _)| !excluded.contains(*base))
-        .map(|(_, _, form)| form.to_owned())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .map(|(_, _, form)| form)
         .collect();
     let (professions, limit): (Vec<Option<String>>, usize) = if ids.is_empty() {
         (Vec::new(), 0)
     } else {
-        match send_to_shard(state, uid, now, player_ops::battle::QuestCharProfessions { char_ids: ids.clone() })
+        let char_ids = ids.iter().map(|&id| id.to_owned()).collect();
+        match send_to_shard(state, uid, now, player_ops::battle::QuestCharProfessions { char_ids })
         .await
         {
             Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
@@ -164,9 +164,9 @@ pub(super) async fn quest_list(
         }
     };
     let allowed: BTreeSet<_> = ids
-        .iter()
+        .into_iter()
         .zip(professions.iter())
-        .filter_map(|(id, actual)| (actual.as_deref() == Some(profession)).then_some(id.as_str()))
+        .filter_map(|(id, actual)| (actual.as_deref() == Some(profession)).then(|| id.to_owned()))
         .collect();
     let mut used = BTreeSet::new();
     let (mut normal, mut stars) = (Vec::new(), Vec::new());
@@ -187,6 +187,7 @@ pub(super) async fn quest_list(
             list.push(profile);
         }
     }
+    let mut local: Vec<&Value> = Vec::new();
     if normal.is_empty() && stars.is_empty() {
         if let Some(catalog) = state.local_quest_assists(uid) {
             if let Some(offers) = catalog.professions.get(profession) {
@@ -194,17 +195,22 @@ pub(super) async fn quest_list(
                     .filter(|offer| slots(offer).next().is_some_and(|(_, base, _)| !excluded.contains(base)))
                     .collect();
                 if !available.is_empty() {
-                    normal.extend(available.iter().cycle().skip(rotation % available.len())
+                    local.extend(available.iter().cycle().skip(rotation % available.len())
                         .take(available.len().min(catalog.display_limit))
-                        .map(|&profile| profile.clone()));
+                        .copied());
                 }
             }
         }
     }
+    let normal = if local.is_empty() {
+        serde_json::to_vec(&normal)
+    } else {
+        serde_json::to_vec(&local)
+    }.expect("JSON assist list");
     let response = json_ok(
         dtnext_contract::response::quest_get_assist_list_body(
-            &allow_ask.to_string().into_bytes(),
-            &serde_json::to_vec(&normal).expect("JSON assist list"),
+            allow_ask.to_string().as_bytes(),
+            &normal,
             &serde_json::to_vec(&stars).expect("JSON star assist list"),
         ),
     );
@@ -284,7 +290,7 @@ async fn providers(
         let excluded = friends.iter().map(|friend| friend.uid.as_str())
             .chain(std::iter::once(uid));
         let offset = if ticket { rotation.wrapping_mul(64) } else { rotation };
-        let mut candidates: Vec<_> = select_strangers(&registered, excluded, offset, 64)
+        let candidates = select_strangers(&registered, excluded, offset, 64)
             .map(|other| {
                 Provider {
                     uid: other.clone(),
@@ -293,13 +299,13 @@ async fn providers(
                     starred: false,
                     pending: social.has_request(other, uid) || social.has_request(uid, other),
                 }
-            }).collect();
+            });
         let mut friends: Vec<_> = friends
-            .into_iter()
+            .iter()
             .filter(|friend| friend.uid != uid)
             .map(|friend| Provider {
-                uid: friend.uid,
-                alias: (!friend.alias.is_empty()).then_some(friend.alias),
+                uid: friend.uid.clone(),
+                alias: (!friend.alias.is_empty()).then(|| friend.alias.clone()),
                 friend: true,
                 starred: friend.star,
                 pending: false,
@@ -310,7 +316,7 @@ async fn providers(
         let ordinary = &mut friends[first_normal..];
         let len = ordinary.len().max(1);
         ordinary.rotate_left(rotation % len);
-        friends.append(&mut candidates);
+        friends.extend(candidates);
         friends
     });
     let mut profiles = Vec::new();
@@ -319,7 +325,7 @@ async fn providers(
         let calls = batch.iter().map(|candidate| {
             send_to_shard(state, &candidate.uid, now, player_ops::social::SocialProfile {
                 context: None,
-                sort_keys: Vec::new(),
+                sort_keys: Arc::default(),
                 nickname: None,
             })
         });
@@ -329,30 +335,27 @@ async fn providers(
                 Some(Err(err)) if err.status == 400 => continue,
                 out => return Err(shard_reply(out, 200)),
             };
-            let profile: Value =
+            let mut profile: Value =
                 dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())?;
             if slots(&profile).next().is_none() {
                 continue;
             }
-            profiles.push(json!({
+            let mut offer = json!({
                 "uid": candidate.uid,
-                "nickName": profile["nickName"],
-                "nickNumber": profile["nickNumber"],
-                "serverName": profile["serverName"],
-                "level": profile["level"],
-                "avatar": profile["avatar"],
-                "secretary": profile["secretary"],
-                "secretarySkinId": profile["secretarySkinId"],
-                "secretarySkinSp": profile["secretarySkinSp"],
-                "lastOnlineTime": profile["lastOnlineTime"],
-                "recentVisited": profile["recentVisited"],
                 "aliasName": candidate.alias,
                 "isFriend": candidate.friend,
                 "isStarFriend": candidate.starred,
                 "canRequestFriend": !candidate.friend && !candidate.pending
                     && profile["friendPrivate"].as_bool() != Some(true),
-                "assistCharList": profile["assistCharList"],
-            }));
+            });
+            for key in [
+                "nickName", "nickNumber", "serverName", "level", "avatar", "secretary",
+                "secretarySkinId", "secretarySkinSp", "lastOnlineTime", "recentVisited",
+                "assistCharList",
+            ] {
+                offer[key] = profile[key].take();
+            }
+            profiles.push(offer);
         }
     }
     Ok(profiles)

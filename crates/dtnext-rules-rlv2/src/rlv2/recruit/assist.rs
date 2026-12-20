@@ -475,16 +475,16 @@ fn recruit_assist_char_inner(
     }
     crate::rlv2::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
-        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+        state.set_value(&["rlv2", "current", "module"], &current["module"])?;
     }
 
     remove_recruit_pending(&mut player, ticket_index);
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
-    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     crate::rlv2::sarkaz_mechanics::refresh_troop(state, pkg)?;
     scrap::on_recruit(state)?;
     crate::rlv2::training::recruit(state, &current, &result, candle)?;

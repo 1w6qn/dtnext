@@ -302,7 +302,7 @@ pub fn submission(
             Submission::Standard
         });
     };
-    let run: Run = serde_json::from_value(raw.clone())
+    let run = Run::deserialize(raw)
         .map_err(|error| RuleError::internal(format!("连续代理凭证无效：{error}")))?;
     if !(2..=MAX_ROUNDS).contains(&run.count)
         || !(0..run.count).contains(&run.index)

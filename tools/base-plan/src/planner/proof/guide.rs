@@ -54,7 +54,7 @@ fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &m
             continue;
         }
         let mut candidates = Vec::new();
-        for &(id, skills) in model.shortlist.get(&r.kind).into_iter().flatten() {
+        for &(id, skills) in model.shortlist.get(r.kind.as_str()).into_iter().flatten() {
             if skills == 0 || busy.contains(&id) {
                 continue;
             }
@@ -507,7 +507,7 @@ impl Guide {
             .filter(|r| r.auto_assignment && r.kind != "DORMITORY")
         {
             let team = &teams[&r.id];
-            for &(id, skills) in model.shortlist.get(&r.kind).into_iter().flatten() {
+            for &(id, skills) in model.shortlist.get(r.kind.as_str()).into_iter().flatten() {
                 if skills == 0 || team.contains(&id) {
                     continue;
                 }

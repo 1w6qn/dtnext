@@ -214,7 +214,7 @@ fn apply_diy_solution(
         }
         state.set_value(
             &["building", "rooms", "MEETING", room_slot_id, "diySolution"],
-            solution.clone(),
+            solution,
         )?;
         out.applied = true;
         out.room_found = true;
@@ -239,7 +239,7 @@ fn apply_diy_solution(
     }
     state.set_value(
         &["building", "rooms", &room_type, room_slot_id, "diySolution"],
-        solution.clone(),
+        solution,
     )?;
     state.set_i64(
         &["building", "rooms", &room_type, room_slot_id, "comfort"],

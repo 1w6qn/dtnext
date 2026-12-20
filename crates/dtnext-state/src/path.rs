@@ -271,12 +271,13 @@ impl PlayerState {
         Ok(())
     }
 
-    pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
+    pub fn set_value(&mut self, path: &[&str], value: impl std::borrow::Borrow<Value>) -> Result<bool> {
         ensure_unowned_write(path)?;
+        let value = value.borrow();
         if let [key] = path {
-            return self.replace_partition(key, serde_json::to_vec(&value)?);
+            return self.replace_partition(key, serde_json::to_vec(value)?);
         }
-        self.set_leaf(path, Val::from_json(&value))
+        self.set_leaf(path, Val::from_json(value))
     }
 
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {

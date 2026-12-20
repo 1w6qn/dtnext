@@ -39,7 +39,7 @@ pub(super) fn open_phantom_bank(
     }
     if !already_open {
         bank["show"] = json!(true);
-        state.set_value(&["rlv2", "outer", "rogue_1", "bank"], bank.clone())?;
+        state.set_value(&["rlv2", "outer", "rogue_1", "bank"], &bank)?;
     }
     let max = detail.table("GameConst").and_then(|row| row.i64("BankMaxGold")).unwrap_or(999);
     shop["bank"]["open"] = json!(true);

@@ -385,9 +385,8 @@ pub fn battle_finish(
     tables.enabled_day()?;
     let mut root = archive_root(state)?;
     let pending = root
-        .get(PENDING)
-        .filter(|value| value.is_object())
-        .cloned()
+        .remove(PENDING)
+        .filter(Value::is_object)
         .ok_or_else(|| RuleError::bad_request("没有可结算的初代危机合约归档战斗"))?;
     if required_str(&pending, "activityId")? != ACTIVITY_ID {
         return Err(RuleError::bad_request("初代危机合约归档战斗模式不符"));
@@ -398,10 +397,9 @@ pub fn battle_finish(
         .ok()
         .filter(|day| (1..=LAST_BATTLE_DAY).contains(day))
         .ok_or_else(|| RuleError::internal("初代危机合约归档凭证日期非法"))?;
-    let runes: Vec<String> = serde_json::from_value(
+    let runes = Vec::<String>::deserialize(
         pending
             .get("runes")
-            .cloned()
             .ok_or_else(|| RuleError::internal("初代危机合约归档凭证缺少 runes"))?,
     )
     .map_err(|_| RuleError::internal("初代危机合约归档凭证 runes 形状非法"))?;
@@ -446,7 +444,6 @@ pub fn battle_finish(
         from: previous_score,
         to: next_score,
     };
-    root.remove(PENDING);
     root.insert(
         "last".to_string(),
         json!({

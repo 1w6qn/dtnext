@@ -1189,9 +1189,9 @@ fn advance_after_exit(
         let id = current["map"]["zones"][entered.to_string()]["id"].as_str().unwrap_or_default();
         let id = if recalled && id == "zone_4" { "zone_4_1" } else { id }.to_owned();
         pushes.extend(super::blackstream_relics::triggers::enter_floor(state, pkg, current, player, &id, now)?);
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
         if super::blackstream_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
-            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+            state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
         }
         if !recalled {
             super::training::pass_zone(state, current, zone)?;
@@ -1214,7 +1214,7 @@ fn advance_after_exit(
         super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         super::sarkaz_mechanics::on_floor(state, pkg, current, player, next_zone, now)?;
         super::blackstream_expedition::prepare_sarkaz_return(state, pkg, current)?;
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
     } else if theme == "rogue_2" {
         super::caerula_archive::floor(state, pkg, current, player, zone)?;
         super::caerula_combat::cross_floor(state, current, player, zone)?;
@@ -1302,7 +1302,7 @@ fn advance_after_exit(
             super::sami_progress::enter_zone(state, pkg, current, next_zone);
             super::sami_chaos::record_changes(state, pkg, current, now)?;
             super::sami_story::prepare_expedition_return(state, pkg, current, next_zone, now)?;
-            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
             run_counter_add(state, &["passedZones"], 1);
             let seq = next_event_index(state)?;
             events.push(json!({
@@ -1318,8 +1318,8 @@ fn advance_after_exit(
                 run_counter_add(state, &["passedZone3"], 1);
             }
             floor_pushes.extend(super::caerula_difficulty::enter_floor(state, pkg, current, next_zone, now)?);
-            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
-            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
             let san = current
                 .get("module")
                 .and_then(|module| module.get("san"))
@@ -2589,7 +2589,7 @@ fn select_choice_inner(
     if theme == super::sarkaz_mechanics::THEME {
         map_changed |= current.get("map") != map_before.as_ref();
         if current.get("troop") != troop_before.as_ref() {
-            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+            state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
         }
     }
     if theme == "rogue_1" {
@@ -2628,7 +2628,7 @@ fn select_choice_inner(
     }
     if let Some(before) = caerula_troop_before {
         if current["troop"] != before {
-            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+            state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
         }
     }
     Ok(SelectChoiceOutcome {

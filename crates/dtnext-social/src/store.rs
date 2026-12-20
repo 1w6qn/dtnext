@@ -1,6 +1,6 @@
 //! 跨玩家社交关系：按账号行原子落盘，发布成功前读者仍看见上一版关系。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -115,8 +115,8 @@ impl Relations {
         request_limit: usize,
     ) -> io::Result<Result<CommittedEdit, SocialReject>> {
         self.write(move |db| {
-            let original = db.read(|graph| {
-                std::iter::once(uid.as_str())
+            let mut candidate = db.read(|graph| SocialState {
+                players: std::iter::once(uid.as_str())
                     .chain(edit.peer_row())
                     .filter_map(|id| {
                         graph
@@ -124,11 +124,8 @@ impl Relations {
                             .get(id)
                             .map(|player| (id.to_owned(), player.clone()))
                     })
-                    .collect::<BTreeMap<_, _>>()
+                    .collect(),
             });
-            let mut candidate = SocialState {
-                players: original.clone(),
-            };
             let mut committed = match edit.apply(&mut candidate, &uid, now, limits, request_limit) {
                 Ok(outcome) => CommittedEdit {
                     outcome,
@@ -136,25 +133,30 @@ impl Relations {
                 },
                 Err(reject) => return Ok(Err(reject)),
             };
-            candidate
-                .players
-                .retain(|id, player| original.get(id) != Some(player));
+            // writer 持有到发布结束，比较时仍可借用同一版关系。
+            db.read(|graph| {
+                candidate.players.retain(|id, player| {
+                    let original = graph.players.get(id);
+                    if original == Some(player) {
+                        return false;
+                    }
+                    let old_inbox = original.map(|p| p.requests.as_slice()).unwrap_or_default();
+                    if old_inbox != player.requests.as_slice() {
+                        committed.recipients.push((id.clone(), player.requests.is_empty()));
+                    }
+                    true
+                });
+            });
             if candidate.players.is_empty() {
                 return Ok(Ok(committed));
             }
-            let mut rows = vec![(LAYOUT_ROW.to_owned(), LAYOUT.to_vec())];
+            let mut rows = Vec::with_capacity(1 + candidate.players.len() + committed.recipients.len());
+            rows.push((LAYOUT_ROW.to_owned(), LAYOUT.to_vec()));
             for (id, player) in &candidate.players {
                 rows.push((format!("{PLAYER_PREFIX}{id}"), serde_json::to_vec(player).map_err(invalid)?));
-                let old_inbox = original
-                    .get(id)
-                    .map(|p| p.requests.as_slice())
-                    .unwrap_or_default();
-                if old_inbox != player.requests.as_slice() {
-                    rows.push((format!("{FLAG_PREFIX}{id}"), Vec::new()));
-                    committed
-                        .recipients
-                        .push((id.clone(), player.requests.is_empty()));
-                }
+            }
+            for (id, _) in &committed.recipients {
+                rows.push((format!("{FLAG_PREFIX}{id}"), Vec::new()));
             }
             db.store.aux_apply_durable(&rows, &[]).map_err(io_error)?;
             let mut state = db.inner.write().unwrap_or_else(|error| error.into_inner());

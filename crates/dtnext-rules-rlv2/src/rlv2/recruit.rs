@@ -481,7 +481,7 @@ fn recruit_char_inner(
         );
     }
     if current["module"] != module_before {
-        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+        state.set_value(&["rlv2", "current", "module"], &current["module"])?;
     }
     remove_recruit_pending(&mut player, ticket_index);
     current["player"] = player;

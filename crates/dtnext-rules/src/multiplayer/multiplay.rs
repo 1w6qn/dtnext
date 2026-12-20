@@ -4,6 +4,7 @@ mod squad;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
@@ -185,9 +186,9 @@ fn record_scene(
         return Err(RuleError::bad_request("多维合作战斗结算已过期"));
     }
     if args["eligible"].as_bool() == Some(true) {
-        let floor = serde_json::from_value(args["floor"].clone())
+        let floor = Deserialize::deserialize(&args["floor"])
             .map_err(|_| RuleError::bad_request("无效的多维合作楼层"))?;
-        let counters = serde_json::from_value(args["counters"].clone())
+        let counters = Deserialize::deserialize(&args["counters"])
             .map_err(|_| RuleError::bad_request("无效的多维合作战报"))?;
         record_battle(
             state,

@@ -84,18 +84,23 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
     if state.auth_mode == AuthMode::Single || !matches!(id, "act20side" | "act20sre") {
         return Vec::new();
     }
-    let mut friends = state.social.read(|social| social.friends(uid));
     let mut order = DefaultHasher::new();
     (uid, dtnext_rules::social::daily_start(now)).hash(&mut order);
     let first = order.finish() as usize;
-    if !friends.is_empty() {
-        let offset = first % friends.len();
-        friends.rotate_left(offset);
-    }
+    let (probes, friends) = state.social.read(|social| {
+        let friends = social.friends(uid);
+        let offset = first % friends.len().max(1);
+        let probes = (offset..friends.len()).chain(0..offset)
+            .filter(|&index| friends[index].uid != uid)
+            .take(CANDIDATE_PROBES)
+            .map(|index| (index, friends[index].alias.clone()))
+            .collect::<Vec<_>>();
+        (probes, social.friend_ids(uid))
+    });
     let mut candidates = Vec::new();
-    for friend in friends.iter().filter(|friend| friend.uid != uid).take(CANDIDATE_PROBES) {
-        if let Some(mut candidate) = exhibition_profile(state, &friend.uid, id, now).await {
-            candidate["businessCard"]["aliasName"] = json!(friend.alias);
+    for (index, alias) in probes {
+        if let Some(mut candidate) = exhibition_profile(state, &friends[index], id, now).await {
+            candidate["businessCard"]["aliasName"] = Value::String(alias);
             candidate["businessCard"]["isFriend"] = json!(true);
             candidate["businessCard"]["canRequestFriend"] = json!(false);
             candidates.push(candidate);
@@ -107,7 +112,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
     let Some(registered) = state.router.registered_social_ids() else {
         return candidates;
     };
-    let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
+    let excluded = friends.iter().map(String::as_str).chain(std::iter::once(uid));
     for other in select_strangers(&registered, excluded, first, CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, other, id, now).await {
             let social_store = &state.social;

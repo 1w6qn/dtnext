@@ -199,7 +199,7 @@ impl Rules {
     pub(in crate::game_modes::crisis) fn load(document: &mut Value) -> anyhow::Result<Self> {
         let rules = match document.get("serverRules") {
             Some(raw) => {
-                serde_json::from_value::<Self>(raw.clone()).context("危机合约 V1 serverRules")?
+                Self::deserialize(raw).context("危机合约 V1 serverRules")?
             }
             None => Self::default(),
         };
@@ -502,8 +502,7 @@ fn valid_item(item: &RewardBundle) -> bool {
 }
 
 fn validate_reward(entry: &Value) -> anyhow::Result<()> {
-    let reward: Reward =
-        serde_json::from_value(entry.clone()).context("危机合约 V1 奖励形状非法")?;
+    let reward = Reward::deserialize(entry).context("危机合约 V1 奖励形状非法")?;
     ensure!(
         (0..=i64::from(i32::MAX)).contains(&reward.shop_coin)
             && (0..=i64::from(i32::MAX)).contains(&reward.rune_coin)

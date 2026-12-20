@@ -1,5 +1,6 @@
 use dtnext_rules_core::report::battle_stats_payload;
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::super::FAIL_STATE;
@@ -41,8 +42,8 @@ impl Battle<'_> {
         }
         if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
             let (_, extra_info, _) = battle_stats_payload(report);
-            let accessories: Vec<String> =
-                serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
+            let accessories =
+                Vec::<String>::deserialize(&pending["cartParts"]).unwrap_or_default();
             crate::activities::missions::record_act20side_battle(
                 state,
                 package,

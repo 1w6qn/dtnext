@@ -75,7 +75,7 @@ pub fn expedition_choice(
         }
         troop["expedition"] = json!([inst]);
         troop["expeditionDetails"][inst] = json!(order);
-        state.set_value(&["rlv2", "current", "troop"], troop.clone())?;
+        state.set_value(&["rlv2", "current", "troop"], &*troop)?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
@@ -180,7 +180,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
     current["troop"]["hasExpeditionReturn"] = json!(true);
-    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     Ok(())
 }
 
@@ -284,10 +284,10 @@ pub(in crate::rlv2) fn on_new_floor(
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails", &inst])?;
     troop["expeditionReturn"] = json!({"charList":[{"instId":inst,"isUpgrade":upgraded,"isCure":false,"isCandle":false}],"rewards":rewards});
     troop["hasExpeditionReturn"] = json!(true);
-    state.set_value(&["rlv2", "current", "troop"], troop.clone())?;
+    state.set_value(&["rlv2", "current", "troop"], &*troop)?;
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
     Ok(pushes)
 }

@@ -62,9 +62,9 @@ impl Model<'_> {
         Ok(result)
     }
 
-    fn refresh_trade(&self, state: &mut PlayerState, slot: &String, now: i64) -> Result<()> {
+    fn refresh_trade(&self, state: &mut PlayerState, slot: &str, now: i64) -> Result<()> {
         rules::recompute_char_scales_at(state, self.tick.package, now)?;
-        rules::refresh_trading_timeline(state, self.tick.trading, std::slice::from_ref(slot), now)?;
+        rules::refresh_trading_timeline(state, self.tick.trading, &[slot], now)?;
         Ok(())
     }
 
@@ -72,7 +72,7 @@ impl Model<'_> {
         &self,
         state: &mut PlayerState,
         now: i64,
-        slot: &String,
+        slot: &str,
         id: i64,
     ) -> Result<Option<rules::trading::DeliveredOrder>> {
         let mut outcome = rules::delivery_order(state, self.tick.package, now, slot, Some(id))?;
@@ -86,7 +86,7 @@ impl Model<'_> {
     pub(super) fn accelerate_trade(
         &self,
         state: &mut PlayerState,
-        slot: &String,
+        slot: &str,
         id: i64,
         cost: i64,
         now: i64,

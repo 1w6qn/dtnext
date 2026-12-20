@@ -1887,7 +1887,7 @@ fn execute_route(
     } else {
         candidate.set_value(
             &["rlv2", "current", "player", "cursor", "position"],
-            plan.destination.clone(),
+            &plan.destination,
         )?;
         None
     };

@@ -4753,7 +4753,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::Lenient;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
                 client_version: body.project_string(&["clientVersion"]),
@@ -4774,7 +4774,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -4802,7 +4802,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.string(&["stageId"])?,
                 use_practice_ticket: body.bool(&["usePracticeTicket"])?,
@@ -4827,7 +4827,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -4844,7 +4844,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 area_id: body.required_string(&["areaId"])?,
@@ -4861,7 +4861,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -4878,7 +4878,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 area_id: body.required_string(&["areaId"])?,
@@ -4897,7 +4897,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 melody_id: body.required_string(&["melodyId"])?,
@@ -4915,7 +4915,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -4933,7 +4933,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 fragments: body.required_string_list(&["fragments"])?,
@@ -4951,7 +4951,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["actId"])?,
             })
@@ -4968,7 +4968,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.project_string(&["actId"]),
                 taste_choice: body.project_i64(&["tasteChoice"]),
@@ -4986,7 +4986,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 flag: body.required_string(&["flag"])?,
@@ -5004,7 +5004,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 pool_idx: body.required_i64(&["poolIdx"])?,
@@ -5022,7 +5022,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 board_idx: body.required_i64(&["boardIdx"])?,
@@ -5040,7 +5040,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 board_idx: body.required_i64(&["boardIdx"])?,
@@ -5059,7 +5059,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 org_id: body.string(&["orgId"])?,
@@ -5079,7 +5079,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 board_idxs: body.required_i64_list(&["boardIdxs"])?,
@@ -5098,7 +5098,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mission_id: body.required_string(&["missionId"])?,
@@ -5116,7 +5116,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 group_id: body.required_string(&["groupId"])?,
@@ -5137,7 +5137,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -5159,7 +5159,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
@@ -5180,7 +5180,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.required_string(&["data"])?,
@@ -5202,7 +5202,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -5223,7 +5223,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 char_id: body.required_string(&["charId"])?,
@@ -5241,7 +5241,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5259,7 +5259,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 pool_id: body.required_string(&["poolId"])?,
@@ -5279,7 +5279,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 pool_id: body.required_string(&["poolId"])?,
@@ -5297,7 +5297,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5315,7 +5315,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -5335,7 +5335,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 index: body.required_i64(&["index"])?,
@@ -5354,7 +5354,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 tech_id: body.required_string(&["techId"])?,
@@ -5373,7 +5373,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 char_id: body.required_string(&["charId"])?,
@@ -5393,7 +5393,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 char_id: body.required_string(&["charId"])?,
@@ -5413,7 +5413,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 gacha_box: body.required_string(&["gachaBox"])?,
@@ -5433,7 +5433,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -5462,7 +5462,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -5490,7 +5490,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 meal: body.required_string(&["meal"])?,
@@ -5507,7 +5507,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5524,7 +5524,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 tools: body.required_string_list(&["tools"])?,
@@ -5543,7 +5543,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 good_id: body.required_string(&["goodId"])?,
@@ -5561,7 +5561,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5577,7 +5577,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5594,7 +5594,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 strategy_ids: body.required_i64_list(&["strategyIds"])?,
@@ -5611,7 +5611,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5627,7 +5627,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5644,7 +5644,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 price: body.required_i64(&["price"])?,
@@ -5662,7 +5662,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 slot: body.required_i64(&["slot"])?,
@@ -5679,7 +5679,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5696,7 +5696,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 challenge_id: body.required_string(&["challengeId"])?,
@@ -5713,7 +5713,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5730,7 +5730,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 cards: body.required_string_list(&["cards"])?,
@@ -5747,7 +5747,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5763,7 +5763,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5779,7 +5779,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5795,7 +5795,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5813,7 +5813,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 puzzle_id: body.required_string(&["puzzleId"])?,
@@ -5831,7 +5831,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -5849,7 +5849,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 puzzle_id: body.required_string(&["puzzleId"])?,
@@ -5869,7 +5869,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 data: body.required_string(&["data"])?,
@@ -5891,7 +5891,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -5913,7 +5913,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 data: body.required_string(&["data"])?,
@@ -5934,7 +5934,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -5954,7 +5954,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 milestones: body.required_string_list(&["milestones"])?,
@@ -5972,7 +5972,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -5990,7 +5990,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -6007,7 +6007,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6023,7 +6023,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6040,7 +6040,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 state: body.required_i64(&["state"])?,
@@ -6058,7 +6058,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 index: body.required_i64(&["index"])?,
@@ -6075,7 +6075,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6091,7 +6091,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6107,7 +6107,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6123,7 +6123,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6139,7 +6139,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6156,7 +6156,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 index: body.required_i64(&["index"])?,
@@ -6174,7 +6174,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 index: body.required_i64(&["index"])?,
@@ -6191,7 +6191,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6208,7 +6208,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -6225,7 +6225,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6242,7 +6242,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 spread_id: body.required_string(&["spreadId"])?,
@@ -6261,7 +6261,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 newspaper_id: body.required_string(&["newspaperId"])?,
@@ -6281,7 +6281,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -6301,7 +6301,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -6319,7 +6319,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -6336,7 +6336,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.project_string(&["actId"]),
                 taste_choice: body.project_i64(&["tasteChoice"]),
@@ -6353,7 +6353,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -6370,7 +6370,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 position: body.project_i64(&["position"]),
@@ -6388,7 +6388,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
@@ -6406,7 +6406,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
@@ -6424,7 +6424,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 milestone_id: body.required_string(&["milestoneId"])?,
@@ -6442,7 +6442,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 pool_id: body.project_string(&["poolId"]),
@@ -6460,7 +6460,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 pool_id: body.project_string(&["poolId"]),
@@ -6479,7 +6479,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.required_string(&["data"])?,
@@ -6500,7 +6500,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -6520,7 +6520,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 create_hall: body.bool(&["createHall"])?,
@@ -6537,7 +6537,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6554,7 +6554,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 pixel_art_ids: body.required_json(&["pixelArtIds"])?,
@@ -6573,7 +6573,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 uid: body.required_string(&["uid"])?,
@@ -6591,7 +6591,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 brief: body.required_json(&["brief"])?,
             })
@@ -6610,7 +6610,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 secretary: body.required_string(&["secretary"])?,
@@ -6631,7 +6631,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 index: body.i64(&["index"])?,
@@ -6649,7 +6649,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -6667,7 +6667,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 data: body.required_string(&["data"])?,
@@ -6685,7 +6685,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -6704,7 +6704,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 store_slot_type: body.required_i64(&["storeSlotType"])?,
@@ -6724,7 +6724,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 band_id: body.required_string(&["bandId"])?,
@@ -6742,7 +6742,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 effect_id: body.required_string(&["effectId"])?,
@@ -6760,7 +6760,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 opt: body.required_i64(&["opt"])?,
@@ -6778,7 +6778,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 char_id: body.required_string(&["charId"])?,
@@ -6795,7 +6795,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -6812,7 +6812,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 chess_id: body.required_string(&["chessId"])?,
@@ -6830,7 +6830,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 data: body.required_string(&["data"])?,
@@ -6849,7 +6849,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 dispatch_char_chess: body.required_i64_list(&["dispatchCharChess"])?,
@@ -6868,7 +6868,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 inst_id: body.required_i64(&["instId"])?,
@@ -6887,7 +6887,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 assist_chess_id: body.required_string(&["assistChessId"])?,
@@ -6906,7 +6906,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 chess_pool: body.required_json(&["chessPool"])?,
@@ -6924,7 +6924,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 diy_chess_pool: body.required_json(&["diyChessPool"])?,
@@ -6942,7 +6942,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 quite_battle: body.required_i64(&["quiteBattle"])?,
@@ -6960,7 +6960,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -6977,7 +6977,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -6993,7 +6993,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -7012,7 +7012,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 inst_id: body.required_i64(&["instId"])?,
@@ -7035,7 +7035,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 char_inst: body.required_i64(&["charInst"])?,
@@ -7056,7 +7056,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -7075,7 +7075,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.required_string(&["data"])?,
@@ -7097,7 +7097,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7118,7 +7118,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 relic_id: body.required_string(&["relicId"])?,
@@ -7136,7 +7136,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 relic_id: body.required_string(&["relicId"])?,
@@ -7155,7 +7155,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -7174,7 +7174,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -7192,7 +7192,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 all_behavior_id: body.project_string(&["allBehaviorId"]),
@@ -7209,7 +7209,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -7226,7 +7226,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_id: body.required_string(&["missionId"])?,
                 activity_id: body.required_string(&["activityId"])?,
@@ -7244,7 +7244,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 activity_id: body.required_string(&["activityId"])?,
@@ -7262,7 +7262,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_ids: body.required_string_list(&["missionIds"])?,
                 activity_id: body.required_string(&["activityId"])?,
@@ -7280,7 +7280,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -7298,7 +7298,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -7320,7 +7320,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -7342,7 +7342,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -7360,7 +7360,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 need_leave: body.bool(&["needLeave"])?,
@@ -7382,7 +7382,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -7404,7 +7404,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -7422,7 +7422,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -7441,7 +7441,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 good_id: body.required_string(&["goodId"])?,
@@ -7460,7 +7460,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 strategy: body.required_i64(&["strategy"])?,
@@ -7479,7 +7479,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.required_string(&["data"])?,
@@ -7500,7 +7500,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7521,7 +7521,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -7540,7 +7540,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -7558,7 +7558,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.required_i64(&["index"])?,
                 activity_id: body.required_string(&["activityId"])?,
@@ -7575,7 +7575,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -7622,7 +7622,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 index: body.project_i64(&["index"]),
@@ -7657,7 +7657,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 reward: body.project_string(&["reward"]),
@@ -7674,7 +7674,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -7690,7 +7690,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -7708,7 +7708,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -7728,7 +7728,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7748,7 +7748,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -7770,7 +7770,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7791,7 +7791,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mid: body.required_string(&["mid"])?,
@@ -7808,7 +7808,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -7825,7 +7825,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7844,7 +7844,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7864,7 +7864,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7882,7 +7882,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -7898,7 +7898,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
             })
@@ -7914,7 +7914,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -7931,7 +7931,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -7949,7 +7949,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_group_id: body.required_string(&["stageGroupId"])?,
@@ -7969,7 +7969,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -7988,7 +7988,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8004,7 +8004,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8021,7 +8021,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -8040,7 +8040,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -8059,7 +8059,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 need_leave: body.i64(&["needLeave"])?,
@@ -8079,7 +8079,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_group_id: body.required_string(&["stageGroupId"])?,
@@ -8101,7 +8101,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_group_id: body.required_string(&["stageGroupId"])?,
@@ -8121,7 +8121,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 match_pair_list: body.required_json(&["matchPairList"])?,
@@ -8138,7 +8138,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8155,7 +8155,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -8172,7 +8172,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8188,7 +8188,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8210,7 +8210,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -8233,7 +8233,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -8251,7 +8251,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -8269,7 +8269,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 need_leave: crate::body::require_i64_in_opt("needLeave", body.i64(&["needLeave"])?, Some(0i64), Some(1i64))?,
@@ -8287,7 +8287,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reasons: body.required_string_list(&["reasons"])?,
@@ -8306,7 +8306,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 prefer_slots: body.required_json(&["preferSlots"])?,
@@ -8325,7 +8325,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 option: body.required_json(&["option"])?,
@@ -8342,7 +8342,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8359,7 +8359,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -8379,7 +8379,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 week_reward_id: body.required_string(&["weekRewardId"])?,
@@ -8399,7 +8399,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 select: body.required_string_list(&["select"])?,
@@ -8417,7 +8417,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 week_reward_id: body.required_string(&["weekRewardId"])?,
@@ -8434,7 +8434,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8450,7 +8450,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8473,7 +8473,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -8497,7 +8497,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -8515,7 +8515,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -8533,7 +8533,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 need_leave: body.i64(&["needLeave"])?,
@@ -8551,7 +8551,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reasons: body.required_string_list(&["reasons"])?,
@@ -8570,7 +8570,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_type: body.required_string(&["modeType"])?,
@@ -8591,7 +8591,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_type: body.required_string(&["modeType"])?,
@@ -8610,7 +8610,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8627,7 +8627,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 option: body.required_json(&["option"])?,
@@ -8645,7 +8645,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 buff_id: body.required_string(&["buffId"])?,
@@ -8663,7 +8663,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.project_string(&["activityId"]),
                 pray_array: body.project_i64_items(&["prayArray"]),
@@ -8680,7 +8680,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8696,7 +8696,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8713,7 +8713,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 milestone_id: body.required_string(&["milestoneId"])?,
@@ -8731,7 +8731,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode: body.required_string(&["mode"])?,
@@ -8748,7 +8748,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8764,7 +8764,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8781,7 +8781,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mid: body.required_string(&["mid"])?,
@@ -8798,7 +8798,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8815,7 +8815,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 buff_id: body.required_string(&["buffId"])?,
@@ -8833,7 +8833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mission_ids: body.required_string_list(&["missionIds"])?,
@@ -8851,7 +8851,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -8869,7 +8869,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 operate: body.required_i64(&["operate"])?,
@@ -8886,7 +8886,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8902,7 +8902,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8920,7 +8920,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.required_string(&["data"])?,
@@ -8940,7 +8940,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -8959,7 +8959,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 car: body.required_json(&["car"])?,
@@ -8976,7 +8976,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -8993,7 +8993,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 picked: body.required_i64(&["picked"])?,
@@ -9010,7 +9010,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -9026,7 +9026,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -9044,7 +9044,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 pool_id: body.required_string(&["poolId"])?,
@@ -9062,7 +9062,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
             })
@@ -9079,7 +9079,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reward_id: body.required_string(&["rewardId"])?,
@@ -9097,7 +9097,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 faction: body.required_string(&["faction"])?,
@@ -9115,7 +9115,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 story_id: body.required_string(&["storyId"])?,
@@ -9133,7 +9133,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reward_id: body.required_string(&["rewardId"])?,
@@ -9151,7 +9151,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reward_id: body.required_string(&["rewardId"])?,
@@ -9169,7 +9169,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
                 reward_id: crate::body::require_string("rewardId", body.required_string(&["rewardId"])?, true, None)?,
@@ -9188,7 +9188,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
                 good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
@@ -9208,7 +9208,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
                 stage_id: crate::body::require_string("stageId", body.required_string(&["stageId"])?, true, None)?,
@@ -9226,7 +9226,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
             })
@@ -9243,7 +9243,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
                 keys: body.string_list(&["keys"])?,
@@ -9261,7 +9261,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 news_ids: body.required_string_list(&["newsIds"])?,
@@ -9279,7 +9279,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -9298,7 +9298,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 squad: body.required_json(&["squad"])?,
@@ -9318,7 +9318,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -9337,7 +9337,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -9357,7 +9357,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -9377,7 +9377,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 buff_list: body.required_string_list(&["buffList"])?,
@@ -9395,7 +9395,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -9414,7 +9414,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -9434,7 +9434,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -9453,7 +9453,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 reward_count: crate::body::require_i64_in("rewardCount", body.required_i64(&["rewardCount"])?, Some(1i64), Some(2147483647i64))?,
@@ -9470,7 +9470,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 cmd: body.string(&["cmd"])?,
             })
@@ -9487,7 +9487,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9504,7 +9504,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -9521,7 +9521,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9538,7 +9538,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -9555,7 +9555,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 live_id: body.required_string(&["liveId"])?,
                 process: body.required_json(&["process"])?,
@@ -9586,7 +9586,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9603,7 +9603,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -9620,7 +9620,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9637,7 +9637,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -9653,7 +9653,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 reward_id: body.required_string(&["rewardId"])?,
             })
@@ -9670,7 +9670,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9687,7 +9687,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -9706,7 +9706,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -9727,7 +9727,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 topic_id: body.required_string(&["topicId"])?,
@@ -9746,7 +9746,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 topic_id: body.required_string(&["topicId"])?,
@@ -9767,7 +9767,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 topic_id: body.required_string(&["topicId"])?,
@@ -9792,7 +9792,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 topic_id: body.required_string(&["topicId"])?,
@@ -9815,7 +9815,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
                 good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
@@ -9833,7 +9833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 skin_id: body.required_string(&["skinId"])?,
             })
@@ -9850,7 +9850,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 skin_id: body.required_string(&["skinId"])?,
                 voice_lan: body.required_string_or_integer(&["voiceLan"])?,
@@ -9870,7 +9870,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -9891,7 +9891,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 data: body.string(&["data"])?,
@@ -9910,7 +9910,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 char_id: body.required_string(&["charId"])?,
@@ -9927,7 +9927,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
             })
@@ -9944,7 +9944,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 game_id: body.required_string(&["gameId"])?,
@@ -9962,7 +9962,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 team_id: body.required_string(&["teamId"])?,
@@ -9982,7 +9982,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -10002,7 +10002,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 scene_id: body.required_string(&["sceneId"])?,
@@ -10020,7 +10020,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 need_leave: body.required_i64(&["needLeave"])?,
@@ -10038,7 +10038,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 game_id: body.required_string(&["gameId"])?,
@@ -10055,7 +10055,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 shop_id: body.required_string(&["shopId"])?,
             })
@@ -10072,7 +10072,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 chess_id: body.required_string(&["chessId"])?,
@@ -10091,7 +10091,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 assist_chess_id: body.required_string(&["assistChessId"])?,
@@ -10110,7 +10110,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 chess_pool: body.required_json(&["chessPool"])?,
@@ -10128,7 +10128,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 diy_chess_pool: body.required_json(&["diyChessPool"])?,
@@ -10146,7 +10146,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 quit_battle: body.required_bool(&["quitBattle"])?,
@@ -10164,7 +10164,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 uid: body.required_string(&["uid"])?,
@@ -10182,7 +10182,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -10200,7 +10200,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 option: body.required_json(&["option"])?,
@@ -10217,7 +10217,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
             })
@@ -10235,7 +10235,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 kind: body.required_string(&["kind"])?,
                 id: body.string(&["id"])?,
@@ -10279,7 +10279,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
             })
@@ -10308,7 +10308,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 shop_id_list: body.required_string_list(&["shopIdList"])?,
             })
@@ -10340,7 +10340,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 bg_id: body.required_string(&["bgID", "bgId"])?,
             })
@@ -10358,7 +10358,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 order_id: body.i64(&["orderId"])?,
@@ -10377,7 +10377,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 cost: body.i64(&["cost"])?,
@@ -10395,7 +10395,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
                 char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds"])?,
@@ -10413,7 +10413,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 char_inst_ids: body.required_i64_list(&["charInstIdList"])?,
@@ -10431,7 +10431,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.string(&["roomSlotId", "slotId"])?,
                 char_inst_ids: body.i64_list(&["charInstIdList", "charInstIds", "list"])?,
@@ -10465,7 +10465,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 cost_item_list: body.required_json(&["costItemList"])?,
@@ -10483,7 +10483,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 room_id: body.required_string(&["roomId"])?,
@@ -10520,7 +10520,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 music_id: crate::body::require_string("musicId", body.required_string(&["musicId"])?, true, Some(128usize))?,
             })
@@ -10537,7 +10537,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 solution: body.required_json(&["solution"])?,
@@ -10556,7 +10556,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 target_formula_id: body.required_string(&["targetFormulaId"])?,
@@ -10577,7 +10577,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 solution_id: body.i64(&["solutionId"])?,
                 name: body.string(&["name"])?,
@@ -10599,7 +10599,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 stock_index: body.i64(&["stockIndex"])?,
@@ -10619,7 +10619,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 strategy: body.required_string(&["strategy"])?,
@@ -10636,7 +10636,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
             })
@@ -10653,7 +10653,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 target_level: body.required_i64(&["targetLevel"])?,
@@ -10713,7 +10713,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 target_level: body.i64(&["targetLevel"])?,
@@ -10731,7 +10731,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 order_id: body.required_i64(&["orderId"])?,
@@ -10749,7 +10749,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 clue_id: body.string(&["clueId"])?,
                 id: body.string(&["id"])?,
@@ -10767,7 +10767,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
                 index: body.i64(&["index"])?,
@@ -10785,7 +10785,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 clue_id: body.string(&["clueId"])?,
                 id: body.string(&["id"])?,
@@ -10802,7 +10802,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_list: body.required_string_list(&["slotList"])?,
             })
@@ -10819,7 +10819,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 order_id: body.i64(&["orderId"])?,
@@ -10838,7 +10838,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 lock_pos: body.json(&["lockPos"])?,
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
@@ -10858,7 +10858,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
                 index: body.i64(&["index"])?,
@@ -11013,7 +11013,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.string(&["uid"])?,
                 friend_id: body.string(&["friendId"])?,
@@ -11031,7 +11031,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.string(&["uid"])?,
                 friend_id: body.string(&["friendId"])?,
@@ -11078,7 +11078,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 clue_id: body.string(&["clueId"])?,
                 id: body.string(&["id"])?,
@@ -11109,7 +11109,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 clues: body.string_list(&["clues"])?,
                 id: body.string(&["id"])?,
@@ -11130,7 +11130,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 solution_id: body.i64(&["solutionId"])?,
                 room_type: body.string(&["roomType"])?,
@@ -11152,7 +11152,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.string(&["friendId"])?,
                 clue_id: body.string(&["clueId"])?,
@@ -11184,7 +11184,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.required_string(&["friendId"])?,
                 emoji: body.required_string(&["emoji"])?,
@@ -11221,7 +11221,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.required_string(&["slotId"])?,
                 char_ins_id: body.i64(&["charInsId"])?,
@@ -11240,7 +11240,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::NullableObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_ids: body.string_list(&["roomSlotIdList"])?,
                 supplement: body.i64(&["supplement"])?,
@@ -11257,7 +11257,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id_list: body.required_string_list(&["roomSlotIdList"])?,
             })
@@ -11273,7 +11273,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id_list: body.string_list(&["roomSlotIdList"])?,
             })
@@ -11302,7 +11302,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ty: body.required_string(&["type"])?,
             })
@@ -11332,7 +11332,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 room_slot_id: body.required_string(&["roomSlotId"])?,
                 target_level: body.required_i64(&["targetLevel"])?,
@@ -11370,7 +11370,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slot_id: body.string(&["slotId", "roomSlotId"])?,
                 index: body.i64(&["index"])?,
@@ -11387,7 +11387,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.required_string(&["friendId"])?,
             })
@@ -11404,7 +11404,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 furni_id: body.required_string(&["furniId"])?,
                 times: body.required_i64(&["times"])?,
@@ -11422,7 +11422,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 formula_id: body.required_string(&["formulaId"])?,
                 times: body.required_i64(&["times"])?,
@@ -11440,7 +11440,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 flag: body.i64(&["flag"])?,
                 content: body.json(&["content"])?,
@@ -11457,7 +11457,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.required_string(&["uid", "id"])?,
             })
@@ -11476,7 +11476,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -11500,7 +11500,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.string(&["stageId"])?,
                 use_practice_ticket: body.bool(&["usePracticeTicket"])?,
@@ -11523,7 +11523,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 item_id: body.string(&["itemId"])?,
@@ -11542,7 +11542,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 index_list: body.i64_list(&["indexList"])?,
@@ -11559,7 +11559,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -11575,7 +11575,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 car: body.required_json(&["car"])?,
             })
@@ -11591,7 +11591,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 cg_id: body.required_string(&["cgId"])?,
             })
@@ -11620,7 +11620,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 cg_id: body.required_string(&["cgId"])?,
             })
@@ -11636,7 +11636,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 set: body.required_json(&["set", "chrIdDict"])?,
             })
@@ -11653,7 +11653,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -11673,7 +11673,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_id: body.required_string(&["charId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -11693,7 +11693,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_id: body.required_string(&["charId"])?,
                 story_id: body.required_string(&["storyId"])?,
@@ -11710,7 +11710,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 voice_lan: body.required_string(&["voiceLan"])?,
             })
@@ -11728,7 +11728,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -11747,7 +11747,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 skin_id: body.required_string(&["skinId"])?,
@@ -11765,7 +11765,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 template_id: body.required_string(&["templateId"])?,
@@ -11783,7 +11783,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 skin_id: body.required_string(&["skinId"])?,
                 is_special: body.required_bool(&["isSpecial"])?,
@@ -11833,7 +11833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -11852,7 +11852,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_id: body.required_string(&["charId"])?,
                 mission_id: body.required_string(&["missionId"])?,
@@ -11902,7 +11902,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_list: body.required_i64_list(&["charList"])?,
                 voice_lan: body.required_string(&["voiceLan"])?,
@@ -11939,7 +11939,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 template_id: body.string(&["templateId"])?,
@@ -11959,7 +11959,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 template_id: body.string(&["templateId"])?,
@@ -11978,7 +11978,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 exp_mats: body.json(&["expMats"])?,
@@ -11997,7 +11997,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInsId", "charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -12018,7 +12018,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 template_id: body.string(&["templateId"])?,
@@ -12078,7 +12078,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInsId", "charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -12110,7 +12110,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.required_string(&["instId"])?,
             })
@@ -12126,7 +12126,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.required_string(&["instId"])?,
             })
@@ -12143,7 +12143,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 enabled: body.required_bool(&["enabled"])?,
                 inst_id: body.string(&["instId"])?,
@@ -12162,7 +12162,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.required_string(&["instId"])?,
                 flag: body.required_i64(&["flag"])?,
@@ -12180,7 +12180,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 squad: body.required_string_list(&["squad"])?,
             })
@@ -12196,7 +12196,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
             })
@@ -12217,7 +12217,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 rune: body.required_string_list(&["rune"])?,
@@ -12240,7 +12240,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -12259,7 +12259,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.string(&["seasonId"])?,
                 stage_type: body.json(&["cType"])?,
@@ -12279,7 +12279,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.string(&["seasonId"])?,
                 point_id: body.string(&["pointId"])?,
@@ -12300,7 +12300,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.string(&["seasonId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -12344,7 +12344,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 keys: body.string_list(&["keys"])?,
             })
@@ -12361,7 +12361,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 map_id: body.required_string(&["mapId"])?,
                 level: body.i64(&["lv"])?,
@@ -12380,7 +12380,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.required_string(&["seasonId"])?,
                 rune_id: body.required_json(&["runeId"])?,
@@ -12400,7 +12400,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 battle_log: body.string(&["battleLog"])?,
                 data: body.string(&["data"])?,
@@ -12421,7 +12421,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 map_id: body.required_string(&["mapId"])?,
                 rune_slots: body.required_string_list(&["runeSlots"])?,
@@ -12442,7 +12442,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -12461,7 +12461,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 map_id: body.string(&["mapId"])?,
                 missions: body.json(&["missions"])?,
@@ -12518,7 +12518,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 branches: body.required_json(&["branches"])?,
@@ -12538,7 +12538,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12560,7 +12560,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.string(&["placeId"])?,
@@ -12581,7 +12581,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12600,7 +12600,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12620,7 +12620,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12640,7 +12640,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 tech_tree_id: body.required_string(&["techTreeId"])?,
@@ -12660,7 +12660,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12682,7 +12682,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 place_id: body.required_string(&["placeId"])?,
@@ -12701,7 +12701,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
             })
@@ -12717,7 +12717,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
             })
@@ -12734,7 +12734,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -12752,7 +12752,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -12771,7 +12771,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 char_inst_id: body.i64(&["charInstId"])?,
@@ -12791,7 +12791,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -12812,7 +12812,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -12833,7 +12833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -12851,7 +12851,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -12867,7 +12867,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.required_string_list(&["idList"])?,
             })
@@ -12926,7 +12926,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 heritage: body.required_bool(&["heritage"])?,
@@ -12973,7 +12973,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 animal: body.required_string(&["animal"])?,
                 group_id: body.string(&["groupId"])?,
@@ -12991,7 +12991,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.string(&["groupId"])?,
                 slots: body.required_json(&["slots"])?,
@@ -13010,7 +13010,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 pool_id: body.required_string(&["poolId"])?,
                 use_tkt: body.required_i64(&["useTkt"])?,
@@ -13079,7 +13079,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 pool_id: body.required_string(&["poolId"])?,
                 choose_char: body.required_json(&["chooseChar"])?,
@@ -13112,7 +13112,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 pool_id: body.required_string(&["poolId"])?,
             })
@@ -13129,7 +13129,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 pool_id: body.required_string(&["poolId"])?,
                 gacha_obj_group_type: body.i64(&["gachaObjGroupType"])?,
@@ -13199,7 +13199,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 pool_id: body.required_string(&["poolId"])?,
                 use_tkt: body.required_i64(&["useTkt"])?,
@@ -13217,7 +13217,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 squad: body.project_string_items(&["squad"]),
             })
@@ -13234,7 +13234,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 set_id: body.project_string(&["setId"]),
                 mission_id: body.project_string(&["missionId"]),
@@ -13264,7 +13264,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.project_string_list(&["idList"]),
             })
@@ -13281,7 +13281,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 magazine: body.json(&["magazine"])?,
                 thumbnail: body.required_string(&["thumbnail"])?,
@@ -13298,7 +13298,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::Lenient;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 magazine: body.required_json(&["magazine"])?,
             })
@@ -13314,7 +13314,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme_id: body.required_string(&["themeId"])?,
             })
@@ -13334,7 +13334,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
                 invite_type: body.string_or_number(&["inviteType"])?,
@@ -13355,7 +13355,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
                 invite_type: body.string_or_number(&["inviteType"])?,
@@ -13374,7 +13374,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
                 invite_type: body.string_or_number(&["inviteType"])?,
@@ -13394,7 +13394,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
                 invite_type: body.string_or_number(&["inviteType"])?,
@@ -13430,7 +13430,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mail_id_list: body.i64_list(&["mailIdList"])?,
                 sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
@@ -13450,7 +13450,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mail_id_list: body.i64_list(&["mailIdList"])?,
                 sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
@@ -13469,7 +13469,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mail_id: body.required_i64(&["mailId"])?,
                 mail_type: body.json(&["type"])?,
@@ -13488,7 +13488,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mail_id_list: body.i64_list(&["mailIdList"])?,
                 sys_mail_id_list: body.i64_list(&["sysMailIdList"])?,
@@ -13520,7 +13520,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -13537,7 +13537,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -13553,7 +13553,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ids: body.required_string_list(&["ids"])?,
             })
@@ -13569,7 +13569,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -13585,7 +13585,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -13602,7 +13602,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 medal_id: body.required_string(&["medalId"])?,
                 group: body.required_string(&["group"])?,
@@ -13620,7 +13620,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.string(&["index"])?,
                 data: body.json(&["data"])?,
@@ -13637,7 +13637,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_type: body.required_string(&["type"])?,
             })
@@ -13653,7 +13653,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_id: body.required_string(&["missionId"])?,
             })
@@ -13669,7 +13669,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_group_id: body.required_string(&["missionGroupId"])?,
             })
@@ -13685,7 +13685,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_ids: body.string_list(&["missionIds"])?,
             })
@@ -13702,7 +13702,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_ids: body.string_list(&["missionIds"])?,
                 mission_group_ids: body.string_list(&["missionGroupIds"])?,
@@ -13719,7 +13719,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 target_rewards_id: body.required_string(&["targetRewardsId"])?,
             })
@@ -13736,7 +13736,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
                 voice_lan: body.required_string(&["voiceLan"])?,
@@ -13754,7 +13754,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.required_string(&["token"])?,
                 transition: body.required_i64(&["type"])?,
@@ -13804,7 +13804,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 order_id: body.required_string(&["orderId"])?,
                 enter_ts: body.i64(&["enterTs"])?,
@@ -13850,7 +13850,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 store_id: body.required_i64(&["storeId"])?,
                 good_id: body.required_string(&["goodId"])?,
@@ -13885,7 +13885,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 store_id: body.required_i64(&["storeId"])?,
                 good_id: body.required_string(&["goodId"])?,
@@ -13930,7 +13930,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 story_id: body.required_string(&["storyId"])?,
             })
@@ -13946,7 +13946,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 items: body.required_json(&["items"])?,
             })
@@ -13963,7 +13963,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -13983,7 +13983,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -14013,7 +14013,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.string(&["stageId"])?,
                 use_practice_ticket: body.bool(&["usePracticeTicket"])?,
@@ -14041,7 +14041,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 squad_id: body.string_or_number(&["squadId"])?,
                 name: crate::body::require_string("name", body.required_string(&["name"])?, true, Some(32usize))?,
@@ -14059,7 +14059,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 reward_ids: body.required_string_list(&["rewardIds"])?,
@@ -14077,7 +14077,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 selected: body.required_string_list(&["selected"])?,
@@ -14094,7 +14094,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -14112,7 +14112,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 profession: body.required_string(&["profession"])?,
                 ask_refresh: body.bool(&["askRefresh"])?,
@@ -14130,7 +14130,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -14159,7 +14159,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string_list(&["stageId"])?,
             })
@@ -14176,7 +14176,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 battle_id: body.required_string(&["battleId"])?,
                 battle_replay: body.required_string(&["battleReplay"])?,
@@ -14195,7 +14195,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 squad_id: body.string_or_number(&["squadId"])?,
                 slots: body.required_json(&["slots"])?,
@@ -14213,7 +14213,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -14229,7 +14229,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: crate::body::require_string("stageId", body.required_string(&["stageId"])?, true, None)?,
             })
@@ -14245,7 +14245,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
             })
@@ -14263,7 +14263,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.required_string(&["seasonId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -14282,7 +14282,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.required_string(&["seasonId"])?,
                 reward_type: body.required_i64(&["rewardType"])?,
@@ -14301,7 +14301,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -14320,7 +14320,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
@@ -14339,7 +14339,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -14358,7 +14358,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
@@ -14376,7 +14376,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 retro_id: body.required_string(&["retroId"])?,
                 activity_id: body.required_string(&["activityId"])?,
@@ -14394,7 +14394,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 retro_id: body.required_string(&["retroId"])?,
                 reward_id: body.required_string(&["rewardId"])?,
@@ -14413,7 +14413,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 retro_id: body.required_string(&["retroId"])?,
                 data: body.required_string(&["data"])?,
@@ -14433,7 +14433,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 retro_id: body.required_string(&["retroId"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -14451,7 +14451,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 retro_id: body.required_string(&["retroId"])?,
             })
@@ -14467,7 +14467,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -14484,7 +14484,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 fragment_index: body.string_list(&["fragmentIndex"])?,
                 leave: body.required_bool(&["leave"])?,
@@ -14536,7 +14536,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 battle_log: body.string(&["battleLog"])?,
                 data: body.required_string(&["data"])?,
@@ -14557,7 +14557,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme: body.required_string(&["theme"])?,
                 reward: body.required_string(&["reward"])?,
@@ -14576,7 +14576,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme: body.required_string(&["theme"])?,
                 rewards: body.required_string_list(&["rewards"])?,
@@ -14594,7 +14594,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string_list(&["select"])?,
                 leave: body.i64(&["leave"])?,
@@ -14629,7 +14629,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string(&["select"])?,
             })
@@ -14645,7 +14645,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string(&["select"])?,
             })
@@ -14661,7 +14661,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string(&["select"])?,
             })
@@ -14677,7 +14677,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -14706,7 +14706,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_type: body.required_string(&["itemType"])?,
             })
@@ -14722,7 +14722,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.string(&["index"])?,
             })
@@ -14752,7 +14752,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.string(&["choice"])?,
                 leave: body.bool(&["leave"])?,
@@ -14769,7 +14769,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 freeze_indexes: body.string_list(&["freezeIndexes"])?,
             })
@@ -14789,7 +14789,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme: body.required_string(&["theme"])?,
                 mode: body.required_string(&["mode"])?,
@@ -14809,7 +14809,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.required_string(&["choice"])?,
             })
@@ -14826,7 +14826,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.string(&["choice"])?,
                 leave: body.bool(&["leave"])?,
@@ -14896,7 +14896,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
                 profession: body.required_string(&["profession"])?,
@@ -14941,7 +14941,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 route: body.required_string_list(&["route"])?,
                 stage_id: body.required_string(&["stageId"])?,
@@ -14959,7 +14959,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 route: body.required_string_list(&["route"])?,
             })
@@ -14988,7 +14988,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 fragment_index: body.required_string(&["fragmentIndex"])?,
             })
@@ -15006,7 +15006,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 to: body.json(&["to"])?,
                 stage_id: body.string(&["stageId"])?,
@@ -15024,7 +15024,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 to: body.required_json(&["to"])?,
             })
@@ -15080,7 +15080,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme: body.required_string(&["theme"])?,
                 index: body.required_i64(&["index"])?,
@@ -15098,7 +15098,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 theme: body.required_string(&["theme"])?,
                 buff: body.required_string(&["buff"])?,
@@ -15131,7 +15131,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
                 profession: body.required_string(&["profession"])?,
@@ -15151,7 +15151,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
                 option_id: body.required_string(&["optionId"])?,
@@ -15168,7 +15168,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 node_index: body.required_string(&["nodeIndex"])?,
             })
@@ -15185,7 +15185,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.string(&["choice"])?,
                 leave: body.bool(&["leave"])?,
@@ -15203,7 +15203,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 scrap_inst_id: body.string(&["scrapInstId"])?,
                 to_walk: body.required_bool(&["toWalk"])?,
@@ -15236,7 +15236,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.required_string(&["instId"])?,
             })
@@ -15252,7 +15252,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice: body.required_string(&["choice"])?,
             })
@@ -15268,7 +15268,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_nullable_string(&["id"])?,
             })
@@ -15284,7 +15284,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 troop_carry: body.required_string_list(&["troopCarry"])?,
             })
@@ -15302,7 +15302,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 buy: body.string_list(&["buy"])?,
                 recycle: body.string_list(&["recycle"])?,
@@ -15346,7 +15346,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.required_string(&["index"])?,
             })
@@ -15362,7 +15362,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 node_type: body.required_string(&["nodeType"])?,
             })
@@ -15378,7 +15378,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 fragment_index: body.required_string(&["fragmentIndex"])?,
             })
@@ -15394,7 +15394,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id: body.required_string(&["id"])?,
             })
@@ -15411,7 +15411,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 totem_index: body.required_string_list(&["totemIndex"])?,
                 node_index: body.string_list(&["nodeIndex"])?,
@@ -15428,7 +15428,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
             })
@@ -15446,7 +15446,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
                 battle_data: body.required_json(&["battleData"])?,
@@ -15464,7 +15464,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string_list(&["select"])?,
             })
@@ -15480,7 +15480,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_string(&["select"])?,
             })
@@ -15496,7 +15496,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 choice_id: body.required_string(&["choiceId"])?,
             })
@@ -15526,7 +15526,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -15543,7 +15543,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 select: body.required_json(&["select"])?,
             })
@@ -15560,7 +15560,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 ticket_index: body.required_string(&["ticketIndex"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -15579,7 +15579,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -15604,7 +15604,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 use_practice_ticket: body.bool(&["usePracticeTicket"])?,
                 stage_id: body.string(&["stageId"])?,
@@ -15627,7 +15627,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15643,7 +15643,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15661,7 +15661,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 recipe_id: body.required_string(&["recipeId"])?,
@@ -15679,7 +15679,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15698,7 +15698,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 sandbox_v2_data: body.required_json(&["sandboxV2Data"])?,
@@ -15719,7 +15719,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -15740,7 +15740,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -15762,7 +15762,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 main: body.string_list(&["main"])?,
@@ -15781,7 +15781,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15797,7 +15797,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15815,7 +15815,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 char_inst_id: body.required_i64(&["charInstId"])?,
@@ -15833,7 +15833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15852,7 +15852,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -15871,7 +15871,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15889,7 +15889,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 material: body.json(&["material"])?,
@@ -15908,7 +15908,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 reward_ids: body.required_string_list(&["rewardIds"])?,
@@ -15925,7 +15925,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -15944,7 +15944,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -15964,7 +15964,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 day: body.required_i64(&["day"])?,
@@ -15983,7 +15983,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 squad_idx: body.required_i64(&["squadIdx"])?,
@@ -16001,7 +16001,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16020,7 +16020,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 racing_data: body.required_json(&["racingData"])?,
@@ -16041,7 +16041,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -16060,7 +16060,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -16078,7 +16078,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -16097,7 +16097,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 inst_ids: body.required_string_list(&["instIds"])?,
@@ -16117,7 +16117,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 inst_id: body.required_string(&["instId"])?,
@@ -16136,7 +16136,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 char_inst_id: body.required_i64(&["charInstId"])?,
@@ -16153,7 +16153,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16169,7 +16169,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16186,7 +16186,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 difficulty: body.required_string(&["difficulty"])?,
@@ -16204,7 +16204,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 team: body.required_string(&["team"])?,
@@ -16221,7 +16221,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16240,7 +16240,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 index: body.required_i64(&["index"])?,
@@ -16260,7 +16260,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 char_list: body.required_i64_list(&["charList"])?,
@@ -16277,7 +16277,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16293,7 +16293,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16309,7 +16309,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16327,7 +16327,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 index: body.required_i64(&["index"])?,
@@ -16349,7 +16349,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -16370,7 +16370,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 mode: body.required_i64(&["mode"])?,
@@ -16387,7 +16387,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16404,7 +16404,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 tech_id: body.required_string(&["techId"])?,
@@ -16424,7 +16424,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 sandbox_v3_data: body.required_json(&["sandboxV3Data"])?,
@@ -16443,7 +16443,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16462,7 +16462,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 zone_id: body.required_string(&["zoneId"])?,
@@ -16482,7 +16482,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 band_id: body.required_string(&["bandId"])?,
@@ -16501,7 +16501,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -16521,7 +16521,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 own_char: body.json(&["ownChar"])?,
@@ -16542,7 +16542,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 char_inst_id: body.required_i64(&["charInstId"])?,
@@ -16563,7 +16563,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 choice_id: body.required_string(&["choiceId"])?,
@@ -16582,7 +16582,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 refresh: body.required_bool(&["refresh"])?,
@@ -16599,7 +16599,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16615,7 +16615,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16636,7 +16636,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 operation: body.required_json(&["operation"])?,
@@ -16659,7 +16659,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 good_id: body.required_string(&["goodId"])?,
@@ -16679,7 +16679,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -16697,7 +16697,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16715,7 +16715,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 own_chars: body.json(&["ownChars"])?,
@@ -16733,7 +16733,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16749,7 +16749,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16765,7 +16765,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16781,7 +16781,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16799,7 +16799,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 index: body.required_i64(&["index"])?,
@@ -16817,7 +16817,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16833,7 +16833,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
             })
@@ -16851,7 +16851,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 item_id: body.required_string(&["itemId"])?,
@@ -16870,7 +16870,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 mode_id: body.required_string(&["modeId"])?,
@@ -16888,7 +16888,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 tech_id: body.required_string(&["techId"])?,
@@ -16937,7 +16937,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 share_mission_id: body.required_string(&["shareMissionId"])?,
             })
@@ -16953,7 +16953,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
             })
@@ -16970,7 +16970,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -16988,7 +16988,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17006,7 +17006,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17025,7 +17025,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 buy_count: body.required_i64(&["buyCount"])?,
@@ -17045,7 +17045,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.string(&["groupId"])?,
                 goods: body.json(&["goods"])?,
@@ -17064,7 +17064,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 enter_ts: body.i64(&["enterTs"])?,
@@ -17082,7 +17082,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 ticket_id: body.required_string(&["ticketId"])?,
@@ -17099,7 +17099,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
             })
@@ -17116,7 +17116,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17134,7 +17134,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17152,7 +17152,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17170,7 +17170,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17189,7 +17189,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 is_special: body.json(&["isSpecial"])?,
@@ -17208,7 +17208,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 count: body.required_i64(&["count"])?,
@@ -17238,7 +17238,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id_list: body.required_string_list(&["charInstIdList"])?,
             })
@@ -17254,7 +17254,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id_list: body.required_string_list(&["charInstIdList"])?,
             })
@@ -17361,7 +17361,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id_map: body.json(&["goodIdMap"])?,
             })
@@ -17429,7 +17429,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_id_list: body.string_list(&["charIdList"])?,
             })
@@ -17474,7 +17474,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 good_id: body.required_string(&["goodId"])?,
                 skin_id: body.string(&["skinId"])?,
@@ -17495,7 +17495,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -17515,7 +17515,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -17534,7 +17534,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 task_id: body.required_string(&["taskId"])?,
@@ -17552,7 +17552,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 card_id: body.required_nullable_string(&["cardId"])?,
@@ -17571,7 +17571,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 opera_id: body.required_string(&["operaId"])?,
@@ -17590,7 +17590,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 task_ring_id: body.required_string(&["taskRingId"])?,
@@ -17607,7 +17607,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.string(&["friendId", "id"])?,
             })
@@ -17636,7 +17636,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.string_list(&["idList"])?,
             })
@@ -17652,7 +17652,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.string_list(&["idList"])?,
             })
@@ -17668,7 +17668,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 uid: body.required_string(&["uid"])?,
             })
@@ -17686,7 +17686,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 service_type: body.required_i64(&["type"])?,
                 sort_key_list: body.string_list(&["sortKeyList"])?,
@@ -17705,7 +17705,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.required_string(&["friendId"])?,
                 action: body.required_i64(&["action"])?,
@@ -17735,7 +17735,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.string_list(&["idList"])?,
             })
@@ -17751,7 +17751,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.string(&["friendId"])?,
             })
@@ -17767,7 +17767,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 assist_char_list: body.required_json(&["assistCharList"])?,
             })
@@ -17786,7 +17786,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 medal_board_list: body.json(&["medalBoardList"])?,
                 board_type: body.string(&["type"])?,
@@ -17806,7 +17806,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 friend_id: body.string(&["friendId"])?,
                 alias: body.string(&["alias"])?,
@@ -17823,7 +17823,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 id_list: body.string_list(&["idList"])?,
             })
@@ -17839,7 +17839,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 story_id: body.required_string(&["storyId"])?,
             })
@@ -17868,7 +17868,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 story_id: body.required_string(&["storyId"])?,
             })
@@ -17884,7 +17884,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
             })
@@ -17901,7 +17901,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
                 reward_id_list: body.required_string_list(&["rewardIdList"])?,
@@ -17918,7 +17918,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 story_id: body.required_string(&["storyId"])?,
             })
@@ -17934,7 +17934,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 survey_id: body.required_string(&["surveyId"])?,
             })
@@ -17951,7 +17951,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 trap_domain_id: body.string(&["trapDomainId"])?,
                 trap_squad: body.string_list(&["trapSquad"])?,
@@ -17968,7 +17968,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.required_string(&["data"])?,
             })
@@ -17984,7 +17984,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
             })
@@ -18000,7 +18000,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 sub_god_card_id: body.required_string(&["subGodCardId"])?,
             })
@@ -18017,7 +18017,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 tower: body.required_string(&["tower"])?,
                 is_hard: body.bool(&["isHard"])?,
@@ -18035,7 +18035,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 slots: body.required_json(&["slots"])?,
                 assist: body.json(&["assist"])?,
@@ -18053,7 +18053,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 strategy: body.required_string(&["strategy"])?,
                 tactical: body.required_json(&["tactical"])?,
@@ -18070,7 +18070,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 god_card_id: body.required_string(&["godCardId"])?,
             })
@@ -18087,7 +18087,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 tower: body.string(&["tower"])?,
                 layers: body.json(&["layers"])?,
@@ -18106,7 +18106,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.string(&["groupId"])?,
                 char_id: body.string(&["charId"])?,
@@ -18124,7 +18124,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 mission_ids: body.json(&["missionIds"])?,
             })
@@ -18156,7 +18156,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 tower: body.string(&["tower"])?,
                 is_hard: body.bool(&["isHard"])?,
@@ -18178,7 +18178,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 data: body.string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
@@ -18197,7 +18197,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.string(&["stageId"])?,
             })
@@ -18214,7 +18214,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.required_string(&["instId"])?,
                 node_id: body.required_string(&["nodeId"])?,
@@ -18231,7 +18231,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 inst_id: body.string_or_number(&["instId"])?,
             })
@@ -18247,7 +18247,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
             })
@@ -18266,7 +18266,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
                 name: body.string(&["name"])?,
@@ -18303,7 +18303,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 nick_name: body.required_string(&["nickName"])?,
             })
@@ -18333,7 +18333,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 avatar_type: body.required_string(&["type"])?,
                 avatar_id: body.required_string(&["id"])?,
@@ -18352,7 +18352,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
                 new_password: body.string(&["newPassword"])?,
@@ -18373,7 +18373,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
                 phone_code: body.string(&["phoneCode"])?,
@@ -18392,7 +18392,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
             })
@@ -18408,7 +18408,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 resume: body.required_string(&["resume"])?,
             })
@@ -18425,7 +18425,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInstId"])?,
                 skin_id: body.required_string(&["skinId"])?,
@@ -18443,7 +18443,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
                 id_card_num: body.string(&["idCardNum"])?,
@@ -18493,7 +18493,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 account: body.string(&["account"])?,
                 password: body.string(&["password"])?,
@@ -18517,7 +18517,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 account: body.string(&["account"])?,
                 sms_code: body.string(&["smsCode"])?,
@@ -18537,7 +18537,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 reward_id: body.required_string(&["rewardId"])?,
             })
@@ -18553,7 +18553,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 group_id: body.required_string(&["groupId"])?,
             })
@@ -18574,7 +18574,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 account: body.string(&["account"])?,
                 password: body.string(&["password"])?,
@@ -18597,7 +18597,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 account: body.string(&["account"])?,
                 sms_type: body.i64(&["type"])?,
@@ -18615,7 +18615,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 token: body.string(&["token"])?,
             })
@@ -18633,7 +18633,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
@@ -18651,7 +18651,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 items: body.required_json(&["items"])?,
             })
@@ -18669,7 +18669,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.i64(&["instId"])?,
@@ -18688,7 +18688,7 @@ pub mod request {
         pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 device_id: body.string(&["deviceId"])?,
                 captcha: body.string(&["captcha"])?,

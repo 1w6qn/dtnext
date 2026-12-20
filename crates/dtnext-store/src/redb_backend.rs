@@ -255,7 +255,9 @@ impl RedbPlayer {
             let Some(rest) = key.strip_prefix(prefix.as_str()) else {
                 break;
             };
-            out.push((rest.to_string(), value.value().to_vec()));
+            let json = crate::codec::decode(rest, value.value())
+                .with_context(|| format!("decode player partition {rest}"))?;
+            out.push((rest.to_owned(), json));
         }
         Ok(Some((base_seq, out)))
     }
@@ -264,7 +266,7 @@ impl RedbPlayer {
         &self,
         uid: &str,
         base_seq: u64,
-        parts: &[(String, Vec<u8>)],
+        parts: &[(&str, Vec<u8>)],
         removed: &[String],
         aux: &[(String, Vec<u8>)],
         durability: Durability,

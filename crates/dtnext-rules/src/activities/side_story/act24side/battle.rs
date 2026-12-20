@@ -130,7 +130,7 @@ pub(crate) fn record_replay(
     pending: &Value,
 ) -> Result<(), RuleError> {
     if let Some(config) = pending.get("act24side") {
-        state.set_value(&["dnExt", EXT, "replay", stage], config.clone())?;
+        state.set_value(&["dnExt", EXT, "replay", stage], config)?;
     }
     Ok(())
 }

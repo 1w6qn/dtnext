@@ -129,7 +129,7 @@ pub(crate) fn refresh(state: &mut PlayerState, id: &str) -> Result<(), RuleError
         return Ok(());
     }
     let activity = activity(state, id)?;
-    state.set_value(SHOP_COIN, activity["coin"].clone())?;
+    state.set_value(SHOP_COIN, &activity["coin"])?;
     write_activity(state, TYPE, id, activity)
 }
 

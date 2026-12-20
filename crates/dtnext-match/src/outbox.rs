@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,8 +35,12 @@ impl Record {
     fn key(&self) -> String {
         // The native UID need not be numeric in development mode. Encode it
         // rather than letting a delimiter create ambiguous receipt identities.
-        let uid: String = self.uid.bytes().map(|byte| format!("{byte:02x}")).collect();
-        format!("{PREFIX}{}:{uid}", self.scene)
+        let mut key = String::with_capacity(PREFIX.len() + self.scene.len() + 1 + self.uid.len() * 2);
+        write!(key, "{PREFIX}{}:", self.scene).unwrap();
+        for byte in self.uid.bytes() {
+            write!(key, "{byte:02x}").unwrap();
+        }
+        key
     }
 
     fn validate(&self) -> Result<()> {
@@ -78,9 +83,8 @@ impl Record {
             self.args["won"] != true || self.args["eligible"] == true,
             "inconsistent Multiplay victory"
         );
-        let _: dtnext_rules::multiplay::Floor = serde_json::from_value(self.args["floor"].clone())?;
-        let _: dtnext_rules::multiplay::BattleCounters =
-            serde_json::from_value(self.args["counters"].clone())?;
+        dtnext_rules::multiplay::Floor::deserialize(&self.args["floor"])?;
+        dtnext_rules::multiplay::BattleCounters::deserialize(&self.args["counters"])?;
         Ok(())
     }
 }
@@ -240,10 +244,8 @@ impl Outbox {
         if refresh_presence {
             rows.push((PRESENCE.to_owned(), serde_json::to_vec(&Presence(now))?));
         }
-        let removals = completed
-            .map(|row| vec![row.key.clone()])
-            .unwrap_or_default();
-        store.aux_apply_durable(&rows, &removals)?;
+        let removals = completed.map(|row| std::slice::from_ref(&row.key)).unwrap_or_default();
+        store.aux_apply_durable(&rows, removals)?;
         if refresh_presence {
             self.last_presence = Some(now);
         }
@@ -277,7 +279,7 @@ impl Outbox {
             outcomes.len() == 2 && self.pending.len() + outcomes.len() <= MAX_OUTCOMES,
             "Multiplay outcome journal is full"
         );
-        let mut rows = Vec::new();
+        let mut rows = Vec::with_capacity(outcomes.len());
         for (uid, args) in outcomes {
             let record = Record {
                 version: 1,

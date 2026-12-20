@@ -146,10 +146,10 @@ fn save_thumbnail(
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty);
     // 整体替换隐藏对象，删除时也保留正确的脏位；旧缩略图绝不配上新编辑正文。
-    let mut images = state
-        .get(&["dnExt", "galleryThumbnails"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let mut images = match state.get(&["dnExt", "galleryThumbnails"]) {
+        Some(Value::Object(images)) => images,
+        _ => serde_json::Map::new(),
+    };
     if let Some(data) = thumbnail.filter(|_| !empty) {
         images.insert(id.to_string(), json!({"version":version,"data":data}));
     } else {
@@ -162,12 +162,13 @@ fn save_thumbnail(
 }
 
 fn escape(text: &str) -> String {
-    let mut out = String::new();
+    use std::fmt::Write;
+    let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
             out.push(b as char);
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            write!(out, "%{b:02X}").expect("write to string");
         }
     }
     out

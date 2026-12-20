@@ -167,7 +167,8 @@ pub(crate) async fn get_friend_char_assist_list(
         Ok(entries) => entries,
         Err(response) => return response,
     };
-    let args = json!({"actId": request.act_id, "assistList": entries});
+    let mut args = json!({"actId": request.act_id});
+    args["assistList"] = Value::Array(entries);
     execute(&ctx, now, "getFriendCharAssistList", args).await
 }
 
@@ -191,9 +192,9 @@ pub(crate) async fn set_chess_pool_assist(
     let alias = state.social.read(|social| {
         social
             .friends(uid)
-            .into_iter()
+            .iter()
             .find(|friend| friend.uid == *lender)
-            .map_or_else(String::new, |friend| friend.alias)
+            .map_or_else(String::new, |friend| friend.alias.clone())
     });
     let mut args = json!({
         "actId": request.act_id,
@@ -211,7 +212,7 @@ pub(crate) async fn set_chess_pool_assist(
         Ok(_) => return bad_request(),
         Err(response) => return response,
     };
-    candidate["slot"]["assistInfo"]["alias"] = json!(alias);
+    candidate["slot"]["assistInfo"]["alias"] = Value::String(alias);
     args["candidate"] = candidate;
     execute(&ctx, now, "setChessPoolAssist", args).await
 }
@@ -381,34 +382,33 @@ async fn assist_list(
     now: i64,
     query: &Value,
 ) -> Result<Vec<Value>, PlayerResponse> {
-    let mut friends = state.social.read(|social| social.friends(uid));
-    friends.retain(|friend| friend.uid != uid);
+    let friends = state.social.read(|social| {
+        social.friends(uid).iter().filter(|friend| friend.uid != uid)
+            .map(|friend| (friend.uid.clone(), friend.alias.clone(), friend.star))
+            .collect::<Vec<_>>()
+    });
     let registered = state.router.registered_social_ids().ok_or_else(service_unavailable)?;
-    let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
-    let public: Vec<_> = select_strangers(&registered, excluded, 0, 20).cloned().collect();
+    let excluded = friends.iter().map(|(id, _, _)| id.as_str()).chain(std::iter::once(uid));
+    let public = select_strangers(&registered, excluded, 0, 20);
     let candidates = friends
-        .into_iter()
-        .map(|friend| (friend.uid, true, friend.alias, friend.star))
-        .chain(
-            public
-                .into_iter()
-                .map(|uid| (uid, false, String::new(), false)),
-        );
+        .iter()
+        .map(|(id, alias, star)| (id, true, alias.as_str(), *star))
+        .chain(public.map(|uid| (uid, false, "", false)));
     let mut entries = Vec::new();
     for (lender, friend, alias, star) in candidates {
-        let candidate = assist_candidate(state, &lender, now, query, false).await?;
-        if let Some(mut entry) = candidate.get("entry").cloned() {
+        let mut candidate = assist_candidate(state, lender, now, query, false).await?;
+        if let Some(entry) = candidate.get_mut("entry") {
             entry["aliasName"] = json!(alias);
             entry["isFriend"] = json!(friend);
             entry["canRequestFriend"] = json!(!friend);
             entry["isStarFriend"] = json!(star);
-            entries.push(entry);
+            entries.push(entry.take());
         }
     }
     if entries.is_empty() {
-        let candidate = assist_candidate(state, uid, now, query, true).await?;
-        if let Some(entry) = candidate.get("entry") {
-            entries.push(entry.clone());
+        let mut candidate = assist_candidate(state, uid, now, query, true).await?;
+        if let Some(entry) = candidate.get_mut("entry") {
+            entries.push(entry.take());
         }
     }
     Ok(entries)

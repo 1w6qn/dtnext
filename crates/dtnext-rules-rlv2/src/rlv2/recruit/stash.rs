@@ -215,9 +215,9 @@ fn stash_recruit_ticket_inner(
     current["player"] = player;
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
-    state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+    state.set_value(&["rlv2", "current", "player"], &current["player"])?;
     Ok(true)
 }
 
@@ -325,13 +325,13 @@ fn use_stashed_ticket_inner(
         } else {
             events[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
         }
-        state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+        state.set_value(&["rlv2", "current", "player"], &current["player"])?;
     }
     inventory["stashRecruit"] = Value::Array(remaining);
     current["inventory"] = inventory;
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
 
     let ticket_index = add_recruit_ticket_entry(&mut current, &stored_id, now);
@@ -345,7 +345,7 @@ fn use_stashed_ticket_inner(
     }
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
     active_recruit_ticket(state, pkg, now, &ticket_index)
 }

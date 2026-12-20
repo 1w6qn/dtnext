@@ -126,7 +126,7 @@ fn cached_cooperative_response(
                 == Some(origin.mode_id.as_str())
     };
     let proven = match receipt.get(COOPERATIVE_ORIGIN) {
-        Some(value) => serde_json::from_value::<CooperativeWireOrigin>(value.clone())
+        Some(value) => CooperativeWireOrigin::deserialize(value)
             .ok().is_some_and(|origin| binds(&origin) && accepts_marker(&origin)),
         None => same_room.is_some_and(binds),
     };

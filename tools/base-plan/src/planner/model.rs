@@ -63,19 +63,20 @@ impl<'a> Model<'a> {
         let default_production = options.default_production.as_ref().or_else(|| {
             (options.objective != Objective::Lmd || options.min_exp > 0).then_some(&implicit_auto)
         });
-        let slots = state
-            .get(&["building", "roomSlots"])
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
+        let slots = match state.get(&["building", "roomSlots"]) {
+            Some(serde_json::Value::Object(slots)) => slots,
+            _ => Default::default(),
+        };
         let mut rooms = Vec::new();
         let mut locked = options.daily.locked_staff.clone();
         for (id, slot) in slots {
             let kind = slot["roomId"].as_str().unwrap_or_default();
+            let occupants = ids(&slot["charInstIds"]);
             let capacity = rules::room_capacity(package, kind, level(&slot)).unwrap_or(0);
             if slot["state"].as_i64() == Some(2)
                 && (1..=12).contains(&capacity)
                 && matches!(kind, "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
-                && ids(&slot).len() <= capacity as usize
+                && occupants.len() <= capacity as usize
             {
                 let mut production = RoomProduction::default();
                 if kind == "MANUFACTURE"
@@ -153,7 +154,7 @@ impl<'a> Model<'a> {
                 }
                 let auto_assignment = options.change_staff && !options.locked_rooms.contains(&id);
                 if !auto_assignment {
-                    locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
+                    locked.extend(occupants.filter(|&id| id > 0));
                 }
                 rooms.push(Room {
                     id,
@@ -163,7 +164,7 @@ impl<'a> Model<'a> {
                     auto_assignment,
                 });
             } else {
-                locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
+                locked.extend(occupants.filter(|&id| id > 0));
             }
         }
         for id in options.room_production.keys() {
@@ -191,7 +192,7 @@ impl<'a> Model<'a> {
                 .any(|r| matches!(r.kind.as_str(), "TRADING" | "MANUFACTURE")),
             "请先进入基建并建成至少一间可用的制造站或贸易站，再刷新存档"
         );
-        let mut shortlist = BTreeMap::<String, Vec<(i64, usize)>>::new();
+        let mut shortlist = BTreeMap::<_, Vec<(i64, usize)>>::new();
         for key in state
             .object_keys(&["building", "chars"])
             .unwrap_or_default()
@@ -200,23 +201,25 @@ impl<'a> Model<'a> {
             if locked.contains(&id) || id <= 0 {
                 continue;
             }
-            let Some(op) = state.get(&["troop", "chars", &key]) else {
+            let Some(op) = state.object_row(&["troop", "chars", &key]) else {
                 continue;
             };
-            let Some(char_id) = op["charId"].as_str() else {
+            let Some(char_id) = op.get_str("charId") else {
                 continue;
             };
+            let level = op.get_i64("level").unwrap_or_default();
+            let phase = op.get_i64("evolvePhase").unwrap_or_default();
             for kind in ["MANUFACTURE", "TRADING", "CONTROL", "DORMITORY"] {
                 let skills = rules::building_skills::active_buffs(
                     package,
-                    char_id,
-                    level(&op),
-                    op["evolvePhase"].as_i64().unwrap_or_default(),
+                    &char_id,
+                    level,
+                    phase,
                     kind,
                     false,
                 )
                 .len();
-                shortlist.entry(kind.into()).or_default().push((id, skills));
+                shortlist.entry(kind).or_default().push((id, skills));
             }
         }
         let reserve = options.gold_reserve.unwrap_or(starting_bars);

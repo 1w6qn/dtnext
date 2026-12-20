@@ -1063,17 +1063,17 @@ fn finish_battle_reward_inner(
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {
         scrap::removal_delta(state, &current)?;
-        state.set_value(&["rlv2", "current", "map"], current["map"].clone())?;
+        state.set_value(&["rlv2", "current", "map"], &current["map"])?;
         if theme == "rogue_6" {
-            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
         }
     }
     if theme == "rogue_5" {
         if current.get("module") != module_before.as_ref() {
-            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
         }
         if current.get("inventory") != inventory_before.as_ref() {
-            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
         }
     }
     if theme == super::sarkaz_mechanics::THEME {
@@ -1083,7 +1083,7 @@ fn finish_battle_reward_inner(
             ("troop", troop_before.as_ref()),
         ] {
             if current.get(section) != before {
-                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+                state.set_value(&["rlv2", "current", section], &current[section])?;
             }
         }
     }
@@ -1092,7 +1092,7 @@ fn finish_battle_reward_inner(
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
         refresh_cursor_fog(state, &mut refreshed)?;
         if map_changed || refreshed.get("map") != current.get("map") {
-            state.set_value(&["rlv2", "current", "map"], refreshed["map"].clone())?;
+            state.set_value(&["rlv2", "current", "map"], &refreshed["map"])?;
         }
     }
     Ok(pushes)

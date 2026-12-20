@@ -261,7 +261,7 @@ pub(in crate::rlv2) fn prepare(
     let before = current["inventory"]["relic"].clone();
     super::super::blackstream_relics::triggers::dynamic_layers(state, pkg, &mut current);
     if current["inventory"]["relic"] != before {
-        state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+        state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
     }
     let zone = snapshot["zone"].as_i64().unwrap_or(0);
     let node = snapshot["node"].as_str().unwrap_or_default();

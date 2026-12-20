@@ -65,7 +65,7 @@ impl PlayerWorker {
         dtnext_rules::refresh_trading_timeline(
             &mut self.player,
             trading,
-            &[slot_id.to_string()],
+            &[slot_id],
             ts,
         )
         .map_err(ShardError::from)?;
@@ -159,7 +159,7 @@ impl PlayerWorker {
         dtnext_rules::refresh_trading_timeline(
             &mut self.player,
             trading,
-            &[slot_id.to_string()],
+            &[slot_id],
             ts,
         )
         .map_err(ShardError::from)?;
@@ -213,7 +213,7 @@ impl PlayerWorker {
                     dtnext_rules::trading::prepare_fixed_orders(&mut self.player, package, now)?;
                 }
             }
-            dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id.to_owned()], now)?;
+            dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id], now)?;
         }
         tracing::info!(
             slot = slot_id,
@@ -240,7 +240,7 @@ impl PlayerWorker {
         dtnext_rules::refresh_trading_timeline(
             &mut self.player,
             trading,
-            &[slot_id.to_string()],
+            &[slot_id],
             ts,
         )
         .map_err(ShardError::from)?;

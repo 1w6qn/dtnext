@@ -106,21 +106,30 @@ pub(super) fn write(
     collect_files(root, root, &mut files)?;
     // 组件在暂存或组装时已按实际文件计算过摘要。
     let components = manifest["components"].as_array().context("缺少组件清单")?;
-    let mut sums = Vec::new();
+    let mut sums = Vec::with_capacity(files.len());
     for path in &files {
+        let computed;
         let hash = match components.iter().find(|row| row["file"] == path.as_str()) {
-            Some(row) => row["sha256"].as_str().context("缺少组件摘要")?.to_owned(),
-            None => digest(&root.join(path))?.1,
+            Some(row) => row["sha256"].as_str().context("缺少组件摘要")?,
+            None => {
+                computed = digest(&root.join(path))?.1;
+                &computed
+            }
         };
         sums.push(format!("{hash}  {path}\n"));
     }
     sums.sort_unstable();
-    File::create_new(root.join(SUMS))?.write_all(sums.concat().as_bytes())?;
+    let mut output = io::BufWriter::new(File::create_new(root.join(SUMS))?);
+    for line in sums {
+        output.write_all(line.as_bytes())?;
+    }
+    output.flush()?;
+    drop(output);
     files.push(SUMS.to_owned());
     files.sort_unstable();
 
     if matches!(platform, "windows-x64-desktop" | "windows-x64-management") {
-        super::desktop::verify_inventory(manifest, files.clone())?;
+        super::desktop::verify_inventory(manifest, files.iter().map(String::as_str).collect())?;
     }
     let mut archive = NamedTempFile::new_in(&out)?;
     if platform.starts_with("windows-") {
@@ -249,7 +258,7 @@ pub(super) fn verify(dir: &Path, tag: &str, commit: &str) -> Result<()> {
         let archive = ZipArchive::new(File::open(&package.path)?)?;
         super::desktop::verify_inventory(
             &package.manifest,
-            archive.file_names().map(String::from).collect(),
+            archive.file_names().collect(),
         )?;
         sums.push(package.checksum);
     }

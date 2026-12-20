@@ -657,7 +657,7 @@ pub fn scrap_discard(
                             super::super::shop::project_rl06_shelf(&mut current, &zone, &node, shop);
                             state.set_value(
                                 &["rlv2", "current", "module", "gridZone"],
-                                current["module"]["gridZone"].clone(),
+                                &current["module"]["gridZone"],
                             )?;
                         }
                     }
@@ -674,7 +674,7 @@ pub fn scrap_discard(
         state.set_value(&["rlv2", "current", "player"], player)?;
     }
     if current["inventory"].is_object() {
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
     }
     Ok(pushes)
 }
@@ -768,7 +768,7 @@ pub fn scrap_identify(
     if !result.legacy.is_empty() {
         state.set_value(
             &["rlv2", "current", "inventory", "relic"],
-            current["inventory"]["relic"].clone(),
+            &current["inventory"]["relic"],
         )?;
     }
     if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {

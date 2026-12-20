@@ -22,6 +22,7 @@ const LIST_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_BUNDLES: usize = 4096;
 const MAX_LEVELS: usize = 32_768;
 const MAX_LEVEL_BYTES: usize = 512 * 1024 * 1024;
+const LEVEL_HEADER_SIZE: usize = 128;
 const LEVEL: &str = "clz_Torappu_LevelData";
 const ACTION: &str = "clz_Torappu_LevelData_WaveData_FragmentData_ActionData";
 pub const MODEL: &str = "dtnext/grid-replay-v5";
@@ -87,8 +88,14 @@ pub struct Entry {
 
 #[derive(Debug)]
 pub(crate) struct LevelBlob {
-    data: Vec<u8>,
+    script: Vec<u8>,
     hash: OnceLock<String>,
+}
+
+impl LevelBlob {
+    fn data(&self) -> &[u8] {
+        &self.script[LEVEL_HEADER_SIZE..]
+    }
 }
 
 pub struct Catalog {
@@ -124,12 +131,11 @@ fn local(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn entries(bytes: &[u8]) -> Result<BTreeMap<String, Value>> {
-    let value: Value = dtnext_json::from_slice(bytes)?;
+    let mut value: Value = dtnext_json::from_slice(bytes)?;
     let mut entries = BTreeMap::new();
-    for meta in value["abInfos"]
-        .as_array()
-        .context("热更新清单缺少 abInfos")?
-    {
+    let rows = value.get_mut("abInfos").and_then(Value::as_array_mut)
+        .context("热更新清单缺少 abInfos")?;
+    for meta in std::mem::take(rows) {
         let Some(stem) = meta["name"].as_str().and_then(|s| s.strip_prefix("anon/")) else {
             continue;
         };
@@ -139,7 +145,7 @@ fn entries(bytes: &[u8]) -> Result<BTreeMap<String, Value>> {
             "匿名资源名错误"
         );
         ensure!(
-            entries.len() < MAX_BUNDLES && entries.insert(stem.to_owned(), meta.clone()).is_none(),
+            entries.len() < MAX_BUNDLES && entries.insert(stem.to_owned(), meta).is_none(),
             "匿名资源过多或重复"
         );
     }
@@ -150,17 +156,11 @@ fn entries(bytes: &[u8]) -> Result<BTreeMap<String, Value>> {
 // The same content may be republished with a different download ordering (cid).
 // Ignore it only when matching two actual manifests, never infer it from a filename.
 fn same_bundle(left: &Value, right: &Value) -> bool {
-    if left == right {
-        return true;
-    }
-    let mut copy = left.clone();
-    if let Some(map) = copy.as_object_mut() {
-        map.remove("cid");
-        if let Some(cid) = right.get("cid") {
-            map.insert("cid".into(), cid.clone());
-        }
-    }
-    copy == *right
+    let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
+        return left == right;
+    };
+    a.len() - usize::from(a.contains_key("cid")) == b.len() - usize::from(b.contains_key("cid"))
+        && a.iter().all(|(key, value)| key == "cid" || b.get(key) == Some(value))
 }
 
 // The full workspace enables serde_json/preserve_order whereas the standalone
@@ -467,7 +467,8 @@ fn detect_layout(
     let mut votes = [0u64; 2];
     let mut tags = [0usize; 2];
     for l in levels.values() {
-        let Some(row) = record(pkg, &l.data) else {
+        let data = l.data();
+        let Some(row) = record(pkg, data) else {
             continue;
         };
         let cap = [
@@ -484,16 +485,16 @@ fn detect_layout(
             }
             let mut valid = [false; 2];
             for (i, layout) in layouts.iter().enumerate() {
-                if fbo::field_pos(&l.data, a.pos(), layout.route).is_some_and(|p| p % 4 != 0) {
+                if fbo::field_pos(data, a.pos(), layout.route).is_some_and(|p| p % 4 != 0) {
                     continue;
                 }
                 if !layout
-                    .route(&l.data, a)
+                    .route(data, a)
                     .is_ok_and(|(j, x)| j < cap[x as usize])
                 {
                     continue;
                 }
-                if let Ok(flags) = layout.flags(&l.data, a) {
+                if let Ok(flags) = layout.flags(data, a) {
                     valid[i] = true;
                     tags[i] += usize::from(flags.hidden.is_some())
                 }
@@ -554,9 +555,7 @@ impl Catalog {
         let version = r
             .manifest
             .res_version
-            .as_ref()
-            .context("当前发布没有资源版本")?
-            .clone();
+            .context("当前发布没有资源版本")?;
         let active_hash = r
             .manifest
             .files
@@ -565,6 +564,7 @@ impl Catalog {
         let manifest = read_file(&r.root.join("hot_update_list.json"), LIST_LIMIT)?;
         ensure!(sha256(&manifest) == *active_hash, "资源清单未绑定发布");
         let active = entries(&manifest)?;
+        drop(manifest);
         let install = settings.game.map(Installed::open).transpose()?;
         let cache = settings.cache.canonicalize().ok();
         ensure!(
@@ -606,12 +606,13 @@ impl Catalog {
             };
             let assets = dtnext_unityfs::extract_text_assets(&blob)
                 .with_context(|| format!("解析匿名资源包 {stem}"))?;
-            for a in assets {
+            for mut a in assets {
                 // Scripts, cutscenes and maps can share the same basename.
-                if !a.name.to_ascii_lowercase().starts_with("level_") {
+                a.name.make_ascii_lowercase();
+                if !a.name.starts_with("level_") {
                     continue;
                 }
-                let Some(bytes) = a.script.get(128..) else {
+                let Some(bytes) = a.script.get(LEVEL_HEADER_SIZE..) else {
                     continue;
                 };
                 let Some(root) = record(&pkg, bytes) else {
@@ -624,9 +625,9 @@ impl Catalog {
                 {
                     continue;
                 }
-                let name = a.name.to_ascii_lowercase();
+                let name = a.name;
                 if let Some(prev) = levels.get(&name) {
-                    ensure!(prev.data.as_slice() == bytes, "同名关卡内容冲突: {name}");
+                    ensure!(prev.data() == bytes, "同名关卡内容冲突: {name}");
                     continue;
                 }
                 total_bytes += bytes.len();
@@ -637,7 +638,7 @@ impl Catalog {
                 levels.insert(
                     name,
                     LevelBlob {
-                        data: bytes.to_vec(),
+                        script: a.script,
                         hash: OnceLock::new(),
                     },
                 );
@@ -745,7 +746,7 @@ impl Catalog {
             pkg,
             roster,
             release: r.id,
-            client_version: r.manifest.client_version.clone(),
+            client_version: r.manifest.client_version,
             version,
             inventory,
             entries,
@@ -783,13 +784,13 @@ impl Catalog {
             version: self.version.clone(),
             stage: entry.id.clone(),
             asset: entry.asset.clone(),
-            level_hash: l.hash.get_or_init(|| sha256(&l.data)).clone(),
+            level_hash: l.hash.get_or_init(|| sha256(l.data())).clone(),
             roster_hash: self.roster.hash.clone(),
             variant: None,
         };
         Ok((
-            record(&self.pkg, &l.data).context("invalid_level")?,
-            &l.data,
+            record(&self.pkg, l.data()).context("invalid_level")?,
+            l.data(),
             identity,
         ))
     }

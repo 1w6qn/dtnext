@@ -41,7 +41,7 @@ pub(super) fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let file = File::open(path)?;
     let meta = file.metadata()?;
     anyhow::ensure!(meta.is_file() && meta.len() <= limit, "本机资源大小异常");
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     anyhow::ensure!(bytes.len() as u64 <= limit, "本机资源大小异常");
     Ok(bytes)
@@ -188,7 +188,10 @@ impl Installed {
         anyhow::ensure!(total > 0, "安装目录没有可读取的表包");
         eprintln!("DTNEXT-PHASE 正在核对本机表包 0 / {total}");
         for row in rows {
-            let Some(name) = row["name"].as_str().and_then(|n| n.strip_prefix("anon/")) else {
+            let Some(key) = row["name"].as_str() else {
+                continue;
+            };
+            let Some(name) = key.strip_prefix("anon/") else {
                 continue;
             };
             let stem = name.strip_suffix(".bin").context("表包名称不合法")?;
@@ -198,7 +201,6 @@ impl Installed {
                     && !self.bundle_hashes.contains_key(name),
                 "本机清单存在非法或重复的表包名"
             );
-            let key = format!("anon/{name}");
             let len = row["abSize"]
                 .as_u64()
                 .filter(|x| *x > 0 && *x <= MAX_BUNDLE)
@@ -211,10 +213,10 @@ impl Installed {
                 let m = p.metadata().ok()?;
                 (m.is_file() && m.len() == len).then_some(p)
             };
-            let factory_file = || verified_file(&self.paths.factory.join(&key));
+            let factory_file = || verified_file(&self.paths.factory.join(key));
             let path = if self.manifest.hot {
-                verified_file(&self.paths.hot.join(&key)).or_else(|| {
-                    let old = base.get(key.as_str())?;
+                verified_file(&self.paths.hot.join(key)).or_else(|| {
+                    let old = base.get(key)?;
                     let hash = row["md5"].as_str().filter(|h| !h.is_empty())?;
                     if old["md5"].as_str() != Some(hash) || old["abSize"].as_u64() != Some(len) {
                         return None;

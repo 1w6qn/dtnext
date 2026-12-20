@@ -1956,7 +1956,7 @@ impl Room {
             .ok_or_else(|| RuleError::bad_request("卫戍协议献身护卫没有可援护的席位"))?;
         let target_type = u8::try_from(int(args, "targetType"))
             .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
-        let params: Vec<i32> = serde_json::from_value(args["params"].clone())
+        let params = Vec::<i32>::deserialize(&args["params"])
             .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
         let run = &mut self.seats[index].run;
         let context = EffectContext {
@@ -2362,7 +2362,7 @@ impl Room {
                 }
                 let sequence = i32::try_from(int(args, "sequence"))
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
-                let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
+                let actions = Vec::<StepAction>::deserialize(&args["actions"])
                     .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
                 let before = boss.damage_by_seat(index as u8);
                 let Some(applied) = boss.apply(index as u8, sequence, step, &actions, |seat| {

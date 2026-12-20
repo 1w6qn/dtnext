@@ -225,11 +225,11 @@ fn empty_stable() -> Value {
     }})
 }
 
-fn save_changed(
+fn save_changed<'a>(
     state: &mut PlayerState,
-    path: &[&str],
-    old: &Value,
-    next: &Value,
+    path: &mut Vec<&'a str>,
+    old: &'a Value,
+    next: &'a Value,
 ) -> Result<(), RuleError> {
     if old == next {
         return Ok(());
@@ -237,18 +237,18 @@ fn save_changed(
     if let (Some(old), Some(next)) = (old.as_object(), next.as_object()) {
         for key in old.keys() {
             if !next.contains_key(key) {
-                let mut leaf = path.to_vec();
-                leaf.push(key);
-                state.remove_value_with_delta(&leaf)?;
+                path.push(key);
+                state.remove_value_with_delta(path)?;
+                path.pop();
             }
         }
         for (key, value) in next {
-            let mut leaf = path.to_vec();
-            leaf.push(key);
-            save_changed(state, &leaf, old.get(key).unwrap_or(&Value::Null), value)?;
+            path.push(key);
+            save_changed(state, path, old.get(key).unwrap_or(&Value::Null), value)?;
+            path.pop();
         }
     } else {
-        state.set_value(path, next.clone())?;
+        state.set_value(path, next)?;
     }
     Ok(())
 }
@@ -257,7 +257,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     progress::refresh(state, package, now)?;
     if let Some(current) = state.get(CURRENT) {
         if !progress::playing(package, now) {
-            save_changed(state, CURRENT, &current, &empty_current())?;
+            save_changed(state, &mut CURRENT.to_vec(), &current, &empty_current())?;
             state.remove_value(META)?;
         }
     } else if progress::playing(package, now) && progress::entered(state, now) {
@@ -353,7 +353,7 @@ pub fn execute(
             state.set_i64(LAST_PASSED, number(&record["passedZone"]))?;
             run.current = empty_current();
             run.meta = RunMeta::default();
-            state.set_value(RECEIPT, response.clone())?;
+            state.set_value(RECEIPT, &response)?;
             response
         }
         Command::ChooseInitialRelic { select } => {
@@ -404,8 +404,8 @@ pub fn execute(
         }
         Command::Claim { .. } | Command::ClaimAll => unreachable!(),
     };
-    save_changed(state, CURRENT, &prior, &run.current)?;
-    save_changed(state, STABLE, &stable, &run.stable)?;
+    save_changed(state, &mut CURRENT.to_vec(), &prior, &run.current)?;
+    save_changed(state, &mut STABLE.to_vec(), &stable, &run.stable)?;
     if run.phase() == NONE {
         state.remove_value(META)?;
     } else {

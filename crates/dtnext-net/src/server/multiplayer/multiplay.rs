@@ -311,7 +311,7 @@ async fn admission(
         Ok(fields) => fields,
         Err(response) => return response,
     };
-    let packet = match fields.get("result").and_then(Value::as_i64) {
+    let mut packet = match fields.get("result").and_then(Value::as_i64) {
         Some(result) if result != 0 => json!({"result": result, "team": null}),
         Some(_) => {
             let Some(profile) = fields.remove("profile") else {
@@ -400,13 +400,13 @@ async fn admission(
         None => return service_unavailable(),
     };
     fields.retain(|key, _| matches!(key.as_str(), "playerDataDelta" | "pushMessage"));
-    fields.insert("result".into(), packet["result"].clone());
+    fields.insert("result".into(), packet["result"].take());
     if matches!(action, Action::StartMatch) {
-        if let Some(debug) = packet.get("debug") {
-            fields.insert("debug".into(), debug.clone());
+        if let Some(debug) = packet.get_mut("debug") {
+            fields.insert("debug".into(), debug.take());
         }
     } else {
-        fields.insert("team".into(), packet["team"].clone());
+        fields.insert("team".into(), packet["team"].take());
     }
     json_value(Value::Object(fields))
 }
@@ -422,18 +422,19 @@ async fn lobby_status(
     action: Action,
     args: Value,
 ) -> PlayerResponse {
-    let fields = match command_fields(state, uid, now, action, args.clone()).await {
+    let activity = args["activityId"].as_str().unwrap_or_default().to_owned();
+    let leave = args["needLeave"].as_i64() == Some(1);
+    let fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
-    let activity = args["activityId"].as_str().unwrap_or_default();
     let gateway = &state.multiplay;
     if matches!(action, Action::GetFriendTeamList) {
         let friend_ids = state.social.read(|social| social.friend_ids(uid));
         return match room_command(
             gateway,
             RoomCommand::Friends {
-                activity: activity.to_owned(),
+                activity,
                 friends: friend_ids,
             },
         )
@@ -454,8 +455,8 @@ async fn lobby_status(
         gateway,
         RoomCommand::Query {
             uid: uid.to_owned(),
-            activity: activity.to_owned(),
-            leave: args["needLeave"].as_i64() == Some(1),
+            activity,
+            leave,
         },
     )
     .await

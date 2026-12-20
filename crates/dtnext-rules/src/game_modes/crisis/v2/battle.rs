@@ -14,9 +14,10 @@ struct Pending {
 }
 
 pub(in crate::game_modes::crisis) fn pending_current(tables: &CrisisTables, now: i64, value: &Value) -> bool {
-    let Ok(pending) = serde_json::from_value::<Pending>(value.clone()) else {
-        return false;
-    };
+    Pending::deserialize(value).is_ok_and(|pending| valid_pending(tables, now, &pending))
+}
+
+fn valid_pending(tables: &CrisisTables, now: i64, pending: &Pending) -> bool {
     pending.season_id == tables.v2_season_id()
         && pending.ts <= now
         && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
@@ -133,14 +134,14 @@ pub fn v2_battle_finish(
             )
             .is_ok()
         {
-            return serde_json::from_value(last["outcome"].clone())
+            return CrisisV2Finish::deserialize(&last["outcome"])
                 .map_err(|error| RuleError::internal(error.to_string()));
         }
     }
-    let active = active
-        .filter(|value| pending_current(tables, now, value))
+    let pending = active
+        .and_then(|value| serde_json::from_value::<Pending>(value).ok())
+        .filter(|pending| valid_pending(tables, now, pending))
         .ok_or_else(|| RuleError::bad_request("危机合约 V2 战斗凭证已失效"))?;
-    let pending: Pending = serde_json::from_value(active)?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;
     dtnext_rules_core::report::merge_activity_battle_stats(&mut report, battle_data);
     let stats = report.pointer("/battleData/stats");

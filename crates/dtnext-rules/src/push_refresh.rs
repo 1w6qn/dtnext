@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_rules_core::medal::push::message;
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectRow, PlayerState};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::system_push::RequestNotices;
@@ -62,7 +63,10 @@ impl Seen {
             if id.is_empty() || excluded.is_some_and(|ids| ids.contains(&id)) {
                 continue;
             }
-            if existing.insert(id.clone()) && self.initialized {
+            if !self.initialized {
+                existing.insert(id);
+            } else if !existing.contains(&id) {
+                existing.insert(id.clone());
                 newly.insert(id);
             }
         }
@@ -70,17 +74,24 @@ impl Seen {
     }
 }
 
-fn owned(state: &mut PlayerState, path: &[&str], valid: impl Fn(&Value) -> bool) -> Vec<String> {
+fn owned<'a>(
+    state: &'a mut PlayerState,
+    path: &[&str],
+    valid: impl Fn(ObjectRow<'a>) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
     state
-        .get(path)
-        .and_then(|mut v| v.as_object_mut().map(std::mem::take))
+        .object_rows(path)
         .into_iter()
         .flatten()
-        .filter_map(|(id, value)| valid(&value).then_some(id))
-        .collect()
+        .filter_map(move |(id, value)| valid(value).then(|| id.to_string()))
 }
-fn positive(value: &Value) -> bool {
+
+fn positive(value: ObjectRow<'_>) -> bool {
     value.as_i64().is_some_and(|n| n > 0)
+}
+
+fn unlocked(value: ObjectRow<'_>) -> bool {
+    value.get_i64("unlock").is_some_and(|n| n > 0)
 }
 
 const REWARD_PARTS: [&str; 9] = [
@@ -107,7 +118,7 @@ pub fn reward_notices(
     // 同分区早先的异步奖励仍由轮询投递，不能在本次写入中提前消费。
     let mut old = Seen::default();
     collect_unlocks(&mut previous.fork(), &mut old, package, shop, now, &mut Vec::new(), changed_part);
-    let mut seen = Seen::new(serde_json::from_value(baseline.clone()).ok());
+    let mut seen = Seen::new(Deserialize::deserialize(&baseline).ok());
     seen.excluded = old.current;
     let mut out = Vec::new();
     collect_unlocks(state, &mut seen, package, shop, now, &mut out, changed_part);
@@ -130,7 +141,7 @@ fn collect_unlocks(
     if changed("background") {
         let backgrounds = seen.take(
             "backgrounds",
-            owned(state, &["background", "bgs"], |v| positive(&v["unlock"])),
+            owned(state, &["background", "bgs"], unlocked),
         );
         if !backgrounds.is_empty() {
             out.push(message("newBackground", json!({"bgIdList":backgrounds})));
@@ -139,7 +150,7 @@ fn collect_unlocks(
     if changed("homeTheme") {
         let themes = seen.take(
             "themes",
-            owned(state, &["homeTheme", "themes"], |v| positive(&v["unlock"])),
+            owned(state, &["homeTheme", "themes"], unlocked),
         );
         if !themes.is_empty() {
             out.push(message("newHomeTheme", json!({"themeIdList":themes})));
@@ -167,7 +178,7 @@ fn collect_unlocks(
     if changed("gallery") {
         let leaves = seen.take(
             "leaves",
-            owned(state, &["gallery", "leafMap"], Value::is_object),
+            owned(state, &["gallery", "leafMap"], |row| row.is_object()),
         );
         let stickers = seen.take(
             "stickers",
@@ -261,7 +272,7 @@ pub fn refresh(
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let before = ext::ext_get(state, SEEN);
-    let mut seen = Seen::new(before.clone().and_then(|v| serde_json::from_value(v).ok()));
+    let mut seen = Seen::new(before.as_ref().and_then(|v| Deserialize::deserialize(v).ok()));
     let mut out = Vec::new();
 
     collect_unlocks(state, &mut seen, package, shop, now, &mut out, |_| true);

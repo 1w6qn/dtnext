@@ -398,7 +398,7 @@ async fn lobby(
         .get("result")
         .and_then(Value::as_i64)
         .filter(|code| *code != 0);
-    let packet = if let Some(result) = rejection {
+    let mut packet = if let Some(result) = rejection {
         json!({"result": result, "team": null})
     } else if action == Action::QueryMatch {
         gateway.query(uid, activity, args["needLeave"].as_i64() == Some(1))
@@ -422,9 +422,9 @@ async fn lobby(
     };
 
     fields.retain(|key, _| matches!(key.as_str(), "playerDataDelta" | "pushMessage"));
-    fields.insert("result".into(), packet["result"].clone());
+    fields.insert("result".into(), packet["result"].take());
     if action != Action::StartMatch {
-        fields.insert("team".into(), packet["team"].clone());
+        fields.insert("team".into(), packet["team"].take());
     }
     json_value(Value::Object(fields))
 }

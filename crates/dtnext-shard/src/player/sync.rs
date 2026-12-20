@@ -84,7 +84,7 @@ impl PlayerWorker {
         }
         let mut body = Vec::with_capacity(200_000);
         body.extend_from_slice(b"{\"ts\":");
-        body.extend_from_slice(ts.to_string().as_bytes());
+        serde_json::to_writer(&mut body, &ts).expect("encode timestamp");
         body.extend_from_slice(b",\"playerDataDelta\":{");
         let reusable = self.player.write_building_delta_fields(&mut body);
         body.extend_from_slice(b"}}");

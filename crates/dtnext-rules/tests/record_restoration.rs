@@ -23,8 +23,8 @@ fn existing_record_restoration_claims_earned_rewards_once() {
     // A completed but closed archive is not opened as a side effect of repair.
     assert_eq!(claim_earned_retro_trails(&mut existing, &package, now).unwrap(), 0);
     assert_eq!(existing.get_i64(&path), None);
-    existing.set_value(&["retro", "block", archive, "locked"], false.into()).unwrap();
-    existing.set_value(&["retro", "block", archive, "open"], true.into()).unwrap();
+    existing.set_value(&["retro", "block", archive, "locked"], serde_json::Value::Bool(false)).unwrap();
+    existing.set_value(&["retro", "block", archive, "open"], serde_json::Value::Bool(true)).unwrap();
 
     let mut manual = existing.fork();
     retro_trail_reward(&mut manual, &package, now, archive, reward).unwrap();

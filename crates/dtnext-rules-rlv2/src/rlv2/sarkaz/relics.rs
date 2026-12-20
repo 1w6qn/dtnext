@@ -357,7 +357,7 @@ pub(in crate::rlv2) fn floor_rewards(
         current["inventory"]["relic"][slot]["used"] = json!(true);
     }
     player["traderReturn"] = json!({"FRAGMENT":fragments});
-    state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    state.set_value(&["rlv2", "current", "module"], &current["module"])?;
     Ok(())
 }
 

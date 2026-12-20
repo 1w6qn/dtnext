@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
@@ -8,7 +9,7 @@ use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
 use super::{FAMILY, Season, number};
 
 pub(super) fn rewards(value: &Value) -> Result<Vec<RewardBundle>, RuleError> {
-    serde_json::from_value(value.clone())
+    Vec::<RewardBundle>::deserialize(value)
         .map_err(|err| RuleError::internal(format!("无效的促融共竞奖励配置: {err}")))
 }
 
@@ -93,7 +94,7 @@ fn rewards_from_bundle(bundle: &Value) -> Result<Option<RewardBundle>, RuleError
     if bundle.is_null() {
         return Ok(None);
     }
-    serde_json::from_value(bundle.clone())
+    RewardBundle::deserialize(bundle)
         .map(Some)
         .map_err(|err| RuleError::internal(format!("无效的促融共竞里程碑奖励: {err}")))
 }

@@ -194,7 +194,7 @@ async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> 
         },
     )
     .await;
-    let fields: Value = match super::decode_reply(out, None) {
+    let mut fields: Value = match super::decode_reply(out, None) {
         Ok(fields) => fields,
         Err(response) => return response,
     };
@@ -205,12 +205,12 @@ async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> 
     } else if action == Action::QueryMatch {
         gateway.query(uid, activity, args["needLeave"] == 1)
     } else {
-        let Ok(stages) =
-            serde_json::from_value::<BTreeMap<String, Vec<String>>>(fields["stages"].clone())
-        else {
+        let Some(stages) = fields.get_mut("stages").and_then(|stages| {
+            serde_json::from_value::<BTreeMap<String, Vec<String>>>(stages.take()).ok()
+        }) else {
             return service_unavailable();
         };
-        let profile = fields["profile"].clone();
+        let profile = fields["profile"].take();
         match action {
             Action::CreateTeam => gateway.create(uid, activity, address, profile, stages),
             Action::JoinTeam => gateway.join(uid, activity, args["teamId"].as_str().unwrap_or_default(), profile, stages),
@@ -226,7 +226,7 @@ async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> 
             .remove("team");
     }
     if action != Action::QueryMatch {
-        response["playerDataDelta"] = fields["playerDataDelta"].clone();
+        response["playerDataDelta"] = fields.get_mut("playerDataDelta").map(Value::take).unwrap_or_default();
     }
     json_value(response)
 }

@@ -1,4 +1,3 @@
-use serde_json::to_vec as encode;
 use dtnext_rules::{RuleError, enemy_duel};
 use serde_json::{Value, json};
 
@@ -36,7 +35,7 @@ impl ShardWorker {
 
         let apply = |player: &mut PlayerWorker, package: Option<&dtnext_data::Package>| {
             let notices = dtnext_rules::system_push::RequestNotices::capture(&mut player.player);
-            let result = if matches!(action, "singleBattleStart" | "multiBattleStart") {
+            let mut result = if matches!(action, "singleBattleStart" | "multiBattleStart") {
                 let sequence = player.player.get_i64(SEQUENCE).unwrap_or_default();
                 let next = sequence
                     .checked_add(1)
@@ -63,7 +62,8 @@ impl ShardWorker {
                 return ShardReply::json(&result);
             }
             let push = notices.take(&mut player.player)?;
-            Ok(ShardReply::plain(reply_with_delta(player, result, push)?))
+            crate::activities::push::merge(&mut result, push)?;
+            ShardReply::json_with_delta(&result, &mut player.player, &[], "无效的争锋频道响应")
         };
         if matches!(action, "claimMilestone" | "claimAllMilestones") {
             self.commit_reward_request(uid, now, persist::OP_ENEMY_DUEL, apply)
@@ -78,15 +78,4 @@ fn required_string<'a>(args: &'a Value, name: &str) -> Result<&'a str, ShardErro
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("缺少争锋频道参数 {name}")).into())
-}
-
-
-fn reply_with_delta(player: &mut PlayerWorker, mut result: Value, push: Vec<Value>) -> Result<Vec<u8>, ShardError> {
-    let fields = result
-        .as_object_mut()
-        .ok_or_else(|| ShardError::internal("无效的争锋频道响应"))?;
-    let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
-    fields.insert("playerDataDelta".into(), delta);
-    crate::activities::push::merge(&mut result, push)?;
-    encode(&result).map_err(ShardError::from)
 }

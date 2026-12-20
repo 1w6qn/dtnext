@@ -204,7 +204,7 @@ impl ShardWorker {
         let token = format!("{:016x}{:016x}", rng.next_u64(), rng.next_u64());
         self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, _| {
             let value = json!({"id": id, "token": token, "md5": md5.to_ascii_lowercase(), "expires": now.saturating_add(300)});
-            player.player.set_value(UPLOAD, value.clone()).map_err(anyhow_to_shard)?;
+            player.player.set_value(UPLOAD, &value).map_err(anyhow_to_shard)?;
             ShardReply::json(&value)
         })
     }

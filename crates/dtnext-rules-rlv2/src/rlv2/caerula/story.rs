@@ -355,7 +355,7 @@ pub(in crate::rlv2) fn after_battle(
     gain_exploration_relic(state, pkg, &mut current, THEME, KNIGHT_LOST, now)?;
     state.set_value(
         &["rlv2", "current", "inventory"],
-        current["inventory"].clone(),
+        &current["inventory"],
     )?;
     Ok(preview_ending(&current, player).into_iter().collect())
 }

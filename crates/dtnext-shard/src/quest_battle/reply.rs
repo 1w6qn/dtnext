@@ -164,7 +164,7 @@ impl ShardWorker {
         }
     }
 
-    pub(super) fn quest_reply_delta(&mut self, uid: &str, cached: Option<&str>) -> String {
+    pub(super) fn quest_reply_delta<'a>(&mut self, uid: &str, cached: Option<&'a str>) -> std::borrow::Cow<'a, str> {
         let player = self.players.get_mut(uid).expect("quest player was loaded");
         cached
             .filter(|delta| {
@@ -173,7 +173,8 @@ impl ShardWorker {
                 })
             })
             .and_then(player::delta_part)
-            .unwrap_or_else(|| player.take_delta_part())
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| std::borrow::Cow::Owned(player.take_delta_part()))
     }
 
     pub(super) fn quest_continue_reply(

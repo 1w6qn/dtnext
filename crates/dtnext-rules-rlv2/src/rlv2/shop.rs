@@ -1792,7 +1792,7 @@ fn apply_shop_action(
         map_changed |= super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     if current.get("buff") != buff_before.as_ref() {
-        state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+        state.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
     }
     current["player"] = player.clone();
     if theme == "rogue_3" && module_before.as_ref().map(super::exploration::vision_value)
@@ -1801,7 +1801,7 @@ fn apply_shop_action(
         super::exploration::refresh_cursor_fog(state, &mut current)?;
     }
     if matches!(theme.as_str(), super::sarkaz_mechanics::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
-        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
     }
     if theme == "rogue_2" && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
         player["state"] = json!("PENDING");
@@ -1810,7 +1810,7 @@ fn apply_shop_action(
     scrap::removal_delta(state, &current)?;
     // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
     if !ticket_indexes.is_empty() {
-        state.set_value(&["rlv2", "current", "player"], player.clone())?;
+        state.set_value(&["rlv2", "current", "player"], &player)?;
         if let Some(inventory) = current.get("inventory").cloned() {
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;
         }

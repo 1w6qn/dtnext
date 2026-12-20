@@ -123,18 +123,18 @@ fn anonymous(name: &str) -> Option<&str> {
 impl Inventory {
     fn open(game: &Path) -> Result<Self> {
         let paths = ResourcePaths::open(game)?;
-        let root = paths.root.clone();
+        let root = &paths.root;
         let base = &paths.factory;
         let hot = &paths.hot;
         let base_path = base.join("hot_update_list.json");
         let base_bytes =
-            read_local(&root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
+            read_local(root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
         let factory: Manifest =
             dtnext_json::from_slice(&base_bytes).context("游戏安装资源清单格式无效")?;
         let manifest = paths.active_manifest()?;
         let prefer_hot = manifest.hot;
         let (manifest_bytes, hot_manifest) = if prefer_hot {
-            let bytes = read_local(&root, &manifest.path, MAX_MANIFEST)
+            let bytes = read_local(root, &manifest.path, MAX_MANIFEST)
                 .context("无法读取热更新资源清单")?;
             let list: Manifest =
                 dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
@@ -160,7 +160,7 @@ impl Inventory {
             let locate = |dir: &Path| {
                 let file = dir.join("anon").join(name).canonicalize().ok()?;
                 let meta = file.metadata().ok()?;
-                (file.starts_with(&root)
+                (file.starts_with(root)
                     && meta.is_file()
                     && meta.len() == entry.ab_size
                     && (1..=MAX_BUNDLE).contains(&entry.ab_size))
@@ -481,8 +481,8 @@ pub(crate) fn run(command: Command) -> Result<()> {
             for (name, bundle) in inventory.ordered() {
                 match inventory.assets(bundle) {
                     Ok(assets) => {
-                        for asset in assets {
-                            if review.observe(&asset) {
+                        for mut asset in assets {
+                            if review.observe(&mut asset) {
                                 continue;
                             }
                             let Some(text) = script(&asset) else { continue };
@@ -561,8 +561,8 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     Err(_) if !selected || bundle.is_none() => continue,
                     Err(error) => return Err(error),
                 };
-                for asset in assets {
-                    if (need_titles && review.observe(&asset))
+                for mut asset in assets {
+                    if (need_titles && review.observe(&mut asset))
                         || !selected
                         || !asset.name.eq_ignore_ascii_case(id)
                         || script(&asset).is_none()
@@ -596,10 +596,12 @@ pub(crate) fn run(command: Command) -> Result<()> {
             if rift_revisits {
                 return print_json(&rift_orders::projection(&asset.name, source)?);
             }
+            let rendered;
             let view = if raw {
-                source.to_owned()
+                source
             } else {
-                transcript(source)
+                rendered = transcript(source);
+                &rendered
             };
             if plain {
                 let mut out = std::io::stdout().lock();

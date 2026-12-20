@@ -198,8 +198,15 @@ impl Sqlite {
         let parts = {
             let mut stmt =
                 tx.prepare_cached("SELECT name,value FROM parts WHERE uid=?1 ORDER BY name")?;
-            let rows = stmt.query_map([uid], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
+            let mut rows = stmt.query([uid])?;
+            let mut parts = Vec::new();
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(0)?;
+                let json = crate::codec::decode(&name, row.get_ref(1)?.as_blob()?)
+                    .with_context(|| format!("decode player partition {name}"))?;
+                parts.push((name, json));
+            }
+            parts
         };
         tx.commit()?;
         Ok(Some((seq, parts)))
@@ -209,7 +216,7 @@ impl Sqlite {
         &self,
         uid: &str,
         seq: u64,
-        parts: &[(String, Vec<u8>)],
+        parts: &[(&str, Vec<u8>)],
         removed: &[String],
         aux: &[(String, Vec<u8>)],
         full: bool,

@@ -41,8 +41,8 @@ impl ShardWorker {
             // 代理首战丢包可重取原战斗号，模式或场数变化不能命中。续战另建凭证，不沿用首战回执。
             match auto_deploy {
                 None => key,
-                Some(AutoDeploy::Continuous(times)) => serde_json::json!([key, "continuous", times]),
-                Some(AutoDeploy::Multiple(times)) => serde_json::json!([key, "multiple", times]),
+                Some(AutoDeploy::Continuous(times)) => Value::Array(vec![key, "continuous".into(), times.into()]),
+                Some(AutoDeploy::Multiple(times)) => Value::Array(vec![key, "multiple".into(), times.into()]),
             }
         });
         let stale_assist = native_assist.is_some_and(|assist| assist.stale);
@@ -69,7 +69,7 @@ impl ShardWorker {
                     };
                 if !settled && same_start {
                     let outcome: dtnext_rules::StandardBattleStartOutcome =
-                        serde_json::from_value(pending["startOutcome"].clone())
+                        serde::Deserialize::deserialize(&pending["startOutcome"])
                             .map_err(|err| ShardError::internal(err.to_string()))?;
                     let delta = pending["startDelta"].as_str();
                     return self.quest_battle_start_receipt(uid, &outcome, false, delta);
@@ -190,13 +190,17 @@ impl ShardWorker {
             (outcome, prepared)
         };
         let battle_id = serde_json::to_vec(&outcome.battle_id)?;
-        let part = if outcome.result == 0 {
-            if let Some(key) = start_key {
-                let delta = prepared.fork().take_delta_json();
+        let reply = if outcome.result == 0 {
+            // 回执只写 dnExt，缓存和本次响应可以共用同一份客户端增量。
+            let reply = if let Some(key) = start_key {
+                let delta = prepared.take_delta_json();
+                let part = delta.as_deref().and_then(player::delta_part)
+                    .unwrap_or(r#""modified":{},"deleted":{}"#);
+                let reply = Self::start_reply(&outcome, &battle_id, act24_id.is_some(), part);
                 for (name, value) in [
                     ("startKey", key),
                     ("startOutcome", serde_json::json!(&outcome)),
-                    ("startDelta", serde_json::json!(delta)),
+                    ("startDelta", delta.map_or(Value::Null, Value::String)),
                 ] {
                     dtnext_rules::ext::ext_set(
                         &mut prepared,
@@ -215,7 +219,10 @@ impl ShardWorker {
                         serde_json::json!(&assist.request_key),
                     )?;
                 }
-            }
+                reply
+            } else {
+                Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &prepared.take_delta_fields(&[]))
+            };
             let operation = activity::start_operation(
                 &outcome.stage_id,
                 package.as_deref(),
@@ -224,20 +231,19 @@ impl ShardWorker {
                 auto_deploy.is_some(),
                 act24_id.is_some(),
             );
-            let part = prepared.take_delta_fields(&[]);
             self.append_player_result(uid, now, operation, &mut prepared)?;
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
-            part
+            reply
         } else {
-            self.take_player_delta_part(uid)
+            Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &self.take_player_delta_part(uid))
         };
         tracing::info!(
             stage_id = stage,
             result = outcome.result,
             "quest battleStart"
         );
-        Ok(Self::start_reply(&outcome, &battle_id, act24_id.is_some(), &part))
+        Ok(reply)
     }
 
     fn quest_battle_start_receipt(

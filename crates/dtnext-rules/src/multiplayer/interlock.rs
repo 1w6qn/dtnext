@@ -588,7 +588,7 @@ impl<'a> Settlement<'a> {
         let setup = match (kind, pending["entry"].as_str()) {
             (Kind::Training, Some("quest")) => None,
             (Kind::Final | Kind::Outpost, Some("interlock")) => {
-                Some(serde_json::from_value(pending["interlock"].clone()).ok()?)
+                Some(Deserialize::deserialize(&pending["interlock"]).ok()?)
             }
             _ => return None,
         };

@@ -91,8 +91,8 @@ pub fn empty_board(now: i64) -> BoardContent {
 }
 
 fn meeting_slot(state: &mut PlayerState) -> Option<String> {
-    let rooms = state.get(&["building", "rooms", "MEETING"])?;
-    rooms.as_object()?.keys().next().cloned()
+    let (slot, _) = state.object_rows(&["building", "rooms", "MEETING"])?.next()?;
+    Some(slot.to_string())
 }
 
 pub fn default_message_leave() -> Value {
@@ -132,7 +132,7 @@ fn read_leave(state: &mut PlayerState, slot_id: &str) -> Option<Value> {
 fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<(), RuleError> {
     state.set_value(
         &["building", "rooms", "MEETING", slot_id, "messageLeave"],
-        leave.clone(),
+        leave,
     )?;
     Ok(())
 }
@@ -388,24 +388,24 @@ pub fn start_info_share_session(
 }
 
 pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
-    let recent = ext_get(state, &["socialRelations", "visitors"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let recent = ext_get(state, &["socialRelations", "visitors"]);
     let deadline = meeting_slot(state)
         .and_then(|slot| state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]))
         .unwrap_or(0);
-    let session = ext_get(state, &["socialRelations", "shareVisitors"]).unwrap_or(Value::Null);
-    let sharing = if session.get("share").and_then(Value::as_i64) == Some(deadline) {
-        session.get("visitors").and_then(Value::as_object).cloned().unwrap_or_default()
-    } else {
-        serde_json::Map::new()
-    };
-    let valid = |visitors: serde_json::Map<String, Value>| -> Value {
-        Value::Object(visitors.into_iter().filter(|(uid, ts)| {
+    let sharing = ext_get(state, &["socialRelations", "shareVisitors"])
+        .filter(|session| session["share"].as_i64() == Some(deadline))
+        .and_then(|mut session| session.get_mut("visitors").map(Value::take));
+    let valid = |visitors: Option<Value>| {
+        let Some(Value::Object(mut visitors)) = visitors else { return json!({}); };
+        visitors.retain(|uid, ts| {
             !uid.is_empty() && ts.as_i64().is_some_and(|ts| ts > 0 && ts <= now)
-        }).collect())
+        });
+        Value::Object(visitors)
     };
-    json!({"share":deadline,"recent":valid(recent),"sharing":valid(sharing)})
+    let mut response = json!({"share": deadline});
+    response["recent"] = valid(recent);
+    response["sharing"] = valid(sharing);
+    response
 }
 
 /// 访客人数仅用于展示，发起者奖励固定为 InitiatorBonus。

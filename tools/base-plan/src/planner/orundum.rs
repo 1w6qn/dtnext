@@ -272,10 +272,11 @@ impl Model<'_> {
             return Ok(vec![]);
         };
         let slot = &plan.trade_slot;
-        let orders = state
+        let Some(Value::Array(orders)) = state
             .get(&["building", "rooms", "TRADING", slot, "stock"])
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
+        else {
+            return Ok(vec![]);
+        };
         let mut deliveries = Vec::new();
         for order in orders {
             if order["gain"]["id"].as_str() != Some(ORUNDUM) {

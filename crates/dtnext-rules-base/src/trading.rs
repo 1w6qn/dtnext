@@ -277,10 +277,11 @@ fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
 pub fn refresh_trading_timeline(
     state: &mut PlayerState,
     constants: &TradingConstants,
-    slot_ids: &[String],
+    slot_ids: &[impl AsRef<str>],
     now: i64,
 ) -> Result<(), RuleError> {
     for slot in slot_ids {
+        let slot = slot.as_ref();
         let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else {
             continue;
         };

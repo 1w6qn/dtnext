@@ -378,7 +378,7 @@ pub(super) fn zone(run: &Run<'_>) -> i64 {
 }
 
 pub(super) fn position(run: &Run<'_>) -> Position {
-    serde_json::from_value(run.current["status"]["cursor"]["position"].clone()).unwrap_or_default()
+    Position::deserialize(&run.current["status"]["cursor"]["position"]).unwrap_or_default()
 }
 
 fn key(pos: Position) -> String {

@@ -139,7 +139,7 @@ pub(in crate::rlv2) fn resolve(
             }
             state.set_value(
                 &["rlv2", "current", "module", "totem"],
-                current["module"]["totem"].clone(),
+                &current["module"]["totem"],
             )?;
         } else {
             current["inventory"]["relic"]

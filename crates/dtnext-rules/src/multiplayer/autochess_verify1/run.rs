@@ -839,7 +839,7 @@ pub(super) fn settle(
     });
     state.remove_value(&run_path())?;
     state.set_value(&game_path(), Value::Null)?;
-    state.set_value(&receipt_path(), result.clone())?;
+    state.set_value(&receipt_path(), &result)?;
     if !progress.medals.is_empty() {
         result["pushMessage"] =
             json!([{"path":"medalFinish","payload":{"idList":progress.medals}}]);

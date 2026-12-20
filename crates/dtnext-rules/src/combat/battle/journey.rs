@@ -49,7 +49,7 @@ fn pending_view(row: &Value) -> Option<Value> {
         "ordinary": standard, "charged": paid, "failureCost": loss,
         "assist": row["assistFriend"].as_str().map(short),
         "providerFriend": row["providerIsFriend"].as_bool(),
-        "borrowed": serde_json::from_value::<BorrowedOperator>(row["verifiedBorrow"].clone()).ok(),
+        "borrowed": BorrowedOperator::deserialize(&row["verifiedBorrow"]).ok(),
     }))
 }
 

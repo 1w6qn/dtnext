@@ -305,7 +305,7 @@ struct TrapStatus {
 }
 
 fn opened_clouds(request: &FinishRequest<'_>) -> (i64, Option<i64>) {
-    let Ok(traps) = serde_json::from_value::<Vec<TrapStatus>>(request.trap_status.clone()) else {
+    let Ok(traps) = Vec::<TrapStatus>::deserialize(request.trap_status) else {
         return (0, None);
     };
     let mut ids = BTreeSet::new();

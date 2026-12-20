@@ -48,7 +48,7 @@ pub(crate) async fn change_mark_star(
     ctx: PostContext<'_>,
     req: request::ChangeMarkStarRequest,
 ) -> PlayerResponse {
-    let Some(marks) = req.set.as_object().cloned() else {
+    let serde_json::Value::Object(marks) = req.set else {
         return bad_request();
     };
     ctx.player()

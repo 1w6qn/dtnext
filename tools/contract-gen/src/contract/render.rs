@@ -429,7 +429,13 @@ fn render_requests(contracts: &Contracts, out: &mut String) {
             out.push_str("            let _body = Body::parse(bytes, Self::BODY_MODE)?;\n");
             out.push_str("            Ok(Self::default())\n");
         } else {
-            out.push_str("            let body = Body::parse(bytes, Self::BODY_MODE)?;\n");
+            let takes_values = body.fields.iter().any(|field| matches!(
+                field.ty,
+                FieldTy::Str | FieldTy::NullableStr | FieldTy::StrOrNumber | FieldTy::StrOrInteger
+                    | FieldTy::StringList | FieldTy::StringItems | FieldTy::Json
+            ));
+            let binding = if takes_values { "mut body" } else { "body" };
+            writeln!(out, "            let {binding} = Body::parse(bytes, Self::BODY_MODE)?;").unwrap();
             out.push_str("            Ok(Self {\n");
             for field in &body.fields {
                 let aliases = field

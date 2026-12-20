@@ -300,12 +300,12 @@ pub fn select_topic(
         world::record_zone_achievements(&mut save, data)?;
         let notices = super::sandbox_push::v3_achievements(topic, &Value::Null, &save);
         super::sandbox_push::merge(&mut response, notices);
-        player.set_value(&path, save.clone())?;
+        player.set_value(&path, &save)?;
     } else if !pin
         && map_music_available(data, number(&save["base"]["level"]))
         && archive_map_music(&mut save["collect"]["complete"]["music"])?
     {
-        player.set_value(&path, save.clone())?;
+        player.set_value(&path, &save)?;
     }
     player.set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&save))?;
     player.set_value(

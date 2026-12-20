@@ -136,13 +136,13 @@ fn apply_shared(
     let value = stored_points(after);
     crate::ext::ext_set(state, &["favor", "shared", &members[0]], value.clone())?;
     for (inst, _) in owning {
-        state.set_value(&["troop", "chars", inst, "favorPoint"], value.clone())?;
+        state.set_value(&["troop", "chars", inst, "favorPoint"], &value)?;
     }
     for id in members {
         if owning.iter().any(|(_, owned)| owned == id)
             || state.contains(&["troop", "charGroup", id, "favorPoint"])
         {
-            state.set_value(&["troop", "charGroup", id, "favorPoint"], value.clone())?;
+            state.set_value(&["troop", "charGroup", id, "favorPoint"], &value)?;
         }
     }
     Ok(FavorChange { before, after })
@@ -175,7 +175,7 @@ pub fn add_points(
     let before = before.max(state.get_f64(&["troop", "charGroup", &id, "favorPoint"]).unwrap_or(0.0));
     let after = apply_cap(before, gain, cap);
     let value = stored_points(after);
-    state.set_value(&["troop", "chars", inst, "favorPoint"], value.clone())?;
+    state.set_value(&["troop", "chars", inst, "favorPoint"], &value)?;
     state.set_value(&["troop", "charGroup", &id, "favorPoint"], value)?;
     Ok(Some(FavorChange { before, after }))
 }

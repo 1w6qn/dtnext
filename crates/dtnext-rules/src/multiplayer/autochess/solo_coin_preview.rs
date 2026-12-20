@@ -36,7 +36,7 @@ pub struct PreparedCoinEdit {
 }
 
 fn decode(raw: &Value) -> Result<Run, CoinEditError> {
-    serde_json::from_value(raw.clone()).map_err(|_| CoinEditError::Missing)
+    Run::deserialize(raw).map_err(|_| CoinEditError::Missing)
 }
 
 fn digest(raw: &Value) -> Result<String, CoinEditError> {

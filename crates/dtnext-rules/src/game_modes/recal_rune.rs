@@ -396,7 +396,7 @@ fn read_root(state: &mut PlayerState) -> Value {
 }
 
 fn store_root(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
-    Ok(state.set_value(&[ROOT], root.clone())?)
+    Ok(state.set_value(&[ROOT], root)?)
 }
 
 fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {

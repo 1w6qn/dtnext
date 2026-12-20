@@ -311,8 +311,7 @@ pub(super) fn execute(
 
 fn load_dex(saved: Option<&Value>) -> Result<Dex, RuleError> {
     saved
-        .cloned()
-        .map(serde_json::from_value)
+        .map(Dex::deserialize)
         .transpose()
         .map(|dex| dex.unwrap_or_default())
         .map_err(|err| RuleError::internal(format!("Invalid ArkDex state: {err}")))
@@ -395,9 +394,9 @@ pub fn apply_exchange(
 ) -> Result<Value, RuleError> {
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
-    let mut creature: Creature = serde_json::from_value(args["incoming"]["creature"].clone())
+    let mut creature = Creature::deserialize(&args["incoming"]["creature"])
         .map_err(|err| RuleError::internal(err.to_string()))?;
-    let mut species: Species = serde_json::from_value(args["incoming"]["species"].clone())
+    let mut species = Species::deserialize(&args["incoming"]["species"])
         .map_err(|err| RuleError::internal(err.to_string()))?;
     species.active = now >= super::PHASE_TWO
         && int_value(
@@ -756,7 +755,7 @@ fn battle_info(encounter: &Encounter) -> Value {
 }
 
 fn requested_pheromone(dex: &Dex, now: i64, args: &Value) -> Result<Option<Pheromone>, RuleError> {
-    let pheromone = serde_json::from_value::<Pheromone>(args["pheromone"].clone())
+    let pheromone = Pheromone::deserialize(&args["pheromone"])
         .map_err(|_| RuleError::bad_request("奇象信息素目标无效"))?;
     if pheromone.id == 0
         || pheromone.id > MAX_JSON_ID

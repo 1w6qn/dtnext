@@ -196,7 +196,7 @@ pub fn v1_claim_live(
     }
     let mut items = Vec::new();
     for entry in pending {
-        let reward: catalog::Reward = serde_json::from_value(entry.clone())
+        let reward = catalog::Reward::deserialize(entry)
             .map_err(|e| RuleError::internal(format!("危机合约 V1 奖励定义损坏：{e}")))?;
         grant_currency(
             &mut root,

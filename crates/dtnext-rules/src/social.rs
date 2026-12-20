@@ -50,7 +50,7 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
         let Some(index) = build.get("defaultSkillIndex").and_then(Value::as_i64)
             .filter(|&index| index >= 0) else { continue; };
-        let skin = build.get("skinId").cloned().unwrap_or(Value::Null);
+        let skin = build.get("skinId");
         let unit = json!({
             "charId":id, "skinId":skin, "skills":build.get("skills"), "mainSkillLvl":1,
             "skillIndex":index, "evolvePhase":1, "level":level, "favorPoint":0, "potentialRank":0,
@@ -171,10 +171,10 @@ impl SocialState {
         self.players.entry(uid.to_string()).or_default()
     }
 
-    pub fn friends(&self, uid: &str) -> Vec<Friend> {
+    pub fn friends(&self, uid: &str) -> &[Friend] {
         self.players
             .get(uid)
-            .map(|player| player.friends.clone())
+            .map(|player| player.friends.as_slice())
             .unwrap_or_default()
     }
 
@@ -201,8 +201,8 @@ impl SocialState {
 
     pub fn friend_ids(&self, uid: &str) -> Vec<String> {
         self.friends(uid)
-            .into_iter()
-            .map(|friend| friend.uid)
+            .iter()
+            .map(|friend| friend.uid.clone())
             .collect()
     }
 
@@ -254,9 +254,9 @@ impl SocialState {
 
     pub fn stars(&self, uid: &str) -> Vec<String> {
         self.friends(uid)
-            .into_iter()
+            .iter()
             .filter(|friend| friend.star)
-            .map(|friend| friend.uid)
+            .map(|friend| friend.uid.clone())
             .collect()
     }
 

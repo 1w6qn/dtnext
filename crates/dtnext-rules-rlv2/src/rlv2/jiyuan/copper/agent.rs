@@ -67,7 +67,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
         if inventory["stashRecruitLimit"] != old_limit {
             state.set_value(
                 &["rlv2", "current", "inventory", "stashRecruitLimit"],
-                inventory["stashRecruitLimit"].clone(),
+                &inventory["stashRecruitLimit"],
             )?;
         }
     }

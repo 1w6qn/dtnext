@@ -1515,7 +1515,7 @@ fn valid_native_enemy_type(version: &str, enemy_type: u8) -> bool {
 }
 
 fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
-    let plan: Vec<EnemyPlan> = serde_json::from_value(args["roundEnemies"].clone())
+    let plan = Vec::<EnemyPlan>::deserialize(&args["roundEnemies"])
         .map_err(|_| RuleError::bad_request("错误的卫戍协议敌波清单"))?;
     let mut actions = BTreeSet::new();
     let mut counts = BTreeMap::<u8, u32>::new();
@@ -1578,7 +1578,7 @@ fn finished_boss_replay(boss: &BossSimulation, seat: u8, round: u8, args: &Value
     let Some(actions) = boss.receipt(seat, seq) else {
         return false;
     };
-    serde_json::from_value::<Vec<StepAction>>(args["actions"].clone())
+    Vec::<StepAction>::deserialize(&args["actions"])
         .is_ok_and(|incoming| incoming == actions)
 }
 
@@ -1973,7 +1973,7 @@ pub fn socket_command(
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖席位无效"))?;
                 let sequence = i32::try_from(int(args, "sequence"))
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
-                let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
+                let actions = Vec::<StepAction>::deserialize(&args["actions"])
                     .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
                 let before = boss.initial_hp.saturating_sub(boss.hp).max(0) as u64;
                 if let Some(applied) = boss.apply(player_index, sequence, step, &actions, |_| true)? {
@@ -2213,7 +2213,7 @@ fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool
         i32::try_from(int(args, "source")).map_err(|_| RuleError::bad_request("无效的盟约来源"))?;
     let sequence = i16::try_from(int(args, "sequence"))
         .map_err(|_| RuleError::bad_request("无效的盟约回报序号"))?;
-    let changes: Vec<BondLayerChange> = serde_json::from_value(args["changes"].clone())
+    let changes = Vec::<BondLayerChange>::deserialize(&args["changes"])
         .map_err(|_| RuleError::bad_request("无效的盟约回报"))?;
     let changed = run.effects.apply_bond_packet(season, &mut run.economy, source, sequence, &changes)?;
     if changed {
@@ -2247,7 +2247,7 @@ fn apply_player_skill(
 ) -> Result<(), RuleError> {
     let target = u8::try_from(int(args, "targetType"))
         .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
-    let params: Vec<i32> = serde_json::from_value(args["params"].clone())
+    let params = Vec::<i32>::deserialize(&args["params"])
         .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
     let context = EffectContext {
         data,

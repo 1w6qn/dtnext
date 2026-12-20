@@ -34,7 +34,7 @@ pub(super) fn parse_edit(uid: &str, operation: &Value) -> Result<FriendEdit, &'s
 impl RouterBackend {
     pub(super) async fn friend_list_view(&self, uid: &str) -> Value {
         let (friends, incoming, outgoing) = self.social.read(|graph| {
-            (graph.friends(uid), graph.requests(uid), graph.sent_request_targets(uid))
+            (graph.friends(uid).to_vec(), graph.requests(uid), graph.sent_request_targets(uid))
         });
         let ids: BTreeSet<_> = friends.iter().map(|friend| &friend.uid)
             .chain(&incoming).chain(&outgoing).collect();
@@ -49,18 +49,18 @@ impl RouterBackend {
                     .and_then(|status| status["nickName"].as_str().map(str::trim)
                         .filter(|name| !name.is_empty()).map(str::to_owned))
                 {
-                    names.insert(id.clone(), name);
+                    names.insert(id.as_str(), name);
                 }
             }
         }).await;
-        let friends: Vec<_> = friends.into_iter().map(|friend| json!({
-            "uid": friend.uid, "name": names.get(&friend.uid), "alias": friend.alias, "star": friend.star
+        let rows: Vec<_> = friends.iter().map(|friend| json!({
+            "uid": friend.uid, "name": names.get(friend.uid.as_str()), "alias": friend.alias, "star": friend.star
         })).collect();
-        let peer = |id: String| json!({"uid": id, "name": names.get(&id)});
-        json!({
-            "uid": uid, "friends": friends,
-            "incoming": incoming.into_iter().map(peer).collect::<Vec<_>>(),
-            "outgoing": outgoing.into_iter().map(peer).collect::<Vec<_>>(),
-        })
+        let peer = |id: &String| json!({"uid": id, "name": names.get(id.as_str())});
+        let mut view = json!({"uid": uid});
+        view["friends"] = Value::Array(rows);
+        view["incoming"] = Value::Array(incoming.iter().map(peer).collect());
+        view["outgoing"] = Value::Array(outgoing.iter().map(peer).collect());
+        view
     }
 }

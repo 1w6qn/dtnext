@@ -1,8 +1,13 @@
 use crate::*;
+use serde_json::Value;
 use crate::persist::{
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_SHOP_USE_VOUCHER_SKIN,
 };
+
+fn item_list(field: &str, items: Vec<Value>) -> Value {
+    Value::Object(serde_json::Map::from_iter([(field.to_owned(), Value::Array(items))]))
+}
 
 impl ShardWorker {
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
@@ -34,7 +39,7 @@ impl ShardWorker {
             item_id,
         )
         .unwrap_or(serde_json::Value::Null);
-        ShardReply::json(&serde_json::json!({ "info": info }))
+        ShardReply::json(&serde_json::Map::from_iter([("info".to_owned(), info)]))
     }
 
     pub(super) fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
@@ -45,7 +50,7 @@ impl ShardWorker {
             item_id,
         )
         .unwrap_or(serde_json::Value::Null);
-        ShardReply::json(&serde_json::json!({ "info": info }))
+        ShardReply::json(&serde_json::Map::from_iter([("info".to_owned(), info)]))
     }
 
     fn commit_depot_request(
@@ -56,14 +61,14 @@ impl ShardWorker {
         action: impl FnOnce(
             &mut dtnext_state::PlayerState,
             Option<&Package>,
-        ) -> Result<(serde_json::Value, serde_json::Value), ShardError>,
+        ) -> ShardResult<Value>,
     ) -> ShardResult {
         self.commit_staged_request(
             uid,
             |staged, package| {
                 let version = staged.player.version();
                 let notices = dtnext_rules::system_push::RequestNotices::capture(&mut staged.player);
-                let (body, _) = action(&mut staged.player, package)?;
+                let body = action(&mut staged.player, package)?;
                 let messages = if staged.player.version() != version {
                     Some(notices.take(&mut staged.player)?)
                 } else {
@@ -77,14 +82,14 @@ impl ShardWorker {
                     messages.extend(worker.reward_notices(uid, staged, now)?);
                     activities::push::merge(&mut body, messages)?;
                 }
-                let bytes = Self::depot_merged_body(body, &staged.take_delta_fields(&[]))?;
+                let reply = ShardReply::json_with_delta(&body, staged, &[], "depot 响应体不是对象")?;
                 if changed {
                     worker.append_player_result(uid, now, op, staged)?;
                     if worker.store.is_none() {
                         worker.synthesis_seq = worker.synthesis_seq.wrapping_add(1);
                     }
                 }
-                Ok(ShardReply::plain(bytes))
+                Ok(reply)
             },
         )
     }
@@ -110,10 +115,7 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?
             .unwrap_or_default();
-            Ok((
-                serde_json::json!({ "items": outcome.reward_items }),
-                serde_json::json!({ "itemId": item_id, "instId": inst_id, "charId": char_id }),
-            ))
+            Ok(item_list("items", outcome.reward_items))
         })
     }
 
@@ -158,12 +160,7 @@ impl ShardWorker {
                     char_get.push(Self::char_get_json(&outcome));
                 }
             }
-            Ok((
-                serde_json::json!({ "charGet": char_get }),
-                serde_json::json!({
-                    "itemId": item_id, "instId": inst_id, "charId": picked.map(|item| item.id),
-                }),
-            ))
+            Ok(item_list("charGet", char_get))
         })
     }
 
@@ -210,15 +207,7 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?
             .unwrap_or_default();
-            Ok((
-                serde_json::json!({ "itemGet": outcome.reward_items }),
-                serde_json::json!({
-                    "itemId": item_id, "instId": inst_id, "count": use_count,
-                    "picks": picks.iter().map(|item| serde_json::json!({
-                        "id": item.id, "count": item.count, "type": item.ty,
-                    })).collect::<Vec<_>>(),
-                }),
-            ))
+            Ok(item_list("itemGet", outcome.reward_items))
         })
     }
 
@@ -232,12 +221,7 @@ impl ShardWorker {
         self.commit_depot_request(uid, now, OP_DEPOT_USE_FULL_POTENTIAL, |state, package| {
             dtnext_rules::use_full_potential(state, package, now, item_id, char_inst_id)
                 .map_err(ShardError::from)?;
-            Ok((
-                serde_json::json!({}),
-                serde_json::json!({
-                    "itemId": item_id, "charInstId": char_inst_id,
-                }),
-            ))
+            Ok(Value::Object(serde_json::Map::new()))
         })
     }
 
@@ -263,9 +247,8 @@ impl ShardWorker {
                     &mut player.player, package, &shop, now, skin, inst_id.and_then(|id| id.parse::<i64>().ok()),
                 )?.require_accepted()?;
                 let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
-                let part = player.take_delta_part();
-                let body = Self::depot_merged_body(serde_json::json!({"itemGet":items}), &part)?;
-                Ok(ShardReply::plain(body))
+                let body = item_list("itemGet", items);
+                ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
             });
         }
         let voucher = self.resources.voucher.clone();
@@ -273,9 +256,7 @@ impl ShardWorker {
             let outcome = dtnext_rules::depot::use_option_voucher_with_items(
                 state, package, voucher.as_deref(), now, item_id, inst_id, voucher_count, choices,
             ).map_err(ShardError::from)?.unwrap_or_default();
-            Ok((serde_json::json!({ "itemGet": outcome.reward_items }), serde_json::json!({
-                "itemId": item_id, "instId": inst_id, "voucherCount": voucher_count, "choices": choices,
-            })))
+            Ok(item_list("itemGet", outcome.reward_items))
         })
     }
 }

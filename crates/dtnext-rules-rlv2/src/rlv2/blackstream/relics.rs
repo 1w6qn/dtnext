@@ -309,7 +309,7 @@ pub(in crate::rlv2) fn gain(
                     pushes.push(push::relic_assigned(id, assigned));
                 }
                 if current["troop"].is_object() {
-                    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+                    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
                 }
                 mark_used(current, id);
             }
@@ -317,7 +317,7 @@ pub(in crate::rlv2) fn gain(
                 if let Some(types) = effect.text("node") {
                     let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
                     if reveal_node_types(&mut current["map"]["zones"][zone], &types) {
-                        state.set_value(&["rlv2", "current", "map"], current["map"].clone())?;
+                        state.set_value(&["rlv2", "current", "map"], &current["map"])?;
                     }
                 }
             }

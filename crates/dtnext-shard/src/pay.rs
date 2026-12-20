@@ -323,11 +323,9 @@ impl ShardWorker {
         self.commit_staged_request(
             uid,
             |candidate, _| {
-                let bytes = Self::depot_merged_body(
-                    serde_json::json!({"receiveCashGoodResult":goods}),
-                    &candidate.take_delta_part(),
-                )?;
-                Ok(ShardReply::plain(bytes))
+                let mut body = serde_json::json!({});
+                body["receiveCashGoodResult"] = serde_json::Value::Array(goods);
+                ShardReply::json_with_delta(&body, &mut candidate.player, &[], "depot 响应体不是对象")
             },
             |worker, _, reply| {
                 if has_receipts {

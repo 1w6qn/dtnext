@@ -225,7 +225,7 @@ fn read_crisis(state: &mut PlayerState) -> Value {
 }
 
 fn store_crisis(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
-    Ok(state.set_value(&["crisis"], root.clone())?)
+    Ok(state.set_value(&["crisis"], root)?)
 }
 
 fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {

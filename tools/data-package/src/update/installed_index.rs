@@ -6,6 +6,7 @@ use super::{
 };
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
@@ -52,13 +53,18 @@ impl Index {
                 }
             }
         }
-        let mut bytes = Vec::new();
-        (&file).take(len + 1).read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() as u64 == len && bytes.starts_with(b"UnityFS\0"),
-            "安装表包不完整"
-        );
-        let digest = resources::sha256(&bytes);
+        let mut reader = (&file).take(len + 1);
+        let mut header = [0; 8];
+        if let Err(error) = reader.read_exact(&mut header) {
+            ensure!(error.kind() != std::io::ErrorKind::UnexpectedEof, "安装表包不完整");
+            return Err(error.into());
+        }
+        ensure!(&header == b"UnityFS\0", "安装表包不完整");
+        let mut hash = Sha256::new();
+        hash.update(header);
+        let count = std::io::copy(&mut reader, &mut hash)?;
+        ensure!(header.len() as u64 + count == len, "安装表包不完整");
+        let digest = format!("{:x}", hash.finalize());
         if let Some(id) = original {
             ensure!(
                 stamp(&file).as_ref() == Some(&id),

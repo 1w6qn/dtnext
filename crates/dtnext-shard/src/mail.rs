@@ -363,15 +363,13 @@ impl ShardWorker {
 
     /// 只认已读或已领取的普通邮件，不从展示目录推断收藏。
     fn mail_collection_history(player: &mut PlayerState, list: &[MailItem]) -> BTreeSet<String> {
-        let mut ids: BTreeSet<String> = player
-            .get(&["dnExt", "mailCollection", "collections"])
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|value| value.as_str())
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let mut ids = BTreeSet::new();
+        if let Some(serde_json::Value::Array(history)) = player.get(&["dnExt", "mailCollection", "collections"]) {
+            ids.extend(history.into_iter().filter_map(|value| match value {
+                serde_json::Value::String(id) if !id.is_empty() => Some(id),
+                _ => None,
+            }));
+        }
         ids.extend(
             list.iter()
                 .filter(|mail| !mail.is_survey() && (mail.receive_at != -1 || mail.state == 1))
@@ -389,11 +387,13 @@ impl ShardWorker {
     ) -> BTreeMap<String, dtnext_rules::mail::MailArchiveItem> {
         let previous = player.get(&["dnExt", "mailCollection", "extra"]);
         let mut entries = BTreeMap::new();
-        if let Some(rows) = previous.as_ref().and_then(serde_json::Value::as_object) {
+        if let Some(serde_json::Value::Object(rows)) = previous {
             for (id, row) in rows {
-                if let Ok(entry) = serde_json::from_value::<dtnext_rules::mail::MailArchiveItem>(row.clone()) {
-                    if owned.contains(id) && entry.matches(id) {
-                        entries.insert(id.clone(), entry);
+                if owned.contains(&id) {
+                    if let Ok(entry) = serde_json::from_value::<dtnext_rules::mail::MailArchiveItem>(row) {
+                        if entry.matches(&id) {
+                            entries.insert(id, entry);
+                        }
                     }
                 }
             }
@@ -459,8 +459,8 @@ impl ShardWorker {
                 .map_err(anyhow_to_shard)?;
         }
         // 普通附件仍按 type+id 聚合；干员保留逐次 charGet，不能把获取明细合并掉。
-        let mut reward_items: Vec<serde_json::Value> = Vec::new();
-        for item in &outcome.reward_items {
+        let mut reward_items: Vec<serde_json::Value> = Vec::with_capacity(outcome.reward_items.len());
+        for item in outcome.reward_items {
             if item.get("charGet").is_some_and(serde_json::Value::is_null) {
                 if let Some(existing) = reward_items.iter_mut().find(|existing| {
                     existing.get("type") == item.get("type")
@@ -476,7 +476,7 @@ impl ShardWorker {
                     continue;
                 }
             }
-            reward_items.push(item.clone());
+            reward_items.push(item);
         }
         let items = serde_json::to_vec(&reward_items)
             .map_err(|err| ShardError::internal(err.to_string()))?;

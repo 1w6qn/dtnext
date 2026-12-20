@@ -1185,7 +1185,7 @@ pub fn copper_command(
         CopperCommand::ConfirmDraw => {
             let event = remove_event(&mut current, "DRAW_COPPER")?;
             if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
-                candidate.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+                candidate.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
             } else {
                 settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
             }

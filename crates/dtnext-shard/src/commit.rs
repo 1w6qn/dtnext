@@ -115,12 +115,7 @@ impl ShardWorker {
             |worker, staged, (mut body, mut messages)| {
                 messages.extend(worker.reward_notices(uid, staged, now)?);
                 crate::activities::push::merge(&mut body, messages)?;
-                let fields = staged.take_delta_fields(forced);
-                let delta = dtnext_json::from_str(&format!("{{{fields}}}"))?;
-                body.as_object_mut()
-                    .ok_or_else(|| ShardError::internal(invalid_body))?
-                    .insert("playerDataDelta".to_owned(), delta);
-                let reply = ShardReply::json(&body)?;
+                let reply = ShardReply::json_with_delta(&body, staged, forced, invalid_body)?;
                 worker.append_partitions(
                     uid, now, operation, staged, AppendDurability::Flush, WalPolicy::Required(missing_store),
                 )?;

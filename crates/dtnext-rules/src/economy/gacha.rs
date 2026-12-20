@@ -2857,7 +2857,7 @@ pub fn choose_pool_up(
     let container = rule_container(&pool.rule_type);
     state.set_value(
         &["gacha", container, pool_id, "upChar"],
-        choose_char.clone(),
+        choose_char,
     )?;
     Ok(true)
 }

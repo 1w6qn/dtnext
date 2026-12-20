@@ -32,21 +32,13 @@ impl ShardWorker {
         };
         self.commit_staged_request(uid, |player, package| {
             let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
-            let mut response =
+            let response =
                 multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;
-            if !matches!(
-                action,
-                Action::InviteReceive | Action::RecordOutcome
-            ) {
-                let delta: Value =
-                    dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
-                let fields = response
-                    .as_object_mut()
-                    .ok_or_else(|| ShardError::internal("无效的促融共竞响应"))?;
-                fields.insert("playerDataDelta".into(), delta);
+            if matches!(action, Action::InviteReceive | Action::RecordOutcome) {
+                ShardReply::json(&response)
+            } else {
+                ShardReply::json_with_delta(&response, &mut player.player, &[], "无效的促融共竞响应")
             }
-            let bytes = serde_json::to_vec(&response)?;
-            Ok(ShardReply::plain(bytes))
         }, |worker, staged, mut reply| {
             if action == Action::RecordOutcome {
                 let messages = worker.reward_notices(uid, staged, now)?;

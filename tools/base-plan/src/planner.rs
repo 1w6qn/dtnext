@@ -285,7 +285,7 @@ struct Model<'a> {
     formulas: BTreeMap<String, &'a rules::ManufactFormula>,
     tick: BuildingTickResources<'a>,
     rooms: Vec<Room>,
-    shortlist: BTreeMap<String, Vec<(i64, usize)>>,
+    shortlist: BTreeMap<&'static str, Vec<(i64, usize)>>,
     gold_formula: Option<String>,
     exp_formula: Option<String>,
     reserve: i64,
@@ -338,21 +338,22 @@ fn level(room: &Value) -> i64 {
     room["level"].as_i64().unwrap_or_default()
 }
 
-fn ids(room: &Value) -> Vec<i64> {
-    room["charInstIds"]
+fn ids(values: &Value) -> impl ExactSizeIterator<Item = i64> + '_ {
+    values
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
         .map(|v| v.as_i64().filter(|&n| n > 0).unwrap_or(-1))
-        .collect()
 }
 
 fn room_ids(state: &mut PlayerState, slot: &str) -> Vec<i64> {
     state
-        .get(&["building", "roomSlots", slot])
+        .get(&["building", "roomSlots", slot, "charInstIds"])
         .as_ref()
-        .map(ids)
-        .unwrap_or_default()
+        .into_iter()
+        .flat_map(ids)
+        .collect()
 }
 
 fn current_formula(state: &mut PlayerState, slot: &str) -> Option<String> {
@@ -501,10 +502,10 @@ impl Model<'_> {
                         continue;
                     }
                     let action = Action::Formula(r.id.clone(), recipe.clone(), None);
-                    room_candidates[index].push(vec![action.clone()]);
                     if choice == 0 {
-                        preferred.push(action);
+                        preferred.push(action.clone());
                     }
+                    room_candidates[index].push(vec![action]);
                 }
             }
             if !r.auto_assignment || self.options.max_staff_rooms_per_shift == Some(0)
@@ -519,7 +520,7 @@ impl Model<'_> {
             team.resize(r.seats, -1);
             let mut ranked: Vec<_> = self
                 .shortlist
-                .get(&r.kind)
+                .get(r.kind.as_str())
                 .into_iter()
                 .flatten()
                 .map(|&(id, skill_count)| {
@@ -696,13 +697,14 @@ impl Model<'_> {
         proposals
     }
 
-    fn gold_orders(&self, state: &mut PlayerState) -> Vec<GoldOrder> {
+    fn gold_orders(&self, state: &mut PlayerState) -> Vec<GoldOrder<'_>> {
         let mut result = Vec::new();
         for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {
-            let stock = state
+            let Some(Value::Array(stock)) = state
                 .get(&["building", "rooms", "TRADING", &r.id, "stock"])
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default();
+            else {
+                continue;
+            };
             result.extend(stock.iter().filter_map(|order| gold_order(&r.id, order)));
         }
         result
@@ -714,7 +716,7 @@ impl Model<'_> {
         let mut deliveries = Vec::new();
         for choice in best_deliveries(&orders, available) {
             let order = &orders[choice];
-            let Some(receipt) = self.deliver_order(state, end, &order.slot, order.id)? else {
+            let Some(receipt) = self.deliver_order(state, end, order.slot, order.id)? else {
                 continue;
             };
             let bars: i64 = receipt
@@ -1207,14 +1209,14 @@ fn delivery_action(result: &Value) -> Value {
     json!({"route":"/building/deliveryOrder","body":{"slotId":result["slotId"],"orderId":result["orderId"]}})
 }
 
-struct GoldOrder {
-    slot: String,
+struct GoldOrder<'a> {
+    slot: &'a str,
     id: i64,
     cost: i64,
     lmd: i64,
 }
 
-fn gold_order(slot: &str, order: &Value) -> Option<GoldOrder> {
+fn gold_order<'a>(slot: &'a str, order: &Value) -> Option<GoldOrder<'a>> {
     let id = order["instId"].as_i64()?;
     if order["gain"]["id"].as_str() != Some(LMD) || order["gain"]["type"].as_str() != Some("GOLD") {
         return None;
@@ -1230,7 +1232,7 @@ fn gold_order(slot: &str, order: &Value) -> Option<GoldOrder> {
         cost = cost.saturating_add(item["count"].as_i64().unwrap_or(1).max(0));
     }
     Some(GoldOrder {
-        slot: slot.into(),
+        slot,
         id,
         cost,
         lmd,
@@ -1238,7 +1240,7 @@ fn gold_order(slot: &str, order: &Value) -> Option<GoldOrder> {
 }
 
 /// 当前可交订单的 0/1 背包；同值少用赤金，保留原有交单顺序。
-fn best_deliveries(orders: &[GoldOrder], available: i64) -> Vec<usize> {
+fn best_deliveries(orders: &[GoldOrder<'_>], available: i64) -> Vec<usize> {
     let total = orders.iter().fold(0i64, |n, o| n.saturating_add(o.cost));
     if total <= available {
         return (0..orders.len()).collect();
@@ -1246,22 +1248,22 @@ fn best_deliveries(orders: &[GoldOrder], available: i64) -> Vec<usize> {
     const MAX_KNAPSACK_BARS: i64 = 4096;
     let limit = available.clamp(0, MAX_KNAPSACK_BARS);
     let mut states = BTreeMap::from([(0i64, (0i64, Vec::<usize>::new()))]);
+    let mut updates = Vec::new();
     for (i, order) in orders.iter().enumerate() {
         if order.cost > limit {
             continue;
         }
-        let prior = states.clone();
-        for (cost, (lmd, mut chosen)) in prior {
+        for (&cost, (lmd, chosen)) in states.range(..=limit - order.cost) {
             let next = cost + order.cost;
-            if next > limit {
-                continue;
-            }
             let gain = lmd.saturating_add(order.lmd);
             if states.get(&next).is_none_or(|old| gain > old.0) {
-                chosen.push(i);
-                states.insert(next, (gain, chosen));
+                let mut selection = Vec::with_capacity(chosen.len() + 1);
+                selection.extend_from_slice(chosen);
+                selection.push(i);
+                updates.push((next, (gain, selection)));
             }
         }
+        states.extend(updates.drain(..));
     }
     states
         .into_iter()
@@ -1416,7 +1418,7 @@ pub(crate) fn solve(
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
     let mut model =
         Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
-    let opening = state.fork();
+    let mut opening = state.fork();
     let baseline = Node {
         state,
         lmd: 0,
@@ -1479,11 +1481,11 @@ pub(crate) fn solve(
         "replay": {"verified":true, "scope":"offline_building_rules", "best":replay},
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "savedBuildingTs": clock.or_else(|| snapshot.fork().get_i64(&["status", "lastRefreshTs"])),
-        "droneCapacity": opening.fork().get_i64(&["building", "status", "labor", "maxValue"]),
+        "droneCapacity": opening.get_i64(&["building", "status", "labor", "maxValue"]),
         "openingRooms": model.rooms.iter().map(|room| json!({
             "slot": room.id, "kind": room.kind, "seats": room.seats,
-            "occupants": room_ids(&mut opening.fork(), &room.id),
-            "formula": current_formula(&mut opening.fork(), &room.id)
+            "occupants": room_ids(&mut opening, &room.id),
+            "formula": current_formula(&mut opening, &room.id)
         })).collect::<Vec<_>>(),
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": model.reserve,

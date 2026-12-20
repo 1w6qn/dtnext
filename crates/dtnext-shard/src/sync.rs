@@ -218,7 +218,7 @@ mod tests {
     fn status_assist_projection_respects_completed_level_and_preserves_assigned_slots() {
         let mut player = PlayerState::default_minimal();
         let roster = json!([{"charInstId": 7, "skillIndex": 1}, null, null]);
-        player.set_value(&["social", "assistCharList"], roster.clone()).unwrap();
+        player.set_value(&["social", "assistCharList"], &roster).unwrap();
         assert!(!should_project_friend_assist(&mut player, 3));
         player.set_value(&["building", "roomSlots"], json!({
             "test": {"roomId":"MEETING", "state":1, "level":3}

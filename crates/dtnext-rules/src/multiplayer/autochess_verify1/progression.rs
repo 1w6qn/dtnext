@@ -7,6 +7,7 @@ use dtnext_rules_core::mission::{
     write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_state::PlayerState;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Catalog, EXT, ID, PATH, TRAINING};
@@ -433,7 +434,7 @@ pub(crate) fn confirm_missions(
         {
             continue;
         }
-        let rewards = serde_json::from_value::<Vec<RewardBundle>>(row["rewards"].clone())
+        let rewards = Vec::<RewardBundle>::deserialize(&row["rewards"])
             .map_err(|err| RuleError::internal(format!("卫戍协议关键目标奖励无效: {err}")))?;
         let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
         node["state"] = json!(MISSION_STATE_CLAIMED);
@@ -506,7 +507,7 @@ pub fn claim_milestones(
         {
             continue;
         }
-        let reward = serde_json::from_value::<RewardBundle>(row["item"].clone())
+        let reward = RewardBundle::deserialize(&row["item"])
             .map_err(|err| RuleError::internal(format!("卫戍协议功勋奖励无效: {err}")))?;
         claimed.push(id.to_owned());
         rewards.push(reward);

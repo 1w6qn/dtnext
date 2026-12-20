@@ -535,7 +535,7 @@ pub fn v1_battle_finish_live(
                 && receipt["battleId"].is_string()
                 && report["completeState"].as_i64() == receipt["rank"].as_i64()
         }) {
-            return serde_json::from_value(receipt["out"].clone())
+            return CrisisV1Finish::deserialize(&receipt["out"])
                 .map_err(|_| RuleError::internal("危机合约 V1 结算回执损坏"));
         }
     }

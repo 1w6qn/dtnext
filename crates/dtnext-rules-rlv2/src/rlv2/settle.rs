@@ -353,7 +353,7 @@ fn game_settle_inner(
     if let Some(buff) = outer.get_mut("buff").and_then(Value::as_object_mut) {
         buff.insert("score".into(), json!(buff_score_after));
     }
-    state.set_value(&["rlv2", "outer", &theme], outer.clone())?;
+    state.set_value(&["rlv2", "outer", &theme], &outer)?;
     let settlement = crate::Settlement {
         theme: &theme, mode: &mode, success: success == 1, score: score_i64, record: &record,
     };

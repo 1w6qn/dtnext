@@ -34,7 +34,7 @@ fn runtime(stage: &Path, commit: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<String>) -> Result<()> {
+pub(super) fn verify_inventory(manifest: &Value, mut files: Vec<&str>) -> Result<()> {
     let base = if manifest["platform"] == "windows-x64-management" {
         "windows-x64-service"
     } else {

@@ -28,7 +28,7 @@ pub(in crate::server) async fn resolve_legacy_battle_assist(
         if provider == uid {
             return Err(bad_request());
         }
-        social::social_profiles(state, now, std::slice::from_ref(provider)).await?;
+        social::social_profile(state, now, provider).await?;
     }
     let provider_is_friend = provider_uid
         .as_ref()
@@ -180,17 +180,16 @@ async fn load_assist_snapshot(
     now: i64,
     identity: &NativeAssistIdentity<'_>,
 ) -> Result<serde_json::Value, PlayerResponse> {
-    let profiles = social::social_profiles(state, now, &[identity.uid.to_owned()]).await?;
-    let profile = profiles.first().ok_or_else(service_unavailable)?;
-    let profile: serde_json::Value = dtnext_json::from_slice(profile).map_err(|_| service_unavailable())?;
-    profile["assistCharList"]
-        .as_array()
-        .and_then(|slots| slots.get(identity.slot))
+    let bytes = social::social_profile(state, now, identity.uid).await?;
+    let mut profile: serde_json::Value = dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
+    profile.get_mut("assistCharList")
+        .and_then(serde_json::Value::as_array_mut)
+        .and_then(|slots| slots.get_mut(identity.slot))
         .filter(|entry| {
             entry["charId"].as_str() == Some(identity.char_id)
                 && entry["currentTmpl"].as_str().unwrap_or_default() == identity.template
         })
-        .cloned()
+        .map(serde_json::Value::take)
         .ok_or_else(bad_request)
 }
 
@@ -225,22 +224,22 @@ pub(in crate::server) async fn resolve_tower_assists(
             Ok((provider, char_id, template_id))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let providers: Vec<_> = identities.iter().map(|(uid, _, _)| (*uid).to_owned()).collect();
-    let profiles = social::social_profiles(state, now, &providers).await?;
+    let providers = identities.iter().map(|(uid, _, _)| *uid);
+    let profiles = social::social_profiles(state, now, providers).await?;
     identities
         .into_iter()
         .zip(profiles)
         .map(|((provider, char_id, template_id), profile)| {
-            let profile: Value = dtnext_json::from_slice(&profile).map_err(|_| service_unavailable())?;
-            let mut character = profile["assistCharList"]
-                .as_array()
+            let mut profile: Value = dtnext_json::from_slice(&profile).map_err(|_| service_unavailable())?;
+            let mut character = profile.get_mut("assistCharList")
+                .and_then(Value::as_array_mut)
                 .and_then(|entries| {
-                    entries.iter().find(|entry| {
+                    entries.iter_mut().find(|entry| {
                         entry["charId"].as_str() == Some(char_id)
                             && (template_id.is_empty() || entry["tmpl"].get(template_id).is_some())
                     })
                 })
-                .cloned()
+                .map(Value::take)
                 .ok_or_else(bad_request)?;
             character["uid"] = Value::String(provider.to_owned());
             character["templateId"] = Value::String(template_id.to_owned());

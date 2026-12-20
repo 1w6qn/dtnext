@@ -132,8 +132,8 @@ impl NativeGeometry {
         let mut from = start;
         let mut steps = Vec::new();
         let checkpoints = route.checkpoints.iter().map(|raw| {
-            let waypoint: Checkpoint =
-                serde_json::from_value(raw.clone()).map_err(|_| Failure::Unavailable)?;
+            let waypoint =
+                Checkpoint::deserialize(raw).map_err(|_| Failure::Unavailable)?;
             if waypoint.kind != 0
                 || waypoint.time != 0.0
                 || waypoint.reach_distance != 0.0
