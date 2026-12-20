@@ -256,7 +256,7 @@ async fn read_join(
                 tracing::debug!("AutoChess replied to pre-join heartbeat");
             }
             message_id => {
-                tracing::debug!(message_id, payload_len = frame.body.len(), "AutoChess unexpected pre-join message");
+                tracing::warn!(message_id, payload_len = frame.body.len(), "AutoChess unexpected pre-join message");
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "AutoChess join required"));
             }
         }
@@ -273,10 +273,14 @@ async fn connection(
     let Some(frame) = time::timeout(
         JOIN_TIMEOUT,
         read_join(&mut reader, &mut writer),
-    ).await?? else {
+    ).await.inspect_err(|_| tracing::warn!("AutoChess join timed out"))?
+        .inspect_err(|error| tracing::warn!(kind = ?error.kind(), "AutoChess handshake read failed"))? else {
+        tracing::info!("AutoChess client disconnected before join");
         return Ok(());
     };
-    let join = JoinRequest::decode(&frame.body)?;
+    let join = JoinRequest::decode(&frame.body).inspect_err(|_| {
+        tracing::warn!(payload_len = frame.body.len(), "AutoChess malformed join");
+    })?;
     let room_code = (join.server_id.len() == 6
         && join.server_id.bytes().all(|byte| byte.is_ascii_digit()))
         || dtnext_rules::autochess::data::is_legacy_team_id(&join.server_id);
@@ -306,15 +310,16 @@ async fn connection(
         match ticket.command(state, clock, "connect", json!({})).await {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
-                tracing::debug!(kind = ?error.kind(), "AutoChess join refused by player shard");
+                tracing::warn!(kind = ?error.kind(), team, room_code, "AutoChess join refused by player shard");
                 None
             }
         }
     } else {
-        tracing::debug!(valid_shape, valid_uid, "AutoChess join rejected");
+        tracing::warn!(valid_shape, valid_uid, team, room_code, id_len = ticket.join.server_id.len(),
+            uid_len = ticket.join.uid.len(), "AutoChess join rejected");
         None
     };
-    tracing::debug!(accepted = joined.is_some(), team, "AutoChess join processed");
+    tracing::info!(accepted = joined.is_some(), team, "AutoChess join processed");
     let error = if joined.is_some() {
         ""
     } else {
@@ -345,7 +350,10 @@ async fn connection(
             branch = "initial_projection", "Stronghold solo scene entered");
     }
     ticket.chat_revision = snapshot["revision"].as_u64().unwrap_or_default();
-    send(&mut writer, ticket.project(&snapshot, true)?).await?;
+    let initial = ticket.project(&snapshot, true).inspect_err(|error| {
+        tracing::warn!(team, kind = ?error.kind(), "AutoChess initial projection failed");
+    })?;
+    send(&mut writer, initial).await?;
     // A fresh/rejoined scene already receives current holdings via the
     // full-state packet. Only events after that baseline need a toast.
     let mut seen_gifts: BTreeSet<_> = snapshot["beaconGifts"].as_array()
