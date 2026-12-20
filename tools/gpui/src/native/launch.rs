@@ -7,10 +7,14 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
+
+#[path = "game_process.rs"]
+mod game_process;
+use game_process::GameProcess;
 
 pub(super) const VERSION: &str = "/config/prod/official/Windows/version";
 
@@ -232,7 +236,7 @@ impl Change {
 }
 
 pub(super) struct Session {
-    pub(super) game: Option<Child>,
+    pub(super) game: Option<GameProcess>,
     change: Change,
 }
 impl Session {
@@ -271,7 +275,7 @@ pub(super) fn switch(
                 read_config(&file)?.as_deref().map(digest) == change.after,
                 "连接配置已变化，未启动游戏。"
             );
-            Ok(game_command(game).spawn()?)
+            game_process::launch(game, game_command(game))
         });
         match result {
             Ok(process) => Some(process),
@@ -288,7 +292,7 @@ pub(super) fn switch(
         "status":if configure{"configured"}else{"game-started-awaiting-client-verification"},
         "gameExe":path_text(&game.join("Arknights.exe")),"pluginConfigPath":path_text(&file),
         "configChanged":change.changed,"configBackup":change.backup.as_deref().map(path_text),
-        "gamePid":child.as_ref().map(Child::id),"originalPluginSha256":change.before,"pluginConfigSha256":change.after,
+        "gamePid":child.as_ref().map(GameProcess::id),"originalPluginSha256":change.before,"pluginConfigSha256":change.after,
         "updatedAt":chrono::Utc::now().to_rfc3339()
     });
     if let Err(e) = atomic(
@@ -440,7 +444,7 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
         return if configure {
             Ok(json!({"action":action,"changed":false}))
         } else {
-            Ok(json!({"action":action,"gamePid":game_command(&game).spawn()?.id()}))
+            Ok(json!({"action":action,"gamePid":game_process::launch(&game, game_command(&game))?.id()}))
         };
     }
     let (work, port) = match &service {
@@ -452,7 +456,7 @@ pub(super) fn run(op: &str, args: &Args) -> Result<Value> {
     };
     let session = switch(args.repo(), &game, &work, port, false, configure)?;
     Ok(
-        json!({"action":action,"gamePid":session.game.as_ref().map(Child::id),"gameLaunchRequested":!configure,"changed":session.change.changed}),
+        json!({"action":action,"gamePid":session.game.as_ref().map(GameProcess::id),"gameLaunchRequested":!configure,"changed":session.change.changed}),
     )
 }
 
