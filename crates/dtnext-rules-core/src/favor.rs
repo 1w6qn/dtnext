@@ -20,7 +20,6 @@ pub fn whole_points(points: f64) -> i64 {
     points.floor().max(0.0) as i64
 }
 
-/// 同一信赖点数只查一次内容表，同时保留重复干员实例的计数。
 pub fn percent_counts(package: &Package, points: impl Iterator<Item = i64>) -> Vec<(i64, i64)> {
     let mut counts = std::collections::HashMap::<i64, i64>::new();
     for point in points {
@@ -63,7 +62,6 @@ struct FavorFamilies(std::collections::HashMap<String, std::sync::Arc<[String]>>
 pub fn family(package: &Package, id: &str) -> Option<std::sync::Arc<[String]>> {
     let families = package.cached_projection(|| {
         let mut out = FavorFamilies::default();
-        // SpCharGroups values are vectors of strings, not vectors of records.
         let Some(keys) = package.keys("char_meta_table", "SpCharGroups") else {
             return out;
         };
@@ -102,8 +100,7 @@ fn owners(state: &mut PlayerState, members: &[String]) -> Vec<(String, String)> 
         }).collect()
 }
 
-/// A legacy split value may be lower or higher than the canonical value after an import.
-/// Keep the highest observed value (never add historical copies), then mirror the result.
+/// 旧档中的共享信赖可能分散在不同形态，取最高值以免重复累计。
 fn existing_shared_points(
     state: &mut PlayerState,
     members: &[String],
@@ -156,7 +153,7 @@ fn apply_cap(before: f64, gain: f64, cap: Option<i64>) -> f64 {
     cap.map_or(adjusted, |cap| before.max(adjusted.min(cap as f64)))
 }
 
-/// Add one instance's contribution. Two forms in one squad each call this once.
+/// 编队中的两个形态分别贡献信赖。
 pub fn add_points(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -195,7 +192,6 @@ pub fn seed_acquired(
     Ok(())
 }
 
-/// One pass per content version reconciles split older saves before publishing full data.
 pub fn reconcile_import(
     state: &mut PlayerState,
     package: &Package,

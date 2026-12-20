@@ -1,16 +1,3 @@
-//! 请求体解析运行时：contract-gen 生成的 `request` 模块只声明字段与别名，
-//! 具体的 JSON 取值/类型校验/缺省语义统一在这里实现，避免每个端点手写一遍。
-//!
-//! 语义（与旧的手写解析器保持兼容，见 crates/dtnext-net/tests 的 400 用例）：
-//! - `Lenient`：任何输入都不报错，非对象/非法 JSON 一律按"字段全缺省"处理（login）；
-//! - `NullableObject`：空体 / 空白 / `null` → 缺省；非法 JSON → 错误；合法 JSON 必须是对象（settle）；
-//! - `OptionalObject`：空体 / 空白 / `null` → 缺省；非法 JSON → 错误；合法 JSON 必须是对象（batchChangeWorkChar）；
-//! - `StrictObject`：必须有对象体；空体 / `null` / 非对象 → 错误（assignChar、useItem）。
-//!
-//! 值域约束（manifest 的 `body.fields[].check`，生成到 parse 里）：
-//! `require_i64_in(_opt)` 检查整数 min/max（`BodyError::OutOfRange`），
-//! `require_string(_opt)` 检查非空与字符数上限（`BodyError::BadLength`，按 `chars().count()`）。
-
 use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,15 +12,10 @@ pub enum BodyMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyError {
-    /// 不是 JSON 或不是 JSON 对象。
     Malformed,
-    /// 必填字段缺失（或为 null）。
     MissingField(&'static str),
-    /// 字段存在但类型不对。
     FieldType(&'static str),
-    /// 数值字段超出契约声明的范围（min/max）。
     OutOfRange(&'static str),
-    /// 字符串字段为空、或长度超过契约声明上限（按字符数）。
     BadLength(&'static str),
 }
 
@@ -51,55 +33,32 @@ impl std::fmt::Display for BodyError {
 
 impl std::error::Error for BodyError {}
 
-/// 解析后的请求体；`object` 为 `None` 表示"缺省对象"（空体/null，各字段都取默认值）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Body {
     object: Option<Map<String, Value>>,
 }
 
 impl Body {
-    /// 按端点的 body mode 解析请求体。
     pub fn parse(bytes: &[u8], mode: BodyMode) -> Result<Self, BodyError> {
         if mode == BodyMode::JsonObject {
             let object = dtnext_json::from_slice(bytes).map_err(|_| BodyError::Malformed)?;
             return Ok(Self { object: Some(object) });
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| BodyError::Malformed)?;
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return match mode {
-                BodyMode::StrictObject => Err(BodyError::Malformed),
-                _ => Ok(Self::default()),
-            };
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| BodyError::Malformed)?
+            .trim();
+        if text.is_empty() && mode != BodyMode::StrictObject {
+            return Ok(Self::default());
         }
-        let value: Value = match dtnext_json::from_str(trimmed) {
-            Ok(value) => value,
-            Err(_) => {
-                if mode == BodyMode::Lenient {
-                    return Ok(Self::default());
-                }
-                return Err(BodyError::Malformed);
-            }
-        };
-        if value.is_null() {
-            return match mode {
-                BodyMode::StrictObject => Err(BodyError::Malformed),
-                _ => Ok(Self::default()),
-            };
-        }
-        match value {
-            Value::Object(map) => Ok(Self { object: Some(map) }),
-            _ => {
-                if mode == BodyMode::Lenient {
-                    Ok(Self::default())
-                } else {
-                    Err(BodyError::Malformed)
-                }
-            }
+        match dtnext_json::from_str(text) {
+            Ok(Value::Object(object)) => Ok(Self { object: Some(object) }),
+            Ok(Value::Null) if mode != BodyMode::StrictObject => Ok(Self::default()),
+            _ if mode == BodyMode::Lenient => Ok(Self::default()),
+            _ => Err(BodyError::Malformed),
         }
     }
 
-    /// 按别名顺序取第一个存在的字段（`null` 视为缺省）。
+    // 普通字段跳过 null，继续查找后面的别名。
     fn lookup(&self, aliases: &[&'static str]) -> Option<&'_ Value> {
         let object = self.object.as_ref()?;
         aliases.iter().find_map(|name| match object.get(*name) {
@@ -108,7 +67,7 @@ impl Body {
         })
     }
 
-    fn field(aliases: &[&'static str]) -> &'static str {
+    fn primary_name(aliases: &[&'static str]) -> &'static str {
         aliases.first().copied().unwrap_or("?")
     }
 
@@ -139,52 +98,35 @@ impl Body {
         Some(items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
     }
 
-    /// 可选字符串字段：缺失/null → None，非字符串 → 类型错误。
     pub fn string(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
         match self.lookup(aliases) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
-    /// 必填字符串字段。
     pub fn required_string(&self, aliases: &[&'static str]) -> Result<String, BodyError> {
-        match self.lookup(aliases) {
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-            Some(Value::String(text)) => Ok(text.clone()),
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
-        }
+        self.string(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    /// 可选字符串字段：缺失/null → None，非字符串 → 类型错误。
     pub fn nullable_string(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.lookup(aliases) {
-            None => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
-        }
+        self.string(aliases)
     }
 
-    /// 必填可为 null 的字符串字段：字段缺失 → MissingField；显式 null → None。
+    // 必填可空字段以第一个出现的别名为准，显式 null 也算出现。
     pub fn required_nullable_string(
         &self,
         aliases: &[&'static str],
     ) -> Result<Option<String>, BodyError> {
-        let Some(object) = self.object.as_ref() else {
-            return Err(BodyError::MissingField(Self::field(aliases)));
-        };
-        for name in aliases {
-            let Some(value) = object.get(*name) else {
-                continue;
-            };
-            return match value {
-                Value::Null => Ok(None),
-                Value::String(text) => Ok(Some(text.clone())),
-                _ => Err(BodyError::FieldType(Self::field(aliases))),
-            };
+        let value = self.object.as_ref()
+            .and_then(|object| aliases.iter().find_map(|name| object.get(*name)))
+            .ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))?;
+        match value {
+            Value::Null => Ok(None),
+            Value::String(text) => Ok(Some(text.clone())),
+            _ => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
-        Err(BodyError::MissingField(Self::field(aliases)))
     }
 
     /// 可选"字符串或数字"字段（客户端旧版本会把 id 发成数字）。
@@ -193,7 +135,7 @@ impl Body {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
             Some(Value::Number(number)) => Ok(Some(number.to_string())),
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
@@ -203,32 +145,23 @@ impl Body {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
             Some(value) => value.as_i64().map(|n| Some(n.to_string()))
-                .ok_or_else(|| BodyError::FieldType(Self::field(aliases))),
+                .ok_or_else(|| BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
     pub fn required_string_or_integer(&self, aliases: &[&'static str]) -> Result<String, BodyError> {
-        self.string_or_integer(aliases)?.ok_or_else(|| BodyError::MissingField(Self::field(aliases)))
+        self.string_or_integer(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
     /// 可选整数字段（数字或数字字符串）。
     pub fn i64(&self, aliases: &[&'static str]) -> Result<Option<i64>, BodyError> {
-        match self.lookup(aliases) {
-            None => Ok(None),
-            Some(value) => {
-                Ok(Some(parse_i64(value).ok_or_else(|| {
-                    BodyError::FieldType(Self::field(aliases))
-                })?))
-            }
-        }
+        self.lookup(aliases)
+            .map(|value| parse_i64(value).ok_or_else(|| BodyError::FieldType(Self::primary_name(aliases))))
+            .transpose()
     }
 
-    /// 必填整数字段。
     pub fn required_i64(&self, aliases: &[&'static str]) -> Result<i64, BodyError> {
-        match self.i64(aliases)? {
-            Some(value) => Ok(value),
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-        }
+        self.i64(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
     /// 可选整数数组（元素可为数字或数字字符串）。
@@ -240,69 +173,51 @@ impl Body {
                 for item in items {
                     out.push(
                         parse_i64(item)
-                            .ok_or_else(|| BodyError::FieldType(Self::field(aliases)))?,
+                            .ok_or_else(|| BodyError::FieldType(Self::primary_name(aliases)))?,
                     );
                 }
                 Ok(Some(out))
             }
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
-    /// 必填整数数组。
     pub fn required_i64_list(&self, aliases: &[&'static str]) -> Result<Vec<i64>, BodyError> {
-        match self.i64_list(aliases)? {
-            Some(value) => Ok(value),
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-        }
+        self.i64_list(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    /// 必填字符串数组。
     pub fn required_string_list(&self, aliases: &[&'static str]) -> Result<Vec<String>, BodyError> {
-        match self.string_list(aliases)? {
-            Some(value) => Ok(value),
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-        }
-    }
-    /// 原样 JSON 字段（对象/数组/标量都接受）：缺失/null → Value::Null。
-    pub fn json(&self, aliases: &[&'static str]) -> Result<serde_json::Value, BodyError> {
-        match self.lookup(aliases) {
-            None => Ok(serde_json::Value::Null),
-            Some(value) => Ok(value.clone()),
-        }
+        self.string_list(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    /// 必填 JSON 字段：缺失/null → MissingField（空对象仍然合法）。
-    pub fn required_json(&self, aliases: &[&'static str]) -> Result<serde_json::Value, BodyError> {
-        match self.lookup(aliases) {
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-            Some(value) => Ok(value.clone()),
-        }
+    pub fn json(&self, aliases: &[&'static str]) -> Result<Value, BodyError> {
+        Ok(self.lookup(aliases).cloned().unwrap_or(Value::Null))
+    }
+
+    pub fn required_json(&self, aliases: &[&'static str]) -> Result<Value, BodyError> {
+        self.lookup(aliases)
+            .cloned()
+            .ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
     /// 可选布尔字段（客户端版本差异可能发 0/1）。
     pub fn bool(&self, aliases: &[&'static str]) -> Result<Option<bool>, BodyError> {
         match self.lookup(aliases) {
             None => Ok(None),
-            Some(serde_json::Value::Bool(value)) => Ok(Some(*value)),
-            Some(serde_json::Value::Number(number)) => match number.as_i64() {
+            Some(Value::Bool(value)) => Ok(Some(*value)),
+            Some(Value::Number(number)) => match number.as_i64() {
                 Some(1) => Ok(Some(true)),
                 Some(0) => Ok(Some(false)),
-                _ => Err(BodyError::FieldType(Self::field(aliases))),
+                _ => Err(BodyError::FieldType(Self::primary_name(aliases))),
             },
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 
-    /// 必填布尔字段。
     pub fn required_bool(&self, aliases: &[&'static str]) -> Result<bool, BodyError> {
-        match self.bool(aliases)? {
-            Some(value) => Ok(value),
-            None => Err(BodyError::MissingField(Self::field(aliases))),
-        }
+        self.bool(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    /// 可选字符串数组（非字符串元素 → 类型错误）。
     pub fn string_list(&self, aliases: &[&'static str]) -> Result<Option<Vec<String>>, BodyError> {
         match self.lookup(aliases) {
             None => Ok(None),
@@ -311,17 +226,16 @@ impl Body {
                 for item in items {
                     match item {
                         Value::String(text) => out.push(text.clone()),
-                        _ => return Err(BodyError::FieldType(Self::field(aliases))),
+                        _ => return Err(BodyError::FieldType(Self::primary_name(aliases))),
                     }
                 }
                 Ok(Some(out))
             }
-            Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
+            Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
         }
     }
 }
 
-/// 契约声明的整数范围约束（必填字段）：越界 → `OutOfRange`。
 pub fn require_i64_in(
     field: &'static str,
     value: i64,
@@ -334,7 +248,6 @@ pub fn require_i64_in(
     Ok(value)
 }
 
-/// 契约声明的整数范围约束（可选字段）：缺失/null 直接通过。
 pub fn require_i64_in_opt(
     field: &'static str,
     value: Option<i64>,
@@ -361,7 +274,6 @@ pub fn require_string(
     Ok(value)
 }
 
-/// 契约声明的字符串约束（可选字段）：缺失/null 直接通过。
 pub fn require_string_opt(
     field: &'static str,
     value: Option<String>,

@@ -1,4 +1,3 @@
-//! Maps each advertised file to an immutable source version. Never fall back by file name.
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;
 pub use dtnext_config::{
@@ -670,7 +669,6 @@ impl Distribution {
         }))?)
     }
 }
-
 
 pub(super) fn valid_client_version(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64

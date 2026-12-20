@@ -1,5 +1,3 @@
-//! 任务来源的消耗品有效期与奖励入账。
-
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
@@ -39,9 +37,7 @@ fn consumable_expiry(
                 return Err(RuleError::internal("周常理智补给缺少有效限时物品定义"));
             }
         }
-        // 周常补给、日常代理卡：领取后至下个自然周结束，即下下周一 04:00 前一秒。
-        // 官服存档已核对过到期时间，HasTs 本身无法确定有效天数。
-        // 与任务重置共用 UTC+8 周一 04:00 游戏周，而非领取时间简单加 14 天。
+        // 官服周常补给和日常代理卡到下下周一 04:00 前一秒失效。HasTs 不能确定有效天数。
         return crate::reset::game_week_start_day(now)
             .checked_add(14)
             .and_then(|day| day.checked_mul(86400))

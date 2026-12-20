@@ -1,4 +1,3 @@
-/// Single-player facility advance on the authenticated management plane.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FastForward {

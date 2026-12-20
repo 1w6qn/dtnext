@@ -1,5 +1,3 @@
-//! 启动时加载的共享只读资源与各分片的运行设置。
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -112,7 +110,6 @@ impl ShardResources {
             }
             None => dtnext_rules::rlv2::pools::PoolConfig::default(),
         };
-        // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
         let config_store = options.config.as_deref();
         let load_blobs = |prefix: &str| -> anyhow::Result<ConfigBlobs> {
             let mut source = ConfigBlobs::new();
@@ -161,7 +158,6 @@ impl ShardResources {
         };
         let shop_source = load_blobs("shop/")?;
         let depot_source = load_blobs("depot/")?;
-        // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
         let voucher = match depot_source.get("voucher.json") {
             Some(bytes) => match dtnext_rules::VoucherTable::from_json(bytes) {
                 Ok(table) => {
@@ -519,7 +515,6 @@ impl ShardResources {
     }
 }
 
-/// 分片启动和运行参数，不携带规则数据或配置库连接。
 #[derive(Clone)]
 pub(super) struct ShardSettings {
     pub(super) log_dir: Option<PathBuf>,

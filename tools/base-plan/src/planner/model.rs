@@ -1,5 +1,3 @@
-//! 从内容包和开场存档建立可用配方、房间、候选干员与产出模型。
-
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Result};

@@ -1,5 +1,3 @@
-//! 特勤干员持有情况、培训节点条件与精通等级查询。
-
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;

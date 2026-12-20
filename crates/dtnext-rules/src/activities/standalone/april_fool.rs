@@ -1,5 +1,3 @@
-//! 四月辑录的活动窗口、关卡进度与独立战斗凭证。
-
 mod achievements;
 mod act4;
 mod act6;
@@ -205,7 +203,6 @@ pub(crate) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> R
     Ok(())
 }
 
-/// 在分片候选态执行。分片仅在规则、响应和 WAL 均成功后发布候选态。
 pub fn execute(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -404,9 +401,7 @@ pub(crate) fn grant(
         .cloned()
         .collect();
     let mut outcome = state.grant_rewards_with_chars(package, now, &normal)?.reward_items;
-    // 官方 ItemTable.Items[voucher_ulika].Usage：“首次获得道具时获得干员”；
-    // 后续文件夹留在原生 consumable，由 charBuild/boostPotential 消耗。
-    // 先处理首次获得，再发同批 FAVOR_ADD_ITEM，避免批量领奖互相阻塞。
+    // voucher_ulika 首获即入职，须先于同批 FAVOR_ADD_ITEM 发放。后续文件夹留供 boostPotential 消耗。
     for reward in rewards
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")

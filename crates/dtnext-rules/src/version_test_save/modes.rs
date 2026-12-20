@@ -62,8 +62,6 @@ fn seed_owned_base_operators(
     Ok(())
 }
 
-/// Seed ordinary access and initialize
-/// personnel without generating mode runs, season counters or battle reports.
 pub(super) fn seed_standard_access(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {

@@ -253,12 +253,7 @@ pub fn sync_permanent_balance(
     Ok(())
 }
 
-
-/// An authored full template may settle the active terminal's ordinary
-/// cosmetic milestones by real purchases from the current season. The only
-/// authored starting asset is any shortfall after its normal mission merits;
-/// it is not a retroactive battle payout and touches no weekly earnings.
-/// Publish nothing if finite ordinary offers cannot reach the milestone.
+// 满档模板只补足任务结算后仍缺的货币，通过当季实际购买达成里程碑，不计入周收益。
 pub(crate) fn settle_authored_terminal_themes(
     state: &mut PlayerState, package: &Package, data: &AutoChessData, now: i64,
 ) -> Result<usize, RuleError> {
@@ -323,8 +318,7 @@ pub(crate) fn settle_authored_terminal_themes(
                 draft.get_i64(&[ROOT, "skins", skin, "unlockTs"]).is_some_and(|time| time <= now)
             }).count();
             if unlocked > 0 {
-                // A synthesized starting collection does not generate a new
-                // notification for the player who will receive this template.
+                // 模板预载的收藏不能触发新获得提示。
                 notices.take(&mut draft)?;
                 *state = draft;
             }
@@ -771,11 +765,9 @@ fn checked_product(value: i64, multiplier: i64) -> Result<i64, RuleError> {
         .ok_or_else(|| RuleError::bad_request("卫戍商店数量或总价溢出"))
 }
 
-
 #[cfg(test)]
 mod authored_terminal_theme_tests {
     use super::*;
-
 
     #[test]
     #[ignore = "requires the real CN 2.8.01 e79 package"]

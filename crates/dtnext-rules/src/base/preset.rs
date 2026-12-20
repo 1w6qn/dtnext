@@ -1,11 +1,4 @@
-//! 预设队列元数据：/building/changePresetName 与 /building/editLockQueue。
-//!
-//! 参考实现（DoctorateTs app/game/modules/building/logic/misc.ts:changePresetName / editLockQueue）：
-//! - 官方线格式里房间的 `presetQueue` 只是干员组数组，没有名称/锁定概念；名称与锁定是私服扩展，
-//!   存在 `building.presetQueues[slotId]`（`{name, locked}`）这层元数据里；
-//! - `editLockQueue` 的 CS 形态是 `{lockPos: {slotId: number[]}}` → 写
-//!   `rooms.DORMITORY[slotId].lockQueue`（CS PlayerBuildingDormitory.lockQueue，官方线格式此前无写入方）；
-//! - 旧形态 `{slotId, locked}` 写 `presetQueues[slotId].locked`，且只对真实存在的宿舍槽位建档（fail-closed）。
+// 原生 presetQueue 只存干员组，扩展名称和锁定标记另存于 presetQueues。
 
 use std::collections::HashSet;
 
@@ -15,7 +8,6 @@ use crate::ext::{ext_get, ext_set};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-/// `/building/changePresetName` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PresetNameOutcome {
     pub applied: bool,
@@ -57,15 +49,12 @@ pub fn change_preset_name(
     Ok(out)
 }
 
-/// `/building/editLockQueue` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LockQueueOutcome {
     pub applied: bool,
-    /// 实际写入的宿舍槽位数。
     pub updated: i64,
 }
 
-/// 写入宿舍锁定队列（lockPos 优先），否则写预设队列元数据的 locked 标记。
 pub fn edit_lock_queue(
     state: &mut PlayerState,
     lock_pos: Option<&Value>,
@@ -187,11 +176,7 @@ fn clear_locked_workers_from_presets(
     Ok(())
 }
 
-
-/// 读 building.presetQueues（缺失/非对象 → 空表）。
-///
-/// 注意：`PlayerState::set_value` 会把非整数 JSON 落成 Raw 字节叶子，
-/// 所以这里必须整体读改写，不能先建空对象再往子路径写（会命中 non-object）。
+// 状态层会把 JSON 对象存为 Raw 叶子，预设元数据必须整体读写。
 fn preset_queues(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     match ext_get(state, &["building", "presetQueues"]) {
         Some(Value::Object(map)) => map,
@@ -199,7 +184,6 @@ fn preset_queues(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     }
 }
 
-/// 取某个槽位的元数据对象（缺失/非对象 → 空对象）。
 fn slot_entry(
     queues: &serde_json::Map<String, Value>,
     slot_id: &str,

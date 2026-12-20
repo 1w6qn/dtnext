@@ -1,4 +1,3 @@
-//! 水月与深蓝之树的藏品解锁、局内统计和随机池资格。
 use super::super::*;
 use std::collections::BTreeMap;
 

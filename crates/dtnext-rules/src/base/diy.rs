@@ -1,8 +1,4 @@
-//! 自定义（DIY）基建：/building/upgradeDiyLevel。
-//!
-//! 参考实现（DoctorateTs app/game/modules/building/logic/construction.ts:upgradeDiyLevel）是
-//! "简化实现"——不扣任何资源，只把 `event.building` 刷新到下一个 04:00/16:00 重置边界，
-//! 让客户端重新拉取基建事件。这里保持同一行为（202 + delta）。
+// 客户端通过 event.building 重拉基建事件，升级 DIY 只需刷新这个时间。
 
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
@@ -11,16 +7,12 @@ use dtnext_state::PlayerState;
 use crate::furniture::FurnitureIndex;
 pub(crate) use dtnext_rules_base::diy::{clamp_dorm_comfort, completed_dorm_level, effective_dorm_comfort};
 
-/// `/building/upgradeDiyLevel` 的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiyLevelOutcome {
-    /// 写入后的 `event.building`。
     pub event_building: i64,
-    /// `event.building` 是否真的变了。
     pub changed: bool,
 }
 
-/// 刷新 `event.building` 到下一个重置边界（无其它副作用）。
 pub fn upgrade_diy_level(state: &mut PlayerState, now: i64) -> Result<DiyLevelOutcome> {
     let boundary = crate::reset::next_daily_boundary(now);
     let changed = state.set_i64(&["event", "building"], boundary)?;
@@ -30,24 +22,14 @@ pub fn upgrade_diy_level(state: &mut PlayerState, now: i64) -> Result<DiyLevelOu
     })
 }
 
-/// DIY 方案写入结果（changeDiySolution）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChangeDiyOutcome {
     pub applied: bool,
-    /// 房间槽位是否真实存在。
     pub room_found: bool,
     pub slot_id: String,
-    /// 按方案内家具 Excel 舒适度求和后的房间 comfort（会客室不写）。
     pub comfort: i64,
 }
 
-/// 写入房间 / 会客室的 diySolution，并按家具 Excel 重算舒适度。
-///
-/// 对齐 DoctorateTs app/game/modules/building/logic/manufacture.ts:changeDiySolution：
-/// - slot_36 是会客室，直接写 rooms.MEETING.slot_36.diySolution 且不重算 comfort；
-/// - 其余槽位按 roomSlots[slotId].roomId 找房间类型，写 diySolution 与 comfort
-///   （墙纸/地板/地毯/其它家具的 comfort 求和）；
-/// - 槽位不存在 / solution 不是对象 → 200/202 + 空 delta。
 pub fn change_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
@@ -93,7 +75,6 @@ pub fn change_diy_solution(
     Ok(out)
 }
 
-/// 先按旧宿舍氛围结算，再应用新方案并刷新受氛围影响的基建投影。
 pub fn change_diy_solution_at(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
@@ -173,8 +154,7 @@ fn solution_comfort(
     furniture.solution_comfort(solution)
 }
 
-/// 仅真实施工状态变更后重投影。缺少完整布局的旧档不能从空物件猜原始分；
-/// 保留已知数值的来源，仅在能力上限改变时限幅，而且不改任何家具。
+// 旧档布局不完整时无法重算原始氛围，只能按新上限限制已知值。
 pub fn reproject_dorm_comfort(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
@@ -276,15 +256,11 @@ fn apply_diy_solution(
     Ok(out)
 }
 
-/// DIY 预设方案保存结果（saveDiyPresetSolution）。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SavePresetOutcome {
     pub applied: bool,
-    /// 写入 building.diyPresetSolutions 的数字槽位键。
     pub key: String,
-    /// 方案里命中不到家具表的家具 id（fail-closed：非空时整次写入被拒）。
     pub unknown_furniture: Vec<String>,
-    /// 方案是否格式非法（不是对象）。
     pub invalid: bool,
 }
 

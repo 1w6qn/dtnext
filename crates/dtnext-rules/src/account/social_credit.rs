@@ -1,5 +1,3 @@
-//! 昨日信用与助战日计数。日标记和去重键仅存于 dnExt.socialCredit，不向客户端投影。
-
 use std::collections::BTreeMap;
 
 use dtnext_rules_core::character::GAME_DATA_CLASS as GAME_CONST_CLASS;
@@ -17,16 +15,14 @@ use crate::RuleError;
 const DAILY_PATH: &[&str] = &["socialCredit"];
 const MAX_EVENT_ID_BYTES: usize = 256;
 
-/// 宿舍公式由 PRTS「信用」oldid=410558 明确给出，并与官方包的10/50/5000交叉核对。
-/// 这是已读取的第二方规则证据，不等于取得官方服务端源码或有效的原生日界抓包。
+// 仅核对了 PRTS「信用」oldid=410558 和内容包常量，缺少原生日界抓包。
 pub const DORM_CREDIT_FORMULA_VERIFIED: bool = true;
 
-/// 官方内容包中的信用数值。没有内容包时不生成经济奖励。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocialCreditConstants {
     pub use_assist_social_pt: i64,
     pub use_assist_max_count: i64,
-    /// 次数 -> 该次被使用的信用。当前官方表仅 `{1:20}`。
+    // 键是第几次被使用，值是该次获得的信用。
     pub assist_be_used_social_pt: BTreeMap<i64, i64>,
     pub comfort_limit: i64,
     pub credit_guaranteed: i64,
@@ -101,7 +97,6 @@ pub struct DailyCreditOutcome {
     pub initialized: bool,
     pub generated: bool,
     pub day: i64,
-    /// 本次生成的奖励所属日；未生成时为 None。
     pub reward_day: Option<i64>,
     pub assist_amount: i64,
     pub comfort_amount: i64,
@@ -137,12 +132,8 @@ fn day_summary(day: i64, source: Option<&Map<String, Value>>) -> Map<String, Val
     summary
 }
 
-/// 以本次请求前的持久化宿舍计算昨日信用；改建/布置请求须先调用日结。
-///
-/// PRTS「信用」oldid=410558：每间 `10 + floor(氛围/125)`，上限50。
-/// 官方包 Guaranteed=10、Ceiling=50、ComfortLimit=5000 与此吻合：
-/// 125 = 5000/(50-10)。金额/上限/氛围上限读包，在整数域换算避免浮点重放差异。
-/// CreditComfortFactor 的省略零值是旧客户端字段，不能代替已核对的现行公式。
+// 改建、布置前须先按旧宿舍日结。PRTS「信用」每间保底 10，每 125 氛围加 1，上限 50。
+// 用内容包上下限做整数换算，旧字段 CreditComfortFactor 可能省略为零。
 pub fn dorm_credit(state: &mut PlayerState, constants: &SocialCreditConstants) -> i64 {
     dorm_credit_with_package(state, constants, None)
 }
@@ -182,12 +173,7 @@ fn dorm_credit_with_package(
     })
 }
 
-/// 只生成上一游戏日的助战与宿舍信用；跳过数日不会补发/累积多日奖励。
-///
-/// 首次加载仅建立当天基线。重复同日调用（包括领取后）与时间回拨完全不写。
-/// 跨日未领的旧奖励被上一日替换；`first` 等已有原生字段保持原样。
-/// 助战只采用恰好上一日的计数，旧日计数不会滚入昨日。
-/// 昨日摘要保留到下一次跨日，供持久化助战事实在04:00后投递时补记。
+// 只结算昨日，跳过多日不累积。保留昨日摘要供 04:00 后投递的助战补记。
 pub fn refresh_daily(
     state: &mut PlayerState,
     package: &Package,
@@ -250,7 +236,6 @@ pub struct AssistCreditOutcome {
     pub duplicate: bool,
     pub count: i64,
     pub amount: i64,
-    /// 本次迟到投递实际追加的可领取信用；当天计数尚未日结时为0。
     pub reward_increment: i64,
     pub daily: DailyCreditOutcome,
 }
@@ -265,7 +250,6 @@ pub fn record_assist_use(
     record_assist_event(state, package, now, event_id, false)
 }
 
-/// 记录一个由调用方已确认有效的「本人的助战被使用」事实。
 pub fn record_assist_be_used(
     state: &mut PlayerState,
     package: &Package,
@@ -275,12 +259,7 @@ pub fn record_assist_be_used(
     record_assist_event(state, package, now, event_id, true)
 }
 
-/// 接收持久化 outbox 中的「本人的助战被使用」事实，按发生日而非投递日计数。
-///
-/// 当天事件沿用普通计数；恰昨日事件只补入本服已生成的昨日奖励及摘要。
-/// 未领取时增加助战差额、保留宿舍；已领取时仅重开助战差额，宿舍为0。
-/// 初次导入没有 rewardDay/previous 生成事实，不能覆盖或推断旧档奖励。
-/// 早于昨日、将来日期、时钟回拨、旧版本缺少摘要均不补，也不计入今天。
+// 迟到事件按发生日计数。仅当本服已生成昨日奖励及摘要时才能补记，避免改写导入存档。
 pub fn record_delivered_assist(
     state: &mut PlayerState,
     package: &Package,
@@ -395,7 +374,6 @@ fn record_assist_event(
         return Ok(out);
     };
     if today.get("day").and_then(Value::as_i64) != Some(game_day_key(now)) {
-        // 业务时间回拨或迟到的旧日事实不能改写较新的计数。
         return Ok(out);
     }
     let (count_key, events_key, limit) = if be_used {

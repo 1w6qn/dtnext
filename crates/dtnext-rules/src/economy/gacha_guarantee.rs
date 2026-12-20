@@ -1,8 +1,4 @@
-//! v3 寻访的「已抽到某星级之后」的目标保障。
-//!
-//! 本模块不抽稀有度、不生成随机数，不读取时钟；不得用于旧版本 WAL。
-//! SINGLE 的连续未中 UP、ATTAIN 首六星与联动五星互补均不提高六/五星总概率。
-//! 官方字段只投影已证的客户端结构；无法证实 next5 极性的一次性五星账本保存在 dnExt。
+// 目标保障仅改变已抽中星级内的候选，不提高该星级概率。next5 含义未确认，一次性五星记录仅存于 dnExt。
 
 use std::collections::BTreeSet;
 
@@ -21,8 +17,7 @@ use crate::RuleError;
 const LEDGER_ROOT: &str = "guaranteesV3";
 const LOCAL_SOURCE: &str = "local_v3";
 
-/// 这里的字段是本地 v3 账本，不是官方 PlayerGacha 的新增字段。
-/// history=unknown 时不能把缺失计数解释成零、补发无法证明未用的一次性保障。
+// 历史未知时不能把缺失计数当作零，否则会重复发放一次性保障。
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Ledger {
@@ -241,7 +236,7 @@ fn skip_generated_single(tables: &GachaTables, pool: &PoolInfo, pity_scope: &str
         && (!tables.verified_generated_single(&pool.pool_id) || pity_scope != "standard")
 }
 
-/// 只约束调用方已决定的 rank。live 与 recorded 都应先调用，以同样的抽前状态初始化账本。
+// 实时和已记录的抽取都要按发奖前的状态初始化保障。
 pub(super) fn candidates(
     state: &mut PlayerState,
     package: &Package,
@@ -336,7 +331,7 @@ pub(super) fn candidates(
     Ok(None)
 }
 
-/// 抽后、grant_char 前调用；recorded 也走此函数。官方投影与隐藏账本同属调用方事务。
+// 必须在发放干员前更新保障，否则首次持有判定会读到本次奖励。
 pub(super) fn finish(
     state: &mut PlayerState,
     package: &Package,

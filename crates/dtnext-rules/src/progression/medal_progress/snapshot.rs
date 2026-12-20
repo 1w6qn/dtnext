@@ -1,5 +1,3 @@
-//! 勋章回算所需的关卡、收藏与玩法存档快照。
-
 use dtnext_rules_core::tables::RLV2_TABLE;
 use super::*;
 
@@ -24,7 +22,6 @@ pub(super) fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i6
     out
 }
 
-/// 已解锁的干员密录：`troop.addon.<charId>.story.<storyId>.fts > 0`。
 pub(super) fn load_char_stories(state: &mut PlayerState) -> HashMap<String, HashSet<Arc<str>>> {
     let mut out = HashMap::new();
     let Some(char_ids) = state.object_keys(&["troop", "addon"]) else {
@@ -45,7 +42,6 @@ pub(super) fn load_char_stories(state: &mut PlayerState) -> HashMap<String, Hash
     out
 }
 
-/// 已解锁剧情 id：`storyreview.groups.<group>.stories[].id`，同一剧情只计一次。
 pub(super) fn load_story_groups(state: &mut PlayerState) -> HashMap<String, HashSet<String>> {
     let mut out = HashMap::new();
     let Some(groups) = state.object_keys(&["storyreview", "groups"]) else {
@@ -64,7 +60,6 @@ pub(super) fn load_story_groups(state: &mut PlayerState) -> HashMap<String, Hash
     out
 }
 
-/// 限时获得类勋章所需的物品获得时间。
 pub(super) fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
     let mut out = HashMap::new();
     if let Some(Value::Object(map)) = state.get(&["skin", "skinTs"]) {
@@ -105,7 +100,6 @@ pub(super) fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
     out
 }
 
-/// 危机合约各赛季的分数：`crisis.season.<season>.{permanent,temporary}.point`。
 pub(super) fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
     let mut out = HashMap::new();
     let Some(Value::Object(map)) = state.get(&["crisis", "season"]) else {
@@ -127,23 +121,16 @@ pub(super) fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i6
     out
 }
 
-/// 集成战略（rlv2）一个主题里本仓需要回算的部分。
 #[derive(Default)]
 pub(super) struct Rlv2Theme {
-    /// `record.stageCnt` 各关通关次数合计（Rlv2PassNode）。
     pub(super) stage_sum: i64,
-    /// `record.endingCnt` 常规/实践者列表两模式下已达成结局 id 的去重并集（Rlv2EndingCollect）。
     pub(super) ending_modes: HashSet<String>,
     pub(super) ending_grade: HashMap<String, i64>,
-    /// `collect.relic` 里 state == 2（已收藏）的收藏品数（Rlv2CollectRelic）。
     pub(super) relics_owned: i64,
-    /// `monthTeam.reward` 的委托报酬键数（Rlv2GetTeamReward）。
     pub(super) team_rewards: i64,
-    /// `bp.point` 源流堆栈累积点数（Rlv2BpLevel；等级由内容表 milestones 阈值换算）。
     pub(super) bp_point: i64,
 }
 
-/// 集成战略各主题快照：`rlv2.outer.<theme>.*`（官方 PlayerRlv2Outer 的只读回算）。
 pub(super) fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
     let mut out = HashMap::new();
     let Some(themes) = state.object_keys(&["rlv2", "outer"]) else {
@@ -159,7 +146,6 @@ pub(super) fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
                 row.ending_modes.extend(ids);
             }
         }
-        // 结局等级沿用各主题的判定，只展开它们读取的 record。
         let mut entry = Value::Null;
         if matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6") {
             entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
@@ -196,8 +182,6 @@ pub(super) fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
     out
 }
 
-/// 源流堆栈点数 → 等级：`roguelike_topic_table.details.<theme>.milestones[].{level,tokenNum}`
-/// 里 tokenNum 不超过该点数的最高 level（官服档校验：奖励键数 == 换算等级，155/170/155/140）。
 pub(super) fn rlv2_bp_level(pkg: &Package, theme: &str, point: i64) -> i64 {
     if point <= 0 {
         return 0;
@@ -222,29 +206,22 @@ pub(super) fn rlv2_bp_level(pkg: &Package, theme: &str, point: i64) -> i64 {
     level
 }
 
-/// 危机合约 V2 一个赛季里本仓需要回算的部分。
 #[derive(Default, Clone)]
 pub(super) struct CrisisV2Season {
     /// 主测试地单局各维历史最高分（`permanent.scoreSingle`）。
     pub(super) score_single: Vec<i64>,
     /// 主测试地最高总分那一局的完整分数组（`permanent.scoreTotal`）。
     pub(super) score_total: Vec<i64>,
-    /// 常驻地已达成（state ≥ 1）的挑战节点键 / 指标集键 / 奖励节点键。
     pub(super) permanent_challenge: HashSet<String>,
     pub(super) rune_pack: HashSet<String>,
     pub(super) reward_done: HashSet<String>,
-    /// 轮换地图 id → 该图历史最高各维分（`temporary.<mapId>.scoreTotal`）。
     pub(super) temp_scores: HashMap<String, Vec<i64>>,
-    /// 轮换地图 id → 已达成挑战节点键（`temporary.<mapId>.challenge`）。
     pub(super) temp_challenge: HashMap<String, HashSet<String>>,
 }
 
-/// 危机合约 V1 一个赛季里本仓需要回算的部分。
 #[derive(Default, Clone)]
 pub(super) struct CrisisV1Season {
-    /// 已领取的常驻任务 id（`permanent.challenge.taskList.<id>.fts > 0`）。
     pub(super) tasks_done: HashSet<String>,
-    /// 永久词条 id → 已解锁等级（`permanent.rune`；0/1/2/3）。
     pub(super) rune_levels: HashMap<String, i64>,
 }
 
@@ -260,7 +237,6 @@ fn json_dims(value: Option<&Value>) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// 节点类记录（值为数字或 `{state}`）里 state ≥ 1 的键集合。
 fn collect_state_keys(entries: Option<&Value>) -> HashSet<String> {
     let mut out = HashSet::new();
     let Some(Value::Object(entries)) = entries else {
@@ -279,7 +255,6 @@ fn collect_state_keys(entries: Option<&Value>) -> HashSet<String> {
     out
 }
 
-/// 危机合约 V2 存档快照：赛季 id → 常驻地分数/节点、轮换地图分数/节点。
 pub(super) fn load_crisis_v2(state: &mut PlayerState) -> HashMap<String, CrisisV2Season> {
     let mut out = HashMap::new();
     let Some(Value::Object(seasons)) = state.get(&["crisisV2", "seasons"]) else {
@@ -314,7 +289,6 @@ pub(super) fn load_crisis_v2(state: &mut PlayerState) -> HashMap<String, CrisisV
     out
 }
 
-/// 危机合约 V1 存档快照：赛季 id → 常驻任务领奖集合、永久词条状态。
 pub(super) fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV1Season> {
     let mut out = HashMap::new();
     let Some(Value::Object(seasons)) = state.get(&["crisis", "season"]) else {
@@ -323,7 +297,6 @@ pub(super) fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV
     for (season_id, entry) in seasons {
         let permanent = entry.get("permanent");
         let mut season = CrisisV1Season::default();
-        // 任务与词条都挂在 permanent.challenge / permanent.rune 下（不是 season 顶层）。
         if let Some(Value::Object(tasks)) = permanent
             .and_then(|p| p.get("challenge"))
             .and_then(|c| c.get("taskList"))
@@ -346,7 +319,6 @@ pub(super) fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV
     out
 }
 
-/// 存档里的每座塔进度：`tower.outer.towers.<id>.{best, hardBest}`。
 pub(super) fn load_tower_best(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
     let mut out = HashMap::new();
     let Some(Value::Object(map)) = state.get(&["tower", "outer", "towers"]) else {
@@ -360,7 +332,6 @@ pub(super) fn load_tower_best(state: &mut PlayerState) -> HashMap<String, (i64, 
     out
 }
 
-/// 已完成「无失误通关」的塔（`dnExt.tower.noMistake.<towerId>`；服务端专用分区）。
 pub(super) fn load_no_mistake(state: &mut PlayerState) -> HashSet<String> {
     let mut out = HashSet::new();
     let Some(Value::Object(map)) = ext::ext_get(state, &["tower", "noMistake"]) else {

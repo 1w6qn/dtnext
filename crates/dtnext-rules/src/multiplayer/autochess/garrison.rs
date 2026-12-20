@@ -440,8 +440,7 @@ pub(super) fn purchase_discount(season: &Value, chess_id: &str) -> Result<i32, R
                 key: "SERVER_CHESS_PRICE",
                 parameters: &row["blackboard"],
             };
-            // V3_1 describes 1 coin for these cards. Their normal price is 3 and the
-            // catalogue parameter is 2, the amount subtracted from that price.
+            // V3_1 标价 1，原价 3，目录参数 2 表示减价金额。
             discount = discount.saturating_add(effect.number("price")?);
         }
     }
@@ -716,9 +715,7 @@ pub(super) fn round_refresh_progress(
 ) -> Vec<Value> {
     let Ok(count) = i32::try_from(refreshes) else { return Vec::new() };
     economy.characters.values().filter_map(|unit| {
-        // Character tooltips use the piece definition's tag and the live
-        // instance ID. The actual counter is per round, not the store's
-        // revision, and both copies of a multi-bond effect use the same value.
+        // 提示使用棋子定义的标签与当前实例 ID。多盟约共享每回合计数，商店刷新不重置。
         let tag = season["charChessDataDict"][&unit.chess_id]["showTag"]
             .as_str().filter(|tag| *tag == "single")?;
         garrison_rows(season, &unit.chess_id, "SERVER_PREP_FIN").any(|(_, row)| {

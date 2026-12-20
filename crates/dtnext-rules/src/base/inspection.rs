@@ -1,4 +1,3 @@
-//! Read-only room cards from the committed base and, when available, its layout catalog.
 use super::construction as rules;
 use dtnext_data::Package;
 use serde_json::{json, Value};

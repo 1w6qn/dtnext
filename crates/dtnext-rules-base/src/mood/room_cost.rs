@@ -1,5 +1,3 @@
-//! 按设施和干员实例记录房间心情消耗修正。
-
 use super::*;
 
 /// 输出房 apCost.self 按实例记录每小时消耗减少量 ×100，回收站从载荷 v27 起启用。
@@ -17,7 +15,6 @@ pub(super) fn is_cost_room(room_type: &str) -> bool {
     COST_ROOM_TYPES.contains(&room_type)
 }
 
-/// 扫 roomSlots 得到「需要投影心情消耗修正」的房间槽位（槽位名, 房间类型, 成员）。
 fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return Vec::new();
@@ -48,7 +45,6 @@ fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
     out
 }
 
-/// 按已解析好的激活技能写入 `apCost.self`（热路径入口：复用 recompute 的 `active`）。
 pub(super) fn allows_long_order_cost(
     state: &mut PlayerState,
     slot: &str,
@@ -154,7 +150,6 @@ pub(super) fn write_room_ap_cost(
     Ok(changed)
 }
 
-/// 独立入口（测试/工具）：自己解析在岗干员的激活技能后重算房间心情消耗修正。
 pub fn apply_room_ap_cost_projection(
     state: &mut PlayerState,
     package: &Package,

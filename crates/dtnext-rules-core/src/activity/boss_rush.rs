@@ -1,5 +1,3 @@
-//! 引航者试炼的赛季、固定编队、遏制单元与里程碑。
-
 use dtnext_data::record::{rows, strings};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;

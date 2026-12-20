@@ -1,4 +1,3 @@
-//! 从已有 JSON 存档只读规划固定布局的龙门币和经验产出。
 use std::{
     io::Read,
     path::{Path, PathBuf},

@@ -108,7 +108,6 @@ use crate::persist::{
     OP_TRAINING_GROUND_BATTLE_FINISH, OP_TRAINING_GROUND_BATTLE_START, OP_VISIT_BUILDING,
 };
 
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -130,23 +129,17 @@ use tokio::sync::oneshot;
 /// 训练场战斗号在同一进程内递增，保证冻结时钟下多次开战不撞号。
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// 每分片常驻玩家上限；超出时按 LRU 淘汰并持久化脏分区。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
 
-/// 默认快照间隔（毫秒）；0 表示禁用自动快照（仅关停/显式触发时写）。
 pub const DEFAULT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 
-/// 玩家初始状态来源：每个玩家独立加载，分片内不共享可变状态。
 #[derive(Clone)]
 pub enum PlayerSeed {
-    /// 无存档时使用的最小状态。
     Minimal,
-    /// 存档 JSON 模板（user 全量对象），只共享不可变字节。
     Json(Arc<Vec<u8>>),
 }
 
 impl PlayerSeed {
-    /// 加载一个全新的玩家状态。
     pub fn load(&self) -> Result<PlayerState> {
         match self {
             PlayerSeed::Minimal => Ok(dtnext_rules::save_template(dtnext_rules::SaveTemplate::NewPlayer, None, 0)?),
@@ -158,7 +151,6 @@ impl PlayerSeed {
 
 type PurchaseRestrictions = std::collections::BTreeMap<String, dtnext_config::PurchaseRestrictions>;
 
-/// 分片运行时选项。
 pub struct ShardOptions {
     /// 命令日志/快照根目录；None 表示不做持久化（进程内易失）。
     pub log_dir: Option<PathBuf>,
@@ -168,25 +160,19 @@ pub struct ShardOptions {
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub autochess_season_path: Option<PathBuf>,
     pub autochess_regulation_path: Option<PathBuf>,
-    /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
     pub stage_drop_patterns_path: Option<PathBuf>,
     /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
     /// None = 静态配置全部禁用（端点退化）。
     pub config: Option<Arc<dtnext_store::ConfigStore>>,
-    /// 集成战略地图配置路径；缺省用内置地图。
     pub rlv2_map_path: Option<PathBuf>,
-    /// 集成战略候选池权重配置路径；缺省所有候选等权。
     pub rlv2_pool_path: Option<PathBuf>,
-    /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
     pub purchase_restrictions: Arc<PurchaseRestrictions>,
     /// 旧支付订单文件（data/pay/orders.json）：首次启动一次性导入分片状态库 aux，之后不读写。
     pub pay_orders_path: Option<PathBuf>,
 
-    /// 危机合约 V1 赛季文件名（data/crisis/<season>.json）。
     pub crisis_v1_season: String,
-    /// 危机合约 V2 赛季文件名（data/crisisV2/<season>.json）。
     pub crisis_v2_season: String,
     pub crisis_v2_start_ts: Option<i64>,
     /// 显式初代危机合约归档日；None = 禁用。
@@ -194,13 +180,9 @@ pub struct ShardOptions {
 
     /// 旧邮件库文件（data/mails.json）；首次启动一次性导入状态库 aux 后置导入标记。
     pub mail_legacy_path: Option<PathBuf>,
-    /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
-    /// 每分片保留解析槽树与同步响应缓存的玩家数，0 表示不限制。
     pub max_hot_players_per_shard: usize,
-    /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
     pub snapshot_interval_ms: u64,
-    /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）。
     pub specialization_time_zero: bool,
 }
 
@@ -235,7 +217,6 @@ impl Default for ShardOptions {
     }
 }
 
-/// 分片回传的响应。
 #[derive(Debug, Clone)]
 pub struct ShardReply {
     pub bytes: Bytes,
@@ -252,18 +233,15 @@ impl ShardReply {
     }
 }
 
-/// 分片回传的业务错误（已带 HTTP 状态码与响应体，reactor 直接写回）。
 #[derive(Debug, Clone)]
 pub struct ShardError {
     pub status: u16,
     pub body: Bytes,
 }
 
-/// 分片请求的统一结果类型。
 pub type ShardResult<T = ShardReply> = std::result::Result<T, ShardError>;
 
 impl ShardError {
-    /// 动态错误：状态码与 body 模板来自契约 errors 表，文案 JSON 转义后填入。
     pub fn dynamic(def: errors::ErrorDef, msg: impl AsRef<str>) -> Self {
         Self {
             status: def.status,
@@ -271,18 +249,15 @@ impl ShardError {
         }
     }
 
-    /// 分片不可用（内容包未加载等）→ 503，文案来自契约模板 SHARD_ERROR。
     pub fn unavailable(msg: impl Into<String>) -> Self {
         Self::dynamic(errors::SHARD_ERROR, msg.into())
     }
 
-    /// 分片内部错误 → 500，文案来自契约模板 INTERNAL_SERVER_ERROR。
     pub fn internal(msg: impl Into<String>) -> Self {
         Self::dynamic(errors::INTERNAL_SERVER_ERROR, msg.into())
     }
 }
 
-/// 业务错误 → HTTP 400 响应（状态码与 body 来自契约 errors 表，分片直接回给 reactor）。
 fn business_error(def: errors::ErrorDef) -> ShardError {
     ShardError {
         status: def.status,
@@ -313,7 +288,6 @@ fn anyhow_to_shard(err: anyhow::Error) -> ShardError {
     ShardError::internal(err.to_string())
 }
 
-/// 一个分片执行线程：玩家 map + 种子 + 内容包 + 持久化。
 struct ShardWorker {
     shard_id: usize,
     seed: PlayerSeed,
@@ -335,9 +309,7 @@ struct ShardWorker {
     /// 以启动配置为准，存储关闭或不可用时不能退回内存提交。
     memory_only: bool,
     store: Option<ShardStore>,
-    /// 自动快照间隔；None = 禁用自动快照（关停时仍会写最终快照）。
     snapshot_interval: Option<Duration>,
-    /// 专精训练是否即时完成。
     specialization_time_zero: bool,
 }
 
@@ -389,7 +361,6 @@ impl ShardWorker {
     }
 }
 
-/// 手拼 `{...}` 的普通 delta 响应；`applied=false` 时前置 `"result":1`。
 fn tower_plain_body(applied: bool, part: &str) -> ShardResult {
     let mut bytes = Vec::with_capacity(part.len() + 64);
     if applied {

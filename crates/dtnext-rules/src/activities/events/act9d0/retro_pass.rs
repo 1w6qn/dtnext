@@ -1,5 +1,3 @@
-//! 记录回溯首通来源，在复刻领奖期补入可领取的回溯区块。
-
 use dtnext_data::Package;
 use dtnext_rules_core::activity::tables::dictionary;
 use dtnext_rules_core::tables::{

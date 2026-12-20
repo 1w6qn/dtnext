@@ -35,7 +35,6 @@ impl HiddenBossGate {
         }
     }
 
-    /// Check the configured thresholds after an ordinary leader victory with a bonus round available.
     pub fn eligible(&self, multiplayer: bool, active_bond_layers: i64, remaining_hp: i64) -> bool {
         let (layers, hp) = if multiplayer {
             (

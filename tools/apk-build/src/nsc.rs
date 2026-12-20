@@ -1,51 +1,18 @@
-//! Synthesize a binary `res/xml/network_security_config.xml`.
-//!
-//! Mirrors LocalArk `tools/packaging/loopback_nsc.py` (GPL-3.0), which emits a
-//! hand-written AXML document with one string pool (UTF-8, `flags = 0x100`) and
-//! no resource-id map:
-//!
-//! ```xml
-//! <network-security-config>
-//!   <base-config cleartextTrafficPermitted="true">
-//!     <trust-anchors>
-//!       <certificates src="system"/>
-//!       <certificates src="@raw/arklocal_ca"/>
-//!     </trust-anchors>
-//!   </base-config>
-//!   <domain-config>
-//!     <domain includeSubdomains="false">127.0.0.1</domain>
-//!     ...
-//!     <trust-anchors>
-//!       <certificates src="@raw/arklocal_ca"/>
-//!       <certificates src="system"/>
-//!     </trust-anchors>
-//!   </domain-config>
-//! </network-security-config>
-//! ```
-//!
+//! Based on LocalArk `tools/packaging/loopback_nsc.py` (GPL-3.0).
 //! The `@raw/arklocal_ca` value is a `TYPE_REFERENCE` whose data is the raw
 //! file resource id allocated by [`crate::arsc::add_file_resource`]; `system`
 //! is a `TYPE_STRING`, and `cleartextTrafficPermitted` / `includeSubdomains`
 //! are `TYPE_INT_BOOLEAN`. Domain text is a `CDATA` chunk (0x0104, header 16,
 //! body `data u32`).
-//!
-//! Every element carries a namespace index of `0xFFFFFFFF` (no namespace) and a
-//! `lineNumber = 1`.
 
 use anyhow::Result;
 
-/// `RES_XML_TYPE` chunk type of a whole binary XML document.
 const RES_XML_TYPE: u16 = 0x0003;
-/// `RES_STRING_POOL_TYPE`.
 const RES_STRING_POOL_TYPE: u16 = 0x0001;
-/// `RES_XML_START_ELEMENT_TYPE`.
 const RES_XML_START_ELEMENT_TYPE: u16 = 0x0102;
-/// `RES_XML_END_ELEMENT_TYPE`.
 const RES_XML_END_ELEMENT_TYPE: u16 = 0x0103;
-/// `RES_XML_CDATA_TYPE`.
 const RES_XML_CDATA_TYPE: u16 = 0x0104;
 
-/// `Res_value.dataType` values this document uses.
 const TYPE_REFERENCE: u8 = 0x01;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_INT_BOOLEAN: u8 = 0x12;
@@ -56,10 +23,8 @@ const NO_INDEX: u32 = 0xffff_ffff;
 /// Hosts used by the reference implementation when the caller passes none.
 const DEFAULT_HOSTS: [&str; 3] = ["127.1", "127.0.0.1", "localhost"];
 
-/// Pool string referencing the injected raw CA resource.
 const RAW_CA_REFERENCE: &str = "@raw/arklocal_ca";
 
-/// Pool strings in the exact order the reference implementation emits them.
 const INITIAL_STRINGS: [&str; 16] = [
     "network-security-config",
     "base-config",
@@ -111,9 +76,7 @@ pub fn build(hosts: &[String], ca_resource_id: u32, system_anchors: bool) -> Res
     let ca = pool.id(RAW_CA_REFERENCE);
     let system = pool.id("system");
 
-    // <network-security-config>
     begin_element(&mut body, nsc, &[]);
-    //   <base-config cleartextTrafficPermitted="true">
     begin_element(&mut body, base, &[(cleartext, t, TYPE_INT_BOOLEAN, 1)]);
     if system_anchors {
         begin_element(&mut body, trust_anchors, &[]);
@@ -133,7 +96,6 @@ pub fn build(hosts: &[String], ca_resource_id: u32, system_anchors: bool) -> Res
     }
     end_element(&mut body, base);
 
-    //   <domain-config>
     begin_element(&mut body, domain_config, &[]);
     for host in &hosts {
         let host_index = pool.id(host);
@@ -172,8 +134,6 @@ pub fn build(hosts: &[String], ca_resource_id: u32, system_anchors: bool) -> Res
     Ok(out)
 }
 
-/// Render an equivalent plain-text XML document, for debugging and for tests
-/// that compare against `aapt`-style output. Does not include the raw CA path.
 pub fn render_text(hosts: &[String], system_anchors: bool) -> String {
     let hosts = effective_hosts(hosts);
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -207,8 +167,6 @@ pub fn render_text(hosts: &[String], system_anchors: bool) -> String {
     out
 }
 
-/// Hosts to emit: the caller's list (deduplicated, order preserved), or the
-/// reference implementation's defaults when the list is empty.
 fn effective_hosts(hosts: &[String]) -> Vec<String> {
     if hosts.is_empty() {
         DEFAULT_HOSTS.iter().map(|host| host.to_string()).collect()
@@ -217,7 +175,6 @@ fn effective_hosts(hosts: &[String]) -> Vec<String> {
     }
 }
 
-/// Hosts in first-occurrence order with duplicates removed.
 fn unique_hosts(hosts: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(hosts.len());
     for host in hosts {
@@ -300,8 +257,6 @@ fn push_len8(buf: &mut Vec<u8>, value: usize) {
     }
 }
 
-/// One attribute of a generated start element:
-/// `(name string index, rawValue string index, dataType, data word)`.
 type ElementAttribute = (u32, u32, u8, u32);
 
 fn begin_element(out: &mut Vec<u8>, name: u32, attributes: &[ElementAttribute]) {
@@ -340,7 +295,6 @@ fn end_element(out: &mut Vec<u8>, name: u32) {
     out.extend_from_slice(&name.to_le_bytes());
 }
 
-/// A `CDATA` chunk wrapping a string-pool entry.
 fn cdata(out: &mut Vec<u8>, text: u32) {
     out.extend_from_slice(&RES_XML_CDATA_TYPE.to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());

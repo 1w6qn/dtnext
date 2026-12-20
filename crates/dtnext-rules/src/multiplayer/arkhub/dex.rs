@@ -1,6 +1,3 @@
-//! ArkDex rules backed by the activity content package. The shard can freeze the
-//! changed `dnExt` partition after execution, including generated encounter data.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};

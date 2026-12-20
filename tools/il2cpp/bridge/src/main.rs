@@ -1,15 +1,3 @@
-//! `il2cpp-bridge` 客户端：通过本地命名管道或回环 TCP 向游戏进程的桥发 JSON 请求。
-//!
-//! 例：
-//! ```text
-//! il2cpp-bridge ping
-//! il2cpp-bridge info
-//! il2cpp-bridge find-class --namespace Torappu --name PlayerData
-//! il2cpp-bridge fields --class 0x7ff6...
-//! il2cpp-bridge read-field --class 0x7ff6... --field m_data --object 0x...
-//! il2cpp-bridge invoke --class 0x7ff6... --method GetCharInstById --argc 1 --arg '"char-1"'
-//! ```
-
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -395,13 +383,8 @@ enum NetworkCommand {
     },
 }
 
-/// 官方 PC 客户端的默认 `GameAssembly.dll` 路径（独立宿主用）。
 const DEFAULT_GAME_DLL: &str = r"D:\Game\Hypergryph Launcher\games\Arknights\GameAssembly.dll";
 
-/// 独立宿主：`LoadLibrary(GameAssembly.dll)` + `il2cpp_init`，然后在本线程服务管道。
-///
-/// 没有游戏进程、没有注入时也能验证桥的全部读写/调用路径：元数据路径由
-/// `WinHost::load_and_init` 指到官方客户端的 `Arknights_Data\il2cpp_data`。
 #[cfg(windows)]
 fn host_command(
     pipe: &str,

@@ -1,4 +1,3 @@
-//! Local control-plane client; never sends a bearer token outside loopback.
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use http::{Method, Request, header};

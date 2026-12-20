@@ -64,7 +64,6 @@ impl ResourceRules {
     }
 }
 
-/// 已加载包提供的新号资源参数；不表示某个玩家已达开放条件。
 pub fn diagnostic_resource_config(package: &Package) -> Option<(String, i64)> {
     let rules = ResourceRules::load(package);
     let rules = rules.as_ref().as_ref()?;
@@ -242,7 +241,6 @@ fn refresh_full_open(
     Ok(())
 }
 
-/// The first real completion starts the clock inside the battle's candidate state.
 pub(crate) fn on_resource_stage_clear(
     state: &mut PlayerState,
     package: &Package,
@@ -633,8 +631,6 @@ mod resource_tests {
         assert!(!player.contains(FULL_OPEN_REMAIN));
         assert!(available_data(&mut player, &package, now).is_none());
 
-        // Apply only the stage progress as a fixture. The eligibility, first-clear hook,
-        // persisted state and refresh below are production rules, not battle or HTTP simulations.
         pass_stage(&mut player, "main_00-10");
         let mut imported = PlayerState::from_parts(player.snapshot_partitions(true)).unwrap();
         refresh_daily(&mut imported, &package, now).unwrap();

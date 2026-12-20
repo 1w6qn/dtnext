@@ -1,5 +1,3 @@
-//! 从资源包提取数据表，构建、索引、校验和发布内容包。
-
 mod bundles;
 mod custom_content;
 mod hex;

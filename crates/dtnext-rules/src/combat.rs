@@ -1,5 +1,3 @@
-//! 战斗、关卡与主线执行。
-
 pub mod battle;
 pub mod campaign;
 pub mod fifth_anniv;

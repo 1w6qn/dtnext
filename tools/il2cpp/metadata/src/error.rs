@@ -1,6 +1,3 @@
-//! 解析错误。
-
-/// 元数据解析可能失败的原因。
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("读取 {path} 失败: {source}")]
@@ -88,5 +85,4 @@ pub enum Error {
     InvalidMetadataRegistration { offset: usize, reason: String },
 }
 
-/// 本 crate 的统一 `Result`。
 pub type Result<T> = std::result::Result<T, Error>;

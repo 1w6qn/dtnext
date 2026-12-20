@@ -1,5 +1,3 @@
-//! 版本测试服的状态隔离和启动期创建。
-
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};

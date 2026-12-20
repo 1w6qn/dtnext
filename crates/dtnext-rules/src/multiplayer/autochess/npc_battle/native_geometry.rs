@@ -1,5 +1,4 @@
-//! Strict centerline adapter for already-extracted native LevelData JSON.
-//! This establishes geometry only, not Unity movement timing or combat parity.
+// 仅从已提取的 LevelData 还原路径几何，无法据此验证移动时序或战斗结果。
 
 use serde::Deserialize;
 
@@ -85,7 +84,6 @@ struct Checkpoint {
 }
 
 impl NativeGeometry {
-    /// Resolve only the supported featureless ground and flight centerlines.
     pub fn center_path(&self, route_index: usize) -> Result<CenterPath, Failure> {
         let route = self.routes.get(route_index).ok_or(Failure::Unavailable)?;
         if route.motion_mode == 0 {
@@ -176,9 +174,7 @@ impl NativeGeometry {
         })
     }
 
-    /// Admit only a featureless, fully open axis-aligned ground corridor.
-    /// A diagonal permission flag cannot shorten this particular geometry.
-    /// Never approximate around corners, across blockers, or through checkpoints.
+    // 仅支持无障碍的直线地面路径，允许斜行也不会缩短这一段。不能近似处理拐角或检查点。
     pub fn straight_ground_path(&self, route_index: usize) -> Result<CenterPath, Failure> {
         let r = self.routes.get(route_index).ok_or(Failure::Unavailable)?;
         let m = &self.map_data.map;
@@ -313,7 +309,6 @@ mod tests {
         assert_eq!(geometry.center_path(0).unwrap().steps.len(), 8);
         assert_eq!(geometry.center_path(1).unwrap().steps.len(), 8);
 
-        // An otherwise compatible high, flight-only tile must not be treated as ground.
         let m = &geometry.map_data.map;
         let flight_only_index = geometry
             .map_data

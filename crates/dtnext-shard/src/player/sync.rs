@@ -1,5 +1,3 @@
-//! 玩家与基建同步响应的投影、压缩和缓存。
-
 use super::{BodyCache, PlayerWorker};
 use crate::ShardReply;
 use bytes::Bytes;

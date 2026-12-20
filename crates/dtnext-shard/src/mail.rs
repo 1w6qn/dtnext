@@ -1,5 +1,3 @@
-//! 邮箱 aux 存储、领取事务与收集记录。
-
 mod operator;
 
 use crate::player_ops::mail::MailGrantItem;
@@ -7,7 +5,6 @@ use super::*;
 use std::collections::{BTreeMap, HashSet};
 use dtnext_rules::mail::{MailItem, MailState};
 
-/// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
 const MAIL_ROW_PREFIX: &str = "mail:";
 const MAIL_RECEIPTS_PREFIX: &str = "mail-claims:";
 
@@ -94,7 +91,6 @@ fn next_mail_id(sequence: &mut i64) -> Result<i64, ShardError> {
 }
 
 impl ShardWorker {
-    /// 读邮箱行；缺行返回 None（= 该账号尚未初始化）。
     pub(super) fn mail_row(&self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
         let Some(store) = self.store.as_ref() else {
             return Err(ShardError::unavailable("邮件存储需要分片持久化"));
@@ -135,7 +131,6 @@ impl ShardWorker {
         }
     }
 
-    /// 取邮箱行；首次访问按种子模板生成（跨账号单调 mailId，最小 1000000）。
     fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
         let list = match self.mail_row(uid)? {
             Some(list) => list,
@@ -253,7 +248,6 @@ impl ShardWorker {
         Ok(list)
     }
 
-    /// 把旧邮件库（data/mails.json）一次性导入状态库；置导入标记后不再尝试。
     pub(super) fn import_legacy_mail(&mut self, path: Option<&std::path::Path>) {
         let Some(path) = path else {
             return;
@@ -327,7 +321,6 @@ impl ShardWorker {
         );
     }
 
-    /// /mail/getMetaInfoList：元信息（响应只有 result，没有 delta）。
     pub(super) fn mail_meta(&mut self, uid: &str, now: i64) -> ShardResult {
         let cached = self.players.get(uid).and_then(|player| player.mail_meta_cache.as_ref())
             .filter(|cache| cache.from <= now && cache.until.is_none_or(|until| now < until))
@@ -388,7 +381,6 @@ impl ShardWorker {
         Ok(ShardReply::plain(response::list_mail_box_body(&normal, &surveys, EMPTY_DELTA)))
     }
 
-    /// /mail/receiveMail：先在独立状态准备，再原子提交邮箱、奖励和收藏历史。
     pub(super) fn mail_receive(
         &mut self,
         uid: &str,
@@ -410,7 +402,6 @@ impl ShardWorker {
         self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Single)
     }
 
-    /// /mail/receiveAllMail：所有邮件和奖励作为同一事务提交。
     pub(super) fn mail_receive_all(
         &mut self,
         uid: &str,
@@ -435,7 +426,6 @@ impl ShardWorker {
         self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Batch)
     }
 
-    /// /mail/removeAllReceivedMail：只删命中范围的已读邮件，保留独立收藏历史。
     pub(super) fn mail_remove_all(
         &mut self,
         uid: &str,
@@ -649,7 +639,6 @@ impl ShardWorker {
         self.commit_event_request(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
     }
 
-    /// /mailCollection/getList：按玩家的独立历史读取；旧已读邮件仅作保守回填来源。
     pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
         let inbox = self.mail_row(uid)?.unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -668,7 +657,6 @@ impl ShardWorker {
 }
 
 impl PlayerWorker {
-    /// 邮件附件发放的规则处理；按 all 拼 receiveMail/receiveAllMail 的完整响应体。
     pub(super) fn mail_grant_items_response(
         &mut self,
         now: i64,

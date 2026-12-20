@@ -1,5 +1,3 @@
-//! 黑流树海的构造选取、节点分配和初始视野。地区行动力不含玩家侧增减益。
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
@@ -46,11 +44,9 @@ pub struct Rogue6FloorOptions {
 pub struct Rogue6Floor {
     pub map: Value,
     pub start: (usize, usize),
-    /// 模板覆盖优先；额外行动力由进层规则结算。
     pub initial_ap: i64,
     /// V 层「窥视箱中」的真实坐标；只可存服务端状态，不能下发。
     pub fate_box: Option<(usize, usize)>,
-    /// 熄日余径「大红按钮」节点 ID，用于在服务端绑定剧情。
     pub island_story: Option<String>,
     /// 熄日余径全部节点 ID，含大红按钮；不属于主图的随机节点池。
     pub island_nodes: Vec<String>,
@@ -120,7 +116,6 @@ struct SunsetConstruction {
     edges: &'static [(u16, u16)],
 }
 
-/// 黑潭的来源构造；这里只暴露数据，不触发进出黑潭或覆盖主地图。
 pub fn rogue6_portal_templates(family: u8) -> impl Iterator<Item = &'static Rogue6Construction> {
     data::PORTALS
         .iter()
@@ -168,7 +163,6 @@ pub fn generate_rogue6_floor(
     build_floor(&detail, ix, zone_id, seed, rules, options, template)
 }
 
-// config.rs 仍以这些入口验证节点倍率；旧「shop」键只在 I 层曾被接受。
 pub(super) const ROGUE6_F1_NEAR: &[i64] = &[
     BATTLE_NORMAL,
     BATTLE_ELITE,
@@ -279,7 +273,6 @@ impl Allocation<'_> {
     }
 
     fn fill(&mut self, rng: &mut Rng, rules: &FloorConfig, floor_one: bool) {
-        // 先为有下限的类型预留格子，优先安排可选位置最少的类型。
         let mut minima = self
             .limits
             .iter()
@@ -323,7 +316,6 @@ impl Allocation<'_> {
                         } else {
                             kind
                         };
-                    // pick_weighted 会自动应用该类型的当前倍率。
                     (kind_for_weight, 1)
                 })
                 .collect::<Vec<_>>();

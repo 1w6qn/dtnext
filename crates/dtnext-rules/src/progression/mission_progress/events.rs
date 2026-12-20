@@ -1,5 +1,3 @@
-//! 养成与助战设置事件对任务进度的影响。
-
 use super::*;
 
 /// 分支 1 要求同时设置 Param[1] 名助战，按已达到的栏位数回算，不累计提交次数。
@@ -24,7 +22,6 @@ pub(crate) fn refresh_growth_counts(
     Ok(touched)
 }
 
-/// 强化次数与达到门槛的干员人数分别统计。
 pub fn on_char_upgrade(
     state: &mut PlayerState,
     pkg: &Package,

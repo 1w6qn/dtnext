@@ -1,5 +1,3 @@
-//! 国服「战备支援」任务、支援里程碑、荣耀奖励和战斗激励。
-
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;

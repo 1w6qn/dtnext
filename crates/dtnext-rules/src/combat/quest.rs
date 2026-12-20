@@ -1,8 +1,3 @@
-//! `/quest/*` 编队、剧情与隐藏关卡、特殊关卡和主线奖励。
-//!
-//! 剧情关只发首通掉落，并从本关推进解锁链。主线记录按 BindStageId 独立领奖，
-//! 主线缓存只移除已发放的条目。
-
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
@@ -20,7 +15,6 @@ const ZONE_TABLE: &str = "zone_table";
 const ZONE_ROOT_CLASS: &str = "clz_Torappu_ZoneTable";
 const ZONE_RECORD_CONTAINER: &str = "ZoneRecordGroupedData";
 
-/// /quest/squadFormation：编队存在 + 干员实例存在 → 写归一化槽位。
 pub fn squad_formation(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -73,7 +67,6 @@ fn apply_squad_formation(
     Ok(true)
 }
 
-/// /quest/changeSquadName：编队存在 → 写 name。
 pub fn change_squad_name(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -108,13 +101,10 @@ fn apply_squad_name(
     Ok(changed)
 }
 
-// 关卡存在性与隐藏关卡
-
 fn stage_record<'a>(package: &'a Package, stage_id: &str) -> Option<Record<'a>> {
     package.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)
 }
 
-/// 关卡 id 是否能在 StageTable 解析（fail-closed 判据）。
 pub fn stage_known(package: Option<&Package>, stage_id: &str) -> bool {
     match package {
         Some(package) => stage_record(package, stage_id).is_some(),
@@ -122,7 +112,6 @@ pub fn stage_known(package: Option<&Package>, stage_id: &str) -> bool {
     }
 }
 
-/// /quest/unlockHideStage：确认已经满足隐藏任务的关卡。
 pub fn unlock_hide_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -179,16 +168,12 @@ pub fn unlock_hide_stage(
     Ok(true)
 }
 
-// 内容包奖励读取
-
-/// ItemTable.Items[id].ItemType → 物品类型枚举名（内容包权威来源）。
 fn item_table_type(package: &Package, item_id: &str) -> Option<String> {
     let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
     let raw = record.i64("ItemType")?;
     package.enum_name(ITEM_TYPE_ENUM, raw).map(str::to_string)
 }
 
-/// ItemBundle 记录 → 可发放奖励（物品类型优先 ItemTable，回退记录里的数值枚举）。
 fn bundle_from_record(package: &Package, record: &Record) -> Option<RewardBundle> {
     let id = record.str("Id").unwrap_or("").to_string();
     if id.is_empty() {
@@ -220,18 +205,10 @@ fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<
     Some(out)
 }
 
-/// 剧情首通奖励的掉落类型（`StageDropInfo.DisplayDetailRewards[].DropType`，与战斗内核
-/// FIRST_CLEAR_DROP_TYPES 同口径：1 = 固定首通、8 = 首通源石）。
+// DropType 1 为固定首通奖励，8 为首通源石。
 const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 
-/// 剧情关首通奖励：`StageDropInfo.DisplayDetailRewards` 中 DropType∈{1,8} 的条目（各 1 件）。
-///
-/// 内容包实测（2.7.71）：208 个 `IsStoryOnly` 关卡里 197 个的首通掉落恰为「4002 至纯源石 ×1」
-/// （`st_*` 与 `act*_st0x` 剧情关），其余 11 个 `spst_*` 特殊关没有 DisplayDetailRewards，
-/// 奖励写在 `S_extraInfo[0].Rewards` 里、走 `/quest/getCowLevelReward` 发放，这里不重复发。
-///
-/// 旧实现读的是 `SixStarDisplayRewardList`（六星关展示奖励，90 关全是 main_15-* 及其 `#s`），
-/// 与剧情关无关；缺表时还回退「源石 4002 ×1」，于是任意关卡都能靠 finishStoryStage 白拿源石。
+// spst_* 特殊关的奖励由 getCowLevelReward 发放，缺少 DisplayDetailRewards 时不得补发源石。
 fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundle> {
     let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
         return Vec::new();
@@ -259,7 +236,6 @@ fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundl
     out
 }
 
-/// 把 ItemBundle 形状的请求/存档条目归一成可发放奖励（type 可缺失，回退 ItemTable）。
 fn normalize_bundle(
     package: Option<&Package>,
     item: &Value,
@@ -283,38 +259,21 @@ fn normalize_bundle(
     Some(RewardBundle::new(id, count, item_type))
 }
 
-// 剧情关卡结算
-
-/// 剧情关卡结算结果。
 #[derive(Debug, Clone, Default)]
 pub struct FinishStoryOutcome {
     /// 内部判定码（0 = 成功；1 = 关卡不存在或资格不满足，不写档），不属于客户端响应字段。
     pub result: i64,
-    /// 本次入账奖励（响应 rewards）。
     pub rewards: Vec<GrantedItem>,
-    /// 本次结算新解锁的关卡 id（内部 StageTable.UnlockCondition 链扫描结果，不单独下发）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub firework_unlocks: crate::act38side::Unlocks,
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub activity_push: Vec<Value>,
-    /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
 }
 
-/// /quest/finishStoryStage：剧情关首通置 state=3 并发首通奖励（幂等：已通关不再发奖）。
-///
-/// 身份、开放窗口与前置关卡三道门（内容包第一权威）：
-/// - `StageData.IsStoryOnly == true`：客户端 `SpecialStoryStageRewardRequest`（特殊剧情关卡
-///   奖励）只对剧情关发起；208 关带该标记（`st_*` 43 + `act*_st0x` 活动剧情关 + `spst_*`
-///   特殊关 + `a003_st*`），旧实现只查「关卡存在于 StageTable」，于是任意一关都能被
-///   finishStoryStage 直接置 state=3 并白拿源石。**不用 `st_` 前缀判定**：
-///   带标记的 208 关里只有 43 关以 `st_` 开头，按前缀会误杀活动剧情关；
-/// - 开放窗口：窗口整段在未来的剧情关同样拒绝（与 battleStart 同口径）。
-///
-/// 拒绝时不写档、不发奖（与未知关卡一致）；内部 result=1 只供判断/日志，客户端响应按
-/// SpecialStoryStageRewardResponse 仅包含空 rewards 与空 playerDataDelta。
+// 剧情关须以 IsStoryOnly 为准，活动剧情关和特殊关不一定有 st_ 前缀。
 pub fn finish_story_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -360,14 +319,13 @@ pub fn finish_story_stage(
     }
     let mut draft = state.fork();
     if draft.get(&["dungeon", "stages", stage_id]).is_none() {
-        // 逐叶子写：set_value(Value::Object) 在状态层会落成 Raw 字节叶子，
-        // 之后无法再按嵌套路径读取（新关卡第二次首通调用会命不中 current）。
+        // 按叶子写入，避免整对象成为 Raw 后无法读取首通状态。
         draft.set_dungeon_stage_id(stage_id)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::PracticeTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::CompleteTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::StartTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
-        // 真实官服存档：34 个 st_ 条目与 87 个活动剧情关条目的 noCostCnt 全为 0。
+        // 官服存档中的主线和活动剧情关 noCostCnt 均为 0。
         draft.set_dungeon_stage(stage_id, DungeonStageField::NoCostCount, 0)?;
     }
     draft.set_dungeon_stage(stage_id, DungeonStageField::State, 3)?;
@@ -425,9 +383,6 @@ pub fn finish_story_stage(
     })
 }
 
-// 特殊关卡（牛关）奖励
-
-/// /quest/getCowLevelReward：按 S_extraInfo[0].Rewards 发奖并写 dungeon.cowLevel。
 pub fn cow_level_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -474,7 +429,6 @@ pub fn cow_level_reward(
             return Ok(Vec::new());
         }
         let Some(item_type) = item_table_type(package, &id) else {
-            // fail-closed：任一物品缺定义整批拒发，不写已领标记。
             tracing::warn!(stage_id, item = %id, "cow level reward item is missing from ItemTable; skipped");
             return Ok(Vec::new());
         };
@@ -490,15 +444,12 @@ pub fn cow_level_reward(
     let mut draft = state.fork();
     let granted = grant_rewards(&mut draft, Some(package), now, &rewards)?;
     if !granted.is_empty() {
-        // 保留原始解锁时间、条件进度 val 与未知字段，只确认领奖时间。
         progress.insert("rts".to_string(), json!(now));
         draft.set_value(&["dungeon", "cowLevel", stage_id], Value::Object(progress))?;
         *state = draft;
     }
     Ok(granted)
 }
-
-// 主线记录奖励与主线缓存
 
 pub(crate) fn zone_mission_id(stage_id: &str) -> Option<&'static str> {
     match stage_id {
@@ -536,7 +487,6 @@ pub(crate) fn record_zone_mission(
     Ok(())
 }
 
-/// 客户端对普通档位检查关卡通关，对带 ZoneRecordMissionData 的档位额外检查任务完成。
 fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_id: &str) -> bool {
     if state
         .get_i64(&["dungeon", "stages", stage_id, "state"])
@@ -587,7 +537,6 @@ fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_i
     true
 }
 
-/// /quest/getMainlineRecordRewards：每个请求的绑定关卡独立领取，重复 id 只处理一次。
 pub fn mainline_record_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -666,7 +615,6 @@ pub fn mainline_record_rewards(
     Ok(granted)
 }
 
-/// /quest/getMainlineCache：待领条目在确认发放后才移除。
 pub fn mainline_cache(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -694,7 +642,6 @@ pub fn mainline_cache(
     Ok(granted)
 }
 
-/// 助战筛选时排除当前编队已有的干员。
 pub fn squad_operator_ids(
     state: &mut PlayerState,
     squad_id: Option<&str>,

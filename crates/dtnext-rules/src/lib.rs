@@ -1,7 +1,3 @@
-//! 业务规则（纯函数 + 显式状态读写，不做 IO）。
-//!
-//! 调用方传入内容包、配置、玩家状态和业务时间。
-
 pub use dtnext_rules_core::{
     character::{
         assist_char_profession, char_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,

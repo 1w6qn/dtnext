@@ -171,11 +171,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     Ok(Vec::new())
 }
 
-/// 确认预测（/rlv2/confirmPredict）。
-///
-/// 官方 15 份抓包：请求恒空体，响应只有 `playerDataDelta`，`modified.rlv2.current` 只含
-/// `player`/`record`/`map`；状态从 `PENDING` + `pending=[PREDICT]` 变为 `WAIT_MOVE` + `pending=[]`，
-/// 其余 player 字段不变。本实现只写 `current.player`（record/map 与进层时相同，属上下文节）。
+/// 官服的预测确认响应包含未变化的 record 和 map，只需修改 player。
 pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
@@ -190,10 +186,7 @@ pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// `/rlv2/readEndingChange`：确认玩家已看过结局变化提示。
-///
-/// 官方抓包（2025-01-20T09-51-25-506Z）请求为空，响应只写 current.player：
-/// `chgEnding=true → false`、`state=WAIT_MOVE`，pending/cursor/trace 均不变。
+/// 官服确认结局变化时保留 pending、cursor 和 trace。
 pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
@@ -213,10 +206,7 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
     Ok(true)
 }
 
-/// `/rlv2/confirmZoneReward`：消费区域奖励展示通知。
-///
-/// 官方抓包里 `zoneReward` 是在物品已经入包后的纯展示队列；确认接口不发奖、
-/// 只删除对应的展示键，保留当前事件队列和行动状态。
+/// zoneReward 是已入包奖励的展示队列，确认时不能重复发奖。
 pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<bool, RuleError> {
     if item_type.is_empty() {
         return Err(RuleError::bad_request("区域奖励类型不能为空"));
@@ -226,7 +216,6 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
         .map_err(Into::into)
 }
 
-/// 重掷后的战斗关卡：内容包 Stages 顺序是唯一池来源。
 fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
     let prefix = match ty {
         EV_BATTLE_SHOP => return map::shop_stage(detail, "rogue_4", zone),
@@ -251,7 +240,6 @@ fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) ->
     }
 }
 
-/// 刷新使用内容包分区候选与本局分队、藏品的权重和成本。
 pub fn reroll_node(
     state: &mut PlayerState,
     pkg: &Package,
@@ -330,7 +318,6 @@ pub fn reroll_node(
         return Ok(false);
     }
 
-    // 先规划成本；任一资源不足都在写状态前失败。
     let mut fragment_slots = Vec::new();
     let mut consumable_debit = 0i64;
     if cost > 0 {
@@ -447,20 +434,7 @@ pub fn reroll_node(
     Ok(true)
 }
 
-/// 普通移动（/rlv2/moveTo）。
-///
-/// 官服移动请求与响应符合以下约束。
-/// - 只有 WAIT_MOVE 且 pending 为空时客户端才发；响应是标准 delta，只写
-///   `rlv2.current.player` 与 `rlv2.current.map`；
-/// - 同层推进：to 必须在当前节点 next 内；key=true 的竖边要扣
-///   gameConst.UnlockRouteItemId × UnlockRouteItemCount（不足拒绝）；新层入口
-///   （cursor.position=null）只能选该层最小 x 列（抓包主题为 x=0）；
-/// - 落点节点补 fts（首次）与 visibility=0，cursor=to、trace 追加、state=PENDING，
-///   事件序号取自服务端计数器 `dnExt.rlv2.eventSeq`。
-/// - 战斗节点不能走 moveTo（客户端会走 /rlv2/moveAndBattleStart），这里显式 400；
-/// - 落点事件只有两种形状：BATTLE_SHOP（商店）与 SCENE（其余事件）。
-///
-/// 场景与商店按 (now, theme, type, event_index) 抽样，完整结果随 pending 保存。
+/// 战斗节点走 moveAndBattleStart，普通移动不能触发战斗。
 pub fn move_to(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -619,7 +593,6 @@ pub(super) fn move_to_event(
         super::sarkaz_upgrade::on_enter(state, pkg, &mut current, node_type, now)?;
     }
     super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
-    // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
     if theme == "rogue_3" && target.get("fts").is_none() {
         super::sami_chaos::node_rewards(state, pkg, &detail, &mut current, node_type, x, now, event_index)?;
@@ -939,8 +912,6 @@ pub(super) fn move_to_event(
             state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
         }
     }
-    // 官方 delta 只带被改动的 current 分区（player/map，锁路时再加 inventory），
-    // 逐个路径写回；整块写 current 会让 delta 带出全部 8 个分区。
     let mut player = current
         .get("player")
         .cloned()
@@ -1013,7 +984,6 @@ pub(super) fn move_to_event(
     Ok(())
 }
 
-/// 节点 pos 是否等于 (x,y)。
 pub(super) fn node_position_is(node: &Value, x: i64, y: i64) -> bool {
     node.get("pos")
         .and_then(|pos| pos.get("x"))
@@ -1034,7 +1004,6 @@ pub(super) fn copper_vertical(pkg: &Package, current: &Value) -> bool {
         })
 }
 
-/// 校验 to 是否从 from 可达；返回该边是否 key 边（新层入口只允许入口列）。
 pub(super) fn check_reachable(
     nodes: &Map<String, Value>,
     from: &Value,
@@ -1094,16 +1063,10 @@ pub(super) fn clear_run_context(state: &mut PlayerState) -> Result<(), RuleError
     Ok(())
 }
 
-// rogue_3 迷雾与视野
-
-/// 本仓 RoguelikeEventType::UNKNOWN（迷雾节点的公开 type）。
 const EV_UNKNOWN: i64 = 256;
-/// 迷雾 visibility：HIDE_BATTLE。
 pub(super) const HIDE_BATTLE: i64 = 2;
-/// 迷雾 visibility：HIDE_INVISIBLE。
 const HIDE_INVISIBLE: i64 = 1;
 
-/// dnExt 真相分区：dnExt.rlv2.truth.<zone_key> = {"nodes":{<index>:{type[,stage]}}}。
 pub(super) fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
 }
@@ -1201,7 +1164,6 @@ fn generate_run_zone_inner(
     Ok((generated, truth))
 }
 
-/// 读一个节点的 shadow 真实 type/stage（旧存档无 truth 返回 None）。
 pub(super) fn truth_node(
     state: &mut PlayerState,
     zone_key: &str,
@@ -1217,7 +1179,6 @@ pub(super) fn truth_node(
     Some((ty, stage))
 }
 
-/// module.vision.value（module 是 current.module；非 rogue_3 / 旧档缺省 0）。
 pub(super) fn vision_value(module: &Value) -> i64 {
     module
         .get("vision")
@@ -1226,12 +1187,10 @@ pub(super) fn vision_value(module: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-/// current.module.vision.value。
 fn current_vision(current: &Value) -> i64 {
     current.get("module").map(vision_value).unwrap_or(0)
 }
 
-/// 内容包 modules.<theme>.vision.moduleConsts.MaxVision。
 pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
     let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
     let vision = module.table("Vision")?;
@@ -1253,7 +1212,6 @@ pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>)
     }
 }
 
-/// 节点 pos.x。
 pub(super) fn node_pos_x(node: &Value) -> Option<i64> {
     node.get("pos")
         .and_then(|pos| pos.get("x"))
@@ -1296,13 +1254,7 @@ fn boss_columns(truth: &Value) -> Vec<i64> {
     out
 }
 
-/// 按「可见列集合」重算一层迷雾（可见性可回退：官方 1701→1703）。
-///
-/// - visible_columns：本次动作保证可见的列；
-/// - 已访问列（fts>0）与 BOSS 列恒可见；
-/// - 可见节点恢复 shadow 真实 type + visibility=0，BOSS 补 stage，其余节点保留已分配 stage；
-/// - 不可见节点重写 type=256 + visibility(战斗 2 / 非战斗 1) 并清 stage；
-/// - 无 truth（非 rogue_3 / 旧存档）时 no-op。返回地图是否变化。
+/// 官服 1701→1703 显示可见性会回退，已访问列与首领列除外。
 pub(super) fn recompute_fog(
     state: &mut PlayerState,
     zone_key: &str,
@@ -1404,7 +1356,6 @@ pub(super) fn recompute_fog(
     Ok(Value::Object(nodes.clone()) != before)
 }
 
-/// 进层初始揭示：入口列起 max(1, vision-1) 列（vision3→2 列、vision2→1 列）。
 fn reveal_entry_layer(
     state: &mut PlayerState,
     zone_key: &str,
@@ -1425,7 +1376,6 @@ fn reveal_entry_layer(
     recompute_fog(state, zone_key, map, &visible, None)
 }
 
-/// 按 current 里 cursor 的位置刷新迷雾（chooseBattleReward/selectChoice 结算后）。
 pub(super) fn refresh_cursor_fog(
     state: &mut PlayerState,
     current: &mut Value,
@@ -1471,18 +1421,12 @@ pub(super) fn refresh_cursor_fog(
     Ok(())
 }
 
-/// 锁路扣费结果。
 pub(super) enum RouteKeySpend {
-    /// 扣的是抗干扰指数（module.vision，已在 spend_route_key 内写回）。
     Vision,
-    /// 扣的是 inventory.consumable 里的普通道具。
     Consumable,
 }
 
-/// 扣锁路费用（官方 gameConst.UnlockRouteItemId × UnlockRouteItemCount）。
-///
-/// rogue_3 的 key 物品是 VISION 资源本身（module.vision），其它主题仍走背包消耗品；
-/// 未配置 key 物品时返回 None。
+/// rogue_3 的钥匙消耗 module.vision，其余主题消耗背包道具。
 pub(super) fn spend_route_key(
     pkg: &Package,
     theme: &str,

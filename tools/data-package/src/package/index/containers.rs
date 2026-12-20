@@ -1,7 +1,3 @@
-//! 内容包索引生成：schema 驱动，从 FBO 里找出「容器字段（dict/vec）」并产出主键索引。
-//!
-//! 记录偏移 = FBO 内「值表/记录表」的绝对字节位置，运行期可直接 flatbuffers::Table::new。
-
 use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, string_bytes};
 use dtnext_data::schema::{
     game_data_consts_slot_shift, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
@@ -22,7 +18,6 @@ pub struct Field {
 pub struct Schema {
     pub root: String,
     pub tables: HashMap<String, Vec<Field>>,
-    /// 枚举：名字 → (枚举值 → 名字)。构建期落盘，运行期按整数查名字。
     pub enums: HashMap<String, BTreeMap<String, i64>>,
 }
 
@@ -44,7 +39,6 @@ impl Schema {
 }
 
 pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
-    // 目录遍历顺序不稳定：先排序，保证同一 schema 目录每次产出同样的合并结果。
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in
         std::fs::read_dir(dir).with_context(|| format!("read schema dir {}", dir.display()))?
@@ -119,10 +113,7 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
     Ok(out)
 }
 
-/// 把全部 schema 合并成一份运行期可查的 schema.json（类字段表 + 枚举名表）。
-///
-/// 同一个类出现在多份 schema 里时按文件名排序取第一个（实测只有 3 个 sandbox 相关
-/// 类有差异，且 sandbox_table 走 AES-JSON 分支，不进 FBO 索引）。
+/// 同名类或枚举可能跨表冲突，按 schema 文件名排序后取首份定义。
 pub fn write_schema_json(
     schemas: &HashMap<String, Schema>,
     out_path: &Path,
@@ -158,33 +149,27 @@ fn index_string(buf: &[u8], offset: usize) -> Option<String> {
     Some(String::from_utf8_lossy(string_bytes(buf, offset)?).into_owned())
 }
 
-/// 容器（顶层 dict/vec 字段）解析结果。
 pub struct Container {
     pub field: String,
     pub key_kind: &'static str, // "utf8" | "u32"
     pub value_type: String,
+    /// 值表或记录表相对 FBO 起点的绝对字节偏移。
     pub record_offsets: Vec<u32>,
     pub keys: Vec<Vec<u8>>,
 }
 
 fn record_key_fields(fields: &[Field]) -> Vec<&Field> {
     let mut candidates: Vec<&Field> = fields.iter().filter(|f| f.ty == "string").collect();
-    // 优先尝试以 id 结尾的字段，同优先级保留 schema 声明顺序。
+    // 同优先级沿用 schema 声明顺序。
     candidates.sort_by_key(|f| !f.name.to_ascii_lowercase().ends_with("id"));
     candidates
 }
 
 fn key_from_record(buf: &[u8], record_pos: usize, candidates: &[&Field]) -> Option<String> {
-    for f in candidates {
-        if let Some(off) = field_pos(buf, record_pos, f.slot) {
-            if let Some(key) = index_string(buf, off) {
-                if !key.is_empty() {
-                    return Some(key);
-                }
-            }
-        }
-    }
-    None
+    candidates.iter().find_map(|field| {
+        let offset = field_pos(buf, record_pos, field.slot)?;
+        index_string(buf, offset).filter(|key| !key.is_empty())
+    })
 }
 
 pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
@@ -199,7 +184,6 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         let Some(ty) = field.ty.strip_prefix("vec:") else {
             continue;
         };
-        // 只处理 dict 容器（string/int/enum 键）与 vec:clz_ 记录容器。
         if schema.root == GAME_DATA_CONSTS_CLASS && is_inline_damage_type_dictionary(&field.name, ty) {
             continue;
         }
@@ -218,8 +202,7 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
             continue;
         }
 
-        let mut record_offsets: Vec<u32> = Vec::new();
-        let mut keys: Vec<Vec<u8>> = Vec::new();
+        let mut records = Vec::new();
         let mut key_kind = "utf8";
         let fields = schema.tables.get(ty).map(Vec::as_slice).unwrap_or_default();
         let (dict_fields, candidates) = if is_dict {
@@ -258,22 +241,17 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 let Some(record_pos) = read_table(fbo, value_off) else {
                     continue;
                 };
-                keys.push(key_bytes);
-                record_offsets.push(record_pos as u32);
+                records.push((key_bytes, record_pos as u32));
             } else {
                 let Some(key) = key_from_record(fbo, elem_pos, &candidates) else {
                     continue;
                 };
-                keys.push(key.into_bytes());
-                record_offsets.push(elem_pos as u32);
+                records.push((key.into_bytes(), elem_pos as u32));
             }
         }
 
-        // 排序（按 key 字节序），并同步 record_offsets。
-        let mut order: Vec<usize> = (0..keys.len()).collect();
-        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
-        let keys: Vec<Vec<u8>> = order.iter().map(|&i| std::mem::take(&mut keys[i])).collect();
-        let record_offsets: Vec<u32> = order.iter().map(|&i| record_offsets[i]).collect();
+        records.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let (keys, record_offsets) = records.into_iter().unzip();
 
         out.push(Container {
             field: field.name.clone(),
@@ -286,7 +264,6 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
     Ok(out)
 }
 
-/// 写入主键索引，返回记录数。
 pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<usize> {
     let key_kind = if container.key_kind == "u32" { 0 } else { 1 };
     let bytes = dtnext_data::index::encode_index(

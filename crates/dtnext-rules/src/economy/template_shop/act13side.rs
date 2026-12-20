@@ -9,8 +9,7 @@ pub(super) const ORIGINAL: &str = "shop_act13side";
 const RERUN: &str = "shop_act13sre";
 const PROGRESS_ID: &str = "char_wildmn_progress";
 
-// PRTS 两期商业展销，物品 ID 与类型取内容包。兑换数量与单价按原始货架区分。
-// 原版存档 act13side_11 至 _15 与最后五件家具的持有情况相符，沿用该商品编号顺序。
+// 两期价格与库存取 PRTS 商业展销表，家具编号顺序按存档 act13side_11 至 _15 核对。
 struct Good {
     item: &'static str,
     kind: &'static str,

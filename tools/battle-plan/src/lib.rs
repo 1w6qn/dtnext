@@ -1,6 +1,4 @@
-//! Standalone offline DTNext planner. Build one immutable catalog per
-//! release/roster, then share a prepared stage across observations.
-//! A solution is evidence for this approximation only, never native proof.
+//! Verification covers only the offline model.
 #![forbid(unsafe_code)]
 mod map;
 mod margin;
@@ -52,8 +50,7 @@ impl Catalog {
         let stage = Stage::load_variant(self, self.stage(key)?, b, variant)?;
         Ok(Arc::new(Prepared::new(stage, b)?))
     }
-    /// Reopen the exact stage, check all identities, execute every command,
-    /// and compare the measured outcome with the original report.
+    /// Replay on the original stage variant and compare the complete outcome.
     pub fn verify(&self, plan: &Plan, b: &Budget) -> Result<Stage> {
         let stage = Stage::load_variant(
             self,
@@ -88,8 +85,8 @@ impl Prepared {
         Ok(flow::run(&mut engine, b, publish))
     }
 }
-/// Revision-isolated rolling search. Validate input via Job::new with the same
-/// budget that you submit. Drop cancels outstanding work and joins the worker.
+/// Validate and submit each job with the same budget. Drop requests cancellation.
+/// Call `Stream::shutdown` to wait for the worker.
 pub fn rolling() -> std::io::Result<Stream<Job, Plan, i64>> {
     Stream::spawn_with_hint(|job: Job, b: &Budget, old: Option<&Verified<Plan, i64>>| {
         Engine::build(job, old.map(|x| &x.plan), b.revision())

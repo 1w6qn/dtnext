@@ -1,5 +1,3 @@
-//! Battle transactions and response plumbing shared by ordinary combat modes.
-
 use super::*;
 
 mod reply;
@@ -118,7 +116,6 @@ impl ShardWorker {
         })
     }
 
-    /// /campaignV2/battleFinish 将战果、勋章与模组进度合并提交。
     pub(super) fn campaign_v2_battle_finish(
         &mut self,
         uid: &str,
@@ -192,7 +189,6 @@ impl ShardWorker {
         })
     }
 
-    /// /campaignV2/battleFinish 的空壳响应（缺 data）。
     fn campaign_v2_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
         let part = self.take_player_delta_part(uid);
         Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
@@ -219,7 +215,6 @@ impl ShardWorker {
         )))
     }
 
-    /// /charBuild/addonStage/battleStart 提交开战凭证。
     pub(super) fn char_build_addon_battle_start(
         &mut self,
         uid: &str,
@@ -254,7 +249,6 @@ impl ShardWorker {
         })
     }
 
-    /// /charBuild/addonStage/battleFinish 将悖论模拟进度与奖励合并提交。
     pub(super) fn char_build_addon_battle_finish(
         &mut self,
         uid: &str,
@@ -298,7 +292,6 @@ impl ShardWorker {
         })
     }
 
-    /// /charBuild/addonStage/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
     fn char_build_addon_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
         let part = self.take_player_delta_part(uid);
         Ok(ShardReply::plain(response::char_build_addon_battle_finish_body(
@@ -320,7 +313,6 @@ impl ShardWorker {
         )))
     }
 
-    /// /quest/getBattleReplay（只读，不写 WAL；缺省回空串）。
     pub(super) fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
         let replay = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -334,7 +326,6 @@ impl ShardWorker {
         )))
     }
 
-    /// /quest/saveBattleReplay（未知 battleId → 400）。
     pub(super) fn quest_save_battle_replay(
         &mut self,
         uid: &str,
@@ -383,7 +374,6 @@ impl ShardWorker {
         })
     }
 
-    /// 训练场结算：先验证及准备状态，WAL 追加成功后才发布进度和奖励。
     pub(super) fn training_ground_battle_finish(
         &mut self,
         uid: &str,
@@ -406,5 +396,4 @@ impl ShardWorker {
             Ok(response::training_ground_battle_finish_body(outcome.result, &items, delta))
         })
     }
-
 }

@@ -1,5 +1,3 @@
-//! 旧故事集的里程碑状态和代币入账。
-
 use dtnext_state::PlayerState;
 use serde_json::json;
 

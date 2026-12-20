@@ -1,5 +1,3 @@
-//! 计时生产与贸易命令及响应适配。
-
 use std::borrow::Cow;
 
 use dtnext_data::Package;

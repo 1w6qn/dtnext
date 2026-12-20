@@ -212,9 +212,7 @@ struct ResumeCheck {
 }
 
 impl Run {
-    /// Compare the durable player-visible state, not countdowns, ticket data
-    /// or phase-specific transient combat frames. This is not proof that a
-    /// native client restarted; a battle resumes at its round boundary.
+    // 只比较持久化的玩家可见状态。战斗从回合边界恢复，无法据此证明原生客户端已重启。
     fn resume_fingerprint(&self) -> Result<String, RuleError> {
         let e = &self.economy;
         let identity = (&self.activity_id, &self.version_id, &self.content_hash, &self.mode_id, self.start_ts);
@@ -592,7 +590,6 @@ fn regulation_solo_reload_seconds(package: &Package, version: &str) -> Result<i6
     Ok(i64::from(policy.reload_seconds.get()))
 }
 
-
 pub fn create_team(
     state: &mut PlayerState,
     package: &Package,
@@ -652,8 +649,7 @@ pub fn create_team(
         // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
         return Ok(json!({"result": 1, "team": empty_team()}));
     }
-    // An existing absolute deadline has already been checked above. Only a new room
-    // computes a deadline with the current package policy; reloads never rebase it.
+    // 仅新房间按当前包计算截止时间，重载须保留原有绝对时间。
     let protect = protect.map(|path| -> Result<_, RuleError> {
         let seconds = regulation_solo_reload_seconds(package, version)?;
         let deadline = phase_now.checked_add(seconds)
@@ -1022,7 +1018,6 @@ fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleErro
         *count += 1;
     }
     run.diy = selected.into_iter().collect();
-    // Economy receives the fixed squad for this run, including only the chosen DIY entries.
     run.squad
         .as_object_mut()
         .expect("validated squad")
@@ -1167,9 +1162,7 @@ struct SoloCombatPolicy {
     source: String,
 }
 
-/// Regulation sequence I solo levels' real-second combat limits, independently of
-/// turnInfo.normalPhaseTime (the preparation budget). The native client
-/// runs the battle; the server only supplies the countdown/clock boundary.
+// 规程序列 I 的战斗倒计时独立于 turnInfo.normalPhaseTime 的休整预算，战斗仍由客户端执行。
 fn regulation_solo_combat_seconds(
     package: &Package,
     season: &Value,
@@ -1238,9 +1231,7 @@ fn combat_limit(package: &Package, version: &str, fast: bool, round: u8, boss: b
     Ok(usable.get(index).map(|seconds| i64::from(seconds.get())))
 }
 
-
-// PC subtracts the authored HP-decay segment from the wire deadline to
-// display the end of normal combat. Do not use this as a simulation deadline.
+// PC 从协议截止时间减去扣血段以展示常规作战结束时间，该值不能作为模拟截止时间。
 fn boss_force_end_ts(data: &AutoChessData, mode: &str, round: u8, normal_end: i64) -> Option<i64> {
     let decay_seconds = data.shared["turnInfoDataDict"][mode][round.to_string()]["bossTurnHpReduceTime"]
         .as_i64()
@@ -1311,8 +1302,7 @@ fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> R
         Some(simulation)
     };
     run.phase = Phase::Battle;
-    // The client displays the normal-phase cutoff and reports the actual
-    // battle result. The server must not invent a result at the cutoff.
+    // 到达常规阶段截止时间仍须等待客户端上报战斗结果。
     run.deadline = match combat_seconds {
         Some(seconds) => now.saturating_add(seconds),
         None if run.boss.is_none() => now.saturating_add(round.preparation_seconds),
@@ -1673,7 +1663,6 @@ fn record_boss_outcome(
         return Ok(());
     }
     let victory = boss.hp == 0;
-    // Move the simulation out briefly to settle each seat's stored bounty rows.
     let boss = run.boss.take().expect("checked boss phase");
     credit_boss_treasures(run, &boss, 0)?;
     run.boss = Some(boss);
@@ -1769,7 +1758,6 @@ pub fn socket_command(
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }
     let season = run.season(data)?;
-    // Also projects older eligible solo snapshots without rewriting their schema.
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
@@ -1795,8 +1783,7 @@ pub fn socket_command(
             true
         }
         (true, "connect", Phase::Briefing) if run.opening_bonds.is_none() => {
-            // Also repair a pre-fix lobby once, using its pinned seed and content.
-            // Never add a draft after the briefing or replace an existing choice.
+            // 旧大厅按冻结的种子和内容修复，简报后不能补选或替换已有选择。
             run.opening_bonds = regulation_opening_bonds(
                 package, data, &run.version_id, season,
                 &season["modeDataDict"][&run.mode_id], run.stage_seed,
@@ -1837,8 +1824,6 @@ pub fn socket_command(
             true
         }
         (true, "diyChooseReady", Phase::Diy) => {
-            // Re-resolve the current draft, including owned DIY faction
-            // overrides and strategy-added slots, immediately before locking.
             if let Some(draft) = &run.opening_bonds {
                 let bans = draft.selected_bans(&season["modeDataDict"][&run.mode_id]);
                 let ids = args["identifiers"].as_array();
@@ -1957,8 +1942,7 @@ pub fn socket_command(
                     check.round == run.round && check.unchanged.is_some()
                 }) =>
         {
-            // Another connection may already have resumed this same round.
-            // Return the persisted view rather than its peer's paused cache.
+            // 其他连接可能已恢复本回合，须返回持久化结果，不能复用暂停缓存。
             false
         }
         (false, "selfBattleFinish", Phase::Battle) if run.boss.is_none() => {
@@ -2090,7 +2074,6 @@ fn attach_golden_char_broadcast(
         .and_then(|row| row["idCode"].as_i64())
         .and_then(|code| i16::try_from(code).ok())
     {
-        // This response-only effect is never persisted or replayed on reconnect.
         view["goldenCharBroadcast"] = json!({
             "code": code, "chessIdentifier": merge.chess_identifier, "positions": merge.positions,
         });
@@ -2334,8 +2317,7 @@ fn native_solo_settlement_response(mut response: Value, regulation: bool) -> Val
 
 fn cached_solo_settlement_response(receipt: &Value, regulation: impl FnOnce() -> bool) -> Option<Value> {
     let response = receipt.get("response")?.clone();
-    // A disconnected/removed room can fall through to the solo HTTP dispatcher.
-    // All joint receipts have a roomId; do not reinterpret even malformed ones.
+    // 房间移除后联合回执也可能到达单人入口，带 roomId 的记录即使损坏也不能按单人解释。
     let solo = receipt.get("roomId").is_none() && !text(receipt, "gameId").is_empty();
     let regulation = solo && receipt["soloRegulationSummary"].as_bool().unwrap_or_else(regulation);
     Some(native_solo_settlement_response(response, regulation))
@@ -2442,8 +2424,7 @@ pub fn http_command(
                 tracing::warn!(round = run.round, phase = ?run.phase, "卫戍战报拒绝：场景或阶段不匹配");
                 return Err(RuleError::bad_request("卫戍协议战报场景不匹配"));
             }
-            // The native pause exit closes the battle scene without completing a run.
-            // Its HTTP callback must not record a finish or require a terminal report.
+            // 原生暂停退出只关闭战斗场景，HTTP 回调不能据此结算。
             if run.phase == Phase::Paused
                 && super::data::is_regulation_version(&run.version_id)
                 && run.login_time.is_some()
@@ -2451,8 +2432,7 @@ pub fn http_command(
                 return Ok(finish_report_response());
             }
             if let Err(error) = validate_finish_report(&run, args) {
-                // Only the validator's fixed error message; never log the
-                // report body, scene identifiers, or account/session data.
+                // 只记录校验器的固定错误文案，不能记录战报、场景标识或账号会话数据。
                 tracing::warn!(round = run.round, phase = ?run.phase, reason = %error, "卫戍战报拒绝");
                 return Err(error);
             }

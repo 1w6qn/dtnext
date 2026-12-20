@@ -1,5 +1,3 @@
-//! 寻访、招募与兑换共用干员建档，重复获取的信物和凭证按来源结算。
-
 use dtnext_data::Package;
 use dtnext_rules_core::character::{
     char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
@@ -16,14 +14,12 @@ use crate::{GrantedItem, RuleError};
 
 mod festival_certificates;
 
-/// 潜力提升信息（响应 GachaResult.potent）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharPotent {
     pub delta: i64,
     pub now: i64,
 }
 
-/// 一次干员获取的结果（GachaResult 的字段子集 + 实际入账的 items）。
 #[derive(Debug, Clone)]
 pub struct CharGetOutcome {
     pub char_inst_id: i64,
@@ -33,7 +29,6 @@ pub struct CharGetOutcome {
     pub items: Vec<GrantedItem>,
 }
 
-/// 默认最大潜力等级（character_table 缺字段时的兜底）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
 const HGG_VOUCHER_ID: &str = "4004";
 const HGG_VOUCHER_TYPE: &str = "HGG_SHD";
@@ -130,7 +125,6 @@ fn create_char(
         Value::String(DEFAULT_VOICE_LAN.to_string()),
     )?;
     changed |= set_char_value(state, char_inst_id, "skills", Value::Array(Vec::new()))?;
-    // 模组占位：E0 全部 hide=1 / locked=1 / level=1（与官服存档同形，精二后由 reconcile 打开）。
     let infos = char_equips(package, char_id);
     let mut equip = serde_json::Map::new();
     for info in &infos {
@@ -147,7 +141,6 @@ fn create_char(
     Ok(changed)
 }
 
-/// 读取干员实例 id：dex 指向悬空时按 charId 在 roster 找回并同步修正 dex。
 fn resolve_inst_id(
     state: &mut PlayerState,
     char_id: &str,
@@ -181,7 +174,6 @@ fn resolve_inst_id(
     Ok(dex_inst)
 }
 
-/// 用当前内容包的初始数值复刻拥有名单，不继承养成也不执行干员获取奖励。
 pub fn seed_history_roster<'a>(
     state: &mut PlayerState,
     package: &Package,
@@ -210,7 +202,6 @@ enum GrantSource {
     PublicRecruit,
 }
 
-/// 公开招募按标准获取次数发凭证，重复时发信物，由玩家自行提升潜能。
 pub(crate) fn grant_public_recruit(
     state: &mut PlayerState,
     package: &Package,
@@ -220,7 +211,6 @@ pub(crate) fn grant_public_recruit(
     grant_char_inner(state, package, now, char_id, false, GrantSource::PublicRecruit)
 }
 
-/// 获取干员（from = "NORMAL" / "CLASSIC"）。
 pub fn grant_char(
     state: &mut PlayerState,
     package: &Package,
@@ -231,7 +221,6 @@ pub fn grant_char(
     grant_char_inner(state, package, now, char_id, from == "CLASSIC", GrantSource::Ordinary)
 }
 
-/// 已确认的自选券保留标准渠道统计与信物，但不在重复获得时直接升潜能。
 pub(crate) fn grant_verified_voucher_char(
     state: &mut PlayerState,
     package: &Package,
@@ -241,7 +230,6 @@ pub(crate) fn grant_verified_voucher_char(
     grant_char_inner(state, package, now, char_id, false, GrantSource::VerifiedVoucher)
 }
 
-/// 中坚甄选商店的招聘合同按兑换渠道归属；重复发信物，不消耗信物或直接加潜能。
 pub(crate) fn grant_festival_shop_char(
     state: &mut PlayerState,
     package: &Package,
@@ -398,8 +386,7 @@ fn grant_char_inner(
                 CLASSIC_TICKET_TYPE,
             )?;
         } else {
-            // 标准与中坚获取次数不互通。仅中坚入职过的干员首次经公招获得时，
-            // 仍发上面的普通信物，但凭证按标准首获计算。
+            // 公招只按标准渠道次数发凭证。此前仅在中坚获得的干员仍按标准首获发凭证，同时发普通信物。
             let copies = count.saturating_sub(classic_count);
             let mul = if copies > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {

@@ -132,7 +132,7 @@ fn stage_pool<'a>(detail: &Record<'_>, ids: &'a [&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-// PRTS r450683：据点五步以内的出生点是天然空地，不是 DoctorateTs 的相邻事件节点。
+// PRTS r450683 将据点五步内的出生点列为天然空地。
 fn nearby_glades(
     nodes: &Map<String, Value>,
     grid: &Map<String, Value>,
@@ -165,7 +165,6 @@ fn nearby_glades(
     glades.into_iter().collect()
 }
 
-/// 在已生成地图及 gridZone 投影上初始化动态；调用方仍负责提交候选状态。
 pub(in crate::rlv2) fn initialize_zone_dynamics(
     state: &mut PlayerState,
     pkg: &Package,
@@ -341,7 +340,6 @@ pub(super) fn step_bandits(
     Ok(())
 }
 
-/// 战斗胜利成立后，由公共战斗结算（含 WAL）调用；普通战斗不变更网格。
 pub(in crate::rlv2) fn settle_resident_victory(
     state: &mut PlayerState,
     zone: i64,

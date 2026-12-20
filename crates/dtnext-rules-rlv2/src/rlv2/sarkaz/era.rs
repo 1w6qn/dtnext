@@ -1,4 +1,3 @@
-//! 萨卡兹年代的离开节点时机、档案和效果。
 use super::super::*;
 
 const THEME: &str = super::super::sarkaz_mechanics::THEME;

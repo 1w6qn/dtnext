@@ -1,5 +1,3 @@
-//! 危机合约 V1/V2 的 HTTP 契约适配。
-
 use super::battle_support::resolve_assist_snapshot;
 use super::*;
 use crate::bindings::PlayerResponse;

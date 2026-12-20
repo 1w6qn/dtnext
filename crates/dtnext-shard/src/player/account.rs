@@ -1,5 +1,3 @@
-//! 玩家资料、展示设置与道具消费响应。
-
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
 use dtnext_contract::response;
@@ -35,7 +33,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_low_power_body))
     }
 
-    /// /npcAudio/changeLan（未知干员回 result:1）。
     pub(crate) fn npc_audio_change_lan_response(
         &mut self,
         char_id: &str,
@@ -71,7 +68,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::char_rotation_set_current_body))
     }
 
-    /// /charRotation/createPreset（回新 instId）。
     pub(crate) fn char_rotation_create_preset_response(
         &mut self,
         package: Option<&Package>,
@@ -111,7 +107,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /businessCard/editNameCard（仅 delta）。
     pub(crate) fn edit_name_card_response(
         &mut self,
         flag: i64,
@@ -140,7 +135,6 @@ impl PlayerWorker {
         self.item_receipt(outcome, response::use_item_body)
     }
 
-    /// 社交：写 social.assistCharList 并回传 delta 信封（setAssistCharList）。
     pub(crate) fn set_assist_char_list_response(
         &mut self,
         assist_char_list: &[serde_json::Value],
@@ -156,7 +150,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_assist_char_list_body))
     }
 
-    /// 社交：写勋章展示列表并回传 delta 信封。
     pub(crate) fn set_card_show_medal_response(
         &mut self,
         boards: &[dtnext_rules::MedalBoardChoice],
@@ -177,7 +170,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
     }
 
-    /// 社交：领取昨日信用并返回原生 RewardItemModel 列表。
     pub(crate) fn receive_social_point_response(&mut self) -> ShardResult {
         let package = self.package.clone();
         let outcome = dtnext_rules::receive_social_point(&mut self.player, package.as_deref())
@@ -197,7 +189,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /user/changeSecretary 响应（只回 delta）。
     pub(crate) fn change_secretary_response(
         &mut self,
         char_inst_id: i64,
@@ -218,7 +209,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_secretary_body))
     }
 
-    /// /user/changeAvatar 响应（只回 delta）。
     pub(crate) fn change_avatar_response(
         &mut self,
         avatar_type: &str,
@@ -235,7 +225,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_avatar_body))
     }
 
-    /// /user/changeResume 响应（result 恒 0 + delta）。
     pub(crate) fn change_resume_response(&mut self, resume: &str) -> ShardResult {
         dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
         tracing::info!("changeResume");
@@ -243,7 +232,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::change_resume_body(0, part.as_bytes())))
     }
 
-    /// /user/bindNickName 响应（result = evaluateNickName，非 0 不写）。
     pub(crate) fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
         let result =
             dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
@@ -252,7 +240,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::bind_nick_name_body(result, part.as_bytes())))
     }
 
-    /// /user/useRenameCard 响应（昵称被拒时 result 非 0 且不消耗改名卡）。
     pub(crate) fn use_rename_card_response(
         &mut self,
         now: i64,
@@ -280,7 +267,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /user/buyAp 响应（额度耗尽回 result:1 + 空增量）。
     pub(crate) fn buy_ap_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let outcome =
             dtnext_rules::buy_ap(package, &mut self.player, now).map_err(ShardError::from)?;
@@ -290,7 +276,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::buy_ap_body(result, part.as_bytes())))
     }
 
-    /// /user/exchangeDiamondShard 响应（余额不足回业务 result，不写增量）。
     pub(crate) fn exchange_diamond_shard_response(
         &mut self,
         count: i64,
@@ -342,7 +327,6 @@ impl PlayerWorker {
     }
 }
 
-/// 解析 useItems 请求体里的 items 数组；非法结构返回 None（调用方转 400）。
 fn parse_use_item_requests(items: &serde_json::Value) -> Option<Vec<dtnext_rules::UseItemRequest>> {
     let array = items.as_array()?;
     let mut out = Vec::with_capacity(array.len());

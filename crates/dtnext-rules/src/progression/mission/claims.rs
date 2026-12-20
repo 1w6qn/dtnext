@@ -1,11 +1,8 @@
-//! 在统一的单领和批领入口分派任务，保留各接口的回滚和回执语义。
-
 use super::*;
 use common::PeriodClaim;
 use dtnext_state::ObjectStamp;
 
-/// 同一次实际发货同时生成 ItemBundle 汇总与 RewardItemModel 明细。
-/// CHAR 的每次获取有独立 charGet，不先走通用发货再补造结果，也不合并丢掉重复获取明细。
+// 每次干员获取都有独立 charGet，必须复用发货结果，不能按物品合并。
 pub(super) fn grant_mission_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -90,7 +87,6 @@ pub fn confirm_mission(
     Ok(out)
 }
 
-/// 任务和任务组逐项提交，失败时同时丢弃该项的状态和发奖回执。
 fn claim_batch_item(
     state: &mut PlayerState,
     out: &mut MissionOutcome,
@@ -127,7 +123,6 @@ pub fn confirm_mission_list(
     Ok(out)
 }
 
-/// /mission/autoConfirmMissions（按类型遍历存档任务）。
 pub fn auto_confirm_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -178,7 +173,6 @@ pub fn auto_confirm_missions(
     }
 }
 
-/// /mission/confirmMissionGroup。
 pub fn confirm_mission_group(
     state: &mut PlayerState,
     pkg: &Package,
@@ -191,8 +185,7 @@ pub fn confirm_mission_group(
     common::confirm_group(state, pkg, now, group_id, &RULES)
 }
 
-/// 官服抓包 R-1786877191677-0085 中，`confirmMultiGroupMissionList` 传入 `missionIds`。
-/// 兼容组奖励复用实际发货生成的 RewardItemModel，不重复发放或重建 charGet。
+// 官服 confirmMultiGroupMissionList 也可能传入 missionIds，回执须复用此次发货的 charGet。
 pub fn confirm_multi_group_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -212,7 +205,6 @@ pub fn confirm_multi_group_missions(
     Ok(out)
 }
 
-/// /mission/exchangeMissionRewards。
 pub fn exchange_mission_rewards(
     state: &mut PlayerState,
     pkg: &Package,

@@ -1,10 +1,4 @@
-//! /performanceStory/startStory —— 演出剧情开始（解锁标记）。
-//!
-//! 依据：官方 DisplayMetaTable.storyVariantData；客户端 PerformanceStoryRequest.storyId
-//! 与 PlayerDataModel.HasVariantStoryUnlocked（按 unlock.ContainsKey 判断）。
-//! 白名单保留演出变体键和原 storyId 的既有兼容范围；反编译的同步／门控方法未完整恢复，
-//! 尚不能确认线上是否只接受其中一种键或校验时间窗，不从参考服务端推定这些条件。
-//! 仅在 unlock[id] 缺失时写入 1。
+// 客户端按 unlock 键判断解锁。尚未确认是否限制时间窗或只允许一种键，兼容变体键和原 storyId。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -16,7 +10,6 @@ pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
 pub const PERFORMANCE_TEMPLATE_PREFIX: &str = "PerformanceStory";
 
-/// 演出剧情 id 集合（变体键 + storyId）；数据缺失时为空集（调用方 fail-closed）。
 pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
     let Some(package) = package else {
         return Vec::new();
@@ -54,7 +47,6 @@ pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
     out
 }
 
-/// 开始演出剧情：校验登记后写 performanceStory.unlock[storyId] = 1。
 pub fn start_story(
     state: &mut PlayerState,
     package: Option<&Package>,

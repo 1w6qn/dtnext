@@ -1,4 +1,3 @@
-//! A shareable, offline action sheet. No asset copying and no game control.
 use crate::{
     DISCLAIMER,
     map::Facing,

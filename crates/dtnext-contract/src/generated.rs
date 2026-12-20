@@ -1130,7 +1130,6 @@ pub mod handler {
     }
 }
 
-/// 在网络 crate 中生成按领域拆分的类型化 POST 入口。
 #[macro_export]
 macro_rules! define_post_dispatch {
     ($bindings:ident, $ctx:ident, $bytes:ty, $reply:ty, $bad:path) => {
@@ -2278,12 +2277,10 @@ pub struct Endpoint {
     pub response: &'static str,
     pub envelope: EnvelopeKind,
     pub priority: u8,
-    /// 成功响应的 HTTP 状态码（200 普通端点 / 202 building 批量端点）。
     pub status: u16,
     pub implemented: bool,
     pub source: &'static str,
     pub route: Option<Route>,
-    /// 是否需要 uid/secret 鉴权。
     pub auth: bool,
     /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。
     pub client_surface: bool,
@@ -3135,12 +3132,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/vecBreakV2/getSeasonRecord", path: "/vecBreakV2/getSeasonRecord", method: Method::Post, request: Some("VecBreakV2SeasonRecordRequest"), response: "VecBreakV2SeasonRecordResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::ChallengeModes(handler::ChallengeModes::VecBreakV2GetSeasonRecord))), auth: true, client_surface: true, client_types: false },
 ];
 
-/// 全部端点。
 pub fn all() -> &'static [Endpoint] {
     ENDPOINTS
 }
 
-/// 按路径精确查找（ENDPOINTS 按 path 排序，二分）。
 pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {
     ENDPOINTS
         .binary_search_by(|e| e.path.cmp(path))
@@ -3148,7 +3143,6 @@ pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {
         .map(|i| &ENDPOINTS[i])
 }
 
-/// 按 method + path 精确查找（契约按 path、method 排序；二分后验证精确匹配）。
 pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {
     let i = ENDPOINTS.partition_point(|e| (e.path, e.method) < (path, method));
     ENDPOINTS.get(i).filter(|e| e.path == path && e.method == method)
@@ -3160,7 +3154,6 @@ pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {
     ENDPOINTS.iter().find(|e| e.service == normalized)
 }
 
-/// 已实现端点（M0 用于状态页/验收）。
 pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {
     ENDPOINTS.iter().filter(|e| e.implemented)
 }
@@ -3214,11 +3207,8 @@ pub mod query {
 
 }
 
-/// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。
-/// implemented 表示该路径已被端点表实现（不是 planned）。
 #[cfg(feature = "catalog")]
 pub mod surface {
-    /// 客户端常量与路径的对应方式。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MatchKind {
         Exact,
@@ -3935,18 +3925,16 @@ pub mod surface {
         ServiceCode { code: "VEC_BREAK_V2_GET_SEASON_RECORD", path: "/vecBreakV2/getSeasonRecord", kind: MatchKind::Exact, refs: 0, implemented: true },
     ];
 
-    /// 按路径精确查找（ALL 按 path 排序；同路径别名取第一行）。
+    /// 同一路径有多个服务码时返回第一项。
     pub fn find(path: &str) -> Option<&'static ServiceCode> {
         ALL.iter().find(|code| code.path == path)
     }
 
-    /// 首段域（例如 /building/sync 的域是 building）。
     pub fn domain(path: &str) -> &str {
         path.trim_start_matches('/').split('/').next().unwrap_or("")
     }
 }
 
-/// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。
 #[cfg(feature = "catalog")]
 pub mod types {
     use crate::EnvelopeKind;
@@ -4668,14 +4656,11 @@ pub mod types {
         TypeMapping { path: "/vecBreakV2/getSeasonRecord", request: None, response: None, response_base: None, envelope: EnvelopeKind::Plain, confidence: "", request_fields: &[], response_fields: &[] },
     ];
 
-    /// 按路径精确查找（MAPPINGS 按 path 排序）。
     pub fn find(path: &str) -> Option<&'static TypeMapping> {
         MAPPINGS.iter().find(|mapping| mapping.path == path)
     }
 }
-/// 统一错误响应：由 contracts/errors.json 生成（静态 body 与旧实现逐字节一致；template 定义用 body_with_msg 填动态文案）。
 pub mod errors {
-    /// 一条错误响应定义。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct ErrorDef {
         pub code: &'static str,
@@ -4688,34 +4673,29 @@ pub mod errors {
         pub template: Option<&'static str>,
     }
 
-    /// 请求体解析失败（body 段契约校验不通过）
     pub const BAD_REQUEST: ErrorDef = ErrorDef { code: "BAD_REQUEST", status: 400, wire_code: "BAD_REQUEST", body: "{\"status\":1,\"msg\":\"请求体格式错误\",\"code\":\"BAD_REQUEST\"}", template: None };
 
-    /// 缺少/错误的 uid 或 secret
+    /// uid 或 secret 缺失或不匹配时共用此响应。
     pub const MISSING_SECRET: ErrorDef = ErrorDef { code: "MISSING_SECRET", status: 401, wire_code: "MISSING_SECRET", body: "{\"status\":401,\"msg\":\"未登录（缺少 secret）\"}", template: None };
 
-    /// 分片线程已退出或通道关闭
+    /// 分片线程退出或通道关闭时使用静态响应。
     pub const SHARD_UNAVAILABLE: ErrorDef = ErrorDef { code: "SHARD_UNAVAILABLE", status: 503, wire_code: "SHARD_UNAVAILABLE", body: "{\"status\":503,\"msg\":\"shard unavailable\"}", template: None };
 
-    /// changeBGM 的 musicId 不在 building_data.MusicData.MusicDatas 里（参考实现 BadRequestError/BGM_UNKNOWN；静态 body 不带具体 id 以保持字节稳定）
+    /// 响应不回显请求中的 musicId。
     pub const BGM_UNKNOWN: ErrorDef = ErrorDef { code: "BGM_UNKNOWN", status: 400, wire_code: "BGM_UNKNOWN", body: "{\"status\":1,\"msg\":\"未知背景音乐\",\"code\":\"BGM_UNKNOWN\"}", template: None };
 
-    /// setBuildingAssist 的 charInstId 不在 troop.chars 里（-1 表示清空该位，放行）；参考实现 BadRequestError/CHAR_INST_NOT_FOUND，静态 body 不带具体 id
+    /// setBuildingAssist 使用 -1 清空槽位，此时跳过实例检查。
     pub const CHAR_INST_NOT_FOUND: ErrorDef = ErrorDef { code: "CHAR_INST_NOT_FOUND", status: 400, wire_code: "CHAR_INST_NOT_FOUND", body: "{\"status\":1,\"msg\":\"未知干员实例\",\"code\":\"CHAR_INST_NOT_FOUND\"}", template: None };
 
-    /// 分片内部错误的动态文案模板（ShardError::internal；旧实现 serde_json 同形状）
     pub const INTERNAL_SERVER_ERROR: ErrorDef = ErrorDef { code: "INTERNAL_SERVER_ERROR", status: 500, wire_code: "INTERNAL_SERVER_ERROR", body: "{\"status\":500,\"msg\":\"{msg}\"}", template: Some("{\"status\":500,\"msg\":\"{msg}\"}") };
 
-    /// 分片不可用的动态文案模板（ShardError::unavailable，如内容包未加载）
+    /// 分片仍在运行，但依赖不可用时允许返回具体原因。
     pub const SHARD_ERROR: ErrorDef = ErrorDef { code: "SHARD_ERROR", status: 503, wire_code: "SHARD_ERROR", body: "{\"status\":503,\"msg\":\"{msg}\"}", template: Some("{\"status\":503,\"msg\":\"{msg}\"}") };
 
-    /// 规则层可纠正错误（RuleError::BadRequest）的动态文案模板；线上 code 是 BAD_REQUEST
     pub const RULE_BAD_REQUEST: ErrorDef = ErrorDef { code: "RULE_BAD_REQUEST", status: 400, wire_code: "BAD_REQUEST", body: "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"BAD_REQUEST\"}", template: Some("{\"status\":1,\"msg\":\"{msg}\",\"code\":\"BAD_REQUEST\"}") };
 
-    /// 规则层内部错误（RuleError::Internal）的动态文案模板；线上 code 是 INTERNAL_ERROR
     pub const RULE_INTERNAL_ERROR: ErrorDef = ErrorDef { code: "RULE_INTERNAL_ERROR", status: 500, wire_code: "INTERNAL_ERROR", body: "{\"status\":1,\"msg\":\"{msg}\",\"code\":\"INTERNAL_ERROR\"}", template: Some("{\"status\":1,\"msg\":\"{msg}\",\"code\":\"INTERNAL_ERROR\"}") };
 
-    /// 全部错误定义。
     pub const ALL: &[ErrorDef] = &[BAD_REQUEST, MISSING_SECRET, SHARD_UNAVAILABLE, BGM_UNKNOWN, CHAR_INST_NOT_FOUND, INTERNAL_SERVER_ERROR, SHARD_ERROR, RULE_BAD_REQUEST, RULE_INTERNAL_ERROR];
 
     /// 按错误码查找（生成标识，不是线上 wire_code）。
@@ -4737,9 +4717,8 @@ pub mod errors {
     }
 }
 
-/// 业务 result 码：由 contracts/results.json 生成（HTTP 200 + 固定响应体，客户端按 result 分支）。
+/// 业务失败仍返回 HTTP 200，客户端按 result 分支。
 pub mod results {
-    /// 一条业务 result 定义（body 与参考实现逐字节一致）。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct ResultDef {
         pub code: &'static str,
@@ -4747,29 +4726,22 @@ pub mod results {
         pub body: &'static str,
     }
 
-    /// login 的 token 为空/非法（参考实现 account/routes.ts:45 res.send({result:3})，HTTP 200）
     pub const LOGIN_INVALID_TOKEN: ResultDef = ResultDef { code: "LOGIN_INVALID_TOKEN", result: 3, body: "{\"result\":3}" };
 
-    /// 全部业务 result 定义。
     pub const ALL: &[ResultDef] = &[LOGIN_INVALID_TOKEN];
 
-    /// 按业务 result 码查找。
     pub fn find(code: &str) -> Option<&'static ResultDef> {
         ALL.iter().find(|def| def.code == code)
     }
 
-    /// 响应体字节（HTTP 200 直接写回）。
     pub fn body_bytes(def: ResultDef) -> &'static [u8] {
         def.body.as_bytes()
     }
 }
 
-
-/// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。
 pub mod request {
     use crate::body::{Body, BodyError, BodyMode};
 
-    /// /account/login 的请求体（LoginRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LoginRequest {
         pub token: Option<String>,
@@ -4790,7 +4762,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/battleFinish 的请求体（Act25sideBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideBattleFinishRequest {
         pub data: Option<String>,
@@ -4813,7 +4784,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/battleStart 的请求体（Act25sideBattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideBattleStartRequest {
         pub stage_id: Option<String>,
@@ -4848,7 +4818,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/dailyRefresh 的请求体（Act25sideDailyRefreshRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideDailyRefreshRequest {
         pub act_id: String,
@@ -4865,7 +4834,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/finishInvestigation 的请求体（Act25sideFinishInvestigationRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideFinishInvestigationRequest {
         pub act_id: String,
@@ -4884,7 +4852,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/harvest 的请求体（Act25sideDailyHarvestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideDailyHarvestRequest {
         pub act_id: String,
@@ -4901,7 +4868,6 @@ pub mod request {
         }
     }
 
-    /// /act25side/investigate 的请求体（Act25sideResearchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act25sideResearchRequest {
         pub act_id: String,
@@ -4920,7 +4886,6 @@ pub mod request {
         }
     }
 
-    /// /act29side/commitMelody 的请求体（TuningChatCommitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TuningChatCommitRequest {
         pub act_id: String,
@@ -4941,7 +4906,6 @@ pub mod request {
         }
     }
 
-    /// /act29side/startMajorInvest 的请求体（TuningStartMajorInvestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TuningStartMajorInvestRequest {
         pub act_id: String,
@@ -4958,7 +4922,6 @@ pub mod request {
         }
     }
 
-    /// /act29side/syncthesize 的请求体（TuningProductMusicRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TuningProductMusicRequest {
         pub act_id: String,
@@ -4979,7 +4942,6 @@ pub mod request {
         }
     }
 
-    /// /act36side/confirmDexNavReward 的请求体（FoodHandbookClaimCollectRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FoodHandbookClaimCollectRewardRequest {
         pub activity_id: String,
@@ -4996,7 +4958,6 @@ pub mod request {
         }
     }
 
-    /// /actcheckinvs/sign 的请求体（ActivityCheckInVsRootSignRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVsRootSignRequest {
         pub act_id: Option<String>,
@@ -5015,7 +4976,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/clearFlag 的请求体（Act13SideClearFlagRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideClearFlagRequest {
         pub activity_id: String,
@@ -5034,7 +4994,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/dailyMissionAccept 的请求体（Act13SideDailyMissionAcceptRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideDailyMissionAcceptRequest {
         pub activity_id: String,
@@ -5053,7 +5012,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/dailyMissionCancel 的请求体（Act13SideDailyMissionCancelRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideDailyMissionCancelRequest {
         pub activity_id: String,
@@ -5072,7 +5030,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/dailyMissionCommit 的请求体（Act13SideDailyMissionCommitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideDailyMissionCommitRequest {
         pub activity_id: String,
@@ -5091,7 +5048,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/dailyMissionRandom 的请求体（Act13SideDailyMissionSearchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideDailyMissionSearchRequest {
         pub activity_id: String,
@@ -5112,7 +5068,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/dailyMissionReplace 的请求体（Act13SideDailyMissionReplaceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideDailyMissionReplaceRequest {
         pub activity_id: String,
@@ -5133,7 +5088,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/longMissionCommit 的请求体（Act13SideLongTermMissionCommitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideLongTermMissionCommitRequest {
         pub activity_id: String,
@@ -5152,7 +5106,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act13side/longMissionCommitBatch 的请求体（Act13SideLongTermMissionAllCommitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act13SideLongTermMissionAllCommitRequest {
         pub activity_id: String,
@@ -5171,7 +5124,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1dp/battleFinish 的请求体（ActVasebreakerBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActVasebreakerBattleFinishRequest {
         pub data: String,
@@ -5196,7 +5148,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1dp/battleStart 的请求体（ActVasebreakerBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActVasebreakerBattleStartRequest {
         pub stage_id: String,
@@ -5217,7 +5168,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/battleFinish 的请求体（Act1VHalfIdleBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleBattleFinishRequest {
         pub activity_id: String,
@@ -5240,7 +5190,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/battleStart 的请求体（Act1VHalfIdleBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleBattleStartRequest {
         pub activity_id: String,
@@ -5263,7 +5212,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/evolveChar 的请求体（Act1VHalfIdleCharUpgradeEliteRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleCharUpgradeEliteRequest {
         pub activity_id: String,
@@ -5284,7 +5232,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/harvest 的请求体（Act1VHalfIdleHarvestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleHarvestRequest {
         pub activity_id: String,
@@ -5301,7 +5248,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/recruitDirect 的请求体（Act1VHalfIdleRecruitDirectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleRecruitDirectRequest {
         pub activity_id: String,
@@ -5322,7 +5268,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/recruitNormal 的请求体（Act1VHalfIdleRecruitNormalRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleRecruitNormalRequest {
         pub activity_id: String,
@@ -5343,7 +5288,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/refreshProduct 的请求体（Act1VHalfIdleRefreshRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleRefreshRequest {
         pub activity_id: String,
@@ -5360,7 +5304,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/replaceRate 的请求体（Act1VHalfIdleReplaceIncomeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleReplaceIncomeRequest {
         pub activity_id: String,
@@ -5381,7 +5324,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/setAssistChar 的请求体（Act1VHalfIdleSetAssistRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleSetAssistRequest {
         pub activity_id: String,
@@ -5402,7 +5344,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/unlockTech 的请求体（Act1VHalfIdleUnlockTechRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleUnlockTechRequest {
         pub activity_id: String,
@@ -5421,7 +5362,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/upgradeChar 的请求体（Act1VHalfIdleCharUpgradeLevelRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleCharUpgradeLevelRequest {
         pub activity_id: String,
@@ -5442,7 +5382,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act1vhalfidle/upgradeSkill 的请求体（Act1VHalfIdleCharUpgradeSkillRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VHalfIdleCharUpgradeSkillRequest {
         pub activity_id: String,
@@ -5463,7 +5402,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/alchemy 的请求体（Act24SideAlchemyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24SideAlchemyRequest {
         pub activity_id: String,
@@ -5484,7 +5422,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/battleFinish 的请求体（Act24sideBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24sideBattleFinishRequest {
         pub activity_id: String,
@@ -5505,7 +5442,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/battleStart 的请求体（Act24sideBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24sideBattleStartRequest {
         pub activity_id: String,
@@ -5544,7 +5480,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/eat 的请求体（Act24SideEatRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24SideEatRequest {
         pub activity_id: String,
@@ -5563,7 +5498,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/getHuntCollectRewards 的请求体（Act24sideGetHuntWikiRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24sideGetHuntWikiRewardRequest {
         pub activity_id: String,
@@ -5580,7 +5514,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act24side/setTool 的请求体（Act24SideSetToolRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act24SideSetToolRequest {
         pub activity_id: String,
@@ -5599,7 +5532,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/inquirePurchase 的请求体（GroceryOrderInquireRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroceryOrderInquireRequest {
         pub activity_id: String,
@@ -5620,7 +5552,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/inquireSell 的请求体（GrocerySellInquireRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GrocerySellInquireRequest {
         pub activity_id: String,
@@ -5637,7 +5568,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/nextDay 的请求体（GroceryNextDayRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroceryNextDayRequest {
         pub activity_id: String,
@@ -5654,7 +5584,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/purchase 的请求体（GroceryOrderPurchaseRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroceryOrderPurchaseRequest {
         pub activity_id: String,
@@ -5673,7 +5602,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/saleSettle 的请求体（GrocerySaleSettleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GrocerySaleSettleRequest {
         pub activity_id: String,
@@ -5690,7 +5618,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/saleStart 的请求体（GroceryStartSaleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroceryStartSaleRequest {
         pub activity_id: String,
@@ -5707,7 +5634,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act27side/sell 的请求体（GrocerySellRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GrocerySellRequest {
         pub activity_id: String,
@@ -5726,7 +5652,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/buyCard 的请求体（CarvingShopBuyCardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingShopBuyCardRequest {
         pub activity_id: String,
@@ -5745,7 +5670,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/buySlot 的请求体（CarvingShopBuySlotRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingShopBuySlotRequest {
         pub activity_id: String,
@@ -5762,7 +5686,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/create 的请求体（CarvingCreateGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingCreateGameRequest {
         pub activity_id: String,
@@ -5781,7 +5704,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/nextRound 的请求体（CarvingNextRoundRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingNextRoundRequest {
         pub activity_id: String,
@@ -5798,7 +5720,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/process 的请求体（CarvingProcessRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingProcessRequest {
         pub activity_id: String,
@@ -5817,7 +5738,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/refreshShop 的请求体（CarvingRefreshShopRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingRefreshShopRequest {
         pub activity_id: String,
@@ -5834,7 +5754,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/settle 的请求体（CarvingSettleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingSettleRequest {
         pub activity_id: String,
@@ -5851,7 +5770,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/toBuy 的请求体（CarvingShopToBuyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingShopToBuyRequest {
         pub activity_id: String,
@@ -5868,7 +5786,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act35side/toProcess 的请求体（CarvingShopToProcessRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarvingShopToProcessRequest {
         pub activity_id: String,
@@ -5885,7 +5802,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act38side/completePuzzle 的请求体（FireworkCompletePuzzleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkCompletePuzzleRequest {
         pub activity_id: String,
@@ -5906,7 +5822,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act38side/getInfo 的请求体（FireworkPuzzleGetInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkPuzzleGetInfoRequest {
         pub activity_id: String,
@@ -5923,7 +5838,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act38side/useHint 的请求体（FireworkUseHintRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkUseHintRequest {
         pub activity_id: String,
@@ -5944,7 +5858,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42d0/battleFinish 的请求体（Act42D0NormalBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42D0NormalBattleFinishRequest {
         pub act_id: String,
@@ -5965,7 +5878,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42d0/battleStart 的请求体（Act42D0NormalBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42D0NormalBattleStartRequest {
         pub act_id: String,
@@ -5990,7 +5902,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42d0/challengeFinish 的请求体（Act42D0ChallengeBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42D0ChallengeBattleFinishRequest {
         pub act_id: String,
@@ -6011,7 +5922,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42d0/challengeStart 的请求体（Act42D0ChallengeBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42D0ChallengeBattleStartRequest {
         pub act_id: String,
@@ -6034,7 +5944,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42d0/recvMilestone 的请求体（Act42D0RecvMilestoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42D0RecvMilestoneRequest {
         pub act_id: String,
@@ -6053,7 +5962,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42side/acceptTask 的请求体（Act42sideAcceptTaskRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42sideAcceptTaskRequest {
         pub activity_id: String,
@@ -6072,7 +5980,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42side/confirmTask 的请求体（Act42sideSubmitTaskRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42sideSubmitTaskRequest {
         pub activity_id: String,
@@ -6091,7 +5998,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42side/getDailyRewards 的请求体（Act42sideDailyRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42sideDailyRewardRequest {
         pub activity_id: String,
@@ -6108,7 +6014,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act42side/getDailyTrustedItem 的请求体（Act42sideTrustTokenRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act42sideTrustTokenRequest {
         pub activity_id: String,
@@ -6125,7 +6030,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act44side/nextState 的请求体（InformantNextStateRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InformantNextStateRequest {
         pub activity_id: String,
@@ -6144,7 +6048,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act44side/selectChoice 的请求体（InformantSelectChoiceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InformantSelectChoiceRequest {
         pub activity_id: String,
@@ -6163,7 +6066,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act44side/startGame 的请求体（InformantStartGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InformantStartGameRequest {
         pub activity_id: String,
@@ -6180,7 +6082,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act44side/useInsight 的请求体（InformantUseInsightRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InformantUseInsightRequest {
         pub activity_id: String,
@@ -6197,7 +6098,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act45side/confirmChar 的请求体（Act45SideConfirmCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act45SideConfirmCharRequest {
         pub activity_id: String,
@@ -6214,7 +6114,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act45side/confirmMail 的请求体（Act45SideConfirmMailRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act45SideConfirmMailRequest {
         pub activity_id: String,
@@ -6231,7 +6130,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act46side/endRound 的请求体（MonopolyEndRoundRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MonopolyEndRoundRequest {
         pub activity_id: String,
@@ -6248,7 +6146,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act46side/mining 的请求体（MonopolyMiningRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MonopolyMiningRequest {
         pub activity_id: String,
@@ -6267,7 +6164,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act46side/move 的请求体（MonopolyMoveRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MonopolyMoveRequest {
         pub activity_id: String,
@@ -6286,7 +6182,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act46side/settleGame 的请求体（MonopolySettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MonopolySettleGameRequest {
         pub activity_id: String,
@@ -6303,7 +6198,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act46side/startGame 的请求体（MonopolyStartGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MonopolyStartGameRequest {
         pub activity_id: String,
@@ -6322,7 +6216,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act54side/getFinalReward 的请求体（Act54SideGetCollectionRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act54SideGetCollectionRewardRequest {
         pub activity_id: String,
@@ -6339,7 +6232,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act54side/reading 的请求体（Act54SideDivineRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act54SideDivineRequest {
         pub activity_id: String,
@@ -6358,7 +6250,6 @@ pub mod request {
         }
     }
 
-    /// /activity/act55side/settleGame 的请求体（Act55SideSettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act55SideSettleGameRequest {
         pub activity_id: String,
@@ -6379,7 +6270,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingFestivalCharRequest {
         pub activity_id: Option<String>,
@@ -6400,7 +6290,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingCheckInRequest {
         pub activity_id: Option<String>,
@@ -6421,7 +6310,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAccessCheckInRequest {
         pub activity_id: Option<String>,
@@ -6438,7 +6326,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actCheckinvs/sign 的请求体（ActivityCheckInVsSignRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVsSignRequest {
         pub act_id: Option<String>,
@@ -6457,7 +6344,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actFlip/getGrandReward 的请求体（ActivityFlipGetGrandRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFlipGetGrandRewardRequest {
         pub activity_id: Option<String>,
@@ -6474,7 +6360,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actFlip/raffle 的请求体（ActivityFlipRaffleRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFlipRaffleRequest {
         pub activity_id: Option<String>,
@@ -6493,7 +6378,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actMainlineBP/rewardAll 的请求体（MainlineBpRewardAllRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MainlineBpRewardAllRequest {
         pub activity_id: String,
@@ -6512,7 +6396,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actMainlineBP/rewardInf 的请求体（MainlineBpRewardInfRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MainlineBpRewardInfRequest {
         pub activity_id: String,
@@ -6531,7 +6414,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actMainlineBP/rewardMilestone 的请求体（MainlineBpRewardMilestoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MainlineBpRewardMilestoneRequest {
         pub activity_id: String,
@@ -6550,7 +6432,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actRewardOnly/getReward 的请求体（ActivityRewardOnlyGetRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardOnlyGetRewardRequest {
         pub activity_id: Option<String>,
@@ -6569,7 +6450,6 @@ pub mod request {
         }
     }
 
-    /// /activity/actRewardOnly/setChoice 的请求体（ActivityRewardOnlySetChoiceRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardOnlySetChoiceRequest {
         pub activity_id: Option<String>,
@@ -6588,7 +6468,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arcade/battleFinish 的请求体（ArcadeFinishBattleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArcadeFinishBattleRequest {
         pub activity_id: String,
@@ -6609,7 +6488,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arcade/battleStart 的请求体（ArcadeStartBattleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArcadeStartBattleRequest {
         pub activity_id: String,
@@ -6632,7 +6510,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/enterHall 的请求体（ActArkhubEnterHallRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubEnterHallRequest {
         pub activity_id: String,
@@ -6651,7 +6528,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/getFriendUidList 的请求体（ActArkhubGetFriendUidListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubGetFriendUidListRequest {
         pub activity_id: String,
@@ -6668,7 +6544,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/getPixelArt 的请求体（ActArkhubGetPixelArtRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubGetPixelArtRequest {
         pub activity_id: String,
@@ -6687,7 +6562,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/report 的请求体（ActivityReportPlayerRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityReportPlayerRequest {
         pub activity_id: String,
@@ -6708,7 +6582,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/savePixelArt 的请求体（ActArkhubSavePixelArtRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubSavePixelArtRequest {
         pub brief: serde_json::Value,
@@ -6725,7 +6598,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/setSecretary 的请求体（ActArkhubSetSecretaryRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubSetSecretaryRequest {
         pub activity_id: String,
@@ -6748,7 +6620,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/setSquad 的请求体（ActArkhubSetSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubSetSquadRequest {
         pub activity_id: String,
@@ -6769,7 +6640,6 @@ pub mod request {
         }
     }
 
-    /// /activity/arkhub/syncInfo 的请求体（ActArkhubSyncInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubSyncInfoRequest {
         pub activity_id: String,
@@ -6786,7 +6656,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/battleFinish 的请求体（Act1VAutoChessBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessBattleFinishRequest {
         pub act_id: String,
@@ -6807,7 +6676,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/battleStart 的请求体（Act1VAutoChessBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessBattleStartRequest {
         pub act_id: String,
@@ -6824,7 +6692,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/buy 的请求体（AutoChessBuyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessBuyRequest {
         pub act_id: String,
@@ -6847,7 +6714,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/chooseBand 的请求体（Act1VAutoChessChooseBandRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessChooseBandRequest {
         pub act_id: String,
@@ -6866,7 +6732,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/chooseTalent 的请求体（AutoChessChooseTalentRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessChooseTalentRequest {
         pub act_id: String,
@@ -6885,7 +6750,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/freezeStore 的请求体（AutoChessFreezeStoreRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessFreezeStoreRequest {
         pub act_id: String,
@@ -6904,7 +6768,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/getFriendCharAssistList 的请求体（Act1VAutoChessGetFriendAssistListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessGetFriendAssistListRequest {
         pub act_id: String,
@@ -6923,7 +6786,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/refreshStore 的请求体（AutoChessRefreshStoreRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessRefreshStoreRequest {
         pub act_id: String,
@@ -6940,7 +6802,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/removeChessPoolChar 的请求体（Act1VAutoChessRemoveChessPoolCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessRemoveChessPoolCharRequest {
         pub act_id: String,
@@ -6959,7 +6820,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/roundBattleFinish 的请求体（AutoChessRoundBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessRoundBattleFinishRequest {
         pub act_id: String,
@@ -6978,7 +6838,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/roundBattleStart 的请求体（AutoChessRoundBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessRoundBattleStartRequest {
         pub act_id: String,
@@ -6999,7 +6858,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/sale 的请求体（AutoChessSaleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSaleRequest {
         pub act_id: String,
@@ -7018,7 +6876,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/setChessPoolAssist 的请求体（Act1VAutoChessSetFriendAssistRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessSetFriendAssistRequest {
         pub act_id: String,
@@ -7039,7 +6896,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/setChessPoolDeploy 的请求体（Act1VAutoChessSetChessPoolDeployRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessSetChessPoolDeployRequest {
         pub act_id: String,
@@ -7058,7 +6914,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/setChessPoolDiyChar 的请求体（Act1VAutoChessSetChessPoolDiyCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessSetChessPoolDiyCharRequest {
         pub act_id: String,
@@ -7077,7 +6932,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/settleGame 的请求体（Act1VAutoChessSettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessSettleGameRequest {
         pub act_id: String,
@@ -7096,7 +6950,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/startGame 的请求体（Act1VAutoChessStartGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessStartGameRequest {
         pub act_id: String,
@@ -7115,7 +6968,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/syncChessPool 的请求体（Act1VAutoChessSyncChessPoolRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1VAutoChessSyncChessPoolRequest {
         pub act_id: String,
@@ -7132,7 +6984,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/updateStore 的请求体（AutoChessUpdateStoreRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessUpdateStoreRequest {
         pub act_id: String,
@@ -7149,7 +7000,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/useSpell 的请求体（AutoChessUseSpellRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessUseSpellRequest {
         pub act_id: String,
@@ -7172,7 +7022,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autoChess/wearEquipment 的请求体（AutoChessWearEquipmentRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessWearEquipmentRequest {
         pub act_id: String,
@@ -7197,7 +7046,6 @@ pub mod request {
         }
     }
 
-    /// /activity/autochessSeason/quitSingleGame 的请求体（AutoChessQuitSingleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessQuitSingleGameRequest {
         pub activity_id: String,
@@ -7216,7 +7064,6 @@ pub mod request {
         }
     }
 
-    /// /activity/bossRush/battleFinish 的请求体（BossRushFinishBattleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BossRushFinishBattleRequest {
         pub activity_id: String,
@@ -7237,7 +7084,6 @@ pub mod request {
         }
     }
 
-    /// /activity/bossRush/battleStart 的请求体（BossRushStartBattleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BossRushStartBattleRequest {
         pub activity_id: String,
@@ -7262,7 +7108,6 @@ pub mod request {
         }
     }
 
-    /// /activity/bossRush/relicSelect 的请求体（BossRushRelicSelectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BossRushRelicSelectRequest {
         pub activity_id: String,
@@ -7281,7 +7126,6 @@ pub mod request {
         }
     }
 
-    /// /activity/bossRush/relicUpgrade 的请求体（BossRushRelicUpgradeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BossRushRelicUpgradeRequest {
         pub activity_id: String,
@@ -7300,7 +7144,6 @@ pub mod request {
         }
     }
 
-    /// /activity/changeFestivalChar 的请求体（ActivityFestivalCharRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFestivalCharRequest {
         pub activity_id: Option<String>,
@@ -7321,7 +7164,6 @@ pub mod request {
         }
     }
 
-    /// /activity/checkinAllPlayer/getActivityCheckInReward 的请求体（ActivityAllPlayerCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerCheckInRequest {
         pub activity_id: Option<String>,
@@ -7340,7 +7182,6 @@ pub mod request {
         }
     }
 
-    /// /activity/checkinAllPlayer/getAllBehaviorReward 的请求体（ActivityAllPlayerBehaviorRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerBehaviorRewardRequest {
         pub activity_id: Option<String>,
@@ -7359,7 +7200,6 @@ pub mod request {
         }
     }
 
-    /// /activity/checkinAllPlayer/syncBehaviorData 的请求体（ActivityAllPlayerBehaviorSyncRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerBehaviorSyncRequest {
         pub activity_id: Option<String>,
@@ -7376,7 +7216,6 @@ pub mod request {
         }
     }
 
-    /// /activity/confirmActivityMission 的请求体（ActivityConfirmMissionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityConfirmMissionRequest {
         pub mission_id: String,
@@ -7395,7 +7234,6 @@ pub mod request {
         }
     }
 
-    /// /activity/confirmActivityMissionGroup 的请求体（ActivityConfirmMissionGroupRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityConfirmMissionGroupRequest {
         pub group_id: String,
@@ -7414,7 +7252,6 @@ pub mod request {
         }
     }
 
-    /// /activity/confirmActivityMissionList 的请求体（ActivityMissionCheckRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityMissionCheckRequest {
         pub mission_ids: Vec<String>,
@@ -7433,7 +7270,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/createTeam 的请求体（EnemyDuelCreateTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelCreateTeamRequest {
         pub activity_id: String,
@@ -7452,7 +7288,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/joinTeam 的请求体（EnemyDuelJoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelJoinTeamRequest {
         pub activity_id: String,
@@ -7471,7 +7306,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/multiBattleFinish 的请求体（EnemyDuelMultiBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelMultiBattleFinishRequest {
         pub activity_id: String,
@@ -7498,7 +7332,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/multiBattleStart 的请求体（EnemyDuelMultiBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelMultiBattleStartRequest {
         pub activity_id: String,
@@ -7517,7 +7350,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/queryMatch 的请求体（EnemyDuelQueryMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelQueryMatchRequest {
         pub activity_id: String,
@@ -7536,7 +7368,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/singleBattleFinish 的请求体（EnemyDuelSingleBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelSingleBattleFinishRequest {
         pub activity_id: String,
@@ -7563,7 +7394,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/singleBattleStart 的请求体（EnemyDuelSingleBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelSingleBattleStartRequest {
         pub activity_id: String,
@@ -7582,7 +7412,6 @@ pub mod request {
         }
     }
 
-    /// /activity/enemyDuel/startMatch 的请求体（EnemyDuelStartMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EnemyDuelStartMatchRequest {
         pub activity_id: String,
@@ -7601,7 +7430,6 @@ pub mod request {
         }
     }
 
-    /// /activity/exchangeActivityShopItem 的请求体（ActivityFirstExchangeShopRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFirstExchangeShopRequest {
         pub activity_id: String,
@@ -7622,7 +7450,6 @@ pub mod request {
         }
     }
 
-    /// /activity/floatParade/raffle 的请求体（ActivityFloatParadeRaffleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFloatParadeRaffleRequest {
         pub activity_id: String,
@@ -7641,7 +7468,6 @@ pub mod request {
         }
     }
 
-    /// /activity/football/battleFinish 的请求体（FootballBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FootballBattleFinishRequest {
         pub activity_id: String,
@@ -7662,7 +7488,6 @@ pub mod request {
         }
     }
 
-    /// /activity/football/battleStart 的请求体（FootballBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FootballBattleStartRequest {
         pub activity_id: String,
@@ -7685,7 +7510,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getActivityCheckInReward 的请求体（ActivityCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInRequest {
         pub activity_id: Option<String>,
@@ -7706,7 +7530,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getActivityCheckInVideoReward 的请求体（ActivityCheckInVideoRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVideoRewardRequest {
         pub activity_id: Option<String>,
@@ -7725,7 +7548,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getActivityCollectionReward 的请求体（ActivityGetCollectionRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGetCollectionRewardRequest {
         pub index: i64,
@@ -7744,7 +7566,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getActivityShopInfo 的请求体（ActivityGetShopListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGetShopListRequest {
         pub activity_id: String,
@@ -7761,7 +7582,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getChainLogInFinalRewards 的请求体（GetChainLogInFinalRewardsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetChainLogInFinalRewardsRequest {
     }
@@ -7775,7 +7595,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getChainLogInReward 的请求体（GetChainLogInRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetChainLogInRewardRequest {
         pub index: i64,
@@ -7792,7 +7611,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getCheckInReward 的请求体（ActivityCheckInAccessRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInAccessRequest {
         pub activity_id: Option<String>,
@@ -7813,7 +7631,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getOpenServerCheckInReward 的请求体（GetOpenServerCheckInRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetOpenServerCheckInRewardRequest {
         pub index: i64,
@@ -7830,7 +7647,6 @@ pub mod request {
         }
     }
 
-    /// /activity/getSwitchOnlyReward 的请求体（ActivitySwitchCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivitySwitchCheckInRequest {
         pub activity_id: Option<String>,
@@ -7849,7 +7665,6 @@ pub mod request {
         }
     }
 
-    /// /activity/gridGacha/gacha 的请求体（ActivityGridGachaRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGridGachaRequest {
         pub activity_id: Option<String>,
@@ -7866,7 +7681,6 @@ pub mod request {
         }
     }
 
-    /// /activity/gridGachaV2/doTodayGacha 的请求体（ActivityGridGachaV2Request；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGridGachaV2Request {
         pub activity_id: Option<String>,
@@ -7883,7 +7697,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/battleFinish 的请求体（Act1LockInterlockBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockInterlockBattleFinishRequest {
         pub activity_id: String,
@@ -7904,7 +7717,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/battleStart 的请求体（Act1LockInterlockBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockInterlockBattleStartRequest {
         pub activity_id: String,
@@ -7925,7 +7737,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/finalBattleFinish 的请求体（Act1LockFinalBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockFinalBattleFinishRequest {
         pub activity_id: String,
@@ -7946,7 +7757,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/finalBattleStart 的请求体（Act1LockFinalBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockFinalBattleStartRequest {
         pub activity_id: String,
@@ -7971,7 +7781,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/milestone 的请求体（Act1LockGetMilestoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockGetMilestoneRequest {
         pub activity_id: String,
@@ -7990,7 +7799,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/milestoneBatch 的请求体（Act1LockGetMilestoneBatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockGetMilestoneBatchRequest {
         pub activity_id: String,
@@ -8007,7 +7815,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/refreshSquad 的请求体（Act1LockRefreshSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockRefreshSquadRequest {
         pub activity_id: String,
@@ -8026,7 +7833,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/setDefend 的请求体（Act1LockSetDefendRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockSetDefendRequest {
         pub activity_id: String,
@@ -8047,7 +7853,6 @@ pub mod request {
         }
     }
 
-    /// /activity/interlock/setSquad 的请求体（Act1LockSetSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1LockSetSquadRequest {
         pub activity_id: String,
@@ -8068,7 +7873,6 @@ pub mod request {
         }
     }
 
-    /// /activity/loginOnly/getReward 的请求体（ActivityLoginOnlyRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityLoginOnlyRewardRequest {
         pub activity_id: Option<String>,
@@ -8085,7 +7889,6 @@ pub mod request {
         }
     }
 
-    /// /activity/loginOnlyUnique/getReward 的请求体（ActivityLoginOnlyUniqueRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityLoginOnlyUniqueRewardRequest {
         pub activity_id: Option<String>,
@@ -8102,7 +7905,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/battleFinish 的请求体（Act17D1BattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1BattleFinishRequest {
         pub activity_id: String,
@@ -8119,7 +7921,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/battleStart 的请求体（Act17D1BattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1BattleStartRequest {
         pub activity_id: String,
@@ -8138,7 +7939,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/copySquad 的请求体（Act17D1CopySquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1CopySquadRequest {
         pub activity_id: String,
@@ -8157,7 +7957,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/createTeam 的请求体（Act17D1CreateTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1CreateTeamRequest {
         pub activity_id: String,
@@ -8180,7 +7979,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/getForbiddenStatus 的请求体（Act17D1GetForbiddenStatusRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1GetForbiddenStatusRequest {
         pub activity_id: String,
@@ -8197,7 +7995,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/getFriendTeamList 的请求体（Act17D1GetFriendTeamListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1GetFriendTeamListRequest {
         pub activity_id: String,
@@ -8214,7 +8011,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/joinTeam 的请求体（Act17D1JoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1JoinTeamRequest {
         pub activity_id: String,
@@ -8233,7 +8029,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/multiUploadClientLog 的请求体（UploadLogRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UploadLogRequest {
         pub activity_id: String,
@@ -8254,7 +8049,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/queryMatch 的请求体（QueryMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct QueryMatchRequest {
         pub activity_id: String,
@@ -8273,7 +8067,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/setSquadName 的请求体（Act17D1RenameSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1RenameSquadRequest {
         pub activity_id: String,
@@ -8296,7 +8089,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/squadFormation 的请求体（Act17D1EditSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act17D1EditSquadRequest {
         pub activity_id: String,
@@ -8319,7 +8111,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayer/startMatch 的请求体（StartMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StartMatchRequest {
         pub activity_id: String,
@@ -8338,7 +8129,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/battleFinish 的请求体（Act2VMultiBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiBattleFinishRequest {
         pub activity_id: String,
@@ -8355,7 +8145,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/battleStart 的请求体（Act2VMultiBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiBattleStartRequest {
         pub activity_id: String,
@@ -8374,7 +8163,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/createTeam 的请求体（Act2VMultiCreateTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiCreateTeamRequest {
         pub activity_id: String,
@@ -8391,7 +8179,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/getInfo 的请求体（Act2VMultiQueryGetInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiQueryGetInfoRequest {
         pub activity_id: String,
@@ -8408,7 +8195,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/guideBattleFinish 的请求体（Act2VMultiGuideBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiGuideBattleFinishRequest {
         pub activity_id: String,
@@ -8437,7 +8223,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/guideBattleStart 的请求体（Act2VMultiGuideBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiGuideBattleStartRequest {
         pub activity_id: String,
@@ -8456,7 +8241,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/joinTeam 的请求体（Act2VMultiJoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiJoinTeamRequest {
         pub activity_id: String,
@@ -8475,7 +8259,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/queryMatch 的请求体（Act2VMultiQueryMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiQueryMatchRequest {
         pub activity_id: String,
@@ -8494,7 +8277,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/report 的请求体（Act2VMultiReportRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiReportRequest {
         pub activity_id: String,
@@ -8513,7 +8295,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/setSquads 的请求体（Act2VMultiSetSquadsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiSetSquadsRequest {
         pub activity_id: String,
@@ -8534,7 +8315,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV2/startMatch 的请求体（Act2VMultiStartMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act2VMultiStartMatchRequest {
         pub activity_id: String,
@@ -8553,7 +8333,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/battleFinish 的请求体（ActMultiV3BattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3BattleFinishRequest {
         pub activity_id: String,
@@ -8570,7 +8349,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/battleStart 的请求体（ActMultiV3BattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3BattleStartRequest {
         pub activity_id: String,
@@ -8589,7 +8367,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/changePhoto 的请求体（ActMultiV3ChangePhotoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3ChangePhotoRequest {
         pub activity_id: String,
@@ -8612,7 +8389,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/changeTitle 的请求体（ActMultiV3ChangeTitleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3ChangeTitleRequest {
         pub activity_id: String,
@@ -8631,7 +8407,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/commitAlbum 的请求体（ActMultiV3CommitAlbumRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3CommitAlbumRequest {
         pub activity_id: String,
@@ -8650,7 +8425,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/createTeam 的请求体（ActMultiV3CreateTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3CreateTeamRequest {
         pub activity_id: String,
@@ -8667,7 +8441,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/getInfo 的请求体（ActMultiV3QueryGetInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3QueryGetInfoRequest {
         pub activity_id: String,
@@ -8684,7 +8457,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/guideBattleFinish 的请求体（ActMultiV3GuideBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3GuideBattleFinishRequest {
         pub activity_id: String,
@@ -8715,7 +8487,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/guideBattleStart 的请求体（ActMultiV3GuideBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3GuideBattleStartRequest {
         pub activity_id: String,
@@ -8734,7 +8505,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/joinTeam 的请求体（ActMultiV3JoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3JoinTeamRequest {
         pub activity_id: String,
@@ -8753,7 +8523,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/queryMatch 的请求体（ActMultiV3QueryMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3QueryMatchRequest {
         pub activity_id: String,
@@ -8772,7 +8541,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/report 的请求体（ActMultiV3ReportPartnerRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3ReportPartnerRequest {
         pub activity_id: String,
@@ -8791,7 +8559,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/setBuff 的请求体（ActMultiV3SetSquadEffectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3SetSquadEffectRequest {
         pub activity_id: String,
@@ -8812,7 +8579,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/setSquads 的请求体（ActMultiV3SetSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3SetSquadRequest {
         pub activity_id: String,
@@ -8835,7 +8601,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/settleLike 的请求体（ActMultiV3LikePartnerRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3LikePartnerRequest {
         pub activity_id: String,
@@ -8852,7 +8617,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/startMatch 的请求体（ActMultiV3StartMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3StartMatchRequest {
         pub activity_id: String,
@@ -8871,7 +8635,6 @@ pub mod request {
         }
     }
 
-    /// /activity/multiplayerV3/unlockBuff 的请求体（ActMultiV3UnlockSquadEffectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActMultiV3UnlockSquadEffectRequest {
         pub activity_id: String,
@@ -8890,7 +8653,6 @@ pub mod request {
         }
     }
 
-    /// /activity/prayOnly/getReward 的请求体（ActivityPrayOnlyRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityPrayOnlyRewardRequest {
         pub activity_id: Option<String>,
@@ -8909,7 +8671,6 @@ pub mod request {
         }
     }
 
-    /// /activity/recycleCharms 的请求体（RecycleCharmsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RecycleCharmsRequest {
         pub activity_id: String,
@@ -8926,7 +8687,6 @@ pub mod request {
         }
     }
 
-    /// /activity/rewardAllMilestone 的请求体（ActivityRewardAllMilestoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardAllMilestoneRequest {
         pub activity_id: String,
@@ -8943,7 +8703,6 @@ pub mod request {
         }
     }
 
-    /// /activity/rewardMilestone 的请求体（ActivityRewardMilestoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardMilestoneRequest {
         pub activity_id: String,
@@ -8962,7 +8721,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/createGame 的请求体（Act12D6CreateGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6CreateGameRequest {
         pub activity_id: String,
@@ -8981,7 +8739,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/finishGame 的请求体（Act12D6FinishGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6FinishGameRequest {
         pub activity_id: String,
@@ -8998,7 +8755,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/giveUpGame 的请求体（Act12D6GiveUpGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6GiveUpGameRequest {
         pub activity_id: String,
@@ -9015,7 +8771,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/milestoneReward 的请求体（Act12D6MileStoneRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6MileStoneRewardRequest {
         pub activity_id: String,
@@ -9034,7 +8789,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/milestoneRewardTryBest 的请求体（Act12D6MileStoneRewardTryBestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6MileStoneRewardTryBestRequest {
         pub activity_id: String,
@@ -9051,7 +8805,6 @@ pub mod request {
         }
     }
 
-    /// /activity/roguelike/upgradeOutBuff 的请求体（Act12D6UpgradeOutBuffRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act12D6UpgradeOutBuffRequest {
         pub activity_id: String,
@@ -9070,7 +8823,6 @@ pub mod request {
         }
     }
 
-    /// /activity/teamQuest/confirmMissionList 的请求体（TeamQuestConfirmMissionListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TeamQuestConfirmMissionListRequest {
         pub activity_id: String,
@@ -9089,7 +8841,6 @@ pub mod request {
         }
     }
 
-    /// /activity/teamQuest/joinTeam 的请求体（TeamQuestJoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TeamQuestJoinTeamRequest {
         pub activity_id: String,
@@ -9108,7 +8859,6 @@ pub mod request {
         }
     }
 
-    /// /activity/teamQuest/leaveTeam 的请求体（TeamQuestLeaveTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TeamQuestLeaveTeamRequest {
         pub activity_id: String,
@@ -9127,7 +8877,6 @@ pub mod request {
         }
     }
 
-    /// /activity/teamQuest/refreshInfo 的请求体（TeamQuestRefreshInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TeamQuestRefreshInfoRequest {
         pub activity_id: String,
@@ -9144,7 +8893,6 @@ pub mod request {
         }
     }
 
-    /// /activity/tryGetCharmFirstReward 的请求体（GetCharmFirstRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetCharmFirstRewardRequest {
         pub activity_id: String,
@@ -9161,7 +8909,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/competitionFinish 的请求体（CarCompetitionFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarCompetitionFinishRequest {
         pub activity_id: String,
@@ -9182,7 +8929,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/competitionStart 的请求体（CarCompetitionStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarCompetitionStartRequest {
         pub activity_id: String,
@@ -9203,7 +8949,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/confirmExhiCar 的请求体（ExhibitionCarConfirmRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExhibitionCarConfirmRequest {
         pub activity_id: String,
@@ -9222,7 +8967,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/judge 的请求体（CarExhibitionJudgeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarExhibitionJudgeRequest {
         pub activity_id: String,
@@ -9239,7 +8983,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/pick 的请求体（CarExhibitionPickRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarExhibitionPickRequest {
         pub activity_id: String,
@@ -9258,7 +9001,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/quickGetMilestoneAward 的请求体（ClaimMilestoneAwardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClaimMilestoneAwardRequest {
         pub activity_id: String,
@@ -9275,7 +9017,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct20side/quickRecycle 的请求体（RecycleExtraPartsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RecycleExtraPartsRequest {
         pub activity_id: String,
@@ -9292,7 +9033,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct3d0/gacha 的请求体（Act3D0GachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3D0GachaRequest {
         pub activity_id: String,
@@ -9313,7 +9053,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct3d0/getGachaInfo 的请求体（Act3D0GachaInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3D0GachaInfoRequest {
         pub activity_id: String,
@@ -9330,7 +9069,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct3d0/getMilestoneReward 的请求体（Act3D0MileStoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3D0MileStoneRequest {
         pub activity_id: String,
@@ -9349,7 +9087,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct3d0/selectFaction 的请求体（Act3D0SelectFactionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3D0SelectFactionRequest {
         pub activity_id: String,
@@ -9368,7 +9105,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct4d0/finishStory 的请求体（Act4D0FinishStoryRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4D0FinishStoryRequest {
         pub activity_id: String,
@@ -9387,7 +9123,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct4d0/getReward 的请求体（Act4D0MileStoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4D0MileStoneRequest {
         pub activity_id: String,
@@ -9406,7 +9141,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct4d0/unlockStory 的请求体（Act4D0UnlockStoryRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4D0UnlockStoryRequest {
         pub activity_id: String,
@@ -9425,7 +9159,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct5d0/getReward 的请求体（Act5D0MileStoneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5D0MileStoneRequest {
         pub activity_id: String,
@@ -9444,7 +9177,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct5d1/buyGoods 的请求体（Act5D1BuyGoodsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5D1BuyGoodsRequest {
         pub activity_id: String,
@@ -9465,7 +9197,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct5d1/buyRune 的请求体（Act5D1BuyRuneRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5D1BuyRuneRequest {
         pub activity_id: String,
@@ -9486,7 +9217,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct5d1/getGoodsList 的请求体（Act5D1GetGoodsListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5D1GetGoodsListRequest {
         pub activity_id: String,
@@ -9503,7 +9233,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct5d1/getInfo 的请求体（Act5D1GetDetailRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5D1GetDetailRequest {
         pub activity_id: String,
@@ -9522,7 +9251,6 @@ pub mod request {
         }
     }
 
-    /// /activity/typeAct9d0/readNews 的请求体（Act9D0ReadNewsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act9D0ReadNewsRequest {
         pub activity_id: String,
@@ -9541,7 +9269,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreak/battleFinish 的请求体（VecBreakFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakFinishBattleRequest {
         pub data: String,
@@ -9560,7 +9287,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreak/battleStart 的请求体（VecBreakStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakStartBattleRequest {
         pub stage_id: String,
@@ -9581,7 +9307,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreak/setDefend 的请求体（VecBreakSetDefendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakSetDefendRequest {
         pub activity_id: String,
@@ -9602,7 +9327,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/battleFinish 的请求体（VecBreakV2OffenseFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2OffenseFinishBattleRequest {
         pub data: String,
@@ -9621,7 +9345,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/battleStart 的请求体（VecBreakV2OffenseStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2OffenseStartBattleRequest {
         pub activity_id: String,
@@ -9644,7 +9367,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/changeBuffList 的请求体（VecBreakV2ChangeBuffRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2ChangeBuffRequest {
         pub activity_id: String,
@@ -9663,7 +9385,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/defendBattleFinish 的请求体（VecBreakV2DefendFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2DefendFinishBattleRequest {
         pub data: String,
@@ -9682,7 +9403,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/defendBattleStart 的请求体（VecBreakV2DefendStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2DefendStartBattleRequest {
         pub activity_id: String,
@@ -9703,7 +9423,6 @@ pub mod request {
         }
     }
 
-    /// /activity/vecBreakV2/setDefend 的请求体（VecBreakV2SetDefendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2SetDefendRequest {
         pub activity_id: String,
@@ -9724,7 +9443,6 @@ pub mod request {
         }
     }
 
-    /// /activity/year5General/getInfReward 的请求体（Act1MainSSGetInfRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act1MainSSGetInfRewardRequest {
         pub activity_id: String,
@@ -9743,7 +9461,6 @@ pub mod request {
         }
     }
 
-    /// /admin/cheat 的请求体（CheatRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CheatRequest {
         pub cmd: Option<String>,
@@ -9760,7 +9477,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act3fun/battleFinish 的请求体（Act3FunBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3FunBattleFinishRequest {
         pub data: String,
@@ -9779,7 +9495,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act3fun/battleStart 的请求体（Act3FunBattleStartRequst；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act3FunBattleStartRequst {
         pub stage_id: String,
@@ -9796,7 +9511,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act4fun/battleFinish 的请求体（Act4FunBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4FunBattleFinishRequest {
         pub data: String,
@@ -9815,7 +9529,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act4fun/battleStart 的请求体（Act4FunBattleStartRequst；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4FunBattleStartRequst {
         pub stage_id: String,
@@ -9832,7 +9545,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act4fun/liveSettle 的请求体（Act4FunLiveSettleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4FunLiveSettleRequest {
         pub live_id: String,
@@ -9851,7 +9563,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act4fun/recvMission 的请求体（Act4FunReceiveMissionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act4FunReceiveMissionRequest {
     }
@@ -9865,7 +9576,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act5fun/battleFinish 的请求体（Act5FunBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5FunBattleFinishRequest {
         pub data: String,
@@ -9884,7 +9594,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act5fun/battleStart 的请求体（Act5FunBattleStartRequst；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act5FunBattleStartRequst {
         pub stage_id: String,
@@ -9901,7 +9610,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act6fun/battleFinish 的请求体（Act6FunBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act6FunBattleFinishRequest {
         pub data: String,
@@ -9920,7 +9628,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act6fun/battleStart 的请求体（Act6FunBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act6FunBattleStartRequest {
         pub stage_id: String,
@@ -9937,7 +9644,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act6fun/recvReward 的请求体（Act6FunReceiveRewardsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act6FunReceiveRewardsRequest {
         pub reward_id: String,
@@ -9954,7 +9660,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act7fun/battleFinish 的请求体（Act7FunBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act7FunBattleFinishRequest {
         pub data: String,
@@ -9973,7 +9678,6 @@ pub mod request {
         }
     }
 
-    /// /aprilFool/act7fun/battleStart 的请求体（Act7FunBattleStartRequst；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Act7FunBattleStartRequst {
         pub stage_id: String,
@@ -9990,7 +9694,6 @@ pub mod request {
         }
     }
 
-    /// /arkodc/battleFinish 的请求体（ArkOdcBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArkOdcBattleFinishRequest {
         pub data: String,
@@ -10013,7 +9716,6 @@ pub mod request {
         }
     }
 
-    /// /arkodc/battleStart 的请求体（ArkOdcBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArkOdcBattleStartRequest {
         pub group_id: String,
@@ -10034,7 +9736,6 @@ pub mod request {
         }
     }
 
-    /// /arkodc/restart 的请求体（ArkOdcTaskRestartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArkOdcTaskRestartRequest {
         pub group_id: String,
@@ -10053,7 +9754,6 @@ pub mod request {
         }
     }
 
-    /// /arkodc/savePosition 的请求体（ArkOdcTaskSavePositionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArkOdcTaskSavePositionRequest {
         pub group_id: String,
@@ -10078,7 +9778,6 @@ pub mod request {
         }
     }
 
-    /// /arkodc/triggerInteraction 的请求体（ArkOdcTriggerActionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArkOdcTriggerActionRequest {
         pub group_id: String,
@@ -10105,7 +9804,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/buyGood 的请求体（TemplateBuyGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TemplateBuyGoodRequest {
         pub shop_id: String,
@@ -10126,7 +9824,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/chooseSkin 的请求体（AutoChessChooseSkinRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessChooseSkinRequest {
         pub skin_id: String,
@@ -10143,7 +9840,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/chooseSkinVoice 的请求体（AutoChessChooseSkinVoiceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessChooseSkinVoiceRequest {
         pub skin_id: String,
@@ -10162,7 +9858,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/createTeam 的请求体（AutoChessCreateTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessCreateTeamRequest {
         pub activity_id: String,
@@ -10185,7 +9880,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/finishGuideBattle 的请求体（AutoChessTrainingBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessTrainingBattleFinishRequest {
         pub activity_id: String,
@@ -10206,7 +9900,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/getFriendCharAssistList 的请求体（AutoChessGetFriendAssistListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessGetFriendAssistListRequest {
         pub act_id: String,
@@ -10225,7 +9918,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/getGoodList 的请求体（TemplateGetGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TemplateGetGoodListRequest {
         pub shop_id: String,
@@ -10242,7 +9934,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/getSceneInfo 的请求体（ActAutoChessGetSceneInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActAutoChessGetSceneInfoRequest {
         pub act_id: String,
@@ -10261,7 +9952,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/joinTeam 的请求体（AutoChessJoinTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessJoinTeamRequest {
         pub activity_id: String,
@@ -10280,7 +9970,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/multiBattleFinish 的请求体（AutoChessMultiBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessMultiBattleFinishRequest {
         pub activity_id: String,
@@ -10303,7 +9992,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/multiBattleStart 的请求体（AutoChessMultiBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessMultiBattleStartRequest {
         pub activity_id: String,
@@ -10322,7 +10010,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/queryMatch 的请求体（AutoChessQueryMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessQueryMatchRequest {
         pub activity_id: String,
@@ -10341,7 +10028,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/quitGame 的请求体（AutoChessQuitGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessQuitGameRequest {
         pub activity_id: String,
@@ -10360,7 +10046,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/recvAccumulativePrize 的请求体（TemplateRecvAccumulativePrizeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TemplateRecvAccumulativePrizeRequest {
         pub shop_id: String,
@@ -10377,7 +10062,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/removeChessPoolChar 的请求体（AutoChessRemoveChessPoolCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessRemoveChessPoolCharRequest {
         pub act_id: String,
@@ -10396,7 +10080,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/setChessPoolAssist 的请求体（AutoChessSetFriendAssistRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSetFriendAssistRequest {
         pub act_id: String,
@@ -10417,7 +10100,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/setChessPoolDeploy 的请求体（AutoChessSetChessPoolDeployRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSetChessPoolDeployRequest {
         pub act_id: String,
@@ -10436,7 +10118,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/setChessPoolDiyChar 的请求体（AutoChessSetChessPoolDiyCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSetChessPoolDiyCharRequest {
         pub act_id: String,
@@ -10455,7 +10136,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/settleGame 的请求体（AutoChessSettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSettleGameRequest {
         pub activity_id: String,
@@ -10474,7 +10154,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/settleLike 的请求体（AutoChessSettleLikeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessSettleLikeRequest {
         pub activity_id: String,
@@ -10493,7 +10172,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/startGuideBattle 的请求体（AutoChessTrainingBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessTrainingBattleStartRequest {
         pub activity_id: String,
@@ -10512,7 +10190,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/startMatch 的请求体（AutoChessStartMatchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessStartMatchRequest {
         pub activity_id: String,
@@ -10531,7 +10208,6 @@ pub mod request {
         }
     }
 
-    /// /autoChessPerm/syncInfo 的请求体（ActAutoChessSyncInfoRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActAutoChessSyncInfoRequest {
         pub act_id: String,
@@ -10548,7 +10224,6 @@ pub mod request {
         }
     }
 
-    /// /backflow/claim 的请求体（BackflowClaimRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowClaimRequest {
         pub kind: String,
@@ -10569,7 +10244,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/autoGetReward 的请求体（BackflowV2AutoGetRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2AutoGetRewardRequest {
     }
@@ -10583,7 +10257,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/getDisposableReward 的请求体（BackflowV2GetDisposableRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2GetDisposableRewardRequest {
     }
@@ -10597,7 +10270,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/getMissionReward 的请求体（BackflowV2GetMissionRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2GetMissionRewardRequest {
         pub group_id: String,
@@ -10614,7 +10286,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/getPointReward 的请求体（BackflowV2GetPointRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2GetPointRewardRequest {
     }
@@ -10628,7 +10299,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/getShowDetail 的请求体（BackflowV2GetShowDetailRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2GetShowDetailRequest {
         pub shop_id_list: Vec<String>,
@@ -10645,7 +10315,6 @@ pub mod request {
         }
     }
 
-    /// /backflowv2/getSignInReward 的请求体（BackflowV2GetSignInRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BackflowV2GetSignInRewardRequest {
         pub index: i64,
@@ -10662,7 +10331,6 @@ pub mod request {
         }
     }
 
-    /// /background/setBackground 的请求体（SetBackgroundRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetBackgroundRequest {
         pub bg_id: String,
@@ -10679,7 +10347,6 @@ pub mod request {
         }
     }
 
-    /// /building/accelerateOrder 的请求体（BuildingTradingLaborAccelRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingTradingLaborAccelRequest {
         pub slot_id: String,
@@ -10700,7 +10367,6 @@ pub mod request {
         }
     }
 
-    /// /building/accelerateSolution 的请求体（BuildingManufactLaborAccelRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingManufactLaborAccelRequest {
         pub slot_id: String,
@@ -10719,7 +10385,6 @@ pub mod request {
         }
     }
 
-    /// /building/addPresetQueue 的请求体（BuildingAddPresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingAddPresetQueueRequest {
         pub slot_id: Option<String>,
@@ -10738,7 +10403,6 @@ pub mod request {
         }
     }
 
-    /// /building/assignChar 的请求体（BuildingAssignCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingAssignCharRequest {
         pub room_slot_id: String,
@@ -10757,7 +10421,6 @@ pub mod request {
         }
     }
 
-    /// /building/batchChangeWorkChar 的请求体（BuildingBatchChangeWorkCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBatchChangeWorkCharRequest {
         pub room_slot_id: Option<String>,
@@ -10776,7 +10439,6 @@ pub mod request {
         }
     }
 
-    /// /building/batchRestChar 的请求体（BuildingBatchChangeRestCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBatchChangeRestCharRequest {
         pub char_inst_ids: Option<Vec<i64>>,
@@ -10793,7 +10455,6 @@ pub mod request {
         }
     }
 
-    /// /building/boostRecycleRoom 的请求体（BuildingBoostRecycleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBoostRecycleRequest {
         pub room_slot_id: String,
@@ -10812,7 +10473,6 @@ pub mod request {
         }
     }
 
-    /// /building/buildRoom 的请求体（BuildingBuildRoomRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBuildRoomRequest {
         pub room_slot_id: String,
@@ -10831,7 +10491,6 @@ pub mod request {
         }
     }
 
-    /// /building/buyLabor 的请求体（BuildingBuyLaborRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBuyLaborRequest {
         pub buy_count: Option<i64>,
@@ -10852,7 +10511,6 @@ pub mod request {
         }
     }
 
-    /// /building/changeBGM 的请求体（BuildingChangeBGMRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingChangeBGMRequest {
         pub music_id: String,
@@ -10869,7 +10527,6 @@ pub mod request {
         }
     }
 
-    /// /building/changeDiySolution 的请求体（BuildingDIYChangeDIYSolutionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDIYChangeDIYSolutionRequest {
         pub room_slot_id: String,
@@ -10888,7 +10545,6 @@ pub mod request {
         }
     }
 
-    /// /building/changeManufactureSolution 的请求体（BuildingChangeManufactRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingChangeManufactRequest {
         pub room_slot_id: String,
@@ -10909,7 +10565,6 @@ pub mod request {
         }
     }
 
-    /// /building/changePresetName 的请求体（BuildingDIYRenamePresetSolutionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDIYRenamePresetSolutionRequest {
         pub solution_id: Option<i64>,
@@ -10932,7 +10587,6 @@ pub mod request {
         }
     }
 
-    /// /building/changeSaleSolution 的请求体（BuildingChangeShopRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingChangeShopRequest {
         pub room_slot_id: String,
@@ -10955,7 +10609,6 @@ pub mod request {
         }
     }
 
-    /// /building/changeStrategy 的请求体（BuildingTradingChangeStrategyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingTradingChangeStrategyRequest {
         pub slot_id: String,
@@ -10974,7 +10627,6 @@ pub mod request {
         }
     }
 
-    /// /building/cleanRoomSlot 的请求体（BuildingCleanRoomRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingCleanRoomRequest {
         pub room_slot_id: String,
@@ -10991,7 +10643,6 @@ pub mod request {
         }
     }
 
-    /// /building/completeUpgradeRoom 的请求体（BuildingUpgradeCompleteRoomRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingUpgradeCompleteRoomRequest {
         pub room_slot_id: String,
@@ -11010,7 +10661,6 @@ pub mod request {
         }
     }
 
-    /// /building/completeUpgradeSpecialization 的请求体（CompleteUpgradeSpecializationRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CompleteUpgradeSpecializationRequest {
     }
@@ -11024,7 +10674,6 @@ pub mod request {
         }
     }
 
-    /// /building/confirmMessageBoardReward 的请求体（BuildingPayloadConfirmMessageBoardRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadConfirmMessageBoardRewardRequest {
     }
@@ -11038,7 +10687,6 @@ pub mod request {
         }
     }
 
-    /// /building/confirmPrivateDormIntimacy 的请求体（BuildingPayloadConfirmPrivateDormIntimacyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadConfirmPrivateDormIntimacyRequest {
         pub char_inst_id: i64,
@@ -11055,7 +10703,6 @@ pub mod request {
         }
     }
 
-    /// /building/degradeRoom 的请求体（BuildingDegradeRoomRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDegradeRoomRequest {
         pub room_slot_id: String,
@@ -11074,7 +10721,6 @@ pub mod request {
         }
     }
 
-    /// /building/deleteOrder 的请求体（BuildingTradingDeleteOrderRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingTradingDeleteOrderRequest {
         pub slot_id: String,
@@ -11093,7 +10739,6 @@ pub mod request {
         }
     }
 
-    /// /building/deleteOwnClue 的请求体（BuildingMeetingClueDeleteOwnClueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueDeleteOwnClueRequest {
         pub clue_id: Option<String>,
@@ -11112,7 +10757,6 @@ pub mod request {
         }
     }
 
-    /// /building/deletePresetQueue 的请求体（BuildingDeletePresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDeletePresetQueueRequest {
         pub slot_id: Option<String>,
@@ -11131,7 +10775,6 @@ pub mod request {
         }
     }
 
-    /// /building/deleteReceiveClue 的请求体（BuildingMeetingClueDeleteReceiveClueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueDeleteReceiveClueRequest {
         pub clue_id: Option<String>,
@@ -11150,7 +10793,6 @@ pub mod request {
         }
     }
 
-    /// /building/deliveryBatchOrder 的请求体（BuildingDeliveryBatchOrderRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDeliveryBatchOrderRequest {
         pub slot_list: Vec<String>,
@@ -11167,7 +10809,6 @@ pub mod request {
         }
     }
 
-    /// /building/deliveryOrder 的请求体（BuildingTradingDeliveryRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingTradingDeliveryRequest {
         pub slot_id: String,
@@ -11186,7 +10827,6 @@ pub mod request {
         }
     }
 
-    /// /building/editLockQueue 的请求体（BuildingSaveDormLockRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSaveDormLockRequest {
         pub lock_pos: serde_json::Value,
@@ -11207,7 +10847,6 @@ pub mod request {
         }
     }
 
-    /// /building/editPresetQueue 的请求体（BuildingEditPresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingEditPresetQueueRequest {
         pub slot_id: Option<String>,
@@ -11228,7 +10867,6 @@ pub mod request {
         }
     }
 
-    /// /building/gainAllIntimacy 的请求体（BuildingGainAllIntimacyRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGainAllIntimacyRequest {
     }
@@ -11242,7 +10880,6 @@ pub mod request {
         }
     }
 
-    /// /building/gainAssistIntimacy 的请求体（CharBuildIncAssistIntimacyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharBuildIncAssistIntimacyRequest {
         pub char_inst_id: i64,
@@ -11259,7 +10896,6 @@ pub mod request {
         }
     }
 
-    /// /building/gainIntimacy 的请求体（CharBuildIncIntimacyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharBuildIncIntimacyRequest {
         pub char_inst_id: i64,
@@ -11276,7 +10912,6 @@ pub mod request {
         }
     }
 
-    /// /building/getAssistReport 的请求体（BuildingGetAssistReportRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetAssistReportRequest {
     }
@@ -11290,7 +10925,6 @@ pub mod request {
         }
     }
 
-    /// /building/getClueBox 的请求体（BuildingGetClueBoxRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetClueBoxRequest {
     }
@@ -11304,7 +10938,6 @@ pub mod request {
         }
     }
 
-    /// /building/getClueFriendList 的请求体（BuildingGetClueFriendListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetClueFriendListRequest {
     }
@@ -11318,7 +10951,6 @@ pub mod request {
         }
     }
 
-    /// /building/getDailyClue 的请求体（BuildingMeetingClueGetDailyClueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueGetDailyClueRequest {
     }
@@ -11332,7 +10964,6 @@ pub mod request {
         }
     }
 
-    /// /building/getInfoShareReward 的请求体（BuildingMeetingClueGetInfoShareRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueGetInfoShareRewardRequest {
     }
@@ -11346,7 +10977,6 @@ pub mod request {
         }
     }
 
-    /// /building/getInfoShareVisitorsNum 的请求体（BuildingGetInfoShareVisitorsNumRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetInfoShareVisitorsNumRequest {
     }
@@ -11360,7 +10990,6 @@ pub mod request {
         }
     }
 
-    /// /building/getMeetingroomReward 的请求体（BuildingGetMeetingroomRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetMeetingroomRewardRequest {
     }
@@ -11374,7 +11003,6 @@ pub mod request {
         }
     }
 
-    /// /building/getMessageBoardContent 的请求体（BuildingPayloadGetMessageBoardContentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadGetMessageBoardContentRequest {
         pub uid: Option<String>,
@@ -11393,7 +11021,6 @@ pub mod request {
         }
     }
 
-    /// /building/getOthersMessageBoardContent 的请求体（BuildingPayloadGetOthersMessageBoardContentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadGetOthersMessageBoardContentRequest {
         pub uid: Option<String>,
@@ -11412,7 +11039,6 @@ pub mod request {
         }
     }
 
-    /// /building/getRecentVisitors 的请求体（BuildingGetRecentVisitorsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetRecentVisitorsRequest {
     }
@@ -11426,7 +11052,6 @@ pub mod request {
         }
     }
 
-    /// /building/getThumbnailUrl 的请求体（BuildingGetThumbnailUrlRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetThumbnailUrlRequest {
         pub solution_ids: Option<Vec<i64>>,
@@ -11443,7 +11068,6 @@ pub mod request {
         }
     }
 
-    /// /building/putClueToTheBoard 的请求体（BuildingMeetingCluePutClueToTheBoardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingCluePutClueToTheBoardRequest {
         pub clue_id: Option<String>,
@@ -11462,7 +11086,6 @@ pub mod request {
         }
     }
 
-    /// /building/putClueToTheBoardAuto 的请求体（BuildingMeetingClueAutoEquipCluesRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueAutoEquipCluesRequest {
     }
@@ -11476,7 +11099,6 @@ pub mod request {
         }
     }
 
-    /// /building/receiveClueToStock 的请求体（BuildingMeetingClueReceiveClueToStockRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueReceiveClueToStockRequest {
         pub clues: Option<Vec<String>>,
@@ -11495,7 +11117,6 @@ pub mod request {
         }
     }
 
-    /// /building/saveDiyPresetSolution 的请求体（BuildingDIYSavePresetSolutionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingDIYSavePresetSolutionRequest {
         pub solution_id: Option<i64>,
@@ -11520,7 +11141,6 @@ pub mod request {
         }
     }
 
-    /// /building/sendClue 的请求体（BuildingMeetingClueAutoSendClueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueAutoSendClueRequest {
         pub friend_id: Option<String>,
@@ -11541,7 +11161,6 @@ pub mod request {
         }
     }
 
-    /// /building/sendClueAuto 的请求体（BuildingMeetingClueSendClueAutoRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueSendClueAutoRequest {
     }
@@ -11555,7 +11174,6 @@ pub mod request {
         }
     }
 
-    /// /building/sendEmoji 的请求体（BuildingSendEmojiRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSendEmojiRequest {
         pub friend_id: String,
@@ -11574,7 +11192,6 @@ pub mod request {
         }
     }
 
-    /// /building/setBuildingAssist 的请求体（BuildingSetAssistRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSetAssistRequest {
         pub slot_type: i64,
@@ -11593,7 +11210,6 @@ pub mod request {
         }
     }
 
-    /// /building/setPrivateDormOwner 的请求体（BuildingPayloadSetPrivateDormOwnerRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingPayloadSetPrivateDormOwnerRequest {
         pub slot_id: String,
@@ -11614,7 +11230,6 @@ pub mod request {
         }
     }
 
-    /// /building/settleManufacture 的请求体（BuildingSettleManufactRequest；body mode nullable-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSettleManufactRequest {
         pub room_slot_ids: Option<Vec<String>>,
@@ -11633,7 +11248,6 @@ pub mod request {
         }
     }
 
-    /// /building/settleRecycleRoom 的请求体（BuildingSettleRecycleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSettleRecycleRequest {
         pub room_slot_id_list: Vec<String>,
@@ -11650,7 +11264,6 @@ pub mod request {
         }
     }
 
-    /// /building/settleSale 的请求体（BuildingSettleSaleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingSettleSaleRequest {
         pub room_slot_id_list: Option<Vec<String>>,
@@ -11667,7 +11280,6 @@ pub mod request {
         }
     }
 
-    /// /building/startInfoShare 的请求体（BuildingMeetingClueStartInfoShareRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueStartInfoShareRequest {
     }
@@ -11681,7 +11293,6 @@ pub mod request {
         }
     }
 
-    /// /building/takeClueFromBoard 的请求体（BuildingMeetingClueTakeClueFromBoardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingMeetingClueTakeClueFromBoardRequest {
         pub ty: String,
@@ -11698,7 +11309,6 @@ pub mod request {
         }
     }
 
-    /// /building/upgradeDiyLevel 的请求体（BuildingUpgradeDiyLevelRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingUpgradeDiyLevelRequest {
     }
@@ -11712,7 +11322,6 @@ pub mod request {
         }
     }
 
-    /// /building/upgradeRoom 的请求体（BuildingUpgradeRoomRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingUpgradeRoomRequest {
         pub room_slot_id: String,
@@ -11731,7 +11340,6 @@ pub mod request {
         }
     }
 
-    /// /building/upgradeSpecialization 的请求体（UpgradeSpecializationRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeSpecializationRequest {
         pub char_inst_id: Option<i64>,
@@ -11752,7 +11360,6 @@ pub mod request {
         }
     }
 
-    /// /building/useOnePresetQueue 的请求体（BuildingUsePresetQueueRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingUsePresetQueueRequest {
         pub slot_id: Option<String>,
@@ -11771,7 +11378,6 @@ pub mod request {
         }
     }
 
-    /// /building/visitBuilding 的请求体（BuildingVisitBuildingRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingVisitBuildingRequest {
         pub friend_id: String,
@@ -11788,7 +11394,6 @@ pub mod request {
         }
     }
 
-    /// /building/workshopDecomposition 的请求体（BuildingWorkshopDecompositionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingWorkshopDecompositionRequest {
         pub furni_id: String,
@@ -11807,7 +11412,6 @@ pub mod request {
         }
     }
 
-    /// /building/workshopSynthesis 的请求体（BuildingWorkshopSynthesisRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingWorkshopSynthesisRequest {
         pub formula_id: String,
@@ -11826,7 +11430,6 @@ pub mod request {
         }
     }
 
-    /// /businessCard/editNameCard 的请求体（EditNameCardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EditNameCardRequest {
         pub flag: Option<i64>,
@@ -11845,7 +11448,6 @@ pub mod request {
         }
     }
 
-    /// /businessCard/getOtherPlayerNameCard 的请求体（GetOtherPlayerNameCardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetOtherPlayerNameCardRequest {
         pub uid: String,
@@ -11862,7 +11464,6 @@ pub mod request {
         }
     }
 
-    /// /campaignV2/battleFinish 的请求体（CampaignFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CampaignFinishBattleRequest {
         pub data: Option<String>,
@@ -11885,7 +11486,6 @@ pub mod request {
         }
     }
 
-    /// /campaignV2/battleStart 的请求体（CampaignStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CampaignStartBattleRequest {
         pub stage_id: Option<String>,
@@ -11912,7 +11512,6 @@ pub mod request {
         }
     }
 
-    /// /campaignV2/battleSweep 的请求体（CampaignSweepRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CampaignSweepRequest {
         pub stage_id: String,
@@ -11933,7 +11532,6 @@ pub mod request {
         }
     }
 
-    /// /campaignV2/getBreakReward 的请求体（CampaignConfirmBreakRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CampaignConfirmBreakRewardRequest {
         pub stage_id: String,
@@ -11952,7 +11550,6 @@ pub mod request {
         }
     }
 
-    /// /campaignV2/getExMissionReward 的请求体（CampaignGetCommonMissionRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CampaignGetCommonMissionRewardRequest {
         pub id: String,
@@ -11969,7 +11566,6 @@ pub mod request {
         }
     }
 
-    /// /car/confirmBattleCar 的请求体（CarConfirmRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CarConfirmRequest {
         pub car: serde_json::Value,
@@ -11986,7 +11582,6 @@ pub mod request {
         }
     }
 
-    /// /cg/addCgCollection 的请求体（CGGalleryAddFavouriteRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CGGalleryAddFavouriteRequest {
         pub cg_id: String,
@@ -12003,7 +11598,6 @@ pub mod request {
         }
     }
 
-    /// /cg/getCgCollection 的请求体（CGGalleryGetFavouriteRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CGGalleryGetFavouriteRequest {
     }
@@ -12017,7 +11611,6 @@ pub mod request {
         }
     }
 
-    /// /cg/removeCgCollection 的请求体（CGGalleryRemoveFavouriteRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CGGalleryRemoveFavouriteRequest {
         pub cg_id: String,
@@ -12034,7 +11627,6 @@ pub mod request {
         }
     }
 
-    /// /char/changeMarkStar 的请求体（ChangeMarkStarRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeMarkStarRequest {
         pub set: serde_json::Value,
@@ -12051,7 +11643,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/addonStage/battleFinish 的请求体（AddonStageBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AddonStageBattleFinishRequest {
         pub data: Option<String>,
@@ -12070,7 +11661,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/addonStage/battleStart 的请求体（AddonStageBattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AddonStageBattleStartRequest {
         pub char_id: String,
@@ -12093,7 +11683,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/addonStory/unlock 的请求体（HandBookUnlockStoryCharBuildRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct HandBookUnlockStoryCharBuildRequest {
         pub char_id: String,
@@ -12112,7 +11701,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/batchSetCharVoiceLan 的请求体（BatchSetCharVoiceLanRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BatchSetCharVoiceLanRequest {
         pub voice_lan: String,
@@ -12129,7 +11717,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/boostPotential 的请求体（BoostPotentialRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BoostPotentialRequest {
         pub char_inst_id: i64,
@@ -12150,7 +11737,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/changeCharSkin 的请求体（ChangeCharSkinRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeCharSkinRequest {
         pub char_inst_id: i64,
@@ -12169,7 +11755,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/changeCharTemplate 的请求体（ChangeCharTemplateRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeCharTemplateRequest {
         pub char_inst_id: i64,
@@ -12188,7 +11773,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/changeSkinSpState 的请求体（ChangeCharSkinSpStateRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeCharSkinSpStateRequest {
         pub skin_id: String,
@@ -12207,7 +11791,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/completeUpgradeSpecialization 的请求体（CharBuildCompleteUpgradeSpecializationRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharBuildCompleteUpgradeSpecializationRequest {
     }
@@ -12221,7 +11804,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/evolveChar 的请求体（EvolveCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EvolveCharRequest {
         pub char_inst_id: i64,
@@ -12240,7 +11822,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/evolveCharUseItem 的请求体（EvolveCharUseItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EvolveCharUseItemRequest {
         pub char_inst_id: i64,
@@ -12261,7 +11842,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/getSpCharMissionReward 的请求体（GetSpCharMissionRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetSpCharMissionRewardRequest {
         pub char_id: String,
@@ -12280,7 +11860,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/lockChar 的请求体（LockCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LockCharRequest {
         pub char_inst_ids: Option<Vec<i64>>,
@@ -12297,7 +11876,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/sellChar 的请求体（SellCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SellCharRequest {
         pub char_inst_ids: Option<Vec<i64>>,
@@ -12314,7 +11892,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/setCharVoiceLan 的请求体（SetCharVoiceLanRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetCharVoiceLanRequest {
         pub char_list: Vec<i64>,
@@ -12333,7 +11910,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/setDefaultSkill 的请求体（SetDefaultSkillRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetDefaultSkillRequest {
         pub char_inst_id: i64,
@@ -12352,7 +11928,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/setEquipment 的请求体（SetEquipmentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetEquipmentRequest {
         pub char_inst_id: i64,
@@ -12373,7 +11948,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/unlockEquipment 的请求体（UnlockEquipmentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UnlockEquipmentRequest {
         pub char_inst_id: i64,
@@ -12394,7 +11968,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeChar 的请求体（UpgradeCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeCharRequest {
         pub char_inst_id: i64,
@@ -12413,7 +11986,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeCharLevelMaxUseItem 的请求体（UpgradeCharLevelMaxUseItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeCharLevelMaxUseItemRequest {
         pub char_inst_id: i64,
@@ -12434,7 +12006,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeEquipment 的请求体（UpgradeEquipmentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeEquipmentRequest {
         pub char_inst_id: i64,
@@ -12457,7 +12028,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeSkill 的请求体（UpgradeSkillRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeSkillRequest {
         pub char_inst_id: i64,
@@ -12476,7 +12046,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeSpecialization 的请求体（CharBuildUpgradeSpecializationRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharBuildUpgradeSpecializationRequest {
         pub char_inst_id: Option<i64>,
@@ -12497,7 +12066,6 @@ pub mod request {
         }
     }
 
-    /// /charBuild/upgradeSpecializedSkillUseItem 的请求体（UpgradeSpecializedSkillUseItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UpgradeSpecializedSkillUseItemRequest {
         pub char_inst_id: i64,
@@ -12520,7 +12088,6 @@ pub mod request {
         }
     }
 
-    /// /charRotation/createPreset 的请求体（CharRotationCreatePresetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharRotationCreatePresetRequest {
     }
@@ -12534,7 +12101,6 @@ pub mod request {
         }
     }
 
-    /// /charRotation/deletePreset 的请求体（CharRotationDeletePresetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharRotationDeletePresetRequest {
         pub inst_id: String,
@@ -12551,7 +12117,6 @@ pub mod request {
         }
     }
 
-    /// /charRotation/setCurrent 的请求体（CharRotationSetCurrentRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharRotationSetCurrentRequest {
         pub inst_id: String,
@@ -12568,7 +12133,6 @@ pub mod request {
         }
     }
 
-    /// /charRotation/setPresetRandom 的请求体（CharRotationSetPresetRandomizedRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharRotationSetPresetRandomizedRequest {
         pub enabled: bool,
@@ -12587,7 +12151,6 @@ pub mod request {
         }
     }
 
-    /// /charRotation/updatePreset 的请求体（CharRotationUpdatePresetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharRotationUpdatePresetRequest {
         pub inst_id: String,
@@ -12608,7 +12171,6 @@ pub mod request {
         }
     }
 
-    /// /charm/setSquad 的请求体（CharmSetSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CharmSetSquadRequest {
         pub squad: Vec<String>,
@@ -12625,7 +12187,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/battleFinish 的请求体（CrisisV1BattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1BattleFinishRequest {
         pub data: Option<String>,
@@ -12642,7 +12203,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/battleStart 的请求体（CrisisV1BattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1BattleStartRequest {
         pub stage_id: String,
@@ -12669,7 +12229,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/buyGoods 的请求体（CrisisV1BuyGoodsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1BuyGoodsRequest {
         pub good_id: String,
@@ -12690,7 +12249,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/challengeRewardAll 的请求体（CrisisV1ChallengeRewardAllRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardAllRequest {
         pub season_id: Option<String>,
@@ -12709,7 +12267,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/challengeRewardPoint 的请求体（CrisisV1ChallengeRewardPointRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardPointRequest {
         pub season_id: Option<String>,
@@ -12732,7 +12289,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/challengeRewardTask 的请求体（CrisisV1ChallengeRewardTaskRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardTaskRequest {
         pub season_id: Option<String>,
@@ -12753,7 +12309,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/getAllItems 的请求体（CrisisV1GetAllItemsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1GetAllItemsRequest {
     }
@@ -12767,7 +12322,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/getGoodList 的请求体（CrisisV1GetGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1GetGoodListRequest {
     }
@@ -12781,7 +12335,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/getInfo 的请求体（CrisisV1GetInfoRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1GetInfoRequest {
         pub keys: Option<Vec<String>>,
@@ -12798,7 +12351,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/unlockMapRank 的请求体（CrisisV1UnlockMapRankRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1UnlockMapRankRequest {
         pub map_id: String,
@@ -12817,7 +12369,6 @@ pub mod request {
         }
     }
 
-    /// /crisis/unlockRune 的请求体（CrisisV1UnlockRuneRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1UnlockRuneRequest {
         pub season_id: String,
@@ -12838,7 +12389,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/battleFinish 的请求体（CrisisV2BattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2BattleFinishRequest {
         pub battle_log: Option<String>,
@@ -12859,7 +12409,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/battleStart 的请求体（CrisisV2BattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2BattleStartRequest {
         pub map_id: String,
@@ -12882,7 +12431,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/buyGood 的请求体（CrisisV2BuyGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2BuyGoodRequest {
         pub good_id: String,
@@ -12903,7 +12451,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/confirmMissions 的请求体（CrisisV2GetMissionRewardsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2GetMissionRewardsRequest {
         pub map_id: Option<String>,
@@ -12922,7 +12469,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/getGoodList 的请求体（CrisisV2GetGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2GetGoodListRequest {
     }
@@ -12936,7 +12482,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/getInfo 的请求体（CrisisV2GetInfoRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2GetInfoRequest {
     }
@@ -12950,7 +12495,6 @@ pub mod request {
         }
     }
 
-    /// /crisisV2/getSnapshot 的请求体（CrisisV2GetSnapshotRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV2GetSnapshotRequest {
     }
@@ -12964,7 +12508,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/branch 的请求体（DeepSeaChangeTechBranchRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaChangeTechBranchRequest {
         pub group_id: String,
@@ -12983,7 +12526,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/choice 的请求体（DeepSeaSelectChoiceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaSelectChoiceRequest {
         pub group_id: String,
@@ -13006,7 +12548,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/event 的请求体（DeepSeaReadEventRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaReadEventRequest {
         pub group_id: String,
@@ -13029,7 +12570,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/node 的请求体（DeepSeaActivateNodeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaActivateNodeRequest {
         pub group_id: String,
@@ -13050,7 +12590,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/place 的请求体（DeepSeaDiscoverPlaceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaDiscoverPlaceRequest {
         pub group_id: String,
@@ -13069,7 +12608,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/story 的请求体（DeepSeaCompleteStoryRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaCompleteStoryRequest {
         pub group_id: String,
@@ -13092,7 +12630,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/techTreeActive 的请求体（DeepSeaActiveTechTreeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaActiveTechTreeRequest {
         pub group_id: String,
@@ -13111,7 +12648,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/techTreeUnlock 的请求体（DeepSeaUnlockTechTreeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaUnlockTechTreeRequest {
         pub group_id: String,
@@ -13134,7 +12670,6 @@ pub mod request {
         }
     }
 
-    /// /deepSea/treasure 的请求体（DeepSeaOpenTreasureRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepSeaOpenTreasureRequest {
         pub group_id: String,
@@ -13157,7 +12692,6 @@ pub mod request {
         }
     }
 
-    /// /depot/getCharGachaVoucherDetail 的请求体（VoucherCharDetailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VoucherCharDetailRequest {
         pub item_id: String,
@@ -13174,7 +12708,6 @@ pub mod request {
         }
     }
 
-    /// /depot/getMaterialVoucherDetail 的请求体（VoucherItemDetailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VoucherItemDetailRequest {
         pub item_id: String,
@@ -13191,7 +12724,6 @@ pub mod request {
         }
     }
 
-    /// /depot/getVoucherDetail 的请求体（GetVoucherDetailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetVoucherDetailRequest {
         pub item_id: String,
@@ -13210,7 +12742,6 @@ pub mod request {
         }
     }
 
-    /// /depot/useCharGachaVoucher 的请求体（UseCharGachaVoucherRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseCharGachaVoucherRequest {
         pub item_id: String,
@@ -13229,7 +12760,6 @@ pub mod request {
         }
     }
 
-    /// /depot/useFullPotentialItem 的请求体（UseFullPotentialItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseFullPotentialItemRequest {
         pub item_id: String,
@@ -13250,7 +12780,6 @@ pub mod request {
         }
     }
 
-    /// /depot/useMaterialVoucher 的请求体（UseMaterialVoucherRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseMaterialVoucherRequest {
         pub item_id: String,
@@ -13271,7 +12800,6 @@ pub mod request {
         }
     }
 
-    /// /depot/useOptionVoucher 的请求体（UseOptionalVoucherRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseOptionalVoucherRequest {
         pub item_id: String,
@@ -13294,7 +12822,6 @@ pub mod request {
         }
     }
 
-    /// /depot/voucherGacha 的请求体（VoucherGachaDetailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VoucherGachaDetailRequest {
         pub item_id: String,
@@ -13315,7 +12842,6 @@ pub mod request {
         }
     }
 
-    /// /explore/confirmMission 的请求体（ExploreClaimSingleMissionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreClaimSingleMissionRequest {
         pub id: String,
@@ -13332,7 +12858,6 @@ pub mod request {
         }
     }
 
-    /// /explore/confirmMissionList 的请求体（ExploreClaimAllMissionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreClaimAllMissionRequest {
         pub id_list: Vec<String>,
@@ -13349,7 +12874,6 @@ pub mod request {
         }
     }
 
-    /// /explore/confirmPassTarget 的请求体（ExploreConfirmPassTargetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreConfirmPassTargetRequest {
     }
@@ -13363,7 +12887,6 @@ pub mod request {
         }
     }
 
-    /// /explore/giveUpGame 的请求体（ExploreGiveUpGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreGiveUpGameRequest {
     }
@@ -13377,7 +12900,6 @@ pub mod request {
         }
     }
 
-    /// /explore/selectEventChoice 的请求体（ExploreSelectEventOptionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreSelectEventOptionRequest {
         pub index: i64,
@@ -13394,7 +12916,6 @@ pub mod request {
         }
     }
 
-    /// /explore/selectInitGroup 的请求体（ExploreSelectInitGroupRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreSelectInitGroupRequest {
         pub group_id: String,
@@ -13413,7 +12934,6 @@ pub mod request {
         }
     }
 
-    /// /explore/selectTargetChoice 的请求体（ExploreSelectTargetOptionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreSelectTargetOptionRequest {
         pub index: i64,
@@ -13430,7 +12950,6 @@ pub mod request {
         }
     }
 
-    /// /explore/settleGame 的请求体（ExploreSettleGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExploreSettleGameRequest {
     }
@@ -13444,7 +12963,6 @@ pub mod request {
         }
     }
 
-    /// /firework/changeAnimal 的请求体（FireworkChangeAnimalRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkChangeAnimalRequest {
         pub animal: String,
@@ -13463,7 +12981,6 @@ pub mod request {
         }
     }
 
-    /// /firework/savePlateSlots 的请求体（FireworkSavePlateSlotRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkSavePlateSlotRequest {
         pub group_id: Option<String>,
@@ -13482,7 +12999,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/advancedGacha 的请求体（AdvancedGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AdvancedGachaRequest {
         pub pool_id: String,
@@ -13503,7 +13019,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/boostNormalGacha 的请求体（BoostNormalGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BoostNormalGachaRequest {
         pub slot_id: i64,
@@ -13522,7 +13037,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/buyRecruitSlot 的请求体（BuyRecruitSlotRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyRecruitSlotRequest {
         pub slot_id: i64,
@@ -13539,7 +13053,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/cancelNormalGacha 的请求体（CancelNormalGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CancelNormalGachaRequest {
         pub slot_id: i64,
@@ -13556,7 +13069,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/choosePoolUp 的请求体（ChoosePoolUpRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChoosePoolUpRequest {
         pub pool_id: String,
@@ -13575,7 +13087,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/finishNormalGacha 的请求体（FinishNormalGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FinishNormalGachaRequest {
         pub slot_id: i64,
@@ -13592,7 +13103,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/getFreeChar 的请求体（GetFreeCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFreeCharRequest {
         pub pool_id: String,
@@ -13609,7 +13119,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/getPoolDetail 的请求体（GetDetailGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetDetailGachaRequest {
         pub pool_id: String,
@@ -13628,7 +13137,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/normalGacha 的请求体（NormalGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NormalGachaRequest {
         pub slot_id: i64,
@@ -13651,7 +13159,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/refreshTags 的请求体（RefreshTagsGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RefreshTagsGachaRequest {
         pub slot_id: i64,
@@ -13668,7 +13175,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/syncNormalGacha 的请求体（SyncNormalGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SyncNormalGachaRequest {
     }
@@ -13682,7 +13188,6 @@ pub mod request {
         }
     }
 
-    /// /gacha/tenAdvancedGacha 的请求体（TenAdvancedGachaRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TenAdvancedGachaRequest {
         pub pool_id: String,
@@ -13703,7 +13208,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/changeMagazineSquad 的请求体（ArtMagazineChangeMagazineSquadRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineChangeMagazineSquadRequest {
         pub squad: Option<Vec<Option<String>>>,
@@ -13720,7 +13224,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/getCollectionRewards 的请求体（ArtMagazineGetCollectionRewardsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetCollectionRewardsRequest {
         pub set_id: Option<String>,
@@ -13739,7 +13242,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/getFirstRewards 的请求体（ArtMagazineGetFirstRewardsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetFirstRewardsRequest {
     }
@@ -13753,7 +13255,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/getThumbnailUrl 的请求体（ArtMagazineGetThumbnailUrlRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetThumbnailUrlRequest {
         pub id_list: Option<Vec<String>>,
@@ -13770,7 +13271,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/saveDiyMagazineV1 的请求体（ArtMagazineSaveDiyMagazineV1Request；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineSaveDiyMagazineV1Request {
         pub magazine: serde_json::Value,
@@ -13789,7 +13289,6 @@ pub mod request {
         }
     }
 
-    /// /gallery/saveDiyMagazineV2 的请求体（ArtMagazineSaveDiyMagazineV2Request；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineSaveDiyMagazineV2Request {
         pub magazine: serde_json::Value,
@@ -13806,7 +13305,6 @@ pub mod request {
         }
     }
 
-    /// /homeTheme/change 的请求体（HomeThemeChangeRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct HomeThemeChangeRequest {
         pub theme_id: String,
@@ -13823,7 +13321,6 @@ pub mod request {
         }
     }
 
-    /// /invite/processInvite 的请求体（ProcessInviteRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ProcessInviteRequest {
         pub invite_id: Option<String>,
@@ -13848,7 +13345,6 @@ pub mod request {
         }
     }
 
-    /// /invite/refreshInviteList 的请求体（InvitedRefreshRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InvitedRefreshRequest {
         pub invite_id: Option<String>,
@@ -13867,7 +13363,6 @@ pub mod request {
         }
     }
 
-    /// /invite/sendInvite 的请求体（InviteRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InviteRequest {
         pub invite_id: Option<String>,
@@ -13888,7 +13383,6 @@ pub mod request {
         }
     }
 
-    /// /invite/switchInviteAccept 的请求体（InvitedSettingRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct InvitedSettingRequest {
         pub invite_id: Option<String>,
@@ -13909,7 +13403,6 @@ pub mod request {
         }
     }
 
-    /// /mail/getMetaInfoList 的请求体（GetMetaInfoListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetMetaInfoListRequest {
         pub from: Option<i64>,
@@ -13926,7 +13419,6 @@ pub mod request {
         }
     }
 
-    /// /mail/listMailBox 的请求体（ListMailBoxRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ListMailBoxRequest {
         pub mail_id_list: Option<Vec<i64>>,
@@ -13947,7 +13439,6 @@ pub mod request {
         }
     }
 
-    /// /mail/receiveAllMail 的请求体（ReceiveAllMailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveAllMailRequest {
         pub mail_id_list: Option<Vec<i64>>,
@@ -13968,7 +13459,6 @@ pub mod request {
         }
     }
 
-    /// /mail/receiveMail 的请求体（ReceiveMailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveMailRequest {
         pub mail_id: i64,
@@ -13987,7 +13477,6 @@ pub mod request {
         }
     }
 
-    /// /mail/removeAllReceivedMail 的请求体（RemoveAllRecievedMailRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RemoveAllRecievedMailRequest {
         pub mail_id_list: Option<Vec<i64>>,
@@ -14008,7 +13497,6 @@ pub mod request {
         }
     }
 
-    /// /mailCollection/getList 的请求体（MailCollectionGetListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MailCollectionGetListRequest {
     }
@@ -14022,7 +13510,6 @@ pub mod request {
         }
     }
 
-    /// /mainline/confirmCharVoiceRecordReward 的请求体（MissionArchiveClaimNodeRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MissionArchiveClaimNodeRewardRequest {
         pub topic_id: String,
@@ -14041,7 +13528,6 @@ pub mod request {
         }
     }
 
-    /// /mainline/enterCharVoiceRecord 的请求体（MissionArchiveClaimEntryRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MissionArchiveClaimEntryRewardRequest {
         pub topic_id: String,
@@ -14058,7 +13544,6 @@ pub mod request {
         }
     }
 
-    /// /mainlineClue/getRewards 的请求体（Anniv7thGetRewardsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Anniv7thGetRewardsRequest {
         pub ids: Vec<String>,
@@ -14075,7 +13560,6 @@ pub mod request {
         }
     }
 
-    /// /mainlineClue/readClue 的请求体（Anniv7thReadClueRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Anniv7thReadClueRequest {
         pub id: String,
@@ -14092,7 +13576,6 @@ pub mod request {
         }
     }
 
-    /// /mainlineClue/unlockClue 的请求体（Anniv7thUnlockClueRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Anniv7thUnlockClueRequest {
         pub id: String,
@@ -14109,7 +13592,6 @@ pub mod request {
         }
     }
 
-    /// /medal/rewardMedal 的请求体（GetRewardMedalRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetRewardMedalRequest {
         pub medal_id: String,
@@ -14128,7 +13610,6 @@ pub mod request {
         }
     }
 
-    /// /medal/setCustomData 的请求体（MedalSetCustomDataRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MedalSetCustomDataRequest {
         pub index: Option<String>,
@@ -14147,7 +13628,6 @@ pub mod request {
         }
     }
 
-    /// /mission/autoConfirmMissions 的请求体（AutoConfirmMissionsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoConfirmMissionsRequest {
         pub mission_type: String,
@@ -14164,7 +13644,6 @@ pub mod request {
         }
     }
 
-    /// /mission/confirmMission 的请求体（ConfirmMissionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmMissionRequest {
         pub mission_id: String,
@@ -14181,7 +13660,6 @@ pub mod request {
         }
     }
 
-    /// /mission/confirmMissionGroup 的请求体（ConfirmMissionGroupRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmMissionGroupRequest {
         pub mission_group_id: String,
@@ -14198,7 +13676,6 @@ pub mod request {
         }
     }
 
-    /// /mission/confirmMissionList 的请求体（ConfirmMissionListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmMissionListRequest {
         pub mission_ids: Option<Vec<String>>,
@@ -14215,7 +13692,6 @@ pub mod request {
         }
     }
 
-    /// /mission/confirmMultiGroupMissionList 的请求体（TemplateActivityConfirmMissionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TemplateActivityConfirmMissionRequest {
         pub mission_ids: Option<Vec<String>>,
@@ -14234,7 +13710,6 @@ pub mod request {
         }
     }
 
-    /// /mission/exchangeMissionRewards 的请求体（ExchangeMissionRewardsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExchangeMissionRewardsRequest {
         pub target_rewards_id: String,
@@ -14251,7 +13726,6 @@ pub mod request {
         }
     }
 
-    /// /npcAudio/changeLan 的请求体（NpcAudioChangeLanRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NpcAudioChangeLanRequest {
         pub id: String,
@@ -14270,7 +13744,6 @@ pub mod request {
         }
     }
 
-    /// /online/v1/loginout 的请求体（OnlineLoginoutRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OnlineLoginoutRequest {
         pub token: String,
@@ -14289,7 +13762,6 @@ pub mod request {
         }
     }
 
-    /// /openServerV3/getCheckInReward 的请求体（OpenServerV3GetCheckInRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OpenServerV3GetCheckInRewardRequest {
         pub index: Option<i64>,
@@ -14306,7 +13778,6 @@ pub mod request {
         }
     }
 
-    /// /openServerV3/getMilestoneReward 的请求体（OpenServerV3GetMilestoneRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OpenServerV3GetMilestoneRewardRequest {
         pub levels: Option<Vec<i64>>,
@@ -14323,7 +13794,6 @@ pub mod request {
         }
     }
 
-    /// /pay/confirmOrder 的请求体（PayConfirmOrderRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayConfirmOrderRequest {
         pub order_id: String,
@@ -14342,7 +13812,6 @@ pub mod request {
         }
     }
 
-    /// /pay/confirmOrderAppstore 的请求体（PayConfirmOrderAppstoreRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayConfirmOrderAppstoreRequest {
     }
@@ -14356,7 +13825,6 @@ pub mod request {
         }
     }
 
-    /// /pay/confirmOrderAppstoreNew 的请求体（PayConfirmOrderAppstoreNewRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayConfirmOrderAppstoreNewRequest {
     }
@@ -14370,7 +13838,6 @@ pub mod request {
         }
     }
 
-    /// /pay/createOrder 的请求体（PayCreateOrderRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayCreateOrderRequest {
         pub store_id: i64,
@@ -14393,7 +13860,6 @@ pub mod request {
         }
     }
 
-    /// /pay/createOrderAppstore 的请求体（PayCreateOrderAppstoreRequest；body mode lenient）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayCreateOrderAppstoreRequest {
     }
@@ -14407,7 +13873,6 @@ pub mod request {
         }
     }
 
-    /// /pay/createOrderV2 的请求体（PayCreateOrderV2Request；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayCreateOrderV2Request {
         pub store_id: i64,
@@ -14430,7 +13895,6 @@ pub mod request {
         }
     }
 
-    /// /pay/getUnconfirmedOrderIdList 的请求体（PayGetUnconfirmedOrderIdListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayGetUnconfirmedOrderIdListRequest {
     }
@@ -14444,7 +13908,6 @@ pub mod request {
         }
     }
 
-    /// /pay/pollUnconfirmedOrders 的请求体（PayPollUnconfirmedOrdersRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PayPollUnconfirmedOrdersRequest {
     }
@@ -14458,7 +13921,6 @@ pub mod request {
         }
     }
 
-    /// /performanceStory/startStory 的请求体（PerformanceStoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PerformanceStoryRequest {
         pub story_id: String,
@@ -14475,7 +13937,6 @@ pub mod request {
         }
     }
 
-    /// /pixelArt/review 的请求体（ActArkhubReviewPixelArtRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubReviewPixelArtRequest {
         pub items: serde_json::Value,
@@ -14492,7 +13953,6 @@ pub mod request {
         }
     }
 
-    /// /quest/battleContinue 的请求体（QuestBattleContinueRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct QuestBattleContinueRequest {
         pub data: String,
@@ -14511,7 +13971,6 @@ pub mod request {
         }
     }
 
-    /// /quest/battleFinish 的请求体（DefaultFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefaultFinishBattleRequest {
         pub data: Option<String>,
@@ -14534,7 +13993,6 @@ pub mod request {
         }
     }
 
-    /// /quest/battleStart 的请求体（DefaultStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefaultStartBattleRequest {
         pub stage_id: Option<String>,
@@ -14573,7 +14031,6 @@ pub mod request {
         }
     }
 
-    /// /quest/changeSquadName 的请求体（SquadRenameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SquadRenameRequest {
         pub squad_id: Option<String>,
@@ -14592,7 +14049,6 @@ pub mod request {
         }
     }
 
-    /// /quest/confirmSixStarReward 的请求体（ConfirmSixStarRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmSixStarRewardRequest {
         pub group_id: String,
@@ -14611,7 +14067,6 @@ pub mod request {
         }
     }
 
-    /// /quest/editStageSixStarTag 的请求体（EditStageSixStarTagRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EditStageSixStarTagRequest {
         pub stage_id: String,
@@ -14630,7 +14085,6 @@ pub mod request {
         }
     }
 
-    /// /quest/finishStoryStage 的请求体（SpecialStoryStageRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SpecialStoryStageRewardRequest {
         pub stage_id: String,
@@ -14647,7 +14101,6 @@ pub mod request {
         }
     }
 
-    /// /quest/getAssistList 的请求体（GetFriendAssistCharListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFriendAssistCharListRequest {
         pub profession: String,
@@ -14668,7 +14121,6 @@ pub mod request {
         }
     }
 
-    /// /quest/getBattleReplay 的请求体（LoadBattleReplayRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LoadBattleReplayRequest {
         pub stage_id: String,
@@ -14685,7 +14137,6 @@ pub mod request {
         }
     }
 
-    /// /quest/getMainlineCache 的请求体（GetMainlineCacheRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetMainlineCacheRequest {
     }
@@ -14699,7 +14150,6 @@ pub mod request {
         }
     }
 
-    /// /quest/getMainlineRecordRewards 的请求体（ZoneRecordRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ZoneRecordRewardRequest {
         pub stage_id: Vec<String>,
@@ -14716,7 +14166,6 @@ pub mod request {
         }
     }
 
-    /// /quest/saveBattleReplay 的请求体（SaveBattleReplayRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SaveBattleReplayRequest {
         pub battle_id: String,
@@ -14735,7 +14184,6 @@ pub mod request {
         }
     }
 
-    /// /quest/squadFormation 的请求体（SquadFormationRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SquadFormationRequest {
         pub squad_id: Option<String>,
@@ -14756,7 +14204,6 @@ pub mod request {
         }
     }
 
-    /// /quest/unlockHideStage 的请求体（HiddenStageUnlockRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct HiddenStageUnlockRequest {
         pub stage_id: String,
@@ -14773,7 +14220,6 @@ pub mod request {
         }
     }
 
-    /// /quest/unlockStageFog 的请求体（UnlockStageFog；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UnlockStageFog {
         pub stage_id: String,
@@ -14790,7 +14236,6 @@ pub mod request {
         }
     }
 
-    /// /recalRune/battleFinish 的请求体（RecalRuneBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RecalRuneBattleFinishRequest {
         pub data: Option<String>,
@@ -14807,7 +14252,6 @@ pub mod request {
         }
     }
 
-    /// /recalRune/battleStart 的请求体（RecalRuneBattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RecalRuneBattleStartRequest {
         pub season_id: String,
@@ -14828,7 +14272,6 @@ pub mod request {
         }
     }
 
-    /// /recalRune/gainSeasonReward 的请求体（RecalRuneSeasonRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RecalRuneSeasonRewardRequest {
         pub season_id: String,
@@ -14847,7 +14290,6 @@ pub mod request {
         }
     }
 
-    /// /reslock/lockConsumable 的请求体（ReslockLockConsumableRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReslockLockConsumableRequest {
         pub item_id: String,
@@ -14868,7 +14310,6 @@ pub mod request {
         }
     }
 
-    /// /reslock/lockInventory 的请求体（ReslockLockInventoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReslockLockInventoryRequest {
         pub item_id: String,
@@ -14887,7 +14328,6 @@ pub mod request {
         }
     }
 
-    /// /reslock/unlockConsumable 的请求体（ReslockUnlockConsumableRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReslockUnlockConsumableRequest {
         pub item_id: String,
@@ -14908,7 +14348,6 @@ pub mod request {
         }
     }
 
-    /// /reslock/unlockInventory 的请求体（ReslockUnlockInventoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReslockUnlockInventoryRequest {
         pub item_id: String,
@@ -14927,7 +14366,6 @@ pub mod request {
         }
     }
 
-    /// /retro/getRetroPassReward 的请求体（RetroGetPassRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RetroGetPassRewardRequest {
         pub retro_id: String,
@@ -14946,7 +14384,6 @@ pub mod request {
         }
     }
 
-    /// /retro/getRetroTrailReward 的请求体（RetroTrailRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RetroTrailRewardRequest {
         pub retro_id: String,
@@ -14965,7 +14402,6 @@ pub mod request {
         }
     }
 
-    /// /retro/typeAct20side/competitionFinish 的请求体（RetroCarCompetitionFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RetroCarCompetitionFinishRequest {
         pub retro_id: String,
@@ -14986,7 +14422,6 @@ pub mod request {
         }
     }
 
-    /// /retro/typeAct20side/competitionStart 的请求体（RetroCarCompetitionStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RetroCarCompetitionStartRequest {
         pub retro_id: String,
@@ -15007,7 +14442,6 @@ pub mod request {
         }
     }
 
-    /// /retro/unlockRetroBlock 的请求体（RetroUnlockRetroBlockRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RetroUnlockRetroBlockRequest {
         pub retro_id: String,
@@ -15024,7 +14458,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/activeRecruitTicket 的请求体（Rlv2ActivateTicketRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Rlv2ActivateTicketRequest {
         pub id: String,
@@ -15041,7 +14474,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/alchemy 的请求体（RL04StartAlchemyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL04StartAlchemyRequest {
         pub fragment_index: Option<Vec<String>>,
@@ -15060,7 +14492,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/alchemyReward 的请求体（RL04ClaimAlchemyRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL04ClaimAlchemyRewardRequest {
         pub index: i64,
@@ -15077,7 +14508,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/bankWithdraw 的请求体（RoguelikeBankWithdrawRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeBankWithdrawRequest {
         pub count: Option<i64>,
@@ -15094,7 +14524,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/battleFinish 的请求体（Rlv2FinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Rlv2FinishBattleRequest {
         pub battle_log: Option<String>,
@@ -15117,7 +14546,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/battlePass/buyReward 的请求体（RoguelikeTopicBattlePassPurchaseRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicBattlePassPurchaseRequest {
         pub theme: String,
@@ -15138,7 +14566,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/battlePass/getReward 的请求体（RoguelikeTopicBpGetRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicBpGetRewardRequest {
         pub theme: String,
@@ -15157,7 +14584,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/buyGoods 的请求体（RoguelikeShopBuyGoodsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeShopBuyGoodsRequest {
         pub select: Vec<String>,
@@ -15176,7 +14602,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/chooseBattleReward 的请求体（Rlv2SelectRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Rlv2SelectRewardRequest {
         pub index: i64,
@@ -15195,7 +14620,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/chooseInitialExploreTool 的请求体（RoguelikeSelectInitialExploreToolRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialExploreToolRequest {
         pub select: String,
@@ -15212,7 +14636,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/chooseInitialRecruitSet 的请求体（RoguelikeSelectInitialRecruitSetRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialRecruitSetRequest {
         pub select: String,
@@ -15229,7 +14652,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/chooseInitialRelic 的请求体（RoguelikeSelectInitialRelicRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialRelicRequest {
         pub select: String,
@@ -15246,7 +14668,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/closeRecruitTicket 的请求体（RoguelikeCloseTicketRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeCloseTicketRequest {
         pub id: String,
@@ -15263,7 +14684,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/confirmPredict 的请求体（RoguelikeConfirmPredictRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeConfirmPredictRequest {
     }
@@ -15277,7 +14697,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/confirmZoneReward 的请求体（RoguelikeZoneRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeZoneRewardRequest {
         pub item_type: String,
@@ -15294,7 +14713,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/copper/change 的请求体（RoguelikeChangeCopperRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeChangeCopperRequest {
         pub index: Option<String>,
@@ -15311,7 +14729,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/copper/confirmDraw 的请求体（RoguelikeConfirmDrawCopperRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeConfirmDrawCopperRequest {
     }
@@ -15325,7 +14742,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/copper/gild 的请求体（RoguelikeGildRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeGildRequest {
         pub choice: Option<String>,
@@ -15344,7 +14760,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/copper/redraw 的请求体（RoguelikeRedrawCopperRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeRedrawCopperRequest {
         pub freeze_indexes: Option<Vec<String>>,
@@ -15361,7 +14776,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/createGame 的请求体（RoguelikeTopicCreateGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicCreateGameRequest {
         pub theme: String,
@@ -15386,7 +14800,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/diceChoice 的请求体（RoguelikeDiceChoiceRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeDiceChoiceRequest {
         pub choice: String,
@@ -15403,7 +14816,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/expeditionChoice 的请求体（RoguelikeExpeditionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeExpeditionRequest {
         pub choice: Option<String>,
@@ -15422,7 +14834,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/finishBattleReward 的请求体（RoguelikeFinishRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeFinishRewardRequest {
     }
@@ -15436,7 +14847,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/finishEvent 的请求体（RoguelikeFinishEventRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeFinishEventRequest {
     }
@@ -15450,7 +14860,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/game/confirmExpeditonReturn 的请求体（RoguelikeExpedReturnRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeExpedReturnRequest {
     }
@@ -15464,7 +14873,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/gameSettle 的请求体（RoguelikeTopicGameSettleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicGameSettleRequest {
     }
@@ -15478,7 +14886,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/getTicketAssistList 的请求体（RoguelikeGetTicketAssistListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeGetTicketAssistListRequest {
         pub ticket_index: String,
@@ -15497,7 +14904,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/giveUpGame 的请求体（RoguelikeTopicGiveUpGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicGiveUpGameRequest {
     }
@@ -15511,7 +14917,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/gridZone/emptyStep 的请求体（RoguelikeEmptyStepRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeEmptyStepRequest {
     }
@@ -15525,7 +14930,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/gridZone/moveAndBattleStart 的请求体（RoguelikeStepMoveToAndStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeStepMoveToAndStartBattleRequest {
         pub route: Vec<String>,
@@ -15546,7 +14950,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/gridZone/moveTo 的请求体（RoguelikeStepMoveToRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeStepMoveToRequest {
         pub route: Vec<String>,
@@ -15563,7 +14966,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/gridZone/readStepZero 的请求体（RoguelikeReadStepZeroRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeReadStepZeroRequest {
     }
@@ -15577,7 +14979,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/loseFragment 的请求体（RL04LoseFragmentRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL04LoseFragmentRequest {
         pub fragment_index: String,
@@ -15594,7 +14995,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/moveAndBattleStart 的请求体（RoguelikeStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeStartBattleRequest {
         pub to: serde_json::Value,
@@ -15615,7 +15015,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/moveTo 的请求体（RoguelikeMoveToRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeMoveToRequest {
         pub to: serde_json::Value,
@@ -15632,7 +15031,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/nodeMission/closeTip 的请求体（RoguelikeReadMissionTipRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeReadMissionTipRequest {
     }
@@ -15646,7 +15044,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/nodeMission/confirm 的请求体（RoguelikeConfirmNodeMissionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeConfirmNodeMissionRequest {
     }
@@ -15660,7 +15057,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/nodeMission/giveUp 的请求体（RoguelikeGiveUpNodeMissionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeGiveUpNodeMissionRequest {
     }
@@ -15674,7 +15070,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/normal/refreshMission 的请求体（RoguelikeTopicRefreshMissionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicRefreshMissionRequest {
         pub theme: String,
@@ -15693,7 +15088,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/normal/unlockBuff 的请求体（RoguelikeTopicUnlockBuffRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicUnlockBuffRequest {
         pub theme: String,
@@ -15712,7 +15106,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/readEndingChange 的请求体（RoguelikeReadEndingChangeRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeReadEndingChangeRequest {
     }
@@ -15726,7 +15119,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/recruitAssistChar 的请求体（RoguelikeRecruitAssistCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeRecruitAssistCharRequest {
         pub ticket_index: String,
@@ -15749,7 +15141,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/recruitChar 的请求体（Rlv2RecruitCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Rlv2RecruitCharRequest {
         pub ticket_index: String,
@@ -15768,7 +15159,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/rerollNode 的请求体（RoguelikeRollNodeRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeRollNodeRequest {
         pub node_index: String,
@@ -15785,7 +15175,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/sacrificeChoice 的请求体（RoguelikeSacrificeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSacrificeRequest {
         pub choice: Option<String>,
@@ -15804,7 +15193,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/scrap/changeVehicle 的请求体（RoguelikeChangeVehicleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeChangeVehicleRequest {
         pub scrap_inst_id: Option<String>,
@@ -15823,7 +15211,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/scrap/identify 的请求体（RoguelikeSeedIdentifyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSeedIdentifyRequest {
         pub count: i64,
@@ -15840,7 +15227,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/scrap/loseScrap 的请求体（RoguelikeDiscardScrapRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeDiscardScrapRequest {
         pub inst_id: String,
@@ -15857,7 +15243,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/selectChoice 的请求体（RoguelikeSelectChoiceRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectChoiceRequest {
         pub choice: String,
@@ -15874,7 +15259,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/setPinned 的请求体（RoguelikePinTopicRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikePinTopicRequest {
         pub id: Option<String>,
@@ -15891,7 +15275,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/setTroopCarry 的请求体（RL04SetFragmentCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL04SetFragmentCharRequest {
         pub troop_carry: Vec<String>,
@@ -15908,7 +15291,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/shopAction 的请求体（RoguelikeShopActionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeShopActionRequest {
         pub buy: Option<Vec<String>>,
@@ -15929,7 +15311,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/shopBattleStart 的请求体（RoguelikeShopBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeShopBattleRequest {
     }
@@ -15943,7 +15324,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/specialZone/leave 的请求体（RoguelikeSpecialZoneLeaveRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSpecialZoneLeaveRequest {
     }
@@ -15957,7 +15337,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/stashRecruitTicket 的请求体（RoguelikeStashTicketRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeStashTicketRequest {
         pub index: String,
@@ -15974,7 +15353,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/upgradeNode 的请求体（RoguelikeUpgradeNodeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeUpgradeNodeRequest {
         pub node_type: String,
@@ -15991,7 +15369,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/useInspiration 的请求体（RL04UseInspirationRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL04UseInspirationRequest {
         pub fragment_index: String,
@@ -16008,7 +15385,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/useStashedTicket 的请求体（RoguelikeStashedTicketUseRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeStashedTicketUseRequest {
         pub id: String,
@@ -16025,7 +15401,6 @@ pub mod request {
         }
     }
 
-    /// /rlv2/useTotem 的请求体（RL03UseTotemRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RL03UseTotemRequest {
         pub totem_index: Vec<String>,
@@ -16044,7 +15419,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/activeTicket 的请求体（RoguelikeActivateTicketRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeActivateTicketRequest {
         pub ticket_index: String,
@@ -16061,7 +15435,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/battleEnd 的请求体（RoguelikeFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeFinishBattleRequest {
         pub data: String,
@@ -16082,7 +15455,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/buyGood 的请求体（RoguelikeBuyGoodsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeBuyGoodsRequest {
         pub select: Vec<String>,
@@ -16099,7 +15471,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/chooseInitialRecruit 的请求体（RoguelikeSelectInitialRecruitRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialRecruitRequest {
         pub select: String,
@@ -16116,7 +15487,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/chooseInitialScene 的请求体（RoguelikeSelectInitialChoiceRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectInitialChoiceRequest {
         pub choice_id: String,
@@ -16133,7 +15503,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/finishNode 的请求体（RoguelikeFinishNodeRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeFinishNodeRequest {
     }
@@ -16147,7 +15516,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/recruitChar 的请求体（RoguelikeRecruitCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeRecruitCharRequest {
         pub ticket_index: String,
@@ -16166,7 +15534,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/selectReward 的请求体（RoguelikeSelectRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeSelectRewardRequest {
         pub select: serde_json::Value,
@@ -16183,7 +15550,6 @@ pub mod request {
         }
     }
 
-    /// /roguelike/upgradeChar 的请求体（RoguelikeUpgradeCharRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeUpgradeCharRequest {
         pub ticket_index: String,
@@ -16202,7 +15568,6 @@ pub mod request {
         }
     }
 
-    /// /rune/battleFinish 的请求体（RuneFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RuneFinishBattleRequest {
         pub data: Option<String>,
@@ -16223,7 +15588,6 @@ pub mod request {
         }
     }
 
-    /// /rune/battleStart 的请求体（RuneStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RuneStartBattleRequest {
         pub use_practice_ticket: Option<bool>,
@@ -16254,7 +15618,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/changeTopic 的请求体（SandboxPermChangeTopicRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxPermChangeTopicRequest {
         pub topic_id: String,
@@ -16271,7 +15634,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/pinTopic 的请求体（SandboxPermPinTopicRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxPermPinTopicRequest {
         pub topic_id: String,
@@ -16288,7 +15650,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/alchemy 的请求体（SandboxV2AlchemyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2AlchemyRequest {
         pub topic_id: String,
@@ -16309,7 +15670,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/baseUpgrade 的请求体（SandboxV2BasementUpgradeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2BasementUpgradeRequest {
         pub topic_id: String,
@@ -16326,7 +15686,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/battleFinish 的请求体（SandboxV2BattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2BattleFinishRequest {
         pub topic_id: String,
@@ -16349,7 +15708,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/battleStart 的请求体（SandboxV2BattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2BattleStartRequest {
         pub topic_id: String,
@@ -16370,7 +15728,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/build 的请求体（SandboxV2CraftRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2CraftRequest {
         pub topic_id: String,
@@ -16393,7 +15750,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/cook 的请求体（SandboxV2CookFoodRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2CookFoodRequest {
         pub topic_id: String,
@@ -16416,7 +15772,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/createGame 的请求体（SandboxV2CreateGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2CreateGameRequest {
         pub topic_id: String,
@@ -16433,7 +15788,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/discardAp 的请求体（SandboxV2DiscardApRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2DiscardApRequest {
         pub topic_id: String,
@@ -16450,7 +15804,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/eatFood 的请求体（SandboxV2DineRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2DineRequest {
         pub topic_id: String,
@@ -16471,7 +15824,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/enterChallenge 的请求体（SandboxV2StartChallengeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2StartChallengeRequest {
         pub topic_id: String,
@@ -16488,7 +15840,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/eventChoice 的请求体（SandboxV2EventChoiceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2EventChoiceRequest {
         pub topic_id: String,
@@ -16511,7 +15862,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/exitChallenge 的请求体（SandboxV2ChallengeExitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ChallengeExitRequest {
         pub topic_id: String,
@@ -16528,7 +15878,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/extract 的请求体（SandboxV2CookDrinkRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2CookDrinkRequest {
         pub topic_id: String,
@@ -16549,7 +15898,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/getChallengeReward 的请求体（SandboxV2GetChallengeRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2GetChallengeRewardRequest {
         pub topic_id: String,
@@ -16568,7 +15916,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/guideLoad 的请求体（SandboxV2GuideLoadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2GuideLoadRequest {
         pub topic_id: String,
@@ -16585,7 +15932,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/homeBuildSave 的请求体（SandboxV2ConstructOperationRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ConstructOperationRequest {
         pub topic_id: String,
@@ -16608,7 +15954,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/load 的请求体（SandboxV2ReadArchiveRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ReadArchiveRequest {
         pub topic_id: String,
@@ -16627,7 +15972,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/monthBattleStart 的请求体（SandboxV2MonthBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2MonthBattleStartRequest {
         pub topic_id: String,
@@ -16648,7 +15992,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/nextDay 的请求体（SandboxV2NextDayRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2NextDayRequest {
         pub topic_id: String,
@@ -16665,7 +16008,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/battleFinish 的请求体（SandboxV2RacingBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingBattleFinishRequest {
         pub topic_id: String,
@@ -16688,7 +16030,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/battleStart 的请求体（SandboxV2RacingBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingBattleStartRequest {
         pub topic_id: String,
@@ -16709,7 +16050,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/learnTalent 的请求体（SandboxV2RacingLearnTalentRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingLearnTalentRequest {
         pub topic_id: String,
@@ -16728,7 +16068,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/register 的请求体（SandboxV2RacingRegisterRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingRegisterRequest {
         pub topic_id: String,
@@ -16747,7 +16086,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/release 的请求体（SandboxV2RacingReleaseRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingReleaseRequest {
         pub topic_id: String,
@@ -16768,7 +16106,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/racing/saveMark 的请求体（SandboxV2RacingSaveMarkRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RacingSaveMarkRequest {
         pub topic_id: String,
@@ -16789,7 +16126,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/removeSupply 的请求体（SandboxV2RemoveSupplyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RemoveSupplyRequest {
         pub topic_id: String,
@@ -16808,7 +16144,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/riftClose 的请求体（SandboxV2RiftCloseRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RiftCloseRequest {
         pub topic_id: String,
@@ -16825,7 +16160,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/riftCreate 的请求体（SandboxV2RiftCreateRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RiftCreateRequest {
         pub topic_id: String,
@@ -16842,7 +16176,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/riftSetDifficulty 的请求体（SandboxV2RiftSetDifficultyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RiftSetDifficultyRequest {
         pub topic_id: String,
@@ -16861,7 +16194,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/riftSetTeam 的请求体（SandboxV2RiftSetTeamRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RiftSetTeamRequest {
         pub topic_id: String,
@@ -16880,7 +16212,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/riftSettle 的请求体（SandboxV2RiftSettleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2RiftSettleRequest {
         pub topic_id: String,
@@ -16897,7 +16228,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/setSquad 的请求体（SandboxV2SetSquadRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2SetSquadRequest {
         pub topic_id: String,
@@ -16920,7 +16250,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/setSupply 的请求体（SandboxV2SetSupplyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2SetSupplyRequest {
         pub topic_id: String,
@@ -16939,7 +16268,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/settleChallenge 的请求体（SandboxV2ChallengeSettleRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ChallengeSettleRequest {
         pub topic_id: String,
@@ -16956,7 +16284,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/settleDay 的请求体（SandboxV2SettleDayRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2SettleDayRequest {
         pub topic_id: String,
@@ -16973,7 +16300,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/settleGame 的请求体（SandboxV2SettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2SettleGameRequest {
         pub topic_id: String,
@@ -16990,7 +16316,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/shopBuy 的请求体（SandboxV2ShopBuyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ShopBuyRequest {
         pub topic_id: String,
@@ -17011,7 +16336,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/startMission 的请求体（SandboxV2ExpeditionRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ExpeditionRequest {
         pub topic_id: String,
@@ -17036,7 +16360,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/switchMode 的请求体（SandboxV2ExploreModeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ExploreModeRequest {
         pub topic_id: String,
@@ -17055,7 +16378,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/toLoad 的请求体（SandboxV2LoadArchiveRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2LoadArchiveRequest {
         pub topic_id: String,
@@ -17072,7 +16394,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV2/unlockTech 的请求体（SandboxV2ScienceUnlockRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV2ScienceUnlockRequest {
         pub topic_id: String,
@@ -17091,7 +16412,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/battleFinish 的请求体（SandboxV3BattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3BattleFinishRequest {
         pub topic_id: String,
@@ -17114,7 +16434,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/battleStart 的请求体（SandboxV3BattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3BattleStartRequest {
         pub topic_id: String,
@@ -17131,7 +16450,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/changeDefend 的请求体（SandboxV3ChangeDefendRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ChangeDefendRequest {
         pub topic_id: String,
@@ -17154,7 +16472,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/chooseBand 的请求体（SandboxV3ChooseBandRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ChooseBandRequest {
         pub topic_id: String,
@@ -17173,7 +16490,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/createGame 的请求体（SandboxV3CreateGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3CreateGameRequest {
         pub topic_id: String,
@@ -17194,7 +16510,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/dailyRecruit 的请求体（SandboxV3DayPassRecruitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3DayPassRecruitRequest {
         pub topic_id: String,
@@ -17215,7 +16530,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/eatFood 的请求体（SandboxV3EatFoodRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3EatFoodRequest {
         pub topic_id: String,
@@ -17238,7 +16552,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/eventChoice 的请求体（SandboxV3EventChoiceRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3EventChoiceRequest {
         pub topic_id: String,
@@ -17259,7 +16572,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/getDailyRecruitList 的请求体（SandboxV3GetDayPassRecruitListRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3GetDayPassRecruitListRequest {
         pub topic_id: String,
@@ -17278,7 +16590,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/giveUpGame 的请求体（SandboxV3GiveUpGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3GiveUpGameRequest {
         pub topic_id: String,
@@ -17295,7 +16606,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/homeEnter 的请求体（SandboxV3EnterBaseRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3EnterBaseRequest {
         pub topic_id: String,
@@ -17312,7 +16622,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/homeSave 的请求体（SandboxV3BuildOut；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3BuildOut {
         pub topic_id: String,
@@ -17339,7 +16648,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/homeShopBuy 的请求体（SandboxV3BaseShopBuyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3BaseShopBuyRequest {
         pub topic_id: String,
@@ -17360,7 +16668,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/homeShopSell 的请求体（SandboxV3BaseShopSellRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3BaseShopSellRequest {
         pub topic_id: String,
@@ -17381,7 +16688,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/homeUpgrade 的请求体（SandboxV3HomeUpgradeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3HomeUpgradeRequest {
         pub topic_id: String,
@@ -17398,7 +16704,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/initRecruit 的请求体（SandboxV3InitRecruitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3InitRecruitRequest {
         pub topic_id: String,
@@ -17419,7 +16724,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/nextDay 的请求体（SandboxV3NextDayRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3NextDayRequest {
         pub topic_id: String,
@@ -17436,7 +16740,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/productionHarvest 的请求体（SandboxV3HarvestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3HarvestRequest {
         pub topic_id: String,
@@ -17453,7 +16756,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/productionRefresh 的请求体（SandboxV3RefreshHarvestRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3RefreshHarvestRequest {
         pub topic_id: String,
@@ -17470,7 +16772,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/settleGame 的请求体（SandboxV3SettleGameRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3SettleGameRequest {
         pub topic_id: String,
@@ -17487,7 +16788,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/shopBuy 的请求体（SandboxV3ShopBuyRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ShopBuyRequest {
         pub topic_id: String,
@@ -17508,7 +16808,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/shopBuyRecruit 的请求体（SandboxV3ShopBuyRecruitRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ShopBuyRecruitRequest {
         pub topic_id: String,
@@ -17525,7 +16824,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/shopRefresh 的请求体（SandboxV3ShopRefreshRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ShopRefreshRequest {
         pub topic_id: String,
@@ -17542,7 +16840,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/shopSell 的请求体（SandboxV3ShopSellRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3ShopSellRequest {
         pub topic_id: String,
@@ -17563,7 +16860,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/switchMode 的请求体（SandboxV3SwitchModeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3SwitchModeRequest {
         pub topic_id: String,
@@ -17582,7 +16878,6 @@ pub mod request {
         }
     }
 
-    /// /sandboxPerm/sandboxV3/unlockTech 的请求体（SandboxV3UnlockTechRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SandboxV3UnlockTechRequest {
         pub topic_id: String,
@@ -17601,7 +16896,6 @@ pub mod request {
         }
     }
 
-    /// /setting/friendPrivate 的请求体（SetFriendPrivateRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetFriendPrivateRequest {
         pub new_value: i64,
@@ -17618,7 +16912,6 @@ pub mod request {
         }
     }
 
-    /// /setting/perf/setLowPower 的请求体（SetLowPowerRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetLowPowerRequest {
         pub new_value: i64,
@@ -17635,7 +16928,6 @@ pub mod request {
         }
     }
 
-    /// /share/confirmShareMission 的请求体（ConfirmShareMissionRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ConfirmShareMissionRequest {
         pub share_mission_id: String,
@@ -17652,7 +16944,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyCashGood 的请求体（BuyCashGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyCashGoodRequest {
         pub good_id: String,
@@ -17669,7 +16960,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyClassicGood 的请求体（BuyClassicGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyClassicGoodRequest {
         pub good_id: String,
@@ -17688,7 +16978,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyEPGSGood 的请求体（BuyEPGSGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyEPGSGoodRequest {
         pub good_id: String,
@@ -17707,7 +16996,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyExtraGood 的请求体（BuyExtraGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyExtraGoodRequest {
         pub good_id: String,
@@ -17726,7 +17014,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyFurniGood 的请求体（BuildingBuyFurnitureGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingBuyFurnitureGoodRequest {
         pub good_id: String,
@@ -17747,7 +17034,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyFurniGroup 的请求体（BuyFurnGroupRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyFurnGroupRequest {
         pub group_id: Option<String>,
@@ -17768,7 +17054,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyGPGood 的请求体（BuyGPGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyGPGoodRequest {
         pub good_id: String,
@@ -17787,7 +17072,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyGPGoodWithTicket 的请求体（BuyGpGoodWithTicketRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyGpGoodWithTicketRequest {
         pub good_id: String,
@@ -17806,7 +17090,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyGachaSkinGood 的请求体（BuyBlindboxRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyBlindboxRequest {
         pub good_id: String,
@@ -17823,7 +17106,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyHighGood 的请求体（BuyHighGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyHighGoodRequest {
         pub good_id: String,
@@ -17842,7 +17124,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyLMTGSGood 的请求体（BuyLMTGSGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyLMTGSGoodRequest {
         pub good_id: String,
@@ -17861,7 +17142,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyLowGood 的请求体（BuyLowGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyLowGoodRequest {
         pub good_id: String,
@@ -17880,7 +17160,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buyRepGood 的请求体（BuyREPGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyREPGoodRequest {
         pub good_id: String,
@@ -17899,7 +17178,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buySkinGood 的请求体（BuySkinGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuySkinGoodRequest {
         pub good_id: String,
@@ -17920,7 +17198,6 @@ pub mod request {
         }
     }
 
-    /// /shop/buySocialGood 的请求体（BuySocialGoodRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuySocialGoodRequest {
         pub good_id: String,
@@ -17939,7 +17216,6 @@ pub mod request {
         }
     }
 
-    /// /shop/checkForbidden 的请求体（PlayerSyncParam；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PlayerSyncParam {
     }
@@ -17953,7 +17229,6 @@ pub mod request {
         }
     }
 
-    /// /shop/decomposeClassicPotentialItem 的请求体（DecomposeClassicPotentialItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DecomposeClassicPotentialItemRequest {
         pub char_inst_id_list: Vec<String>,
@@ -17970,7 +17245,6 @@ pub mod request {
         }
     }
 
-    /// /shop/decomposePotentialItem 的请求体（DecomposePotentialItemRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DecomposePotentialItemRequest {
         pub char_inst_id_list: Vec<String>,
@@ -17987,7 +17261,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getCashGoodList 的请求体（GetCashGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetCashGoodListRequest {
     }
@@ -18001,7 +17274,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getCashGoodPurchaseResult 的请求体（ShopCashGoodPurchaseRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ShopCashGoodPurchaseRequest {
     }
@@ -18015,7 +17287,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getClassicGoodList 的请求体（GetClassicGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetClassicGoodListRequest {
     }
@@ -18029,7 +17300,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getEPGSGoodList 的请求体（GetEPGSGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetEPGSGoodListRequest {
     }
@@ -18043,7 +17313,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getExtraGoodList 的请求体（GetExtraGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetExtraGoodListRequest {
     }
@@ -18057,7 +17326,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getFurniGoodList 的请求体（GetFurniGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFurniGoodListRequest {
     }
@@ -18071,7 +17339,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getGPGoodList 的请求体（GetGPGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetGPGoodListRequest {
     }
@@ -18085,7 +17352,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getGoodPurchaseState 的请求体（GetGoodPurchaseStateRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetGoodPurchaseStateRequest {
         pub good_id_map: serde_json::Value,
@@ -18102,7 +17368,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getHighGoodList 的请求体（GetHighGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetHighGoodListRequest {
     }
@@ -18116,7 +17381,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getLMTGSGoodList 的请求体（GetLMTGSGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetLMTGSGoodListRequest {
     }
@@ -18130,7 +17394,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getLowGoodList 的请求体（GetLowGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetLowGoodListRequest {
     }
@@ -18144,7 +17407,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getRepGoodList 的请求体（GetREPGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetREPGoodListRequest {
     }
@@ -18158,7 +17420,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getSkinGoodList 的请求体（GetSkinGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetSkinGoodListRequest {
         pub char_id_list: Option<Vec<String>>,
@@ -18175,7 +17436,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getSocialGoodList 的请求体（GetSocialGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetSocialGoodListRequest {
     }
@@ -18189,7 +17449,6 @@ pub mod request {
         }
     }
 
-    /// /shop/getVoucherSkinGoodList 的请求体（GetVoucherSkinGoodListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetVoucherSkinGoodListRequest {
     }
@@ -18203,7 +17462,6 @@ pub mod request {
         }
     }
 
-    /// /shop/useVoucherSkin 的请求体（VoucherSkinUseRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VoucherSkinUseRequest {
         pub good_id: String,
@@ -18226,7 +17484,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/avgItemCardGain 的请求体（SiracusaMapAvgItemCardGainRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaMapAvgItemCardGainRequest {
         pub group_id: String,
@@ -18247,7 +17504,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/avgOptionSelect 的请求体（SiracusaMapAvgOptionSelectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaMapAvgOptionSelectRequest {
         pub group_id: String,
@@ -18268,7 +17524,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/avgTaskFinish 的请求体（SiracusaMapAvgTaskFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaMapAvgTaskFinishRequest {
         pub group_id: String,
@@ -18287,7 +17542,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/cardSelect 的请求体（SiracusaMapCharCardSelectRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaMapCharCardSelectRequest {
         pub group_id: String,
@@ -18306,7 +17560,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/operaCommentLike 的请求体（SiracusaMapOperaCommentLikeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaMapOperaCommentLikeRequest {
         pub group_id: String,
@@ -18327,7 +17580,6 @@ pub mod request {
         }
     }
 
-    /// /siracusaMap/taskRingGainReward 的请求体（SiracusaTaskRingGainRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SiracusaTaskRingGainRewardRequest {
         pub group_id: String,
@@ -18346,7 +17598,6 @@ pub mod request {
         }
     }
 
-    /// /social/deleteFriend 的请求体（DeleteFriendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeleteFriendRequest {
         pub friend_id: Option<String>,
@@ -18363,7 +17614,6 @@ pub mod request {
         }
     }
 
-    /// /social/getFriendAndRequestSendList 的请求体（GetFriendAndRequestSendListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFriendAndRequestSendListRequest {
     }
@@ -18377,7 +17627,6 @@ pub mod request {
         }
     }
 
-    /// /social/getFriendList 的请求体（GetFriendListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFriendListRequest {
         pub id_list: Option<Vec<String>>,
@@ -18394,7 +17643,6 @@ pub mod request {
         }
     }
 
-    /// /social/getFriendRequestList 的请求体（GetFriendRequestListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetFriendRequestListRequest {
         pub id_list: Option<Vec<String>>,
@@ -18411,7 +17659,6 @@ pub mod request {
         }
     }
 
-    /// /social/getNameCardWithStatus 的请求体（GetNameCardWithStatusRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetNameCardWithStatusRequest {
         pub uid: String,
@@ -18428,7 +17675,6 @@ pub mod request {
         }
     }
 
-    /// /social/getSortListInfo 的请求体（GetSortListInfoRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetSortListInfoRequest {
         pub service_type: i64,
@@ -18449,7 +17695,6 @@ pub mod request {
         }
     }
 
-    /// /social/processFriendRequest 的请求体（ProcessFriendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ProcessFriendRequest {
         pub friend_id: String,
@@ -18468,7 +17713,6 @@ pub mod request {
         }
     }
 
-    /// /social/receiveSocialPoint 的请求体（ReceiveSocialPointRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveSocialPointRequest {
     }
@@ -18482,7 +17726,6 @@ pub mod request {
         }
     }
 
-    /// /social/searchPlayer 的请求体（SearchPlayerRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SearchPlayerRequest {
         pub id_list: Option<Vec<String>>,
@@ -18499,7 +17742,6 @@ pub mod request {
         }
     }
 
-    /// /social/sendFriendRequest 的请求体（SendFriendRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SendFriendRequest {
         pub friend_id: Option<String>,
@@ -18516,7 +17758,6 @@ pub mod request {
         }
     }
 
-    /// /social/setAssistCharList 的请求体（SetAssistCharListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetAssistCharListRequest {
         pub assist_char_list: serde_json::Value,
@@ -18533,7 +17774,6 @@ pub mod request {
         }
     }
 
-    /// /social/setCardShowMedal 的请求体（SetCardShowMedalRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetCardShowMedalRequest {
         pub medal_board_list: serde_json::Value,
@@ -18556,7 +17796,6 @@ pub mod request {
         }
     }
 
-    /// /social/setFriendAlias 的请求体（SetFriendAliasRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetFriendAliasRequest {
         pub friend_id: Option<String>,
@@ -18575,7 +17814,6 @@ pub mod request {
         }
     }
 
-    /// /social/setStarFriendList 的请求体（SetStarFriendListRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetStarFriendListRequest {
         pub id_list: Option<Vec<String>>,
@@ -18592,7 +17830,6 @@ pub mod request {
         }
     }
 
-    /// /story/finishStory 的请求体（FinishStoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FinishStoryRequest {
         pub story_id: String,
@@ -18609,7 +17846,6 @@ pub mod request {
         }
     }
 
-    /// /storyreview/markStoryAcceKnown 的请求体（MarkStoryAcceKnownRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MarkStoryAcceKnownRequest {
     }
@@ -18623,7 +17859,6 @@ pub mod request {
         }
     }
 
-    /// /storyreview/readStory 的请求体（ReadStoryRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReadStoryRequest {
         pub story_id: String,
@@ -18640,7 +17875,6 @@ pub mod request {
         }
     }
 
-    /// /storyreview/rewardGroup 的请求体（StoryReviewRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StoryReviewRewardRequest {
         pub group_id: String,
@@ -18657,7 +17891,6 @@ pub mod request {
         }
     }
 
-    /// /storyreview/trailReward 的请求体（StoryReviewGetTrialRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StoryReviewGetTrialRewardRequest {
         pub group_id: String,
@@ -18676,7 +17909,6 @@ pub mod request {
         }
     }
 
-    /// /storyreview/unlockStoryByCoin 的请求体（UnlockReviewByCoinRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UnlockReviewByCoinRequest {
         pub story_id: String,
@@ -18693,7 +17925,6 @@ pub mod request {
         }
     }
 
-    /// /survey/startSurvey 的请求体（StartSurveyRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StartSurveyRequest {
         pub survey_id: String,
@@ -18710,7 +17941,6 @@ pub mod request {
         }
     }
 
-    /// /templateTrap/setTrapSquad 的请求体（SetTemplateTrapRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetTemplateTrapRequest {
         pub trap_domain_id: Option<String>,
@@ -18729,7 +17959,6 @@ pub mod request {
         }
     }
 
-    /// /tower/battleFinish 的请求体（ClimbTowerBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerBattleFinishRequest {
         pub data: String,
@@ -18746,7 +17975,6 @@ pub mod request {
         }
     }
 
-    /// /tower/battleStart 的请求体（ClimbTowerBattleStartRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerBattleStartRequest {
         pub stage_id: String,
@@ -18763,7 +17991,6 @@ pub mod request {
         }
     }
 
-    /// /tower/chooseSubGodCard 的请求体（ClimbTowerRecruitSubGodCardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerRecruitSubGodCardRequest {
         pub sub_god_card_id: String,
@@ -18780,7 +18007,6 @@ pub mod request {
         }
     }
 
-    /// /tower/createGame 的请求体（ClimbTowerCreateGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerCreateGameRequest {
         pub tower: String,
@@ -18799,7 +18025,6 @@ pub mod request {
         }
     }
 
-    /// /tower/initCard 的请求体（ClimbTowerInitSquadRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerInitSquadRequest {
         pub slots: serde_json::Value,
@@ -18818,7 +18043,6 @@ pub mod request {
         }
     }
 
-    /// /tower/initGame 的请求体（ClimbTowerInitGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerInitGameRequest {
         pub strategy: String,
@@ -18837,7 +18061,6 @@ pub mod request {
         }
     }
 
-    /// /tower/initGodCard 的请求体（ClimbTowerInitGodCardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerInitGodCardRequest {
         pub god_card_id: String,
@@ -18854,7 +18077,6 @@ pub mod request {
         }
     }
 
-    /// /tower/layerReward 的请求体（ClimbTowerLayerFirstPassRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerLayerFirstPassRewardRequest {
         pub tower: Option<String>,
@@ -18873,7 +18095,6 @@ pub mod request {
         }
     }
 
-    /// /tower/recruit 的请求体（ClimbTowerHalftimeRecruitRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerHalftimeRecruitRequest {
         pub group_id: Option<String>,
@@ -18894,7 +18115,6 @@ pub mod request {
         }
     }
 
-    /// /tower/seasonMissonsAward 的请求体（ClimbTowerSeasonMissionAwardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerSeasonMissionAwardRequest {
         pub mission_ids: serde_json::Value,
@@ -18911,7 +18131,6 @@ pub mod request {
         }
     }
 
-    /// /tower/settleGame 的请求体（ClimbTowerSettleGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerSettleGameRequest {
     }
@@ -18925,7 +18144,6 @@ pub mod request {
         }
     }
 
-    /// /tower/sweepGame 的请求体（ClimbTowerSweepRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerSweepRequest {
         pub tower: Option<String>,
@@ -18948,7 +18166,6 @@ pub mod request {
         }
     }
 
-    /// /trainingGround/battleFinish 的请求体（TrainingCampBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TrainingCampBattleFinishRequest {
         pub data: Option<String>,
@@ -18971,7 +18188,6 @@ pub mod request {
         }
     }
 
-    /// /trainingGround/battleStart 的请求体（TrainingCampStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TrainingCampStartBattleRequest {
         pub stage_id: Option<String>,
@@ -18988,7 +18204,6 @@ pub mod request {
         }
     }
 
-    /// /troop/SpecialOperatorUnlockNode 的请求体（SpecialOperatorBoardUnlockNodeRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SpecialOperatorBoardUnlockNodeRequest {
         pub inst_id: String,
@@ -19007,7 +18222,6 @@ pub mod request {
         }
     }
 
-    /// /troop/pinSpecialOperator 的请求体（ChangePinnedSpecialOperatorRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangePinnedSpecialOperatorRequest {
         pub inst_id: Option<String>,
@@ -19024,7 +18238,6 @@ pub mod request {
         }
     }
 
-    /// /user/auth 的请求体（UserAuthRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserAuthRequest {
         pub token: Option<String>,
@@ -19041,7 +18254,6 @@ pub mod request {
         }
     }
 
-    /// /user/authenticateUserIdentity 的请求体（UserAuthenticateIdentityRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserAuthenticateIdentityRequest {
         pub token: Option<String>,
@@ -19064,7 +18276,6 @@ pub mod request {
         }
     }
 
-    /// /user/bindBirthday 的请求体（BirthdaySettingRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BirthdaySettingRequest {
         pub month: i64,
@@ -19083,7 +18294,6 @@ pub mod request {
         }
     }
 
-    /// /user/bindNickName 的请求体（BindNickNameRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BindNickNameRequest {
         pub nick_name: String,
@@ -19100,7 +18310,6 @@ pub mod request {
         }
     }
 
-    /// /user/buyAp 的请求体（BuyApRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuyApRequest {
     }
@@ -19114,7 +18323,6 @@ pub mod request {
         }
     }
 
-    /// /user/changeAvatar 的请求体（ChangeAvatarRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeAvatarRequest {
         pub avatar_type: String,
@@ -19133,7 +18341,6 @@ pub mod request {
         }
     }
 
-    /// /user/changePassword 的请求体（UserChangePasswordRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserChangePasswordRequest {
         pub token: Option<String>,
@@ -19154,7 +18361,6 @@ pub mod request {
         }
     }
 
-    /// /user/changePhone 的请求体（UserChangePhoneRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserChangePhoneRequest {
         pub token: Option<String>,
@@ -19177,7 +18383,6 @@ pub mod request {
         }
     }
 
-    /// /user/changePhoneCheck 的请求体（UserChangePhoneCheckRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserChangePhoneCheckRequest {
         pub token: Option<String>,
@@ -19194,7 +18399,6 @@ pub mod request {
         }
     }
 
-    /// /user/changeResume 的请求体（ChangeResumeRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeResumeRequest {
         pub resume: String,
@@ -19211,7 +18415,6 @@ pub mod request {
         }
     }
 
-    /// /user/changeSecretary 的请求体（ChangeSecretaryRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangeSecretaryRequest {
         pub char_inst_id: i64,
@@ -19230,7 +18433,6 @@ pub mod request {
         }
     }
 
-    /// /user/checkIdCard 的请求体（UserCheckIdCardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserCheckIdCardRequest {
         pub token: Option<String>,
@@ -19249,7 +18451,6 @@ pub mod request {
         }
     }
 
-    /// /user/checkIn 的请求体（CheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CheckInRequest {
     }
@@ -19263,7 +18464,6 @@ pub mod request {
         }
     }
 
-    /// /user/exchangeDiamondShard 的请求体（ExchangeDiamondShardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ExchangeDiamondShardRequest {
         pub count: i64,
@@ -19280,7 +18480,6 @@ pub mod request {
         }
     }
 
-    /// /user/login 的请求体（UserLoginRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserLoginRequest {
         pub account: Option<String>,
@@ -19305,7 +18504,6 @@ pub mod request {
         }
     }
 
-    /// /user/loginBySmsCode 的请求体（UserLoginBySmsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserLoginBySmsRequest {
         pub account: Option<String>,
@@ -19330,7 +18528,6 @@ pub mod request {
         }
     }
 
-    /// /user/receiveTeamCollectionReward 的请求体（ReceiveTeamCollectionRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveTeamCollectionRewardRequest {
         pub reward_id: String,
@@ -19347,7 +18544,6 @@ pub mod request {
         }
     }
 
-    /// /user/recvLongTermCheckInReward 的请求体（ReceiveLongTermCheckInRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReceiveLongTermCheckInRewardRequest {
         pub group_id: String,
@@ -19364,7 +18560,6 @@ pub mod request {
         }
     }
 
-    /// /user/register 的请求体（UserRegisterRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserRegisterRequest {
         pub account: Option<String>,
@@ -19391,7 +18586,6 @@ pub mod request {
         }
     }
 
-    /// /user/sendSmsCode 的请求体（UserSendSmsCodeRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserSendSmsCodeRequest {
         pub account: Option<String>,
@@ -19412,7 +18606,6 @@ pub mod request {
         }
     }
 
-    /// /user/updateAgreement 的请求体（UserUpdateAgreementRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserUpdateAgreementRequest {
         pub token: Option<String>,
@@ -19429,7 +18622,6 @@ pub mod request {
         }
     }
 
-    /// /user/useItem 的请求体（UseItemRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseItemRequest {
         pub item_id: String,
@@ -19450,7 +18642,6 @@ pub mod request {
         }
     }
 
-    /// /user/useItems 的请求体（UseItemsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseItemsRequest {
         pub items: serde_json::Value,
@@ -19467,7 +18658,6 @@ pub mod request {
         }
     }
 
-    /// /user/useRenameCard 的请求体（UseRenameCardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UseRenameCardRequest {
         pub item_id: String,
@@ -19488,7 +18678,6 @@ pub mod request {
         }
     }
 
-    /// /user/v1/guestLogin 的请求体（UserGuestLoginRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserGuestLoginRequest {
         pub device_id: Option<String>,
@@ -19507,7 +18696,6 @@ pub mod request {
         }
     }
 
-    /// /vecBreakV2/getSeasonRecord 的请求体（VecBreakV2SeasonRecordRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2SeasonRecordRequest {
     }
@@ -19522,11 +18710,9 @@ pub mod request {
     }
 }
 
-/// 响应体编码：字段顺序/种类来自契约，花括号与逗号由运行时统一拼。
 pub mod response {
     use crate::encode::{body, Part};
 
-    /// /account/syncPushMessage 的响应体（成功状态 200）。
     pub fn sync_push_message_body(now: i64, next: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("now", Part::I64(now)),
@@ -19536,7 +18722,6 @@ pub mod response {
         ])
     }
 
-    /// /account/syncStatus 的响应体（成功状态 200）。
     pub fn sync_status_body(ts: i64, result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
@@ -19546,7 +18731,6 @@ pub mod response {
         ])
     }
 
-    /// /act25side/battleFinish 的响应体（成功状态 200）。
     pub fn act25side_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19568,7 +18752,6 @@ pub mod response {
         ])
     }
 
-    /// /act25side/battleStart 的响应体（成功状态 200）。
     pub fn act25side_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19581,7 +18764,6 @@ pub mod response {
         ])
     }
 
-    /// /act25side/dailyRefresh 的响应体（成功状态 200）。
     pub fn act25side_daily_refresh_body(token_delta: i64, reach_recv_max: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("tokenDelta", Part::I64(token_delta)),
@@ -19590,7 +18772,6 @@ pub mod response {
         ])
     }
 
-    /// /act25side/finishInvestigation 的响应体（成功状态 200）。
     pub fn act25side_finish_investigation_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19598,7 +18779,6 @@ pub mod response {
         ])
     }
 
-    /// /act25side/harvest 的响应体（成功状态 200）。
     pub fn act25side_harvest_body(items: &[u8], additional_items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19607,14 +18787,12 @@ pub mod response {
         ])
     }
 
-    /// /act25side/investigate 的响应体（成功状态 200）。
     pub fn act25side_investigate_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /act29side/commitMelody 的响应体（成功状态 200）。
     pub fn act29side_commit_melody_body(is_correct: bool, items: &[u8], last_major_npc: &[u8], try_times: i64, open_rare: bool, daily_answer: Option<&[u8]>, answer: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("isCorrect", Part::Bool(is_correct)),
@@ -19628,14 +18806,12 @@ pub mod response {
         ])
     }
 
-    /// /act29side/startMajorInvest 的响应体（成功状态 200）。
     pub fn act29side_start_major_invest_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /act29side/syncthesize 的响应体（成功状态 200）。
     pub fn act29side_syncthesize_body(melody_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("melodyId", Part::Json(melody_id)),
@@ -19643,7 +18819,6 @@ pub mod response {
         ])
     }
 
-    /// /act36side/confirmDexNavReward 的响应体（成功状态 200）。
     pub fn act36side_confirm_dex_nav_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -19651,28 +18826,24 @@ pub mod response {
         ])
     }
 
-    /// /activity/act13side/clearFlag 的响应体（成功状态 200）。
     pub fn act13side_clear_flag_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act13side/dailyMissionAccept 的响应体（成功状态 200）。
     pub fn act13side_daily_mission_accept_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act13side/dailyMissionCancel 的响应体（成功状态 200）。
     pub fn act13side_daily_mission_cancel_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act13side/dailyMissionCommit 的响应体（成功状态 200）。
     pub fn act13side_daily_mission_commit_body(items: &[u8], prestige: &[u8], random: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19682,21 +18853,18 @@ pub mod response {
         ])
     }
 
-    /// /activity/act13side/dailyMissionRandom 的响应体（成功状态 200）。
     pub fn act13side_daily_mission_random_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act13side/dailyMissionReplace 的响应体（成功状态 200）。
     pub fn act13side_daily_mission_replace_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act13side/longMissionCommit 的响应体（成功状态 200）。
     pub fn act13side_long_mission_commit_body(items: &[u8], prestige: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19705,7 +18873,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act13side/longMissionCommitBatch 的响应体（成功状态 200）。
     pub fn act13side_long_mission_commit_batch_body(items: &[u8], prestige: &[u8], each: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19715,7 +18882,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1dp/battleFinish 的响应体（成功状态 200）。
     pub fn act_dp_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], reward_pt: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19741,7 +18907,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1dp/battleStart 的响应体（成功状态 200）。
     pub fn act_dp_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19754,7 +18919,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/battleFinish 的响应体（成功状态 200）。
     pub fn halfidle_battle_finish_body(result: i64, gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], char_lv_up: &[u8], boss_state: i64, progress: i64, milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19776,7 +18940,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/battleStart 的响应体（成功状态 200）。
     pub fn halfidle_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19785,7 +18948,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/evolveChar 的响应体（成功状态 200）。
     pub fn halfidle_evolve_char_body(char_id: &[u8], current_evolve_phase: i64, item: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("charId", Part::Json(char_id)),
@@ -19796,7 +18958,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/harvest 的响应体（成功状态 200）。
     pub fn halfidle_harvest_body(milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("milestoneAdd", Part::I64(milestone_add)),
@@ -19806,7 +18967,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/recruitDirect 的响应体（成功状态 200）。
     pub fn halfidle_recruit_direct_body(char_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("charId", Part::Json(char_id)),
@@ -19814,7 +18974,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/recruitNormal 的响应体（成功状态 200）。
     pub fn halfidle_recruit_normal_body(new_char: &[u8], old_char: &[u8], ticket_count: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("newChar", Part::Json(new_char)),
@@ -19824,14 +18983,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/refreshProduct 的响应体（成功状态 200）。
     pub fn halfidle_refresh_product_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act1vhalfidle/replaceRate 的响应体（成功状态 200）。
     pub fn halfidle_replace_rate_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -19839,14 +18996,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/setAssistChar 的响应体（成功状态 200）。
     pub fn halfidle_set_assist_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act1vhalfidle/unlockTech 的响应体（成功状态 200）。
     pub fn halfidle_unlock_tech_body(items: &[u8], traps: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -19856,7 +19011,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/upgradeChar 的响应体（成功状态 200）。
     pub fn halfidle_upgrade_char_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("charId", Part::Json(char_id)),
@@ -19865,7 +19019,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act1vhalfidle/upgradeSkill 的响应体（成功状态 200）。
     pub fn halfidle_upgrade_skill_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("charId", Part::Json(char_id)),
@@ -19874,7 +19027,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/alchemy 的响应体（成功状态 200）。
     pub fn act24side_alchemy_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -19882,7 +19034,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/battleFinish 的响应体（成功状态 200）。
     pub fn act24side_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, melding_rewards: &[u8], first_melding_rewards: &[u8], meal_melding_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19907,7 +19058,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/battleStart 的响应体（成功状态 200）。
     pub fn act24side_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -19920,7 +19070,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/eat 的响应体（成功状态 200）。
     pub fn act24side_eat_body(status: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("status", Part::I64(status)),
@@ -19928,7 +19077,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/getHuntCollectRewards 的响应体（成功状态 200）。
     pub fn act24side_get_hunt_collect_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -19936,42 +19084,36 @@ pub mod response {
         ])
     }
 
-    /// /activity/act24side/setTool 的响应体（成功状态 200）。
     pub fn act24side_set_tool_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/inquirePurchase 的响应体（成功状态 200）。
     pub fn act27side_inquire_purchase_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/inquireSell 的响应体（成功状态 200）。
     pub fn act27side_inquire_sell_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/nextDay 的响应体（成功状态 200）。
     pub fn act27side_next_day_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/purchase 的响应体（成功状态 200）。
     pub fn act27side_purchase_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/saleSettle 的响应体（成功状态 200）。
     pub fn act27side_sale_settle_body(point_prev: i64, rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pointPrev", Part::I64(point_prev)),
@@ -19980,21 +19122,18 @@ pub mod response {
         ])
     }
 
-    /// /activity/act27side/saleStart 的响应体（成功状态 200）。
     pub fn act27side_sale_start_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act27side/sell 的响应体（成功状态 200）。
     pub fn act27side_sell_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act35side/process 的响应体（成功状态 200）。
     pub fn act35side_process_body(score: i64, is_task_finished: bool, frames: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("score", Part::I64(score)),
@@ -20004,7 +19143,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act35side/settle 的响应体（成功状态 200）。
     pub fn act35side_settle_body(challenge_id: &[u8], score: i64, old_round: i64, new_round: i64, point_stage: i64, point_round: i64, point_before: i64, point_after: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("challengeId", Part::Json(challenge_id)),
@@ -20020,7 +19158,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act38side/completePuzzle 的响应体（成功状态 200）。
     pub fn act38side_complete_puzzle_body(reward_items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewardItems", Part::Json(reward_items)),
@@ -20028,7 +19165,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act38side/getInfo 的响应体（成功状态 200）。
     pub fn act38side_get_info_body(puzzle_data: &[u8], puzzle_info_map: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("puzzleData", Part::Json(puzzle_data)),
@@ -20037,7 +19173,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act38side/useHint 的响应体（成功状态 200）。
     pub fn act38side_use_hint_body(solution: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("solution", Part::Json(solution)),
@@ -20045,7 +19180,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42d0/battleFinish 的响应体（成功状态 200）。
     pub fn act42d0_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], stage_id: &[u8], rating_lv: i64, is_new: bool, milestone_got: i64, milestone_after: i64, buffs: &[u8], finish_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20069,7 +19203,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42d0/battleStart 的响应体（成功状态 200）。
     pub fn act42d0_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20078,7 +19211,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42d0/challengeFinish 的响应体（成功状态 200）。
     pub fn act42d0_challenge_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], stage_id: &[u8], progress: i64, is_new: bool, milestone_got: i64, milestone_after: i64, finish_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20101,7 +19233,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42d0/challengeStart 的响应体（成功状态 200）。
     pub fn act42d0_challenge_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20110,7 +19241,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42d0/recvMilestone 的响应体（成功状态 200）。
     pub fn act42d0_recv_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -20119,14 +19249,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42side/acceptTask 的响应体（成功状态 200）。
     pub fn act42side_accept_task_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act42side/confirmTask 的响应体（成功状态 200）。
     pub fn act42side_confirm_task_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20135,7 +19263,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42side/getDailyRewards 的响应体（成功状态 200）。
     pub fn act42side_get_daily_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20143,49 +19270,42 @@ pub mod response {
         ])
     }
 
-    /// /activity/act42side/getDailyTrustedItem 的响应体（成功状态 200）。
     pub fn act42side_get_daily_trusted_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act44side/nextState 的响应体（成功状态 200）。
     pub fn act44side_next_state_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act44side/selectChoice 的响应体（成功状态 200）。
     pub fn act44side_select_choice_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act44side/startGame 的响应体（成功状态 200）。
     pub fn act44side_start_game_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act44side/useInsight 的响应体（成功状态 200）。
     pub fn act44side_use_insight_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act45side/confirmChar 的响应体（成功状态 200）。
     pub fn act45side_confirm_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act45side/confirmMail 的响应体（成功状态 200）。
     pub fn act45side_confirm_mail_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20193,7 +19313,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act46side/endRound 的响应体（成功状态 200）。
     pub fn act46side_end_round_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("taskProgressed", Part::Bool(task_progressed)),
@@ -20203,7 +19322,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act46side/mining 的响应体（成功状态 200）。
     pub fn act46side_mining_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("taskProgressed", Part::Bool(task_progressed)),
@@ -20213,7 +19331,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act46side/move 的响应体（成功状态 200）。
     pub fn act46side_move_body(task_progressed: bool, combo: bool, before_task_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("taskProgressed", Part::Bool(task_progressed)),
@@ -20223,7 +19340,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act46side/settleGame 的响应体（成功状态 200）。
     pub fn act46side_settle_game_body(stage_id: &[u8], resource: &[u8], score: i64, target: i64, is_high_score: bool, rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("stageId", Part::Json(stage_id)),
@@ -20237,14 +19353,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/act46side/startGame 的响应体（成功状态 200）。
     pub fn act46side_start_game_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/act54side/getFinalReward 的响应体（成功状态 200）。
     pub fn act54side_get_final_reward_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20253,7 +19367,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act54side/reading 的响应体（成功状态 200）。
     pub fn act54side_reading_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20262,7 +19375,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/act55side/settleGame 的响应体（成功状态 200）。
     pub fn act55side_settle_game_body(rewards: &[u8], score: i64, prev_state: i64, prev_score: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20274,7 +19386,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/actMainlineBP/rewardAll 的响应体（成功状态 200）。
     pub fn mainline_bp_reward_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -20282,7 +19393,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/actMainlineBP/rewardInf 的响应体（成功状态 200）。
     pub fn mainline_bp_reward_inf_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -20290,7 +19400,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/actMainlineBP/rewardMilestone 的响应体（成功状态 200）。
     pub fn mainline_bp_reward_milestone_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -20298,7 +19407,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arcade/battleFinish 的响应体（成功状态 200）。
     pub fn activity_arcade_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, prev_highest_score: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, unlock_badge_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20327,7 +19435,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arcade/battleStart 的响应体（成功状态 200）。
     pub fn activity_arcade_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20340,7 +19447,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/enterHall 的响应体（成功状态 200）。
     pub fn arkhub_enter_hall_body(result: i64, endpoint: &[u8], port: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20350,7 +19456,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/getFriendUidList 的响应体（成功状态 200）。
     pub fn arkhub_get_friend_uid_list_body(friend_uid_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("friendUidList", Part::Json(friend_uid_list)),
@@ -20358,7 +19463,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/getPixelArt 的响应体（成功状态 200）。
     pub fn arkhub_get_pixel_art_body(pixel_arts: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pixelArts", Part::Json(pixel_arts)),
@@ -20366,14 +19470,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/report 的响应体（成功状态 200）。
     pub fn arkhub_report_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/arkhub/savePixelArt 的响应体（成功状态 200）。
     pub fn arkhub_save_pixel_art_body(pixel_art_id: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pixelArtId", Part::I64(pixel_art_id)),
@@ -20381,7 +19483,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/setSecretary 的响应体（成功状态 200）。
     pub fn arkhub_set_secretary_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20389,14 +19490,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/arkhub/setSquad 的响应体（成功状态 200）。
     pub fn arkhub_set_squad_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/arkhub/syncInfo 的响应体（成功状态 200）。
     pub fn arkhub_sync_info_body(arkhub_info: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("arkhubInfo", Part::Json(arkhub_info)),
@@ -20404,7 +19503,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/battleFinish 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20421,7 +19519,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/battleStart 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20431,7 +19528,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/buy 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_buy_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20440,7 +19536,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/chooseBand 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_choose_band_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20448,7 +19543,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/chooseTalent 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_choose_talent_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20457,7 +19551,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/freezeStore 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_freeze_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20466,7 +19559,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/getFriendCharAssistList 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_get_friend_char_assist_list_body(assist_list: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("assistList", Part::Json(assist_list)),
@@ -20475,7 +19567,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/refreshStore 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_refresh_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20484,7 +19575,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/removeChessPoolChar 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_remove_chess_pool_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20492,7 +19582,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/roundBattleFinish 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_round_battle_finish_body(result: i64, round_complete_state: i64, our_side: &[u8], enemy_side: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20505,7 +19594,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/roundBattleStart 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_round_battle_start_body(result: i64, battle_id: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20516,7 +19604,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/sale 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_sale_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20525,7 +19612,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/setChessPoolAssist 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_set_chess_pool_assist_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20533,7 +19619,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/setChessPoolDeploy 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_set_chess_pool_deploy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20541,7 +19626,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/setChessPoolDiyChar 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_set_chess_pool_diy_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20549,7 +19633,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/settleGame 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_settle_game_body(complete_state: i64, mode_id: &[u8], start_at: i64, finish_at: i64, rounds: i64, our_side: &[u8], enemy_side: &[u8], unlock_band: &[u8], on_stage_chars: &[u8], on_stage_equips: &[u8], normal: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("completeState", Part::I64(complete_state)),
@@ -20568,7 +19651,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/startGame 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_start_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -20576,7 +19658,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/syncChessPool 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_sync_chess_pool_body(changed: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("changed", Part::Json(changed)),
@@ -20585,7 +19666,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/updateStore 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_update_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20594,7 +19674,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/useSpell 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_use_spell_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20603,7 +19682,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autoChess/wearEquipment 的响应体（成功状态 200）。
     pub fn auto_chess_verify1_wear_equipment_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("message", Part::Json(message)),
@@ -20612,7 +19690,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autochessSeason/quitSingleGame 的响应体（成功状态 200）。
     pub fn auto_chess_quit_single_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20622,7 +19699,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autochessSeason/report 的响应体（成功状态 200）。
     pub fn auto_chess_season_report_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -20630,7 +19706,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/autochessSeason/syncInfo 的响应体（成功状态 200）。
     pub fn auto_chess_season_sync_info_body(changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("changed", Part::Json(changed)),
@@ -20640,7 +19715,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/bossRush/battleFinish 的响应体（成功状态 200）。
     pub fn boss_rush_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, wave: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, token_add: i64, is_token_max: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20670,7 +19744,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/bossRush/battleStart 的响应体（成功状态 200）。
     pub fn boss_rush_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20679,21 +19752,18 @@ pub mod response {
         ])
     }
 
-    /// /activity/bossRush/relicSelect 的响应体（成功状态 200）。
     pub fn boss_rush_relic_select_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/bossRush/relicUpgrade 的响应体（成功状态 200）。
     pub fn boss_rush_relic_upgrade_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/confirmActivityMission 的响应体（成功状态 200）。
     pub fn activity_confirm_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -20701,7 +19771,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/confirmActivityMissionGroup 的响应体（成功状态 200）。
     pub fn activity_confirm_mission_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -20709,7 +19778,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/confirmActivityMissionList 的响应体（成功状态 200）。
     pub fn activity_confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -20717,7 +19785,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/createTeam 的响应体（成功状态 200）。
     pub fn enemy_duel_create_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20726,7 +19793,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/joinTeam 的响应体（成功状态 200）。
     pub fn enemy_duel_join_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20735,7 +19801,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/multiBattleFinish 的响应体（成功状态 200）。
     pub fn enemy_duel_multi_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20765,7 +19830,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/multiBattleStart 的响应体（成功状态 200）。
     pub fn enemy_duel_multi_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20778,7 +19842,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/queryMatch 的响应体（成功状态 200）。
     pub fn enemy_duel_query_match_body(result: i64, team: &[u8], info: Option<&[u8]>, player_cnt: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20789,7 +19852,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/singleBattleFinish 的响应体（成功状态 200）。
     pub fn enemy_duel_single_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20819,7 +19881,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/singleBattleStart 的响应体（成功状态 200）。
     pub fn enemy_duel_single_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20832,7 +19893,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/enemyDuel/startMatch 的响应体（成功状态 200）。
     pub fn enemy_duel_start_match_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20840,7 +19900,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/exchangeActivityShopItem 的响应体（成功状态 200）。
     pub fn default_activity_exchange_shop_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("item", Part::Json(item)),
@@ -20848,7 +19907,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/floatParade/raffle 的响应体（成功状态 200）。
     pub fn activity_float_parade_raffle_body(awards: &[u8], zone_awards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("awards", Part::Json(awards)),
@@ -20857,7 +19915,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/football/battleFinish 的响应体（成功状态 200）。
     pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], extra: Option<&[u8]>, enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20887,7 +19944,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/football/battleStart 的响应体（成功状态 200）。
     pub fn activity_football_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20900,7 +19956,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/getActivityCollectionReward 的响应体（成功状态 200）。
     pub fn activity_get_collection_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -20908,14 +19963,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/getActivityShopInfo 的响应体（成功状态 200）。
     pub fn default_activity_shop_info_body(shop_list: &[u8]) -> Vec<u8> {
         body(&[
             ("shopList", Part::Json(shop_list)),
         ])
     }
 
-    /// /activity/getChainLogInFinalRewards 的响应体（成功状态 200）。
     pub fn activity_get_chain_log_in_final_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -20923,7 +19976,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/getChainLogInReward 的响应体（成功状态 200）。
     pub fn activity_get_chain_log_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -20931,7 +19983,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/getOpenServerCheckInReward 的响应体（成功状态 200）。
     pub fn activity_get_open_server_check_in_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -20939,7 +19990,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/battleFinish 的响应体（成功状态 200）。
     pub fn interlock_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20964,7 +20014,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/battleStart 的响应体（成功状态 200）。
     pub fn interlock_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -20978,7 +20027,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/finalBattleFinish 的响应体（成功状态 200）。
     pub fn interlock_final_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, basic_drop: i64, stage_key_drop_list: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21005,7 +20053,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/finalBattleStart 的响应体（成功状态 200）。
     pub fn interlock_final_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21019,7 +20066,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/milestone 的响应体（成功状态 200）。
     pub fn interlock_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21028,7 +20074,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/milestoneBatch 的响应体（成功状态 200）。
     pub fn interlock_milestone_batch_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21037,7 +20082,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/refreshSquad 的响应体（成功状态 200）。
     pub fn interlock_refresh_squad_body(trim_defend: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("trimDefend", Part::Bool(trim_defend)),
@@ -21046,7 +20090,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/setDefend 的响应体（成功状态 200）。
     pub fn interlock_set_defend_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -21054,7 +20097,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/interlock/setSquad 的响应体（成功状态 200）。
     pub fn interlock_set_squad_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -21062,7 +20104,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/battleFinish 的响应体（成功状态 200）。
     pub fn multiplay_battle_finish_body(result: i64, is_friend: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21072,14 +20113,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/battleStart 的响应体（成功状态 200）。
     pub fn multiplay_battle_start_body(result: i64) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
         ])
     }
 
-    /// /activity/multiplayer/copySquad 的响应体（成功状态 200）。
     pub fn multiplay_copy_squad_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21087,7 +20126,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/createTeam 的响应体（成功状态 200）。
     pub fn multiplay_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21097,7 +20135,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/getForbiddenStatus 的响应体（成功状态 200）。
     pub fn multiplay_get_forbidden_status_body(frozen: i64, forbidden: i64, multiplayer_close: bool, multiplayer_match_close: bool, multiplayer_upload_log_close: bool) -> Vec<u8> {
         body(&[
             ("frozen", Part::I64(frozen)),
@@ -21108,14 +20145,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/getFriendTeamList 的响应体（成功状态 200）。
     pub fn multiplay_get_friend_team_list_body(list: &[u8]) -> Vec<u8> {
         body(&[
             ("list", Part::Json(list)),
         ])
     }
 
-    /// /activity/multiplayer/joinTeam 的响应体（成功状态 200）。
     pub fn multiplay_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21125,7 +20160,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/multiUploadClientLog 的响应体（成功状态 200）。
     pub fn multiplay_upload_client_log_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21133,7 +20167,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/queryMatch 的响应体（成功状态 200）。
     pub fn multiplay_query_match_body(result: i64, team: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21141,7 +20174,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/setSquadName 的响应体（成功状态 200）。
     pub fn multiplay_set_squad_name_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21150,7 +20182,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/squadFormation 的响应体（成功状态 200）。
     pub fn multiplay_squad_formation_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21158,7 +20189,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayer/startMatch 的响应体（成功状态 200）。
     pub fn multiplay_start_match_body(result: i64, debug: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21168,7 +20198,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/battleFinish 的响应体（成功状态 200）。
     pub fn multiplay_verify2_battle_finish_body(data: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -21177,7 +20206,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/battleStart 的响应体（成功状态 200）。
     pub fn multiplay_verify2_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21187,7 +20215,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/createTeam 的响应体（成功状态 200）。
     pub fn multiplay_verify2_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21197,7 +20224,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/getInfo 的响应体（成功状态 200）。
     pub fn multiplay_verify2_get_info_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21205,7 +20231,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/guideBattleFinish 的响应体（成功状态 200）。
     pub fn multiplay_verify2_guide_battle_finish_body(data: &[u8], result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -21223,7 +20248,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/guideBattleStart 的响应体（成功状态 200）。
     pub fn multiplay_verify2_guide_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21233,7 +20257,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/joinTeam 的响应体（成功状态 200）。
     pub fn multiplay_verify2_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21243,7 +20266,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/queryMatch 的响应体（成功状态 200）。
     pub fn multiplay_verify2_query_match_body(result: i64, team: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21251,7 +20273,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/report 的响应体（成功状态 200）。
     pub fn multiplay_verify2_report_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21259,7 +20280,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/setSquads 的响应体（成功状态 200）。
     pub fn multiplay_verify2_set_squads_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21267,7 +20287,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV2/startMatch 的响应体（成功状态 200）。
     pub fn multiplay_verify2_start_match_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21276,7 +20295,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/battleFinish 的响应体（成功状态 200）。
     pub fn multiplay_v3_battle_finish_body(data: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -21285,7 +20303,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/battleStart 的响应体（成功状态 200）。
     pub fn multiplay_v3_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21295,7 +20312,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/changePhoto 的响应体（成功状态 200）。
     pub fn multiplay_v3_change_photo_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21303,7 +20319,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/changeTitle 的响应体（成功状态 200）。
     pub fn multiplay_v3_change_title_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21311,7 +20326,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/commitAlbum 的响应体（成功状态 200）。
     pub fn multiplay_v3_commit_album_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21320,7 +20334,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/createTeam 的响应体（成功状态 200）。
     pub fn multiplay_v3_create_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21330,7 +20343,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/getInfo 的响应体（成功状态 200）。
     pub fn multiplay_v3_get_info_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21338,7 +20350,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/guideBattleFinish 的响应体（成功状态 200）。
     pub fn multiplay_v3_guide_battle_finish_body(data: &[u8], result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -21356,7 +20367,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/guideBattleStart 的响应体（成功状态 200）。
     pub fn multiplay_v3_guide_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21366,7 +20376,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/joinTeam 的响应体（成功状态 200）。
     pub fn multiplay_v3_join_team_body(result: i64, team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21376,7 +20385,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/queryMatch 的响应体（成功状态 200）。
     pub fn multiplay_v3_query_match_body(result: &[u8], team: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -21386,7 +20394,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/report 的响应体（成功状态 200）。
     pub fn multiplay_v3_report_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21394,7 +20401,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/setBuff 的响应体（成功状态 200）。
     pub fn multiplay_v3_set_buff_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21402,7 +20408,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/setSquads 的响应体（成功状态 200）。
     pub fn multiplay_v3_set_squads_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21410,7 +20415,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/settleLike 的响应体（成功状态 200）。
     pub fn multiplay_v3_settle_like_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21418,7 +20422,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/startMatch 的响应体（成功状态 200）。
     pub fn multiplay_v3_start_match_body(result: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -21427,7 +20430,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/multiplayerV3/unlockBuff 的响应体（成功状态 200）。
     pub fn multiplay_v3_unlock_buff_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -21435,7 +20437,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/recycleCharms 的响应体（成功状态 200）。
     pub fn activity_recycle_charms_body(settles: &[u8], coin_got: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("settles", Part::Json(settles)),
@@ -21445,7 +20446,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/rewardAllMilestone 的响应体（成功状态 200）。
     pub fn activity_reward_all_milestone_body(milestone_list: &[u8], items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("milestoneList", Part::Json(milestone_list)),
@@ -21455,7 +20455,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/rewardMilestone 的响应体（成功状态 200）。
     pub fn activity_reward_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21464,7 +20463,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/createGame 的响应体（成功状态 200）。
     pub fn act12d6_create_game_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -21472,7 +20470,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/finishGame 的响应体（成功状态 200）。
     pub fn act12d6_finish_game_body(buff_token: i64, milestone_token: i64, unlock_relic_buff_token: i64, unlock_relic_milestone_token: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("buffToken", Part::I64(buff_token)),
@@ -21484,7 +20481,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/giveUpGame 的响应体（成功状态 200）。
     pub fn act12d6_give_up_game_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -21492,7 +20488,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/milestoneReward 的响应体（成功状态 200）。
     pub fn act12d6_milestone_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21501,7 +20496,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/milestoneRewardTryBest 的响应体（成功状态 200）。
     pub fn act12d6_milestone_reward_try_best_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21510,7 +20504,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/roguelike/upgradeOutBuff 的响应体（成功状态 200）。
     pub fn act12d6_upgrade_out_buff_body(result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -21519,7 +20512,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/teamQuest/confirmMissionList 的响应体（成功状态 200）。
     pub fn team_quest_confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21527,7 +20519,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/teamQuest/joinTeam 的响应体（成功状态 200）。
     pub fn team_quest_join_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21535,7 +20526,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/teamQuest/leaveTeam 的响应体（成功状态 200）。
     pub fn team_quest_leave_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21543,14 +20533,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/teamQuest/refreshInfo 的响应体（成功状态 200）。
     pub fn team_quest_refresh_info_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/tryGetCharmFirstReward 的响应体（成功状态 200）。
     pub fn activity_try_get_charm_first_reward_body(settles: &[u8], coin_got: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("settles", Part::Json(settles)),
@@ -21559,7 +20547,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/competitionFinish 的响应体（成功状态 200）。
     pub fn act20side_competition_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, performance: i64, expression: i64, operation: i64, total: i64, level: &[u8], is_new: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21589,7 +20576,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/competitionStart 的响应体（成功状态 200）。
     pub fn act20side_competition_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21602,14 +20588,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/confirmExhiCar 的响应体（成功状态 200）。
     pub fn act20side_exhibition_car_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/typeAct20side/judge 的响应体（成功状态 200）。
     pub fn act20side_judge_body(versus: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("versus", Part::Json(versus)),
@@ -21617,7 +20601,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/pick 的响应体（成功状态 200）。
     pub fn act20side_pick_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21625,7 +20608,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/quickGetMilestoneAward 的响应体（成功状态 200）。
     pub fn act20side_claim_packs_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21633,7 +20615,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct20side/quickRecycle 的响应体（成功状态 200）。
     pub fn act20side_recycle_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21641,7 +20622,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct3d0/gacha 的响应体（成功状态 200）。
     pub fn act3d0_gacha_body(items: &[u8], unlock: &[u8], clues: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21651,14 +20631,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct3d0/getGachaInfo 的响应体（成功状态 200）。
     pub fn act3d0_get_gacha_info_body(info: &[u8]) -> Vec<u8> {
         body(&[
             ("info", Part::Json(info)),
         ])
     }
 
-    /// /activity/typeAct3d0/getMilestoneReward 的响应体（成功状态 200）。
     pub fn act3d0_get_milestone_reward_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("item", Part::Json(item)),
@@ -21666,21 +20644,18 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct3d0/selectFaction 的响应体（成功状态 200）。
     pub fn act3d0_select_faction_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/typeAct4d0/finishStory 的响应体（成功状态 200）。
     pub fn story_collection_legacy_finish_story_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/typeAct4d0/getReward 的响应体（成功状态 200）。
     pub fn story_collection_legacy_get_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -21688,7 +20663,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct4d0/unlockStory 的响应体（成功状态 200）。
     pub fn story_collection_legacy_unlock_story_body(story_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("storyId", Part::Json(story_id)),
@@ -21696,7 +20670,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct5d0/getReward 的响应体（成功状态 200）。
     pub fn act5d0_get_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -21704,7 +20677,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct5d1/buyGoods 的响应体（成功状态 200）。
     pub fn act5d1_buy_goods_body(item: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("item", Part::Json(item)),
@@ -21712,14 +20684,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct5d1/buyRune 的响应体（成功状态 200）。
     pub fn act5d1_buy_rune_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/typeAct5d1/getGoodsList 的响应体（成功状态 200）。
     pub fn act5d1_get_goods_list_body(good_list: &[u8], progress_good_list: &[u8]) -> Vec<u8> {
         body(&[
             ("goodList", Part::Json(good_list)),
@@ -21727,21 +20697,18 @@ pub mod response {
         ])
     }
 
-    /// /activity/typeAct5d1/getInfo 的响应体（成功状态 200）。
     pub fn act5d1_get_info_body(act_data: &[u8]) -> Vec<u8> {
         body(&[
             ("actData", Part::Json(act_data)),
         ])
     }
 
-    /// /activity/typeAct9d0/readNews 的响应体（成功状态 200）。
     pub fn type_act9d0_read_news_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/vecBreak/battleFinish 的响应体（成功状态 200）。
     pub fn vec_break_original_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21765,7 +20732,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreak/battleStart 的响应体（成功状态 200）。
     pub fn vec_break_original_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21774,14 +20740,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreak/setDefend 的响应体（成功状态 200）。
     pub fn vec_break_original_set_defend_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/vecBreakV2/battleFinish 的响应体（成功状态 200）。
     pub fn vec_break_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21809,7 +20773,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreakV2/battleStart 的响应体（成功状态 200）。
     pub fn vec_break_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21822,14 +20785,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreakV2/changeBuffList 的响应体（成功状态 200）。
     pub fn vec_break_v2_change_buff_list_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /activity/vecBreakV2/defendBattleFinish 的响应体（成功状态 200）。
     pub fn vec_break_v2_defend_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21857,7 +20818,6 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreakV2/defendBattleStart 的响应体（成功状态 200）。
     pub fn vec_break_v2_defend_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21870,14 +20830,12 @@ pub mod response {
         ])
     }
 
-    /// /activity/vecBreakV2/setDefend 的响应体（成功状态 200）。
     pub fn vec_break_v2_set_defend_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /aprilFool/act3fun/battleFinish 的响应体（成功状态 200）。
     pub fn april_fool_act3_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, in_rank: bool, score_item: &[u8], rank: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21905,7 +20863,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act3fun/battleStart 的响应体（成功状态 200）。
     pub fn april_fool_act3_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21918,7 +20875,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act4fun/battleFinish 的响应体（成功状态 200）。
     pub fn april_fool_act4_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], live_id: &[u8], materials: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21944,7 +20900,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act4fun/battleStart 的响应体（成功状态 200）。
     pub fn april_fool_act4_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -21957,7 +20912,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act4fun/liveSettle 的响应体（成功状态 200）。
     pub fn april_fool_act4_live_settle_body(ending: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("ending", Part::Json(ending)),
@@ -21965,7 +20919,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act4fun/recvMission 的响应体（成功状态 200）。
     pub fn april_fool_act4_recv_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -21973,7 +20926,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act5fun/battleFinish 的响应体（成功状态 200）。
     pub fn april_fool_act5_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], score: i64, is_high_score: bool, npc_result: &[u8], player_result: &[u8], reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22002,7 +20954,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act5fun/battleStart 的响应体（成功状态 200）。
     pub fn april_fool_act5_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22015,7 +20966,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act6fun/battleFinish 的响应体（成功状态 200）。
     pub fn april_fool_act6_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, pass_sec: i64, new_record: bool, coin: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22043,7 +20993,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act6fun/battleStart 的响应体（成功状态 200）。
     pub fn april_fool_act6_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22052,7 +21001,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act6fun/recvReward 的响应体（成功状态 200）。
     pub fn april_fool_act6_recv_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -22060,7 +21008,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act7fun/battleFinish 的响应体（成功状态 200）。
     pub fn april_fool_act7_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], complete_state: i64, unlocked_stages: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22086,7 +21033,6 @@ pub mod response {
         ])
     }
 
-    /// /aprilFool/act7fun/battleStart 的响应体（成功状态 200）。
     pub fn april_fool_act7_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22099,7 +21045,6 @@ pub mod response {
         ])
     }
 
-    /// /arkodc/battleFinish 的响应体（成功状态 200）。
     pub fn ark_odc_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22122,7 +21067,6 @@ pub mod response {
         ])
     }
 
-    /// /arkodc/battleStart 的响应体（成功状态 200）。
     pub fn ark_odc_battle_start_body(result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22135,7 +21079,6 @@ pub mod response {
         ])
     }
 
-    /// /arkodc/triggerInteraction 的响应体（成功状态 200）。
     pub fn ark_odc_trigger_interaction_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -22143,7 +21086,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/buyGood 的响应体（成功状态 200）。
     pub fn auto_chess_buy_good_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("itemList", Part::Json(item_list)),
@@ -22152,7 +21094,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/chooseSkin 的响应体（成功状态 200）。
     pub fn auto_chess_choose_skin_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22160,7 +21101,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/chooseSkinVoice 的响应体（成功状态 200）。
     pub fn auto_chess_choose_skin_voice_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22168,7 +21108,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/createTeam 的响应体（成功状态 200）。
     pub fn auto_chess_create_team_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22178,7 +21117,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/finishGuideBattle 的响应体（成功状态 200）。
     pub fn auto_chess_finish_guide_battle_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22195,7 +21133,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/getFriendCharAssistList 的响应体（成功状态 200）。
     pub fn auto_chess_get_friend_char_assist_list_body(assist_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("assistList", Part::Json(assist_list)),
@@ -22204,7 +21141,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/getGoodList 的响应体（成功状态 200）。
     pub fn auto_chess_get_good_list_body(data: &[u8], next_sync_time: i64) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -22212,7 +21148,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/getSceneInfo 的响应体（成功状态 200）。
     pub fn auto_chess_get_scene_info_body(result: i64, scene_id: &[u8], address: &[u8], token: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22224,7 +21159,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/joinTeam 的响应体（成功状态 200）。
     pub fn auto_chess_join_team_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22234,7 +21168,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/multiBattleFinish 的响应体（成功状态 200）。
     pub fn auto_chess_multi_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22251,7 +21184,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/multiBattleStart 的响应体（成功状态 200）。
     pub fn auto_chess_multi_battle_start_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22261,7 +21193,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/queryMatch 的响应体（成功状态 200）。
     pub fn auto_chess_query_match_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22271,7 +21202,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/quitGame 的响应体（成功状态 200）。
     pub fn auto_chess_quit_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22281,7 +21211,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/recvAccumulativePrize 的响应体（成功状态 200）。
     pub fn auto_chess_recv_accumulative_prize_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("itemList", Part::Json(item_list)),
@@ -22290,7 +21219,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/removeChessPoolChar 的响应体（成功状态 200）。
     pub fn auto_chess_remove_chess_pool_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22298,7 +21226,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/setChessPoolAssist 的响应体（成功状态 200）。
     pub fn auto_chess_set_chess_pool_assist_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22306,7 +21233,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/setChessPoolDeploy 的响应体（成功状态 200）。
     pub fn auto_chess_set_chess_pool_deploy_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22314,7 +21240,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/setChessPoolDiyChar 的响应体（成功状态 200）。
     pub fn auto_chess_set_chess_pool_diy_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22322,7 +21247,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/settleGame 的响应体（成功状态 200）。
     pub fn auto_chess_settle_game_body(result: i64, game_settle_data: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22332,7 +21256,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/settleLike 的响应体（成功状态 200）。
     pub fn auto_chess_settle_like_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -22340,7 +21263,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/startGuideBattle 的响应体（成功状态 200）。
     pub fn auto_chess_start_guide_battle_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22350,7 +21272,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/startMatch 的响应体（成功状态 200）。
     pub fn auto_chess_start_match_body(result: i64, push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22359,7 +21280,6 @@ pub mod response {
         ])
     }
 
-    /// /autoChessPerm/syncInfo 的响应体（成功状态 200）。
     pub fn auto_chess_sync_info_body(changed: &[u8], diy_changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("changed", Part::Json(changed)),
@@ -22370,7 +21290,6 @@ pub mod response {
         ])
     }
 
-    /// /backflow/claim 的响应体（成功状态 200）。
     pub fn backflow_claim_body(result: i64, reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22379,7 +21298,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/autoGetReward 的响应体（成功状态 200）。
     pub fn backflow_v2_auto_get_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22388,7 +21306,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/getDisposableReward 的响应体（成功状态 200）。
     pub fn backflow_v2_get_disposable_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22397,7 +21314,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/getMissionReward 的响应体（成功状态 200）。
     pub fn backflow_v2_get_mission_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22406,7 +21322,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/getPointReward 的响应体（成功状态 200）。
     pub fn backflow_v2_get_point_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22415,7 +21330,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/getShowDetail 的响应体（成功状态 200）。
     pub fn backflow_v2_get_show_detail_body(result: i64, shop_info: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22423,7 +21337,6 @@ pub mod response {
         ])
     }
 
-    /// /backflowv2/getSignInReward 的响应体（成功状态 200）。
     pub fn backflow_v2_get_sign_in_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22432,14 +21345,12 @@ pub mod response {
         ])
     }
 
-    /// /background/setBackground 的响应体（成功状态 200）。
     pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/accelerateOrder 的响应体（成功状态 202）。
     pub fn accelerate_order_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22447,28 +21358,24 @@ pub mod response {
         ])
     }
 
-    /// /building/accelerateSolution 的响应体（成功状态 202）。
     pub fn accelerate_solution_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/addPresetQueue 的响应体（成功状态 200）。
     pub fn add_preset_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/assignChar 的响应体（成功状态 200）。
     pub fn assign_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/batchChangeWorkChar 的响应体（成功状态 202）。
     pub fn batch_change_work_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -22476,7 +21383,6 @@ pub mod response {
         ])
     }
 
-    /// /building/batchRestChar 的响应体（成功状态 200）。
     pub fn batch_rest_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -22484,14 +21390,12 @@ pub mod response {
         ])
     }
 
-    /// /building/boostRecycleRoom 的响应体（成功状态 200）。
     pub fn boost_recycle_room_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/buildRoom 的响应体（成功状态 200）。
     pub fn build_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -22499,28 +21403,24 @@ pub mod response {
         ])
     }
 
-    /// /building/buyLabor 的响应体（成功状态 200）。
     pub fn buy_labor_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/changeBGM 的响应体（成功状态 200）。
     pub fn change_bgm_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/changeDiySolution 的响应体（成功状态 200）。
     pub fn change_diy_solution_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/changeManufactureSolution 的响应体（成功状态 200）。
     pub fn change_manufacture_solution_body(change: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("change", Part::Bool(change)),
@@ -22528,28 +21428,24 @@ pub mod response {
         ])
     }
 
-    /// /building/changePresetName 的响应体（成功状态 202）。
     pub fn change_preset_name_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/changeSaleSolution 的响应体（成功状态 202）。
     pub fn change_sale_solution_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/changeStrategy 的响应体（成功状态 200）。
     pub fn change_strategy_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/cleanRoomSlot 的响应体（成功状态 200）。
     pub fn clean_room_slot_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22557,21 +21453,18 @@ pub mod response {
         ])
     }
 
-    /// /building/completeUpgradeRoom 的响应体（成功状态 202）。
     pub fn complete_upgrade_room_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/completeUpgradeSpecialization 的响应体（成功状态 202）。
     pub fn complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/confirmMessageBoardReward 的响应体（成功状态 200）。
     pub fn confirm_message_board_reward_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -22579,14 +21472,12 @@ pub mod response {
         ])
     }
 
-    /// /building/confirmPrivateDormIntimacy 的响应体（成功状态 200）。
     pub fn confirm_private_dorm_intimacy_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/degradeRoom 的响应体（成功状态 200）。
     pub fn degrade_room_body(payback: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("payback", Part::Json(payback)),
@@ -22594,35 +21485,30 @@ pub mod response {
         ])
     }
 
-    /// /building/deleteOrder 的响应体（成功状态 202）。
     pub fn delete_order_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/deleteOwnClue 的响应体（成功状态 202）。
     pub fn delete_own_clue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/deletePresetQueue 的响应体（成功状态 200）。
     pub fn delete_preset_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/deleteReceiveClue 的响应体（成功状态 202）。
     pub fn delete_receive_clue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/deliveryBatchOrder 的响应体（成功状态 200）。
     pub fn delivery_batch_order_body(delivered: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("delivered", Part::Json(delivered)),
@@ -22630,28 +21516,24 @@ pub mod response {
         ])
     }
 
-    /// /building/deliveryOrder 的响应体（成功状态 200）。
     pub fn delivery_order_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/editLockQueue 的响应体（成功状态 202）。
     pub fn edit_lock_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/editPresetQueue 的响应体（成功状态 200）。
     pub fn edit_preset_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/gainAllIntimacy 的响应体（成功状态 202）。
     pub fn gain_all_intimacy_body(normal: i64, assist: i64, private_related: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("normal", Part::I64(normal)),
@@ -22662,7 +21544,6 @@ pub mod response {
         ])
     }
 
-    /// /building/gainAssistIntimacy 的响应体（成功状态 202）。
     pub fn gain_assist_intimacy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -22670,14 +21551,12 @@ pub mod response {
         ])
     }
 
-    /// /building/gainIntimacy 的响应体（成功状态 202）。
     pub fn gain_intimacy_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/getAssistReport 的响应体（成功状态 200）。
     pub fn get_assist_report_body(reports: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reports", Part::Json(reports)),
@@ -22685,7 +21564,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getClueBox 的响应体（成功状态 200）。
     pub fn get_clue_box_body(clue_box: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("box", Part::Json(clue_box)),
@@ -22693,7 +21571,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getClueFriendList 的响应体（成功状态 200）。
     pub fn get_clue_friend_list_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -22701,14 +21578,12 @@ pub mod response {
         ])
     }
 
-    /// /building/getDailyClue 的响应体（成功状态 202）。
     pub fn get_daily_clue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/getInfoShareReward 的响应体（成功状态 200）。
     pub fn get_info_share_reward_body(list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("list", Part::Json(list)),
@@ -22716,7 +21591,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getInfoShareVisitorsNum 的响应体（成功状态 200）。
     pub fn get_info_share_visitors_num_body(num: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("num", Part::I64(num)),
@@ -22724,7 +21598,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getMeetingroomReward 的响应体（成功状态 200）。
     pub fn get_meetingroom_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -22732,7 +21605,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getMessageBoardContent 的响应体（成功状态 200）。
     pub fn get_message_board_content_body(this_week_visitors: &[u8], last_week_visitors: &[u8], today_visit: i64, weekly_visit: i64, last_week_visit: i64, last_week_sp_reward: i64, last_show_ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("thisWeekVisitors", Part::Json(this_week_visitors)),
@@ -22746,7 +21618,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getOthersMessageBoardContent 的响应体（成功状态 200）。
     pub fn get_others_message_board_content_body(this_week_visitors: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("thisWeekVisitors", Part::Json(this_week_visitors)),
@@ -22754,7 +21625,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getRecentVisitors 的响应体（成功状态 200）。
     pub fn get_recent_visitors_body(visitors: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("visitors", Part::Json(visitors)),
@@ -22762,7 +21632,6 @@ pub mod response {
         ])
     }
 
-    /// /building/getThumbnailUrl 的响应体（成功状态 200）。
     pub fn get_thumbnail_url_body(url: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("url", Part::Json(url)),
@@ -22770,14 +21639,12 @@ pub mod response {
         ])
     }
 
-    /// /building/putClueToTheBoard 的响应体（成功状态 202）。
     pub fn put_clue_to_the_board_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/putClueToTheBoardAuto 的响应体（成功状态 202）。
     pub fn put_clue_to_the_board_auto_body(count: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("count", Part::I64(count)),
@@ -22785,35 +21652,30 @@ pub mod response {
         ])
     }
 
-    /// /building/receiveClueToStock 的响应体（成功状态 202）。
     pub fn receive_clue_to_stock_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/saveDiyPresetSolution 的响应体（成功状态 202）。
     pub fn save_diy_preset_solution_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/sendClue 的响应体（成功状态 202）。
     pub fn send_clue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/sendClueAuto 的响应体（成功状态 202）。
     pub fn send_clue_auto_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/sendEmoji 的响应体（成功状态 202）。
     pub fn send_emoji_body(next_ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("nextTs", Part::I64(next_ts)),
@@ -22821,21 +21683,18 @@ pub mod response {
         ])
     }
 
-    /// /building/setBuildingAssist 的响应体（成功状态 200）。
     pub fn set_building_assist_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/setPrivateDormOwner 的响应体（成功状态 200）。
     pub fn set_private_dorm_owner_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/settleManufacture 的响应体（成功状态 200）。
     pub fn settle_manufacture_body(supplement: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("supplement", Part::I64(supplement)),
@@ -22843,7 +21702,6 @@ pub mod response {
         ])
     }
 
-    /// /building/settleRecycleRoom 的响应体（成功状态 200）。
     pub fn settle_recycle_room_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -22851,21 +21709,18 @@ pub mod response {
         ])
     }
 
-    /// /building/settleSale 的响应体（成功状态 202）。
     pub fn settle_sale_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/startInfoShare 的响应体（成功状态 202）。
     pub fn start_info_share_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/sync 的响应体（成功状态 200）。
     pub fn building_sync_body(ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
@@ -22873,21 +21728,18 @@ pub mod response {
         ])
     }
 
-    /// /building/takeClueFromBoard 的响应体（成功状态 200）。
     pub fn take_clue_from_board_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/upgradeDiyLevel 的响应体（成功状态 202）。
     pub fn upgrade_diy_level_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/upgradeRoom 的响应体（成功状态 200）。
     pub fn upgrade_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -22895,21 +21747,18 @@ pub mod response {
         ])
     }
 
-    /// /building/upgradeSpecialization 的响应体（成功状态 202）。
     pub fn upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/useOnePresetQueue 的响应体（成功状态 202）。
     pub fn use_one_preset_queue_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /building/visitBuilding 的响应体（成功状态 202）。
     pub fn visit_building_body(snapshot: &[u8], visitor_list: &[u8], rewards: &[u8], notice: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("snapshot", Part::Json(snapshot)),
@@ -22920,7 +21769,6 @@ pub mod response {
         ])
     }
 
-    /// /building/workshopDecomposition 的响应体（成功状态 202）。
     pub fn workshop_decomposition_body(results: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("results", Part::Json(results)),
@@ -22928,7 +21776,6 @@ pub mod response {
         ])
     }
 
-    /// /building/workshopSynthesis 的响应体（成功状态 200）。
     pub fn workshop_synthesis_body(results: &[u8], additional: &[u8], recover_cost: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("results", Part::Json(results)),
@@ -22938,14 +21785,12 @@ pub mod response {
         ])
     }
 
-    /// /businessCard/editNameCard 的响应体（成功状态 200）。
     pub fn business_card_edit_name_card_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /businessCard/getOtherPlayerNameCard 的响应体（成功状态 200）。
     pub fn business_card_get_other_player_name_card_body(name_card: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("nameCard", Part::Json(name_card)),
@@ -22953,7 +21798,6 @@ pub mod response {
         ])
     }
 
-    /// /campaignV2/battleFinish 的响应体（成功状态 200）。
     pub fn campaign_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], item_return: &[u8], override_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22979,7 +21823,6 @@ pub mod response {
         ])
     }
 
-    /// /campaignV2/battleStart 的响应体（成功状态 200）。
     pub fn campaign_v2_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -22992,7 +21835,6 @@ pub mod response {
         ])
     }
 
-    /// /campaignV2/battleSweep 的响应体（成功状态 200）。
     pub fn battle_sweep_body(result: i64, ap_fail_return: i64, rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], diamond_material_rewards: &[u8], current_fee_before: i64, current_fee_after: i64, item_return: &[u8], override_rewards: &[u8], alert: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23012,7 +21854,6 @@ pub mod response {
         ])
     }
 
-    /// /campaignV2/getBreakReward 的响应体（成功状态 200）。
     pub fn get_break_reward_body(fee_add: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("feeAdd", Part::I64(fee_add)),
@@ -23021,7 +21862,6 @@ pub mod response {
         ])
     }
 
-    /// /campaignV2/getExMissionReward 的响应体（成功状态 200）。
     pub fn get_ex_mission_reward_body(fee_add: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("feeAdd", Part::I64(fee_add)),
@@ -23029,14 +21869,12 @@ pub mod response {
         ])
     }
 
-    /// /car/confirmBattleCar 的响应体（成功状态 200）。
     pub fn act20side_battle_car_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /cg/addCgCollection 的响应体（成功状态 200）。
     pub fn cg_add_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("cgList", Part::Json(cg_list)),
@@ -23044,7 +21882,6 @@ pub mod response {
         ])
     }
 
-    /// /cg/getCgCollection 的响应体（成功状态 200）。
     pub fn cg_get_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("cgList", Part::Json(cg_list)),
@@ -23052,7 +21889,6 @@ pub mod response {
         ])
     }
 
-    /// /cg/removeCgCollection 的响应体（成功状态 200）。
     pub fn cg_remove_collection_body(cg_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("cgList", Part::Json(cg_list)),
@@ -23060,14 +21896,12 @@ pub mod response {
         ])
     }
 
-    /// /char/changeMarkStar 的响应体（成功状态 200）。
     pub fn change_mark_star_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/addonStage/battleFinish 的响应体（成功状态 200）。
     pub fn char_build_addon_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23088,7 +21922,6 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/addonStage/battleStart 的响应体（成功状态 200）。
     pub fn char_build_addon_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23101,7 +21934,6 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/addonStory/unlock 的响应体（成功状态 200）。
     pub fn char_build_addon_story_unlock_body(rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -23110,14 +21942,12 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/batchSetCharVoiceLan 的响应体（成功状态 200）。
     pub fn batch_set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/boostPotential 的响应体（成功状态 200）。
     pub fn boost_potential_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23125,49 +21955,42 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/changeCharSkin 的响应体（成功状态 200）。
     pub fn change_char_skin_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/changeCharTemplate 的响应体（成功状态 200）。
     pub fn change_char_template_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/changeSkinSpState 的响应体（成功状态 200）。
     pub fn change_skin_sp_state_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/completeUpgradeSpecialization 的响应体（成功状态 200）。
     pub fn char_build_complete_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/evolveChar 的响应体（成功状态 200）。
     pub fn evolve_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/evolveCharUseItem 的响应体（成功状态 200）。
     pub fn evolve_char_use_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/getSpCharMissionReward 的响应体（成功状态 200）。
     pub fn char_build_get_sp_char_mission_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23175,42 +21998,36 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/lockChar 的响应体（成功状态 200）。
     pub fn lock_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/sellChar 的响应体（成功状态 200）。
     pub fn sell_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/setCharVoiceLan 的响应体（成功状态 200）。
     pub fn set_char_voice_lan_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/setDefaultSkill 的响应体（成功状态 200）。
     pub fn set_default_skill_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/setEquipment 的响应体（成功状态 200）。
     pub fn set_equipment_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/unlockEquipment 的响应体（成功状态 200）。
     pub fn unlock_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23218,21 +22035,18 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/upgradeChar 的响应体（成功状态 200）。
     pub fn upgrade_char_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/upgradeCharLevelMaxUseItem 的响应体（成功状态 200）。
     pub fn upgrade_char_level_max_use_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/upgradeEquipment 的响应体（成功状态 200）。
     pub fn upgrade_equipment_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23240,28 +22054,24 @@ pub mod response {
         ])
     }
 
-    /// /charBuild/upgradeSkill 的响应体（成功状态 200）。
     pub fn upgrade_skill_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/upgradeSpecialization 的响应体（成功状态 200）。
     pub fn char_build_upgrade_specialization_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charBuild/upgradeSpecializedSkillUseItem 的响应体（成功状态 200）。
     pub fn upgrade_specialized_skill_use_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charRotation/createPreset 的响应体（成功状态 200）。
     pub fn char_rotation_create_preset_body(inst_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("instId", Part::Json(inst_id)),
@@ -23269,28 +22079,24 @@ pub mod response {
         ])
     }
 
-    /// /charRotation/deletePreset 的响应体（成功状态 200）。
     pub fn char_rotation_delete_preset_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charRotation/setCurrent 的响应体（成功状态 200）。
     pub fn char_rotation_set_current_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charRotation/setPresetRandom 的响应体（成功状态 200）。
     pub fn char_rotation_set_preset_random_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /charRotation/updatePreset 的响应体（成功状态 200）。
     pub fn char_rotation_update_preset_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23298,14 +22104,12 @@ pub mod response {
         ])
     }
 
-    /// /charm/setSquad 的响应体（成功状态 200）。
     pub fn charm_set_squad_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /crisis/battleFinish 的响应体（成功状态 200）。
     pub fn crisis_battle_finish_body(result: i64, score: i64, update_info: &[u8], ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23316,7 +22120,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/battleStart 的响应体（成功状态 200）。
     pub fn crisis_battle_start_body(result: i64, battle_id: &[u8], sign: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23326,7 +22129,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/buyGoods 的响应体（成功状态 200）。
     pub fn crisis_buy_goods_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23334,7 +22136,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/challengeRewardAll 的响应体（成功状态 200）。
     pub fn crisis_challenge_reward_all_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23342,7 +22143,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/challengeRewardPoint 的响应体（成功状态 200）。
     pub fn crisis_challenge_reward_point_body(point: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("point", Part::I64(point)),
@@ -23351,7 +22151,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/challengeRewardTask 的响应体（成功状态 200）。
     pub fn crisis_challenge_reward_task_body(task_id: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("taskId", Part::Json(task_id)),
@@ -23360,7 +22159,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/getAllItems 的响应体（成功状态 200）。
     pub fn crisis_get_all_items_body(items: &[u8], shop: &[u8], boxes: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23370,7 +22168,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/getGoodList 的响应体（成功状态 200）。
     pub fn crisis_get_good_list_body(permanent: &[u8], season: &[u8], progress_good_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("permanent", Part::Json(permanent)),
@@ -23380,7 +22177,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/getInfo 的响应体（成功状态 200）。
     pub fn crisis_get_info_body(ts: i64, data: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
@@ -23389,7 +22185,6 @@ pub mod response {
         ])
     }
 
-    /// /crisis/unlockMapRank 的响应体（成功状态 200）。
     pub fn crisis_unlock_map_rank_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23397,14 +22192,12 @@ pub mod response {
         ])
     }
 
-    /// /crisis/unlockRune 的响应体（成功状态 200）。
     pub fn crisis_unlock_rune_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /crisisV2/battleFinish 的响应体（成功状态 200）。
     pub fn crisis_v2_battle_finish_body(result: i64, map_id: &[u8], rune_ids: &[u8], is_new_record: bool, score_record: &[u8], score_current: &[u8], rune_count: &[u8], comment_new: &[u8], comment_old: &[u8], ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23421,7 +22214,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/battleStart 的响应体（成功状态 200）。
     pub fn crisis_v2_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23430,7 +22222,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/buyGood 的响应体（成功状态 200）。
     pub fn crisis_v2_buy_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23438,7 +22229,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/confirmMissions 的响应体（成功状态 200）。
     pub fn crisis_v2_confirm_missions_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -23446,7 +22236,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/getGoodList 的响应体（成功状态 200）。
     pub fn crisis_v2_get_good_list_body(permanent: &[u8], season: &[u8], progress_good_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("permanent", Part::Json(permanent)),
@@ -23456,7 +22245,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/getInfo 的响应体（成功状态 200）。
     pub fn crisis_v2_get_info_body(ts: i64, info: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
@@ -23465,7 +22253,6 @@ pub mod response {
         ])
     }
 
-    /// /crisisV2/getSnapshot 的响应体（成功状态 200）。
     pub fn crisis_v2_get_snapshot_body(simple_data: &[u8], detail_data: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("simple", Part::Json(simple_data)),
@@ -23474,7 +22261,6 @@ pub mod response {
         ])
     }
 
-    /// /deepSea/treasure 的响应体（成功状态 200）。
     pub fn deep_sea_treasure_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23482,7 +22268,6 @@ pub mod response {
         ])
     }
 
-    /// /depot/useCharGachaVoucher 的响应体（成功状态 200）。
     pub fn use_char_gacha_voucher_body(char_get: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("charGet", Part::Json(char_get)),
@@ -23490,14 +22275,12 @@ pub mod response {
         ])
     }
 
-    /// /depot/useFullPotentialItem 的响应体（成功状态 200）。
     pub fn use_full_potential_item_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /depot/useMaterialVoucher 的响应体（成功状态 200）。
     pub fn use_material_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("itemGet", Part::Json(item_get)),
@@ -23505,7 +22288,6 @@ pub mod response {
         ])
     }
 
-    /// /depot/useOptionVoucher 的响应体（成功状态 200）。
     pub fn use_option_voucher_body(item_get: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("itemGet", Part::Json(item_get)),
@@ -23513,7 +22295,6 @@ pub mod response {
         ])
     }
 
-    /// /depot/voucherGacha 的响应体（成功状态 200）。
     pub fn voucher_gacha_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23521,7 +22302,6 @@ pub mod response {
         ])
     }
 
-    /// /explore/confirmMission 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_single_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -23529,7 +22309,6 @@ pub mod response {
         ])
     }
 
-    /// /explore/confirmMissionList 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -23537,21 +22316,18 @@ pub mod response {
         ])
     }
 
-    /// /explore/confirmPassTarget 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_pass_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /explore/giveUpGame 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_give_up_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /explore/selectEventChoice 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_event_body(success: bool, abilities_delta: &[u8], choice_chose: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("success", Part::Bool(success)),
@@ -23561,28 +22337,24 @@ pub mod response {
         ])
     }
 
-    /// /explore/selectInitGroup 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_init_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /explore/selectTargetChoice 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_target_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /explore/settleGame 的响应体（成功状态 200）。
     pub fn fifth_anniv_explore_settle_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /firework/changeAnimal 的响应体（成功状态 200）。
     pub fn firework_change_animal_body(animal: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("animal", Part::Json(animal)),
@@ -23590,14 +22362,12 @@ pub mod response {
         ])
     }
 
-    /// /firework/savePlateSlots 的响应体（成功状态 200）。
     pub fn firework_save_plate_slots_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gacha/advancedGacha 的响应体（成功状态 200）。
     pub fn advanced_gacha_body(result: i64, char_get: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23606,7 +22376,6 @@ pub mod response {
         ])
     }
 
-    /// /gacha/boostNormalGacha 的响应体（成功状态 200）。
     pub fn boost_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23614,14 +22383,12 @@ pub mod response {
         ])
     }
 
-    /// /gacha/buyRecruitSlot 的响应体（成功状态 200）。
     pub fn buy_recruit_slot_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gacha/cancelNormalGacha 的响应体（成功状态 200）。
     pub fn cancel_normal_gacha_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23629,7 +22396,6 @@ pub mod response {
         ])
     }
 
-    /// /gacha/choosePoolUp 的响应体（成功状态 200）。
     pub fn choose_pool_up_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23637,7 +22403,6 @@ pub mod response {
         ])
     }
 
-    /// /gacha/finishNormalGacha 的响应体（成功状态 200）。
     pub fn finish_normal_gacha_body(result: i64, char_get: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23647,7 +22412,6 @@ pub mod response {
         ])
     }
 
-    /// /gacha/getFreeChar 的响应体（成功状态 200）。
     pub fn get_free_char_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23656,7 +22420,6 @@ pub mod response {
         ])
     }
 
-    /// /gacha/getPoolDetail 的响应体（成功状态 200）。
     pub fn get_pool_detail_body(detail_info: &[u8], gacha_obj_group_type: i64, has_rate_up: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("detailInfo", Part::Json(detail_info)),
@@ -23666,14 +22429,12 @@ pub mod response {
         ])
     }
 
-    /// /gacha/normalGacha 的响应体（成功状态 200）。
     pub fn normal_gacha_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gacha/refreshTags 的响应体（成功状态 200）。
     pub fn refresh_tags_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -23681,14 +22442,12 @@ pub mod response {
         ])
     }
 
-    /// /gacha/syncNormalGacha 的响应体（成功状态 200）。
     pub fn sync_normal_gacha_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gacha/tenAdvancedGacha 的响应体（成功状态 200）。
     pub fn ten_advanced_gacha_body(result: i64, gacha_result_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23697,14 +22456,12 @@ pub mod response {
         ])
     }
 
-    /// /gallery/changeMagazineSquad 的响应体（成功状态 200）。
     pub fn gallery_change_magazine_squad_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gallery/getCollectionRewards 的响应体（成功状态 200）。
     pub fn gallery_get_collection_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -23712,7 +22469,6 @@ pub mod response {
         ])
     }
 
-    /// /gallery/getFirstRewards 的响应体（成功状态 200）。
     pub fn gallery_get_first_rewards_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -23720,7 +22476,6 @@ pub mod response {
         ])
     }
 
-    /// /gallery/getThumbnailUrl 的响应体（成功状态 200）。
     pub fn gallery_get_thumbnail_url_body(url: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("url", Part::Json(url)),
@@ -23728,28 +22483,24 @@ pub mod response {
         ])
     }
 
-    /// /gallery/saveDiyMagazineV1 的响应体（成功状态 200）。
     pub fn gallery_save_diy_magazine_v1_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /gallery/saveDiyMagazineV2 的响应体（成功状态 200）。
     pub fn gallery_save_diy_magazine_v2_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /homeTheme/change 的响应体（成功状态 200）。
     pub fn home_theme_change_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /invite/processInvite 的响应体（成功状态 200）。
     pub fn invite_process_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23757,14 +22508,12 @@ pub mod response {
         ])
     }
 
-    /// /invite/refreshInviteList 的响应体（成功状态 200）。
     pub fn invite_refresh_list_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /invite/sendInvite 的响应体（成功状态 200）。
     pub fn invite_send_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23772,7 +22521,6 @@ pub mod response {
         ])
     }
 
-    /// /invite/switchInviteAccept 的响应体（成功状态 200）。
     pub fn invite_switch_accept_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23780,7 +22528,6 @@ pub mod response {
         ])
     }
 
-    /// /mail/listMailBox 的响应体（成功状态 200）。
     pub fn list_mail_box_body(mail_list: &[u8], survey_mail_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("mailList", Part::Json(mail_list)),
@@ -23789,7 +22536,6 @@ pub mod response {
         ])
     }
 
-    /// /mail/receiveAllMail 的响应体（成功状态 200）。
     pub fn receive_all_mail_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23797,7 +22543,6 @@ pub mod response {
         ])
     }
 
-    /// /mail/receiveMail 的响应体（成功状态 200）。
     pub fn receive_mail_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23806,14 +22551,12 @@ pub mod response {
         ])
     }
 
-    /// /mail/removeAllReceivedMail 的响应体（成功状态 200）。
     pub fn remove_all_received_mail_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /mainline/confirmCharVoiceRecordReward 的响应体（成功状态 200）。
     pub fn fifth_anniv_archive_claim_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -23821,7 +22564,6 @@ pub mod response {
         ])
     }
 
-    /// /mainline/enterCharVoiceRecord 的响应体（成功状态 200）。
     pub fn fifth_anniv_archive_enter_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -23829,7 +22571,6 @@ pub mod response {
         ])
     }
 
-    /// /mainlineClue/getRewards 的响应体（成功状态 200）。
     pub fn mainline_clue_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23837,21 +22578,18 @@ pub mod response {
         ])
     }
 
-    /// /mainlineClue/readClue 的响应体（成功状态 200）。
     pub fn mainline_clue_read_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /mainlineClue/unlockClue 的响应体（成功状态 200）。
     pub fn mainline_clue_unlock_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /medal/rewardMedal 的响应体（成功状态 200）。
     pub fn medal_reward_medal_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23859,14 +22597,12 @@ pub mod response {
         ])
     }
 
-    /// /medal/setCustomData 的响应体（成功状态 200）。
     pub fn medal_set_custom_data_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /mission/autoConfirmMissions 的响应体（成功状态 200）。
     pub fn auto_confirm_missions_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23874,14 +22610,12 @@ pub mod response {
         ])
     }
 
-    /// /mission/confirmMission 的响应体（成功状态 200）。
     pub fn confirm_mission_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /mission/confirmMissionGroup 的响应体（成功状态 200）。
     pub fn confirm_mission_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23889,7 +22623,6 @@ pub mod response {
         ])
     }
 
-    /// /mission/confirmMissionList 的响应体（成功状态 200）。
     pub fn confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23897,7 +22630,6 @@ pub mod response {
         ])
     }
 
-    /// /mission/confirmMultiGroupMissionList 的响应体（成功状态 200）。
     pub fn confirm_multi_group_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -23905,14 +22637,12 @@ pub mod response {
         ])
     }
 
-    /// /mission/exchangeMissionRewards 的响应体（成功状态 200）。
     pub fn exchange_mission_rewards_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /npcAudio/changeLan 的响应体（成功状态 200）。
     pub fn npc_audio_change_lan_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23920,7 +22650,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/confirmOrder 的响应体（成功状态 200）。
     pub fn pay_confirm_order_body(result: i64, good_id: &[u8], receive_items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23931,7 +22660,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/confirmOrderAppstore 的响应体（成功状态 200）。
     pub fn pay_confirm_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23939,7 +22667,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/confirmOrderAppstoreNew 的响应体（成功状态 200）。
     pub fn pay_confirm_order_appstore_new_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23947,7 +22674,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/createOrder 的响应体（成功状态 200）。
     pub fn pay_create_order_body(result: i64, order_id: &[u8], extension: &[u8], order_id_list: &[u8], alert_minor: bool, err_msg: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23959,7 +22685,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/createOrderAppstore 的响应体（成功状态 200）。
     pub fn pay_create_order_appstore_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23967,7 +22692,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/createOrderV2 的响应体（成功状态 200）。
     pub fn pay_create_order_v2_body(result: i64, order_id: &[u8], sign_params: &[u8], order_id_list: &[u8], alert_minor: i64, err_msg: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -23979,7 +22703,6 @@ pub mod response {
         ])
     }
 
-    /// /pay/getUnconfirmedOrderIdList 的响应体（成功状态 200）。
     pub fn pay_get_unconfirmed_order_id_list_body(order_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("orderIdList", Part::Json(order_id_list)),
@@ -23987,21 +22710,18 @@ pub mod response {
         ])
     }
 
-    /// /pay/pollUnconfirmedOrders 的响应体（成功状态 200）。
     pub fn pay_poll_unconfirmed_orders_body(order_list: &[u8]) -> Vec<u8> {
         body(&[
             ("orderList", Part::Json(order_list)),
         ])
     }
 
-    /// /performanceStory/startStory 的响应体（成功状态 200）。
     pub fn performance_story_start_story_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /pixelArt/review 的响应体（成功状态 200）。
     pub fn arkhub_review_pixel_art_body(code: i64, message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("code", Part::I64(code)),
@@ -24010,7 +22730,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/battleContinue 的响应体（成功状态 200）。
     pub fn quest_battle_continue_body(result: i64, battle_id: &[u8], ap_fail_return: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24020,7 +22739,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/battleFinish 的响应体（成功状态 200）。
     pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, extra: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24043,7 +22761,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/battleStart 的响应体（成功状态 200）。
     pub fn quest_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24056,7 +22773,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/changeSquadName 的响应体（成功状态 200）。
     pub fn quest_change_squad_name_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -24064,7 +22780,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/confirmSixStarReward 的响应体（成功状态 200）。
     pub fn quest_confirm_six_star_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24072,14 +22787,12 @@ pub mod response {
         ])
     }
 
-    /// /quest/editStageSixStarTag 的响应体（成功状态 200）。
     pub fn quest_edit_stage_six_star_tag_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /quest/finishStoryStage 的响应体（成功状态 200）。
     pub fn quest_finish_story_stage_body(rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -24088,7 +22801,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/getAssistList 的响应体（成功状态 200）。
     pub fn quest_get_assist_list_body(allow_ask_ts: &[u8], assist_list: &[u8], star_friend_assist_list: &[u8]) -> Vec<u8> {
         body(&[
             ("allowAskTs", Part::Json(allow_ask_ts)),
@@ -24097,7 +22809,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/getBattleReplay 的响应体（成功状态 200）。
     pub fn quest_get_battle_replay_body(battle_replay: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("battleReplay", Part::Json(battle_replay)),
@@ -24105,7 +22816,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/getCowLevelReward 的响应体（成功状态 200）。
     pub fn quest_get_cow_level_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -24113,7 +22823,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/getMainlineCache 的响应体（成功状态 200）。
     pub fn quest_get_mainline_cache_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24121,7 +22830,6 @@ pub mod response {
         ])
     }
 
-    /// /quest/getMainlineRecordRewards 的响应体（成功状态 200）。
     pub fn quest_get_mainline_record_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24129,35 +22837,30 @@ pub mod response {
         ])
     }
 
-    /// /quest/saveBattleReplay 的响应体（成功状态 200）。
     pub fn quest_save_battle_replay_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /quest/squadFormation 的响应体（成功状态 200）。
     pub fn quest_squad_formation_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /quest/unlockHideStage 的响应体（成功状态 200）。
     pub fn quest_unlock_hide_stage_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /quest/unlockStageFog 的响应体（成功状态 200）。
     pub fn quest_unlock_stage_fog_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /recalRune/battleFinish 的响应体（成功状态 200）。
     pub fn recal_rune_battle_finish_body(season_id: &[u8], stage_id: &[u8], state: i64, score: i64, new_record: bool, runes: &[u8], hp: i64, ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("seasonId", Part::Json(season_id)),
@@ -24172,7 +22875,6 @@ pub mod response {
         ])
     }
 
-    /// /recalRune/battleStart 的响应体（成功状态 200）。
     pub fn recal_rune_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24181,7 +22883,6 @@ pub mod response {
         ])
     }
 
-    /// /recalRune/gainSeasonReward 的响应体（成功状态 200）。
     pub fn recal_rune_gain_season_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24189,35 +22890,30 @@ pub mod response {
         ])
     }
 
-    /// /reslock/lockConsumable 的响应体（成功状态 200）。
     pub fn reslock_lock_consumable_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /reslock/lockInventory 的响应体（成功状态 200）。
     pub fn reslock_lock_inventory_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /reslock/unlockConsumable 的响应体（成功状态 200）。
     pub fn reslock_unlock_consumable_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /reslock/unlockInventory 的响应体（成功状态 200）。
     pub fn reslock_unlock_inventory_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /retro/getRetroPassReward 的响应体（成功状态 200）。
     pub fn retro_pass_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24225,7 +22921,6 @@ pub mod response {
         ])
     }
 
-    /// /retro/getRetroTrailReward 的响应体（成功状态 200）。
     pub fn retro_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24234,7 +22929,6 @@ pub mod response {
         ])
     }
 
-    /// /retro/typeAct20side/competitionFinish 的响应体（成功状态 200）。
     pub fn act20side_retro_competition_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, performance: i64, expression: i64, operation: i64, total: i64, level: &[u8], is_new: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24264,7 +22958,6 @@ pub mod response {
         ])
     }
 
-    /// /retro/typeAct20side/competitionStart 的响应体（成功状态 200）。
     pub fn act20side_retro_competition_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24277,7 +22970,6 @@ pub mod response {
         ])
     }
 
-    /// /retro/unlockRetroBlock 的响应体（成功状态 200）。
     pub fn retro_unlock_block_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24285,14 +22977,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/activeRecruitTicket 的响应体（成功状态 200）。
     pub fn rlv2_active_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/alchemy 的响应体（成功状态 200）。
     pub fn rlv2_alchemy_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24300,7 +22990,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/alchemyReward 的响应体（成功状态 200）。
     pub fn rlv2_alchemy_reward_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24308,21 +22997,18 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/bankPut 的响应体（成功状态 200）。
     pub fn rlv2_bank_put_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/bankWithdraw 的响应体（成功状态 200）。
     pub fn rlv2_bank_withdraw_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/battleFinish 的响应体（成功状态 200）。
     pub fn rlv2_battle_finish_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24330,7 +23016,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/battlePass/buyReward 的响应体（成功状态 200）。
     pub fn rlv2_purchase_levels_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24338,7 +23023,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/battlePass/getReward 的响应体（成功状态 200）。
     pub fn rlv2_claim_samples_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24346,14 +23030,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/buyGoods 的响应体（成功状态 200）。
     pub fn rlv2_buy_goods_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/chooseBattleReward 的响应体（成功状态 200）。
     pub fn rlv2_choose_battle_reward_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24361,7 +23043,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/chooseInitialExploreTool 的响应体（成功状态 200）。
     pub fn rlv2_choose_initial_explore_tool_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24369,14 +23050,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/chooseInitialRecruitSet 的响应体（成功状态 200）。
     pub fn rlv2_choose_initial_recruit_set_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/chooseInitialRelic 的响应体（成功状态 200）。
     pub fn rlv2_choose_initial_relic_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24384,28 +23063,24 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/closeRecruitTicket 的响应体（成功状态 200）。
     pub fn rlv2_close_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/confirmPredict 的响应体（成功状态 200）。
     pub fn rlv2_confirm_predict_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/confirmTraderReturn 的响应体（成功状态 200）。
     pub fn rlv2_confirm_trader_return_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/confirmZoneReward 的响应体（成功状态 200）。
     pub fn rlv2_confirm_zone_reward_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24413,7 +23088,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/copper/change 的响应体（成功状态 200）。
     pub fn rlv2_copper_change_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24421,7 +23095,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/copper/confirmDraw 的响应体（成功状态 200）。
     pub fn rlv2_copper_confirm_draw_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24429,7 +23102,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/copper/gild 的响应体（成功状态 200）。
     pub fn rlv2_copper_gild_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24437,7 +23109,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/copper/redraw 的响应体（成功状态 200）。
     pub fn rlv2_copper_redraw_body(push_message: Option<&[u8]>, copper: &[u8], divine_event_id: &[u8], hit_reason: &[u8], exchange_info: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24449,7 +23120,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/createGame 的响应体（成功状态 200）。
     pub fn rlv2_create_game_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24457,7 +23127,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/diceChoice 的响应体（成功状态 200）。
     pub fn rlv2_dice_choice_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24465,7 +23134,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/expeditionChoice 的响应体（成功状态 200）。
     pub fn rlv2_expedition_choice_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24474,7 +23142,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/finishBattleReward 的响应体（成功状态 200）。
     pub fn rlv2_finish_battle_reward_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24482,7 +23149,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/finishEvent 的响应体（成功状态 200）。
     pub fn rlv2_finish_event_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24490,7 +23156,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/game/confirmExpeditonReturn 的响应体（成功状态 200）。
     pub fn rlv2_confirm_expedition_return_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24498,7 +23163,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/gameSettle 的响应体（成功状态 200）。
     pub fn rlv2_game_settle_body(game: &[u8], outer: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("game", Part::Json(game)),
@@ -24508,14 +23172,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/getTicketAssistList 的响应体（成功状态 200）。
     pub fn rlv2_get_ticket_assist_list_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/giveUpGame 的响应体（成功状态 200）。
     pub fn rlv2_give_up_game_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -24523,7 +23185,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/gridZone/emptyStep 的响应体（成功状态 200）。
     pub fn rlv2_grid_zone_empty_step_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -24531,7 +23192,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/gridZone/moveAndBattleStart 的响应体（成功状态 200）。
     pub fn rlv2_grid_zone_move_and_battle_start_body(push_message: &[u8], result: i64, battle_id: &[u8], is_ap_protect: bool, ap_fail_return: i64, notify_power_score_not_enough_if_failed: bool, in_ap_protect_period: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24545,7 +23205,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/gridZone/moveTo 的响应体（成功状态 200）。
     pub fn rlv2_grid_zone_move_to_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24553,7 +23212,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/gridZone/readStepZero 的响应体（成功状态 200）。
     pub fn rlv2_grid_zone_read_step_zero_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -24561,14 +23219,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/leaveShop 的响应体（成功状态 200）。
     pub fn rlv2_leave_shop_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/loseFragment 的响应体（成功状态 200）。
     pub fn rlv2_lose_fragment_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24576,7 +23232,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/moveAndBattleStart 的响应体（成功状态 200）。
     pub fn rlv2_move_and_battle_start_body(push_message: Option<&[u8]>, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24585,7 +23240,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/moveTo 的响应体（成功状态 200）。
     pub fn rlv2_move_to_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24593,49 +23247,42 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/nodeMission/closeTip 的响应体（成功状态 200）。
     pub fn rlv2_node_mission_close_tip_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/nodeMission/confirm 的响应体（成功状态 200）。
     pub fn rlv2_node_mission_confirm_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/nodeMission/giveUp 的响应体（成功状态 200）。
     pub fn rlv2_node_mission_give_up_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/normal/refreshMission 的响应体（成功状态 200）。
     pub fn rlv2_refresh_month_mission_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/normal/unlockBuff 的响应体（成功状态 200）。
     pub fn rlv2_unlock_buff_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/readEndingChange 的响应体（成功状态 200）。
     pub fn rlv2_read_ending_change_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/recruitAssistChar 的响应体（成功状态 200）。
     pub fn rlv2_recruit_assist_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
@@ -24644,7 +23291,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/recruitChar 的响应体（成功状态 200）。
     pub fn rlv2_recruit_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
@@ -24653,7 +23299,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/refreshShop 的响应体（成功状态 200）。
     pub fn rlv2_refresh_shop_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24661,14 +23306,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/rerollNode 的响应体（成功状态 200）。
     pub fn rlv2_reroll_node_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/sacrificeChoice 的响应体（成功状态 200）。
     pub fn rlv2_sacrifice_choice_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24676,7 +23319,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/scrap/changeVehicle 的响应体（成功状态 200）。
     pub fn rlv2_scrap_change_vehicle_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24684,7 +23326,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/scrap/identify 的响应体（成功状态 200）。
     pub fn rlv2_scrap_identify_body(scrap: &[u8], legacy: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("scrap", Part::Json(scrap)),
@@ -24694,7 +23335,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/scrap/loseScrap 的响应体（成功状态 200）。
     pub fn rlv2_scrap_lose_scrap_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24702,7 +23342,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/selectChoice 的响应体（成功状态 200）。
     pub fn rlv2_select_choice_body(push_message: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24711,14 +23350,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/setPinned 的响应体（成功状态 200）。
     pub fn rlv2_set_pinned_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/setTroopCarry 的响应体（成功状态 200）。
     pub fn rlv2_set_troop_carry_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24726,7 +23363,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/shopAction 的响应体（成功状态 200）。
     pub fn rlv2_shop_action_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
@@ -24734,14 +23370,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/shopBattleStart 的响应体（成功状态 200）。
     pub fn rlv2_shop_battle_start_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/specialZone/leave 的响应体（成功状态 200）。
     pub fn rlv2_special_zone_leave_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24749,14 +23383,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/stashRecruitTicket 的响应体（成功状态 200）。
     pub fn rlv2_stash_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/upgradeNode 的响应体（成功状态 200）。
     pub fn rlv2_upgrade_node_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24764,7 +23396,6 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/useInspiration 的响应体（成功状态 200）。
     pub fn rlv2_use_inspiration_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24772,14 +23403,12 @@ pub mod response {
         ])
     }
 
-    /// /rlv2/useStashedTicket 的响应体（成功状态 200）。
     pub fn rlv2_use_stashed_ticket_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /rlv2/useTotem 的响应体（成功状态 200）。
     pub fn rlv2_use_totem_body(node_index: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("nodeIndex", Part::Json(node_index)),
@@ -24788,7 +23417,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/activeTicket 的响应体（成功状态 200）。
     pub fn act12d6_activate_ticket_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24796,7 +23424,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/battleEnd 的响应体（成功状态 200）。
     pub fn act12d6_battle_end_body(result: i64, ap_fail_return: i64, rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24811,7 +23438,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/battleStart 的响应体（成功状态 200）。
     pub fn act12d6_battle_start_body(result: i64, battle_id: &[u8], chest_enemy: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24822,7 +23448,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/buyGood 的响应体（成功状态 200）。
     pub fn act12d6_buy_goods_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24831,7 +23456,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/chooseInitialRecruit 的响应体（成功状态 200）。
     pub fn act12d6_choose_initial_recruit_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24840,7 +23464,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/chooseInitialRelic 的响应体（成功状态 200）。
     pub fn act12d6_choose_initial_relic_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24849,7 +23472,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/chooseInitialScene 的响应体（成功状态 200）。
     pub fn act12d6_choose_initial_scene_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24858,7 +23480,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/finishNode 的响应体（成功状态 200）。
     pub fn act12d6_finish_node_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24866,7 +23487,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/moveTo 的响应体（成功状态 200）。
     pub fn act12d6_move_to_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::OptionalJson(push_message)),
@@ -24874,7 +23494,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/recruitChar 的响应体（成功状态 200）。
     pub fn act12d6_recruit_char_body(chars: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
@@ -24883,7 +23502,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/selectChoice 的响应体（成功状态 200）。
     pub fn act12d6_select_choice_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24892,7 +23510,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/selectReward 的响应体（成功状态 200）。
     pub fn act12d6_select_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -24901,7 +23518,6 @@ pub mod response {
         ])
     }
 
-    /// /roguelike/upgradeChar 的响应体（成功状态 200）。
     pub fn act12d6_upgrade_char_body(chars: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
@@ -24910,7 +23526,6 @@ pub mod response {
         ])
     }
 
-    /// /rune/battleFinish 的响应体（成功状态 200）。
     pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24934,7 +23549,6 @@ pub mod response {
         ])
     }
 
-    /// /rune/battleStart 的响应体（成功状态 200）。
     pub fn rune_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -24947,7 +23561,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/changeTopic 的响应体（成功状态 200）。
     pub fn sandbox_v2_change_topic_body(result: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -24956,7 +23569,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/pinTopic 的响应体（成功状态 200）。
     pub fn sandbox_v2_pin_topic_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -24964,7 +23576,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/alchemy 的响应体（成功状态 200）。
     pub fn sandbox_v2_alchemy_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("item", Part::OptionalJson(item)),
@@ -24973,7 +23584,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/baseUpgrade 的响应体（成功状态 200）。
     pub fn sandbox_v2_base_upgrade_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -24981,7 +23591,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/battleFinish 的响应体（成功状态 200）。
     pub fn sandbox_v2_battle_finish_body(result: Option<&[u8]>, success: Option<&[u8]>, is_enemy_rush: Option<&[u8]>, enemy_rush_count: Option<&[u8]>, rewards: Option<&[u8]>, random_rewards: Option<&[u8]>, cost_items: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -24996,7 +23605,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/battleStart 的响应体（成功状态 200）。
     pub fn sandbox_v2_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, is_enemy_rush: Option<&[u8]>, extra_runes: Option<&[u8]>, lure_insect: Option<&[u8]>, shiny_animals: Option<&[u8]>, shiny_uni_enemy: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("battleId", Part::OptionalJson(battle_id)),
@@ -25011,7 +23619,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/build 的响应体（成功状态 200）。
     pub fn sandbox_v2_build_body(item: Option<&[u8]>, to_squad: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("item", Part::OptionalJson(item)),
@@ -25021,7 +23628,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/cook 的响应体（成功状态 200）。
     pub fn sandbox_v2_cook_body(inst_id: Option<&[u8]>, food: Option<&[u8]>, new_book: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("instId", Part::OptionalJson(inst_id)),
@@ -25032,7 +23638,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/createGame 的响应体（成功状态 200）。
     pub fn sandbox_v2_create_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25040,7 +23645,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/discardAp 的响应体（成功状态 200）。
     pub fn sandbox_v2_discard_ap_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25048,7 +23652,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/eatFood 的响应体（成功状态 200）。
     pub fn sandbox_v2_eat_food_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25056,7 +23659,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/enterChallenge 的响应体（成功状态 200）。
     pub fn sandbox_v2_enter_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25064,7 +23666,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/eventChoice 的响应体（成功状态 200）。
     pub fn sandbox_v2_event_choice_body(success: Option<&[u8]>, items: Option<&[u8]>, finish: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("success", Part::OptionalJson(success)),
@@ -25075,7 +23676,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/exitChallenge 的响应体（成功状态 200）。
     pub fn sandbox_v2_exit_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25083,7 +23683,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/extract 的响应体（成功状态 200）。
     pub fn sandbox_v2_extract_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("item", Part::OptionalJson(item)),
@@ -25092,7 +23691,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/getChallengeReward 的响应体（成功状态 200）。
     pub fn sandbox_v2_get_challenge_reward_body(items: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::OptionalJson(items)),
@@ -25101,7 +23699,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/guideLoad 的响应体（成功状态 200）。
     pub fn sandbox_v2_guide_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25109,7 +23706,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/homeBuildSave 的响应体（成功状态 200）。
     pub fn sandbox_v2_home_build_save_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25117,7 +23713,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/load 的响应体（成功状态 200）。
     pub fn sandbox_v2_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25125,7 +23720,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/monthBattleFinish 的响应体（成功状态 200）。
     pub fn sandbox_v2_month_battle_finish_body(result: Option<&[u8]>, success: Option<&[u8]>, enemy_rush_count: Option<&[u8]>, first_pass: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -25137,7 +23731,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/monthBattleStart 的响应体（成功状态 200）。
     pub fn sandbox_v2_month_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, extra_runes: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("battleId", Part::OptionalJson(battle_id)),
@@ -25148,7 +23741,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/nextDay 的响应体（成功状态 200）。
     pub fn sandbox_v2_next_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25156,7 +23748,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/battleFinish 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_battle_finish_body(result: Option<&[u8]>, give_up: Option<&[u8]>, my_racer: Option<&[u8]>, my_medal_id: Option<&[u8]>, rank_list: Option<&[u8]>, is_new_best: Option<&[u8]>, best_time: Option<&[u8]>, rewards: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::OptionalJson(result)),
@@ -25172,7 +23763,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/battleStart 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_battle_start_body(battle_id: Option<&[u8]>, result: Option<&[u8]>, my_racer: Option<&[u8]>, racers: Option<&[u8]>, extra_runes: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("battleId", Part::OptionalJson(battle_id)),
@@ -25185,7 +23775,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/learnTalent 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_learn_talent_body(inst_id: Option<&[u8]>, talent: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("instId", Part::OptionalJson(inst_id)),
@@ -25195,7 +23784,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/register 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_register_body(name: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("name", Part::OptionalJson(name)),
@@ -25204,7 +23792,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/release 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_release_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25212,7 +23799,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/racing/saveMark 的响应体（成功状态 200）。
     pub fn sandbox_v2_racing_save_mark_body(inst_id: Option<&[u8]>, mark: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("instId", Part::OptionalJson(inst_id)),
@@ -25222,7 +23808,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/removeSupply 的响应体（成功状态 200）。
     pub fn sandbox_v2_remove_supply_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25230,7 +23815,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/riftClose 的响应体（成功状态 200）。
     pub fn sandbox_v2_rift_close_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25238,7 +23822,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/riftCreate 的响应体（成功状态 200）。
     pub fn sandbox_v2_rift_create_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25246,7 +23829,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/riftSetDifficulty 的响应体（成功状态 200）。
     pub fn sandbox_v2_rift_set_difficulty_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25254,7 +23836,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/riftSetTeam 的响应体（成功状态 200）。
     pub fn sandbox_v2_rift_set_team_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25262,7 +23843,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/riftSettle 的响应体（成功状态 200）。
     pub fn sandbox_v2_rift_settle_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25270,7 +23850,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/setSquad 的响应体（成功状态 200）。
     pub fn sandbox_v2_set_squad_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25278,7 +23857,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/setSupply 的响应体（成功状态 200）。
     pub fn sandbox_v2_set_supply_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25286,7 +23864,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/settleChallenge 的响应体（成功状态 200）。
     pub fn sandbox_v2_settle_challenge_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25294,7 +23871,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/settleDay 的响应体（成功状态 200）。
     pub fn sandbox_v2_settle_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25302,7 +23878,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/settleGame 的响应体（成功状态 200）。
     pub fn sandbox_v2_settle_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25310,7 +23885,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/shopBuy 的响应体（成功状态 200）。
     pub fn sandbox_v2_shop_buy_body(item: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("item", Part::OptionalJson(item)),
@@ -25319,7 +23893,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/startMission 的响应体（成功状态 200）。
     pub fn sandbox_v2_start_mission_body(finish: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("finish", Part::OptionalJson(finish)),
@@ -25328,7 +23901,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/switchMode 的响应体（成功状态 200）。
     pub fn sandbox_v2_switch_mode_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25336,7 +23908,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/toLoad 的响应体（成功状态 200）。
     pub fn sandbox_v2_to_load_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25344,7 +23915,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV2/unlockTech 的响应体（成功状态 200）。
     pub fn sandbox_v2_unlock_tech_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25352,7 +23922,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/battleFinish 的响应体（成功状态 200）。
     pub fn sandbox_v3_battle_finish_body(result: i64, ap_fail_return: Option<&[u8]>, item_return: Option<&[u8]>, rewards: Option<&[u8]>, unusual_rewards: Option<&[u8]>, override_rewards: Option<&[u8]>, additional_rewards: Option<&[u8]>, diamond_material_rewards: Option<&[u8]>, furniture_rewards: Option<&[u8]>, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25369,7 +23938,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/battleStart 的响应体（成功状态 200）。
     pub fn sandbox_v3_battle_start_body(result: i64, battle_id: &[u8], battle_shop_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25380,7 +23948,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/changeDefend 的响应体（成功状态 200）。
     pub fn sandbox_v3_change_defend_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25388,7 +23955,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/chooseBand 的响应体（成功状态 200）。
     pub fn sandbox_v3_choose_band_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25396,7 +23962,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/createGame 的响应体（成功状态 200）。
     pub fn sandbox_v3_create_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25404,7 +23969,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/dailyRecruit 的响应体（成功状态 200）。
     pub fn sandbox_v3_daily_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25412,7 +23976,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/eatFood 的响应体（成功状态 200）。
     pub fn sandbox_v3_eat_food_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25420,7 +23983,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/eventChoice 的响应体（成功状态 200）。
     pub fn sandbox_v3_event_choice_body(items: &[u8], finish: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25430,7 +23992,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/getDailyRecruitList 的响应体（成功状态 200）。
     pub fn sandbox_v3_get_daily_recruit_list_body(sub_profession_list: &[u8], temp_char_list: &[u8], rookie_char_list: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("subProfessionList", Part::Json(sub_profession_list)),
@@ -25441,7 +24002,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/giveUpGame 的响应体（成功状态 200）。
     pub fn sandbox_v3_give_up_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25449,7 +24009,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/homeEnter 的响应体（成功状态 200）。
     pub fn sandbox_v3_home_enter_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25457,7 +24016,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/homeSave 的响应体（成功状态 200）。
     pub fn sandbox_v3_home_save_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25465,7 +24023,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/homeShopBuy 的响应体（成功状态 200）。
     pub fn sandbox_v3_home_shop_buy_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25474,7 +24031,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/homeShopSell 的响应体（成功状态 200）。
     pub fn sandbox_v3_home_shop_sell_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25483,7 +24039,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/homeUpgrade 的响应体（成功状态 200）。
     pub fn sandbox_v3_home_upgrade_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25492,7 +24047,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/initRecruit 的响应体（成功状态 200）。
     pub fn sandbox_v3_init_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25500,7 +24054,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/nextDay 的响应体（成功状态 200）。
     pub fn sandbox_v3_next_day_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25508,7 +24061,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/productionHarvest 的响应体（成功状态 200）。
     pub fn sandbox_v3_production_harvest_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25516,7 +24068,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/productionRefresh 的响应体（成功状态 200）。
     pub fn sandbox_v3_production_refresh_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25524,7 +24075,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/settleGame 的响应体（成功状态 200）。
     pub fn sandbox_v3_settle_game_body(score: &[u8], reward: &[u8], detail: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("score", Part::Json(score)),
@@ -25535,7 +24085,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/shopBuy 的响应体（成功状态 200）。
     pub fn sandbox_v3_shop_buy_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25544,7 +24093,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/shopBuyRecruit 的响应体（成功状态 200）。
     pub fn sandbox_v3_shop_buy_recruit_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25552,7 +24100,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/shopRefresh 的响应体（成功状态 200）。
     pub fn sandbox_v3_shop_refresh_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25560,7 +24107,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/shopSell 的响应体（成功状态 200）。
     pub fn sandbox_v3_shop_sell_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25569,7 +24115,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/switchMode 的响应体（成功状态 200）。
     pub fn sandbox_v3_switch_mode_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25577,7 +24122,6 @@ pub mod response {
         ])
     }
 
-    /// /sandboxPerm/sandboxV3/unlockTech 的响应体（成功状态 200）。
     pub fn sandbox_v3_unlock_tech_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
@@ -25585,21 +24129,18 @@ pub mod response {
         ])
     }
 
-    /// /setting/friendPrivate 的响应体（成功状态 200）。
     pub fn set_friend_private_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /setting/perf/setLowPower 的响应体（成功状态 200）。
     pub fn set_low_power_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /share/confirmShareMission 的响应体（成功状态 200）。
     pub fn confirm_share_mission_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25607,7 +24148,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyCashGood 的响应体（成功状态 200）。
     pub fn shop_buy_cash_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25615,7 +24155,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyClassicGood 的响应体（成功状态 200）。
     pub fn shop_buy_classic_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25624,7 +24163,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyEPGSGood 的响应体（成功状态 200）。
     pub fn shop_buy_epgs_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25633,7 +24171,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyExtraGood 的响应体（成功状态 200）。
     pub fn shop_buy_extra_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25642,7 +24179,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyFurniGood 的响应体（成功状态 200）。
     pub fn shop_buy_furni_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25651,7 +24187,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyFurniGroup 的响应体（成功状态 200）。
     pub fn shop_buy_furni_group_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25660,7 +24195,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyGPGood 的响应体（成功状态 200）。
     pub fn shop_buy_gp_good_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25668,7 +24202,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyGPGoodWithTicket 的响应体（成功状态 200）。
     pub fn shop_buy_gp_good_with_ticket_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25677,7 +24210,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyGachaSkinGood 的响应体（成功状态 200）。
     pub fn shop_buy_gacha_skin_good_body(skin_id: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("skinId", Part::Json(skin_id)),
@@ -25686,7 +24218,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyHighGood 的响应体（成功状态 200）。
     pub fn shop_buy_high_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25695,7 +24226,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyLMTGSGood 的响应体（成功状态 200）。
     pub fn shop_buy_lmtgs_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25704,7 +24234,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyLowGood 的响应体（成功状态 200）。
     pub fn shop_buy_low_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25713,7 +24242,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/buyRepGood 的响应体（成功状态 200）。
     pub fn shop_buy_rep_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25722,14 +24250,12 @@ pub mod response {
         ])
     }
 
-    /// /shop/buySkinGood 的响应体（成功状态 200）。
     pub fn shop_buy_skin_good_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /shop/buySocialGood 的响应体（成功状态 200）。
     pub fn shop_buy_social_good_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25738,7 +24264,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/decomposeClassicPotentialItem 的响应体（成功状态 200）。
     pub fn shop_decompose_classic_potential_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25746,7 +24271,6 @@ pub mod response {
         ])
     }
 
-    /// /shop/decomposePotentialItem 的响应体（成功状态 200）。
     pub fn shop_decompose_potential_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25754,49 +24278,42 @@ pub mod response {
         ])
     }
 
-    /// /shop/useVoucherSkin 的响应体（成功状态 200）。
     pub fn shop_use_voucher_skin_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/avgItemCardGain 的响应体（成功状态 200）。
     pub fn siracusa_map_avg_item_card_gain_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/avgOptionSelect 的响应体（成功状态 200）。
     pub fn siracusa_map_avg_option_select_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/avgTaskFinish 的响应体（成功状态 200）。
     pub fn siracusa_map_avg_task_finish_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/cardSelect 的响应体（成功状态 200）。
     pub fn siracusa_map_card_select_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/operaCommentLike 的响应体（成功状态 200）。
     pub fn siracusa_map_opera_comment_like_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /siracusaMap/taskRingGainReward 的响应体（成功状态 200）。
     pub fn siracusa_map_task_ring_gain_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25804,14 +24321,12 @@ pub mod response {
         ])
     }
 
-    /// /social/deleteFriend 的响应体（成功状态 200）。
     pub fn delete_friend_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /social/getFriendAndRequestSendList 的响应体（成功状态 200）。
     pub fn get_friend_and_request_send_list_body(friends_list: &[u8], request_send_id_list: &[u8]) -> Vec<u8> {
         body(&[
             ("friendsList", Part::Json(friends_list)),
@@ -25819,7 +24334,6 @@ pub mod response {
         ])
     }
 
-    /// /social/getFriendList 的响应体（成功状态 200）。
     pub fn get_friend_list_body(friends: &[u8], friend_alias: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("friends", Part::Json(friends)),
@@ -25829,7 +24343,6 @@ pub mod response {
         ])
     }
 
-    /// /social/getFriendRequestList 的响应体（成功状态 200）。
     pub fn get_friend_request_list_body(request_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("requestList", Part::Json(request_list)),
@@ -25838,7 +24351,6 @@ pub mod response {
         ])
     }
 
-    /// /social/getNameCardWithStatus 的响应体（成功状态 200）。
     pub fn get_name_card_with_status_body(friend_status: i64, name_card: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("friendStatus", Part::I64(friend_status)),
@@ -25847,7 +24359,6 @@ pub mod response {
         ])
     }
 
-    /// /social/getSortListInfo 的响应体（成功状态 200）。
     pub fn get_sort_list_info_body(result: &[u8], star_friend_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -25856,7 +24367,6 @@ pub mod response {
         ])
     }
 
-    /// /social/processFriendRequest 的响应体（成功状态 200）。
     pub fn process_friend_request_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25864,7 +24374,6 @@ pub mod response {
         ])
     }
 
-    /// /social/receiveSocialPoint 的响应体（成功状态 200）。
     pub fn receive_social_point_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -25872,7 +24381,6 @@ pub mod response {
         ])
     }
 
-    /// /social/searchPlayer 的响应体（成功状态 200）。
     pub fn search_player_body(players: &[u8], friend_status_list: &[u8], result_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("players", Part::Json(players)),
@@ -25882,7 +24390,6 @@ pub mod response {
         ])
     }
 
-    /// /social/sendFriendRequest 的响应体（成功状态 200）。
     pub fn send_friend_request_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -25890,21 +24397,18 @@ pub mod response {
         ])
     }
 
-    /// /social/setAssistCharList 的响应体（成功状态 200）。
     pub fn set_assist_char_list_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /social/setCardShowMedal 的响应体（成功状态 200）。
     pub fn set_card_show_medal_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /social/setFriendAlias 的响应体（成功状态 200）。
     pub fn set_friend_alias_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -25912,7 +24416,6 @@ pub mod response {
         ])
     }
 
-    /// /social/setStarFriendList 的响应体（成功状态 200）。
     pub fn set_star_friend_list_body(result: &[u8], new_id_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::Json(result)),
@@ -25921,7 +24424,6 @@ pub mod response {
         ])
     }
 
-    /// /story/finishStory 的响应体（成功状态 200）。
     pub fn story_finish_story_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25929,14 +24431,12 @@ pub mod response {
         ])
     }
 
-    /// /storyreview/markStoryAcceKnown 的响应体（成功状态 200）。
     pub fn storyreview_mark_acce_known_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /storyreview/readStory 的响应体（成功状态 200）。
     pub fn storyreview_read_story_body(read_count: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("readCount", Part::I64(read_count)),
@@ -25944,7 +24444,6 @@ pub mod response {
         ])
     }
 
-    /// /storyreview/rewardGroup 的响应体（成功状态 200）。
     pub fn storyreview_reward_group_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25952,7 +24451,6 @@ pub mod response {
         ])
     }
 
-    /// /storyreview/trailReward 的响应体（成功状态 200）。
     pub fn storyreview_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -25961,7 +24459,6 @@ pub mod response {
         ])
     }
 
-    /// /storyreview/unlockStoryByCoin 的响应体（成功状态 200）。
     pub fn storyreview_unlock_story_by_coin_body(unlock_ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("unlockTs", Part::I64(unlock_ts)),
@@ -25969,14 +24466,12 @@ pub mod response {
         ])
     }
 
-    /// /survey/startSurvey 的响应体（成功状态 200）。
     pub fn survey_start_survey_body(url: &[u8]) -> Vec<u8> {
         body(&[
             ("url", Part::Json(url)),
         ])
     }
 
-    /// /templateShop/buyGood 的响应体（成功状态 200）。
     pub fn template_shop_buy_good_body(item_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("itemList", Part::Json(item_list)),
@@ -25984,7 +24479,6 @@ pub mod response {
         ])
     }
 
-    /// /templateShop/getGoodList 的响应体（成功状态 200）。
     pub fn template_shop_get_good_list_body(data: &[u8], next_sync_time: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("data", Part::Json(data)),
@@ -25993,7 +24487,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/battleFinish 的响应体（成功状态 200）。
     pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], reward: &[u8], offer: &[u8], show: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("drop", Part::Json(drop)),
@@ -26007,7 +24500,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/battleStart 的响应体（成功状态 200）。
     pub fn tower_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26021,7 +24513,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/layerReward 的响应体（成功状态 200）。
     pub fn tower_layer_reward_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -26030,7 +24521,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/seasonMissonsAward 的响应体（成功状态 200）。
     pub fn tower_season_missons_award_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -26039,7 +24529,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/settleGame 的响应体（成功状态 200）。
     pub fn tower_settle_game_body(ts: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
@@ -26048,7 +24537,6 @@ pub mod response {
         ])
     }
 
-    /// /tower/sweepGame 的响应体（成功状态 200）。
     pub fn tower_sweep_game_body(reward: &[u8], ts: i64, tower: &[u8], is_hard: bool, best: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
@@ -26061,7 +24549,6 @@ pub mod response {
         ])
     }
 
-    /// /trainingGround/battleFinish 的响应体（成功状态 200）。
     pub fn training_ground_battle_finish_body(result: i64, first_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26070,7 +24557,6 @@ pub mod response {
         ])
     }
 
-    /// /trainingGround/battleStart 的响应体（成功状态 200）。
     pub fn training_ground_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26083,28 +24569,24 @@ pub mod response {
         ])
     }
 
-    /// /troop/SpecialOperatorUnlockNode 的响应体（成功状态 200）。
     pub fn troop_unlock_special_operator_node_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /troop/pinSpecialOperator 的响应体（成功状态 200）。
     pub fn troop_pin_special_operator_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /user/bindBirthday 的响应体（成功状态 200）。
     pub fn bind_birthday_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /user/bindNickName 的响应体（成功状态 200）。
     pub fn bind_nick_name_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26112,7 +24594,6 @@ pub mod response {
         ])
     }
 
-    /// /user/buyAp 的响应体（成功状态 200）。
     pub fn buy_ap_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26120,14 +24601,12 @@ pub mod response {
         ])
     }
 
-    /// /user/changeAvatar 的响应体（成功状态 200）。
     pub fn change_avatar_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /user/changeResume 的响应体（成功状态 200）。
     pub fn change_resume_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26135,14 +24614,12 @@ pub mod response {
         ])
     }
 
-    /// /user/changeSecretary 的响应体（成功状态 200）。
     pub fn change_secretary_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /user/checkIn 的响应体（成功状态 200）。
     pub fn user_check_in_body(sign_in_rewards: &[u8], subscription_rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("signInRewards", Part::Json(sign_in_rewards)),
@@ -26151,14 +24628,12 @@ pub mod response {
         ])
     }
 
-    /// /user/exchangeDiamondShard 的响应体（成功状态 200）。
     pub fn exchange_diamond_shard_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
-    /// /user/receiveTeamCollectionReward 的响应体（成功状态 200）。
     pub fn user_receive_team_collection_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -26166,7 +24641,6 @@ pub mod response {
         ])
     }
 
-    /// /user/recvLongTermCheckInReward 的响应体（成功状态 200）。
     pub fn user_recv_long_term_check_in_reward_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("rewards", Part::Json(rewards)),
@@ -26174,7 +24648,6 @@ pub mod response {
         ])
     }
 
-    /// /user/useItem 的响应体（成功状态 200）。
     pub fn use_item_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -26182,7 +24655,6 @@ pub mod response {
         ])
     }
 
-    /// /user/useItems 的响应体（成功状态 200）。
     pub fn use_items_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
@@ -26190,7 +24662,6 @@ pub mod response {
         ])
     }
 
-    /// /user/useRenameCard 的响应体（成功状态 200）。
     pub fn use_rename_card_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
@@ -26198,7 +24669,6 @@ pub mod response {
         ])
     }
 
-    /// /vecBreakV2/getSeasonRecord 的响应体（成功状态 200）。
     pub fn vec_break_v2_get_season_record_body(seasons: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("seasons", Part::Json(seasons)),
@@ -26206,6 +24676,5 @@ pub mod response {
         ])
     }
 
-    /// 生成的响应体编码函数数量。
     pub const RESPONSE_COUNT: usize = 717;
 }

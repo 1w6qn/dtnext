@@ -11,8 +11,7 @@ pub(super) enum Answer {
     },
 }
 
-// 首开和复刻的 InvestDataMap 将 66 个例行编号指向 21 份剧情脚本。
-// 拟合答案来自 PRTS 金律记录，与 Activities/act29side/chat_1..28 的提示核对。
+// 多个例行编号共用同一剧情。答案按 PRTS 金律记录和 chat_1..28 的提示拟合。
 pub(super) fn answer(npc: &str) -> Option<Answer> {
     let (group, orche) = match npc {
         "act29side_majorInvest_1" => {

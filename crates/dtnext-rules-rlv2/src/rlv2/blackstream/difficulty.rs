@@ -1,5 +1,4 @@
-//! RL06 局内难度。初始生命等基础属性已由对应档位的 Init 行写入；
-//! Difficulties 的单档附加条件累计生效，BossValue 则只读所选档。
+//! Difficulties 的附加条件累计生效，BossValue 只读所选档。
 
 use super::super::{RLV2_DETAILS, RLV2_TABLE, add_property_i64};
 use dtnext_data::{Package, Record};
@@ -214,7 +213,6 @@ pub(in crate::rlv2) fn project_exit_choices(pkg: &Package, current: &Value, scen
     }
 }
 
-/// 多元奇物组在包内列出全部形态；按等价难度选择满足门槛的最高档。
 pub(in crate::rlv2) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: &str) -> Option<&'a str> {
     let game = &current["game"];
     if game["theme"].as_str() != Some(THEME) || !id.starts_with("rogue_6_relic_legacy_") {
@@ -300,7 +298,6 @@ pub(in crate::rlv2) fn dog_exit_count(report: &Value) -> i64 {
         .fold(0_i64, |sum, count| sum.saturating_add(count.max(0)))
 }
 
-/// 在候选对局扣除 AP；调用方随后提交 module.gridZone，待办耗尽仍走原追猎／黑潭返回路径。
 pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Value, dog_exits: i64) {
     if dog_exits <= 0 {
         return;

@@ -1,5 +1,3 @@
-//! 个人资料、昵称、理智购买和源石兑换。
-
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
@@ -9,46 +7,37 @@ use serde_json::{json, Value};
 use dtnext_rules_core::item::grant_ap;
 use crate::RuleError;
 
-
-/// 昵称可用（evaluateNickName 的结果码 0）。
 pub const NICKNAME_ACCEPTED: i64 = 0;
+const NICKNAME_INVALID_LENGTH: i64 = 1;
+const NICKNAME_SPECIAL_CHARACTER: i64 = 2;
+const NICKNAME_SENSITIVE_WORD: i64 = 3;
 
-/// 昵称非法字符集（与参考实现逐字一致）。
 const NICKNAME_SPECIAL_CHARS: &str = "~!@#$%^&*()_+{}|:\"<>?[]\\;',./";
-
-/// 昵称敏感词（小写比较）。
 const NICKNAME_SENSITIVE_WORDS: &[&str] = &["admin", "ban", "banned", "forbidden", "root"];
 
 const DEFAULT_AP_BUY_THRESHOLD: i64 = 999;
 const DEFAULT_ONE_DIAMOND_AP: i64 = 135;
 const DEFAULT_AP_BUY_COST: i64 = 1;
 const DEFAULT_DIAMOND_TO_SHD: i64 = 180;
-/// 源石碎片兑换不足时的业务文案（与参考实现逐字一致）。
 pub const DIAMOND_SHARD_INSUFFICIENT_MSG: &str = "至纯源石不足，是否前往商店购买至纯源石？";
 
-/// 昵称结果码按优先级从低到高依次为通过 (0)、空或超长 (1)、特殊字符 (2)、敏感词 (3)。
 pub fn evaluate_nick_name(nick_name: &str) -> i64 {
     if nick_name.is_empty() {
-        return 1;
-    }
-    let mut result = NICKNAME_ACCEPTED;
-    if nick_name.chars().count() > 16 {
-        result = 1;
-    }
-    if nick_name
-        .chars()
-        .any(|ch| NICKNAME_SPECIAL_CHARS.contains(ch))
-    {
-        result = 2;
+        return NICKNAME_INVALID_LENGTH;
     }
     let lower = nick_name.to_lowercase();
-    if NICKNAME_SENSITIVE_WORDS.iter().any(|word| *word == lower) {
-        result = 3;
+    if NICKNAME_SENSITIVE_WORDS.contains(&lower.as_str()) {
+        return NICKNAME_SENSITIVE_WORD;
     }
-    result
+    if nick_name.chars().any(|ch| NICKNAME_SPECIAL_CHARS.contains(ch)) {
+        return NICKNAME_SPECIAL_CHARACTER;
+    }
+    if nick_name.chars().count() > 16 {
+        return NICKNAME_INVALID_LENGTH;
+    }
+    NICKNAME_ACCEPTED
 }
 
-/// 更换秘书干员：实例不存在时静默 no-op（返回 false）。
 pub fn change_secretary(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -69,8 +58,7 @@ pub fn change_secretary(
     Ok(true)
 }
 
-/// Only the authored DEFAULT group is granted at creation. Non-limited event
-/// icons can also have no start time; timing alone is not an ownership rule.
+// 无起始时间的头像也可能属于活动，只有 DEFAULT 组在创建时发放。
 pub(crate) fn initialize_default_avatars(
     state: &mut PlayerState,
     package: &Package,
@@ -107,7 +95,6 @@ pub(crate) fn initialize_default_avatars(
     Ok(())
 }
 
-/// 更换头像：id 必须命中内容包头像表；通过后整体写 status.avatar。
 pub fn change_avatar(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -161,7 +148,6 @@ pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleEr
     Ok(())
 }
 
-/// 绑定昵称：返回 evaluateNickName 结果码，只有 0 才写 status.nickName。
 pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, RuleError> {
     let result = evaluate_nick_name(nick_name);
     if result == NICKNAME_ACCEPTED {
@@ -186,11 +172,9 @@ pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, R
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenameOutcome {
-    /// evaluateNickName 结果码（非 0 表示昵称被拒，此时不消耗改名卡）。
     pub result: i64,
 }
 
-/// 与绑定昵称共用判定，客户端按 result 展示拒绝原因。
 pub fn use_rename_card(
     package: &Package,
     state: &mut PlayerState,
@@ -223,9 +207,7 @@ pub fn use_rename_card(
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuyApOutcome {
-    /// false = 不能购买（每日额度耗尽，或会溢出理智上限；回业务 result:1）。
     pub allowed: bool,
-    /// 购买后的理智值（未购买时为当前值）。
     pub ap: i64,
 }
 
@@ -238,7 +220,6 @@ pub fn buy_ap(
     let one_diamond_ap = constant(package, "OneDiamondAp")
         .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
         .max(1);
-    // 客户端也会按此阈值禁用购买按钮。
     let threshold = constant(package, "ApBuyThreshold")
         .unwrap_or(DEFAULT_AP_BUY_THRESHOLD)
         .max(1);
@@ -287,13 +268,10 @@ pub fn buy_ap(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiamondShardOutcome {
-    /// 余额不足：不写存档，响应回业务 result。
     Insufficient,
-    /// 已兑换：碎片数量 = count × DiamondToShdRate。
     Ok { shard: i64 },
 }
 
-/// 兑换源石碎片（count 为正整数；不足时整笔不生效）。
 pub fn exchange_diamond_shard(
     package: Option<&Package>,
     state: &mut PlayerState,

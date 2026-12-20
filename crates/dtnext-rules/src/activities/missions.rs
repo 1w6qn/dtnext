@@ -1,5 +1,3 @@
-//! 活动专属任务进度、领取条件与奖励选择。领取顺序、发奖和回执由任务入口统一处理。
-
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_rules_core::mission::{

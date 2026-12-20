@@ -1,5 +1,3 @@
-//! 插曲首通后，由复刻活动补发未取得的活动限定首通奖励。
-
 use dtnext_data::Package;
 use dtnext_rules_core::activity::tables::dictionary;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;

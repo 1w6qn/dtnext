@@ -1,5 +1,3 @@
-//! 基建时间推进与设施规则。
-
 pub use dtnext_rules_base::{
     accrue, building_report, building_skills, building_timeline, clue, formula_unlock,
     intimacy, manufacture, meeting_board, mood, resource_points, room, room_speed,

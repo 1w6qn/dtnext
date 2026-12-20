@@ -137,7 +137,7 @@ pub(crate) async fn get_clue_friend_list(
     let profiles = social_friend_profiles(&state, &uid, clock.server_time_seconds()).await;
     let result: Vec<serde_json::Value> = profiles.iter().map(clue_friend_entry).collect();
     json_ok(dtnext_contract::response::get_clue_friend_list_body(
-        &json_serialize(&result),
+        &serialize_or_empty_array(&result),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -178,7 +178,7 @@ pub(crate) async fn get_info_share_reward(
             info_share_visitor_entry(profile, *ts, alias)
         })
         .collect();
-    let list = json_serialize(&list);
+    let list = serialize_or_empty_array(&list);
     let share = snapshot
         .get("share")
         .and_then(serde_json::Value::as_i64)
@@ -247,7 +247,7 @@ pub(crate) async fn get_recent_visitors(
         .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
         .collect();
     json_ok(dtnext_contract::response::get_recent_visitors_body(
-        &json_serialize(&visitors),
+        &serialize_or_empty_array(&visitors),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -340,7 +340,7 @@ pub(crate) async fn visit_building(
         StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
         dtnext_contract::response::visit_building_body(
             &snapshot,
-            &json_serialize(&visitor_list),
+            &serialize_or_empty_array(&visitor_list),
             &rewards,
             0,
             &value.delta,
@@ -425,9 +425,9 @@ pub(crate) async fn get_friend_list(
             .collect::<Vec<_>>()
     });
     json_ok(dtnext_contract::response::get_friend_list_body(
-        &json_array(&profiles),
-        &json_serialize(&aliases),
-        &json_serialize(&id_list),
+        &encode_json_array_from_fragments(&profiles),
+        &serialize_or_empty_array(&aliases),
+        &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -438,8 +438,7 @@ pub(crate) async fn get_friend_and_request_send_list(
 ) -> PlayerResponse {
     let PostContext { state, uid, .. } = ctx;
 
-    // 响应无 playerDataDelta（客户端类不继承 PlayerDeltaResponse）：
-    // friendsList = [{uid, friendAlias}]，requestSendIdList = 已发出且未处理的申请目标。
+    // 客户端响应类不继承 PlayerDeltaResponse，不能附加增量。
     let (friends_list, request_send_id_list) = state.social().read(|social| {
         let friends_list = social
             .friends(&uid)
@@ -450,8 +449,8 @@ pub(crate) async fn get_friend_and_request_send_list(
     });
     json_ok(
         dtnext_contract::response::get_friend_and_request_send_list_body(
-            &json_array(&friends_list),
-            &json_serialize(&request_send_id_list),
+            &encode_json_array_from_fragments(&friends_list),
+            &serialize_or_empty_array(&request_send_id_list),
         ),
     )
 }
@@ -475,8 +474,8 @@ pub(crate) async fn get_friend_request_list(
             Err(response) => return response,
         };
     json_ok(dtnext_contract::response::get_friend_request_list_body(
-        &json_array(&profiles),
-        &json_serialize(&id_list),
+        &encode_json_array_from_fragments(&profiles),
+        &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -562,7 +561,7 @@ pub(crate) async fn set_star_friend_list(
     friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
         dtnext_contract::response::set_star_friend_list_body(
             b"0",
-            &json_serialize(&outcome.stars),
+            &serialize_or_empty_array(&outcome.stars),
             dtnext_contract::encode::EMPTY_DELTA,
         )
     })
@@ -594,9 +593,9 @@ pub(crate) async fn search_player(
             .collect::<Vec<_>>()
     });
     json_ok(dtnext_contract::response::search_player_body(
-        &json_array(&profiles),
-        &json_serialize(&statuses),
-        &json_serialize(&id_list),
+        &encode_json_array_from_fragments(&profiles),
+        &serialize_or_empty_array(&statuses),
+        &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -612,7 +611,6 @@ pub(crate) async fn get_sort_list_info(
     let param = req.param;
     let result: Vec<serde_json::Value> = match req.service_type {
         0 => {
-            // SEARCH_FRIEND：按完整昵称（nickName#nickNumber）在已登记账号里精确匹配。
             let nick_name = param
                 .get("nickName")
                 .and_then(serde_json::Value::as_str)
@@ -648,7 +646,6 @@ pub(crate) async fn get_sort_list_info(
             }
         }
         1 => {
-            // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
             let ids = social_friend_ids(&state, &uid);
             let now = clock.server_time_seconds();
             let profiles = match social_profiles_for(&state, &uid, clock, &ids, &sort_keys).await {
@@ -704,8 +701,8 @@ pub(crate) async fn get_sort_list_info(
     };
     let stars = state.social().read(|social| social.stars(&uid));
     json_ok(dtnext_contract::response::get_sort_list_info_body(
-        &json_serialize(&result),
-        &json_serialize(&stars),
+        &serialize_or_empty_array(&result),
+        &serialize_or_empty_array(&stars),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -1036,8 +1033,7 @@ async fn social_profiles_with(
     Ok(profiles)
 }
 
-/// 把一堆已经是合法 JSON 的片段按原样拼成数组（好友名片）。
-fn json_array(items: &[Vec<u8>]) -> Vec<u8> {
+fn encode_json_array_from_fragments(items: &[Vec<u8>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(2 + items.iter().map(Vec::len).sum::<usize>() + items.len());
     out.push(b'[');
     for (index, item) in items.iter().enumerate() {
@@ -1054,18 +1050,16 @@ fn json_array(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// 社交响应里的字符串/整数数组字段。
-fn json_serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
+fn serialize_or_empty_array<T: serde::Serialize>(value: &T) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_else(|_| b"[]".to_vec())
 }
 
-/// 好友简要信息 {uid, friendAlias}（getFriendAndRequestSendList 的 friendsList 元素）。
 fn friend_simple_json(friend: &dtnext_rules::social::Friend) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"uid\":");
-    out.extend_from_slice(&json_serialize(&friend.uid));
+    out.extend_from_slice(&serialize_or_empty_array(&friend.uid));
     out.extend_from_slice(b",\"friendAlias\":");
-    out.extend_from_slice(&json_serialize(&friend.alias));
+    out.extend_from_slice(&serialize_or_empty_array(&friend.alias));
     out.push(b'}');
     out
 }
@@ -1078,12 +1072,10 @@ fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
     )
 }
 
-/// 好友 uid 列表（社交关系存储，调用方不在好友图里 → 空）。
 fn social_friend_ids(state: &ServerState, uid: &str) -> Vec<String> {
     state.social().read(|social| social.friend_ids(uid))
 }
 
-/// 好友名片 JSON 列表（按好友图顺序；解析失败的条目跳过）。
 async fn social_friend_profiles(state: &ServerState, uid: &str, now: i64) -> Vec<serde_json::Value> {
     let ids = social_friend_ids(state, uid);
     if ids.is_empty() {
@@ -1097,7 +1089,6 @@ async fn social_friend_profiles(state: &ServerState, uid: &str, now: i64) -> Vec
         .collect()
 }
 
-/// 名片字段（缺字段 → 协议默认值）。
 fn profile_text(profile: &serde_json::Value, key: &str) -> String {
     profile
         .get(key)
@@ -1112,7 +1103,6 @@ fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
         .and_then(|value| value.as_i64())
         .unwrap_or(0)
 }
-/// 按客户端排序键裁剪名片，保留 uid，跳过缺失字段。
 fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     out.insert(

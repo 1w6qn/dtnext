@@ -1,6 +1,4 @@
-//! 在岗干员产出写入所在房间的 buff.point（官服 MANUFACTURE.slot_25 有 64 个工程机器人）。
-//! 产出和使用可能跨房间，故全基建汇总后按无环依赖转化，转化不扣源资源。
-//! 中枢与中枢外的派系计数分开，避免重复。具体加成由使用资源的设施计算。
+//! 资源点按产出者所在房间写入 buff.point。跨房间转化按依赖顺序计算，源资源仍可供其他技能使用。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -41,26 +39,20 @@ struct DormRoom {
     occupants: i64,
 }
 
-/// 资源点产出上下文（数值口径，不含持有者个人状态）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResourcePointCtx {
-    /// 基建内宿舍在岗干员总数；「该宿舍」在新 WAL 单独按房间计算。
+    /// 全基建宿舍人数，限定「该宿舍」的技能另算。
     pub dorm_occupants: i64,
-    /// 有人宿舍等级之和，保留给历史「当前宿舍」规则重放。
+    /// 未启用本房计算时，旧存档按有人宿舍等级之和结算。
     pub dorm_level_sum: i64,
     /// 除通道/电梯外每间设施等级之和（`manu_constrLv` 工程机器人口径）。
     pub facility_level_sum: i64,
-    /// 控制中枢内每个派系术语的命中人数（`中枢内每有 N 名<派系>干员` 口径）。
     pub control_factions: HashMap<String, i64>,
-    /// 控制中枢以外在岗干员里的派系术语命中人数（`每有 N 名<派系>干员` 口径）。
     pub external_factions: HashMap<String, i64>,
-    /// 宿舍与活动室以外的工作设施里，每个术语（`<$cc.g.X>`/`<$cc.tag.X>`）的命中人数（未封顶）。
     pub work_tag_counts: HashMap<String, i64>,
-    /// 不含初始位的额外招募位数（= 办公室 HIRE 房间等级；未建造办公室为 0）。
     pub extra_recruit_slots: i64,
 }
 
-/// 从 (槽位, 房间类型, 等级, 在岗实例) 列表汇总产出口径三个计数。
 fn ctx_from_slots(
     slots: &[(String, String, i64, Vec<i64>)],
     exclude_private_facility_level: bool,
@@ -84,10 +76,7 @@ fn ctx_from_slots(
     ctx
 }
 
-/// 不含初始位的额外招募位数：办公室等级。
-///
-/// 招募位技能（宿舍恢复、会客室线索速度、办公室联络速度、资源点产出）共用这一口径；
-/// 多间办公室只可能来自异常存档，取最高等级而不是累加，避免重复计算同一组招募位。
+/// 额外招募位不含初始位。异常存档可能有多个办公室，取最高等级以免重复计算。
 pub(crate) fn extra_recruit_slots(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
     slots
         .iter()
@@ -97,7 +86,6 @@ pub(crate) fn extra_recruit_slots(slots: &[(String, String, i64, Vec<i64>)]) -> 
         .unwrap_or(0)
 }
 
-/// 从 `building.roomSlots` 直接读取额外招募位数（供不带完整房间列表的规则入口复用）。
 pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return 0;
@@ -132,14 +120,12 @@ fn step_after_phrase(text: &str, phrase: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-/// 「控制中枢内每有 N 名<派系>干员」的派系术语（`<$cc.g.R6>` → `cc.g.R6`）。
 fn control_faction_term(description: &str) -> Option<String> {
     let pos = description.find("中枢内每有")?;
     let rest = &description[pos..];
     let start = rest.find("<$cc.")? + "<$cc.".len();
     let end = rest[start..].find('>')?;
     let tag = &rest[start..start + end];
-    // 派系标签只有 `g.`（阵营/队伍）与 `tag.`（术语表）两种。
     if tag.starts_with("g.") || tag.starts_with("tag.") {
         Some(format!("cc.{tag}"))
     } else {
@@ -147,7 +133,6 @@ fn control_faction_term(description: &str) -> Option<String> {
     }
 }
 
-/// `每有 N 名<$cc.g.X>` 资源点技能里的派系术语；控制中枢专用句式由 control_faction_term 处理。
 fn external_faction_term(description: &str) -> Option<String> {
     if description.contains("中枢内每有") || description.contains("宿舍和活动室以外") {
         return None;
@@ -164,7 +149,6 @@ fn external_faction_term(description: &str) -> Option<String> {
     }
 }
 
-/// 「宿舍和活动室以外的设施」技能里的术语（`每个<$cc.g.sui>` → `cc.g.sui`）。
 fn work_facility_term(description: &str) -> Option<String> {
     let pos = description.find("宿舍和活动室以外")?;
     let head = &description[..pos];
@@ -178,7 +162,6 @@ fn work_facility_term(description: &str) -> Option<String> {
     }
 }
 
-/// 只为激活技能提到的术语查名单及成员名称。
 fn term_counts(
     state: &mut PlayerState,
     package: &Package,
@@ -285,7 +268,6 @@ fn for_each_producer(
     }
 }
 
-/// 热路径版本：复用已扫好的槽位与已解析激活技能，汇总全部在岗干员产出（含转化）。
 pub fn resource_pool_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
@@ -490,16 +472,13 @@ pub(crate) fn production_pool_with_frozen_crew(
     Some((pool, suppliers))
 }
 
-/// 解析出的富文本数值：值与是否带 `%`。
 #[derive(Debug, Clone, Copy)]
 struct TagNumber {
     value: f64,
     has_percent: bool,
-    /// 数值结束位置（闭合标签 `<` 之前）。
     end: usize,
 }
 
-/// 从 `<@cc.vup>` / `<@cc.vdown>` 标签处解析数值。
 fn parse_tag_number_at(text: &str, tag_start: usize) -> Option<TagNumber> {
     let rest = &text[tag_start..];
     let close = rest.find(">")?;
@@ -515,7 +494,6 @@ fn parse_tag_number_at(text: &str, tag_start: usize) -> Option<TagNumber> {
     })
 }
 
-/// `from` 之后第一个富文本数值标签的位置（vup/vdown 取靠前者）。
 fn next_number_tag(text: &str, from: usize) -> Option<usize> {
     let mut best: Option<usize> = None;
     for tag in ["<@cc.vup>", "<@cc.vdown>"] {
@@ -527,14 +505,13 @@ fn next_number_tag(text: &str, from: usize) -> Option<usize> {
     best
 }
 
-/// `from` 之后第一个富文本数值。
 fn first_number_after(text: &str, from: usize) -> Option<TagNumber> {
     let at = next_number_tag(text, from)?;
     parse_tag_number_at(text, at)
 }
 
-/// `from` 之后第一个可解析的富文本数值（任意 `<@cc.*>` 标签：官方用 kw 承载阈值/步长）。
-fn first_number_after_any(text: &str, from: usize) -> Option<TagNumber> {
+/// 内容包也用 kw 标签表示人数或心情阈值。
+fn first_number_in_any_tag_after(text: &str, from: usize) -> Option<TagNumber> {
     let mut cursor = from;
     while let Some(pos) = text[cursor..].find("<@cc.") {
         let at = cursor + pos;
@@ -546,7 +523,6 @@ fn first_number_after_any(text: &str, from: usize) -> Option<TagNumber> {
     None
 }
 
-/// `at` 之前紧邻的富文本数值（标签与 `at` 之间只允许 `</>`/点/层/个/空白）。
 fn number_before(text: &str, at: usize) -> Option<TagNumber> {
     let head = &text[..at];
     let mut cursor = 0;
@@ -570,7 +546,6 @@ fn number_before(text: &str, at: usize) -> Option<TagNumber> {
     parse_tag_number_at(head, tag_at)
 }
 
-/// 文本里所有资源点标记（`<$cc.bd_x>` → `bd_x`），按出现顺序。
 fn resource_tags(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut cursor = 0;
@@ -588,12 +563,10 @@ fn resource_tags(text: &str) -> Vec<&str> {
     out
 }
 
-/// 某个资源点标记在文本里的首次位置（`<$cc.bd_x>` 的起始偏移）。
 fn resource_tag_position(text: &str, tag: &str) -> Option<usize> {
     text.find(&format!("<$cc.{tag}>"))
 }
 
-/// 取某个资源点标记的数值：优先标签之后的 `+N`，否则取标签紧前方的数值。
 fn value_for_tag(text: &str, tag: &str) -> Option<f64> {
     let pos = resource_tag_position(text, tag)?;
     if let Some(after) = first_number_after(text, pos) {
@@ -653,7 +626,6 @@ pub fn resource_point_scaled_percent(
     if !tag.starts_with("bd_") {
         return None;
     }
-    // parse_percent_values 返回小数（0.05 = 5%），这里统一换算成百分点。
     let percent = crate::mood::parse_percent_values(&tag_start[tag_end..])
         .first()
         .copied()?;
@@ -661,10 +633,7 @@ pub fn resource_point_scaled_percent(
     Some((points / step).floor() * percent * 100.0)
 }
 
-/// 是否是「每（有/拥有）N 点/瓶/个/层 <资源> …」的**消费**子句（产出判断要跳过）。
-///
-/// 官方三种写法都要识别：富文本步长（`<@cc.vup>N</>`）、纯数字步长（`每有1个`）、
-/// 「每拥有」前缀，以及步长与资源标签之间的富文本包裹（`个<@cc.kw><$cc.bd_malist>`）。
+/// 步长可能为纯数字或富文本，资源标签前还可能嵌套 kw 标签。
 fn is_consumption_clause(text: &str) -> bool {
     let mut search = 0usize;
     while let Some(pos) = text[search..].find('每') {
@@ -721,7 +690,6 @@ fn is_consumption_clause(text: &str) -> bool {
     false
 }
 
-/// 「最多 N 名」里的纯数字上限（与富文本数值不同，官方这里用普通文本）。
 fn plain_number_after(text: &str, phrase: &str) -> Option<i64> {
     let pos = text.find(phrase)? + phrase.len();
     let rest = text[pos..].trim_start();
@@ -729,7 +697,6 @@ fn plain_number_after(text: &str, phrase: &str) -> Option<i64> {
     digits.parse::<i64>().ok()
 }
 
-/// 去掉子句里的「…转化为…」尾巴（转化部分由池处理，子句前半段仍是产出）。
 fn strip_transformation(clause: &str) -> &str {
     let Some(convert) = clause.find("转化为") else {
         return clause;
@@ -740,13 +707,27 @@ fn strip_transformation(clause: &str) -> &str {
     }
 }
 
-/// 单名干员的资源点产出（不含转化）。
 pub fn resource_point_produce(
     buffs: &[ActiveBuff],
     ctx: &ResourcePointCtx,
     self_ap: Option<i64>,
 ) -> HashMap<String, i64> {
     produce_for_room(buffs, ctx, self_ap.map(|ap| ap as f64), None)
+}
+
+fn add_scaled_production(
+    output: &mut HashMap<String, i64>,
+    clause: &str,
+    scale: impl Fn(i64) -> i64,
+) {
+    for tag in resource_tags(clause) {
+        if let Some(value) = value_for_tag(clause, tag) {
+            let gain = scale(value as i64);
+            if gain != 0 {
+                *output.entry(tag.to_string()).or_insert(0) += gain;
+            }
+        }
+    }
 }
 
 fn produce_for_room(
@@ -783,7 +764,7 @@ fn produce_for_room(
             if cleaned.contains("达到") {
                 continue;
             }
-            // 0) 中枢派系计数：`控制中枢内每有 N 名<派系>干员 → +M`（须排在「名<$cc.」守卫之前）。
+            // 中枢专属句式也匹配后面的通用派系条件，必须先处理。
             if cleaned.contains("中枢内每有") {
                 let Some(term) = control_faction_term(cleaned) else {
                     continue;
@@ -795,17 +776,9 @@ fn produce_for_room(
                 if step <= 0 || count <= 0 {
                     continue;
                 }
-                for tag in resource_tags(cleaned) {
-                    if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * (count / step);
-                        if gain != 0 {
-                            *out.entry(tag.to_string()).or_insert(0) += gain;
-                        }
-                    }
-                }
+                add_scaled_production(&mut out, cleaned, |value| value * (count / step));
                 continue;
             }
-            // 0.5) 工作设施术语计数：`每个<$cc.g.X>…干员进驻在宿舍和活动室以外的设施 → +M`。
             if cleaned.contains("宿舍和活动室以外") {
                 let Some(term) = work_facility_term(cleaned) else {
                     continue;
@@ -831,33 +804,17 @@ fn produce_for_room(
                         _ => continue,
                     }
                 };
-                for tag in resource_tags(cleaned) {
-                    if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * count / step;
-                        if gain != 0 {
-                            *out.entry(tag.to_string()).or_insert(0) += gain;
-                        }
-                    }
-                }
+                add_scaled_production(&mut out, cleaned, |value| value * count / step);
                 continue;
             }
-            // 0.6) 招募位产出：`每个招募位（不包含初始招募位）… +M`（招募位数 = 办公室等级）。
             if cleaned.contains("每个招募位") {
                 let slots = ctx.extra_recruit_slots.max(0);
                 if slots <= 0 {
                     continue;
                 }
-                for tag in resource_tags(cleaned) {
-                    if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * slots;
-                        if gain != 0 {
-                            *out.entry(tag.to_string()).or_insert(0) += gain;
-                        }
-                    }
-                }
+                add_scaled_production(&mut out, cleaned, |value| value * slots);
                 continue;
             }
-            // 0.7) 中枢外派系计数：`每有 N 名<$cc.g.X>干员 → +M`。
             if cleaned.contains("每有") && cleaned.contains("名<$cc.") {
                 let Some(term) = external_faction_term(cleaned) else {
                     continue;
@@ -874,20 +831,12 @@ fn produce_for_room(
                 if count <= 0 {
                     continue;
                 }
-                for tag in resource_tags(cleaned) {
-                    if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * (count / step);
-                        if gain != 0 {
-                            *out.entry(tag.to_string()).or_insert(0) += gain;
-                        }
-                    }
-                }
+                add_scaled_production(&mut out, cleaned, |value| value * (count / step));
                 continue;
             }
             if cleaned.contains("名<$cc.") {
                 continue;
             }
-            // 1) 工程机器人：基建内除通道/电梯外每间设施每级 +1，受「上限 N 个」限制。
             if is_robot {
                 let cap = cleaned
                     .find("上限")
@@ -900,12 +849,11 @@ fn produce_for_room(
                 }
                 continue;
             }
-            // 2) 宿舍人数乘算：`(该)宿舍内每有 N 名干员 → +M`。
             if let Some(pos) = cleaned.find("宿舍内每有") {
                 if !cleaned.contains("名干员") {
                     continue;
                 }
-                let Some(step) = first_number_after_any(cleaned, pos) else {
+                let Some(step) = first_number_in_any_tag_after(cleaned, pos) else {
                     continue;
                 };
                 let step = step.value as i64;
@@ -915,17 +863,9 @@ fn produce_for_room(
                 if step <= 0 || occupants <= 0 {
                     continue;
                 }
-                for tag in resource_tags(cleaned) {
-                    if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * occupants / step;
-                        if gain != 0 {
-                            *out.entry(tag.to_string()).or_insert(0) += gain;
-                        }
-                    }
-                }
+                add_scaled_production(&mut out, cleaned, |value| value * occupants / step);
                 continue;
             }
-            // 3) 宿舍等级：`当前宿舍每级提供 N 层/个 <资源>`。
             if let Some(pos) = cleaned.find("当前宿舍每级提供") {
                 let Some(step) = first_number_after(cleaned, pos) else {
                     continue;
@@ -939,14 +879,13 @@ fn produce_for_room(
                 }
                 continue;
             }
-            // 4) 自身心情档位：`当自身心情大于 N 时` / `当自身心情处于 N 以下时`。
             let mood = if let Some(pos) = cleaned.find("当自身心情大于") {
                 Some((pos, true))
             } else {
                 cleaned.find("当自身心情处于").map(|pos| (pos, false))
             };
             if let Some((pos, greater)) = mood {
-                let Some(threshold) = first_number_after_any(cleaned, pos) else {
+                let Some(threshold) = first_number_in_any_tag_after(cleaned, pos) else {
                     continue;
                 };
                 let Some(ap) = self_ap else {
@@ -964,7 +903,7 @@ fn produce_for_room(
                 }
                 continue;
             }
-            // 5) 无条件产出：标签后的数值优先，否则标签前的数值；带 % 的是加成，不是资源点。
+            // 带百分号的数值是加成，不能计入资源产出。
             for tag in resource_tags(cleaned) {
                 let pos = resource_tag_position(cleaned, tag);
                 let value = pos
@@ -980,7 +919,7 @@ fn produce_for_room(
     }
     out
 }
-/// `from` 之后第一个资源点标记。
+
 fn resource_tag_after(text: &str, from: usize) -> Option<&str> {
     let pos = text[from..].find("<$cc.")? + from + 5;
     let end = text[pos..].find(">")?;
@@ -992,7 +931,6 @@ fn resource_tag_after(text: &str, from: usize) -> Option<&str> {
     }
 }
 
-/// 从全部描述里提取「每 N 点/层/个 X 转化为 M 点 Y」规则。
 fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<ResourceConversion> {
     let mut rules = Vec::new();
     for buff in buffs {
@@ -1048,7 +986,6 @@ struct ResourceConversion {
     target: String,
 }
 
-/// Convert intermediate products as derived values; source points remain available to other skills.
 fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) -> Result<(), RuleError> {
     let mut outgoing = BTreeMap::<String, Vec<&ResourceConversion>>::new();
     let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
@@ -1141,7 +1078,6 @@ fn active_from_state(
     active
 }
 
-/// 从玩家状态读取槽位与激活技能后，沿用在岗快照的全局池计算。
 pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
@@ -1151,7 +1087,6 @@ pub fn resource_pool_from_state(
     resource_pool_from_active(state, &slots, &active, Some(package))
 }
 
-/// 将技能中的转化关系应用到给定资源池。
 pub fn apply_transformations(
     pool: &mut HashMap<String, i64>,
     buffs: &[ActiveBuff],
@@ -1160,13 +1095,7 @@ pub fn apply_transformations(
     apply_rules(pool, &rules)
 }
 
-/// 房间投影：把每名在岗干员的产出写回其所在房间的 `buff.point`（官方线格式口径）。
-///
-/// `slots` 是 (槽位, 房间类型, 等级, 在岗实例) 列表，与 `mood::recompute_char_scales` 共用一次扫描；
-/// `active` 是每个在岗实例已解析的激活技能。写盘口径：
-/// - 只处理**已有 `buff` 对象**的房间（不凭空创建房间 buff）；
-/// - 产出里 ≤0 的标签不创建，官方 `point: {}` 保持空对象；
-/// - 不再产出的旧标签归零（状态层没有键删除，沿用 apCost 投影的「写 0 等价于缺失」约定）。
+/// 客户端以零表示失效的旧产出，未产出过的标签保持缺失。
 pub fn write_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
@@ -1262,7 +1191,6 @@ pub fn write_from_active(
     Ok(changed)
 }
 
-/// 独立入口：从当前状态与内容包重算房间资源点投影（测试/工具用）。
 pub fn apply_resource_point_projection(
     state: &mut PlayerState,
     package: Option<&Package>,

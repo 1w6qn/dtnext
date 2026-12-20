@@ -1,4 +1,3 @@
-//! 水月与深蓝之树的认知塑造、分队与难度资格。
 use super::super::*;
 
 pub(crate) const THEME: &str = "rogue_2";

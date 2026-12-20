@@ -358,7 +358,7 @@ fn start_pacer(
             }
             let _ = reply.send((seq, slot));
         }
-        // 未设请求数上限或未触及上限时，测量窗口覆盖最后一槽至截止的空档。
+        // 测量窗口也要覆盖最后一槽至截止的空档。
         if limit == 0 || scheduled < limit {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
         }
@@ -520,7 +520,7 @@ async fn run_phase(
                     let resp = client.request(req).await.map_err(|_| Failure::Transport)?;
                     Received::read(resp, !op.assertions.is_empty()).await
                 }).await.unwrap_or(Err(Failure::Timeout));
-                match received.and_then(|reply| reply.verify(&op.assertions).map(|_| reply.at)) {
+                match received.and_then(|reply| reply.verify(&op.assertions).map(|_| reply.body_received_at)) {
                     Ok(end) => {
                         local.counts[op_idx].ok += 1;
                         if record {

@@ -1,6 +1,4 @@
-//! /depot/* 凭证规则：官方关系/物品类型优先，辅助配置补充缺失的池。
-//! 使用入口在副本上扣证、发货，全部成功才提交。
-//! 随机池必须显式配置权重，不把自选白名单解释成等概率随机池。
+// 自选白名单只证明可选范围，不能据此推断随机池等权。
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
@@ -22,9 +20,7 @@ use crate::RuleError;
 mod char_voucher_rules;
 mod material_vouchers;
 
-/// 物品表/容器。
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
-/// 满潜能凭证反查表（charId -> ItemId）。
 pub use dtnext_rules_core::tables::FULL_POTENTIAL_CONTAINER;
 pub use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
@@ -123,7 +119,6 @@ static THANK_YOU_2026_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
         .expect("2026感谢庆典物资补给详情无效")
 });
 
-/// 凭证池条目（响应里的 ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoucherItem {
     pub id: String,
@@ -137,7 +132,6 @@ impl VoucherItem {
     }
 }
 
-/// 凭证信息（voucher.json 结构 + 材料凭证反查构造的同形结构）。
 #[derive(Debug, Clone)]
 pub struct VoucherInfo {
     pub voucher_type: String,
@@ -149,16 +143,13 @@ pub struct VoucherInfo {
     pub end_ts: i64,
 }
 
-/// 只读凭证表（data/depot/voucher.json）：干员兑换券的可选池。
 #[derive(Debug, Clone, Default)]
 pub struct VoucherTable {
     map: HashMap<String, VoucherInfo>,
-    // 旧 map 的宽容解析保持不变，确保 legacy 重放不受新配置校验影响。
     raw: Map<String, Value>,
 }
 
 impl VoucherTable {
-    /// 解析 voucher.json；条目级容错（坏条目跳过），整文件非法才报错。
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
         let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("凭证表解析失败：{err}")))?;
@@ -266,7 +257,6 @@ impl VoucherTable {
     }
 }
 
-/// splitmix64 随机源：同种子 -> 同序列（跨平台一致）。
 pub struct VoucherRng {
     state: u64,
 }
@@ -278,7 +268,6 @@ impl VoucherRng {
         }
     }
 
-    /// [0, n) 均匀取值；n <= 1 时恒 0。
     pub fn below(&mut self, n: usize) -> usize {
         if n <= 1 {
             return 0;
@@ -287,7 +276,6 @@ impl VoucherRng {
     }
 }
 
-/// 凭证随机种子：(uid, WAL seq, ts, itemId, count) 的 FNV-1a 64；重放同参数 -> 同结果。
 pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     fnv1a_add(&mut hash, uid.as_bytes());
@@ -363,7 +351,6 @@ fn stock_instance(
     }
 }
 
-/// 官方 VoucherRelateList 是自选白名单；VoucherItemType 是来源券类型，不是奖励类型。
 pub fn material_pool(package: Option<&Package>, voucher_id: &str) -> Vec<VoucherItem> {
     let Some(package) = package else {
         return Vec::new();
@@ -374,8 +361,7 @@ pub fn material_pool(package: Option<&Package>, voucher_id: &str) -> Vec<Voucher
         .to_vec()
 }
 
-/// 已有官方关系时使用官方白名单；本包 CharVoucherItems 仅有 Id/DisplayType，不含池。
-/// 没有 MaterialVoucherItems/OptionalVoucherItems 字段，不能凭空读取或补造。
+// CharVoucherItems 仅含 Id 和 DisplayType，自选范围优先取 VoucherRelateList。
 pub fn voucher_info(
     package: Option<&Package>,
     table: Option<&VoucherTable>,
@@ -514,7 +500,6 @@ pub fn material_info_json_with_table(
     Some(info)
 }
 
-/// 读取内置随机池详情。没有内置配置的凭证返回 null。
 pub fn material_info_json(package: Option<&Package>, id: &str) -> Value {
     material_info_json_with_table(package, None, id).unwrap_or(Value::Null)
 }
@@ -597,7 +582,6 @@ fn grant_voucher_rewards(
 ) -> Result<GrantOutcome, RuleError> {
     let mut rewards = Vec::new();
     let mut char_count = 0i64;
-    // 先合并以检查总量溢出；BTreeMap 保证结果确定。
     let mut totals: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut expanded = Vec::new();
     for item in picks {
@@ -703,7 +687,6 @@ pub fn voucher_gacha_with_items(
         && pick.ty == "CHAR"
         && pick.count == 1
     {
-        // 该券有来源明确的重复兑换规则；其它凭证沿用原有的发放方式。
         let reward = RewardBundle::new(&pick.id, 1, &pick.ty);
         crate::grant::grant_rewards_with_char_granter(
             &mut next,
@@ -897,8 +880,7 @@ pub fn apply_material_voucher_with_table(
     replay_material_voucher(state, package, now, id, inst, picks)
 }
 
-/// 只用于已经持久化的 v2 WAL 计划：实际结果不再受运营改池影响。
-/// 仍检查券型、库存、实例时效、奖励真实类型及资源上限，客户端不能提供此计划。
+// 已保存的 v2 抽取结果不受运营换池影响，客户端不能指定计划。
 pub fn replay_material_voucher(
     state: &mut PlayerState,
     package: &Package,

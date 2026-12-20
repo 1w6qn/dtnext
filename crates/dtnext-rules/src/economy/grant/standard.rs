@@ -1,5 +1,3 @@
-//! 普通物品入账与收藏包内容解析。
-
 use dtnext_data::Package;
 use dtnext_rules_core::reward::{RewardBundle, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::ITEM_TABLE;

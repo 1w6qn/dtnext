@@ -1,5 +1,3 @@
-//! 特勤干员任务板、训练与周常任务。
-
 use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
 use super::*;
 
@@ -108,10 +106,7 @@ pub(super) fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec
         .collect()
 }
 
-/// 特勤干员周任务播种 / 周重置（任务板未解锁时清空该桶，对齐参考实现）。
-///
-/// 除任务板关卡门槛外，还要求玩家确实拥有特勤干员（见 [`owned_special_operators`]）：
-/// 这两个桶是特勤干员面板的一部分，未拥有任何特勤干员时官方不播种。
+// 任务板解锁后还要拥有特勤干员才会开放周任务。
 pub(super) fn seed_special_operator_weekly(
     state: &mut PlayerState,
     pkg: &Package,
@@ -250,7 +245,6 @@ pub(crate) fn on_rlv2_settled(
     Ok(())
 }
 
-/// 特勤干员任务：SpecialOperatorTable.NodeUnlockMissionData 以任务 id 为键（dict）。
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
     let list = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?;

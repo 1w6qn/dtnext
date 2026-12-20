@@ -1,5 +1,3 @@
-//! 网络层负责协议解析、路由和写回。玩家请求按 UID 投递，重响应由所属分片编码。
-
 pub mod arkhub;
 pub mod assets;
 pub mod autochess;

@@ -1,6 +1,3 @@
-//! ArkHub 标准 TCP 帧与 protobuf 基础类型。
-//!
-//! `LongServiceNetMsgSerializer` 和 DoctorateTs 的 `session/codec.ts` 使用
 //! `[总长度 u32 BE][MainID u32 BE][SubID u64 BE][载荷]`。总长度包含帧头。
 //! 载荷由调用方按消息解释。心跳时间戳和部分玩法消息的序号前缀属于载荷。
 

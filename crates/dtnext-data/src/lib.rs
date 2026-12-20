@@ -1,5 +1,4 @@
-//! 内容包加载器按 manifest 映射表与索引，支持按主键读取记录。
-//! 运行期不解析 FBO、不复制数据；索引记录的是记录表在 FBO 内的绝对字节偏移。
+//! 内容包的索引偏移量相对于 FBO 文件起点。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,14 +24,12 @@ pub use custom_content::{
     read_custom_content_bytes, CustomContent, CustomContentEntry, CUSTOM_CONTENT_MAX_BYTES,
 };
 
-/// 一个内容包（pkg/<content_hash>/）。
 pub struct Package {
     pub root: PathBuf,
     pub content_hash: String,
     /// Only populated by the immutable release verifier; a standalone package has no release.
     pub release: Option<resources::ReleaseIdentity>,
     pub tables: HashMap<String, Table>,
-    /// 合并后的类字段表 + 枚举名表（运行期解码用）。
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
     rule_data: rule_data::RuleData,
@@ -44,7 +41,6 @@ pub struct Package {
 pub struct ContainerMeta {
     pub key_kind: String,
     pub value_type: String,
-    /// 值记录的类名（如 clz_Torappu_ItemData）；非记录容器为 None。
     pub class: Option<String>,
 }
 
@@ -64,7 +60,6 @@ pub struct RecordRef<'a> {
     pub record_offset: u32,
 }
 
-
 impl Package {
     pub fn stage_ids_with_prefix(&self, prefix: &'static str) -> Arc<[String]> {
         if let Some(ids) = self.prefix_stage_ids.read().unwrap().get(prefix) {
@@ -79,8 +74,6 @@ impl Package {
         }))
     }
 
-    /// Cache a consumer-owned, immutable projection for this exact package instance.
-    /// The data layer owns its lifetime; the consumer owns its type and interpretation.
     /// A builder may request other projection types, but must not recursively request itself.
     pub fn cached_projection<T: Send + Sync + 'static>(
         &self,
@@ -195,24 +188,20 @@ impl Package {
         })
     }
 
-    /// Attach startup-configured historical rule inputs without changing the official package identity.
     pub fn with_rule_data_dir(mut self, dir: impl AsRef<Path>) -> Result<Self> {
         self.rule_data = rule_data::load(dir.as_ref())?;
         self.projections = projection::ProjectionCache::default();
         Ok(self)
     }
 
-    /// Look up a configured JSON file by stem. Consumers own schema validation and defaults.
     pub fn rule_data(&self, name: &str) -> Option<&[u8]> {
         self.rule_data.get(name).map(Vec::as_slice)
     }
 
-    /// 已加载外置规则文件的数量与字节摘要；不包含内置规则，也不表示每个文件都被消费。
     pub fn rule_data_overlay_revision(&self) -> Option<(usize, String)> {
         rule_data::revision(&self.rule_data)
     }
 
-    /// 给当前基础包添加启动时读取的自定义记录。
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let bytes = read_custom_content_bytes(path)
@@ -255,7 +244,6 @@ impl Package {
         self.tables.len()
     }
 
-    /// 按 (表, 容器字段, 主键) 取一条只读记录视图（零拷贝、按字段名取值）。
     pub fn record(&self, table: &str, field: &str, key: &str) -> Option<Record<'_>> {
         let custom = self.custom_content.as_ref()
             .and_then(|content| content.fields(table, field, key));
@@ -273,10 +261,7 @@ impl Package {
         Record::new(buf, offset, class, &self.schema)
     }
 
-    /// 按 (表, 容器字段, 主键) 取「字典值是 list<表>」的嵌套记录列表视图。
-    ///
-    /// 内容包里 dict__string__list_clz_X 这类容器（如 checkin_table.MonthlySubItem）
-    /// 的索引 offset 指向值向量的起点，不能当记录表解析；这里按 List 返回。
+    /// 字典中的列表索引指向向量起点，不能按单条记录解析。
     pub fn record_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
         let table = self.table(table)?;
         if table.decode != "fbo" {
@@ -320,8 +305,6 @@ impl Package {
     }
 
     /// 枚举某容器的主键。基础键沿索引顺序，自定义键按字典序追加。
-    ///
-    /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。
     pub fn keys(&self, table: &str, field: &str) -> Option<Vec<String>> {
         let table = self.table(table)?;
         let index = table.indexes.get(field)?;
@@ -337,10 +320,7 @@ impl Package {
         Some(keys)
     }
 
-    /// FBO 表的根记录视图（顶层标量字段，如 building_data 的 LaborRecoverTime）。
-    ///
-    /// 官方 .fbo 是标准 FlatBuffers 二进制：文件头 4 字节为根表相对偏移。
-    /// class_name 需要显式给出（manifest 只登记索引容器，不登记顶层记录的类名）。
+    /// manifest 未登记根记录的类名，调用方必须显式传入。
     pub fn root_record(&self, table: &str, class_name: &str) -> Option<Record<'_>> {
         let table = self.table(table)?;
         if table.decode != "fbo" {
@@ -353,24 +333,20 @@ impl Package {
         Record::new(buf, root, class, &self.schema)
     }
 
-    /// 枚举值 → 成员名（未知返回 None）。
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.schema.enum_name(enum_name, value)
     }
 
-    /// 类名 → 类定义。
     pub fn class(&self, name: &str) -> Option<&schema::ClassDef> {
         self.schema.class(name)
     }
 
-    /// 包的 schema 统计：(类数, 枚举数)。
     pub fn schema_stats(&self) -> (usize, usize) {
         (self.schema.class_count(), self.schema.enum_count())
     }
 }
 
 impl Table {
-    /// 按主键取一条记录。field 是 manifest 里的容器字段名（如 character_table 的 Characters）。
     pub fn get(&self, field: &str, key: &str) -> Result<Option<RecordRef<'_>>> {
         let Some(index) = self.indexes.get(field) else {
             return Ok(None);
@@ -395,12 +371,11 @@ impl<'a> RecordRef<'a> {
         self.table.fbo.as_ref().expect("fbo").as_ref()
     }
 
-    /// 记录在 FBO 内的绝对位置（可直接交给 flatbuffers::Table::new）。
     pub fn record_offset(&self) -> usize {
         self.record_offset as usize
     }
 
-    /// 该记录的实际字节范围（典型 FBO 记录：vtable + table + 子对象），M0 只给起点。
+    /// 返回记录起点至文件末尾的切片，FlatBuffers 子对象可能位于表外。
     pub fn as_bytes(&self) -> &'a [u8] {
         let fbo = self.fbo();
         let start = self.record_offset() as usize;

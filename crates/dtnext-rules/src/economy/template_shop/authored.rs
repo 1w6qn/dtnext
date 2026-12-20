@@ -1,5 +1,4 @@
-//! Finite, version-verified event exchanges for a newly authored full save.
-//! Supplemental fixture currency is injected only for a purchase that commits.
+// 仅为新建满档模拟有限库存兑换。补充活动币与成功购买须同时生效。
 use super::*;
 use std::collections::BTreeMap;
 
@@ -15,7 +14,6 @@ impl TemplateShopTables {
         self.settle_authored_events(state, package, now).map(drop)
     }
 
-    // Report actual currency spent and additional fixture currency separately.
     fn settle_authored_events(
         &self,
         state: &mut PlayerState,
@@ -24,9 +22,6 @@ impl TemplateShopTables {
     ) -> Result<Grants, RuleError> {
         let mut totals = Grants::new();
         for (shop_id, shop) in &self.shops {
-            // This wallet contract links one unambiguous active FBO edition,
-            // its event token, the sale directory, and native grant/stock rules.
-            // Unknown or historical catalogs are not guessed.
             let Some(edition) = self.local_act9d0_shop(Some(package), shop_id, now) else {
                 continue;
             };
@@ -78,7 +73,6 @@ impl TemplateShopTables {
                                     RuleError::internal("Invalid authored activity wallet")
                                 })?;
                             let supplement = price.saturating_sub(available).max(0);
-                            // Native currency route normalizes inventory and both wallet mirrors.
                             if !crate::act9d0::grant_currency(
                                 &mut purchase,
                                 package,
@@ -190,8 +184,7 @@ mod tests {
             state.put_dungeon_stage_entry(entry)?;
             Ok(state)
         };
-        // Previewed stock cannot extend a shop window. Use the same package
-        // for both editions so the control also exercises their shared index.
+        // 预览库存不能延长商店开放时间。
         const STARLIGHT_SHOP: &str = "shop_act56side";
         const STARLIGHT_CLOSE: i64 = 1_797_969_600; // Dec 23, 04:00 UTC+8
         const RERUN_COMBAT_CLOSE: i64 = 1_798_228_800; // Dec 26, 04:00 UTC+8
@@ -274,7 +267,6 @@ mod tests {
             .str("StoryId")
             .unwrap();
         let group = ["storyreview", "groups", "act56side"];
-        // This record represents progress already earned during the event.
         cutoff.set_value(&group, json!({"stories": [{"id": story, "rc": 0}]}))?;
         assert_eq!(crate::story_review::read_story(&mut cutoff, Some(&package), pre, story)?, None);
         crate::story_review::read_template_archive_once(

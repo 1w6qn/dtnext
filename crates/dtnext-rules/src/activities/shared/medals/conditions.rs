@@ -1,5 +1,3 @@
-//! 从活动状态与事件基线读取专属模板的当前进度。
-
 use super::*;
 
 impl Editions<'_> {
@@ -186,8 +184,6 @@ impl Editions<'_> {
                 param_num(param, 1, 0),
             )),
             "ActivityUnlockSiracusaArea" => {
-                // param = [分号分隔的区域 id 清单, 目标数量]；`siracusaMap.area` 里值 > 0 的区域
-                // 视为已解锁（真实档 9/9，与官服 val=[[9,9]] 零差异）。
                 let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
                 if wanted.is_empty() {
                     return None;
@@ -211,7 +207,6 @@ impl Editions<'_> {
                 (target > 0).then(|| (crate::act25side::completed_areas(state, edition), target))
             }
             "ActivityLikeOperaComment" => {
-                // param = [目标点赞数]；进度 = `siracusaMap.opera.like` 的键数（真实档 10/10）。
                 let target = param_num(param, 0, 0);
                 if target <= 0 {
                     return None;
@@ -253,18 +248,12 @@ impl Editions<'_> {
                 Some((progress, target))
             }
             "CharmUnlock" => {
-                // param = [分号分隔的标志物 id 清单, 目标数量]；官服语义是**活动期内新解锁**的标志物数，
-                // 不是拥有量：真实存档 `charm.charms` 恰好 48 键 = 清单全部 id（值全为 1），官服 val
-                // 却是 [[1,48]] fts=-1（2026-11-12 官服存档对拍）。按拥有量回算会把这两枚一律点亮，
-                // 属于确定性误达成。存档里没有「获得时间」、本仓也没有解锁标志物的事件端点 ⇒
-                // 无法重算，退出回算保留存档原值（等有事件源再按活动窗口累加）。
+                // 官服存档中持有全部 48 个标志物时进度仍可能为 1。缺少获得时间，不能用当前持有量回算活动期新增数。
                 None
             }
             "GainCarAccessories" => None,
             "ActivityFinishCharCardTask" => {
-                // param = [目标角色数]；进度 = `siracusaMap.card` 里「全部任务环 state==3」的角色数
-                // （真实档 10/10，与第二枚官服 val=[[10,10]] 一致；第一枚官服 [[7,7]] 是事件时点
-                // 冻结值——回算只会更高，已达成条目因 `fts>0` 冻结不受影响，记 WEAK）。
+                // 任务全完成的角色数可能超过勋章点亮时的值，已达成进度应冻结。
                 let target = param_num(param, 0, 0);
                 if target <= 0 {
                     return None;
@@ -290,10 +279,7 @@ impl Editions<'_> {
                 Some((progress, target))
             }
             "ActVecBreakV2PassStageBeforeTime" => {
-                // param = [活动 id, 通关门槛, 分号分隔的核心突破关卡清单, 截止时间戳]；语义是
-                // 「在活动开始一周内 3★ 完成全部核心突破关」，因此目标 = 清单关数（数据没有单独的目标位）。
-                // 截止时间之后的同步不再处理：既不可能再达成，也不把已有 val 改小（进度只增不减由
-                // refresh 保证，这里直接返回 None 保留存档原值）。
+                // 目标是截止前完成全部核心突破关，参数未单列数量。截止后保留已有进度。
                 let gate = param_num(param, 1, 3).max(2);
                 let wanted = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
                 if wanted.is_empty() {
@@ -321,12 +307,7 @@ impl Editions<'_> {
                 Some((progress, wanted.len() as i64))
             }
             "ActVecBreakV2PassStageWithBuff" => {
-                // param = [通关门槛, 分号分隔的核心突破关卡清单, 目标数量, 分号分隔的允许补给 rune 清单]；
-                // 语义「活动期间 3★ 完成全部核心突破关，且首通时携带的战备补给都在允许集合内」。
-                // 本仓在 vec_break 进攻首通时把开战瞬间的 activatedBuff 快照写进
-                // dnExt.vecBreak.medalClear.<stageId>，这里只做集合判定：
-                // - 缺记录（旧档 / 非 vecBreak 路径通关）= 未达成，不回算；
-                // - 快照越界 = 该关永久不计（重打不是首通，官服同样不可补救）。
+                // 只认首次通关时冻结的战备补给。旧档缺少记录或补给越界时不能靠重打补齐。
                 let mut index = 0usize;
                 while index < param.len() && param[index].trim().parse::<i64>().is_err() {
                     index += 1;
@@ -359,7 +340,6 @@ impl Editions<'_> {
     }
 }
 
-/// 战斗结算先写回区域和创伤干预状态，再按本场助战与挑战结果计算进度。
 pub(crate) struct Act42D0Battle<'a> {
     pub activity_id: &'a str,
     pub completed_challenges: i64,

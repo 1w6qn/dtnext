@@ -1,9 +1,3 @@
-//! `il2cpp-metadata` 命令行工具。
-//!
-//! 用途是在**不启动游戏**的前提下检查 `global-metadata.dat`：确认版本与区段、列出
-//! 镜像/程序集、按名字或子串查类型、展开某个类型的字段/方法/属性/事件，以及把
-//! 指定范围导出成 JSON 供后续运行时桥使用。
-
 mod compare;
 mod coverage;
 mod diagnostics;
@@ -568,7 +562,6 @@ const IL2CPP_API: &[(&str, &str)] = &[
     ("il2cpp_method_get_param", "参数类型"),
 ];
 
-/// `exports` / `api` 子命令：只看 DLL，不需要 metadata。
 fn exports_command(cli: Cli) -> Result<()> {
     let dll = cli
         .dll
@@ -657,7 +650,6 @@ fn exports_command(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-/// 运行时子命令：进程外读写目标进程内存。
 #[cfg(windows)]
 fn runtime_command(cli: Cli) -> Result<()> {
     let Command::Runtime {
@@ -1470,9 +1462,6 @@ fn fields(md: &Metadata, args: &members::Query, json: bool) -> Result<()> {
 }
 
 /// 无分配的大小写不敏感子串判断（`needle` 必须已经是小写）。
-///
-/// `find-fields`/`find-returns` 要对几十万个类型名做过滤，原实现每个都
-/// `to_ascii_lowercase()` 分配一个 String，既慢又制造大量分配。
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;

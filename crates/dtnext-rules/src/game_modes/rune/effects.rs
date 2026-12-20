@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 use super::Rune;
 
-// ProfessionCategory，见客户端 Torappu.Common。
 const WARRIOR: i64 = 1;
 const SNIPER: i64 = 2;
 const TANK: i64 = 4;

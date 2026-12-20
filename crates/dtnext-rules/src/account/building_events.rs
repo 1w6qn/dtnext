@@ -1,5 +1,3 @@
-//! 基建分享与访客收件。访客记录、信用刷新和社交回执在同一候选态更新。
-
 use dtnext_rules_core::tables::{CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use crate::RuleError;
@@ -7,7 +5,6 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-/// 未接管的动作交给通用社交命令处理。
 pub fn apply(
     state: &mut PlayerState,
     package: &Package,

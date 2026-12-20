@@ -1,4 +1,3 @@
-//! 源流堆栈：开放档位、累计样本和一次性领奖。
 use super::*;
 use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 

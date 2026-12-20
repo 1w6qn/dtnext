@@ -1,10 +1,4 @@
-//! 单项与批量使用物品。
-//!
-//! 直接使用仅允许理智补给与礼包；改名卡、凭证等由专用规则入口消费。
-//! - 余额来源按 ItemType 三选一：status 字段 / inventory[itemId] / consumable[itemId][instId].count；
-//! - 礼包按 ItemPackInfos.Content 发放，缺失/不支持的配置拒绝使用并保留本体；
-//! - AP_SUPPLY 按 ApSupplies.Ap 折算理智，先计自然恢复，再校验 ApBuyThreshold；
-//! - 公开入口成功后才提交隔离状态，失败不留下扣物品或部分发奖。
+// 仅理智补给和礼包允许直接使用，改名卡和凭证由各自规则入口消费。
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -18,7 +12,6 @@ use dtnext_rules_core::item::current_ap;
 pub use dtnext_rules_core::item::{grant_ap, item_type_name, pack_rewards};
 pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 
-/// 使用物品请求（客户端 POST body）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseItemRequest {
     pub item_id: String,
@@ -41,7 +34,6 @@ pub struct UseItemOutcome {
     pub items: Vec<GrantedItem>,
 }
 
-/// 使用物品：在隔离状态中校验、扣减与发奖，成功后一次提交。
 pub fn use_item(
     pkg: &Package,
     state: &mut PlayerState,
@@ -104,10 +96,7 @@ fn apply_use_item(
     Ok(())
 }
 
-/// 只读校验单条命令的类型、配置、数量与余额。
-///
-/// 无业务时间参数，不校验过期或自然恢复后的理智；完整校验由 [`use_item`] 执行。
-/// 批量命令必须在同一个隔离状态上顺序执行，不能用逐条余额预检替代累计校验。
+// 预检没有业务时间，无法核对有效期和自然恢复后的理智，也不能代替批量累计校验。
 pub fn check_use_item(
     pkg: &Package,
     state: &mut PlayerState,
@@ -174,7 +163,6 @@ pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, no
     Ok(used)
 }
 
-/// AP_SUPPLY 对应理智数额（item_table.ApSupplies[itemId].ap）。
 fn ap_supply_value(pkg: &Package, item_id: &str) -> Option<i64> {
     pkg.record(ITEM_TABLE, "ApSupplies", item_id)?.i64("Ap")
 }

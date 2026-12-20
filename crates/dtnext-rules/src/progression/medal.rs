@@ -1,16 +1,4 @@
-//! 勋章：领取奖励（/medal/rewardMedal）与自定义展示布局（/medal/setCustomData）。
-//!
-//! 领取门槛与参考实现一致（medal.ts rewardMedal）：
-//! - 未获得（medal.medals 里没有该章）→ 不发；
-//! - 已领取（rts != -1）→ 不发；
-//! - 完成判定：fts > 0 或 val[0] 进度达标（val[0][0] >= val[0][1]）；
-//! - 奖励组按 GroupId 精确匹配，领取后记录 rts=now 和所选奖励组。
-//!
-//! 新请求的自定义布局只接受 `{ layout: [{id, pos:[u,v]}...] }`：
-//! 坐标为两个 Int32，id 不重复，最多 40 枚。
-//! 客户端可能把布局二次序列化成字符串，
-//! 先按 JSON 解析；其余输入退化为 `{ layout: [] }`，避免把字符串写进 C# 模型
-//! （客户端会抛 "Could not cast or convert from System.String"）。
+// 客户端可能将布局二次序列化，写回前须还原对象，否则 C# 模型无法读取。
 
 use std::collections::HashSet;
 
@@ -30,7 +18,6 @@ pub const DEFAULT_CUSTOM_INDEX: &str = "1";
 // 官方客户端 Torappu.UI.Medal.DIYConsts.MAX_DIY_MEDAL_COUNT。
 const MAX_CUSTOM_MEDALS: usize = 40;
 
-/// 本次发放的物品及领奖是否生效。
 #[derive(Debug, Clone, Default)]
 pub struct MedalRewardOutcome {
     pub items: Vec<GrantedItem>,
@@ -49,7 +36,6 @@ fn item_bundle(package: &Package, bundle: dtnext_data::Record<'_>) -> RewardBund
     }
 }
 
-/// 勋章是否已完成（fts 已点亮或首条进度达标）。
 fn medal_completed(entry: &Map<String, Value>) -> bool {
     let fts = entry.get("fts").and_then(Value::as_i64).unwrap_or(-1);
     if fts > 0 {
@@ -70,7 +56,6 @@ fn medal_completed(entry: &Map<String, Value>) -> bool {
     }
 }
 
-/// 领取已达成勋章的奖励。
 pub fn reward_medal(
     state: &mut PlayerState,
     package: &Package,
@@ -186,8 +171,7 @@ fn grant_medal_rewards_v2(
     Ok(items)
 }
 
-/// 官方导入档的同券实例为 `32:{ts:-1,count:0}`；仅对这个已核验的永久券沿用 -1。
-/// 未知选择券不凭「缺少时限表项」推断永久，避免未来内容更新写错实例有效期。
+// 导入档只证实该券的实例期限为 -1，不能从时限表缺项推断其他选择券永久有效。
 fn grant_permanent_voucher_v2(
     state: &mut PlayerState,
     package: &Package,
@@ -213,12 +197,10 @@ fn grant_permanent_voucher_v2(
     )
 }
 
-/// 宽松布局允许任意长度的 Int32 坐标数组。
 pub fn normalize_custom_layout(raw: &Value) -> Value {
     normalize_custom_layout_inner(raw, false)
 }
 
-/// 新请求的布局归一化：限制为客户端的双轴坐标和唯一勋章集合。
 pub fn normalize_custom_layout_v2(raw: &Value) -> Value {
     normalize_custom_layout_inner(raw, true)
 }
@@ -275,7 +257,6 @@ fn shaped_layout(value: &Value, v2: bool) -> Option<Value> {
     Some(json!({ "layout": layout.clone() }))
 }
 
-/// 设置自定义布局：写 medal.custom.currentIndex 与 customs[index]。
 pub fn set_custom_data(
     state: &mut PlayerState,
     index: Option<&str>,
@@ -284,7 +265,6 @@ pub fn set_custom_data(
     set_custom_data_inner(state, index, data, false)
 }
 
-/// 按客户端的二维坐标格式写入布局。
 pub fn set_custom_data_v2(
     state: &mut PlayerState,
     index: Option<&str>,

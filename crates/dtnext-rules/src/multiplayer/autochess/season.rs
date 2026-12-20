@@ -56,7 +56,6 @@ pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), R
 }
 
 pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
-    // 通关包括 PASS（二星）和 COMPLETE（三星）。
     state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
         .is_some_and(|rank| rank > dtnext_rules_core::stage::FAIL_STATE)
 }
@@ -209,10 +208,7 @@ impl<'a> RegulationModeUnlocks<'a> {
             }
         }
 
-        // Native unlockDiffierentModeId is an outgoing edge. A SOLO source
-        // opens MULTI at that level; a MULTI source opens SOLO through the
-        // target level. No amount of progress in a target is itself an edge
-        // back into the source (important for the final cooperative tier).
+        // unlockDiffierentModeId 是单向边。单人解锁同级联合，联合解锁截至目标级的单人模式，不能反向推断。
         let cooperative: BTreeMap<_, _> = rows.iter().filter_map(|(id, row)| {
             let difficulty = row["difficulty"].as_u64().and_then(|d| u8::try_from(d).ok())?;
             (mode_kind(package, row) == "MULTI").then_some((id.as_str(), (difficulty, row)))
@@ -222,9 +218,7 @@ impl<'a> RegulationModeUnlocks<'a> {
 
         for (&id, &(difficulty, row)) in &cooperative {
             let solo_can_open = solo.values().any(|source| native_link(source) == Some(id));
-            // Only co-op modes explicitly linked IN from solo known to have
-            // imports without unlock status qualify for legacy repair. An
-            // explicit invitation lock and a top tier with no link never do.
+            // 仅修复有单人入口指向且缺少解锁状态的旧联合记录。显式邀请锁和无入口的最高档不适用。
             let imported_win = solo_can_open && modes.get(id).is_some_and(|mode| {
                 mode.get("unlock").is_none() && mode_wins(modes, id) > 0
             });
@@ -239,9 +233,7 @@ impl<'a> RegulationModeUnlocks<'a> {
             }
         }
 
-        // Monotonic resolution to a fixed point (only a finite number of known
-        // native mode IDs can be added). Integer thresholds are loaded only for
-        // the prior-win edge, for which the game package has text but no typed value.
+        // 仅新增目录内的模式，迭代必然收敛。前档胜场门槛在内容包中只有文本。
         loop {
             let before = (solo_ceiling, cooperative_unlocked.len());
             for (&level, &id) in &solo {
@@ -272,7 +264,6 @@ impl<'a> RegulationModeUnlocks<'a> {
         }
     }
 }
-
 
 fn refresh_modes(
     modes: &mut Map<String, Value>, package: &Package, rows: &Map<String, Value>,
@@ -476,9 +467,7 @@ fn refresh_regulation_bands(
     Ok(earned)
 }
 
-// Windows 2.7.91 reads PlayerAutoChessPerm.band as a string -> int map
-// separate from SeasonInfo.band. A positive value is required to offer a
-// strategy. Only seed catalogue entries without an unlock condition.
+// PC 2.7.91 独立读取 PlayerAutoChessPerm.band，正值才开放策略。仅为无解锁条件的策略补初值。
 fn refresh_default_band_unlocks(
     unlocks: &mut Map<String, Value>, shared: &Value, season: &Value,
 ) -> Result<(), RuleError> {
@@ -642,7 +631,6 @@ impl AccountSquads {
     }
 }
 
-/// 按业务时间推进赛季，返回当前是否需要核对棋池。
 fn refresh_season(
     state: &mut PlayerState,
     package: &Package,

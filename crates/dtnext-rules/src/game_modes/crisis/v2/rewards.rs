@@ -215,11 +215,7 @@ fn node_rewards(
     Ok(rewards)
 }
 
-/// 当前四季唯一的消耗品奖励是模组数据整合块；只支持这个已核对的永久礼包。
-///
-/// 实际包 7b477e… / 690cf0… 的 ITEM_PACK=63、PackId 与内容配置一致，
-/// ItemTimeLimit 没有本物品，危机奖励节点也没有来源期限字段。已有永久消耗品以
-/// 数字实例 + ts=-1 表示；未获得本礼包同物品的官服实例样本，因此不将此规则推广到别的礼包。
+// 当前赛季仅模组数据整合块按永久礼包发放。未见同物品的官服实例，不能推广到其他礼包。
 fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> Result<i64, RuleError> {
     let package = package.ok_or_else(invalid_reward)?;
     let item_type = package
@@ -290,9 +286,6 @@ fn check_reward_capacity(
     Ok(())
 }
 
-/// /crisisV2/confirmMissions：静态节点存在、奖励完整且发货成功后才提交 READY → CLAIMED。
-///
-/// 同批按任务类型和 id 去重；未知/未达成/已领取任务保持幂等。已达成节点的坏奖励使整批失败。
 pub fn v2_confirm_missions(
     state: &mut PlayerState,
     package: Option<&Package>,

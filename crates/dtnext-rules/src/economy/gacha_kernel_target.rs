@@ -128,7 +128,6 @@ pub(super) fn before<'a>(
     };
     let id = pool.pool_id.as_str();
     if let Some(raw) = state.get(&["dnExt", "gacha", PRIVATE, id]) {
-        // Do not authorize delivery from stale, pre-migration or untrusted data.
         return Ok(serde_json::from_value::<Ledger>(raw)
             .ok()
             .filter(|value| value.valid(rule, count))
@@ -171,7 +170,6 @@ impl Draw<'_> {
         }
     }
 
-    /// The draw's rarity has already been decided independently.
     pub(super) fn select(&self, rank: i64, rng: &mut Rng) -> Option<String> {
         if rank != SIX_STAR {
             return None;

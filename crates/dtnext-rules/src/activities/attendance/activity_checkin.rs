@@ -1,5 +1,3 @@
-//! 基于 ActivityTable 的登录与签到领奖规则。
-
 mod action;
 pub mod all_player;
 pub(crate) mod avg_only;
@@ -693,7 +691,6 @@ struct LoginWindow {
     reward_end: i64,
 }
 
-/// 登录推进当前玩家的活动，领奖独立提交。
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
@@ -893,7 +890,6 @@ pub fn claim(
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }
     };
-    // 领取标记与奖励在同一个候选状态中提交。
     *original_state = prepared;
     Ok(Value::Object(fields))
 }

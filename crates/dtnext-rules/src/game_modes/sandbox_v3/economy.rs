@@ -391,7 +391,6 @@ fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
     position(pos)?;
     let existing = find_building(&ctx.save["base"]["building"], pos);
     let level = number(&ctx.save["base"]["level"]);
-    // The client sends these BuildOperationType values in execution order.
     match operation["type"].as_i64() {
         Some(1) => {
             let item = name(operation, "itemId")?;

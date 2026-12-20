@@ -126,7 +126,6 @@ impl<'a> Battle<'a> {
                 extra_id = format!("{}:multiple:{round}", self.battle_id);
                 &extra_id
             };
-            // 每轮独立调整掉落，只有真实战报的首通候选参与发奖。
             let rolled = self.roll_round(state, outcome, battle_id, rewards, drop_patterns)?;
             if round == 0 {
                 drops.first = rolled.first;

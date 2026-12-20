@@ -1,5 +1,3 @@
-//! 生日绑定只保存原生月日；日期计算和生日邮件是独立流程。
-
 use dtnext_state::PlayerState;
 use serde_json::json;
 

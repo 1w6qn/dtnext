@@ -1,9 +1,3 @@
-//! 形艺特辑：原生 ArtMagazine 六条协议中的纯状态规则。
-//!
-//! 契约来自客户端 ArtMagazineServiceCode / PlayerGallery；数值读取官方
-//! display_meta_table 的 MagazineLeafData / ArtGalleryCollectData / StickerData。
-//! 缩略图的二进制校验、存储和 URL 由分片/网络层负责，此处不做 IO。
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};

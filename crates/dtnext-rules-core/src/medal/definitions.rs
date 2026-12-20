@@ -1,5 +1,3 @@
-//! 勋章定义、前置索引与活动版本参数。
-
 use super::*;
 
 pub struct StageList {
@@ -142,7 +140,6 @@ type MedalDefsKey = (bool, bool, Option<&'static str>, bool, bool, bool, bool);
 
 type MedalCache = Mutex<Option<(MedalDefsKey, Arc<MedalDefs>)>>;
 
-/// 同步时需遍历全部勋章，按内容包缓存解析结果。
 pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     let original_casimir =
         crate::activity::act13d5::edition_at(package, now, true) == Some(crate::activity::act13d5::ORIGINAL);
@@ -304,8 +301,7 @@ fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
     }
 }
 
-/// V2 赛季 id → 主测试地地图 id：指标集（pack_）与奖励节点（reward_）只存在于主测试地，
-/// 勋章节点清单里出现这两类键的节点前缀即该赛季的主测试地。
+/// pack_ 和 reward_ 节点只出现在主测试地，可用其前缀辨认地图。
 fn crisis_v2_permanent_maps(defs: &[MedalDef]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for def in defs {
@@ -330,7 +326,6 @@ fn crisis_v2_permanent_maps(defs: &[MedalDef]) -> HashMap<String, String> {
     out
 }
 
-/// 内容包里每座塔的层数：(普通 Levels, 困难 HardLevels)。
 fn load_tower_levels(pkg: &Package) -> HashMap<String, (i64, i64)> {
     let mut out = HashMap::new();
     let Some(tower_ids) = pkg.keys(TOWER_TABLE, TOWER_CONTAINER) else {

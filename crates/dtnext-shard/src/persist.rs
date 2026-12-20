@@ -17,7 +17,6 @@ pub const OP_SETTLE_MANUFACTURE: u16 = 4;
 pub const OP_ASSIGN_CHAR: u16 = 5;
 pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
 
-/// /building/batchRestChar（显式清岗 + 自动补宿舍）。
 pub const OP_BATCH_REST_CHAR: u16 = 12;
 
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
@@ -42,12 +41,9 @@ pub const OP_CLEAR_CONSTRUCTION_SLOT: u16 = 379;
 pub const OP_BACKFLOW: u16 = 380;
 pub const OP_BUILDING_FAST_FORWARD: u16 = 381;
 pub const OP_SET_CARD_SHOW_MEDALS: u16 = 382;
-/// 界面配置随机轮换开关；与选中预设的改变一起提交。
 pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
-/// 本机管理操作：拆除一级舱室。
 pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
-/// 首次初始化可玩角色。
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
 pub const OP_OPERATOR_EARNED_PROGRESS: u16 = 387;
 
@@ -68,8 +64,6 @@ pub const OP_COMPLETE_UPGRADE_SPECIALIZATION: u16 = 43;
 pub const OP_SET_PUSH_FLAG: u16 = 44;
 
 pub const OP_VISIT_BUILDING: u16 = 45;
-
-
 
 pub const OP_CHANGE_SECRETARY: u16 = 49;
 pub const OP_CHANGE_AVATAR: u16 = 50;
@@ -171,7 +165,6 @@ pub(super) enum MedalRecord {
     Layout = OP_MEDAL_SET_CUSTOM,
 }
 
-
 pub const OP_EDIT_NAME_CARD: u16 = 99;
 
 pub const OP_CHECK_IN: u16 = 100;
@@ -242,7 +235,6 @@ pub const OP_SHOP_BUY_GP_GOOD_WITH_TICKET: u16 = 160;
 pub const OP_SHOP_DECOMPOSE_POTENTIAL: u16 = 161;
 pub const OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL: u16 = 162;
 pub const OP_SHOP_USE_VOUCHER_SKIN: u16 = 163;
-/// crisis/getInfo（dirty 才记）
 pub const OP_CRISIS_GET_INFO: u16 = 164;
 pub const OP_CRISIS_BATTLE_START: u16 = 165;
 pub const OP_CRISIS_BATTLE_FINISH: u16 = 166;
@@ -253,7 +245,6 @@ pub const OP_CRISIS_BUY_GOODS: u16 = 171;
 pub const OP_CRISIS_GET_ALL_ITEMS: u16 = 172;
 pub const OP_CRISIS_UNLOCK_MAP_RANK: u16 = 173;
 pub const OP_CRISIS_UNLOCK_RUNE: u16 = 174;
-/// crisisV2/getInfo（dirty 才记）
 pub const OP_CRISIS_V2_GET_INFO: u16 = 175;
 pub const OP_CRISIS_V2_BATTLE_START: u16 = 176;
 pub const OP_CRISIS_V2_BATTLE_FINISH: u16 = 177;
@@ -272,7 +263,6 @@ pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
 pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
 pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
-/// /campaignV2/battleStart（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
 pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
 pub const OP_QUEST_BATTLE_START: u16 = 196;
@@ -281,8 +271,6 @@ pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 
 pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
 pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
-
-
 
 pub const OP_SHOP_REFRESH_MONTHLY: u16 = 212;
 
@@ -328,12 +316,9 @@ pub const OP_RETRO_PASS_REWARD: u16 = 268;
 /// 明确以 Minimal 创建的新账号的寻访来源见证；导入与旧日志不推定新账号。
 pub const OP_GACHA_FRESH_ORIGIN: u16 = 269;
 
-/// 初代危机合约归档：活动进度与实际发货分区收据。
 pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 
-/// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
 pub const OP_GALLERY_COMMIT: u16 = 272;
-/// 愚人节活动：独立战斗/直播凭证与实际奖励。
 pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
 pub const OP_LONG_TERM_CHECK_IN_REWARD: u16 = 274;
 pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;
@@ -345,9 +330,7 @@ pub const OP_UNLOCK_SPECIAL_OPERATOR_NODE: u16 = 303;
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 pub const OP_BOOST_RECYCLE_ROOM: u16 = 283;
-/// /rlv2/getTicketAssistList：冻结候选及其一次性招募效果。
 pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 284;
-/// /rlv2/recruitAssistChar；结果从招募券上已冻结的助战列表读取。
 pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 285;
 pub const OP_RLV2_STASH_RECRUIT_TICKET: u16 = 286;
 pub const OP_RLV2_USE_STASHED_TICKET: u16 = 287;
@@ -366,7 +349,6 @@ pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 299;
 pub const OP_RLV2_CLAIM_SAMPLES: u16 = 300;
 pub const OP_RLV2_PURCHASE_LEVELS: u16 = 301;
 pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
-/// 官服存档导入后的完整玩家镜像，包含经校验的目标 UID。
 pub const OP_SAVE_IMPORT: u16 = 304;
 pub const OP_ACTIVITY_CHECKIN: u16 = 305;
 pub const OP_ARKHUB: u16 = 306;
@@ -380,11 +362,8 @@ pub const OP_ACT38SIDE: u16 = 313;
 pub const OP_ACT44SIDE: u16 = 314;
 pub const OP_ACT54SIDE: u16 = 315;
 pub const OP_ACT29SIDE: u16 = 316;
-/// 活动迷雾关卡解锁回执。
 pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
-/// 沃伦姆德焦朽事记同步和关卡入口初始化（分区回执）。
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
-/// 沃伦姆德活动任务领取（分区回执）。
 pub const OP_ACTIVITY_MISSION: u16 = 319;
 pub const OP_ACT3D0: u16 = 320;
 pub const OP_ACT12SIDE: u16 = 321;
@@ -402,7 +381,6 @@ pub const OP_ACT45SIDE: u16 = 332;
 pub const OP_ACT19SIDE: u16 = 333;
 pub const OP_ACT32SIDE: u16 = 334;
 
-/// 矢量突破的活动刷新及 V2 业务，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
 pub const OP_STORY_COLLECTION: u16 = 336;
 pub const OP_BOSS_RUSH: u16 = 337;
@@ -422,7 +400,6 @@ pub const OP_HALFIDLE: u16 = 350;
 pub const OP_ACT9D0: u16 = 351;
 pub const OP_MULTIPLAY_V3: u16 = 352;
 pub const OP_INTERLOCK: u16 = 353;
-/// 隐秘战线与尘封密室的结算、解锁与奖励以已提交分区记录。
 pub const OP_FIFTH_ANNIV: u16 = 354;
 pub const OP_MULTIPLAY: u16 = 355;
 pub const OP_MULTIPLAY_VERIFY2: u16 = 356;
@@ -441,6 +418,5 @@ pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
-/// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 pub const OP_RLV2_USE_TOTEM: u16 = 361;

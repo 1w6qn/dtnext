@@ -724,7 +724,6 @@ impl EffectState {
         let target_chess = unit.chess_id.clone();
         let mut target_bonds = economy.intrinsic.ids(context.season, &target_chess);
 
-        // Consumables are destroyed instead of occupying or replacing an equipment slot.
         economy.apply(
             context.data,
             context.season,

@@ -1,5 +1,3 @@
-//! 复刻家具按当前持有量拆分为家具和凭证，只生成奖励清单。
-
 use super::{RewardBundle, ITEM_TYPE_ENUM};
 use crate::RuleError;
 use dtnext_data::{List, Package, Record};

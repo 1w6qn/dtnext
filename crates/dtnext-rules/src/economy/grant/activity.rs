@@ -1,5 +1,3 @@
-//! 活动奖励按既有优先级分发。只有 None 允许继续尝试普通入账。
-
 use dtnext_data::Package;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::mission::collection;

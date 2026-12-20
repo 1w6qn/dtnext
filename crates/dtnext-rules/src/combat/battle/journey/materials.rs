@@ -1,5 +1,4 @@
-//! A target reserves all direct costs before looking at recipes, so an ingredient cannot be
-//! double spent on another material or used both as a fee and as a direct upgrade payment.
+// 先预留全部直接费用，以免合成和升级重复使用同一份材料。
 use dtnext_rules_core::item::Resource;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
@@ -124,8 +123,7 @@ impl Goal<'_> {
             rows.push(json!({"id":id,"need":required,"owned":held,"craft":best,"left":left,
                 "formula":picked,"inputs":inputs,"locked":locked && best==0,"stages":stages}));
         }
-        // Only show deficits after ALL currently craftable batches have reserved their inputs.
-        // Each next-batch hint is an alternative; it never reserves the same future material twice.
+        // 完成可合成批次的材料预留后再展示缺口。下一批的提示互为备选。
         for (row,recipe) in next_batches {
             let mut ingredients = Vec::new();
             for (id,per) in recipe {

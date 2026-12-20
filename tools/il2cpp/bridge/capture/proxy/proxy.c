@@ -28,10 +28,6 @@
 #define QUEUE_CAPACITY 128
 #define MAX_TRACKED 512
 
-// ---------------------------------------------------------------------------
-// 基础工具
-// ---------------------------------------------------------------------------
-
 static void log_line(const char *fmt, ...) {
     wchar_t path[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"TEMP", path, MAX_PATH - 40);
@@ -88,10 +84,6 @@ static void trim(char *s) {
     if (p != s) memmove(s, p, strlen(p) + 1);
 }
 
-// ---------------------------------------------------------------------------
-// 配置（同目录 d3dcompiler_47.capture.ini）
-// ---------------------------------------------------------------------------
-
 static char g_ingest_host[64] = "127.0.0.1";
 static int g_ingest_port = 8444;
 static char g_ingest_path[160] = "/admin/v1/capture/ingest";
@@ -143,10 +135,6 @@ static void load_config(HMODULE self) {
              g_ingest_port, g_ingest_path, g_source, g_max_body, g_enabled,
              g_token[0] ? "(set)" : "(empty)");
 }
-
-// ---------------------------------------------------------------------------
-// 上报队列
-// ---------------------------------------------------------------------------
 
 typedef struct {
     char method[16];
@@ -210,10 +198,6 @@ static void free_record(Record *r) {
     free(r->resp_body);
     free(r);
 }
-
-// ---------------------------------------------------------------------------
-// JSON / HTTP 上报
-// ---------------------------------------------------------------------------
 
 typedef struct {
     char *data;
@@ -354,10 +338,6 @@ static DWORD WINAPI relay_thread(LPVOID param) {
     }
     return 0;
 }
-
-// ---------------------------------------------------------------------------
-// WinHTTP 请求跟踪
-// ---------------------------------------------------------------------------
 
 typedef struct ReqState {
     HINTERNET handle;
@@ -693,10 +673,6 @@ static BOOL WINAPI hook_WinHttpCloseHandle(HINTERNET h) {
     return real_WinHttpCloseHandle(h);
 }
 
-// ---------------------------------------------------------------------------
-// libssl 抓包（libcurl）：SSL_write/SSL_read 上的 HTTP/1.1 解析
-// ---------------------------------------------------------------------------
-
 typedef struct SslConn {
     void *ssl;
     char req_buf[16384];
@@ -925,10 +901,6 @@ static int my_SSL_read(void *ssl, void *buf, int num) {
     return ret;
 }
 
-// ---------------------------------------------------------------------------
-// IAT 打补丁
-// ---------------------------------------------------------------------------
-
 static HMODULE g_patched[MAX_TRACKED];
 static int g_patched_count = 0;
 
@@ -956,7 +928,6 @@ static const char *mod_base_name(HMODULE mod) {
     const char *s = strrchr(buf, '\\\\');
     return s ? s + 1 : buf;
 }
-
 
 static void patch_module(HMODULE mod) {
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)mod;
@@ -1032,10 +1003,6 @@ static DWORD WINAPI patch_thread(LPVOID param) {
     }
     return 0;
 }
-
-// ---------------------------------------------------------------------------
-// 初始化
-// ---------------------------------------------------------------------------
 
 static void start_capture(HMODULE self) {
     if (g_started) return;

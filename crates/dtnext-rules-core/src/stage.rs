@@ -1,5 +1,3 @@
-//! 关卡配置、前置条件和关卡解锁。限时期次与玩家准入由玩法层选择。
-
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -18,17 +16,11 @@ pub const STAGE_VALID_INFO_CONTAINER: &str = "StageValidInfo";
 
 pub const DUNGEON: &str = "dungeon";
 
-/// 关卡 state：1 = 已尝试/失败过，2 = 通关（二星），3 = 三星通关（真实存档实证）。
-///
-/// 与客户端 `Torappu.PlayerStageState` 枚举一一对应：UNLOCKED=0 / PLAYED=1 / PASS=2 /
-/// COMPLETE=3（CS 反编译只有 4 个成员，不存在 4）。参考实现里「completeState==4」的分支
-/// 没有任何枚举/数据依据，本仓不落 4。
+/// 客户端 PlayerStageState 只有 UNLOCKED(0)、PLAYED(1)、PASS(2)、COMPLETE(3)。
 pub const FAIL_STATE: i64 = 1;
 pub const COMPLETE_STATE: i64 = 3;
-/// 首通奖励的掉落类型（DisplayDetailRewards.DropType）。
 const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 
-/// 关卡静态配置的窄视图。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StandardBattleStage {
     pub stage_id: String,
@@ -43,17 +35,11 @@ pub struct StandardBattleStage {
     /// 推荐战力（`StageData.DangerLevel`，如 "精英2 LV.30"；"-" 表示无提示）。
     pub danger_level: String,
     pub first_rewards: Vec<RewardBundle>,
-    /// 普通/特殊/额外掉落（DisplayDetailRewards 的 DropType 2/3/4；首通 dt1/8 见 first_rewards）。
     pub drop_entries: Vec<StageDropEntry>,
-    /// 关卡解锁条件（StageData.UnlockCondition：{StageId, CompleteState} 列表）：
-    /// 要求 dungeon.stages[stageId].state >= completeState 才能开战。
     pub unlock_conditions: Vec<(String, i64)>,
 }
 
-/// DisplayDetailRewards 的一条可结算掉落（DropType NORMAL/SPECIAL/ADDITIONAL）。
-///
-/// 内容包只给 Type/Id/DropType/OccPercent 四个字段，不提供数量。
-/// 命中概率与活动数量修正由战斗结算决定。
+/// DisplayDetailRewards 不含数量，实际数量和命中概率由战斗结算决定。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StageDropEntry {
     pub drop_type: i64,
@@ -62,11 +48,7 @@ pub struct StageDropEntry {
     pub item_type: String,
 }
 
-/// 干员密录（悖论模拟）关卡的手册元数据。
-///
-/// `mem_` 前缀关卡不在 `stage_table.Stages`，只在
-/// `handbook_info_table.HandbookStageData` 里收录；结算时手册还提供首通奖励
-/// （`RewardItem`，如 4003 合成玉 200）与进度落点（`troop.addon.<charId>.stage`）。
+/// 悖论模拟关卡只在 HandbookStageData 中收录，进度存入 troop.addon.<charId>.stage。
 #[derive(Debug, Clone, Default)]
 pub struct ParadoxMeta {
     pub char_id: String,
@@ -74,16 +56,13 @@ pub struct ParadoxMeta {
     pub zone_id: String,
     pub level_id: String,
     pub rewards: Vec<RewardBundle>,
-    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam1`（精英化阶段；0 = 无此条件）。
     pub unlock_phase: i64,
-    /// 手册解锁条件 `UnlockParam[AWAKE].UnlockParam2`（等级）。
     pub unlock_level: i64,
-    /// `StageGetTime`：手册关卡开放时间戳（0 = 不限制）。
     pub unlock_ts: i64,
 }
 
 impl StandardBattleStage {
-    /// 剿灭关判定：关卡 id 或区域 id 以 camp 开头（StageType 字段常为 null，不依赖它）。
+    /// 剿灭关卡的 StageType 常为空。
     pub fn is_campaign(&self) -> bool {
         self.stage_id.starts_with("camp_") || self.zone_id.starts_with("camp")
     }
@@ -109,17 +88,9 @@ pub fn unlock_activity_stages<'a>(
     Ok(unlocked)
 }
 
-/// 关卡解锁条件完成度枚举名（StageData.UnlockCondition[].CompleteState）。
 pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
 
-/// 解锁条件 → 前置关卡存档 state 下限。
-///
-/// 枚举 `PlayerBattleRank` = FAIL(1)/PASS(2)/COMPLETE(3)，与关卡 state 同尺度
-/// （1 = 失败过、2 = 二星通关、3 = 三星通关）⇒ 下限就是枚举值本身。PRTS 佐证：1-2 的
-/// 解锁条件写作「2星通关 1-1」，对应数据里前置条件 PASS(2)。参考实现 requiredStateOf
-/// 把 PASS→1、COMPLETE→2 是错的（它用官服满配存档「1662/1662 零违约」反推，但满配存档
-/// 的前置关卡 state 全是 3，任何 ≤3 的映射都零违约，验证不具备区分度）；FAIL/ERR_ZERO
-/// 不参与判定，宁放过不误伤。
+/// PlayerBattleRank 与关卡 state 同尺度，PRTS 的 1-2 前置为二星通关 1-1，对应 PASS(2)。
 fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
     match package.enum_name(UNLOCK_RANK_ENUM, complete_state) {
         Some("PASS") | Some("COMPLETE") => Some(complete_state),
@@ -128,7 +99,6 @@ fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
     }
 }
 
-/// 剧情结算与战斗开局共用前置条件，避免剧情入口绕过同一条解锁链。
 pub fn stage_conditions_satisfied(state: &mut PlayerState, conditions: &[(String, i64)]) -> bool {
     conditions.iter().all(|(stage_id, need)| {
         *need <= 0
@@ -171,9 +141,6 @@ pub fn has_milestone_access(state: &mut PlayerState, package: &Package, group: &
     })
 }
 
-/// 在 handbook_info_table.HandbookStageData 里按 StageId 反查悖论模拟关卡元数据。
-///
-/// 手册按 charId 存储，先用 StageId 索引排除普通关卡，命中后按原表顺序取第一条。
 pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
     let wanted = stage_id.trim();
     if wanted.is_empty() || !is_paradox_stage(package, wanted) {
@@ -203,9 +170,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
                 }
             }
         }
-        // 开战条件：`HandbookStageData.UnlockParam` 里只有 AWAKE 会在开战时校验
-        // （精英化阶段 / 等级），其余类型（FAVOR 等）留给密录故事解锁。数据实测 2.7.71
-        // 316 关全部恰一条 AWAKE；缺配置时保持 0/0 = 不额外限制（与旧行为一致）。
+        // 开战只校验 AWAKE，FAVOR 等条件留给密录解锁。
         let (mut unlock_phase, mut unlock_level) = (0, 0);
         if let Some(params) = record.list("UnlockParam") {
             for index in 0..params.len() {
@@ -260,7 +225,6 @@ pub fn is_paradox_stage(package: &Package, id: &str) -> bool {
     stages.0.contains(id)
 }
 
-/// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
     match package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) {
         Some(row) => Some(stage_from_record(
@@ -274,8 +238,6 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
 }
 
 pub fn paradox_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
-    // 悖论模拟（干员密录 mem_ 关卡）：不进 StageTable，按 handbook 元数据构造
-    // 零理智/零经验/零金币、无前置、无掉落的可结算关卡片段。
     let meta = paradox_meta(package, stage_id)?;
     Some(StandardBattleStage {
         stage_id: meta.stage_id,
@@ -361,7 +323,6 @@ pub fn stage_from_record(
     }
 }
 
-/// 普通战斗与 BOSS_RUSH 共用的关卡敌情记录。调用方决定哪些遭遇可以写入。
 pub fn write_dex_enemy(
     state: &mut PlayerState,
     stage_id: &str,

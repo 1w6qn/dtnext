@@ -234,7 +234,6 @@ pub(in crate::rlv2) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
     )
 }
 
-// 孤注一掷：同一遗愿可铸钥或换一件随机收藏品。
 fn trade_material(family: &str) -> Option<(&'static str, &'static str)> {
     match family {
         "choice_ro4_fin4" => Some((DESPAIR, "rogue_4_relic_final_8")),

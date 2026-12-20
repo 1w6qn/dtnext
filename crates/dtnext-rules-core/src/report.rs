@@ -1,7 +1,4 @@
-//! 客户端战报编解码与公共统计投影。
-//!
-//! 只解释原生载荷，不判定各玩法的胜负、凭证归属、重试或奖励。
-//! 调用方保留各自的 loginTime 快照/回退和错误响应，避免跨模式结算规则相互渗透。
+//! 各玩法保留自己的 loginTime 快照、回退规则和错误响应。
 
 use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
@@ -13,12 +10,10 @@ use serde_json::{json, Value};
 /// 原生 AES-128-CBC 密钥前缀；loginTime 必须使用该玩法认可的开战快照。
 const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 
-/// 客户端当前登录时间取存档 `pushFlags.status`；缺失时沿用 0。开战快照由各玩法独立保存。
 pub fn login_time_of(state: &mut PlayerState) -> i64 {
     state.get_i64(&["pushFlags", "status"]).unwrap_or(0)
 }
 
-/// 解密客户端战斗数据：hex → 末 16 字节 IV，其余 AES-128-CBC 密文 → JSON。
 pub fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, ()> {
     let bytes = hex::decode(data).map_err(|_| ())?;
     if bytes.len() < 32 || bytes.len() % 16 != 0 {
@@ -127,16 +122,13 @@ fn md5_bytes(input: &[u8]) -> [u8; 16] {
     out
 }
 
-/// 解密 battleData.isCheat（客户端 encryptIsCheat：battleId 每字节 +7 后 base64）。
-///
-/// 非法 base64 / 非 UTF-8 解回 None（结算按无上下文处理，不抛错）。
+/// 客户端 encryptIsCheat 将 battleId 的每个字节加 7 后做 base64 编码。
 pub fn decrypt_is_cheat(is_cheat: &str) -> Option<String> {
     let decoded = BASE64.decode(is_cheat.trim()).ok()?;
     let bytes: Vec<u8> = decoded.iter().map(|value| value.wrapping_sub(7)).collect();
     String::from_utf8(bytes).ok()
 }
 
-/// 从解密后的战报里读战斗号 / 结算状态 / 击杀数。
 pub fn report_fields(report: &Value) -> (String, i64, i64) {
     let battle_id = report
         .get("battleId")
@@ -163,7 +155,6 @@ pub fn report_fields(report: &Value) -> (String, i64, i64) {
     (battle_id, complete_state, kills)
 }
 
-/// 从解密后的战报里取三路战斗统计（enemyStats 数组 / extraBattleInfo 对象 / totalHeal）。
 pub fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     let stats = report
         .get("battleData")
@@ -176,7 +167,6 @@ pub fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
         .and_then(|value| value.get("extraBattleInfo"))
         .cloned()
         .unwrap_or(Value::Null);
-    // totalHeal：活动累计治疗量勋章（ActivityBattleHeal）用；缺字段按 0 计。
     let total_heal = stats
         .and_then(|value| value.get("totalHeal"))
         .and_then(Value::as_i64)

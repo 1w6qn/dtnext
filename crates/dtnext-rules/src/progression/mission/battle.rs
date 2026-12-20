@@ -1,9 +1,6 @@
-//! 战斗事件先处理独立活动，再推进通用任务。
-
 use super::*;
 use dtnext_rules_core::mission::{act3d0_daily::advance, collection};
 
-/// 关卡通关：推进 CompleteMainStage / CompleteAnyStage 模板的任务。
 pub fn on_stage_cleared(
     state: &mut PlayerState,
     pkg: &Package,
@@ -13,11 +10,7 @@ pub fn on_stage_cleared(
     common::advance_stage(state, pkg, stage_id, &RULES)
 }
 
-/// 战斗结算后推进任务（关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀类模板）。
-///
-/// 语义对齐内容包 `mission_table` 参数位与参考实现 mission/templates/stage.ts：
-/// 模板分支由 Param[0] 决定，目标位统一取 [`target_of`]；命中后按「单场最大值」或
-/// 「累计 +1/本场数量」推进。事件累加不夹到 target（真实档存在 value > target 的超额样本）。
+// 官服存档允许进度超过目标，事件累加不能在目标值截断。
 pub fn on_battle_finish(
     state: &mut PlayerState,
     pkg: &Package,

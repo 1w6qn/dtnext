@@ -1,16 +1,3 @@
-//! `apk-build` CLI: repack an official APK into a local-test APK, then verify
-//! the result and emit `<output>.build.json`.
-//!
-//! ```text
-//! apk-build keygen --out-dir tmp/apk-build/identity
-//! apk-build build --input official.apk --output dist/LocalArklike.apk \
-//!     --expect-sha256 241ef... --expect-version-code 210 \
-//!     --module-apk module.apk --dex classes7.dex \
-//!     --stored assets/arklocal/payload.zip=payload.zip
-//! apk-build verify --apk dist/LocalArklike.apk --report dist/LocalArklike.apk.build.json
-//! apk-build inspect --apk dist/LocalArklike.apk
-//! ```
-
 use std::path::PathBuf;
 
 use anyhow::Result;

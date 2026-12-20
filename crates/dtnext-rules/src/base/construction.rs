@@ -1,5 +1,3 @@
-//! 基建蓝图槽位、狭义施工状态机、供电与建材结算。
-
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
@@ -32,38 +30,29 @@ pub fn apply_timed_change<T>(
 
 pub use dtnext_rules_base::construction::*;
 
-/// 建造/升级成本里的一项（对齐 ItemBundle：id + 数量 + ItemType）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildCostItem {
     pub id: String,
-    /// ItemType 序号；GOLD 是 4。
     pub ty: i64,
     pub count: i64,
 }
 
-/// 一个相位（等级）的建造成本（buildCost：items + time + labor）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildCost {
     pub items: Vec<BuildCostItem>,
     /// 建造耗时（秒）；官方数据常为 0，此时按 1 秒计时。
     pub time: i64,
-    /// 劳动力消耗。
     pub labor: i64,
 }
 
-/// 房间各等级的电量、解锁条件和建造成本。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomPhase {
     /// 相位电量：POWER 为正（发电），其余为负（耗电）。
     pub electricity: i64,
-    /// 解锁条件 id（如 MANUFACTURE#1）；空表示无前置。
     pub unlock_cond_id: String,
     pub build_cost: BuildCost,
 }
 
-/// 读某个房间类型某一级的相位（building_data.Rooms[roomId].Phases[level-1]）。
-///
-/// 房间/等级缺失返回 None（调用方按「未知房间」拒绝）。
 pub fn room_phase(package: &Package, room_id: &str, level: i64) -> Option<RoomPhase> {
     if level < 1 {
         return None;
@@ -101,43 +90,29 @@ pub fn room_phase(package: &Package, room_id: &str, level: i64) -> Option<RoomPh
     })
 }
 
-/// 建造被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildReject {
     SlotNotEmpty,
     InvalidBlueprint,
-    /// 房间槽位不存在（客户端持有过期布局）。
     UnknownRoomSlot,
-    /// 房间类型未知（内容包无该 roomId，或没有内容包）。
     UnknownRoom,
-    /// 解锁条件不满足（如制造站需要发电站达到某等级）。
     UnlockUnsatisfied { cond_id: String },
-    /// 成本不足（物品/金币/劳动力）。
     CannotAfford { id: String, need: i64, have: i64 },
-    /// 电力余额不足（建后为负）。
     PowerShortage {
         balance: i64,
         old_electricity: i64,
         new_electricity: i64,
     },
-    /// 同类型房间数已达内容包上限（`Rooms[roomId].MaxCount`）。
     RoomLimit { max: i64 },
 }
 
-/// 一次建造的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRoomOutcome {
-    /// 是否真的改了状态。
     pub built: bool,
-    /// 业务拒绝原因；Some 时 built 必为 false。
     pub reject: Option<BuildReject>,
-    /// 建造后已占用（roomId 非空）的槽位数——参考实现用它推进 HasRoom 任务。
     pub room_count: i64,
 }
 
-/// 建造房间（对齐参考实现 buildRoom）。
-///
-/// package 为 None（没有内容包）时按「未知房间」拒绝——没有相位数据就无法扣成本。
 pub fn build_room(state: &mut PlayerState, package: Option<&Package>, room_slot_id: &str, room_id: &str, now: i64) -> Result<BuildRoomOutcome, RuleError> {
     build_room_inner(state, package, room_slot_id, room_id, now, true)
 }
@@ -204,7 +179,7 @@ fn build_room_inner(
         }
     }
 
-    // 房间数量上限（官方按 roomId 计数，含建造中的槽位；目标槽位原地重建同类型不重复计）。
+    // 在建房间也占用名额，原地重建同类型时须排除自身。
     if let Some(max) = room_max_count(package, room_id) {
         let existing = count_room_id(&slots, room_id, Some(room_slot_id));
         if existing >= max {
@@ -331,7 +306,6 @@ fn build_room_inner(
         room_count,
     })
 }
-
 
 fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
     let layout_id = state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
@@ -534,7 +508,6 @@ fn passage_room(category: Option<i64>) -> Option<&'static str> {
     }
 }
 
-/// 清理未开辟的建造槽位。普通舱室清理后为空舱，通道在清理后即可使用。
 pub fn clean_room_slot(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -591,7 +564,6 @@ fn write_cleared_slot(
 const FIRST_BASE_RULE_DATA: &str = "building-first-unlock";
 const FIRST_BASE_RULE_BUNDLED: &[u8] =
     include_bytes!("../../../../data/rule-data/building-first-unlock.json");
-// Room phases are indexed at level - 1; the first authored phase has level 1.
 const FIRST_CONTROL_LEVEL: u8 = 1;
 
 #[derive(serde::Deserialize)]
@@ -672,7 +644,6 @@ pub fn validate_first_base_rule(package: &Package) -> Result<(), RuleError> {
     first_base_rule(package).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
-/// Initialize the authored control room on the verified ordinary unlock only.
 pub(crate) fn initialize_first_base(
     state: &mut PlayerState, package: &Package, stage_id: &str, now: i64,
 ) -> Result<(), RuleError> {
@@ -703,8 +674,7 @@ pub(crate) fn initialize_first_base(
     let level = i64::from(rule.initial_level.get());
     write_cleared_slot(state, control, Some("CONTROL"), level)?;
     if now > 0 && !state.contains(&["building", "status", "labor"]) {
-        // Establish the recovery anchor without inventing a starting stock
-        // or refilling a pre-existing (possibly imported) labor object.
+        // 只建立恢复锚，避免给导入档额外补充无人机。
         state.set_value(
             &["building", "status", "labor"],
             serde_json::json!({"lastUpdateTime": now, "processPoint": 0}),
@@ -772,8 +742,7 @@ pub(crate) fn build_new_maxed_base(
     };
     let plan = plan_maxed_base_layout(state, package, meeting)?;
 
-    // New synthetic template only. Model separate construction days with regenerated drones;
-    // each purchase still deducts its real materials and cannot exceed the authored drone cap.
+    // 仅新建模板可模拟跨日恢复无人机，建材仍需实际扣除。
     let labor = ["building", "status", "labor", "value"];
     let max_labor = state.get_i64(&["building", "status", "labor", "maxValue"]).unwrap_or(0);
     for (room, slot) in plan {
@@ -812,7 +781,6 @@ fn plan_maxed_base_layout(
         (slot["state"].as_i64() == Some(0) && slot["roomId"].as_str() == Some("NONE"))
             .then_some(id)
     }).collect();
-    // Start at the top of the authored map when allocating interchangeable rooms.
     let layout_id = state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
     let layout = package.record(BUILDING_TABLE, "Layouts", &layout_id)
         .and_then(|layout| layout.list("Slots"))
@@ -884,9 +852,7 @@ fn occupied_count(slots: &serde_json::Map<String, Value>) -> i64 {
         .count() as i64
 }
 
-/// 内容包里该房型的建造上限（`building_data.Rooms[roomId].MaxCount`）。
-///
-/// 电梯/走廊的 MaxCount 是 -1（不限），负数/缺失一律视为无上限（返回 None）。
+// 电梯和走廊等房型以负数表示不限数量。
 fn room_max_count(package: &Package, room_id: &str) -> Option<i64> {
     let max = package
         .record(BUILDING_TABLE, ROOMS_CONTAINER, room_id)?
@@ -894,7 +860,6 @@ fn room_max_count(package: &Package, room_id: &str) -> Option<i64> {
     (max > 0).then_some(max)
 }
 
-/// 已占用槽位里同 roomId 的数量（`exclude` 用于原地重建同类型时排除自己）。
 fn count_room_id(
     slots: &serde_json::Map<String, Value>,
     room_id: &str,
@@ -911,7 +876,6 @@ fn count_room_id(
         .count() as i64
 }
 
-/// 电力余额 = 所有已建房间按「当前相位电量」求和（POWER 正、其余负）。
 fn power_balance(slots: &serde_json::Map<String, Value>, package: &Package) -> i64 {
     let mut balance = 0;
     for slot in slots.values() {
@@ -928,7 +892,6 @@ fn power_balance(slots: &serde_json::Map<String, Value>, package: &Package) -> i
     }
     balance
 }
-
 
 fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64, strict: bool) -> i64 {
     let mut count = 0;
@@ -959,11 +922,7 @@ fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i6
     count
 }
 
-/// 解锁条件判定：roomUnlockConds[condId].Number[*] = { Type(位标志), Level, Count }。
-///
-/// Number 按该房型的设施数查找对应门槛；旧 WAL 保留原先对所有档位取交集的判定。
-/// Type 是 RoomType 位标志而非枚举序号（CONTROL#2 实测 11902 = 多类组合）；FUNCTIONAL=3710
-/// 天然排除中枢/电梯/走廊/私室/回收间，因此不再单独特判。
+// Number 按房间数匹配门槛。Type 是 RoomType 组合位掩码，例如 CONTROL#2 的 11902。
 fn unlock_satisfied(
     slots: &serde_json::Map<String, Value>,
     package: &Package,
@@ -989,13 +948,10 @@ fn unlock_satisfied(
         let Some(item) = entry.table("Value") else {
             continue;
         };
-        let ty = item.i64("Type").unwrap_or(0);
+        let room_type_mask = item.i64("Type").unwrap_or(0);
         let need_level = item.i64("Level").unwrap_or(0);
         let need_count = item.i64("Count").unwrap_or(0);
-        // Type 是 RoomType 位标志（官方数据里会出现多类组合，如 CONTROL#2 的 11902）：
-        // 语义是"达到 need_level 的、类型命中的房间数 >= need_count"。
-        // FUNCTIONAL(3710) 天然排除中枢/电梯/走廊/私室/回收间，无需特判。
-        if count_of_type(slots, ty, need_level, room_count.is_some()) < need_count {
+        if count_of_type(slots, room_type_mask, need_level, room_count.is_some()) < need_count {
             return false;
         }
         if room_count.is_some() {
@@ -1026,7 +982,6 @@ fn can_afford(state: &mut PlayerState, cost: &BuildCost) -> Option<BuildReject> 
     None
 }
 
-/// 扣减成本：金币走 status.gold，其余走 inventory；劳动力按 max(0, value - labor)。
 fn apply_cost(
     state: &mut PlayerState,
     package: &Package,
@@ -1060,9 +1015,6 @@ fn touch_max_level(state: &mut PlayerState, room_id: &str, level: i64) -> Result
     Ok(())
 }
 
-/// 确保 building.rooms[roomId][roomSlotId] 存在（客户端按房间类型查房间对象）。
-///
-/// 参考实现只在 rooms[roomId] 容器已存在时补条目（缺容器时跳过），这里保持一致。
 fn empty_training_runtime() -> Value {
     serde_json::json!({
         "state": 1,
@@ -1072,7 +1024,6 @@ fn empty_training_runtime() -> Value {
     })
 }
 
-/// Repair only a fully built, unoccupied training room with a known neutral runtime.
 pub fn repair_empty_training_room(state: &mut PlayerState) -> Result<bool, RuleError> {
     let layout = slots(state);
     let mut matches = layout.iter().filter(|(_, room)| room["roomId"] == "TRAINING");
@@ -1131,7 +1082,6 @@ fn ensure_room_object(
         let path = ["building", "rooms", room_id, room_slot_id];
         let previous = state.get(&path);
         if previous.is_none() || previous == Some(serde_json::json!({"state": 1})) {
-            // A newly built post starts in the ordinary gold order strategy.
             state.set_value(&path, serde_json::json!({"state": 1, "strategy": "O_GOLD"}))?;
         }
         return Ok(());
@@ -1152,10 +1102,7 @@ fn ensure_room_object(
     Ok(())
 }
 
-/// 把制造站基础容量投影到官方字段 `building.rooms.MANUFACTURE.<slot>.capacity`。
-///
-/// 只有制造站有基础容量（`ManufactData.Phases[].OutputCapacity`）；其余房型客户端不读该字段，
-/// 跳过。容器不存在（旧存档/未建过制造站）时不凭空创建容器。
+// 只有制造站读取基础容量，旧档缺少房型容器时不补建。
 fn write_manufacture_capacity(
     state: &mut PlayerState,
     package: &Package,
@@ -1184,11 +1131,6 @@ fn write_manufacture_capacity(
     Ok(())
 }
 
-//
-// 参考实现 D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts:327-353
-// （upgradeRoom）、:362-372（completeUpgradeRoom）、:382-399（degradeRoom）。
-
-/// 房间最大等级（building_data.Rooms[roomId].Phases 长度；未知房间/无内容包返回 0）。
 pub fn room_max_level(package: &Package, room_id: &str) -> i64 {
     let Some(room) = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id) else {
         return 0;
@@ -1198,10 +1140,7 @@ pub fn room_max_level(package: &Package, room_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// 房间是否允许降级（building_data.Rooms[roomId].CanLevelDown）。
-///
-/// FlatBuffers 省略默认值：字段缺失 = false（官方数据里 CONTROL/WORKSHOP/HIRE/MEETING/
-/// TRAINING 不可降级），只有房间记录本身不存在时才按 true 容错。
+// FlatBuffers 省略 CanLevelDown 表示 false，只有房型记录缺失时才允许降级。
 pub fn room_can_level_down(package: &Package, room_id: &str) -> bool {
     match package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id) {
         Some(room) => room.bool("CanLevelDown").unwrap_or(false),
@@ -1209,27 +1148,17 @@ pub fn room_can_level_down(package: &Package, room_id: &str) -> bool {
     }
 }
 
-/// 升级被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeReject {
     NotBuilt,
-    /// 房间槽位不存在。
     UnknownRoomSlot,
-    /// 槽位还没有房间（roomId 为空）。
     NoRoom,
-    /// 在训或待领取的训练室不能进入房间施工状态。
     TrainingBusy,
-    /// 没有升级空间（目标等级钳制后 <= 当前等级）。
     AlreadyMaxLevel { level: i64 },
-    /// 正常请求只允许升至下一级，且目标必须在内容包定义的等级内。
     InvalidTarget { target: i64, expected: i64 },
-    /// 目标等级的相位不存在（没有内容包 / 房间类型未知）。
     UnknownPhase { target: i64 },
-    /// 解锁条件不满足（如制造站 L2/L3 需要中枢等级）。
     UnlockUnsatisfied { cond_id: String },
-    /// 成本不足。
     CannotAfford { id: String, need: i64, have: i64 },
-    /// 电力余额不足（升级后为负）。
     PowerShortage {
         balance: i64,
         old_electricity: i64,
@@ -1237,13 +1166,10 @@ pub enum UpgradeReject {
     },
 }
 
-/// 一次升级的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpgradeOutcome {
-    /// 是否真的改了状态。
     pub upgraded: bool,
     pub reject: Option<UpgradeReject>,
-    /// 请求后的实际等级（被拒绝时为当前等级）。
     pub level: i64,
 }
 pub fn upgrade_room(
@@ -1410,20 +1336,13 @@ pub fn upgrade_room(
     })
 }
 
-/// 完成建造/升级的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteOutcome {
-    /// 被置为 state=2 的槽位（按槽位名排序，便于日志/断言）。
     pub completed: Vec<String>,
-    /// 成功时写入 event.building 的下一个重置边界；未完成时保持现值。
     pub event_building: i64,
 }
 
-/// 只供无目标参数的历史 WAL 重放：完成所有已到期施工。
-///
-/// 扫描全部 roomSlots：state==1 且 completeConstructTime <= now 的槽位置 state=2；
-/// 无论是否完成，都把 event.building 刷新到下一个 04:00/16:00 边界。
-/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
+// 仅供不带目标槽位的历史记录使用。正常请求须指定房间和等级。
 pub fn complete_upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1443,7 +1362,6 @@ pub fn complete_upgrade_room(
     completed.sort();
     for slot_id in &completed {
         state.set_i64(&["building", "roomSlots", slot_id, "state"], 2)?;
-        // 升级完成后按新相位刷新制造站基础容量（降级/建造路径各自写）。
         let Some(slot) = slots.get(slot_id) else {
             continue;
         };
@@ -1468,10 +1386,7 @@ pub fn complete_upgrade_room(
     })
 }
 
-/// 完成客户端指定房间及目标等级的建造/升级。
-///
-/// PC 2.7.91 的完工按钮可将已写入的施工等级再加一后传回。等级以已付费的
-/// 槽位存档为准；请求值只用于核对该施工，不得改变等级或提前完工。
+// PC 2.7.91 可能将施工等级加一后回传，实际等级以槽位的已付费记录为准。
 pub fn complete_upgrade_room_targeted(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1526,16 +1441,12 @@ pub fn complete_upgrade_room_targeted(
     })
 }
 
-/// 降级被拒绝的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DegradeReject {
     UnknownRoomSlot,
     NoRoom,
-    /// 已经是最低等级（1 级）。
     AtMinLevel,
-    /// 该房间类型不可降级（CanLevelDown=false：控制中枢/加工站/办公室/训练室/会客室）。
     NotDegradable,
-    /// 降级会减少供电导致电力余额为负（只对发电站这类正电量房间检查）。
     PowerShortage {
         balance: i64,
         old_electricity: i64,
@@ -1543,16 +1454,13 @@ pub enum DegradeReject {
     },
 }
 
-/// 一次降级的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DegradeOutcome {
     pub degraded: bool,
     pub reject: Option<DegradeReject>,
-    /// 降级后的等级（被拒绝时为当前等级）。
     pub level: i64,
 }
 
-/// 按已付费等级降一级，返还该级建材，不返还无人机。
 pub fn degrade_room_with_refund(
     state: &mut PlayerState, package: Option<&Package>, now: i64,
     room_slot_id: &str, expected_level: Option<i64>,
@@ -1648,7 +1556,6 @@ pub fn degrade_room(
         let new_electricity = room_phase(package, &room_id, target)
             .map(|phase| phase.electricity)
             .unwrap_or(0);
-        // 只有"降级会减少供电"时才要求余额不为负（耗电房间降级只会省电）。
         if new_electricity < old_electricity {
             let balance = power_balance(&slots, package);
             if balance - old_electricity + new_electricity < 0 {
@@ -1692,9 +1599,7 @@ pub fn degrade_room(
     })
 }
 
-
-/// Local management only: return a completed, empty level-one production room to
-/// its already-cleaned shell. Fixed rooms, furnishings and pending output are not discarded.
+// 仅管理端可将空置的一级生产设施拆回已清理的槽位。
 pub fn demolish_empty_room(
     state: &mut PlayerState,
     package: Option<&Package>,

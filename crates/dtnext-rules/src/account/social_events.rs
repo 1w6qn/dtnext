@@ -1,4 +1,3 @@
-//! 社交命令的发送、确认和回执清理。分片以同一 WAL 提交源变更及待投递记录。
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
     RuleError,

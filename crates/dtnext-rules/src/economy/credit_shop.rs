@@ -1,8 +1,4 @@
-//! 信用交易所每日 04:00（中国时间）刷新物资。
-//!
-//! 按 PRTS《采购中心·信用交易所/干员兑换》，次日消费达标的下一份合同才会在
-//! 第 1 栏出现，未买不换、当天售罄不补。顺序及门槛取同版本资源包 CreditUnlockGroup；
-//! 普通商品从 shop/credit-shop-rows.json 的候选池中按日期确定。
+// PRTS「信用交易所/干员兑换」规定，达标合同次日才上架，未买不换，当天售罄不补。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -12,19 +8,14 @@ use crate::calendar::civil_from_days;
 use crate::{ConfigBlobs, RuleError};
 
 pub const FILE_ROWS: &str = "credit-shop-rows.json";
-/// 内容包商店客户端表与类名（干员解锁组来源）。
 pub use dtnext_rules_core::tables::{SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS};
 pub const CREDIT_UNLOCK_FIELD: &str = "CreditUnlockGroup";
-/// 内容包物品表（名称与入账类型）。
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER};
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-/// 内容包角色表（合同展示名）。
 pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 /// 干员合同入账类型与信物上限（PRTS：每名信用干员可买 6 个信物满潜）。
 pub const CHAR_TYPE: &str = "CHAR";
-/// 每日重置锚点：本地时区 04:00。
 pub const RESET_OFFSET_SECS: i64 = 4 * 3600;
-/// dnExt 下的信用商店日序号。
 const DAY_KEY: [&str; 2] = ["shop", "socialDay"];
 const SPENT_KEY: [&str; 2] = ["shop", "socialDayOpeningSpent"];
 
@@ -37,7 +28,6 @@ pub fn diagnostic_credit_limit(package: &Package) -> Option<i64> {
         .filter(|limit| *limit > 0)
 }
 
-/// 候选池条目（rows JSON 的单个物资）。
 #[derive(Debug, Clone, Default)]
 pub struct CreditEntry {
     pub id: String,
@@ -47,14 +37,12 @@ pub struct CreditEntry {
     pub allow99: bool,
 }
 
-/// 信用交易所候选池（rows：7 行并列随机抽取项）。
 #[derive(Debug, Clone, Default)]
 pub struct CreditRows {
     rows: Vec<Vec<CreditEntry>>,
 }
 
 impl CreditRows {
-    /// 缺少候选池时只展示静态商品。
     pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
         let Some(bytes) = src.get(FILE_ROWS) else {
             return Ok(Self::default());
@@ -64,7 +52,6 @@ impl CreditRows {
         Ok(Self::from_value(&value))
     }
 
-    /// 从 JSON 视图构造（rows 数组，每行为物资数组）。
     pub fn from_value(value: &Value) -> Self {
         let mut rows = Vec::new();
         if let Some(list) = value.get("rows").and_then(Value::as_array) {
@@ -102,18 +89,15 @@ impl CreditRows {
         Self { rows }
     }
 
-    /// 候选池是否为空（为空时调用方退回静态基座）。
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
-    /// 候选池行数（诊断用）。
     pub fn row_count(&self) -> usize {
         self.rows.len()
     }
 }
 
-/// 日期种子伪随机（线性同余）：同日稳定、次日自然轮换。
 struct Rng {
     state: u32,
 }
@@ -136,19 +120,16 @@ impl Rng {
     }
 }
 
-/// 本地时区（UTC+8）04:00 重置边界下的日序号。
 pub fn day_index(now: i64) -> i64 {
     (now + RESET_OFFSET_SECS).div_euclid(86_400)
 }
 
-/// 当天信用商店 ID（SOCIAL<YYYYMMDD>，商品 goodId 前缀）。
 pub fn social_prefix(now: i64) -> String {
     let (year, month, day) = civil_from_days(day_index(now));
     format!("SOCIAL{year}{month:02}{day:02}")
 }
 
-/// 跨日清空购买记录。导入时若缺少 dnExt 日序，以 SOCIAL<yyyymmdd> 判断是否保留当天记录
-/// （2026-11-12 官服存档对拍）。
+// 导入存档可能缺少 dnExt 日序，此时用 SOCIAL<yyyymmdd> 识别当天购买记录。
 pub fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let day = day_index(now);
     if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
@@ -179,7 +160,6 @@ fn snapshot_contract_spend(state: &mut PlayerState) -> Result<bool, RuleError> {
     crate::ext::ext_set(state, &SPENT_KEY, json!(spent))
 }
 
-/// 内容包物品 → (展示名, 入账类型)。
 fn item_meta(package: Option<&Package>, item_id: &str) -> (String, String) {
     let Some(package) = package else {
         return (item_id.to_string(), "MATERIAL".to_string());
@@ -196,7 +176,6 @@ fn item_meta(package: Option<&Package>, item_id: &str) -> (String, String) {
     (name, ty)
 }
 
-/// 干员展示名（合同 displayName）。
 fn char_name(package: Option<&Package>, char_id: &str) -> String {
     package
         .and_then(|package| package.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id))
@@ -370,7 +349,6 @@ fn discount(rng: &mut Rng, entry: &CreditEntry) -> f64 {
     }
 }
 
-/// 按当天种子生成常规物资（count 件，折扣高优先排序）。
 fn normal_goods(
     rows: &CreditRows,
     package: Option<&Package>,
@@ -394,7 +372,6 @@ fn normal_goods(
     if picked.is_empty() {
         return Vec::new();
     }
-    // 打折商品数 3..=7（不超过 count），Fisher-Yates 选下标。
     let total = picked.len();
     let disc_count = total.min(3 + (rng.next() * 5.0) as usize);
     let mut indices: Vec<usize> = (0..total).collect();
@@ -445,7 +422,6 @@ fn normal_goods(
     goods.into_iter().map(|(good, _, _)| good).collect()
 }
 
-/// 信用商店列表响应体（不含 playerDataDelta）：当天商品 + 玩家信物/累计消费/干员组。
 pub fn social_good_list(
     state: &mut PlayerState,
     package: Option<&Package>,

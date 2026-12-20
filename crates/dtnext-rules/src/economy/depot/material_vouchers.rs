@@ -5,7 +5,6 @@ use dtnext_data::Package;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use super::{ITEM_TABLE, ITEMS_CONTAINER, VoucherItem, item_type_name, real_type};
 
-/// Economic interpretation of VoucherRelateList, built once per immutable package.
 pub(super) struct MaterialVoucherPools {
     pools: HashMap<String, Vec<VoucherItem>>,
 }

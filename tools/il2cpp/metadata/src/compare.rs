@@ -1,4 +1,3 @@
-//! 按声明比较两份离线元数据。下标只用于解析各自文件内的引用。
 use crate::{index_of, members, page_with_total, session::Session, stats};
 use anyhow::{ensure, Context, Result};
 use il2cpp_metadata::{Metadata, MethodDef, RuntimeView, TypeDef};

@@ -1,15 +1,4 @@
-//! 服务端 HTTP 抓包（管理控制台「抓包」页的数据源）。
-//!
-//! 记录「客户端 → 私服」在游戏端口上的**解密后** HTTP 请求/响应：方法、路径、状态码、
-//! 耗时、uid、UA，以及有限长度的 body。设计约束：
-//!
-//! - 保留条数与单条正文上限由服务端 [capture] 配置；
-//!   超限的 body 只记录长度，不截断复制（避免把 1.3MB 的 syncData 每次复制一遍）。
-//! - JSON body 会对 `secret` / `token` / `password` / `phone` 等字段脱敏，urlencoded 同理。
-//! - 调试记录只驻留在内存中，进程退出即丢失，不能用作审计日志。
-//!
-//! 管理线程通过 [`Capture::list`] / [`Capture::get`] 只读快照；写入发生在每个请求结束的
-//! reactor 线程，两者用短路锁互斥（临界区只做内存拷贝，不含 await）。
+//! 调试记录只驻留内存。超限正文只记长度，避免复制完整同步响应。
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -58,7 +47,6 @@ pub struct IngestItem {
     pub note: Option<String>,
 }
 
-/// 请求进行中的草稿：reactor 在请求开始时创建，请求结束时交给 [`Capture::finish`]。
 pub struct CaptureDraft {
     seq: u64,
     source: String,
@@ -89,7 +77,6 @@ impl CaptureDraft {
         &self.source
     }
 
-    /// 记录请求体（调用方已把整个 body 读进内存）。超限时只记长度。
     pub fn set_request_body(&mut self, body: &[u8]) {
         self.req_bytes = body.len();
         let view = view_body(body, self.body_limit);
@@ -108,7 +95,6 @@ impl CaptureDraft {
         self.note = Some("请求体：本地 SDK 账号资料不采集".to_string());
     }
 
-    /// 鉴权后回填真实 uid（未鉴权端点可保持头部 uid 或空）。
     pub fn set_uid(&mut self, uid: &str) {
         if !uid.is_empty() {
             self.uid = Some(uid.to_string());
@@ -176,7 +162,6 @@ impl Inner {
     }
 }
 
-/// 有界抓包环；所有请求线程与管理线程共享同一个 `Arc<Capture>`。
 pub struct Capture {
     inner: Mutex<Inner>,
     body_limit: usize,
@@ -184,7 +169,6 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// 创建抓包环并返回共享句柄。
     pub fn new(capacity: usize, body_limit: usize) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner {
@@ -207,7 +191,6 @@ impl Capture {
         self.body_limit
     }
 
-    /// 开始记录一个请求；返回的草稿由调用线程持有到请求结束。
     pub fn begin(
         &self,
         method: &str,
@@ -219,7 +202,6 @@ impl Capture {
         self.begin_with_source("server", method, path, query, uid, user_agent)
     }
 
-    /// 同 [`Capture::begin`]，但显式指定来源（例如外部抓包上报）。
     pub fn begin_with_source(
         &self,
         source: &str,
@@ -249,8 +231,6 @@ impl Capture {
         )
     }
 
-    /// 结束记录：写入状态码、响应体与耗时。
-    ///
     /// `body` 为 `None` 表示调用方没有保留响应体（例如超过上限），此时只记 `resp_bytes`。
     pub fn finish(
         &self,
@@ -303,8 +283,6 @@ impl Capture {
         self.lock().push(record);
     }
 
-    /// 外部抓包上报：把已经成对的请求/响应写入同一个环。
-    ///
     /// body 仍走与本地抓包相同的处理（超限只记长度、gzip 有界解压、敏感字段脱敏）；
     /// 序号与时间由本函数分配（`at_ms` 可由上报方给出时钟，缺省用本机时间）。
     pub fn ingest(&self, items: Vec<IngestItem>) -> usize {
@@ -420,13 +398,11 @@ impl Capture {
         CapturePage { items, stats, next_cursor }
     }
 
-    /// 按 seq 取单条（管理面详情页用，含 body）。
     pub fn get(&self, seq: u64) -> Option<CaptureRecord> {
         let inner = self.lock();
         inner.records.iter().find(|r| r.summary.seq == seq).cloned()
     }
 
-    /// 清空环，返回被清掉的条数。只影响内存，不触碰任何游戏状态。
     pub fn clear(&self) -> usize {
         let mut inner = self.lock();
         let dropped = inner.records.len();
@@ -489,7 +465,6 @@ struct BodyView {
     note: Option<String>,
 }
 
-/// 把一个 body 变成可展示的文本：JSON 脱敏后重排，urlencoded 逐字段脱敏。
 fn view_body(bytes: &[u8], limit: usize) -> BodyView {
     if bytes.is_empty() {
         return BodyView {

@@ -243,7 +243,6 @@ impl EffectState {
         effects.open_directive_choice(&context, &prepared)?;
         effects.grant_round_recruits(&context, &mut prepared)?;
         garrison::start_round(&context, &mut prepared, &mut effects)?;
-        // A round-start promotion can make space after the initial retry.
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
         effects.on_new_characters(&context, economy, &mut prepared)?;
@@ -841,7 +840,6 @@ fn stronghold_refresh_garrison_uses_real_round_count() {
         json!({"instanceId":102,"tag":"single","count":count}),
     ];
     assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(0));
-    // Automatic restocks only change the store sequence, not this counter.
     economy.refresh_seq = 97;
     assert_eq!(effects.round_refresh_garrison_progress(season, &economy), expected(0));
     effects.after_shop_refresh(season, "band_weakness", 1, &mut economy).unwrap();

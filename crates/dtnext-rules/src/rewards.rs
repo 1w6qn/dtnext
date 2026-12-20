@@ -1,12 +1,9 @@
-//! 各玩法在当前候选态上同步发奖，按回执需求选择入口。
-
 use dtnext_data::Package;
 use dtnext_rules_core::reward::{GrantOutcome, GrantedItem, RewardBundle};
 
 use crate::RuleError;
 
 pub(crate) trait RewardGrants {
-    /// 单件只检查是否入账，不构造批量回执。
     fn grant_reward(
         &mut self,
         package: &Package,

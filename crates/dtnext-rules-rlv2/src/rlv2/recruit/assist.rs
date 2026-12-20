@@ -1,5 +1,3 @@
-//! 助战候选快照与选中助战后的入队结算。
-
 use super::*;
 
 fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
@@ -15,7 +13,6 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
                 .is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
 }
 
-/// 按职业冻结两类助战，后续招募只消费已下发的候选。
 pub fn get_ticket_assist_list(
     state: &mut PlayerState,
     pkg: &Package,
@@ -267,7 +264,6 @@ fn build_assist_recruit_candidate(
     Some(candidate)
 }
 
-/// 仅从 getTicketAssistList 已落盘的快照中消费助战选择。
 pub fn recruit_assist_char(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,

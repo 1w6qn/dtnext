@@ -1,18 +1,3 @@
-//! 模组（uniequip）解锁任务引擎：按战斗结算推进 `equipment.missions[missionId].{value,target}`。
-//!
-//! 内容包 `MissionList` 定义累计型、场次型和指定关卡的一次性任务，`EquipDict.TmplId`
-//! 区分同一干员的职业形态。同步时为可见的未解锁模组播种进度条目，战斗结算只推进实际命中的任务。
-//!
-//! 客户端战报 `battleData.stats`：
-//! - `charAdvancedStats.<charId>` 中 `outputDamageTotal` 是总伤害，`outputDamageByTypeTotal`
-//!   按 HP 伤害类型计数，`outputElementDamageTotal` 和 `outputEpBreakCnt` 按元素计损伤与爆发；
-//! - `charList.<charInstId>` 是客户端发出的压缩行，依次在 [4] 记录总伤害和损伤，在 [5] 记录
-//!   爆发次数，在 [6] 记录各类 HP 伤害。`OUTPUT_DAMAGE_TOTAL,<id>` 是任务专用有符号累计值；
-//! - `charStats[]` 按计数键首次插入顺序存放 SPAWN/DEAD/WITHDRAW。首次部署只比较干员 SPAWN；
-//! - `skillTrigStats[]`：`{Key:{charId,skillId},Value}` 技能施放次数；
-//! - `extraBattleInfo{}`：复合键统计（如逐干员 `KILL_COUNT,<charId>`），任务参数的分号
-//!   分隔备选键，逗号分隔键字段，`*` 匹配一个字段。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -30,11 +15,9 @@ use super::str_list;
 
 const MISSION_CONTAINER: &str = "MissionList";
 const EQUIP_CONTAINER: &str = "EquipDict";
-/// 站位枚举：内容包 `Position` 是枚举原始值，客户端/数据实测 1 = MELEE、2 = RANGED。
 const POSITION_MELEE: i64 = 1;
 const POSITION_RANGED: i64 = 2;
 
-/// 本场任务进度的绝对值。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipMissionAdvance {
     pub mission_id: String,
@@ -42,44 +25,33 @@ pub struct EquipMissionAdvance {
     pub target: i64,
 }
 
-/// 一场战斗的模组任务推进输入（battle.rs 从解密战报与 battleStart 凭证构造）。
 pub struct EquipBattleInput<'a> {
     pub stage_id: &'a str,
     pub complete_state: i64,
-    /// battleStart 凭证里的编队快照（`{slots:[{charInstId}]}`）。
     pub squad: &'a Value,
     /// 助战干员的战斗形态 ID。助战独立于开战编队的自有槽位。
     pub assist_char: Option<&'a str>,
-    /// 解密战报的 `battleData.stats`。
     pub stats: &'a Value,
 }
-
-// 静态表索引
 
 #[derive(Debug, Clone)]
 struct MissionDef {
     id: String,
     template: String,
     params: Vec<String>,
-    /// 所属模组（EquipDict 键）。
     equip_id: String,
-    /// 战斗中的职业形态（EquipDict.TmplId，未设置时为 CharId）。
     char_id: String,
     show_phase: i64,
 }
 
 struct MissionIndex {
-    /// 全部任务（内容包索引顺序，输出确定）。
     defs: Vec<MissionDef>,
-    /// 干员 id → 该干员模组任务在 defs 里的下标。
     by_char: HashMap<String, Vec<usize>>,
-    /// 干员本体 → 包括各职业形态的任务下标。
     by_owner: HashMap<String, Vec<usize>>,
 }
 
 static MISSION_INDEX: Mutex<Option<(usize, Arc<MissionIndex>)>> = Mutex::new(None);
 
-/// 取（或构建）模组任务索引：任务 id → 模板/参数/所属干员。
 fn mission_index(package: &Package) -> Arc<MissionIndex> {
     let key = package as *const Package as usize;
     if let Ok(guard) = MISSION_INDEX.lock() {
@@ -148,7 +120,6 @@ fn param_text<'a>(params: &'a [String], index: usize) -> &'a str {
     params.get(index).map(String::as_str).unwrap_or("")
 }
 
-/// 分号分隔的 id/技能清单（去空白、丢空项）。
 fn split_list(text: &str) -> Vec<String> {
     text.split(';')
         .map(str::trim)
@@ -166,26 +137,18 @@ fn split_ids(text: &str) -> Vec<String> {
         .collect()
 }
 
-// 战报统计视图（防御式解析，缺字段 → 对应能力标记 false）
-
 #[derive(Default)]
 struct StatView {
-    /// 逐干员总伤害（outputDamageTotal 向上取整，官方进度是整数）。
     char_damage: HashMap<String, i64>,
-    /// 逐干员按 HP 伤害类型统计的伤害（outputDamageByTypeTotal 数组）。
     char_damage_by_type: HashMap<String, Vec<i64>>,
-    /// 逐干员按元素统计的损伤（outputElementDamageTotal 数组）。
     char_element_damage: HashMap<String, Vec<i64>>,
-    /// 逐干员按元素爆发次数（outputEpBreakCnt 数组）。
     char_element_burst: HashMap<String, Vec<i64>>,
-    /// (charId, skillId) → 技能施放次数。
     skill_casts: HashMap<(String, String), i64>,
     /// ListCounterPool 保留不同键首次出现的顺序，重复部署只增加原位计数。
     first_deployed: Option<String>,
     deploy: HashMap<String, i64>,
     dead: HashMap<String, i64>,
     withdrawn: HashMap<String, i64>,
-    /// extraBattleInfo 的数值统计（复合键 → 计数）。
     extra: HashMap<String, i64>,
     /// 是否存在对应统计（区分「本场 0」与「无该字段」）。
     has_char_stats: bool,
@@ -462,7 +425,6 @@ impl StatView {
         )
     }
 
-    /// 逐干员击杀数：`extraBattleInfo` 的 `KILL_COUNT,<charId>` 复合键。
     fn kill_count(&self, char_id: &str) -> Option<i64> {
         if !self.has_extra || char_id.is_empty() {
             return None;
@@ -482,17 +444,13 @@ fn fall_down_event(spec: &str) -> bool {
     spec.starts_with("SIMPLE,") && spec.ends_with(",fall_down")
 }
 
-// 编队上下文（非助战在场 / 编成限制）
-
 struct BattleCtx {
     stage_id: String,
     complete_state: i64,
     assist_char: Option<String>,
     /// 编队槽位数，含助战。
     member_count: usize,
-    /// 存在无法解析的助战成员（编成属性约束无法逐人校验时 fail-closed）。
     has_unresolved_member: bool,
-    /// 自有干员形态 ID → 实例 ID。
     inst_by_char: HashMap<String, i64>,
 }
 
@@ -533,8 +491,7 @@ impl BattleCtx {
                 ctx.has_unresolved_member = true;
                 continue;
             };
-            // PlayerSquadMemberProto.currentTmpl 是开战编队选择，不受结算时角色页切换影响。
-            // 空值表示基础形态；非空形态必须属于本体，不能借请求模板伪装成另一名干员。
+            // 编队 currentTmpl 记录开战时的职业，不能从结算时角色页的选择反推。
             let selected = slot
                 .get("currentTmpl")
                 .and_then(Value::as_str)
@@ -570,13 +527,11 @@ impl BattleCtx {
             .unwrap_or(false)
     }
 
-    /// 「其他成员」数（编队成员 - 本任务干员本人）。
     fn other_members(&self, char_id: &str) -> usize {
         self.member_count
             .saturating_sub(usize::from(self.inst_by_char.contains_key(char_id)))
     }
 
-    /// 其他成员（不含任务干员）的 charId 清单；有无法解析成员时返回 None（无法校验）。
     fn other_char_ids(&self, char_id: &str) -> Option<Vec<&str>> {
         if self.has_unresolved_member {
             return None;
@@ -592,8 +547,6 @@ impl BattleCtx {
     }
 }
 
-// 干员属性（编成限制用；内容包 character_table）
-
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)
@@ -601,7 +554,6 @@ fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
         .and_then(|rec| rec.i64(field))
 }
 
-/// 职业枚举名（`enum__Torappu_ProfessionCategory`：PIONEER/SNIPER/...）。
 fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     let value = char_attr(package, char_id, "Profession")?;
     package
@@ -618,15 +570,11 @@ fn char_position(package: &Package, char_id: &str) -> Option<i64> {
     char_attr(package, char_id, "Position")
 }
 
-// 模板推进
-
-/// 本场推进结果：SUM 带增量，FIELD/ONCE 只表示命中。
 enum Advance {
     Sum(i64),
     Hit,
 }
 
-/// 模板形态（决定基础门控与 target）。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Sum,
@@ -667,10 +615,6 @@ fn kind_of(template: &str) -> Kind {
     }
 }
 
-/// 目标值推导（内容包 Desc 文案 + ParamList 实测）：
-/// - SUM：阈值在模板参数里（各模板下标不同，见 `advance` 的同名分支）；
-/// - FIELD：param[0] = 要求战斗场次；
-/// - ONCE：target = 1（一次性达成，值即 1/1）。
 fn target_of(template: &str, params: &[String]) -> i64 {
     match kind_of(template) {
         Kind::Sum => match template {
@@ -697,14 +641,7 @@ fn target_of(template: &str, params: &[String]) -> i64 {
     }
 }
 
-/// 编成限制判定（`EquipmentSquadPro / SquadPos / SquadStar / SquadNum / SquadProEx` 共用）。
-///
-/// spec 实测格式（内容包 `ParamList` 末位；`;` 分隔多组「允许的成员类型」）：
-/// - `SquadPro / SquadPos / SquadStar / SquadProStage / SquadStarStage`:
-///   每组 `"<其他成员上限>,<约束>"`（约束 = 职业 PIONEER… / 站位 MELEE/RANGED / 星级数字），
-///   多组时约束取并集（如 `13,PIONEER;13,TANK` = 其他成员仅可编入先锋和重装）；
-/// - `SquadNum`: `"<其他成员上限>"`；
-/// - `SquadProEx`: `"A;B"` = 其他成员不得属于这些职业。
+// ParamList 末项按分号分组。SquadNum 只给人数上限，SquadProEx 列出禁用职业，其他模板用「上限,约束」。
 fn squad_rule_hit(
     package: &Package,
     template: &str,
@@ -790,7 +727,6 @@ fn squad_rule_hit(
     Some(true)
 }
 
-/// 单条任务本场是否推进（None = 不推进；Sum(0) 也不推进）。
 fn advance_for(
     package: &Package,
     def: &MissionDef,
@@ -804,7 +740,6 @@ fn advance_for(
     let required_stage = param_text(params, 1);
     match kind {
         Kind::Once => {
-            // 指定关卡三星。落穴条件只要求编入任务干员。
             if ctx.complete_state < 3 {
                 return None;
             }
@@ -820,9 +755,9 @@ fn advance_for(
                     return None;
                 }
             }
-            let needs_deploy =
-                template != "EquipmentEventStageMore" || !fall_down_event(param_text(params, 3));
-            if needs_deploy && !ctx.deployed(stats, char_id) {
+            let squad_membership_suffices =
+                template == "EquipmentEventStageMore" && fall_down_event(param_text(params, 3));
+            if !squad_membership_suffices && !ctx.deployed(stats, char_id) {
                 return None;
             }
         }
@@ -833,7 +768,6 @@ fn advance_for(
         }
     }
     let hit = match template {
-        // ===== SUM（累计型）=====
         "EquipmentDamageTotal" => {
             let element = param_num(params, 2, 0);
             let value = if element == 0 {
@@ -881,7 +815,6 @@ fn advance_for(
             let value = stats.extra_sum(key)?;
             return (value > 0).then_some(Advance::Sum(value));
         }
-        // ===== FIELD（场次型）=====
         "EquipmentBattleCharDamage" => {
             let ids = split_ids(param_text(params, 1));
             let threshold = param_num(params, 2, 0);
@@ -941,7 +874,6 @@ fn advance_for(
         "EquipmentDeployCharOrder" => {
             param_num(params, 1, 0) == 1 && stats.first_deployed.as_deref() == Some(char_id)
         }
-        // ===== ONCE（一次性）=====
         "EquipmentDeployOneNoEvac" => {
             param_num(params, 3, 0) == 1
                 && stats.first_deployed.as_deref() == Some(char_id)
@@ -1028,9 +960,6 @@ fn advance_for(
     hit.then_some(Advance::Hit)
 }
 
-// 写档与入口
-
-/// 读已有任务的 (value, target)；缺失返回 None。
 fn saved_mission(
     state: &mut PlayerState,
     mission_id: &str,
@@ -1042,7 +971,6 @@ fn saved_mission(
     Some((current, target, object))
 }
 
-/// 模组任务进度只增不减。
 pub fn apply_advances(
     state: &mut PlayerState,
     advances: &[EquipMissionAdvance],
@@ -1133,7 +1061,6 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> Result
     Ok(count)
 }
 
-/// 一个未完成任务的当前进度：达到 target 视为已完成，跳过（不重复写）。
 fn mission_finished(state: &mut PlayerState, mission_id: &str, target: i64) -> bool {
     match saved_mission(state, mission_id) {
         Some((value, saved_target, _)) => {
@@ -1144,11 +1071,7 @@ fn mission_finished(state: &mut PlayerState, mission_id: &str, target: i64) -> b
     }
 }
 
-/// 模组是否已解锁（`equip.<id>.locked == 0`）。
-///
-/// 官服真实档证据：264 个干员共持 329 个已解锁模组（其中 61 个带解锁任务），而
-/// `equipment.missions` 恒为 `{}` ⇒ 已解锁模组的任务条目不再保留/推进。本引擎对
-/// 已解锁模组直接跳过，避免给「已完成/已解锁」模组写任务进度（不写未拥有/已完成条目）。
+// 官服存档不保留已解锁模组的任务，不能在同步或战斗时重新补入。
 fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
     let inst_text = inst.to_string();
     if state.get_i64(&[
@@ -1162,7 +1085,6 @@ fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
     {
         return true;
     }
-    // 异格形态：`troop.chars.<inst>.tmpl.<tmplId>.equip.<equipId>.locked`。
     let Some(templates) = state.object_keys(&["troop", "chars", inst_text.as_str(), "tmpl"]) else {
         return false;
     };
@@ -1184,9 +1106,6 @@ fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
     false
 }
 
-/// 战斗胜利结算：按本场战报推进在场（非助战）干员所属模组任务。
-///
-/// 返回本场实际写入的 `(missionId, value, target)`。
 pub fn record_battle_progress(
     state: &mut PlayerState,
     package: &Package,
@@ -1230,7 +1149,6 @@ pub fn record_battle_progress(
             if mission_finished(state, &def.id, target) {
                 continue;
             }
-            // 已解锁模组不再推进任务（真实官服档：已解锁模组的任务条目为空）。
             if equip_unlocked(state, *inst, &def.equip_id) {
                 continue;
             }

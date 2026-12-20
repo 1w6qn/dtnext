@@ -1,12 +1,10 @@
 use super::*;
 use crate::act20side;
 
-/// 回放按关卡保存在服务端分区 `dnExt.battle.replays[stageId]`。
 pub const BATTLE_REPLAYS: &str = "replays";
 
 pub use dtnext_rules_core::ext::LAST_BATTLE;
 
-/// 用 battleStart 凭证把 battleId 映射回 stageId（优先在途凭证，其次最近一次开战记录）。
 pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Option<String> {
     for key in [PENDING_BATTLE, LAST_BATTLE] {
         if state.get_str(&[EXT, "battle", key, "battleId"]).as_deref() != Some(battle_id) {
@@ -17,7 +15,6 @@ pub fn replay_stage_for_battle(state: &mut PlayerState, battle_id: &str) -> Opti
     None
 }
 
-/// 写入回放并返回归属关卡；未知 battleId（凭证已过期/不属于本玩家）返回 None。
 pub fn save_battle_replay(
     state: &mut PlayerState,
     battle_id: &str,
@@ -67,7 +64,6 @@ pub fn save_battle_replay(
     Ok(Some(stage_id))
 }
 
-/// 读取回放（缺失/空 → 空串，与参考实现 `getBattleReplay` 缺省一致）。
 pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
     if state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1) {
         return String::new();
@@ -83,9 +79,7 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The campaign result comparison asks for the previous BattleLog when the
-/// client sees a replay flag. An orphaned flag must not suppress the native
-/// save panel; never invent a replay or discard a nonempty existing record.
+// 客户端看到回放标志会索取旧 BattleLog，悬空标志会阻止保存面板弹出。
 pub(super) fn clear_missing_replay_flag(
     state: &mut PlayerState,
     stage_id: &str,
@@ -115,8 +109,6 @@ fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result
         &[EXT, "battle", BATTLE_REPLAYS, stage_id],
         Value::String(replay.to_string()),
     )?;
-    // 官方字段：保存过回放的关卡在 dungeon.stages[id].hasBattleReplay 置 1（客户端据此显示「查看回放」）。
-    // 只在关卡条目已存在时写（回放必然发生在一次战斗之后）。
     if state.get(&[DUNGEON, "stages", stage_id]).is_some() {
         state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 1)?;
     }

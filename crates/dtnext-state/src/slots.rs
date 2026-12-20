@@ -7,12 +7,10 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-/// 对象里的一个值。
 #[derive(Clone)]
 pub(crate) enum Val {
     /// 规范整数（可由 i64 无损表示且原文就是规范十进制）。
     Int(i64),
-    /// 浮点数（服务端写入的 f64；编码时按 serde_json 的 f64 格式写出）。
     Float(f64),
     /// 其它值的原始紧凑 JSON 字节（保序、保转义、零解析）。
     Raw(Arc<[u8]>),
@@ -29,7 +27,6 @@ pub(crate) struct Entry {
     val: Val,
 }
 
-/// 一个 JSON 对象：插入序键表 + 名字索引。
 #[derive(Clone)]
 pub(crate) struct Obj {
     entries: Vec<Entry>,
@@ -61,7 +58,6 @@ impl Obj {
         }
     }
 
-    /// 由 `serde_json` 对象建槽树（键序与 Value 的 Map 一致）。
     pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Self {
         let mut obj = Self {
             entries: Vec::with_capacity(map.len()),
@@ -107,7 +103,6 @@ impl Obj {
         self.entries.len()
     }
 
-    /// 解析一个 JSON 对象 token（其余值保留原始字节）。
     pub(crate) fn parse_object(token: &[u8]) -> Result<Self> {
         let mut i = 0;
         let obj = Self::parse_object_at(token, &mut i)?;
@@ -227,7 +222,6 @@ impl Obj {
         }
     }
 
-    /// 对象键名（插入序）。
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|entry| entry.key.as_ref())
     }
@@ -271,7 +265,6 @@ impl Obj {
         self.append(Arc::from(key), entry_head(key), val);
     }
 
-    /// 编码为紧凑 JSON 对象字节。
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         out.push(b'{');
         for (n, entry) in self.entries.iter().enumerate() {
@@ -327,7 +320,6 @@ impl Obj {
         Value::Object(map)
     }
 
-    /// 沿路径取当前值的编码字节（delta 投影用；路径不存在返回 None）。
     pub(crate) fn value_bytes(&self, segments: &[String]) -> Option<Vec<u8>> {
         let (head, rest) = segments.split_first()?;
         let mut cur = self.get(head)?;
@@ -382,7 +374,6 @@ impl Val {
         }
     }
 
-    /// 读浮点值（整型/浮点/原始字节都支持；热路径不构造 serde_json::Value）。
     pub(crate) fn as_f64(&self) -> Option<f64> {
         match self {
             Val::Int(n) => Some(*n as f64),
@@ -466,7 +457,6 @@ impl Val {
     }
 }
 
-/// 数一个合法紧凑 JSON 数组的字面元素个数（跳过字符串与嵌套结构）。
 fn count_array_items(bytes: &[u8]) -> Option<usize> {
     if bytes.first() != Some(&b'[') {
         return None;
@@ -524,24 +514,20 @@ impl Obj {
         Some(cur)
     }
 
-    /// 沿路径取当前值的克隆（路径不存在返回 None）。
     pub(crate) fn value_at(&self, segments: &[&str]) -> Option<Value> {
         self.get_at(segments).map(Val::to_value)
     }
 
-    /// 路径是否存在（只查键，不克隆值）。
     pub(crate) fn contains_at(&self, segments: &[&str]) -> bool {
         segments.is_empty() || self.get_at(segments).is_some()
     }
 
-    /// 遍历直接子条目（键 + 可变值），供热路径批量读写叶子。
     pub(crate) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut Val)> {
         self.entries
             .iter_mut()
             .map(|entry| (entry.key.as_ref(), &mut entry.val))
     }
 
-    /// 读直接子键的字符串值（字符串叶子以原始字节保存，仅这里解析一次）。
     pub(crate) fn leaf_str(&self, key: &str) -> Option<String> {
         match self.get(key)? {
             Val::Raw(bytes) => dtnext_json::from_slice(bytes).ok(),
@@ -549,12 +535,10 @@ impl Obj {
         }
     }
 
-    /// 读直接子键的浮点值（不构造 serde_json::Value）。
     pub(crate) fn leaf_f64(&self, key: &str) -> Option<f64> {
         self.get(key).and_then(Val::as_f64)
     }
 
-    /// 写直接子键的浮点值；返回是否真的变化（同值跳过，便于聚合脏标记）。
     pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> bool {
         let next = Val::from_f64(value);
         if let Some(old) = self.get_mut(key) {
@@ -676,21 +660,15 @@ impl DeltaNode {
     }
 }
 
-/// 写 f64（与 serde_json 的 f64 文本逐字节一致，无中间 String）。
-///
-/// 刻意不做「整值浮点写整数文本」的快路径：它只省约 10% 编码时间，却会让
-/// 响应里所有整值浮点字面量从 220.0 变成 220（真实档一轮 1344 处漂移），
-/// 逐字节回归门随之失效；编码收益远小于验证强度，故只保留输出等价的变换。
+// 保持与 serde_json 一致的字节表示，220.0 不能缩写为 220。
 pub(crate) fn write_f64(out: &mut Vec<u8>, value: f64) {
     if serde_json::to_writer(&mut *out, &value).is_err() {
         out.extend_from_slice(b"null");
     }
 }
 
-/// 00..99 的两位十进制字节表（整数编码一次写两位，少一半除法）。
 const DIGIT_PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 
-/// 写 i64（无 fmt 分配；两位一组，热路径为时间戳等 10 位整数）。
 pub(crate) fn write_i64(out: &mut Vec<u8>, n: i64) {
     if n == 0 {
         out.push(b'0');
@@ -746,9 +724,6 @@ pub(crate) fn write_key_json(out: &mut Vec<u8>, key: &str) {
     }
 }
 
-// 顶层分区切分与 token 规范化
-
-/// 顶层对象切分出来的一份分区数据。
 pub(crate) enum SplitData {
     /// 输入本身就是规范紧凑 JSON，可直接按区间零拷贝引用。
     Slice(Range<usize>),
@@ -846,7 +821,6 @@ fn skip_ws_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) {
     }
 }
 
-/// 扫过一个字符串 token（i 指向起始引号），返回结束后的位置。
 fn scan_string_end(b: &[u8], i: &mut usize) -> Result<usize> {
     let mut j = *i + 1;
     while let Some(offset) = b.get(j..).and_then(|rest| memchr::memchr2(b'"', b'\\', rest)) {

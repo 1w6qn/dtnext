@@ -1,58 +1,18 @@
-//! Binary XML (`AndroidManifest.xml` / `res/xml/*.xml`) reader and editor.
-//!
-//! Format: `ResChunk_header { u16 type; u16 header_size; u32 size }` chunks.
-//! A document starts with `RES_XML_TYPE` (0x0003, header_size 8), followed by a
-//! string pool (0x0001) and an optional resource-id map (0x0180), then
-//! `RES_XML_START_NAMESPACE` / `START_ELEMENT` (0x0102) / `END_ELEMENT` (0x0103)
-//! / `END_NAMESPACE` chunks.
-//!
-//! `RES_XML_START_ELEMENT`: header_size 16, body starts at +16 with
-//! `lineNumber u32, comment u32, ns u32, name u32, attributeStart u16,
-//! attributeSize u16, attributeCount u16, idIndex u16, classIndex u16,
-//! styleIndex u16`; attributes follow at `16 + attributeStart`, each 20 bytes:
-//! `ns u32, name u32, rawValue u32, typedValue { u8 size, u8 res0, u8 dataType,
-//! u8 data }` (little endian, so value type is at +15 and data at +16..20).
-//!
-//! Attribute string values use dataType `TYPE_STRING` (0x03) with `rawValue`
-//! and `data` both holding the string-pool index. Reference values use
-//! `TYPE_REFERENCE` (0x01); ints use `TYPE_INT_DEC` (0x10); booleans
-//! `TYPE_INT_BOOLEAN` (0x12).
-//!
 //! Reference implementation: LocalArk `tools/packaging/manifest_clone.py` and
-//! `tools/packaging/append_components.py` (GPL-3.0). Both rebuild the single
-//! string pool at the end and leave every other chunk byte-identical; that is
-//! the safest strategy because no other chunk stores string-pool indices except
-//! START_ELEMENT attributes and the resource map.
-//!
-//! Important traps:
-//! * The string pool may be UTF-8 or UTF-16; `flags & 0x100` selects UTF-8.
-//!   Rebuilding always clears `SORTED_FLAG` (0x1) because appended strings are
-//!   not sorted.
-//! * UTF-8 pools store `u8 utf16Length[, u8 utf8Length]` varints; UTF-16 pools
-//!   store `u16 len[, u16 high]`.
+//! `tools/packaging/append_components.py` (GPL-3.0).
 //! * `attributeStart` is relative to the start of the node body (offset 16),
 //!   not to the node start.
-//! * The resource-id map chunk (0x0180) maps string-pool index -> attr resource
-//!   id; appending an attribute that already has a resource id requires the map
-//!   entry at that string index, and existing entries must stay at their
-//!   indices (`append_components` asserts `resources[index] in (0, resid)`).
 //! * Existing attribute indices must never be renumbered: append new strings at
 //!   the end only.
 
 use anyhow::{bail, Result};
 
-/// `RES_XML_TYPE` chunk type of a whole binary XML document.
 pub const RES_XML_TYPE: u16 = 0x0003;
-/// `RES_STRING_POOL_TYPE`.
 pub const RES_STRING_POOL_TYPE: u16 = 0x0001;
-/// `RES_XML_RESOURCE_MAP_TYPE`.
 pub const RES_XML_RESOURCE_MAP_TYPE: u16 = 0x0180;
-/// `RES_XML_START_ELEMENT_TYPE`.
 pub const RES_XML_START_ELEMENT_TYPE: u16 = 0x0102;
-/// `RES_XML_END_ELEMENT_TYPE`.
 pub const RES_XML_END_ELEMENT_TYPE: u16 = 0x0103;
 
-/// `Res_value.dataType` values used by this crate.
 pub mod data_type {
     pub const NULL: u8 = 0x00;
     pub const REFERENCE: u8 = 0x01;
@@ -61,47 +21,30 @@ pub mod data_type {
     pub const INT_BOOLEAN: u8 = 0x12;
 }
 
-/// `android:networkSecurityConfig` attribute resource id (API 24+).
 pub const ATTR_NETWORK_SECURITY_CONFIG: u32 = 0x0101_0527;
-/// `android:theme` attribute resource id.
 pub const ATTR_THEME: u32 = 0x0101_0000;
-/// `android:name` attribute resource id.
 pub const ATTR_NAME: u32 = 0x0101_0003;
-/// `android:label` attribute resource id.
 pub const ATTR_LABEL: u32 = 0x0101_0001;
-/// `android:exported` attribute resource id.
 pub const ATTR_EXPORTED: u32 = 0x0101_0010;
-/// `android:authorities` attribute resource id.
 pub const ATTR_AUTHORITIES: u32 = 0x0101_0018;
-/// `android:initOrder` attribute resource id.
 pub const ATTR_INIT_ORDER: u32 = 0x0101_001a;
 
-/// `android:versionCode` attribute resource id.
 const ATTR_VERSION_CODE: u32 = 0x0101_021b;
-/// `android:versionName` attribute resource id.
 const ATTR_VERSION_NAME: u32 = 0x0101_021c;
 
-/// Value written to `Res_value.data` / `rawValue` when it has no index.
 const NO_INDEX: u32 = 0xffff_ffff;
 
-/// Namespace URI every framework attribute lives in.
 const ANDROID_NAMESPACE: &str = "http://schemas.android.com/apk/res/android";
 
-/// A typed attribute value, as stored in a `START_ELEMENT` attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttrValue {
-    /// `TYPE_STRING`: string-pool entry.
     String(String),
-    /// `TYPE_REFERENCE`: `@res/id` style value.
     Reference(u32),
-    /// `TYPE_INT_DEC`.
     Int(u32),
-    /// `TYPE_INT_BOOLEAN`.
     Bool(bool),
 }
 
 impl AttrValue {
-    /// `Res_value.dataType` byte for this value.
     pub fn data_type(&self) -> u8 {
         match self {
             AttrValue::String(_) => data_type::STRING,
@@ -111,7 +54,6 @@ impl AttrValue {
         }
     }
 
-    /// Raw `Res_value.data` word for this value.
     pub fn data(&self) -> u32 {
         match self {
             AttrValue::String(_) => u32::MAX, // filled in by the string pool writer
@@ -122,21 +64,15 @@ impl AttrValue {
     }
 }
 
-/// One attribute rewrite, reported back to `build.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
-    /// Element tag, e.g. `manifest`, `application`, `activity`.
     pub tag: String,
-    /// Attribute name, e.g. `package`, `label`, `name`, `authorities`.
     pub attribute: String,
-    /// Value before the edit (`None` when the attribute was absent or not a string).
     pub before: Option<String>,
-    /// Value after the edit.
     pub after: Option<String>,
 }
 
 impl Edit {
-    /// Render for the build log / report.
     pub fn describe(&self) -> String {
         format!(
             "{}@{}: {} -> {}",
@@ -148,24 +84,16 @@ impl Edit {
     }
 }
 
-/// Identity fields read out of `AndroidManifest.xml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManifestInfo {
-    /// `manifest/@package`.
     pub package: String,
-    /// `android:versionCode`.
     pub version_code: Option<u32>,
-    /// `android:versionName`.
     pub version_name: Option<String>,
-    /// `application/@android:label` (resolved string, not a resource reference).
     pub label: Option<String>,
-    /// Whether `<application>` carries `android:networkSecurityConfig`.
     pub has_network_security_config: bool,
-    /// Every element tag in document order, for structural sanity checks.
     pub tags: Vec<String>,
 }
 
-/// Component kinds that can be appended to `<application>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentKind {
     Provider,
@@ -176,7 +104,6 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    /// XML tag for this component kind.
     pub fn tag(self) -> &'static str {
         match self {
             ComponentKind::Provider => "provider",
@@ -196,18 +123,13 @@ impl ComponentKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentSpec {
     pub kind: ComponentKind,
-    /// Fully qualified class name, e.g. `com.example.bootstrap.BootstrapProvider`.
     pub name: String,
     pub exported: bool,
-    /// `android:authorities` for providers.
     pub authorities: Option<String>,
-    /// `android:initOrder` for providers.
     pub init_order: Option<u32>,
-    /// `android:theme` reference for activities.
     pub theme: Option<u32>,
 }
 
-/// Parse `AndroidManifest.xml` and report its identity fields.
 pub fn parse_info(raw: &[u8]) -> Result<ManifestInfo> {
     let doc = Document::parse(raw)?;
     let mut info = ManifestInfo::default();
@@ -266,23 +188,6 @@ pub fn parse_info(raw: &[u8]) -> Result<ManifestInfo> {
 }
 
 /// Rewrite package identity without touching class names.
-///
-/// Mirrors `manifest_clone.py`:
-/// * `manifest/@package`: exactly `old` -> `new`.
-/// * `application`/`activity` `label`: -> the supplied label (if any).
-/// * `name`/`permission`/`readPermission`/`writePermission` values starting
-///   with `old + ".permission."` or equal to `old + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"`:
-///   prefix replaced with `new`.
-/// * `action`/`category` `name` exactly equal to `old` -> `new`.
-/// * component `name` values that start with `.` get `old` prepended; values
-///   without any `.` get `old + "."` prepended (class names are untouched
-///   because the package rename must not change Java class names).
-/// * `authorities` containing `old`: replaced with `new`; otherwise suffixed
-///   with `.arklocaltest`.
-/// * `taskAffinity`/`process` starting with `old`: prefix replaced with `new`.
-///
-/// Returns the new document plus every edit performed. Fails if the document
-/// has no `manifest/@package` equal to `old`.
 pub fn clone_for_package(
     raw: &[u8],
     old: &str,
@@ -341,8 +246,6 @@ pub fn clone_for_package(
         bail!("<manifest> @package is not {old:?}; nothing to rename");
     }
 
-    // Append the new strings in discovery order (the reference does the same),
-    // then patch every attribute in place.
     for patch in &mut patches {
         patch.new_index = doc.pool.add(&patch.after);
     }
@@ -366,12 +269,6 @@ pub fn clone_for_package(
     Ok((doc.serialize(), edits))
 }
 
-/// Append bootstrap components at the end of `<application>`.
-///
-/// Mirrors `append_components.py`: adds the component start/end element pairs,
-/// appends the android namespace URI and any new strings at the end of the
-/// pool, extends the resource-id map for the new attribute names and rewrites
-/// the string pool. Fails when the document has no `<application>` end tag.
 pub fn append_components(
     raw: &[u8],
     package: &str,
@@ -380,8 +277,6 @@ pub fn append_components(
 ) -> Result<Vec<u8>> {
     let mut doc = Document::parse(raw)?;
 
-    // Register the attribute names the generated components use. Order matters:
-    // it is the pool-append order of the reference implementation.
     for (name, resource_id) in [
         ("theme", ATTR_THEME),
         ("name", ATTR_NAME),
@@ -449,7 +344,6 @@ pub fn append_components(
         }
     }
 
-    // Build the component chunks, appending pool strings as we go.
     let mut extra: Vec<Vec<u8>> = Vec::new();
     for component in components {
         extra.extend(build_component(&mut doc.pool, android_namespace, component));
@@ -475,13 +369,6 @@ pub fn append_components(
     Ok(doc.serialize())
 }
 
-/// Add or replace `android:<attr_name>` on `<application>`.
-///
-/// Used when the source manifest has no `android:networkSecurityConfig`
-/// attribute (e.g. non-Arknights fixtures): inserts the attribute into the
-/// `<application>` `START_ELEMENT` and extends the resource-id map entry for
-/// `attr_name` to `attr_resource_id`. When the attribute already exists its
-/// value is replaced in place (no string is appended for an existing value).
 pub fn set_application_attr(
     raw: &[u8],
     attr_name: &str,
@@ -507,7 +394,6 @@ pub fn set_application_attr(
     let (type_byte, raw_value, data) = encode_value(&mut doc.pool, &value);
 
     if let Some(at) = existing {
-        // Overwrite in place: the attribute slot already exists.
         let name_index = read_u32(&doc.chunks[application], at + 4)?;
         doc.set_resource(name_index as usize, attr_resource_id)?;
         let chunk = &mut doc.chunks[application];
@@ -520,7 +406,6 @@ pub fn set_application_attr(
         return Ok(doc.serialize());
     }
 
-    // Insert a brand new attribute, ordered by resource id (aapt2 style).
     let name_index = doc.pool.add(attr_name) as u32;
     doc.set_resource(name_index as usize, attr_resource_id)?;
     let namespace = match doc.pool.strings.iter().position(|s| s == ANDROID_NAMESPACE) {
@@ -558,7 +443,6 @@ pub fn set_application_attr(
     Ok(doc.serialize())
 }
 
-/// Read the current `android:<attr_name>` value of `<application>`, if present.
 pub fn application_attr(raw: &[u8], attr_name: &str) -> Result<Option<AttrValue>> {
     let doc = Document::parse(raw)?;
     let Some(application) = find_start_element(&doc, "application")? else {
@@ -575,10 +459,6 @@ pub fn application_attr(raw: &[u8], attr_name: &str) -> Result<Option<AttrValue>
     }
     Ok(None)
 }
-
-// ---------------------------------------------------------------------------
-// Binary helpers
-// ---------------------------------------------------------------------------
 
 fn truncated(what: &str) -> anyhow::Error {
     anyhow::anyhow!("truncated binary XML while reading {what}")
@@ -647,8 +527,6 @@ fn read_attr_value(pool: &StringPool, chunk: &[u8], at: usize) -> Result<Option<
     }
 }
 
-/// Encode `value` into `(dataType byte, rawValue, data word)`, appending any
-/// string it needs at the end of `pool`.
 fn encode_value(pool: &mut StringPool, value: &AttrValue) -> (u8, u32, u32) {
     match value {
         AttrValue::String(text) => {
@@ -720,10 +598,6 @@ fn encode_resource_map(resources: &[u32]) -> Vec<u8> {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// String pool
-// ---------------------------------------------------------------------------
 
 /// The single string pool of a binary XML document.
 ///
@@ -815,7 +689,6 @@ impl StringPool {
         })
     }
 
-    /// Return the index of `value`, appending it when absent.
     fn add(&mut self, value: &str) -> usize {
         if let Some(index) = self.strings.iter().position(|existing| existing == value) {
             return index;
@@ -877,10 +750,6 @@ impl StringPool {
         out
     }
 }
-
-// ---------------------------------------------------------------------------
-// Document
-// ---------------------------------------------------------------------------
 
 /// A parsed binary XML document: its chunks, its string pool and the resource
 /// id map. Serialisation only rewrites the string pool (and, when the resource
@@ -987,7 +856,6 @@ impl Document {
         out
     }
 
-    /// Resource id for a string-pool index (`0` means "no resource id").
     fn resource_of(&self, string_index: u32) -> u32 {
         self.resources
             .get(string_index as usize)
@@ -1011,8 +879,6 @@ impl Document {
         }
     }
 
-    /// Write the resource map chunk back (inserting one after the pool when the
-    /// source document did not have one).
     fn rebuild_resource_map(&mut self) {
         if self.resources.is_empty() {
             return;
@@ -1057,8 +923,6 @@ fn label_typed_value(doc: &Document, index: usize) -> Result<Option<Vec<u8>>> {
     Ok(found)
 }
 
-/// Build the `START_ELEMENT`/`END_ELEMENT` pair for one component, appending
-/// its tag and string values to `pool`.
 fn build_component(
     pool: &mut StringPool,
     android_namespace: u32,
@@ -1145,7 +1009,6 @@ fn build_component(
     vec![start, end]
 }
 
-/// A pending attribute rewrite, collected before the pool is regenerated.
 struct Rewrite {
     chunk: usize,
     offset: usize,

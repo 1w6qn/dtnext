@@ -1,58 +1,36 @@
-//! 最小 PE 解析：只做 IL2CPP 绑定需要的事。
-//!
-//! `GameAssembly.dll` 是 Windows x64 PE。要在磁盘上定位
-//! `Il2CppMetadataRegistration`，需要：
-//!
-//! * 区段表（文件偏移 ↔ RVA 映射）；
-//! * `ImageBase`（文件里的数据指针是「首选基址 + RVA」，需要减回去）；
-//! * 按 RVA/文件偏移读 u32/u64/字节；
-//! * 导出表（`GameAssembly.dll` 导出 `il2cpp_*` C API，进程内桥按名字取地址）。
-//!
-//! 这里不解析导入表、重定位表、TLS——当前阶段用不到。
-
 use crate::error::{Error, Result};
 use std::path::Path;
 
-/// PE 文件里的一个区段。
 #[derive(Debug, Clone)]
 pub struct PeSection {
     /// 区段名（8 字节 ASCII，去掉尾部 `\0`）。
     pub name: String,
-    /// 内存中的虚拟地址（RVA）。
     pub virtual_address: u32,
     /// 内存中的大小（可能大于文件中的原始大小）。
     pub virtual_size: u32,
-    /// 文件中的原始偏移。
     pub raw_offset: u32,
-    /// 文件中的原始大小。
     pub raw_size: u32,
-    /// 区段属性。
     pub characteristics: u32,
 }
 
 impl PeSection {
-    /// 区段在内存里的结束 RVA（按虚拟大小）。
     pub fn virtual_end(&self) -> u32 {
         self.virtual_address.saturating_add(self.virtual_size)
     }
 
-    /// 是否包含某个 RVA。
     pub fn contains_rva(&self, rva: u32) -> bool {
         rva >= self.virtual_address && rva < self.virtual_end()
     }
 
-    /// 是否可写（`IMAGE_SCN_MEM_WRITE = 0x8000_0000`）。
     pub fn is_writable(&self) -> bool {
         self.characteristics & 0x8000_0000 != 0
     }
 
-    /// 是否有可执行代码（`IMAGE_SCN_MEM_EXECUTE = 0x2000_0000`）。
     pub fn is_executable(&self) -> bool {
         self.characteristics & 0x2000_0000 != 0
     }
 }
 
-/// 解析后的 PE 文件。
 #[derive(Debug)]
 pub struct PeFile {
     data: Vec<u8>,
@@ -62,21 +40,18 @@ pub struct PeFile {
     export_dir: Option<(u32, u32)>,
 }
 
-/// PE 导出表里的一项。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PeExport {
     /// 导出名（按序号导出的项没有名字，此处为空串）。
     pub name: String,
     /// 导出地址（RVA；转发器时是转发字符串的 RVA）。
     pub rva: u32,
-    /// 导出序号。
     pub ordinal: u32,
     /// 转发目标（`KERNEL32.Sleep` 这种），普通导出为 `None`。
     pub forwarder: Option<String>,
 }
 
 impl PeFile {
-    /// 从磁盘读取并解析。
     pub fn open(path: impl AsRef<Path>) -> Result<PeFile> {
         let path = path.as_ref();
         let data = std::fs::read(path).map_err(|source| Error::Io {
@@ -86,7 +61,6 @@ impl PeFile {
         Self::from_bytes(data)
     }
 
-    /// 从内存字节解析。
     pub fn from_bytes(data: Vec<u8>) -> Result<PeFile> {
         if data.len() < 0x40 || &data[0..2] != b"MZ" {
             return Err(Error::BadPe {
@@ -174,17 +148,14 @@ impl PeFile {
         })
     }
 
-    /// 首选加载基址。
     pub fn image_base(&self) -> u64 {
         self.image_base
     }
 
-    /// 是否是 64 位 PE。
     pub fn is_64(&self) -> bool {
         self.is_64
     }
 
-    /// 指针大小（4 或 8）。
     pub fn pointer_size(&self) -> usize {
         if self.is_64 {
             8
@@ -193,22 +164,18 @@ impl PeFile {
         }
     }
 
-    /// 原始文件字节。
     pub fn data(&self) -> &[u8] {
         &self.data
     }
 
-    /// 区段表。
     pub fn sections(&self) -> &[PeSection] {
         &self.sections
     }
 
-    /// 按名字找区段。
     pub fn section(&self, name: &str) -> Option<&PeSection> {
         self.sections.iter().find(|s| s.name == name)
     }
 
-    /// RVA → 文件偏移。
     pub fn rva_to_offset(&self, rva: u32) -> Option<usize> {
         for section in &self.sections {
             let end = section.virtual_address.checked_add(section.virtual_size)?;
@@ -224,7 +191,6 @@ impl PeFile {
         None
     }
 
-    /// 文件偏移 → RVA。
     pub fn file_offset_to_rva(&self, offset: usize) -> Option<u32> {
         let offset = u32::try_from(offset).ok()?;
         for section in &self.sections {
@@ -251,12 +217,10 @@ impl PeFile {
             .then_some(rva)
     }
 
-    /// 指针值是否落在某个区段内（即「像是一个有效指针」）。
     pub fn is_image_pointer(&self, value: u64) -> bool {
         self.pointer_to_rva(value).is_some()
     }
 
-    /// 按 RVA 读字节。
     pub fn read_at_rva(&self, rva: u32, len: usize) -> Result<&[u8]> {
         let offset = self
             .rva_to_offset(rva)
@@ -269,18 +233,15 @@ impl PeFile {
             .ok_or(Error::RvaOutOfRange { rva })
     }
 
-    /// 按 RVA 读 `u32`。
     pub fn read_u32_at_rva(&self, rva: u32) -> Result<u32> {
         let bytes = self.read_at_rva(rva, 4)?;
         Ok(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
     }
 
-    /// 按 RVA 读 `i32`。
     pub fn read_i32_at_rva(&self, rva: u32) -> Result<i32> {
         Ok(self.read_u32_at_rva(rva)? as i32)
     }
 
-    /// 按 RVA 读指针值（`u64` 或 `u32` 零扩展）。
     pub fn read_pointer_at_rva(&self, rva: u32) -> Result<u64> {
         if self.is_64 {
             let bytes = self.read_at_rva(rva, 8)?;
@@ -331,7 +292,6 @@ impl PeFile {
             .rva_to_offset(ords_rva)
             .ok_or(Error::RvaOutOfRange { rva: ords_rva })?;
 
-        // 序号 → 名字 / 转发器。
         let mut by_ordinal: std::collections::HashMap<usize, PeExport> =
             std::collections::HashMap::with_capacity(name_count);
         for i in 0..name_count {
@@ -375,12 +335,10 @@ impl PeFile {
         Ok(out)
     }
 
-    /// 按名字查导出。
     pub fn export(&self, name: &str) -> Result<Option<PeExport>> {
         Ok(self.exports()?.into_iter().find(|e| e.name == name))
     }
 
-    /// 按名字查导出 RVA。
     pub fn export_rva(&self, name: &str) -> Result<Option<u32>> {
         Ok(self.export(name)?.map(|e| e.rva))
     }

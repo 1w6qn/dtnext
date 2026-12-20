@@ -1,8 +1,4 @@
-//! 主播 U：素材取自战报的 MATERIAL 计数，直播按官方 Lua 的顺序重算。
-//!
-//! 依据：Act4funLiveData/LiveValueModel/LivePhotoCardData*.lua、ActFun4MainDlg.lua，
-//! 以及 FunLiveGameMode.FunLiveLogEvent、PlayerActFun4 和 ActivityTable.Act4FunData。
-//! 相机成长依据 PRTS 修炼手册，等级读取官方内容包。
+// 主播 U 的直播结算按客户端 Act4funLiveData 和 LiveValueModel 的顺序执行。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,8 +38,7 @@ fn entries<'a>(record: Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
     entries
 }
 
-// 官方 MissionDatas 只有展示文本，没有条件表达式；编号/目标由官方任务描述及存档对应。
-// 新内容包出现新任务时不猜测其目标，须补齐对应条件。
+// MissionDatas 只有展示文本，按已核对的任务编号匹配条件。
 fn mission_target(id: &str, stage_count: i64) -> Result<i64, RuleError> {
     match id {
         "mission_1" => Ok(1),
@@ -81,18 +76,12 @@ fn camera_levels(data: Record<'_>) -> Result<Vec<i64>, RuleError> {
 }
 
 fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleError> {
-    // [PRTS-A4-CAMERA-01] https://prts.wiki/w/愚人节活动/2023#照相技术
-    // 修炼手册：通过完成直播提升照相技术，每完成过一次结局提升 1 级。
-    // 没有“首次/新结局”限定，因此按有效完播数 posts 解释，重复结局同样计数；
-    // 此处为手册文字的语义解释，尚无重复同结局前后抓包作进一步验证。
+    // PRTS「愚人节活动/2023」照相技术手册按完成结局次数升级。重复结局也计入的解释尚无抓包验证。
     let levels = camera_levels(data)?;
     let completed = state
         .get_i64(&[USER[0], USER[1], "posts"])
         .unwrap_or(0)
         .max(0);
-    // [PRTS-A4-CAMERA-02] https://prts.wiki/w/愚人节活动/2023#照相技术
-    // 手册的 1～7 级表与 Package.TokenLevelInfos 对应。
-    // 从初始等级逐项提升并停在内容包末级，不另写等级上限；同时补齐旧实现漏加的等级。
     let index = usize::try_from(completed)
         .unwrap_or(usize::MAX)
         .min(levels.len() - 1);
@@ -378,7 +367,7 @@ fn break_ending(
     values: [i64; 3],
     limit: i64,
 ) -> Result<Option<String>, RuleError> {
-    // 固定顺序避免 Lua pairs / HashMap 遍历顺序影响 WAL 重放。
+    // 固定顺序，避免 Lua pairs 和 HashMap 的遍历顺序影响结果。
     for (index, id) in VALUE_IDS.iter().enumerate() {
         let field = if values[index] >= limit {
             "HighEndingId"

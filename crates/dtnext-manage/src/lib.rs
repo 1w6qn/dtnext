@@ -1,8 +1,3 @@
-//! 管理面（Manage API / Web 控制台）。
-//!
-//! 管理面独立监听，默认只读。dtnext-bin 通过 Backend 注入分片控制通道，
-//! 管理面无需直接依赖 dtnext-shard。
-
 pub mod auth;
 pub mod backend;
 pub mod client;
@@ -22,7 +17,6 @@ pub use token::TokenFile;
 
 use std::time::Instant;
 
-/// 管理面运行上下文（由 dtnext-bin 构造）。
 pub struct ManageContext<B: Backend> {
     pub cfg: dtnext_config::ManageConfig,
     pub backend: B,
@@ -72,7 +66,6 @@ impl<B: Backend> ManageContext<B> {
     }
 }
 
-/// 启动管理面：绑定地址并serve直到 shutdown 触发。
 pub async fn serve<B: Backend + 'static>(
     addr: String,
     ctx: ManageContext<B>,

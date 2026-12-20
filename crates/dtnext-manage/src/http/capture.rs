@@ -1,5 +1,3 @@
-//! 管理端 HTTP 抓包环。只读模式也允许清空、上报，浏览器会话需要 CSRF。
-
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::{header::HeaderMap, Method, Response};

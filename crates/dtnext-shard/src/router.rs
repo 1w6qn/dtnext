@@ -1,5 +1,3 @@
-//! 分片路由表、发送句柄与管理控制通道。
-
 use super::resources::{ShardResources, ShardSettings};
 use crate::execution::PlayerTask;
 use super::runtime::run_shard;
@@ -81,16 +79,8 @@ impl ShardHandle {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 管理面控制通道
-//
-// 每条分片除玩家请求通道外，另有一条小深度的有界控制队列。管理线程不持有玩家
-// 状态指针，只把 ControlRequest 投进来，由分片线程在玩家请求的空隙里执行。
-// ---------------------------------------------------------------------------
-
-/// 管理面命令入口。
+/// 管理线程通过独立的有界队列交给所属分片执行，不持有玩家状态。
 pub enum ControlRequest {
-    /// 分片概要：玩家数、容量、持久化状态与 WAL 字节数。
     Stats {
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
@@ -100,12 +90,10 @@ pub enum ControlRequest {
         limit: usize,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
-    /// 单个玩家的版本号与分区键（Phase 1 允许按需物化）。
     PlayerMeta {
         uid: String,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
-    /// 读单个分区的完整 JSON 字节（上限 1 MiB）。
     ReadPartition {
         uid: String,
         key: String,
@@ -194,13 +182,11 @@ pub enum ControlRequest {
         now: i64,
         reply: oneshot::Sender<anyhow::Result<usize>>,
     },
-    /// 健康探针：确认分片线程仍在转。
     Ping {
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
 }
 
-/// 管理面读命令的成功回包。
 pub enum ControlReply {
     Pong,
     Stats(ControlStats),
@@ -214,10 +200,8 @@ pub enum ControlReply {
     Replay(Option<String>),
 }
 
-/// 控制命令结果（错误只回给管理面，不影响分片）。
 pub type ControlResult = std::result::Result<ControlReply, ControlError>;
 
-/// 分片概要快照（按控制命令执行时点取值）。
 #[derive(Debug, Clone)]
 pub struct ControlStats {
     pub players: usize,
@@ -227,7 +211,6 @@ pub struct ControlStats {
     pub log_dir: Option<String>,
 }
 
-/// 玩家元信息：状态版本 + 分区键（不含分区内容）。
 #[derive(Debug, Clone)]
 pub struct ControlPlayerMeta {
     pub uid: String,
@@ -257,7 +240,6 @@ impl std::fmt::Display for ControlError {
 
 impl std::error::Error for ControlError {}
 
-/// 单个分片的控制通道句柄（克隆安全，可跨管理面线程持有）。
 #[derive(Clone)]
 pub struct ControlHandle {
     pub id: usize,
@@ -278,7 +260,6 @@ impl ControlHandle {
     }
 }
 
-/// 管理面控制通道集合；封装 UID 到控制句柄的分片路由。
 #[derive(Clone)]
 pub struct ControlRouter {
     handles: Vec<ControlHandle>,
@@ -302,10 +283,8 @@ impl ControlRouter {
     }
 }
 
-/// 分片路由表（uid → 分片）。
 pub struct ShardRouter {
     handles: Vec<ShardHandle>,
-    /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
     controls: Vec<ControlHandle>,
     social_directory: Arc<SocialDirectory>,
     team_quest_ids: std::collections::BTreeSet<String>,
@@ -319,7 +298,6 @@ impl ShardRouter {
         Ok(layout::Layout::inspect(root, configured)?.count)
     }
 
-    /// 启动 N 个分片；每个分片维护自己的玩家 map 与持久化目录。
     pub fn spawn(shards: usize, seed: PlayerSeed, options: ShardOptions) -> Result<Self> {
         let requested = if options.log_dir.is_none() { shards.max(1) } else { shards };
         let layout = layout::Layout::inspect(options.log_dir.as_deref(), requested)?;
@@ -417,7 +395,6 @@ impl ShardRouter {
         self.multiplay_v3_ids.contains(id)
     }
 
-    /// 按 uid 选分片。
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {
         &self.handles[self.shard_id_for(uid)]
     }
@@ -427,14 +404,12 @@ impl ShardRouter {
         self.handles.get(index)
     }
 
-    /// 管理面使用的控制通道路由器，与玩家请求共享同一 UID 分片算法。
     pub fn control_router(&self) -> ControlRouter {
         ControlRouter {
             handles: self.controls.clone(),
         }
     }
 
-    /// 按 uid 选分片索引。
     pub fn shard_id_for(&self, uid: &str) -> usize {
         shard_id_for(uid, self.len())
     }

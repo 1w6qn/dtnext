@@ -1,5 +1,3 @@
-//! 持久化基础设施：玩家分片数据库、独立 redb 业务库和命令日志。
-
 mod aux_store;
 mod config_store;
 mod player;

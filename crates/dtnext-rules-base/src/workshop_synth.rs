@@ -1,10 +1,3 @@
-//! 加工站按材料、龙门币（含手续费）和进驻者心情限制合成次数。无人或涣散时不扣心情，
-//! 也不触发技能、副产物或蓄力。配方 ApCost 每点为 360000 raw AP。
-//!
-//! 每次合成以 ExtraOutcomeRate 乘同组取最高后的各组倍率，命中后按权重抽取副产物。
-//! 未自然产出时按心情消耗蓄力，满额当次产出。指定掉落按抽中物品的稀有度替换，
-//! 索引缺失时保留原物品。连续未产出次数由房间 statistic.noAddition 记录。
-
 use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
@@ -22,14 +15,12 @@ use crate::workshop::to_buff_type;
 use crate::RuleError;
 
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
-/// Excel FormulaType 枚举类（`F_EVOLVE` / `F_ASC` / …；勋章按组计数用）。
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
 const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThresholdFixAt"];
 const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"];
 
-/// 未标记的旧 WAL 保留原成本解析与晶体概率作用域。
 const WORKSHOP_BONUS_DECODED: &[&str] = &["building", "workshopBonusDecodedSince"];
 
 pub fn workshop_bonus_decode_enabled(state: &mut PlayerState) -> bool {
@@ -46,7 +37,6 @@ pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, FIXED_WORKSHOP_AP_COST).is_some()
 }
 
-/// 由分片在版本化 WAL 操作内启用；规则入口不自行迁移旧状态。
 pub fn enable_fixed_workshop_ap_cost(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !fixed_workshop_ap_cost_enabled(state) {
         crate::ext::ext_set_i64(state, FIXED_WORKSHOP_AP_COST, now)?;
@@ -65,13 +55,10 @@ pub fn enable_fixed_workshop_charge(state: &mut PlayerState, now: i64) -> Result
     Ok(())
 }
 
-
-/// 未标记的旧 WAL 保留严格小于阈值的历史比较。
 pub fn workshop_dorm_threshold_fix_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, WORKSHOP_DORM_THRESHOLD_FIX).is_some()
 }
 
-/// 由分片在版本化 WAL 操作内启用；规则入口不自行迁移旧状态。
 pub fn enable_workshop_dorm_threshold_fix(
     state: &mut PlayerState,
     now: i64,
@@ -103,7 +90,7 @@ fn workshop_skill_matches_formula(
     fixed: bool,
     exact_iron_scope: bool,
 ) -> bool {
-    // The synthesis WAL gates item scope independently of the building clock.
+    // 合成时对适用物品的限制独立于基建时钟。
     (!fixed
         || (buff.targets.is_empty()
             || buff
@@ -117,19 +104,15 @@ fn workshop_skill_matches_formula(
             || formula.item_id == "30043")
 }
 
-/// 配方的一条材料成本（ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormulaCost {
     pub id: String,
-    /// ItemType 序号；GOLD 是 4。
     pub ty: i64,
     pub count: i64,
 }
 
-/// 配方解锁的房间/关卡要求（实现见 [`crate::formula_unlock`]；这里保留旧名别名）。
 pub use crate::formula_unlock::{RoomRequirement as UnlockRoom, StageRequirement as UnlockStage};
 
-/// 副产物池的一项（`WorkshopExtraWeightItem`：Weight 缺省 1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtraOutcomeItem {
     pub item_id: String,
@@ -138,31 +121,23 @@ pub struct ExtraOutcomeItem {
     pub weight: i64,
 }
 
-/// 一条加工配方（只保留合成结算需要的字段）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkshopFormula {
     pub formula_id: String,
     pub item_id: String,
-    /// 每次合成的产物数量。
     pub count: i64,
-    /// 每次合成的龙门币手续费。
     pub gold_cost: i64,
     /// 每次合成的心情消耗（raw AP）。
     pub ap_cost: i64,
-    /// W_* 配方类型（W_BUILDING / W_EVOLVE / W_ASC / W_SKILL）。
     pub buff_type: String,
-    /// Excel FormulaType 枚举名（F_EVOLVE / F_ASC / ...；勋章 BuildingWorkshopSynthesisGroupByID 用）。
     pub formula_type: String,
     pub costs: Vec<FormulaCost>,
     pub require_rooms: Vec<UnlockRoom>,
     pub require_stages: Vec<UnlockStage>,
-    /// 副产物基础概率（0.1 = 10%，真实存档无技能时 = 该值 × 1）。
     pub extra_outcome_rate: f64,
-    /// 副产物池（空 = 该配方没有副产物）。
     pub extra_outcome_group: Vec<ExtraOutcomeItem>,
 }
 
-/// 读入全部加工配方；内容包缺失/损坏时返回空表（调用方按未知配方 no-op）。
 pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopFormula> {
     super::formula::load(
         package,
@@ -196,7 +171,6 @@ pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopForm
     )
 }
 
-/// 配方解锁：房间类型曾达等级 / 房间数 + 关卡通关星数（`unlocks.ts#isFormulaUnlocked`）。
 pub fn formula_unlocked(state: &mut PlayerState, formula: &WorkshopFormula) -> bool {
     crate::formula_unlock::requirements_satisfied(
         state,
@@ -210,28 +184,20 @@ const AP_PER_POINT: i64 = MOOD_AP_PER_POINT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CostRuleKind {
-    /// 心情消耗恒定为 N 点。
     Absolute,
-    /// N 点档（或 N 点以上）±X 点。
     Delta,
-    /// N 点档（或 N 点以上）÷D。
     Divide,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CostRule {
     pub(crate) kind: CostRuleKind,
-    /// 触发档位（点）；Absolute 忽略。
     pub(crate) need: f64,
-    /// 是否为「N 以上」阈值档。
     pub(crate) threshold: bool,
-    /// Delta 的带符号增量 / Divide 的除数 / Absolute 的目标点数。
     pub(crate) amount: f64,
-    /// 同组取最高用的组名（buffId 去 `[xxx]` 后缀）。
     group: String,
 }
 
-/// 锚点到「的配方」/「全部」之间的片段（判「以上」阈值用）。
 fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     let start = text.find(anchor)? + anchor.len();
     let rest = &text[start..];
@@ -242,7 +208,6 @@ fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-/// 解析单条技能描述为配方成本修正规则；非成本类返回 None。
 pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
     let group = buff_group_key(buff_id).to_string();
     if description.contains("心情消耗恒定为") {
@@ -314,7 +279,6 @@ fn dorm_cost_condition(description: &str) -> Option<(i64, i64)> {
     Some((threshold, step))
 }
 
-/// 适用当前配方的成本修正规则（配方类型过滤 + 同组取更高档）。
 fn collect_cost_rules(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
@@ -335,7 +299,6 @@ fn collect_cost_rules(
         {
             continue;
         }
-        // 「宿舍内每有 N 名心情 X 以下的干员时」：只有达到门槛才让这条成本规则生效。
         if buff.description.contains("宿舍内每有") {
             let Some((threshold, step)) = dorm_cost_condition(&buff.description) else {
                 continue;
@@ -367,12 +330,10 @@ fn collect_cost_rules(
     rules
 }
 
-/// 每次合成的有效心情消耗（raw AP，>= 0）。
 pub fn effective_ap_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
     effective_ap_cost_with(buffs, formula, &WorkshopProbContext::default())
 }
 
-/// 同 [`effective_ap_cost`]，但带上概率上下文（宿舍心情 / 资源点），用于「宿舍内每有 N 名」门槛。
 pub fn effective_ap_cost_with(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
@@ -422,7 +383,6 @@ fn effective_ap_cost_with_fix(
     ((cost * AP_PER_POINT as f64).round() as i64).max(0)
 }
 
-/// 每次合成的有效龙门币手续费（「减免龙门币消耗」→ 0）。
 pub fn effective_gold_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
     let base = formula.gold_cost.max(0);
     let waived = buffs.iter().any(|buff| {
@@ -442,31 +402,23 @@ pub fn effective_gold_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i
     }
 }
 
-/// 一次合成结算的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SynthesisOutcome {
     /// 实际合成次数（0 = no-op，调用方回空 delta + `results: null`）。
     pub applied: i64,
-    /// 主产物 id（`applied > 0` 时有效）。
     pub item_id: Option<String>,
     /// 实际入库的主产物数量，不是合成次数。
     pub gained: i64,
     /// 实际入库的副产物，按计划首中顺序合并同 ID。
     pub bonus: Vec<(String, i64)>,
-    /// 本次结算返还的心情（raw AP）。
     pub ap_restore: i64,
-    /// 每次合成的心情消耗（raw AP）。
     pub ap_cost_per: i64,
-    /// 每次合成的龙门币手续费。
     pub gold_cost_per: i64,
 }
 
-/// 加工站蓄力表（charId → `ws_bonus{tier}_{threshold}` 列表）。
 const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
-/// 技能表容器名。
 const BUFFS_FIELD: &str = "Buffs";
 
-/// 读入 `WorkshopBonus`：干员 charId → ws_bonus id 列表（真实内容包只有 `char_4019_ncdeer`）。
 pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
     read_workshop_bonus(package, true)
 }
@@ -506,18 +458,13 @@ fn read_workshop_bonus(package: &Package, decode_list: bool) -> HashMap<String, 
     out
 }
 
-/// 物品基础信息（`item_table.Items` 的 `Name` / `Rarity`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemInfo {
     pub name: String,
-    /// 稀有度（`workshop_formula_drop` 的 T{档} 与之比对）。
     pub rarity: i64,
 }
 
-/// 物品目录：itemId → (名称, 稀有度) + 名称 → itemId。
-///
-/// `workshop_formula_drop` 类技能在描述里按中文物品名给出产物（例如「必定为 聚酸酯组」），
-/// 判定档位则要 `item_table.Items.Rarity`，所以两个方向都建索引。
+/// 指定掉落按物品中文名替换，触发档位取 Items.Rarity。
 #[derive(Debug, Clone, Default)]
 pub struct ItemCatalog {
     by_id: HashMap<String, ItemInfo>,
@@ -525,7 +472,6 @@ pub struct ItemCatalog {
 }
 
 impl ItemCatalog {
-    /// 物品稀有度；未知物品返回 None。
     pub fn rarity(&self, item_id: &str) -> Option<i64> {
         self.by_id.get(item_id).map(|info| info.rarity)
     }
@@ -544,7 +490,6 @@ impl ItemCatalog {
     }
 }
 
-/// 读入 `item_table.Items` 建物品目录；内容包缺失/损坏时返回空目录（替换规则随之失效）。
 pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     let mut catalog = ItemCatalog::default();
     for (key, record) in package.indexed_records(ITEM_TABLE, ITEMS_CONTAINER) {
@@ -570,10 +515,7 @@ pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     catalog
 }
 
-/// 干员中文名 ↔ charId 索引（`character_table.Characters`）。
-///
-/// 技能描述里的具名条件（如 `workshop_proc_probability&ext`「如果白铁进驻在宿舍」）只给名字，
-/// 要换回 charId 才能和 `troop.chars[].charId` 比对。同名（异格共用译名）时取索引中先出现的一条。
+/// 具名条件只给出中文名，异格共用译名时取索引首条。
 #[derive(Debug, Clone, Default)]
 pub struct CharNameIndex {
     by_name: HashMap<String, String>,
@@ -581,12 +523,10 @@ pub struct CharNameIndex {
 }
 
 impl CharNameIndex {
-    /// 中文名 → charId；未知名字返回 None。
     pub fn id_by_name(&self, name: &str) -> Option<&str> {
         self.by_name.get(name).map(String::as_str)
     }
 
-    /// charId → 中文名；未知 charId 返回 None。
     pub fn name_of(&self, char_id: &str) -> Option<&str> {
         self.by_id.get(char_id).map(String::as_str)
     }
@@ -600,7 +540,6 @@ impl CharNameIndex {
     }
 }
 
-/// 读入 `character_table.Characters` 建名称索引；内容包缺失时返回空索引（具名条件随之不生效）。
 pub fn load_char_names(package: &Package) -> CharNameIndex {
     let mut catalog = CharNameIndex::default();
     let Some(char_ids) = package.keys(CHARACTER_TABLE, CHARS_CONTAINER) else {
@@ -625,23 +564,16 @@ pub fn load_char_names(package: &Package) -> CharNameIndex {
 /// `workshop_formula_drop` 规则：「产出 T{档} 品质的副产品时，副产品必定为 {物品名}」。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForcedDrop {
-    /// 触发档位（1/2/3，对齐 `item_table.Items.Rarity`）。
     pub tier: i64,
-    /// 必定产出的物品中文名（调用方查 `ItemCatalog` 换 itemId）。
     pub item_name: String,
 }
 
-/// 取某个富文本标签（形如 `<@cc.kw>…</>`）里的文本；标签缺失返回 None。
 fn tag_text_after<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     let rest = &text[text.find(anchor)? + anchor.len()..];
     let end = rest.find("</>")?;
     Some(rest[..end].trim())
 }
 
-/// 解析加工站「指定副产物」技能：命中的替换规则；没有则 None。
-///
-/// 真实描述举例：进驻加工站加工 精英材料 产出 T3 品质的副产品时，副产品必定为 聚酸酯组。
-/// `targets`（F_*）需与配方类型匹配（空 targets 视为任意）。
 pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Option<ForcedDrop> {
     for buff in buffs {
         let desc = buff.description.as_str();
@@ -675,7 +607,6 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
 }
 pub use dtnext_rules_core::random::{RandomSource as WorkshopRng, SeededRng};
 
-/// 合成随机种子：`(uid, 记录 seq, ts, formulaId, times)` 的 FNV-1a 64。
 pub fn synthesis_seed(uid: &str, seq: u64, ts: i64, formula_id: &str, times: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     fnv1a_add(&mut hash, uid.as_bytes());
@@ -702,7 +633,6 @@ fn targets_match(buff: &ActiveBuff, formula_type: &str) -> bool {
             .any(|target| target.eq_ignore_ascii_case(formula_type))
 }
 
-/// `ws_bonus1_40` → 40（缺失/畸形回退 16，与参考实现一致）。
 pub fn ws_bonus_threshold(bonus_id: &str) -> i64 {
     bonus_id
         .rsplit(|c: char| !c.is_ascii_digit())
@@ -711,7 +641,6 @@ pub fn ws_bonus_threshold(bonus_id: &str) -> i64 {
         .unwrap_or(16)
 }
 
-/// ws_bonus 是否适用于该配方类型（比对 `workshop_formula_bonus{tier}[000]` 的 Targets）。
 fn ws_bonus_matches(package: &Package, bonus_id: &str, formula_type: &str) -> bool {
     let Some(rest) = bonus_id.strip_prefix("ws_bonus") else {
         return true;
@@ -758,7 +687,6 @@ fn ws_bonus_matches_active_skill(
             .any(|buff| buff_group_key(&buff.buff_id) == skill && targets_match(buff, &kind))
 }
 
-/// 文本里第一个 `<@cc.…>` 标签内的数值（标签文本到下一个 `<` 为止）。
 fn first_tag_number(text: &str) -> Option<f64> {
     let after_tag = &text[text.find("<@cc.")?..];
     let close = after_tag.find(">")?;
@@ -767,13 +695,11 @@ fn first_tag_number(text: &str) -> Option<f64> {
     inner[..end].trim().parse::<f64>().ok()
 }
 
-/// 锚点之后第一个 `<@cc.…>` 标签里的数值。
 fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
     let start = text.find(anchor)? + anchor.len();
     first_tag_number(&text[start..])
 }
 
-/// 文本里第一个 `<$cc.bd_x>` 资源点标签的标记（如 `bd_ash`）。
 fn resource_tag_after(text: &str) -> Option<&str> {
     let start = text.find("<$cc.")? + "<$cc.".len();
     let rest = &text[start..];
@@ -781,13 +707,11 @@ fn resource_tag_after(text: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// 锚点之后第一个带 `%` 的标签数值（百分数已换算成小数）。
 fn percent_after(text: &str, anchor: &str) -> Option<f64> {
     let start = text.find(anchor)? + anchor.len();
     parse_percent_values(&text[start..]).first().copied()
 }
 
-/// 最后一个 `<@cc.kw>…</>` 标签里的文本（技能描述里的具名干员/职业）。
 fn keyword_name(text: &str) -> Option<&str> {
     let at = text.rfind("<@cc.kw>")?;
     let rest = &text[at + "<@cc.kw>".len()..];
@@ -795,7 +719,6 @@ fn keyword_name(text: &str) -> Option<&str> {
     Some(rest[..end].trim())
 }
 
-/// `workshop_formula_dorm` 的阈值点数：描述「宿舍内每有 1 名心情 N 以下」，缺省 4 点。
 fn dorm_mood_threshold(desc: &str) -> i64 {
     let Some((_, rest)) = desc.split_once("宿舍内每有") else {
         return 4;
@@ -809,10 +732,6 @@ fn dorm_mood_threshold(desc: &str) -> i64 {
         .unwrap_or(4)
 }
 
-/// 一次合成的概率上下文：宿舍成员心情 / 宿舍成员名字 / 全基建资源点池。
-///
-/// 资源点池由在岗干员的技能产出汇总（含转化，见 `resource_points` 模块）；
-/// 找不到内容包时回退为官方存档形态 `building.rooms.<type>.<slot>.buff.point` 的存量求和。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WorkshopProbContext {
     pub dorm_aps: Vec<f64>,
@@ -822,7 +741,6 @@ pub struct WorkshopProbContext {
 }
 
 impl WorkshopProbContext {
-    /// 按启用版本统计宿舍内低于或不高于阈值的人数（1 点 = 360000 AP）。
     pub fn dorm_low_mood(&self, threshold_points: i64) -> i64 {
         let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT) as f64;
         self.dorm_aps
@@ -837,13 +755,11 @@ impl WorkshopProbContext {
             .count() as i64
     }
 
-    /// 资源点存量；缺失按 0。
     pub fn point(&self, id: &str) -> i64 {
         self.resource_points.get(id).copied().unwrap_or(0)
     }
 }
 
-/// 从当前状态收集概率条件所需的上下文。
 pub fn workshop_prob_context(
     state: &mut PlayerState,
     names: &CharNameIndex,
@@ -916,10 +832,6 @@ pub fn workshop_prob_context(
     Ok(ctx)
 }
 
-/// 描述里依赖资源点 / 具名干员的概率加成（百分点换算成小数）。
-///
-/// 覆盖真实形态（`workshop_formula_frost`、`workshop_proc_probability&ext`）：
-/// 每 N 点资源 +Y%、资源达到 N 瓶 +Y%、具名干员进驻宿舍 +Y%。
 fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
     let mut extra = 0.0;
     for segment in desc.split("；").flat_map(|part| part.split(";")) {
@@ -927,7 +839,6 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
             continue;
         }
         if segment.contains('每') {
-            // 通用消费句式（含纯数字步长/每拥有/富文本包裹）优先走共享解析。
             if let Some(percent_points) =
                 crate::resource_points::resource_point_scaled_percent(segment, &ctx.resource_points)
             {
@@ -969,11 +880,7 @@ fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
     extra
 }
 
-/// 副产物概率的技能倍率（`workshop-prob.ts#extraOutcomeMultiplier` 的确定性子集）。
-///
-/// 只看含「副产品的产出概率」的描述：`<@cc.vup>+70%</>` → ×1.7；同组去 `[xxx]` 后缀取最高，
-/// 再跨组连乘（中性 1）。`宿舍内每有` 按描述给出的心情阈值（缺省 4 点）统计宿舍低心情人数；
-/// 其余技能在基础百分比上叠加资源点/具名干员条件项（`conditional_prob_extras`）。
+/// 副产物倍率在同一技能组内取最高值，不同组之间相乘。
 pub fn extra_outcome_multiplier(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
@@ -1039,7 +946,6 @@ fn extra_outcome_multiplier_with_fix(
     best.values().fold(1.0, |acc, value| acc * value)
 }
 
-/// `workshop_formula_recovery`：每 N 次没有副产物 → 恢复自身一次心情（返回 N）。
 fn workshop_recovery_pace(buffs: &[ActiveBuff], formula_type: &str) -> Option<i64> {
     for buff in buffs {
         if !buff.description.contains("没有产出副产品")
@@ -1058,42 +964,26 @@ fn workshop_recovery_pace(buffs: &[ActiveBuff], formula_type: &str) -> Option<i6
     None
 }
 
-/// 一次合成的完整计划：随机判定与系数都先算好，执行阶段只做确定性的状态写入。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SynthesisPlan {
     pub formula_id: String,
     pub item_id: String,
-    /// 配方族（Excel FormulaType 枚举名，如 F_EVOLVE）。
     pub formula_type: String,
-    /// 每次合成的产物数量。
     pub item_count: i64,
-    /// 实际合成次数。
     pub applied: i64,
-    /// 每次合成的心情消耗（raw AP）。
     pub ap_cost_per: i64,
-    /// 每次合成的龙门币手续费。
     pub gold_cost_per: i64,
-    /// 材料成本合计：(ItemType, itemId, 数量)。
     pub costs: Vec<(i64, String, i64)>,
-    /// 副产物合计：(itemId, 数量)。
     pub bonus: Vec<(String, i64)>,
-    /// 心情恢复（`workshop_formula_recovery` 触发的总量，raw AP）。
     pub ap_restore: i64,
-    /// 进驻加工站的干员实例（无则 None）。
     pub workshop_char: Option<i64>,
-    /// 加工站房间槽位（写 `statistic.noAddition` 用）。
     pub workshop_slot: Option<String>,
-    /// 合成后的 `status.workshop.bonusActive`。
     pub bonus_active: i64,
-    /// 合成后的蓄力计数：(bonusId, cur, total)。
     pub bonus_state: Vec<(String, i64, i64)>,
-    /// 是否需要写回蓄力状态（没有 ws_bonus 技能时不动存档）。
     pub update_bonus: bool,
-    /// 合成后的 `rooms.WORKSHOP[slot].statistic.noAddition`（有恢复技能时）。
     pub no_addition: Option<i64>,
 }
 
-/// 先计算成本、逐次掉落、蓄力和恢复计数，计划本身不修改状态。
 pub fn plan_workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,
@@ -1117,7 +1007,6 @@ pub fn plan_workshop_synthesis(
     if !formula_unlocked(state, formula) {
         return Ok(None);
     }
-    // 加工站干员：(inst, charId, level, evolvePhase, ap)；槽位用于写 statistic。
     let mut workshop_char = None;
     let mut workshop_slot: Option<String> = None;
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
@@ -1172,7 +1061,6 @@ pub fn plan_workshop_synthesis(
         ),
         _ => Vec::new(),
     };
-    // 概率上下文（宿舍心情/资源点）同时服务于成本侧「宿舍内每有 N 名」门槛，所以提前算一次。
     let prob_ctx = if can_bonus {
         workshop_prob_context(state, names, Some(package))?
     } else {
@@ -1193,7 +1081,6 @@ pub fn plan_workshop_synthesis(
     } else {
         (formula.ap_cost.max(0), formula.gold_cost.max(0))
     };
-    // 依次用材料、手续费、心情钳制可合成次数。
     let mut affordable = times;
     // 手续费和配方中的龙门币共用余额，重复材料也按合计消耗计算。
     let inputs = formula.costs.iter().map(|cost| {
@@ -1215,7 +1102,6 @@ pub fn plan_workshop_synthesis(
         return Ok(None);
     }
     let ftype = formula_type(formula);
-    // ws_bonus 蓄力：只有进驻干员持有技能且配方类型匹配时参与。
     let charge_skill_active = accurate_charge
         && can_bonus
         && buffs.iter().any(|buff| {
@@ -1264,7 +1150,6 @@ pub fn plan_workshop_synthesis(
             bonus_entries.insert(key, (cur, total));
         }
     }
-    // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
     let multiplier = if can_bonus {
         extra_outcome_multiplier_with_fix(
             &buffs,
@@ -1378,7 +1263,6 @@ pub fn plan_workshop_synthesis(
                 .map(|(cur, total)| (id.clone(), *cur, *total))
         })
         .collect();
-    // 心情恢复：每 pace 次没有副产物恢复一次配方心情（计数落在 statistic.noAddition）。
     let mut no_addition = None;
     let mut ap_restore = 0i64;
     if let (Some(pace), Some(slot_id)) = (recovery_pace, workshop_slot.as_deref()) {
@@ -1423,7 +1307,6 @@ pub fn plan_workshop_synthesis(
     }))
 }
 
-/// 「必定为 X」替换：被抽中副产物的稀有度命中档位时换成 X；名称查不到则保留原产物。
 pub fn forced_drop_item(item_id: &str, forced: Option<&ForcedDrop>, items: &ItemCatalog) -> String {
     let Some(forced) = forced else {
         return item_id.to_string();
@@ -1445,7 +1328,6 @@ fn push_item(items: &mut Vec<(String, i64)>, item_id: &str, count: i64) {
     items.push((item_id.to_string(), count));
 }
 
-/// 执行计划：扣成本/手续费/心情、加主产物与副产物、写蓄力计数与恢复计数。
 pub fn apply_workshop_synthesis(
     state: &mut PlayerState,
     package: &Package,
@@ -1553,10 +1435,8 @@ pub fn workshop_synthesis(
             enable_workshop_bonus_decode(state, now)?;
             crate::workshop::apply_workshop_projection(state, package)?;
             if outcome.gained > 0 {
-                // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。
                 crate::mission::on_workshop_synthesis(state, package, &item_id, outcome.gained)?;
             }
-            // 任务事件：加工站产出副产物（WorkshopExBonus，每次触发副产物 +1）。
             if !plan.bonus.is_empty() {
                 crate::mission::on_workshop_ex_bonus(state, package)?;
             }

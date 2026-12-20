@@ -1,4 +1,3 @@
-//! SQLite player-shard backend. The shard's application WAL is independent of SQLite WAL.
 use std::{cell::Cell, path::Path, time::Duration};
 
 use anyhow::{ensure, Context, Result};

@@ -1,4 +1,3 @@
-//! 成功响应的可选业务门槛；测量只到收齐线上的响应体，校验开销不算服务延迟。
 use std::io::Read;
 use std::time::Instant;
 
@@ -97,13 +96,13 @@ enum Encoding {
 }
 
 pub(super) struct Received {
-    pub(super) at: Instant,
+    pub(super) body_received_at: Instant,
     encoding: Encoding,
     body: Option<Bytes>,
 }
 
 impl Received {
-    pub(super) async fn read(response: Response<Incoming>, checked: bool) -> Result<Self, Failure> {
+    pub(super) async fn read(response: Response<Incoming>, retain_body: bool) -> Result<Self, Failure> {
         if !response.status().is_success() {
             return Err(Failure::Http);
         }
@@ -117,7 +116,7 @@ impl Received {
         let mut bytes = BytesMut::new();
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(|_| Failure::Transport)?;
-            if checked {
+            if retain_body {
                 let Some(data) = frame.data_ref() else { continue; };
                 if data.len() > MAX_BODY - bytes.len() {
                     return Err(Failure::Business);
@@ -126,9 +125,9 @@ impl Received {
             }
         }
         Ok(Self {
-            at: Instant::now(),
+            body_received_at: Instant::now(),
             encoding,
-            body: checked.then(|| bytes.freeze()),
+            body: retain_body.then(|| bytes.freeze()),
         })
     }
 

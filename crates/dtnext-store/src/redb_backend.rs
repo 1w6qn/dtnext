@@ -1,5 +1,3 @@
-//! redb 实现：玩家分片与采用 redb 的独立业务库。
-
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -9,7 +7,6 @@ use crate::aux_store::AuxStore;
 
 use super::decode_seq;
 
-/// 每个分片目录下的数据库文件名。
 pub const PLAYER_DB_FILE: &str = "state.redb";
 
 /// 分区行：key = "<uid>\x1f<分区名>"。
@@ -201,7 +198,6 @@ impl RedbPlayer {
         })
     }
 
-    /// 只读枚举已有玩家的元数据 key，按 uid 字典序返回；不加载玩家分区。
     pub fn player_ids(&self) -> Result<Vec<String>> {
         let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
@@ -264,7 +260,6 @@ impl RedbPlayer {
         Ok(Some((base_seq, out)))
     }
 
-    /// 写一个玩家的若干分区行并更新 base_seq（单事务、Durability::None）。
     pub fn save_player(
         &self,
         uid: &str,
@@ -336,11 +331,7 @@ impl RedbPlayer {
         Ok(())
     }
 
-    /// 提交一个事务并强制持久化（Durability::Immediate）。
-    ///
-    /// redb 的 `Durability::None` 提交只在后续出现 Immediate 提交时才会真正落盘，
-    /// 因此快照流程必须在对齐 WAL 之前调用本方法；它会顺带把 `snapshot_seq` 写进
-    /// 分片元数据表。
+    /// 在推进 WAL 水位前用 Immediate 提交快照序号，让此前的 None 事务一并落盘。
     pub fn flush_durable(&self, snapshot_seq: u64) -> Result<()> {
         let mut txn = self.aux.db.begin_write()?;
         txn.set_durability(Durability::Immediate)?;
@@ -352,12 +343,10 @@ impl RedbPlayer {
         Ok(())
     }
 
-    /// 尝试压缩库文件（回收空闲页；只会缩小文件，不改数据）。
     pub fn compact(&mut self) -> Result<bool> {
         Ok(self.aux.db.compact()?)
     }
 
-    /// 分片级元数据读取。
     pub fn meta_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(SHARD_META)?;

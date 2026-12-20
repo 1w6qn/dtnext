@@ -1,6 +1,3 @@
-//! 活动关卡按业务时间选取表记录、限时覆盖和玩家准入条件。
-//! 同一关在活动刷新、剧情和普通战斗中使用相同的期次。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{
@@ -210,13 +207,7 @@ pub(crate) fn resolve_player_stage_at(
     Some((stage, None))
 }
 
-/// 关卡是否「尚未开放」：开放窗口整段仍在未来（StartTs > now，且 EndTs 也 > now 或缺失）。
-///
-/// 数据形状实测（内容包 2.7.71）：2701 条窗口，如 `main_17-01` = [1777590000, 1778788799]
-/// （2026-05 才开放）、`act55side_09` = [1793487600, 1795291199]（2026-11 才开放）、
-/// `hard_16-01` = [1760601600, 1761163199]（2025-10-16 才开放，突袭关晚主线一周）；
-/// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
-/// 48 条 EndTs<=0 视为「开放后常驻」。
+// 常驻关可能没有时间窗，EndTs 非正表示开放后常驻。此处只拦截整段在未来的窗口。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = crate::mainss::stage_open(package, stage_id, now) {
         return !open;

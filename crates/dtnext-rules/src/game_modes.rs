@@ -1,5 +1,3 @@
-//! 独立常驻及限时玩法。
-
 pub mod boss_rush;
 pub mod crisis;
 pub mod recal_rune;

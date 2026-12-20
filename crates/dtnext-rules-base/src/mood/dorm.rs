@@ -1,5 +1,3 @@
-//! 宿舍技能作用域、恢复目标、心情速率与宿舍投影。
-
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::*;
 
@@ -7,12 +5,9 @@ const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
 const DORM_MEASURE_SCOPE: &[&str] = &["building", "dormMeasureScopeAt"];
 const DORM_SELF_COUNT_FIX: &[&str] = &["building", "dormSelfCountFixAt"];
 
-/// 宿舍技能作用域（官方 buffId 前缀约定）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DormScope {
-    /// 宿舍全员恢复。
     All,
-    /// 仅施放者自身恢复。
     SelfOnly,
     /// 宿舍内除施放者外某个心情未满干员恢复。
     Single,
@@ -40,7 +35,6 @@ struct DormIndividualEntry {
     target: DormIndividualTarget,
 }
 
-/// 按作用域拆分后的宿舍技能列表。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DormBuffSplit {
     pub all: Vec<DormBuffEntry>,
@@ -49,35 +43,28 @@ pub struct DormBuffSplit {
     pub shared: Vec<DormBuffEntry>,
     /// `dorm_recExcludeOther`：只给自己恢复、且不叠加其他来源（独占口径）。
     pub exclude_self: Vec<DormBuffEntry>,
-    /// 条件/计数型宿舍技能（「每名 X 干员」「每有 N 名心情未满」「心情低于 N」…）。
     pub conditionals: Vec<DormConditional>,
     /// `dorm_rec_oneself2` 的第二段：按同宿舍其他干员数量追加给持有者自身。
     self_per_other: Vec<DormBuffEntry>,
     individuals: Vec<DormIndividualEntry>,
 }
 
-/// 条件宿舍技能的计数来源。
 #[derive(Debug, Clone, PartialEq)]
 pub enum DormConditionKind {
-    /// 基建内每名满足条件的干员提供 `per` 点/时（`keyword` 为职业关键词或 `cc.g.*` 术语），最多 `cap` 名。
     EntityCount {
         keyword: String,
         per: f64,
         cap: Option<i64>,
     },
-    /// 每有 1 间指定房间提供 `per` 点/时。
     RoomCount { room: &'static str, per: f64 },
     /// 每个额外招募位提供 `per` 点/时（不含初始位，数量 = 办公室等级）。
     RecruitSlots { per: f64 },
-    /// 当前宿舍每级提供 `per` 点/时。
     PerLevel { per: f64 },
-    /// 每有 1 名心情未满的宿舍成员提供 `per` 点/时。
     PerUnfull { per: f64 },
     /// 心情不高于 `threshold_points` 点的成员额外 `extra` 点/时（1 点 = 360000 AP）。
     MoodAtMost { threshold_points: i64, extra: f64 },
 }
 
-/// 一条条件宿舍技能：`base` 是与成员无关的基础加成，`kind` 给出计数/条件部分。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DormConditional {
     pub group: String,
@@ -85,7 +72,6 @@ pub struct DormConditional {
     pub kind: DormConditionKind,
 }
 
-/// 按 buffId 前缀判定宿舍技能作用域（与参考实现同口径）。
 pub fn classify_dorm_scope(buff_id: &str) -> DormScope {
     if buff_id.starts_with("dorm_rec_all&single") {
         DormScope::Shared
@@ -98,7 +84,6 @@ pub fn classify_dorm_scope(buff_id: &str) -> DormScope {
     }
 }
 
-/// 描述里关键词标签 `<@cc.kw>X</>` 的文本（如「行医」）。
 pub(super) fn keyword_text(description: &str) -> Option<&str> {
     let start = description.find("<@cc.kw>")? + "<@cc.kw>".len();
     let rest = &description[start..];
@@ -106,7 +91,6 @@ pub(super) fn keyword_text(description: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// 描述里阵营/队伍标签 `<$cc.g.X>` 的术语 id（`cc.g.X`）。
 fn group_term_id(description: &str) -> Option<String> {
     let start = description.find("<$cc.g.")? + "<$cc.g.".len();
     let rest = &description[start..];
@@ -114,7 +98,6 @@ fn group_term_id(description: &str) -> Option<String> {
     Some(format!("cc.g.{}", &rest[..end]))
 }
 
-/// 「最多生效 N 名」的人数上限。
 fn entity_cap(description: &str) -> Option<i64> {
     let start = description.find("最多")?;
     let rest = &description[start..];
@@ -152,7 +135,6 @@ fn dorm_resource_point_rate(
         .next()?;
     Some((points as f64 / step).floor() * extra)
 }
-/// 将技能描述中的中文职业名映射到子职业 ID。
 pub fn sub_profession_keyword(keyword: &str) -> Option<&'static str> {
     match keyword {
         "行医" => Some("wandermedic"),
@@ -160,7 +142,6 @@ pub fn sub_profession_keyword(keyword: &str) -> Option<&'static str> {
     }
 }
 
-/// 条件技能里与宿舍成员无关的那部分加成（点/时）。
 #[allow(clippy::too_many_arguments)]
 fn resolve_uniform(
     cond: &DormConditional,
@@ -199,7 +180,6 @@ fn resolve_uniform(
     }
 }
 
-/// 基建内在岗干员里命中关键词的人数（职业关键词或 `cc.g.*` 阵营术语）。
 fn count_entities(
     stationed: &[(i64, String)],
     keyword: &str,
@@ -331,7 +311,6 @@ fn split_dorm_buffs_with_scope_fix(
             }
             continue;
         }
-        // 条件/计数型宿舍技能：基础值与计数部分拆开，「每名 X 干员」按基建内人数乘算。
         if id.starts_with("dorm_rec_all&tired") && desc.contains("以下") {
             let values = parse_vup_values(desc);
             let (base, threshold, extra) = if desc.contains("所有干员") {
@@ -609,7 +588,6 @@ fn lock_dorm_single_target(
     Ok(chosen)
 }
 
-/// 单个宿舍槽位的技能修正（点/小时）。
 #[derive(Debug, Clone, Default)]
 pub(super) struct DormInfo {
     all_bonus: f64,
@@ -619,9 +597,7 @@ pub(super) struct DormInfo {
     single_target: Option<i64>,
     shared_per: f64,
     self_of: HashMap<i64, f64>,
-    /// `dorm_recExcludeOther` 持有者：只吃自身恢复、屏蔽其他来源。
     exclude_other: HashSet<i64>,
-    /// 条件/计数型技能（基础与计数已折算进 `all_bonus`；这里只留逐成员条件）。
     conditionals: Vec<DormConditional>,
 }
 
@@ -746,7 +722,6 @@ pub(super) fn dorm_control(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     highest_per_slot: bool,
 ) -> DormControl {
-    // 控制中枢 → 宿舍全局加成（同组取最高档）。
     let mut control_best: HashMap<String, f64> = HashMap::new();
     let mut elite_dorm_recovery = 0.0_f64;
     for (inst, buffs) in active.iter() {
@@ -895,7 +870,6 @@ pub(super) fn dorm_bonuses(
                 dorm_self_count_fix,
             );
             if !split.exclude_self.is_empty() {
-                // 「自身恢复 N、但不叠加其他来源」：独占口径，忽略该干员的其他宿舍技能加成。
                 self_of.insert(inst, sum_by_group_max(&split.exclude_self));
                 exclude_other.insert(inst);
                 continue;
@@ -908,7 +882,7 @@ pub(super) fn dorm_bonuses(
                 single_entries.extend(split.single);
                 single_owners.push(inst);
             }
-            // 没有基建时钟的旧 WAL 仍只消费描述里的第一个数值。
+            // 没有基建时钟时只采用描述里的第一个数值。
             if highest_per_slot {
                 for buff in buffs {
                     let (rates, group) = match buff_group_key(&buff.buff_id) {
@@ -992,7 +966,6 @@ pub(super) fn dorm_bonuses(
                 }
             }
         }
-        // 资源点消费型恢复：同房间取最高后并入房间级加成（进 changeScale，也进投影 all）。
         let mut point_extra = 0.0_f64;
         for inst in info.members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
@@ -1121,7 +1094,6 @@ pub(super) fn dorm_scale(
 ) -> i64 {
     let comfort = crate::diy::effective_dorm_comfort(state, Some(package), slot_id) as f64;
     if let Some(dorm) = dorm.filter(|dorm| dorm.exclude_other.contains(&inst)) {
-        // 「无法获得其他来源提供的心情恢复效果」：只有自身技能点数。
         let self_points = dorm.self_of.get(&inst).copied().unwrap_or(0.0);
         points_to_scale(self_points)
     } else {

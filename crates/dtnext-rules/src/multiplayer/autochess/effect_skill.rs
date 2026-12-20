@@ -927,9 +927,7 @@ fn supported_random_directive(season: &Value, id: &str) -> bool {
     if *kind == 2 || *kind == "ACTIVE" {
         return active_skill(season, id).is_some();
     }
-    // PC 2.8.01 gathers the transmitted skill-status ID as a native rune
-    // even when the directive is passive. The client applies Field Medicine
-    // from that ID; emitting another battle effect could spawn it twice.
+    // PC 2.8.01 会把被动指令的技能状态 ID 当作符文，额外下发战斗效果可能重复生成战地医疗。
     (*kind == 1 || *kind == "PASSIVE")
         && id == "aceffect_band_61"
         && buffs(season, id).any(|effect| effect.key == "auto_chess_change_map")

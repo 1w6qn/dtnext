@@ -1,5 +1,3 @@
-//! 签到与形艺特辑共用的礼包展开、唯一物品与普通奖励发放。
-
 use super::grant_reward;
 use crate::{GrantedItem, RuleError};
 use dtnext_data::{List, Package};
@@ -87,8 +85,7 @@ pub(crate) fn grant_bundles(
     Ok(granted)
 }
 
-/// 发放本域奖励中的特辑封面与收藏贴；不支持的类型返回 false。
-/// 重复唯一物品不重置 getTs/version 或收藏贴获得时间。
+// 重复授予唯一物品时不能重置获得时间或版本。
 fn grant_gallery_item(
     state: &mut PlayerState,
     package: Option<&Package>,

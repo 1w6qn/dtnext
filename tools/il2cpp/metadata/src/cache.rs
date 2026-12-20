@@ -34,7 +34,6 @@ fn index(slot: &Slot) -> usize {
 }
 
 impl PersistentIndex {
-    /// 在创建此索引的元数据上精确查找。重名结果按定义表原顺序返回。
     pub fn lookup(&self, md: &Metadata, name: &str) -> Vec<usize> {
         let pool = md.strings();
         let target = key("", name);
@@ -121,7 +120,6 @@ impl PersistentIndex {
     }
 }
 
-/// 加载或按需重建全名索引。第二个返回值表示命中已经校验的磁盘缓存。
 pub fn load(md: &Metadata, dir: &Path) -> Result<(PersistentIndex, bool)> {
     let pool = md.strings();
     let count = md.types().len();

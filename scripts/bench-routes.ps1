@@ -1,21 +1,5 @@
 #requires -Version 7.0
-# Load test: 500 dev players on one server, mixed endpoints.
-# Each invocation gets a fresh child of -LogDir. Existing directories are never emptied.
-#
-# Two modes:
-# - frozen (default): server clock frozen at 1700000000, so responses cache per
-#   (ts, version) and the run measures cache-hit latency. Checks the M1 multi-player
-#   gate: syncData p99 <= -ThresholdMs (default 20ms), failed = 0.
-# - -RealTime: no frozen_time; every second the passive building tick runs and the
-#   per-(ts, version) caches miss. Use -Rate to emulate a realistic client polling
-#   frequency. Latency is reported as INFO (not gated) because the frozen-time gate
-#   is defined on cache hits.
-#
-# Usage:
-#   pwsh -NoProfile -File scripts/bench-routes.ps1 -SeedSave "<test-player.json>"
-#   ... -Players 500 -Warmup 5 -Duration 10 -Connections 64
-#   ... -Mix config/bench/building-mixed.json -ThresholdMs 20 -BuildingThresholdMs 20
-#   ... -Mix config/bench/building-realtime.json -RealTime -Rate 1000
+# 冻结时钟测缓存命中延迟。实时时钟会触发周期结算，延迟只报告、不设门槛。
 param(
     [string]$Exe = "target/release/dtnext.exe",
     [string]$BenchExe = "target/release/dtnext-bench.exe",

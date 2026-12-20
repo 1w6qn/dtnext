@@ -1,20 +1,12 @@
-//! 管理面后端抽象。管理线程通过本 trait 访问分片，不持有玩家状态。
-//!
-//! 实现方在 dtnext-bin（桥接 ShardRouter 的控制通道）。本 crate 不依赖 dtnext-shard，
-//! 便于 HTTP/鉴权层独立编译与审查。
-
 use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_ops::read_timing::PartitionTiming;
 use std::fmt;
 
-/// 单个分片的只读统计。
 #[derive(Debug, Clone, Default)]
 pub struct ShardStat {
     pub id: usize,
     pub players: usize,
-    /// 状态库是否可用（打开失败时 shard 仍运行但无持久化）。
     pub store_ok: bool,
-    /// 当前 WAL 字节数（粗略，用于概览）。
     pub wal_bytes: u64,
 }
 
@@ -31,7 +23,6 @@ pub struct PlayerList {
     pub total: usize,
 }
 
-/// 玩家元信息（不含分区内容）。
 #[derive(Debug, Clone)]
 pub struct PlayerMeta {
     pub uid: String,
@@ -40,7 +31,6 @@ pub struct PlayerMeta {
     pub partitions: Vec<String>,
 }
 
-/// 外部抓包上报的单条记录（`POST /admin/v1/capture/ingest`）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct CaptureIngestItem {
@@ -60,7 +50,6 @@ pub struct CaptureIngestItem {
     pub note: Option<String>,
 }
 
-/// 一次外部抓包上报。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct CaptureIngest {
@@ -69,7 +58,6 @@ pub struct CaptureIngest {
     pub items: Vec<CaptureIngestItem>,
 }
 
-/// 后端错误：分片不可用、超时等。
 #[derive(Debug, Clone)]
 pub struct BackendError(pub String);
 
@@ -107,7 +95,6 @@ pub struct PartitionRead {
     pub timing: Option<PartitionTiming>,
 }
 
-/// 管理面后端。实现方负责有界调用与背压。
 #[allow(async_fn_in_trait)]
 pub trait Backend: Send + Sync {
     async fn shard_count(&self) -> usize;
@@ -115,7 +102,6 @@ pub trait Backend: Send + Sync {
     async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError>;
     async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
-    /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
     async fn read_partition(
         &self, uid: &str, key: &str, now: i64, trace_id: Option<&str>,
     ) -> Result<PartitionRead, BackendError>;
@@ -200,13 +186,9 @@ pub trait Backend: Send + Sync {
         mode: SaveImportMode,
     ) -> Result<SaveImport, SaveImportError>;
 
-    /// 服务端 HTTP 抓包（内存环，最新优先）+ 环统计。
     async fn capture_list(&self, query: CaptureQuery) -> CapturePage<CaptureSummary>;
     async fn capture_export(&self) -> CapturePage<CaptureRecord>;
-    /// 单条抓包详情（含 body）；序号已滑出环时返回 None。
     async fn capture_get(&self, seq: u64) -> Option<CaptureRecord>;
-    /// 清空抓包环，返回清除条数（只影响内存，不是游戏状态写入）。
     async fn capture_clear(&self) -> usize;
-    /// 外部抓包上报（例如官方客户端进程内的抓包代理），返回写入条数。
     async fn capture_ingest(&self, batch: CaptureIngest) -> usize;
 }

@@ -1,7 +1,6 @@
 use super::*;
 
-/// Supplied by a future trusted local caller, never deserialized from a request.
-/// Room status includes pending commits; unknown status must not authorize.
+// 只采信本地房间状态，含待提交操作。状态未知时不得授权。
 pub struct LocalSoloOwner<'a> {
     pub owner: &'a str,
     pub is_local_own_session: bool,
@@ -29,7 +28,6 @@ pub enum CoinEditError {
     InvalidCoin,
 }
 
-/// Immutable intent; does not contain private run tokens and has no write API.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PreparedCoinEdit {
     pub before: CoinEditPin,
@@ -163,8 +161,7 @@ pub fn prepare_solo_coin_edit(
     if &before != expected {
         return Err(CoinEditError::Stale);
     }
-    // Use only the conservative native byte-size coin bound. Never modify the
-    // original pause receipt, and never claim the resulting resume is unchanged.
+    // 按原生字节范围限制金币，保留原始暂停回执。
     let coin = raw
         .pointer_mut("/economy/coin")
         .ok_or(CoinEditError::Missing)?;
@@ -176,8 +173,7 @@ pub fn prepare_solo_coin_edit(
     })
 }
 
-/// Verify a candidate separately from the original pause receipt. This does
-/// not commit it or authorize the caller to resume or write a real save.
+// 预览只校验副本，不授权恢复或写入存档。
 pub fn verify_prepared_coin_candidate(
     state: &mut PlayerState,
     package: &Package,
@@ -214,8 +210,7 @@ pub fn verify_prepared_coin_candidate(
     Ok(())
 }
 
-// The trusted desktop management route accepts only a paused round; the
-// original resume receipt remains untouched and a deliberate edit is auditable.
+// 管理端仅可编辑暂停回合，保留原始恢复回执和操作记录。
 pub struct PausedRoundValues {
     pub round: u8,
     pub revision: String,
@@ -328,7 +323,6 @@ pub fn edit_paused_round(
     } else {
         staged.set_i64(&[a,b,c,d,"hp"], value).map_err(|_| CoinEditError::Missing)?;
     }
-    // Journal only the last explicit action; never claim an untouched resume.
     staged.set_value(&["dnExt","autochess","lastLocalRoundEdit"], json!({
         "activity": activity, "version": version, "round": current.round, "at": now,
         "field": field, "before": before, "after": value,

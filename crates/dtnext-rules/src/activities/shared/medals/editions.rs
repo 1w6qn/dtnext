@@ -1,5 +1,3 @@
-//! 活动期次、首开参数与勋章表的模板选择。
-
 use dtnext_rules_core::medal::edition_params;
 use dtnext_rules_core::mission::activity_group;
 use super::*;

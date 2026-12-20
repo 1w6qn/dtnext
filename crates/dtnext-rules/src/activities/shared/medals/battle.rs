@@ -1,5 +1,3 @@
-//! 从战报识别活动窗口、单场达成条件与累计进度。这里不读取或写入玩家存档。
-
 use dtnext_data::Package;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
@@ -137,7 +135,6 @@ fn activity_cumulative_gate(
         .unwrap_or(false)
 }
 
-/// 参数里的关卡清单（分号分隔）是否包含本场关卡；清单为空视为不限关卡。
 fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
     let list = split_stat_list(spec);
     list.is_empty() || list.iter().any(|want| want == stage_id)
@@ -150,7 +147,6 @@ fn exact_battle_stat(stats: &Value, event: &str) -> i64 {
         .fold(0, i64::saturating_add)
 }
 
-/// enemyStats 里指定敌人（可分号多个，空 = 全部）与计数器类型的计数之和。
 fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &str) -> i64 {
     let Some(rows) = enemy_stats.as_array() else {
         return 0;
@@ -202,7 +198,6 @@ fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
     native.max(enemy_stat_value(enemy_stats, enemy_ids, "fall_down"))
 }
 
-/// extraBattleInfo 里指定统计名（可分号多个）的计数之和；兼容裸键与战报复合键。
 fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
     let Some(map) = extra_info.as_object() else {
         return 0;
@@ -235,13 +230,7 @@ fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
     sum
 }
 
-/// extraBattleInfo 里键名包含指定片段的计数之和（战报键是复合键，参数给的是裸 id）。
-///
-/// 【读码/实测样本】客户端战报 `battleData.stats.extraBattleInfo` 的键是「统计类型,参数」
-/// 复合键（实测样本 `KILL_COUNT,char_4123_ela`，见 D:/develop/DoctorateTs/data/battledata.json:169），
-/// 而勋章 UnlockParam 里给的是裸装置/统计 id（如 `trap_025_prison`、`dsshell_overlapped`）。
-/// 参考实现 DoctoratePy 对同一字段用「参数是键的子串」聚合（server/mission.py:380-399 的 `args in k`），
-/// 本引擎沿用该口径：命中所有键名包含 needle 的条目并求和（缺键 = 0）。
+// 战报用「统计类型,参数」复合键，勋章参数只给裸 ID。沿用 DoctoratePy 的子串匹配，缺键计零。
 fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
     let Some(map) = extra_info.as_object() else {
         return 0;
@@ -256,7 +245,6 @@ fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
         .sum()
 }
 
-/// enemyStats 里 (敌人 id, 计数类型) 都命中的第一行计数值；缺行 = 0。
 fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i64 {
     let Some(rows) = enemy_stats.as_array() else {
         return 0;
@@ -278,7 +266,6 @@ fn enemy_stat_row(enemy_stats: &Value, enemy_id: &str, counter_type: &str) -> i6
     0
 }
 
-/// enemyStats 里是否出现过指定敌人 id（忽略计数类型；KillSurvive 用）。
 fn enemy_stat_hit(enemy_stats: &Value, enemy_id: &str) -> bool {
     let Some(rows) = enemy_stats.as_array() else {
         return false;

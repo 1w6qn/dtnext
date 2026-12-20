@@ -1,52 +1,4 @@
-//! APK zip container rewriting, alignment and hashing.
-//!
-//! The official APK is ~1.5 GB and contains entries with `ZIP64`, stored
-//! (already compressed assets) and deflated members. We must not recompress
-//! stored members (their digest and size are part of the game's own integrity
-//! checks) and must preserve every member byte-for-byte except the ones we
-//! replace, so this module copies entries one at a time and hashes the copied
-//! payload while streaming.
-//!
-//! Reference behaviour (`build.py::build_game`):
-//! * drop `META-INF/*.SF|*.RSA|*.DSA|*.EC|MANIFEST.MF` — the old signature is
-//!   invalid after repacking and must not survive;
-//! * patch `AndroidManifest.xml`, `resources.arsc`, add `res/xml/...`,
-//!   `res/raw/...`, append `classesN.dex` and `assets/arklocal/module.apk`
-//!   (stored, not deflated);
-//! * record `sha256` of every member and verify them after the final zip is
-//!   written;
-//! * run `zipalign -p 4` semantics: the *uncompressed data* of every entry must
-//!   be 4-byte aligned (stored entries matter; deflated ones are aligned by
-//!   padding the local header extra field).
-//!
-//! `zip` 2.x's `ZipWriter` writes entries sequentially; for stored entries the
-//! local header extra field can be padded to reach the wanted alignment, while
-//! the central directory must carry the same extra length. Implement alignment
-//! as a second pass over the already-written file (rewrite header extra fields
-//! and fix offsets) only if the single-pass approach cannot express it.
-//!
-//! ## Implementation notes
-//!
-//! The container is handled by a small hand-written ZIP parser/writer instead
-//! of `zip`'s streaming API for three reasons:
-//!
-//! * the repacker needs exact control over the local header extra field, which
-//!   is where `zipalign` puts its padding, and over the central directory
-//!   values that must stay in sync with it;
-//! * the source APK may use `ZIP64` records (`0xFFFFFFFF`/`0xFFFF` sentinels
-//!   plus the `0x0001` extra field and the ZIP64 end-of-central-directory
-//!   record) for members/offsets above the 32-bit limits;
-//! * copying compressed member bytes verbatim (never recompressing stored
-//!   assets) has to be observable, so the writer emits local headers itself.
-//!
-//! Alignment is a *second, independent pass* (`align`) that re-emits the
-//! archive with padding bytes appended to each local header extra field. This
-//! matches `zipalign`: it never deflates/recompresses and never touches member
-//! payloads, so its output is a valid unsigned APK that can go straight to the
-//! signer. Like `zipalign -p 4` this module aligns the data offset of *every*
-//! entry (including deflated ones, which keeps `data_offset % 4 == 0`
-//! verifiable for the whole archive) but it deliberately does not implement the
-//! `-p` page (4096-byte) alignment of stored `.so` files.
+//! Copy compressed payloads verbatim. Alignment may change local headers and offsets only.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -60,10 +12,8 @@ use flate2::write::DeflateEncoder;
 use flate2::{Compression, Decompress, FlushDecompress, Status};
 use sha2::{Digest, Sha256};
 
-/// How a member added by the repacker is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddEntry {
-    /// Deflate like a normal asset.
     Deflated { name: String, data: Vec<u8> },
     /// Store uncompressed (APKs need this for nested `.apk`/already-compressed
     /// payloads so the game can mmap them; also what `build.py` does for
@@ -80,31 +30,20 @@ impl AddEntry {
     }
 }
 
-/// What to change while rewriting the source zip.
 #[derive(Debug, Default, Clone)]
 pub struct RewriteSpec {
-    /// Remove `META-INF/MANIFEST.MF`, `META-INF/*.SF`, `*.RSA`, `*.DSA`, `*.EC`.
     pub drop_signatures: bool,
-    /// Replace the payload of existing members (missing names are an error).
     pub replacements: BTreeMap<String, Vec<u8>>,
-    /// Append new members after the copied ones, in this order.
     pub additions: Vec<AddEntry>,
 }
 
-/// sha256 of one member payload, recorded for post-build verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberDigest {
     pub name: String,
-    /// Lowercase hex.
     pub sha256: String,
     pub size: u64,
-    /// Whether the member is stored (uncompressed) in the output.
     pub stored: bool,
 }
-
-// ---------------------------------------------------------------------------
-// ZIP on-disk constants
-// ---------------------------------------------------------------------------
 
 const LOCAL_HEADER_SIG: u32 = 0x0403_4b50;
 const CENTRAL_HEADER_SIG: u32 = 0x0201_4b50;
@@ -130,10 +69,6 @@ const CHUNK_SIZE: usize = 256 * 1024;
 const DEFAULT_VERSION_MADE_BY: u16 = 0x031E;
 /// 1980-01-01 00:00, the smallest valid DOS timestamp.
 const DEFAULT_MOD_DATE: u16 = 0x0021;
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 /// Copy `src` to `dst`, applying the spec, and return the digest of every member.
 ///
@@ -262,7 +197,6 @@ pub fn rewrite(src: &Path, dst: &Path, spec: &RewriteSpec) -> Result<Vec<MemberD
     })
 }
 
-/// Align every entry's data to `alignment` bytes, `zipalign -p` semantics.
 pub fn align(src: &Path, dst: &Path, alignment: u32) -> Result<()> {
     if alignment == 0 {
         bail!("alignment must be non-zero");
@@ -285,7 +219,6 @@ pub fn align(src: &Path, dst: &Path, alignment: u32) -> Result<()> {
     })
 }
 
-/// Return an error unless every entry is aligned to `alignment`.
 pub fn check_alignment(apk: &Path, alignment: u32) -> Result<()> {
     if alignment == 0 {
         bail!("alignment must be non-zero");
@@ -321,7 +254,6 @@ pub fn check_alignment(apk: &Path, alignment: u32) -> Result<()> {
     )
 }
 
-/// List member names in central-directory order.
 pub fn list_members(apk: &Path) -> Result<Vec<String>> {
     let archive = Archive::open(apk)?;
     Ok(archive
@@ -331,7 +263,6 @@ pub fn list_members(apk: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Read one member payload fully into memory.
 pub fn read_member(apk: &Path, name: &str) -> Result<Vec<u8>> {
     let mut archive = Archive::open(apk)?;
     let index = archive
@@ -377,7 +308,6 @@ pub fn read_member(apk: &Path, name: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// Verify that `apk` still contains `expected` (from a previous rewrite).
 pub fn verify_members(apk: &Path, expected: &[MemberDigest]) -> Result<()> {
     let mut archive = Archive::open(apk)?;
     let mut index: HashMap<String, usize> = HashMap::with_capacity(archive.entries.len());
@@ -425,7 +355,6 @@ pub fn verify_members(apk: &Path, expected: &[MemberDigest]) -> Result<()> {
     Ok(())
 }
 
-/// Lowercase hex sha256 of a whole file.
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = BufReader::with_capacity(
         CHUNK_SIZE,
@@ -444,10 +373,6 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     }
     Ok(hex::encode(hasher.finalize()))
 }
-
-// ---------------------------------------------------------------------------
-// Parsed representation of an existing archive
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 struct Entry {
@@ -816,13 +741,8 @@ fn apply_zip64_extra(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Streaming payload hashing
-// ---------------------------------------------------------------------------
-
 struct PayloadDigest {
     sha256: String,
-    /// Uncompressed size.
     size: u64,
     crc32: u32,
 }
@@ -975,7 +895,6 @@ fn inflate_stream(
     Ok(())
 }
 
-/// Copy `size` already-compressed bytes from `file` into `out` verbatim.
 fn copy_raw(file: &mut BufReader<File>, offset: u64, size: u64, out: &mut OutputZip) -> Result<()> {
     file.seek(SeekFrom::Start(offset))?;
     let mut remaining = size;
@@ -988,10 +907,6 @@ fn copy_raw(file: &mut BufReader<File>, offset: u64, size: u64, out: &mut Output
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Writing a new archive
-// ---------------------------------------------------------------------------
 
 /// Everything the writer needs to emit a local header and a central directory
 /// record for one member.
@@ -1202,7 +1117,6 @@ impl OutputZip {
         Ok(())
     }
 
-    /// Emit the central directory and end-of-central-directory records.
     fn finish(&mut self, archive_comment: &[u8]) -> Result<()> {
         if archive_comment.len() > u16::MAX as usize {
             bail!(
@@ -1257,10 +1171,6 @@ impl OutputZip {
         Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
 
 /// Drop rules for the previous (invalidated) APK signature.
 ///

@@ -1,16 +1,5 @@
 use super::*;
 
-/// 对待处理的 DICE 事件选择离开或重掷。
-///
-/// 官服抓包覆盖两种选择。
-/// - LEAVE：把 result.mutation 写进 troop.chars[instId].charBuff、result.reward 逐件发放，
-///   按事件 index 移除 DICE；剩余 pending 非空 → PENDING，否则 WAIT_MOVE。
-/// - REROLL：仅 rerollCount>0 且 module.dice.count>0；count-1、旧 result 进 _history、
-///   同 index 同规则组重投、rerollCount-1、保持 PENDING。
-///
-/// REROLL 与生成器共用 roll_dice_result（同组重投、按 DicePointMax 档位重选、
-/// 重新生成 mutation/virtue，旧 reward 原样保留）；成功重投后写 run 级 diceRerollUsed。
-/// LEAVE 同时把 result.virtue 登记进 current.buff.squadBuff（M 子项：启示生效）。
 pub fn dice_choice(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -66,8 +55,6 @@ pub fn dice_choice(
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
             }
-            // 启示（result.virtue 是 string[]）：登记到 current.buff.squadBuff，
-            // 客户端战斗内读取；同 id 只登记一次（叠层规则无抓包，WEAK）。
             if let Some(virtues) = old_result.get("virtue").and_then(Value::as_array) {
                 let mut buff = current
                     .get("buff")
@@ -196,7 +183,6 @@ pub fn dice_choice(
                     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
                 }
             }
-            // DICE_POINT 奖励改 module.dice.count、CAPSULE 改 buff，均属 current 兄弟节点。
             if current.get("module") != module_before.as_ref() {
                 if let Some(module) = current.get("module").cloned() {
                     state.set_value(&["rlv2", "current", "module"], module)?;
@@ -251,7 +237,6 @@ pub fn dice_choice(
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
             dice["rerollCount"] = json!((reroll_count - 1).max(0));
-            // 「自我审视」是本局限一次的能力：用过即写 run 级标记（随 player 持久化）。
             event["content"]["dice"] = dice;
             let mut pending = pending.to_vec();
             pending[0] = event;
@@ -281,9 +266,6 @@ pub fn dice_choice(
     }
 }
 
-/// 把 DICE result.mutation 写进对局 troop：chars 是 troop.chars 的 instId 字符串键。
-///
-/// 每名干员最多一种排异（参考实现 buff.ts gainMutation）；charBuff 非空时跳过（WEAK）。
 fn apply_dice_mutation(
     state: &mut PlayerState,
     current: &mut Value,
@@ -337,7 +319,6 @@ fn apply_dice_mutation(
     Ok(changed)
 }
 
-/// module.dice.id → Dice.DiceFaceCount；读不到时按官方抓包常见值 6 面回退（WEAK）。
 pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
     if dice_id.is_empty() {
         return 6;
@@ -368,10 +349,8 @@ pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 
     6
 }
 
-/// DiceResultShowType：1=排异、2=启示（schema enum__Torappu_DiceResultShowType）。
 const DICE_SHOW_MUTATION: i64 = 1;
 const DICE_SHOW_VIRTUE: i64 = 2;
-/// DiceResultClass.VERYBAD：排异人数 2（其余 1）。
 const DICE_CLASS_VERYBAD: i64 = 0;
 /// 「自我审视」outbuff：进入新区域灯火检定每场一次的重掷能力。
 const DICE_REROLL_BUFF: &str = "rogue_2_outbuff_36";
@@ -416,7 +395,6 @@ pub(super) fn challenge_group(current: &Value, group: &str) -> Option<String> {
     }
 }
 
-/// 场景选项 → DiceChoices 组（WISH：choice_ro2_wish_1..7 → g8）。
 pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Option<String> {
     let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
     let choices = module.table("Dice")?.list("DiceChoices")?;
@@ -431,7 +409,6 @@ pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Opti
     None
 }
 
-/// 本局是否仍可「自我审视」重掷：outbuff_36 已解锁且 run 级标记未用。
 pub(super) fn free_reroll_available(unlocked: Option<&Value>, player: &Value) -> bool {
     if !buff_unlocked(unlocked, DICE_REROLL_BUFF) {
         return false;
@@ -442,7 +419,6 @@ pub(super) fn free_reroll_available(unlocked: Option<&Value>, player: &Value) ->
         .unwrap_or(false)
 }
 
-/// module.dice.id（空串 = 尚未拿到骰子，按 6 面回退）。
 fn current_dice_id(current: &Value) -> String {
     current
         .get("module")
@@ -476,7 +452,6 @@ fn mutation_candidates(current: &Value) -> Vec<String> {
     out
 }
 
-/// 排异池：CharBuffData 中 BuffType==MUTATION(1) 的 id（19 号 EVOLUTION 不抽）。
 fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
     let Some(rows) = detail.list("CharBuffData") else {
         return Vec::new();
@@ -496,7 +471,6 @@ fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
     out
 }
 
-/// 启示池：SquadBuffData 全部 id（rogue_2_virtue_1..14）。
 fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
     let Some(rows) = detail.list("SquadBuffData") else {
         return Vec::new();
@@ -548,14 +522,7 @@ pub(super) fn grant_immediate_virtues(
         owned.extend(pick_n(seed(now, theme, source), &pool, count).into_iter().map(Value::String));
     }
 }
-/// 统一投点 + 档位选择 + 效果生成。
-///
-/// - 面数：module.dice.id → DiceFaceCount（空 id 回退 6）；
-/// - 档位：组内 DicePointMax 升序取第一个 roll<=max（19/19 抓包），无候选回退最大档；
-/// - 效果：MUTATION 按 DiceResultClass 取 1/2 名未排异干员 + 同事件共用一个排异 id；
-///   VIRTUE 从启示池抽 1 个（result.virtue 为 string[]）。
-///
-/// 首掷用 dice|<seq>，重掷用 dice-reroll|<index>|<hist>|<group> 区分种子。
+/// 19 份抓包均命中首个覆盖骰点的 DicePointMax 档位。同一事件的排异共用一个 ID。
 pub(super) fn roll_dice_result(
     pkg: &Package,
     theme: &str,

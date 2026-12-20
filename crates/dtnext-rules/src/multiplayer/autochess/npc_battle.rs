@@ -1,9 +1,4 @@
-//! Developer-only contract for an independently simulated Stronghold NPC.
-//!
-//! Deliberately not mounted into any lobby, protocol, save or matchmaking
-//! endpoint. A production adapter needs a verified local asset extractor,
-//! complete native-engine parity and a private opt-in room before using it.
-//! The ordinary Unity seat's client wave list is not an authoritative source.
+// 独立 NPC 仅供离线验证。普通席位的客户端波次不能作为服务端结算依据。
 
 #[cfg(feature = "stronghold-npc-lab")]
 pub mod empty_board;
@@ -52,8 +47,7 @@ pub struct OwnedUnit {
     pub equipment: Vec<String>,
 }
 
-/// Read from local, same-release content by the server adapter. Runtime
-/// packets and client report data do not implement this interface.
+// 只接收同版本的本地内容，不能从网络包或战报构造。
 pub trait LocalLevelContent {
     fn resolve_round(&self, release: &Release, level: &str) -> Option<LevelContent>;
 }
@@ -68,9 +62,7 @@ pub struct LevelContent {
     pub native_spawns: Vec<NativeSpawn>,
 }
 
-/// A fragment from a same-release local level extractor, in native expanded
-/// wave order. Ticks are already normalized by the extractor; this does not
-/// decode Unity route, delay or interval fields.
+// 输入已按原生展开顺序排列并归一化时间，不在此解码 Unity 的路线与等待字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaveFragment {
     pub enemy_key: String,
@@ -79,9 +71,7 @@ pub struct WaveFragment {
 }
 
 impl LevelContent {
-    /// Preserve the native fragment order while assigning one-based local
-    /// ordinals. The battle engine can later sort by time without changing
-    /// the identities consumed by cooperative settlement.
+    // 先按片段顺序分配序号，避免按时间排序改变联防结算所用的身份。
     pub fn from_wave_fragments(
         release: Release,
         level: String,
@@ -130,9 +120,7 @@ impl LevelContent {
     }
 }
 
-/// An authenticated room is expected to build this from its own owned board
-/// and round clock, not from packet-provided arrays. It includes no user UID,
-/// login token, replay or precomputed result.
+// 棋盘和时钟由房间提供，不能采信客户端传入的阵容或预计算结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcBoard {
     pub round: RoundKey,
@@ -197,8 +185,7 @@ impl BattleSpec {
     pub fn board(&self) -> &NpcBoard { &self.board }
 }
 
-/// Implemented by a version-verified, deterministic local engine. No wire
-/// handler can inject an outcome. A missing evaluator is not a win or a leak.
+// 缺少确定性的同版本模拟器时，不能推定胜利或漏怪。
 pub trait ServerEvaluator {
     fn evaluate(&self, spec: &BattleSpec) -> Result<Vec<EnemyResolution>, Failure>;
 }

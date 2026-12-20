@@ -1,5 +1,3 @@
-//! 普通战斗的活动接入。开战时冻结选择，结算时按凭证恢复期次与战报策略。
-
 use dtnext_data::Package;
 use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
@@ -310,7 +308,6 @@ impl<'a> Activities<'a> {
     }
 }
 
-/// 通过演习与入口校验后才进入普通结算。掉落、信赖和到账后进度共享本场判定。
 pub(super) struct Battle<'a> {
     activities: Activities<'a>,
     stage: &'a StandardBattleStage,

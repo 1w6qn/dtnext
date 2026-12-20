@@ -1,7 +1,3 @@
-//! 大厅界面预设：按原生 UpdateFlag 隔离字段组，先校验再写入。
-//!
-//! 编辑非当前预设只修改预设；切换当前预设时才完整校验并应用外观。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_state::{ObjectRow, PlayerState};
@@ -163,7 +159,6 @@ struct ValidatedProfile {
     special: bool,
 }
 
-/// 单秘书与轮换预设使用同一套干员、模板和皮肤拥有权校验。
 pub(crate) fn secretary_profile(
     state: &mut PlayerState,
     package: &Package,
@@ -341,7 +336,6 @@ fn apply_selected(
     Ok(changed)
 }
 
-/// 先完整校验预设，再切换 current 和全局显示；未知 id 保持幂等空操作。
 pub fn set_current(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -364,8 +358,7 @@ pub fn set_current(
     validate_background(state, package, &background)?;
     validate_theme(state, package, &theme)?;
     let mut catalog = OwnedAppearance::read(state, package)?;
-    // V080 presets only contain background, theme and slots. Preserve global
-    // secretary when applying one; continue honoring explicit older data.
+    // V080 预设不含秘书，只有旧档显式指定时才覆盖全局秘书。
     let profile = preset.get("profile").filter(|value| !value.is_null())
         .map(|_| preset_profile(&mut catalog, preset)).transpose()?;
     let slots = preset
@@ -417,9 +410,7 @@ fn find_compatible_preset(
         .map(|(_, id)| id.clone())
 }
 
-/// PC uses the current preset to initialize the home background, theme and
-/// assistant editors. Recover a missing/dangling selection without replacing
-/// existing presets or changing the player's current appearance.
+// PC 从当前预设初始化背景、主题和助理编辑器。修复悬空引用时应保留现有外观。
 pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
     crate::onboarding::recover_appearance(state, package)?;
     if state.get_str(&["charRotation", "current"]).is_some_and(|id| {
@@ -495,7 +486,6 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     state.set_value(&["charRotation"], rotation)?;
     Ok(())
 }
-/// 新建预设使用内容包默认值与玩家实际拥有的干员实例，不切换 current。
 pub fn create_preset(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -530,7 +520,6 @@ pub fn create_preset(
     Ok(inst_id)
 }
 
-/// 当前预设不能删除；未知预设保持幂等空操作。
 pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> Result<bool, RuleError> {
     let rotation = rotation_value(state)?;
     let exists = rotation
@@ -546,7 +535,6 @@ pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> Result<bool, R
     Ok(state.remove_value_with_delta(&["charRotation", "preset", preset_id])?)
 }
 
-/// 按原生位标志编辑；未选中的字段组即使有默认值也不会被读取或写入。
 pub fn update_preset(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -648,7 +636,6 @@ pub fn update_preset(
             preset.insert("slots".to_string(), Value::Array(slots));
         }
     }
-    // 到此所有内容、拥有权、容量和类型校验都已完成，之前只操作本地克隆。
     let is_current = rotation.get("current").and_then(Value::as_str) == Some(preset_id);
     let mut changed = preset != original;
     if changed {

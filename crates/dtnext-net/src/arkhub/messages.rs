@@ -7,10 +7,8 @@ pub const PING: u32 = 1;
 pub const PONG: u32 = 2;
 /// 登录与重连共用的 MainID（`MsgNotGamePlay`）。
 pub const LOGIN_MAIN_ID: u32 = 4;
-/// 以下 83 个玩法 SubID 所属的 MainID（`MsgGamePlay`）。
 pub const GAMEPLAY_MAIN_ID: u32 = 8;
 
-// 登录与重连的 SubID（MainID 4）。
 pub const USER_LOGIN_REQ: u64 = 4001;
 pub const USER_LOGIN_RESP: u64 = 4002;
 pub const USER_RECONNECT_REQ: u64 = 4003;
@@ -20,7 +18,6 @@ pub const LOGIN_RESP: u64 = USER_LOGIN_RESP;
 pub const RECONNECT_REQ: u64 = USER_RECONNECT_REQ;
 pub const RECONNECT_RESP: u64 = USER_RECONNECT_RESP;
 
-// ActArkhubGamePlayProtocol.Base<TData>.SubID（MainID 8，保留完整 64 位）。
 pub const CHECK_VERSION_REQ: u64 = 0x0001_59f8_a2fc_3d89;
 pub const CHECK_VERSION_RESP: u64 = 0x0001_59f8_a2fc_79f4;
 pub const MOVE_REQ: u64 = 0x0002_c89b_38b3_2a34;

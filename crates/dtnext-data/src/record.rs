@@ -1,5 +1,3 @@
-//! 按 schema 字段名读取 FlatBuffers 和已校验的自定义内容记录。
-//!
 //! 字段访问直接借用 mmap 或自定义内容中的值。FlatBuffers 按不可信字节读取，
 //! 越界时返回 None。
 
@@ -137,13 +135,8 @@ impl<'a> Record<'a> {
         value.table(class, self.schema)
     }
 
-    /// 嵌套整数向量（schema 类型 `vec:list_int` / `vec:list_uint` / `vec:list_long` 等），
-    /// 读成按行的 `Vec<Vec<i64>>`（如 gamedata_const 的 `MaxLevel` / `CharacterExpMap` /
-    /// `EvolveGoldCost`：外层是稀有度或阶段，内层是逐级数值）。
-    ///
-    /// 官方数据把内层 `List<int>` 展开成「只有一个向量字段的子表」：外层向量元素是
-    /// uoffset 指向该子表，子表首个 i32 是 soffset（vtable 可能在子表之后，故 soffset
-    /// 允许为负），vtable 的 slot 4 给出「向量字段」的相对偏移，再按标准 uoffset 读向量。
+    /// 内层整数列表存放在只有一个向量字段的子表中。
+    /// vtable 可在子表之后，因此 soffset 必须按有符号数读取。
     pub fn int_lists(&self, name: &str) -> Option<Vec<Vec<i64>>> {
         let (value, field) = self.field_value(name)?;
         let (inner, width) = int_list_type(&field.ty)?;
@@ -339,7 +332,6 @@ enum ListSource<'a> {
     },
 }
 
-/// 内容向量的只读视图。
 #[derive(Clone, Copy)]
 pub struct List<'a> {
     source: ListSource<'a>,
@@ -393,10 +385,7 @@ impl<'a> List<'a> {
         })
     }
 
-    /// 由「向量起点」（长度字段所在位置）直接构造表向量视图。
-    ///
-    /// 字典容器的值是 list<表> 时，索引记录的是该 list 的向量起点（不是字段槽位，
-    /// 也不是首元素表），因此需要这条入口读 dict→list 的嵌套记录。
+    /// 字典里的列表偏移指向向量长度字段。
     pub(crate) fn from_vector(
         buf: &'a [u8],
         vec_pos: usize,
@@ -416,7 +405,6 @@ impl<'a> List<'a> {
         })
     }
 
-    /// 从索引指向的 FlatBuffer 字符串向量起点建立只读视图。
     pub(crate) fn from_string_vector(
         buf: &'a [u8], vec_pos: usize, schema: &'a Schema,
     ) -> Option<Self> {
@@ -578,7 +566,6 @@ impl<'a> ValueRef<'a> {
     }
 }
 
-/// 校验自定义记录的字段与类型，错误包含记录内的字段或数组元素路径。
 pub(crate) fn validate_json_record(value: &Value, class: &ClassDef, schema: &Schema) -> Result<()> {
     JsonValidator {
         schema,

@@ -1,4 +1,3 @@
-//! 形艺特辑：候选态校验与编码完成后写版本化分区收据，再发布状态。
 use super::*;
 use crate::player_ops::gallery::GalleryUpdate;
 use dtnext_rules::gallery;

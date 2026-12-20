@@ -1,5 +1,3 @@
-//! 「孤星」专项调查、技术转化与客户端活动状态。
-
 use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

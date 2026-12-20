@@ -1,5 +1,3 @@
-//! 战斗与剧情通关后，先推进主线推荐指针，再按活动期次补建后继关卡。
-
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{stage_conditions_satisfied, UnlockIndex, DUNGEON};
 use dtnext_state::PlayerState;
@@ -20,11 +18,7 @@ pub(super) fn on_stage_clear(
     scan_unlock_chain(state, package, stage_id, rank, now)
 }
 
-/// 在真实通关状态写入后推进主线推荐指针；与关卡补建分开，避免「下关已存在」或
-/// 「本关没有 UnlockCondition 反向边」阻断指针推进。训练/剧情也按正 SlProgress 参与。
-///
-/// 只采用官方连续序号 r+1 的唯一候选：缺号不跨越、重复不猜选；未知旧指针与更靠后的
-/// 已有指针原样保留。候选还必须满足前置和开放窗口，零序号难度分支不映射到普通关。
+// 推进主线推荐与补建关卡分开，避免下关已存在或缺少反向边时停滞。SlProgress 必须唯一且连续。
 fn advance_main_stage_progress(
     state: &mut PlayerState,
     package: &Package,

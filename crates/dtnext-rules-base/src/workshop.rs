@@ -1,17 +1,5 @@
-//! 加工站房间 buff 供客户端展示，条件技能在合成时求值。
-//! 字段与中性值取自真实官服存档 `data/user/databases/1.json`（`rooms.WORKSHOP.slot_32.buff`）：
-//! `rate` 是**倍率**（中性 1）、`goldFree` 中性含 `W_EVOLVE: 0`、`apRate` 中性为
-//! `{all: {"2880000": 1}}`、`costFormula` 为 `null`、`fFix` 为 `{asRarity: {}}`。
-//! 九色鹿 activeBonus 只投影配置，计数保存在 building.status.workshop.bonus。
-//!
-//! 线格式的 `limit` / `from` / `reduction` / `change` / `cost` 均为 **raw AP**
-//! （360000/点）：客户端直接用 `Formula.moodCost`（内容包 `ApCost`，raw AP）比较
-//! `limit` / `from`；真实官服档 `account_syncStatus_res_1008` 的
-//! `costRe {type:"W_SKILL", from:720000, change:-360000}` 也是 2 点 / -1 点的 raw AP。
-//! 合成解析器内部仍以点为单位，投影时统一换算。
-//!
-//! 配方限定技能从合成规则派生 `costFormula`（有符号 raw AP）与 `frate`（中性为 1）。
-//! 条件技能依旧由合成规则处理。当前 PC DTO 未消费 `fFix`，保留旧档的中性形状，不写伪造值。
+//! 加工站 buff 只供显示，条件技能在合成时求值。客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
+//! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -37,7 +25,6 @@ pub fn enable_formula_wire(state: &mut PlayerState, now: i64) -> Result<(), Rule
     Ok(())
 }
 
-/// 中性投影（无进驻干员/无相关技能时与官方默认结构一致）。
 pub fn neutral_workshop_buff() -> Value {
     json!({
         "rate": {"all": 1, "W_EVOLVE": 1, "W_BUILDING": 1, "W_ASC": 1, "W_SKILL": 1},
@@ -55,7 +42,6 @@ pub fn neutral_workshop_buff() -> Value {
     })
 }
 
-/// `F_EVOLVE` → `W_EVOLVE`（官方配方 buffType 命名）。
 pub(crate) fn to_buff_type(target: &str) -> String {
     if target.starts_with("W_") {
         target.to_string()
@@ -68,7 +54,6 @@ fn buff_types(buff: &ActiveBuff) -> Vec<String> {
     buff.targets.iter().map(|t| to_buff_type(t)).collect()
 }
 
-/// 关键词之后的同一子句（到 `，,；;。` 或换行为止）。
 fn clause_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
     let start = description.find(anchor)? + anchor.len();
     let rest = &description[start..];
@@ -80,7 +65,6 @@ fn clause_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-/// 标签 `<@cc.vup>` / `<@cc.vdown>` / `<@cc.kw>` 内的数值（按出现顺序）。
 fn first_tag_number(text: &str, tag: &str) -> Option<f64> {
     let start = text.find(tag)? + tag.len();
     let rest = &text[start..];
@@ -88,7 +72,6 @@ fn first_tag_number(text: &str, tag: &str) -> Option<f64> {
     parse_number(&rest[..end])
 }
 
-/// `anchor` 之前最近的 `tag` 标签数值。
 fn tag_number_before(text: &str, anchor: &str, tag: &str) -> Option<f64> {
     let idx = text.find(anchor)?;
     let head = &text[..idx];
@@ -116,7 +99,6 @@ fn parse_number(raw: &str) -> Option<f64> {
     cleaned.parse::<f64>().ok()
 }
 
-/// `description` 里第一个带 `%` 的数值标签（返回小数，`vup` 正/`vdown` 负）。
 fn first_percent(text: &str) -> Option<f64> {
     let mut from = 0;
     while let Some(offset) = text[from..].find("<@cc.") {
@@ -141,12 +123,10 @@ fn first_percent(text: &str) -> Option<f64> {
     None
 }
 
-/// 单条技能对投影的贡献（就地修改 `out`）。
 fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     let description = buff.description.as_str();
     let types = buff_types(buff);
     let first_type = types.first().cloned().unwrap_or_default();
-    // 副产物概率倍率（条件/计数型另在结算处理，这里只投影固定值）。
     if let Some(clause) = clause_after(description, "副产品的产出概率") {
         if !clause.contains('每') && !(fixed_ap_cost && crystal_workshop_skill(&buff.buff_id)) {
             if let Some(percent) = first_percent(clause) {
@@ -162,13 +142,11 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
             }
         }
     }
-    // 龙门币手续费减免。
     if description.contains("减免龙门币消耗") {
         for target in &types {
             out["goldFree"][target.as_str()] = json!(1);
         }
     }
-    // 心情恢复（每 N 次加工没有产出副产品，恢复一次心情）。
     if description.contains("次加工没有产出副产品") {
         if let Some(pace) = tag_number_before(description, "次加工没有产出副产品", "<@cc.vup>")
         {
@@ -213,8 +191,6 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         }
         return;
     }
-    // 以下旧解析仅供未启用修正的状态/WAL 重放，保留历史投影。
-    // 心情消耗恒定为 X。
     if description.contains("心情消耗恒定为") {
         if let Some(cost) = first_tag_number(
             &description[description.find("心情消耗恒定为").unwrap_or(0)..],
@@ -224,7 +200,6 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         }
         return;
     }
-    // 以上配方全部除以 X（先于 ±change 判断）。
     if description.contains("全部除以") {
         let denominator = first_tag_number(
             &description[description.find("全部除以").unwrap_or(0)..],
@@ -240,7 +215,6 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         }
         return;
     }
-    // 心情消耗为 N 的配方全部 ±X（无「以上」）。
     if let Some(exact) = description.find("心情消耗为") {
         let limit = first_tag_number(&description[exact..], "<@cc.kw>");
         let change_at = description[exact..].find("全部").map(|i| i + exact);
@@ -267,7 +241,6 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     }
 }
 
-/// 无状态工具入口，按旧选档生成加工站投影（无相关技能 = 中性结构）。
 pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
     workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false, false, json!({}))
 }
@@ -398,7 +371,6 @@ fn active_bonus_projection(
     Value::Object(projected)
 }
 
-/// 重算所有加工站槽位的 `rooms.WORKSHOP[slotId].buff`；返回发生写入的槽位数。
 pub fn apply_workshop_projection(
     state: &mut PlayerState,
     package: &Package,

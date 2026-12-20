@@ -1,12 +1,9 @@
-//! 客户端编队槽位的解析和规范化。各玩法自行校验编队资格。
-
 use std::collections::BTreeSet;
 
 use crate::RuleError;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-/// 编队槽位（归一化后写回存档的形状，字段对齐客户端 PlayerSquadItem）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SquadSlot {
     pub char_inst_id: i64,
@@ -64,7 +61,7 @@ fn slot_templates(item: &Value) -> Result<Option<Value>, RuleError> {
     Ok(Some(Value::Object(normalized)))
 }
 
-/// 把请求里的 slots 数组解析成槽位（类型不符 → 400），保留有位置语义的 null 空槽。
+/// null 空槽有位置语义。
 pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
     let Some(items) = slots.as_array() else {
         return Err(RuleError::bad_request("slots 必须是数组"));
@@ -131,8 +128,7 @@ pub fn slot_json(slot: &SquadSlot) -> Value {
     Value::Object(map)
 }
 
-/// 出战编队干员实例 ID（请求格式：`{ slots: [{ charInstId }] }`）。
-/// 有序去重，历史重复槽位也只能累计一次信赖。
+/// 旧档可能有重复槽位，同一实例只累计一次信赖。
 pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
@@ -146,9 +142,6 @@ pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect()
 }
 
-/// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
-///
-/// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
 pub fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();

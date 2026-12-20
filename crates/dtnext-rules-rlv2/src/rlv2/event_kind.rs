@@ -1,5 +1,3 @@
-//! 地图、场景和传送区共用的客户端节点类型值。
-
 // 客户端 RoguelikeEventType 位标志（RoguelikeEventType.cs:9-79）。
 pub(super) const BATTLE_NORMAL: i64 = 1;
 pub(super) const BATTLE_ELITE: i64 = 2;

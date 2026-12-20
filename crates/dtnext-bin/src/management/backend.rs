@@ -1,8 +1,3 @@
-//! 管理面后端：把 dtnext_manage::Backend 桥接到分片控制通道。
-//!
-//! 管理线程不直接持有玩家状态；玩家读写都经 ControlRequest 发到目标分片，
-//! 由分片线程在玩家请求之间处理（公平性见 dtnext-shard 的 drain_control）。
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,12 +16,10 @@ use dtnext_social::{EditError, SocialStore};
 
 mod friends;
 
-/// 单次控制请求超时：管理面读路径必须短于 HTTP 超时（2s）。
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub struct RouterBackend {
     controls: ControlRouter,
-    /// 服务端抓包环（与 dtnext-net reactor 共享同一个 Arc）。
     capture: Arc<Capture>,
     social: SocialStore,
     local_round_editor: bool,

@@ -9,8 +9,7 @@ use crate::{construction::{room_type_flag, BUILDING_TABLE}, diy, load_furniture_
 const ROOMS: usize = 4;
 const FURNITURE_TYPE: &str = "enum__Torappu_BuildingData_FurnitureType";
 
-/// Fit only whole authored QuickSetup layouts. The preset is the provenance
-/// for its placement geometry; do not compose, rotate, or reposition items.
+// 只采用完整的 QuickSetup 布局，预设是摆放位置和朝向的依据。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let missing = |what| RuleError::internal(format!("Maxed dormitory template: {what}"));
     let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
@@ -39,7 +38,6 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
             .ok_or_else(||missing("invalid dormitory level"))?;
         let cap=phases.table(phase).and_then(|row|row.i64("DecorationLimit"))
             .filter(|v|*v>0).ok_or_else(||missing("unknown dormitory comfort cap"))?;
-        // This generator only decorates empty dormitories.
         if draft.contains(&["building","rooms","DORMITORY",slot,"diySolution"]) {
             return Err(missing("unexpected pre-existing dormitory furniture"));
         }
@@ -102,9 +100,7 @@ fn native_layout(
             "FLOOR" if floor.is_none() => floor=Some(id),
             "WALLPAPER" | "FLOOR" => return None,
             kind => {
-                // Native 2.8.01 FurnitureQuickSetupItemAdapter getters return
-                // these fields directly (Pos0 -> x, Pos1 -> y, Dir -> dir).
-                // FlatBuffers authors omit scalar zero defaults.
+                // PC 2.8.01 直接取 Pos0 为 x、Pos1 为 y、Dir 为朝向。FlatBuffers 省略零值。
                 let piece=json!({"id":id,"coordinate":{
                     "x":item.i64("Pos0").unwrap_or(0),"y":item.i64("Pos1").unwrap_or(0),
                     "dir":item.i64("Dir").unwrap_or(0)}});

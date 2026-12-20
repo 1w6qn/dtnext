@@ -1,30 +1,4 @@
-//! 剧情回顾（storyreview 5 端点）与剧情推进（/story/finishStory）。
-//!
-//! 语义以官方内容包 StoryReviewTable/StoryReviewMetaTable/StoryTable 与客户端类型为准；
-//!
-//! - markStoryAcceKnown：写 storyreview.tags.knownStoryAcceleration = 1，只回增量；
-//! - readStory：由 storyId 推导所属回顾组，命中组内 story 后 rc += 1，响应带新的 readCount；
-//!   组内没有该条目（服务端尚未播种）但内容包 StoryReviews 有配置时，补建组/条目
-//!   （{id, uts=now, rc:1}）并返回 1——这是「推剧情后回顾里没有条目」的事件驱动补齐路径，
-//!   只在客户端显式上报阅读、且内容表的时间/关卡/前置剧情条件满足时发生，不在登录/同步时
-//!   回算历史进度；USE_ITEM 条目只能经 unlockStoryByCoin 扣碎片解锁，干员密录仍要求
-//!   troop.addon 中已有解锁记录；
-//! - unlockStoryByCoin：该 story 尚未解锁时，推入 {id, uts, rc:0} 并消耗 1 个
-//!   STORY_REVIEW_COIN（参考实现经 gainItem.use 扣费，余额不足由我们显式 400）；存档里没有
-//!   该组时按内容包补建最小组（USE_ITEM 组往往从未被播种，若不补建则碎片解锁永远不可达）；
-//! - rewardGroup：组内配置的剧情必须全部已解锁，rts > 0 视为已领取，否则写 rts = now
-//!   并发放 StoryReviewTable[groupId].Rewards；
-//! - trailReward：从 StoryReviewMetaTable.MiniActTrialData.MiniActTrialDataMap[groupId] 取
-//!   RewardList，达到开放时间与已解锁剧情数后，过滤请求里命中且未在存档 trailRewards
-//!   中的条目后发放并登记；
-//! - finishStory：storyId 必须在 story_table.Stories，按 Condition 验证后首读写入 flags、
-//!   单调推进 status.progress 并发放 CompletedRewards；重复播放不重复发奖。
-//!
-//! 组 key 推导（与参考实现 _groupKeyOf 一致）：storyId 本身是组 key → 用它；否则取最长
-//! 前缀 groupKey_；兜底首段，若含 min 而不含 mini 则补成 mini。
-//!
-//! 状态层约束：PlayerState::set_value 把非整数 JSON 落成 Raw 叶子，所以回顾组对象与
-//! status.flags 一律「整体读 → 改对象 → 整体写回」。
+// 回顾组与 status.flags 可能是 Raw 叶子，须整体读写。
 
 use std::collections::BTreeSet;
 
@@ -49,7 +23,6 @@ pub const MINI_ACT_TRIAL_MAP: &str = "MiniActTrialDataMap";
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub const STORY_REVIEW_COIN: &str = "STORY_REVIEW_COIN";
 
-/// 读整个 storyreview 分区（缺失时给空对象）。
 fn empty_review() -> Value {
     json!({"groups":{},"tags":{}})
 }
@@ -84,7 +57,6 @@ fn review_value(state: &mut PlayerState) -> Value {
     state.get(&["storyreview"]).unwrap_or_else(empty_review)
 }
 
-/// 取回顾组表（缺失或类型不对时补空对象）。
 fn groups_mut(review: &mut Value) -> &mut Map<String, Value> {
     let root = review
         .as_object_mut()
@@ -97,16 +69,11 @@ fn groups_mut(review: &mut Value) -> &mut Map<String, Value> {
         .expect("groups just ensured")
 }
 
-/// 写回整个 storyreview 分区。
 fn write_review(state: &mut PlayerState, review: Value) -> Result<bool, RuleError> {
     Ok(state.set_value(&["storyreview"], review)?)
 }
 
-/// 在内容包 `StoryReviews[group].InfoUnlockDatas[]` 里查 storyId 所属的回顾组。
-///
-/// 真实官服档的回顾组只在玩家解锁过该组内容后才出现，组 key 不能仅靠 storyId 前缀猜
-/// （如 `main_7_level_...` 属于 `main_7`，而 `1stact_level_...` 属于 `1stact`）；
-/// 这里以内容包为准遍历组表，保证补建/补齐落在正确的组上。
+// 回顾组键可含下划线，须用内容表确认剧情归属，不能只截取 storyId 前缀。
 fn package_story<'a>(
     package: &'a Package,
     story_id: &str,
@@ -152,8 +119,7 @@ fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
     story_review_entry_type(group, package) == Some("MINI_ACTIVITY")
 }
 
-/// 活动关可先游玩；活动与主线回顾均须等到章节的展示窗口开放。
-/// 仅约束回顾读取，不参与 /quest/finishStoryStage 或 /story/finishStory。
+// 活动关卡可先于回顾窗口开放，回顾时间不能限制关卡和剧情结算。
 fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
     if !matches!(story_review_entry_type(group, package), Some("ACTIVITY" | "MAINLINE")) {
         return true;
@@ -223,8 +189,7 @@ fn story_is_unlocked(groups: &Map<String, Value>, group_id: &str, story_id: &str
         })
 }
 
-/// 密录在回顾表中没有 RequiredStages；它的资格由 addonStory/unlock 记录，不能把空条件当作
-/// 任意玩家都能补建。返回 None 表示该回顾组并非干员密录。
+// 密录没有 RequiredStages，资格由 addonStory/unlock 记录证明。
 fn character_story_unlocked(
     state: &mut PlayerState,
     package: &Package,
@@ -244,7 +209,6 @@ fn character_story_unlocked(
                 continue;
             };
             if group.str("StorySetId") == Some(group_id) {
-                // 与 addon_story_unlock 共用开放时间和实际解锁凭据，空占位不算解锁。
                 return Some(
                     !group.i64("StoryGetTime").is_some_and(|start| start > now)
                         && state.get_i64(&["troop", "addon", &char_id, "story", group_id, "fts"])
@@ -321,7 +285,6 @@ fn story_can_seed(
         );
         match kind {
             Some("STAGE_CLEAR") => {
-                // 密录没有关卡条件；普通关卡剧情无需扫描干员手册。
                 if story.i64("StageCount").unwrap_or(0) == 0 {
                     if let Some(unlocked) = character_story_unlocked(state, package, group_id, now) {
                         return unlocked;
@@ -361,7 +324,6 @@ fn story_can_seed(
     eligible
 }
 
-/// 取/建回顾组（最小形状与真实官服档一致：`rts=-1` + 空 stories；trailRewards 按需再建）。
 fn ensure_group<'a>(
     groups: &'a mut Map<String, Value>,
     group_id: &str,
@@ -372,7 +334,6 @@ fn ensure_group<'a>(
     groups.get_mut(group_id).and_then(Value::as_object_mut)
 }
 
-/// 若组内还没有该 storyId，则追加条目；返回是否新增。
 fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64) -> bool {
     let stories = group
         .entry("stories")
@@ -390,9 +351,7 @@ fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64)
     true
 }
 
-/// Initialize one authored, purely narrative entry in a fresh progress
-/// template. The existing narrative completion command owns conditions and
-/// first-completion grants. The archive entry stays unread.
+// 新档模板完成剧情后，回顾条目仍须保持未读。
 pub(crate) fn seed_authored_template_plot(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
 ) -> Result<bool, RuleError> {
@@ -477,9 +436,6 @@ pub(crate) fn seed_authored_template_plot(
     Ok(added)
 }
 
-/// Reconcile archived collections only during full-template generation.
-/// Exchange real template currency and settle normal rewards without recording
-/// a battle or opening a closed archive.
 pub(crate) fn settle_template_collection_archives(
     state: &mut PlayerState,
     package: &Package,
@@ -538,8 +494,6 @@ pub(crate) fn settle_template_collection_archives(
     Ok(())
 }
 
-/// An existing unlocked archive may qualify for its ordinary rewards without
-/// buying story fragments, changing read counters, or opening a closed group.
 pub(crate) fn settle_open_archive_rewards(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(usize, usize), RuleError> {
@@ -614,9 +568,7 @@ pub(crate) fn unlock_collection_story(
     Ok(true)
 }
 
-/// Record native archive eligibility for one actually completed, authored pure activity plot.
-/// `uts` is the time of this completion, not an archive-open flag or a read receipt.
-/// The ordinary archive schedule still gates listing and reading.
+// uts 记录剧情完成时间，不表示已阅读或已开放回顾。展示和阅读仍受回顾排期限制。
 pub(crate) fn record_completed_activity_plot(
     state: &mut PlayerState,
     package: &Package,
@@ -642,7 +594,6 @@ pub(crate) fn record_completed_activity_plot(
         || !chapter.i64("StartShowTime").is_some_and(|start| {
             start > 0 && chapter.i64("StartTime").is_some_and(|play| play > 0 && start > play)
         })
-        // Keep this marker independent from chapter grants and completion medals.
         || chapter.list("Rewards").is_some_and(|rewards| !rewards.is_empty())
         || chapter.str("StoryCompleteMedalId").is_some_and(|medal| !medal.is_empty())
     {
@@ -702,7 +653,6 @@ pub(crate) fn record_completed_activity_plot(
     write_review(state, review)
 }
 
-/// 由 storyId 推导所属回顾组 key（与参考实现同口径）。
 pub fn group_key_of(story_id: &str, groups: &Map<String, Value>) -> String {
     if groups.contains_key(story_id) {
         return story_id.to_string();
@@ -725,7 +675,6 @@ pub fn group_key_of(story_id: &str, groups: &Map<String, Value>) -> String {
     first.to_string()
 }
 
-/// 组表里的 Rewards（组不存在或没有奖励时为空）。
 fn group_rewards(package: &Package, group_id: &str) -> Vec<RewardBundle> {
     let Some(record) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
         return Vec::new();
@@ -752,7 +701,6 @@ fn trial_group<'a>(package: &'a Package, group_id: &str) -> Option<Record<'a>> {
     None
 }
 
-/// /storyreview/markStoryAcceKnown：把剧情回顾加速标记为已知。
 pub fn mark_story_acce_known(state: &mut PlayerState) -> Result<bool, RuleError> {
     let mut review = review_value(state);
     let root = review
@@ -776,8 +724,7 @@ pub fn mark_story_acce_known(state: &mut PlayerState) -> Result<bool, RuleError>
     write_review(state, review)
 }
 
-/// /storyreview/readStory：命中组内 story 后 rc += 1，返回新的阅读次数；
-/// 条目缺失时按内容包验证解锁资格后补建（事件驱动播种，禁止登录期回算）。
+// 缺失条目仅在显式上报阅读时补建，不能在登录时回算。
 pub fn read_story(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -874,22 +821,13 @@ pub fn read_story(
     Ok(Some(count))
 }
 
-/// 回顾剧情解锁类型枚举（`StoryReviewInfoClientData.UnLockType`）。
 pub const STORY_REVIEW_UNLOCK_ENUM: &str = "enum__Torappu_StoryReviewUnlockType";
 
-/// 一条「可用事相碎片解锁」的剧情配置（`InfoUnlockDatas` 里 UnLockType=USE_ITEM 的条目）。
 struct CoinStory {
     item_id: String,
     count: i64,
 }
 
-/// 在内容包里查「该 storyId 是否属于该组、且解锁类型为 USE_ITEM」，并返回其成本。
-///
-/// 数据形状（内容包 2.7.71）：`story_review_table.StoryReviews[groupId].InfoUnlockDatas[]`
-/// 每条带 `StoryId` / `UnLockType`（`StoryReviewUnlockType`：STAGE_CLEAR=0 / USE_ITEM=1 /
-/// BY_START_TIME=2 / NOTHING=3）与 `CostItemType/CostItemId/CostItemCount`。
-/// 实测 132 条 USE_ITEM 剧情，成本全部为 `MATERIAL/STORY_REVIEW_COIN × 1`；
-/// 其余 1900+ 条（STAGE_CLEAR / BY_START_TIME）**不能**用事相碎片解锁。
 fn coin_story(package: &Package, group_id: &str, story_id: &str) -> Option<CoinStory> {
     let record = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id)?;
     let list = record.list("InfoUnlockDatas")?;
@@ -919,13 +857,7 @@ fn coin_story(package: &Package, group_id: &str, story_id: &str) -> Option<CoinS
     None
 }
 
-/// /storyreview/unlockStoryByCoin：用事相碎片解锁一条回顾剧情，返回 unlockTs。
-///
-/// 条件链（内容包权威）：
-/// - 剧情必须在内容包所属组内，且组已开放；缺失存档组按需补建；
-/// - `UnLockType` 必须是 `USE_ITEM`（事相碎片解锁）——STAGE_CLEAR（通关解锁）与
-///   BY_START_TIME（开放即解锁）的剧情不能用碎片绕过进度；
-/// - 成本按数据 `CostItemId/CostItemCount` 扣（实测恒为 STORY_REVIEW_COIN × 1）。
+// 仅 USE_ITEM 可扣碎片解锁，不能用碎片绕过关卡或时间门槛。
 pub fn unlock_story_by_coin(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -973,7 +905,6 @@ pub fn unlock_story_by_coin(
     Ok(Some(now))
 }
 
-/// /storyreview/rewardGroup：全部配置剧情均已解锁才可领取（rts 已置正数视为已领）。
 pub fn reward_group(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1032,7 +963,6 @@ pub fn reward_group(
     Ok(items)
 }
 
-/// /storyreview/trailReward：开放后按已解锁剧情数领取奖励，已登记的不重复发。
 pub fn trail_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1225,8 +1155,7 @@ fn announcement_open(package: &Package, story: Record<'_>, now: i64) -> bool {
     }
 }
 
-/// /story/finishStory：完成需提交的剧情，首读应用表中 flags、引导进度与奖励。
-/// `Repeatable` 允许客户端重复触发播放，不意味着重复发放 CompletedRewards。
+// Repeatable 只允许重复播放，CompletedRewards 仍只发一次。
 pub fn finish_story(
     state: &mut PlayerState,
     package: Option<&Package>,

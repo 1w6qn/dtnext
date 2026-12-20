@@ -1,4 +1,3 @@
-//! 玩家存储可选 redb 或 SQLite，分区、恢复序号与关联业务行共享事务。
 use std::path::Path;
 
 use anyhow::Result;

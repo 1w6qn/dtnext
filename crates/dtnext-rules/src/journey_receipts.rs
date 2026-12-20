@@ -1,5 +1,3 @@
-//! 玩家历程的有界回执，供作战、商店、寻访和编队共用。
-
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,7 +60,7 @@ pub(crate) fn receipts(value: &Value) -> Vec<Receipt> {
     rows
 }
 
-/// 业务成功后在同一候选态记录摘要，随业务变更一同提交。禁止写入随机种子、UID、原始请求或完整增量。
+// 回执禁止写入随机种子、UID、原始请求或完整增量。
 pub fn record(state: &mut PlayerState, mut row: Receipt) -> Result<(), crate::RuleError> {
     let mut rows = ext_get(state, RECEIPTS)
         .as_ref()

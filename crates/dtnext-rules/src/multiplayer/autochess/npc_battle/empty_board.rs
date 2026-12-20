@@ -1,5 +1,4 @@
-//! Offline movement calibration only. These inputs are cell-center paths,
-//! not a parser for arbitrary Unity routes and not eligible for live rooms.
+// 仅供离线校准中心点路径，不能用于实时房间。
 
 use std::collections::BTreeMap;
 
@@ -15,9 +14,7 @@ pub enum Step {
     Wait(u32),
 }
 
-/// Each path is an already-resolved chain of orthogonal tile-center movements.
-/// The calibration input must not contain pathfinding, offsets, teleportation,
-/// random motion, speed changes, absolute waits, blockers or special skills.
+// 路径必须是已解析的正交移动，排除寻路、偏移、传送、变速和阻挡等行为。
 #[derive(Debug, Clone)]
 pub struct CenterPath {
     pub start: Cell,
@@ -39,8 +36,7 @@ impl CenterPath {
         if self.steps.is_empty() || self.steps.len() > MAX_ROUTE_STEPS || speed == 0 {
             return Err(Failure::Unavailable);
         }
-        // Accumulate time in (ticks * speed), instead of rounding each
-        // tile boundary. A fixed wait takes an exact integral number of ticks.
+        // 以 tick 与速度的乘积累积时间，避免每过一格都引入舍入误差。
         let mut clock = u64::from(start) * u64::from(speed);
         let mut from = self.start;
         let mut reached = false;

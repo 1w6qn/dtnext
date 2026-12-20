@@ -1,4 +1,3 @@
-//! Narrow local-operator base mutation commands; no raw save editing.
 use serde::Deserialize;
 use serde_json::Value;
 

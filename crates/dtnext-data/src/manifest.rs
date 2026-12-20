@@ -1,5 +1,3 @@
-//! 内容包根目录的 manifest.json。追加索引时保留其他生产阶段的元数据。
-
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

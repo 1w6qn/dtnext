@@ -15,9 +15,7 @@ const READING_ARCHIVE: i64 = 3;
 const DEFAULT_AP: i64 = 2;
 const ARCHIVE_COOLDOWN: i64 = 30;
 
-// CN createGame response 1125 (2024-05-02), first NPC finish 1129, and the
-// unstarted 2024-12-15 sync supply wire-format defaults missing from mapData.
-// The static map contains client node metadata, while battles load level assets.
+// mapData 缺失的初值取自国服建局、首个 NPC 完成和未开局的同步回包。
 static MAIN_LAYOUT: LazyLock<Value> = LazyLock::new(|| {
     dtnext_json::from_str(include_str!("world/main_layout.json")).expect("sandbox V2 main layout")
 });

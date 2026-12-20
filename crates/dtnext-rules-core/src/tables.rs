@@ -1,5 +1,3 @@
-//! 多个玩法共用的内容表键。各玩法的筛选和开放条件留在调用处。
-
 pub const ACTIVITY_TABLE: &str = "activity_table";
 pub const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 pub const ACTIVITY_ENUM: &str = "enum__Torappu_ActivityType";

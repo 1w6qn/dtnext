@@ -1,5 +1,3 @@
-//! 累计勋章的战报增量与跨期目标选择。
-
 use super::*;
 
 pub(crate) struct CounterRule {
@@ -30,14 +28,10 @@ impl MedalEvent {
     }
 }
 
-/// 累计型战斗统计模板：进度 = 存档基线 + 战斗结算累计（跨场累加，不按单场判定）。
-///
-/// 目标位来自 unlockParam：TotalSimpleTokenCount 取 param[2]，PassStageKilledTotal 取 param[3]。
 pub(crate) const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
     "TotalSimpleTokenCount",
     "PassStageKilledTotal",
     "PassStageWithActiveTotal",
-    // 活动期间累计族（第一百三十四切片）：按 stage 所属活动窗口记进 dnExt 计数器。
     "ActivityKilledTotal",
     "ActivityBattleHeal",
     "ActivityHoldTaichi",
@@ -47,7 +41,6 @@ pub(crate) const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
     "ActVecBreakV2SimpleEventAtLeast",
 ];
 
-/// 累计型模板的目标位（内容包口径；仅在存档没有冻结目标时使用）。
 fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
     let target = match template {
         // [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]
@@ -56,7 +49,6 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
         "PassStageKilledTotal" => param_num(param, 3, 0),
         // [通关门槛(2), 关卡清单, 装置键, 目标累计数]
         "PassStageWithActiveTotal" => param_num(param, 3, 0),
-        // —— 活动累计族（第一百三十四切片）：目标位在参数尾部。 ——
         // [活动, 敌人清单, 目标击杀数]
         "ActivityKilledTotal" => param_num(param, 2, 0),
         // [活动, 目标治疗量]
@@ -72,11 +64,7 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
     (target > 0).then_some(target)
 }
 
-/// 累计型模板本场的计数增量：返回 (计数器键, 增量)；本场不适用时 None。
-///
-/// 语义依据内容包 `MedalPerData.GetMethod` 官方文案：TotalSimpleTokenCount 是「活动期间累计
-/// 触发某战场统计 N 次」（param[3] 是**排除**的关卡清单，如「不包含教学关」）；PassStageKilledTotal
-/// 是「累计击杀清单内敌人 N 个」（param[1] 为计入关卡清单，param[0] 为通关门槛）。
+// 按 MedalPerData.GetMethod，TotalSimpleTokenCount 的关卡列表用于排除，PassStageKilledTotal 的列表用于纳入。
 pub(crate) fn cumulative_battle_delta(
     pkg: &Package,
     def: &MedalDef,
@@ -131,7 +119,6 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "PassStageWithActiveTotal" => {
-            // param = [通关门槛, 关卡清单, 装置键, 目标累计数]；清单外关卡不计，清单内累加该装置计数。
             if stats.complete_state < param_num(param, 0, 2) {
                 return None;
             }
@@ -143,10 +130,8 @@ pub(crate) fn cumulative_battle_delta(
             let delta = battle_info_stat(stats.extra_info, stat);
             (delta > 0).then_some((key, delta))
         }
-        // —— 活动累计族（第一百三十四切片）：统一要求 3★、本场关属于该活动、且在活动窗口内。 ——
         "ActivityKilledTotal" => {
-            // param = [活动, 敌人清单(;), 目标击杀数]；只计 HP_ZERO（击杀计数类型，见参考实现
-            // DoctoratePy/server/mission.py:877 的同一口径），不计 ENCOUNTER 等出场计数。
+            // HP_ZERO 才表示击杀，不能将 ENCOUNTER 等出场统计计入。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
@@ -156,7 +141,6 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "ActivityBattleHeal" => {
-            // param = [活动, 目标治疗量]；战报 stats.totalHeal 是整场总治疗量。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
@@ -181,7 +165,6 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "ActivityCutTree" | "ActivityConfinementTotal" => {
-            // param = [活动, 装置/统计键, 目标累计数]；键按复合键子串聚合（同 battle_info_stat）。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;
@@ -191,8 +174,7 @@ pub(crate) fn cumulative_battle_delta(
             (delta > 0).then_some((key, delta))
         }
         "ActVecBreakV2SimpleEventAtLeast" => {
-            // param = [活动, 未解析参数位(1/3), 统计键, 目标累计数]；param[1] 含义未明（记 WEAK），
-            // 只用活动 + 统计键门控。
+            // param[1] 为 1 或 3，含义未确认，暂只核对活动和统计键。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
                 return None;

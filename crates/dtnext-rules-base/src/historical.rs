@@ -1,4 +1,3 @@
-//! Historical rules absent from current client tables. Loaded once per resource package.
 use std::sync::OnceLock;
 
 use dtnext_data::Package;

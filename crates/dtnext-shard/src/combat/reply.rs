@@ -1,5 +1,3 @@
-//! Shared encoded settlement fields. Each mode retains its own wire envelope.
-
 use crate::{ShardError, ShardWorker};
 use dtnext_rules::StandardBattleFinishOutcome;
 

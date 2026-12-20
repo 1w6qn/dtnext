@@ -1,5 +1,3 @@
-//! Socket/lockstep projection. Rejoin and settlement authority is in dtnext-match.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;

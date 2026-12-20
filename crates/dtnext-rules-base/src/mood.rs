@@ -1,8 +1,5 @@
-//! 换班时重算心情速率与房间技能。changeScale 单位为 raw AP/秒，1 点/时对应 100。
-//! 官服三人制造站实测为 -55，已含人数减免 +10，工作房基础值取 -65。
-//! 宿舍单体恢复锁定施放者之外心情最低的成员，均分恢复只计心情未满者。
-//! 启用基建时钟后，中枢全员恢复按持有者总和结算，不能重复计入 global 的最大单份值。
-//! 加工站配方成本由 workshop_synth 结算，房间速度由 room_speed 计算。
+//! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
+//! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtnext_data::Package;
@@ -52,7 +49,6 @@ pub use room_cost::apply_room_ap_cost_projection;
 mod control_ceiling;
 pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling, trade_control_ceiling_with_mandatory};
 
-/// 心情上限（raw AP）。
 pub const MAX_AP: i64 = 8_640_000;
 const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];
 const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] = &["building", "manufactureSelfCostEliminationFixAt"];
@@ -90,24 +86,18 @@ pub fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
         None
     }
 }
-/// 工作房基础心情消耗（raw AP/秒，见模块文档的实测口径）。
 pub const WORK_BASE_SCALE: i64 = -65;
 const STANDARD_WORK_COST: i64 = 100;
-/// 宿舍基础恢复的结构项（点/小时）：1.5 + 0.1×等级 + 氛围×0.0004。
 pub const DORM_BASE_POINTS: f64 = 1.5;
 pub const DORM_PER_LEVEL_POINTS: f64 = 0.1;
 pub const DORM_PER_COMFORT_POINTS: f64 = 0.0004;
 
-/// 重算结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MoodOutcome {
-    /// 档位发生变化的干员数。
     pub changed: usize,
-    /// 参与计算的干员数（building.chars 中的条目数）。
     pub considered: usize,
 }
 
-/// 工作房是否消耗心情（CONTROL/TRAINING/其他不消耗）。
 pub fn work_consumes(room_type: &str) -> bool {
     matches!(
         room_type,
@@ -115,7 +105,6 @@ pub fn work_consumes(room_type: &str) -> bool {
     )
 }
 
-/// 头数心情减免（raw AP/秒）：制造/贸易 2 人 +5、3 人及以上 +10。
 pub fn headcount_relief(headcount: usize) -> i64 {
     match headcount {
         0 | 1 => 0,
@@ -124,7 +113,6 @@ pub fn headcount_relief(headcount: usize) -> i64 {
     }
 }
 
-/// 描述里所有 `<@cc.vup>N</>` 数值（按出现顺序，点/小时）。
 pub fn parse_vup_values(description: &str) -> Vec<f64> {
     parse_tagged_values(description, "<@cc.vup>")
 }
@@ -152,9 +140,7 @@ pub const MOOD_AP_PER_POINT: i64 = 360_000;
 
 const MANPOWER_DISPLAY_FACTOR: &str = "ManpowerDisplayFactor";
 
-/// Planning uses the persisted raw-AP unit for points, rates and thresholds.
-/// A legacy schema without this field keeps the historical unit. A declared
-/// value must agree; no save conversion has taken place.
+/// 旧表缺字段时沿用既有 AP 单位，未转换存档前不能采用不一致的新单位。
 pub fn validate_raw_mood_scale(package: &Package) -> Result<(), RuleError> {
     use dtnext_data::Kind;
     use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
@@ -235,7 +221,6 @@ mod raw_mood_scale_tests {
     }
 }
 
-
 /// 每小时消耗修正与档位反号，例如 +0.25 点/时对应 -25。
 pub fn parse_mood_cost_points(description: &str) -> Option<f64> {
     let anchor = description.find("心情每小时消耗")?;
@@ -243,7 +228,6 @@ pub fn parse_mood_cost_points(description: &str) -> Option<f64> {
     parse_next_stat_tag(rest).map(|(_kind, value)| value)
 }
 
-/// 解析「所有/全体干员心情每小时消耗 -X」类房间级减免（点/小时，正数 = 减免）。
 pub fn parse_room_wide_relief_points(description: &str) -> Option<f64> {
     if !description.contains("心情每小时消耗") {
         return None;
@@ -261,7 +245,6 @@ pub fn parse_room_wide_relief_points(description: &str) -> Option<f64> {
     }
 }
 
-/// 解析控制中枢「所有宿舍内所有干员的心情每小时恢复 +X」（点/小时）。
 pub fn parse_control_dorm_points(description: &str) -> Option<f64> {
     if !description.contains("宿舍") || !description.contains("干员的心情每小时恢复") {
         return None;
@@ -275,12 +258,10 @@ pub fn parse_control_dorm_points(description: &str) -> Option<f64> {
     }
 }
 
-/// 「消除…心情消耗」类描述 → 该房间基础消耗归零。
 pub fn parse_mood_eliminate(description: &str) -> bool {
     description.contains("消除") && description.contains("心情消耗")
 }
 
-/// 找锚点之后第一个 \`<@cc.vup>…</>\` / \`<@cc.vdown>…</>\` 数值标签。
 fn parse_next_stat_tag(text: &str) -> Option<(&'static str, f64)> {
     let (start, kind) = match (text.find("<@cc.vup>"), text.find("<@cc.vdown>")) {
         (Some(up), Some(down)) => {
@@ -305,7 +286,6 @@ fn parse_next_stat_tag(text: &str) -> Option<(&'static str, f64)> {
     raw.parse::<f64>().ok().map(|v| (kind, v))
 }
 
-/// 保持座位顺序，排除空位和非正实例号。
 fn room_staffing(state: &mut PlayerState, slot_id: &str) -> (String, i64, Vec<i64>) {
     let room_type = state
         .get_str(&["building", "roomSlots", slot_id, "roomId"])
@@ -375,7 +355,6 @@ fn project_mood(
         ));
     }
 
-    // 在岗干员事实 + 其房间类型下激活的技能行（每人一次）。
     let mut facts: HashMap<i64, (i64, i64, bool)> = HashMap::new();
     let mut char_ids: HashMap<i64, String> = HashMap::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
@@ -417,7 +396,6 @@ fn project_mood(
 
     let dorm_control = dorm_control(package, &slots, &assigned, &active, highest_per_slot);
 
-    // 房间级修正：所有/全体干员心情消耗减免、消除心情消耗。
     let mut room_relief = vec![0.0_f64; slots.len()];
     let mut room_eliminate = vec![false; slots.len()];
     let mut room_self_cost_eliminate = vec![false; slots.len()];
@@ -449,7 +427,6 @@ fn project_mood(
 
     let activity_room_exclusion = crate::building_skills::activity_room_exclusion_enabled(state);
     let census = dorm_census(activity_room_exclusion, &slots, &char_ids, &active, highest_per_slot);
-    // 全基建资源池：宿舍「资源点消费型恢复」与后面的房间生产系数/房间投影共用一次汇总。
     let room_slots: Vec<(String, String, i64, Vec<i64>)> = slots
         .iter()
         .map(|(slot_id, info)| {
@@ -515,7 +492,6 @@ fn project_mood(
         state, package, now, census, &resource_pool, extra_recruit_slots,
     )?;
 
-    // 时钟接管后，同一份中枢投影也用于计算实际心情速率。
     let mut occupancy = RoomOccupancy {
         faction_roster: control_faction_roster_enabled(state),
         ..RoomOccupancy::default()
@@ -1083,7 +1059,6 @@ fn project_mood(
     }))
 }
 
-/// 同组取已解锁最高档的心情消耗（点/小时，正数 = 消耗增加）。
 fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 {
     let mut best: HashMap<&str, (f64, i64, i64)> = HashMap::new();
     for buff in active {
@@ -1108,7 +1083,6 @@ fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 
     best.values().map(|(points, _, _)| *points).sum()
 }
 
-/// 点/小时 → raw AP/秒（×100），四舍五入。
 pub fn points_to_scale(points: f64) -> i64 {
     (points * 100.0).round() as i64
 }
@@ -1127,8 +1101,7 @@ fn write_i64_if_changed(
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-/// 工作房档位为基础消耗加人数、房间减免，再扣自身技能消耗。训练室按专精单独结算。
-/// 缺少内容包时跳过，避免用基础值覆盖技能修正。换班时每名在岗干员只解析一次技能。
+/// 缺包时不能用基础值覆盖技能修正。训练室按专精单独结算。
 pub fn recompute_char_scales_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1168,7 +1141,6 @@ fn recompute_char_scales_inner(
         }
     }
     crate::recycle::project(state, package, now, &active)?;
-    // 训练 speed 是独立叶子，随房间 speed（含中枢训练加成）变化时同步刷新。
     crate::specialization::refresh_training_speeds(state, now)?;
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。

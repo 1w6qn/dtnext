@@ -1,5 +1,3 @@
-//! 服务端和离线规划器共用的基建设施、时间推进与生产结算规则。
-
 use dtnext_rules_core::{
     backflow, character, character::CharCostItem, ext, ext::{ext_get, ext_object_keys, ext_remove, ext_set},
     favor, item, medal, mission, random, reset, reset::next_daily_boundary, special_operator, RuleError,

@@ -1,14 +1,4 @@
-//! 训练场（trainingGround 2 端点）。
-//!
-//! 客户端 `TrainingCampBattleFinishRequest` 继承 `CommonFinishBattleRequest`，因此结算必须
-//! 解析加密 data，不能沿用参考服「只认上下文就发首通」的简化逻辑。关卡与奖励来自内容包
-//! `story_review_meta_table.TrainingCampData`：入口使用 Consts.UnlockStageId，关卡来自
-//! StageData，首通奖励来自 Consts.RewardItem。
-//!
-//! 开战快照写入隐藏 `dnExt.trainingGround.pending`，含 stageId/battleId/loginTime/ts；结算
-//! 同时核对战报 battleId 与外层 battleData.isCheat（存在时），completeState=1 只结束战斗，
-//! 2/3 才判定通关并发一次首通奖励。缺失、损坏或不匹配的战报不消费凭证。
-//! 首通进度、奖励与凭证消费一起提交。
+// TrainingCampBattleFinishRequest 继承 CommonFinishBattleRequest。首通须核验战报，只有开战凭证不能发奖。
 
 use std::collections::BTreeMap;
 
@@ -28,14 +18,11 @@ pub const STAGE_DATA: &str = "StageData";
 pub const CONSTS: &str = "Consts";
 pub const REWARD_ITEM: &str = "RewardItem";
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-/// 玩家存档里的训练场分区。
 pub const PARTITION: &str = "trainingGround";
-/// battleStart 写入、battleFinish 消费的战斗凭证键（落在 `dnExt.trainingGround.pending`）。
 pub const PENDING_BATTLE: &str = "pending";
 /// 已通关的 stage.state（四份真实存档实证：通关 = 3）。
 pub const CLEARED_STATE: i64 = 3;
 
-/// 训练场关卡行（TrainingCampData.StageData 的窄视图）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrainingCampStage {
     pub stage_id: String,
@@ -43,7 +30,6 @@ pub struct TrainingCampStage {
     pub name: String,
 }
 
-/// 训练场静态表：关卡表 + 首通奖励。
 #[derive(Debug, Clone, Default)]
 pub struct TrainingGroundTables {
     stages: BTreeMap<String, TrainingCampStage>,
@@ -52,7 +38,6 @@ pub struct TrainingGroundTables {
 }
 
 impl TrainingGroundTables {
-    /// 从内容包加载（缺表/缺字段时给空表，端点退化为所有关卡被拒）。
     pub fn load(package: &Package) -> Self {
         let mut tables = Self::default();
         let Some(root) = package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)
@@ -98,33 +83,27 @@ impl TrainingGroundTables {
         tables
     }
 
-    /// 已收录的关卡数。
     pub fn stage_count(&self) -> usize {
         self.stages.len()
     }
 
-    /// 关卡是否收录在本族表里（未收录一律拒绝开战）。
     pub fn has_stage(&self, stage_id: &str) -> bool {
         self.stages.contains_key(stage_id)
     }
 
-    /// 取关卡行。
     pub fn stage(&self, stage_id: &str) -> Option<&TrainingCampStage> {
         self.stages.get(stage_id)
     }
 
-    /// 首通奖励配置。
     pub fn reward(&self) -> Option<&RewardBundle> {
         self.reward.as_ref()
     }
 
-    /// 训练场入口要求通关的主线关卡；空值表示内容包未配置门槛。
     pub fn unlock_stage_id(&self) -> &str {
         &self.unlock_stage_id
     }
 }
 
-/// battleStart 结果（battleId 由调用方生成；被拒时为空串）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrainingGroundStart {
     pub result: i64,
@@ -133,15 +112,11 @@ pub struct TrainingGroundStart {
     pub login_time: i64,
 }
 
-/// battleFinish 结果。
 #[derive(Debug, Clone)]
 pub struct TrainingGroundFinish {
-    /// 通用战斗响应结果：0=已结算，1=无效上下文/战报。
     pub result: i64,
-    /// 是否命中战斗凭证（false = 空增量响应，不写存档）。
     pub applied: bool,
     pub stage_id: Option<String>,
-    /// 是否首通（true 才写 state=3、rts 并发奖）。
     pub first: bool,
     pub items: Vec<GrantedItem>,
 }
@@ -158,7 +133,6 @@ impl Default for TrainingGroundFinish {
     }
 }
 
-/// 读整个 trainingGround 分区（缺失/非对象时给空对象）。
 fn partition(state: &mut PlayerState) -> Value {
     match state.get(&[PARTITION]) {
         Some(value) if value.is_object() => value,
@@ -166,12 +140,10 @@ fn partition(state: &mut PlayerState) -> Value {
     }
 }
 
-/// 写回整个 trainingGround 分区。
 fn store(state: &mut PlayerState, value: Value) -> Result<bool, RuleError> {
     Ok(state.set_value(&[PARTITION], value)?)
 }
 
-/// 取/建对象子键。
 fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
     if !value.get(key).map(Value::is_object).unwrap_or(false) {
         if let Some(map) = value.as_object_mut() {
@@ -181,9 +153,7 @@ fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
     value.get_mut(key).expect("child just ensured")
 }
 
-/// Materialize the authored training curriculum in an explicitly generated
-/// full test template. This is not a battle settlement or a runtime backfill.
-/// Each stage uses the normal first-clear grant and native PlayerTrainingCamp row.
+// 仅新建满档模板可直接生成训练进度，首通仍须实际发奖。
 pub(crate) fn seed_template_completion(
     state: &mut PlayerState,
     package: &Package,
@@ -269,7 +239,6 @@ fn write_pending(
     Ok(login_time)
 }
 
-/// /trainingGround/battleStart：校验关卡后记录战斗凭证。
 pub fn battle_start(
     state: &mut PlayerState,
     tables: &TrainingGroundTables,
@@ -308,7 +277,6 @@ pub fn battle_start_replay(
     Ok(())
 }
 
-/// /trainingGround/battleFinish：按凭证归属结算首通。
 pub fn battle_finish(
     state: &mut PlayerState,
     tables: &TrainingGroundTables,
@@ -451,8 +419,6 @@ mod template_tests {
         assert_eq!(full.get_i64(&["status", field]), Some(old_balance));
         assert_eq!(full.get_i64(&[PARTITION, "stages", "ch_6", "rts"]), Some(now));
 
-        // Filling an ordinary missing claim in an isolated already-unlocked state
-        // increments the exact normal currency rather than only showing a marker.
         let mut partial = full.fork();
         let mut partial_root = partition(&mut partial);
         ensure_object_child(&mut partial_root, "stages")

@@ -1,5 +1,3 @@
-//! 任务入口。按玩法选择进度来源、领取条件及奖励策略，共用进度计算和领取顺序。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -89,7 +87,6 @@ const RULES: MissionRules = MissionRules {
     grant: grant_mission_rewards,
 };
 
-/// 登录/同步时刷新：重置、修复、SUB 解锁、进行中任务回算。
 pub fn refresh_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     let owned = owned_special_operators(state, pkg);
     refresh_with_operators(state, pkg, now, &owned, &mut None)

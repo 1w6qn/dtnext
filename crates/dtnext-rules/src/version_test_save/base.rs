@@ -3,9 +3,7 @@ use dtnext_state::PlayerState;
 
 use crate::{construction, RuleError};
 
-/// Only called when creating a new version-test template, never when refreshing a saved roster.
-/// Use the normal construction path even for this prebuilt layout: only its elapsed time is
-/// simulated. Slots, room limits, phase costs, prerequisite checks and power are content rules.
+// 新建满档模板只模拟施工耗时，房型限制、材料、前置和供电仍由建造规则校验。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     construction::seed_maxed_slots(state, package, now)?;
     construction::build_new_maxed_base(state, package, now)?;
@@ -15,8 +13,6 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     require_full_base(state, package)
 }
 
-/// Fail closed when the authored layout cannot actually support the complete
-/// template. Do not make missing or unusable rooms look finished by counters.
 fn require_full_base(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
     let fail = |what: &str| RuleError::internal(format!("Maxed base template incomplete: {what}"));
     let layout = state.get_str(&["building", "layout"]).ok_or_else(|| fail("layout"))?;

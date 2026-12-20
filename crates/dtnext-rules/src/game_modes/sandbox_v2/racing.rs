@@ -45,7 +45,6 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
         .flatten()
         .filter(|row| row["baseLevel"].as_i64().is_some_and(|required| level >= required))
         .flat_map(|row| row["previewDatas"].as_array().into_iter().flatten())
-        // 原生 SandboxV2BaseFuncUnlockType：饲养箱上限扩展。
         .any(|row| row["detailData"]["unlockType"].as_i64() == Some(8));
     if !racing_zone_is_open(ctx) && !preview_expanded {
         return;
@@ -91,7 +90,6 @@ fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
     let valid_stage = |node: &Value| {
         node["stageId"].as_str().is_some_and(|id| stages[id]["stageId"] == id)
     };
-    // 地图和关卡均以内容包为依据；地图节点与门的清理状态必须一致。
     map["node"].as_object().into_iter().flatten().any(|(gate_id, gate)| {
         let gate_stage = &ctx.save["main"]["stage"]["node"][gate_id];
         layout["nodes"][gate_id].is_object()
@@ -110,7 +108,6 @@ fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
                     let capture = &map["node"][capture_id];
                     layout["nodes"][capture_id].is_object()
                         && valid_stage(capture)
-                        // 原生 SandboxV2 节点类型：捕虫区。
                         && capture["type"].as_i64() == Some(16)
                         && matches!(capture["state"].as_i64(), Some(1 | 2))
                         && capture["zone"].as_str().is_some_and(|zone| {

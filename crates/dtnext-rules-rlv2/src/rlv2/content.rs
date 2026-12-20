@@ -1,5 +1,3 @@
-//! 内容包条目读取：主题藏品、物品类型和分队升级关系。
-
 use dtnext_data::{Package, Record};
 
 use super::{RLV2_DETAILS, RLV2_TABLE};
@@ -22,7 +20,6 @@ pub(super) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
     out
 }
 
-/// 内容包 Relics 条目里的一个 buff：Key 是效果名，Blackboard 是键值对表。
 pub(super) struct RelicBuff {
     pub(super) key: String,
     pub(super) entries: Vec<(String, Option<f64>, Option<String>)>,
@@ -44,21 +41,18 @@ impl RelicBuff {
     }
 }
 
-/// 内容包里 band 升级组的一行（BandRef）。
 #[derive(Clone)]
 pub(super) struct BandRefRow {
     pub(super) band_level: i64,
     pub(super) normal_band_id: String,
 }
 
-/// 读 record 里的 vec:string 字段（缺失返回空）。
 pub(super) fn vec_strings(record: &Record<'_>, field: &str) -> Vec<String> {
     dtnext_data::record::strings(record.list(field))
         .map(str::to_owned)
         .collect()
 }
 
-/// BandRef（band 升级组）：ItemId → (BandLevel, NormalBandId)。没有 Bands 表，这是唯一来源。
 pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
     let Some(rows) = detail.list("BandRef") else {
         return Vec::new();
@@ -83,7 +77,6 @@ pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
     out
 }
 
-/// 在 Details.<theme>.Relics 里按 id 找藏品记录。
 pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> Option<Record<'a>> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
     let relics = detail.list("Relics")?;
@@ -96,7 +89,6 @@ pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> O
     None
 }
 
-/// 藏品效果表：Buffs 每行 Key 是效果名，Blackboard 是 list<Blackboard_DataPair>。
 pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {
     let relic = find_relic(pkg, theme, relic_id)?;
     let buffs = relic.list("Buffs")?;
@@ -124,14 +116,8 @@ pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<
     Some(out)
 }
 
-/// 逐行全表扫描的开销说明：Relics 每个主题最多 576 行，开局只调 1~2 次，不做索引。
-
 const RLV2_ITEM_TYPE_ENUM: &str = "enum__Torappu_RoguelikeGameItemType";
 
-/// 内容包 Items 字典里某件集成战略物品的类型枚举名（未收录 → None，按 NONE 处理）。
-///
-/// Items 是 Detail 上的 dict<string, RoguelikeGameItemData>，dtnext-data 只暴露 list 视图
-/// （List 元素是 {Key, Value}），故逐行线性查找；每个主题最多 366 行，领取一次最多查 2 件。
 pub(super) fn roguelike_item_type(pkg: &Package, detail: &Record<'_>, item_id: &str) -> Option<String> {
     let list = detail.list("Items")?;
     for i in 0..list.len() {

@@ -1,10 +1,3 @@
-//! 标准战斗开战与结算。开战时扣费，在 `dnExt.battle.pendingBattle` 保存凭证。
-//! 结算用开战时的 loginTime 解密战报，保留 settled 标记防止重复发奖。
-//!
-//! 解锁链从本关向后扫描。主线推荐只沿唯一连续的 SlProgress 推进。
-//! 历史活动允许过期后游玩，开放窗口只拦截尚未开放的关卡。
-//! 掉落概率沿用社区参考实现，缺少官服样本，DisplayDetailRewards 也未提供数量。
-
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
@@ -49,35 +42,19 @@ pub mod drop_patterns;
 pub mod archive;
 pub mod journey;
 
-
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
-/// 关卡表（StageTable.Stages）。
 pub use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
-/// ItemType 枚举名（StageDropInfo 的 Type 整数 → 类型名）。
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-/// 关卡开局条件容器（`stage_table.StageStartConds`：stageId → requireChars/excludeAssists/isNotPass）。
 pub const STAGE_START_CONDS_CONTAINER: &str = "StageStartConds";
-/// 理智保护期容器（`stage_table.ApProtectZoneInfo`：zoneId → timeRanges）。
 pub const AP_PROTECT_ZONE_CONTAINER: &str = "ApProtectZoneInfo";
-/// 关卡开放窗口容器（`stage_table.StageValidInfo`：stageId → StartTs/EndTs）。
-///
-/// 内容包第一权威：2701 关有窗口（新章节 / 活动关 / 突袭关），957 关没有（主线老关、剿灭、
-/// 资源关、悖论模拟等常驻内容）。官方客户端据此隐藏「尚未开放」的关卡；服务端在开战与剧情
-/// 结算处同样拦下「整段窗口仍在未来」的关卡，拒绝形态与 UnlockCondition 一致（result 1 空壳、
-/// 不扣理智、不落凭证、不写档）。
-///
-/// 有意**不**校验窗口结束：本仓定位是「已结束的活动仍可游玩」（真实官服存档里 2020-2021 的
-/// 活动关大量 state=3 且继续可查），窗口只用来阻止「提前进入未上线内容」。
+// 为保留历史活动的可玩性，StageValidInfo 仅拦截尚未开放的关卡。
 pub use dtnext_rules_core::stage::STAGE_VALID_INFO_CONTAINER;
-/// 玩家等级曲线（gamedata_const.PlayerExpMap / PlayerApMap）。
 pub use dtnext_rules_core::character::{GAME_DATA_TABLE, GAME_DATA_CLASS};
 pub use dtnext_rules_core::character::{PLAYER_EXP_MAP, PLAYER_AP_MAP};
 /// 干员密录表（悖论模拟 mem_ 关卡不在 stage_table，只在这里收录）。
 pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, HANDBOOK_STAGE_CONTAINER};
-/// 手册解锁条件枚举名（`HandbookUnlockParam.UnlockType` → AWAKE / FAVOR / ...）。
 pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM;
-/// 玩家存档分区；战斗凭证/回放等附加键落在服务端专用分区 `dnExt`（见 crate::ext）。
 pub use dtnext_rules_core::stage::DUNGEON;
 pub use dtnext_rules_core::ext::PENDING_BATTLE;
 pub use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
@@ -86,7 +63,6 @@ pub const CAMPAIGN_DIAMOND_TYPE: &str = "DIAMOND_SHD";
 pub use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, ParadoxMeta, StageDropEntry, StandardBattleStage};
 pub(crate) use dtnext_rules_core::random::seeded_stage_drop;
 
-/// battleStart 结果（battleId 由 shard 生成；被拒时为空串）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct StandardBattleStartOutcome {
     pub result: i64,
@@ -102,7 +78,6 @@ pub struct StandardBattleStartOutcome {
     pub obsidian_entry: Option<ObsidianBattleEntry>,
 }
 
-/// battleFinish 结果（applied=false = 空壳响应，不写存档）。
 #[derive(Debug, Clone, Default)]
 pub struct StandardBattleFinishOutcome {
     pub act24side: crate::act24side::BattleRewards,
@@ -131,13 +106,9 @@ pub struct StandardBattleFinishOutcome {
     pub no_cost_cnt: Option<i64>,
     pub first_rewards: Vec<GrantedItem>,
     pub drop_coverage: Option<drop_patterns::DropCoverage>,
-    /// 普通掉落（响应 rewards 的一部分）。
     pub drop_rewards: Vec<GrantedItem>,
-    /// 特殊掉落（DropType SPECIAL 命中；响应 unusualRewards）。
     pub unusual_rewards: Vec<GrantedItem>,
-    /// 额外掉落（DropType ADDITIONAL 命中；响应 additionalRewards）。
     pub additional_rewards: Vec<GrantedItem>,
-    /// 家具掉落（Type=FURN 命中任意掉落池；响应 furnitureRewards）。
     pub furniture_rewards: Vec<GrantedItem>,
     pub rewards: Vec<GrantedItem>,
     pub favor_gain: i64,
@@ -149,15 +120,11 @@ pub struct StandardBattleFinishOutcome {
     pub campaign_fee_before: i64,
     pub campaign_fee_after: i64,
     pub campaign_kind: Option<i64>,
-    /// 失败时上报的遭遇敌人键，供 dexNav 使用。
     pub enemies: Vec<String>,
-    /// 失败结算是否推进了关卡状态。
     pub write_dex: bool,
-    /// 结算信赖使用开战时的编队。
     pub squad: Value,
     pub medals: Vec<String>,
     pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
-    /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub informant_unlock: Option<String>,
@@ -169,17 +136,11 @@ pub struct StandardBattleFinishOutcome {
     pub act45side_push: Vec<Value>,
     pub arkodc_push: Option<Value>,
     pub tuning_unlock: Option<String>,
-    /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
-    /// A simulation receipt has only its sandbox score, not normal battle rewards.
     pub six_star_extra: Option<Value>,
-    /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
     pub assist_friend: bool,
-    /// 本场是否代理作战（任务事件用；来自 battleStart 凭证）。
     pub is_replay: bool,
-    /// 战报是否标记「自动代理被取消（手动接管）」（任务事件用）。
     pub auto_replay_cancelled: bool,
-    /// 是否真的写了存档（false = 空壳/无写入）。
     pub changed: bool,
 }
 
@@ -193,18 +154,13 @@ pub struct StartWrites<'a> {
     pub login_time: i64,
     pub squad: &'a Value,
     pub ts: i64,
-    /// 本场是否带助战干员（StageWithAssistChar 任务来源）。
     pub assist_friend: Option<&'a str>,
-    /// 本场是否代理作战（StageWithReplay 任务来源）。
     pub is_replay: bool,
     pub obsidian_entry: Option<ObsidianBattleEntry>,
     pub escort_task: Option<&'a str>,
 }
 
-/// OccurPercent 档位 → 命中百分比。
-///
-/// 枚举只表示频度。命中百分比沿用 DoctoratePy 和 DoctorateTs 的 dropReward，
-/// 官服数值尚未确认。
+// OccurPercent 只表示频度，以下百分比沿用 DoctoratePy 和 DoctorateTs 的 dropReward，官服数值未确认。
 fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
     match occ_percent {
         0 => 100,
@@ -218,7 +174,6 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
         4 => match drop_type {
             2 => 3,
             3 => 4,
-            // ADDITIONAL + SOMETIMES 在参考实现里是最稀有档，取 1%。
             4 => 1,
             _ => 0,
         },
@@ -226,7 +181,6 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
     }
 }
 
-/// 掷一关的 dt2/3/4 掉落，返回（普通, 特殊, 额外, 家具）四组待发放奖励。
 fn roll_stage_drops(
     stage: &StandardBattleStage,
     battle_id: &str,
@@ -270,7 +224,6 @@ fn roll_stage_drops(
     (normal, unusual, additional, furniture)
 }
 
-/// 写一次战斗凭证（`dnExt.battle.pendingBattle`，只更新这个小子对象）。
 fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
     let notices = continuous::outstanding_notices(state)?;
     crate::system_push::enqueue_messages(state, notices)?;
@@ -278,8 +231,6 @@ fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), 
     Ok(())
 }
 
-/// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
-/// 未在开战凭证中指定时使用存档中的 `tagSelected`。
 fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &str) -> Vec<String> {
     if let Some(value) = pending.get("sixStarTags") {
         return value
@@ -304,8 +255,7 @@ fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &s
         .unwrap_or_default()
 }
 
-/// 普通战斗沿用客户端 SquadModel/RequestSquadSlot 形状；预设编队关卡允许省略编队。
-/// null 槽保留位置，显式提供的干员必须属于玩家且不重复，避免重复累计出战信赖。
+// 预设编队可省略，null 保留槽位。重复干员会导致出战信赖重复累计。
 fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool) -> bool {
     if squad.is_null() {
         return predefined;
@@ -349,11 +299,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
     predefined || !instances.is_empty()
 }
 
-/// 写悖论模拟进度：`troop.addon.<charId>.stage.<stageId>`。
-///
-/// 字段口径对齐参考实现 settleParadoxStage：首次记录 fts=now，既有条目保留原 fts
-/// （真实存档里有 -1 占位值，不能覆盖）；startTimes/completeTimes 各 +1；state 写
-/// 本次 completeState；startTime 是官服的「手书解锁标记」，缺省 2。
+// 旧档的 fts 可能是 -1 占位，不能覆盖。startTime 是手册解锁标记。
 fn write_paradox_addon(
     state: &mut PlayerState,
     now: i64,
@@ -408,7 +354,6 @@ fn level_maps(package: &Package) -> (Vec<i64>, Vec<i64>) {
     )
 }
 
-/// 玩家经验入账（含升级与升级补满理智；对齐 kernel/inventory.ts 的 EXP_PLAYER 分支）。
 pub(crate) fn grant_player_exp(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -487,7 +432,6 @@ fn record_failed_encounters(
     Ok(added)
 }
 
-/// 普通关卡解密战报并按开战凭证结算。活动条件还会读取请求附带的战斗统计。
 pub fn battle_finish(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -522,7 +466,7 @@ pub fn battle_finish_with_patterns(
     })
 }
 
-/// 只允许剿灭凭证从剿灭结算，拒绝请求在副本中验证，不消费凭证或留下部分变更。
+// 异类凭证不能被剿灭结算消耗。
 pub fn campaign_battle_finish(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -548,8 +492,7 @@ fn campaign_finish_with_decoder(
     let mut draft = state.fork();
     let outcome = battle_finish_checked(&mut draft, package, now, true, None, None, decode)?;
     if outcome.applied {
-        // Also cover a battle that was already pending when the server was
-        // updated. The result delta must not advertise an unavailable old log.
+        // 更新前已开战的凭证也可能带悬空的旧录像标记。
         if !outcome.is_practice {
             if let Some(stage_id) = outcome.stage_id.as_deref() {
                 replay::clear_missing_replay_flag(&mut draft, stage_id)?;
@@ -628,8 +571,7 @@ fn battle_finish_checked(
     let Some(mut stage) = activities.resolve_stage(&stage_id) else {
         return Ok(empty);
     };
-    // New simulation receipts are deliberately not practice and bypass ordinary settlement.
-    // Historical receipts without this marker retain their existing settlement policy.
+    // 模拟作战与演习独立。旧凭证没有模拟标记，仍按原有方式结算。
     if pending["sixStarSimulation"].as_bool() == Some(true) {
         if !(1..=COMPLETE_STATE).contains(&complete_state) || campaign_entry {
             return Ok(empty);
@@ -754,7 +696,6 @@ fn battle_finish_checked(
         auto_replay_cancelled,
         ..Default::default()
     };
-    // —— 演习：只把关卡 state 0 → 1，不发奖、不返理智 ——
     if is_practice {
         let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
         let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
@@ -766,7 +707,7 @@ fn battle_finish_checked(
         }
         outcome.changed = true;
         state.put_dungeon_stage_entry(entry)?;
-        // 演习同样推进任务事件（参考实现 CompleteStage/CompleteStageAnyType 不受 isPractice 门控）。
+        // 演习也计入 CompleteStage 和 CompleteStageAnyType。
         if complete_state >= 2 {
             crate::mission::on_battle_finish(
                 state,
@@ -790,7 +731,6 @@ fn battle_finish_checked(
     let victory_state = complete_state.clamp(1, COMPLETE_STATE);
     let mut activity = activities.battle(&stage, &report, &battle_id, victory_state);
     activity.record_encounters(state, &mut outcome)?;
-    // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
         let mut refund = activity.failure_refund(
             settlement_policy.full_failure_refund && !continuous,
@@ -865,7 +805,6 @@ fn battle_finish_checked(
         let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
         let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
         outcome.first_clear = first_clear;
-        // 已 COMPLETE 的关卡不再回退（重复通关只更新通关次数，不改档位）。
         let state_after = if state_before != COMPLETE_STATE {
             victory_state
         } else {
@@ -873,7 +812,6 @@ fn battle_finish_checked(
         };
         outcome.state_after = state_after;
         entry.set(DungeonStageField::State, state_after);
-        // 通关次数只按合法档位（PASS=2 / COMPLETE=3）累加；非法 completeState 不推进任何计数。
         if complete_state == 2 || complete_state == COMPLETE_STATE {
             let times = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0).saturating_add(runs);
             entry.set(DungeonStageField::CompleteTimes, times);
@@ -892,8 +830,6 @@ fn battle_finish_checked(
         crate::open_server::v3::on_resource_stage_clear(state, package, &stage.stage_id, now)?;
     }
     activity.record_progress(state, &mut outcome, state_before)?;
-    // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
-    // 章节（里程碑组）之间互不继承。剿灭入口不参与。
     if !campaign_entry {
         let selected = six_star_selected_tags(state, &pending, &stage.stage_id);
         outcome.six_star_gain = crate::six_star::accrue_six_star_point(
@@ -905,7 +841,6 @@ fn battle_finish_checked(
             &selected,
         )?;
     }
-    // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
         activity.before_unlock(state, &mut outcome)?;
         outcome.unlock_stages =
@@ -938,7 +873,6 @@ fn battle_finish_checked(
         }.saturating_mul(runs)
     };
     activity.apply_favor(state, &mut outcome, &rewards)?;
-    // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
         let gained = crate::campaign::accrue_campaign_result(
@@ -959,8 +893,7 @@ fn battle_finish_checked(
             )?;
         }
     }
-    // 干员密录（悖论模拟）关卡：胜利时发放手册首通奖励并写 troop.addon 进度。
-    // 手册关卡不在 StageTable，上面按最小关卡片段结算（零理智/经验/金币/信赖）。
+    // 手册关卡不在 StageTable，普通结算不发经验、金币和信赖，首通奖励另读手册。
     if complete_state == 2 || complete_state == COMPLETE_STATE {
         if let Some(meta) = paradox_meta(package, &stage.stage_id) {
             if outcome.first_clear && !meta.rewards.is_empty() {
@@ -1088,7 +1021,6 @@ mod campaign_origin_tests {
         assert_eq!(start(&mut missing).result, 0);
         expect_correction(&mut missing);
 
-        // Reproduce an older in-flight battle carrying a dangling old-log flag.
         missing.set_dungeon_stage(STAGE, FLAG, 1).unwrap();
         missing.take_delta_json();
         let rejected = finish(&mut missing, "not-this-battle");
@@ -1099,8 +1031,7 @@ mod campaign_origin_tests {
         assert!(settled.applied && settled.complete_state == 2);
         expect_correction(&mut missing);
 
-        // A nonempty prior record stays advertised and is not overwritten.
-        // This opaque fixture is never submitted as a replay or used to fight.
+        // 保留已有的非空日志。此占位内容不会用于实际回放。
         let mut existing = fixture(Some("old-record-fixture"));
         assert_eq!(start(&mut existing).result, 0);
         assert_eq!(existing.dungeon_stage(STAGE, FLAG), Some(1));
@@ -1141,7 +1072,6 @@ mod campaign_origin_tests {
         assert_eq!(archive::origin_matches(&pending["replayOrigin"], &package), Some(true));
         assert_eq!(archive::origin_matches(&pending["replayOrigin"], &other), Some(false));
 
-        // Reopen the synthetic in-memory snapshot and exercise the internal decoded-report path.
         let parts = state.snapshot_partitions(true);
         let mut reopened = PlayerState::from_parts(parts.clone()).unwrap();
         let baseline = reopened.snapshot_partitions(true);

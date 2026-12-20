@@ -1,4 +1,3 @@
-//! 「先行一步」协议入口、萨卡兹和黑流树海的派遣与归队。
 use super::super::*;
 
 use super::super::blackstream_story::{self as story, BEACON, PACT};

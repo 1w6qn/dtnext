@@ -1,5 +1,3 @@
-//! 基建音乐与副手设置。业务拒绝使用固定契约文案，越界副手位不扩展存档数组。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use dtnext_state::PlayerState;
@@ -38,7 +36,6 @@ fn music_record<'a>(package: &'a Package, music_id: &str) -> Option<Record<'a>> 
     })
 }
 
-/// /building/changeBGM：只允许已解锁曲目；试听不会走此路由。
 pub fn change_bgm(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -97,7 +94,6 @@ pub struct SetAssistOutcome {
     pub settled_at: Option<i64>,
 }
 
-/// troop.chars 里是否有该实例（只取键名，不克隆整棵子树）。
 pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
     let Some(keys) = state.object_keys(&["troop", "chars"]) else {
         return false;
@@ -105,7 +101,6 @@ pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
     keys.iter().any(|key| key.parse::<i64>() == Ok(inst_id))
 }
 
-/// 仅更新副手名单，跳过信赖结算。
 pub fn set_building_assist(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -115,7 +110,6 @@ pub fn set_building_assist(
     set_building_assist_inner(state, package, slot_type, char_inst_id, None)
 }
 
-/// 实时换人先结算旧名单，再写入副手位（-1 清空）。
 pub fn set_building_assist_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -130,8 +124,7 @@ pub fn set_building_assist_at(
 const ASSIST_PATH: &[&str] = &["building", "assist"];
 const EMPTY_ASSIST_SLOTS: [i64; 5] = [-1; 5];
 
-// Only the two legacy empty forms are safe to materialize. In particular, an
-// invalid value in an existing slot must never move another slot's assignment.
+// 仅修复旧档的两种空值，已有槽位即使无效也不能导致其他副手错位。
 fn building_assist_slots(state: &mut PlayerState) -> Option<([i64; 5], bool)> {
     let Some(value) = state.get(ASSIST_PATH) else {
         state.object_keys(&["building"])?;
@@ -154,7 +147,6 @@ fn building_assist_slots(state: &mut PlayerState) -> Option<([i64; 5], bool)> {
     Some((slots, false))
 }
 
-/// Restore the empty native slot list as part of the account sync transaction.
 pub fn initialize_building_assist_slots(state: &mut PlayerState) -> Result<bool, RuleError> {
     if !matches!(building_assist_slots(state), Some((_, true))) {
         return Ok(false);
@@ -227,7 +219,6 @@ fn set_building_assist_inner(
     }
     Ok(SetAssistOutcome { changed: true, reject: None, settled_at })
 }
-
 
 #[cfg(test)]
 mod tests {

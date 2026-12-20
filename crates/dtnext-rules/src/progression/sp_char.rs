@@ -1,15 +1,4 @@
-//! 异格干员任务奖励与干员密录解锁（charBuild 收尾切片）。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/character/：
-//! - char.ts getSpCharMissionReward：CharMetaTable.spCharMissions[charId][missionId] 存在、
-//!   未领取（troop.charMission[charId][missionId] != 2）、EVOLVE_PHASE 条件达标后写 2 并发奖；
-//! - troop.ts addonStoryUnlock：HandbookInfoTable.HandbookDict[charId].HandbookAvgList[] 里
-//!   StorySetId 命中、持有该干员、UnlockParam（AWAKE/FAVOR）达标后写 troop.addon[charId].story，
-//!   并发放 CharStoryUnlock 模板勋章（medal.medals[id] = {id,val:[],fts,rts:-1}）。
-//!
-//! 内容包结构（FBO 实测）：SpCharMissions / HandbookDict 都是 vec<{Key,Value}> 形式的字典，
-//! 嵌套 map 必须逐层遍历；UnlockParam 的 UnlockParam1/2 是字符串字段（精英化阶段/等级、
-//! 信赖显示值 0~200）。FAVOR 经 favor_table.FavorFrames 换算为存档内部 favorPoint。
+// 密录的 FAVOR 使用显示信赖值，须经 FavorFrames 换算为存档中的 favorPoint。
 
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::reward::RewardBundle;
@@ -19,7 +8,6 @@ use serde_json::json;
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RuleError};
 
-/// 异格任务表 / 密录表 / 勋章表 / 信赖表。
 pub const CHAR_META_TABLE: &str = "char_meta_table";
 pub const CHAR_META_CLASS: &str = "clz_Torappu_CharMetaTable";
 pub use dtnext_rules_core::tables::{HANDBOOK_TABLE, HANDBOOK_CLASS, MEDAL_TABLE, MEDAL_CLASS};
@@ -29,14 +17,12 @@ pub const MISSION_COND_ENUM: &str = "enum__Torappu_SpCharMissionCondType";
 pub use dtnext_rules_core::tables::DATA_UNLOCK_TYPE_ENUM as UNLOCK_TYPE_ENUM;
 pub const CHAR_STORY_UNLOCK_TEMPLATE: &str = "CharStoryUnlock";
 
-/// 异格任务领奖结果。
 #[derive(Debug, Clone, Default)]
 pub struct SpCharMissionOutcome {
     pub items: Vec<GrantedItem>,
     pub changed: bool,
 }
 
-/// 读 vec<string>（unlockParam/param 这类字符串数组）。
 fn string_list(list: Option<List<'_>>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(list) = list else {
@@ -54,7 +40,6 @@ fn param_i64(params: &[String], index: usize) -> Option<i64> {
     params.get(index)?.trim().parse::<i64>().ok()
 }
 
-/// 干员实例（用于条件校验的最小字段）。
 #[derive(Debug, Clone, Default)]
 struct CharState {
     evolve_phase: i64,
@@ -62,7 +47,6 @@ struct CharState {
     favor_point: i64,
 }
 
-/// 按 charId 在 troop.chars 里找首个实例（参考实现同样取首个）。
 fn find_char(state: &mut PlayerState, char_id: &str) -> Option<CharState> {
     let keys = state.object_keys(&["troop", "chars"])?;
     for key in keys {
@@ -87,7 +71,6 @@ fn find_char(state: &mut PlayerState, char_id: &str) -> Option<CharState> {
     None
 }
 
-/// 取异格任务定义（缺失 = None）。
 fn sp_char_mission<'a>(
     package: &'a Package,
     char_id: &str,
@@ -111,7 +94,6 @@ fn sp_char_mission<'a>(
     None
 }
 
-/// 异格任务奖励（ItemBundle 列表）。
 fn mission_rewards(package: &Package, mission: &Record) -> Vec<RewardBundle> {
     let mut out = Vec::new();
     let Some(list) = mission.list("Rewards") else {
@@ -136,7 +118,6 @@ fn mission_rewards(package: &Package, mission: &Record) -> Vec<RewardBundle> {
     out
 }
 
-/// /charBuild/getSpCharMissionReward。
 pub fn get_sp_char_mission_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -183,7 +164,6 @@ pub fn get_sp_char_mission_reward(
     })
 }
 
-/// 密录解锁条件里的 AWAKE/FAVOR 校验；返回未满足时的错误。
 fn check_unlock_params(
     package: &Package,
     set: &Record,
@@ -237,7 +217,6 @@ fn check_unlock_params(
     Ok(())
 }
 
-/// 在 handbook_info_table 里找 (charId, storySetId) 对应的密录组。
 fn handbook_avg_group<'a>(
     package: &'a Package,
     char_id: &str,
@@ -267,7 +246,6 @@ fn handbook_avg_group<'a>(
     None
 }
 
-/// 查 CharStoryUnlock 模板勋章（unlockParam = [charId, storyId]）。
 fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Option<String> {
     let root = package.root_record(MEDAL_TABLE, MEDAL_CLASS)?;
     let list = root.list("MedalList")?;
@@ -290,7 +268,6 @@ fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Optio
     None
 }
 
-/// /charBuild/addonStory/unlock：返回本次新达成的勋章（含其集齐章）。
 pub fn addon_story_unlock(
     state: &mut PlayerState,
     package: &Package,

@@ -1,5 +1,3 @@
-//! 游戏 HTTP 抓包环向管理面公开的查询和行格式。
-
 use serde::Serialize;
 
 pub const MAX_LIST_LIMIT: usize = 200;

@@ -159,8 +159,7 @@ fn next_instance_id(
         .ok_or_else(|| RuleError::internal("Consumable Int32 instance IDs exhausted"))
 }
 
-/// Migrate only actual empty instance keys from the old generic reward path.
-/// Keep the whole row (including any expiry), never rebuild or back up the save.
+/// 旧档空实例键迁移时须保留整条记录，包括到期时间。
 pub fn repair_legacy_empty_instances(
     state: &mut PlayerState,
     is_verified_permanent: impl Fn(&str) -> bool,
@@ -204,8 +203,7 @@ pub fn repair_legacy_empty_instances(
     Ok(legacy.len())
 }
 
-/// Sum only permanent instances, including pre-migration state. Used by
-/// routes whose native request identifies the item, not an instance.
+/// 只指定物品而未指定实例的请求只能消耗永久实例。
 pub fn permanent_count(state: &mut PlayerState, item: &str) -> i64 {
     permanent_instances(state, item).into_iter().map(|(_, count)| count)
         .fold(0, i64::saturating_add)

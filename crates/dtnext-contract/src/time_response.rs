@@ -1,5 +1,3 @@
-//! 两条 server_time 路由共享时间来源，编码时须保留各自的外层字段和顺序。
-
 /// server_time 响应体（无 type 字段，根/game 路由）。
 pub fn server_time_body(server_time: i64) -> Vec<u8> {
     format!(

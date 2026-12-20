@@ -1,4 +1,3 @@
-//! DTNext planner: read-only, no live game or network dependency.
 #[path = "atlas.rs"]
 mod atlas;
 #[path = "batch.rs"]
@@ -279,8 +278,8 @@ fn get_obs(path: Option<&Path>) -> Result<Observation> {
     )?)
 }
 fn load_plan(path: &Path) -> Result<Plan> {
-    // Pretty-printed plans include the input plus the replay and guide.
-    let bytes = read_file(path, 16 * 1024 * 1024)?;
+    const PLAN_FILE_LIMIT: u64 = 16 * 1024 * 1024;
+    let bytes = read_file(path, PLAN_FILE_LIMIT)?;
     let mut v: Value =
         dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))?;
     if let Some(p) = v.get_mut("plan") {

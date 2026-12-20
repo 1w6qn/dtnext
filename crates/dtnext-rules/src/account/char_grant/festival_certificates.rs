@@ -1,4 +1,3 @@
-//! Supplement for the native-validated festival recruitment contracts only.
 use std::sync::Arc;
 
 use dtnext_data::Package;
@@ -76,8 +75,7 @@ impl Receipt {
 
 impl Channel {
     fn valid(&self) -> bool {
-        // The first acquisition is separate. Repeat tiers must describe strictly
-        // increasing copy counts, and amounts fit the signed native reward field.
+        // 首获单独结算。重复档位的份数必须递增，奖励数量须能放入客户端有符号字段。
         self.first_certificate_count >= 0
             && self
                 .repeat_tiers

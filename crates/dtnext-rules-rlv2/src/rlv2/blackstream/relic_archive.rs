@@ -182,7 +182,6 @@ impl<'a> Archive<'a> {
                     open.insert(id.to_owned());
                 }
             } else if let Some(next) = next.filter(|next| next != old) {
-                // 首个变更才复制原编目，保留未知条目和尚未开放的记录。
                 projection.get_or_insert_with(|| previous.copy_entries())
                     .insert(id.to_owned(), next);
             }
@@ -395,7 +394,6 @@ impl Totals {
     }
 }
 
-/// 只刷新编目，不重置已经开放或获得的条目。
 pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(());
@@ -411,7 +409,6 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
     archive.sync_outer(state, &outer, &endings, now)
 }
 
-/// 开局固化；返回基础 id 及共享资格的形态 id，不写档，也不挑选难度形态。
 pub(in crate::rlv2) fn unlock_snapshot(
     state: &mut PlayerState,
     pkg: &Package,

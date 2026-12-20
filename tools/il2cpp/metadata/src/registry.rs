@@ -1,31 +1,3 @@
-//! 把元数据下标绑定到 `GameAssembly.dll`：定位 `Il2CppMetadataRegistration`，
-//! 解析 `Il2CppType`、字段偏移与类型尺寸。
-//!
-//! # 为什么能在磁盘上做
-//!
-//! IL2CPP 的元数据注册表（`s_Il2CppMetadataRegistration`）是 DLL 的一个全局结构，
-//! 指向几张表：
-//!
-//! ```text
-//! +0   genericClassesCount      +8   Il2CppGenericClass**  genericClasses
-//! +16  genericInstsCount        +24  Il2CppGenericInst**   genericInsts
-//! +32  genericMethodTableCount  +40  ...                   genericMethodTable
-//! +48  typesCount               +56  Il2CppType**          types
-//! +64  methodSpecsCount         +72  Il2CppMethodSpec*     methodSpecs
-//! +80  fieldOffsetsCount        +88  int32_t**             fieldOffsets
-//! +96  typeDefinitionsSizesCount+104 Il2CppTypeDefinitionSizes** typeDefinitionsSizes
-//! +112 metadataUsagesCount      +120 void**                metadataUsages
-//! ```
-//!
-//! 文件里的指针是「首选 ImageBase + RVA」，减掉基址就能换回 RVA。两个计数
-//! （`fieldOffsetsCount`、`typeDefinitionsSizesCount`）必须精确等于元数据里的
-//! 类型数；`typesCount` 不小于元数据引用的最大类型下标。这三条约束足以在
-//! 200 MB 的 DLL 里唯一定位结构，不需要符号或运行时。
-//!
-//! # 已验证的语义
-//!
-//! * `types[i]` 是**指针数组**（`Il2CppType**`），每个元素指向 16 字节的
-//!   `Il2CppType`；
 //! * 对 `IL2CPP_TYPE_CLASS` / `IL2CPP_TYPE_VALUETYPE`，`Il2CppType.data` 在
 //!   磁盘上是 **typeDefinitionIndex**（不是类指针）；
 //! * `fieldOffsets[typeIndex]` 指向该类型字段偏移数组，按字段声明顺序；
@@ -45,7 +17,6 @@ pub const METADATA_REGISTRATION_SIZE: usize = 128;
 /// `Il2CppType` 在 x64 下的字节数。
 pub const IL2CPP_TYPE_SIZE: usize = 16;
 
-/// 类型种类（`Il2CppType.type` 的枚举值）。
 pub mod type_kind {
     pub const VOID: u8 = 0x01;
     pub const BOOLEAN: u8 = 0x02;
@@ -79,7 +50,6 @@ pub mod type_kind {
     pub const CMOD_OPT: u8 = 0x20;
     pub const INTERNAL: u8 = 0x21;
 
-    /// 名字（未知值返回 `None`）。
     pub fn name(kind: u8) -> Option<&'static str> {
         Some(match kind {
             VOID => "void",
@@ -118,7 +88,6 @@ pub mod type_kind {
     }
 }
 
-/// `Il2CppType` 在磁盘上的内容。
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Il2CppType {
     /// 指向 `Il2CppType` 的 RVA。
@@ -127,7 +96,6 @@ pub struct Il2CppType {
     pub data: u64,
     /// `TypeAttributes` 标志。
     pub attrs: u16,
-    /// 类型种类，见 [`type_kind`]。
     pub kind: u8,
     /// 修饰符个数（`modreq`/`modopt`）。
     pub num_mods: u8,
@@ -149,12 +117,9 @@ pub struct TypeDefinitionSizes {
     pub thread_static_fields_size: i32,
 }
 
-/// 定位到的 `Il2CppMetadataRegistration`。
 #[derive(Debug, Clone, Serialize)]
 pub struct MetadataRegistration {
-    /// 结构在文件里的偏移。
     pub file_offset: usize,
-    /// 结构在内存里的 RVA。
     pub rva: u32,
     pub generic_classes_count: u32,
     pub generic_classes_rva: Option<u32>,
@@ -178,7 +143,6 @@ pub struct MetadataRegistration {
 
 pub type NameResult = std::result::Result<String, &'static str>;
 
-/// 绑定到某个 DLL 的运行时视图：读 `Il2CppType`、字段偏移、类型尺寸。
 pub struct RuntimeView<'a> {
     pe: &'a PeFile,
     reg: MetadataRegistration,
@@ -195,7 +159,6 @@ pub struct RuntimeView<'a> {
 }
 
 impl<'a> RuntimeView<'a> {
-    /// 在 PE 里定位注册表并构造视图。
     pub fn open(pe: &'a PeFile, metadata: &Metadata) -> Result<RuntimeView<'a>> {
         if metadata.version() != 29 {
             return Err(Error::BadPe {
@@ -269,7 +232,6 @@ impl<'a> RuntimeView<'a> {
         })
     }
 
-    /// 直接从 DLL 文件构造（内部会读文件）。
     pub fn open_dll(
         path: impl AsRef<std::path::Path>,
         metadata: &Metadata,
@@ -279,17 +241,14 @@ impl<'a> RuntimeView<'a> {
         Ok((pe, reg))
     }
 
-    /// 定位到的注册表。
     pub fn registration(&self) -> &MetadataRegistration {
         &self.reg
     }
 
-    /// 定位到的代码注册表（找不到时为 `None`）。
     pub fn code_registration(&self) -> Option<&CodeRegistration> {
         self.code.as_ref()
     }
 
-    /// 每个镜像的代码生成模块（找不到代码注册表时为空）。
     pub fn modules(&self) -> &[CodeGenModule] {
         &self.modules
     }
@@ -378,12 +337,10 @@ impl<'a> RuntimeView<'a> {
         self.pe.pointer_to_rva(value)
     }
 
-    /// 指向压缩后的 PE 文件。
     pub fn pe(&self) -> &PeFile {
         self.pe
     }
 
-    /// 第 `index` 个 `Il2CppType` 的 RVA。
     pub fn type_rva(&self, index: u32) -> Result<u32> {
         if index >= self.reg.types_count {
             return Err(Error::RvaOutOfRange {
@@ -414,7 +371,6 @@ impl<'a> RuntimeView<'a> {
         }
     }
 
-    /// 读第 `index` 个 `Il2CppType`。
     pub fn read_type(&self, index: u32) -> Result<Il2CppType> {
         let rva = self.type_rva(index)?;
         rva.checked_add(11).ok_or(Error::RvaOutOfRange { rva })?;
@@ -448,7 +404,6 @@ impl<'a> RuntimeView<'a> {
         self.pe.read_i32_at_rva(offset_rva).ok()
     }
 
-    /// 类型的尺寸信息。
     pub fn type_sizes(&self, type_def_index: usize) -> Option<TypeDefinitionSizes> {
         let count = self.reg.type_definition_sizes_count as usize;
         if type_def_index >= count {
@@ -601,7 +556,6 @@ impl<'a> RuntimeView<'a> {
         })
     }
 
-    /// 反向解析：指针值（`ImageBase + RVA`）→ `types` 表下标。
     pub fn type_index_from_pointer(&self, value: u64) -> Option<i32> {
         let rva = self.pe.pointer_to_rva(value)?;
         self.type_index_at_rva(rva)
@@ -626,7 +580,6 @@ impl<'a> RuntimeView<'a> {
     }
 }
 
-/// 在 PE 里定位 `Il2CppMetadataRegistration`。
 pub fn find_metadata_registration(
     pe: &PeFile,
     metadata: &Metadata,
@@ -671,7 +624,6 @@ pub fn find_metadata_registration(
         expected: type_count,
     })
     .map_err(|err| {
-        // 附上最后一个候选失败原因，方便排查偏移假设是否变化。
         if reason.is_empty() {
             err
         } else {
@@ -917,7 +869,6 @@ pub struct CodeRegistration {
     pub code_gen_modules_rva: u32,
 }
 
-/// 每个镜像的 `Il2CppCodeGenModule`（x64：136 字节）。
 #[derive(Debug, Clone, Serialize)]
 pub struct CodeGenModule {
     pub index: usize,
@@ -950,14 +901,9 @@ struct ModuleScan {
 const CODE_REGISTRATION_SIZE: usize = 128;
 const MODULE_NAME_MAX: usize = 128;
 
-/// 一次性发现代码注册表与全部代码生成模块；找不到时返回 `None`。
-///
 /// 布局依据 Unity 2022/2023（metadata 29，x64）。`Il2CppCodeRegistration` 是
 /// 「计数 + 指针」交替的 128 字节结构，最后的 `codeGenModulesCount/codeGenModules`
 /// 指向按镜像排列的 `Il2CppCodeGenModule`（136 字节）指针数组。
-///
-/// 定位策略：扫描 8 字节对齐位置，找「模块数等于镜像数、且模块指针数组里大半能
-/// 按唯一名称匹配元数据镜像」的候选结构，并校验计数上界。
 pub fn discover_code(
     pe: &PeFile,
     metadata: &Metadata,
@@ -1222,7 +1168,6 @@ fn read_code_registration(
     })
 }
 
-/// 定位代码注册表（不返回模块列表）。
 pub fn find_code_registration(
     pe: &PeFile,
     metadata: &Metadata,

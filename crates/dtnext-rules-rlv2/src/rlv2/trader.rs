@@ -82,7 +82,6 @@ fn unlock_bank_relic(state: &mut PlayerState, theme: &str, id: &str) -> Result<(
     Ok(())
 }
 
-/// `/rlv2/bankPut`：每次投入 1 源石锭，累计历史投资并按 BankRewards 解锁。
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
@@ -277,7 +276,6 @@ pub(super) fn sarkaz_withdraw_limit(detail: &Record<'_>, current: &Value) -> i64
         .unwrap_or(12)
 }
 
-/// 通用递增费率。幻影主题的费用翻倍直至 32。
 fn bank_withdraw_fee(theme: &str, draw_number: i64, bank_draw_limit: i64) -> i64 {
     let n = draw_number.max(1);
     if theme == "rogue_1" {

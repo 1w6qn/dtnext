@@ -1,6 +1,4 @@
-//! 公开招募遵循客户端 PlayerRecruit 和 RecruitBuildConfigStateBean。
-//! 开始时固定干员和划词结果，完成或加急后才投影 selectTags.pick。
-//! HIRE 撤员只停止生产联络次数，已存次数仍可刷新标签。
+// 招募开始时固定结果，结束后才公开 selectTags.pick。HIRE 撤员后仍可使用已积累的人脉。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,16 +26,13 @@ const GACHA_TAGS: &str = "GachaTags";
 const GACHA_RARITY_TABLE: &str = "RecruitRarityTable";
 const GACHA_SPECIAL_TABLE: &str = "SpecialTagRarityTable";
 const GACHA_DETAIL: &str = "RecruitDetail";
-/// 招聘许可 / 加急许可的 item id。
 const RECRUIT_LICENSE_ID: &str = "7001";
 const INSTANT_TICKET_ID: &str = "7002";
-/// 单槽刷新标签数。
 const TAG_COUNT: usize = 5;
 /// 客户端 RecruitBuildConfigStateBean.MIN_BUILD_TIME / MAX_TAG_SELECT_NUM。
 const MIN_RECRUIT_SECONDS: i64 = 3_600;
 const MAX_SELECTED_TAGS: usize = 3;
 
-/// 从本次请求的内容包解析出的公开招募数据。
 struct RecruitChar {
     char_id: String,
     tags: Vec<i64>,
@@ -52,7 +47,6 @@ struct RecruitData {
     candidate_tags: Vec<i64>,
 }
 
-/// 去掉文本里的标签（形如 <@rc.em>...</>），返回可见文本。
 fn strip_markup(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut depth = 0usize;
@@ -67,7 +61,6 @@ fn strip_markup(line: &str) -> String {
     out
 }
 
-/// 解析 RecruitDetail：按星级段收集「可招募干员名 → 星级索引」。
 fn parse_recruitable(detail: &str) -> BTreeMap<String, i64> {
     // FBO 里段内换行是字面反斜杠 + n，先还原成真实换行。
     let normalized = detail.replace("\\n", "\n").replace('\r', "");
@@ -267,7 +260,6 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
     })
 }
 
-/// 调用方提供种子的 SplitMix64 随机源。
 struct Rng {
     state: u64,
 }
@@ -291,7 +283,6 @@ impl Rng {
         }
     }
 
-    /// 按权重抽一个 key（有放回）。
     fn weighted(&mut self, weights: &[(i64, f64)]) -> i64 {
         let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
         let mut point = crate::random::next_f64(&mut self.state) * total;
@@ -304,7 +295,6 @@ impl Rng {
         weights.last().map(|(key, _)| *key).unwrap_or(0)
     }
 
-    /// 无放回抽 k 个（洗牌取前 k）。
     fn sample<T: Clone>(&mut self, items: &[T], k: usize) -> Vec<T> {
         let mut pool = items.to_vec();
         let take = k.min(pool.len());
@@ -317,7 +307,6 @@ impl Rng {
     }
 }
 
-/// 刷新一组标签（参考实现 RecruitTools.refreshTagList）。
 fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError> {
     let weights: [(i64, f64); 6] = [
         (5, 0.210417),
@@ -356,7 +345,6 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError
     Ok(picked)
 }
 
-/// 按内容包时长表取稀有度，并扩展有效特殊标签对应的稀有度。
 fn rarity_range(
     data: &RecruitData,
     minutes: i64,
@@ -552,7 +540,6 @@ fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> Result<bool, R
     Ok(publish_selected_tags(state, slot_id)? | changed)
 }
 
-/// 写空槽（cancel / buy 建槽 / finish 重置共用）。
 fn write_empty_slot(
     state: &mut PlayerState,
     slot_id: i64,
@@ -581,7 +568,6 @@ fn tags_from_record_or_draw(
     }
 }
 
-/// 发放达到解锁条件的槽位，并推进已到期的招募。
 pub fn sync_normal_gacha(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -624,7 +610,6 @@ pub fn sync_normal_gacha(
     Ok(changed)
 }
 
-/// 取消招募。自然完成或已完成的槽位保留结果，不再清空。
 pub fn cancel_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
@@ -653,7 +638,6 @@ pub fn cancel_normal_gacha(
     Ok(tags)
 }
 
-
 fn completed_hire_slot_level(slot: &Value) -> i64 {
     if slot.get("roomId").and_then(Value::as_str) != Some("HIRE") {
         return 0;
@@ -663,7 +647,6 @@ fn completed_hire_slot_level(slot: &Value) -> i64 {
     crate::construction::completed_slot_level(slot_state, level)
 }
 
-/// 办公室（HIRE）当前等级：取所有 HIRE 房间槽位的最高等级（未建为 0）。
 fn hire_room_level(state: &mut PlayerState) -> i64 {
     let Some(slots) = state.get(&["building", "roomSlots"]) else {
         return 0;
@@ -674,10 +657,6 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
     map.values().map(completed_hire_slot_level).max().unwrap_or(0)
 }
 
-/// 购买招募位（把槽位置为空闲；越界或未满足解锁条件 400）。
-///
-/// 对应版本的解锁门槛由已核实的规则配置提供，并根据客户端内容表校验。
-/// 禁止覆盖招募中或可领取的槽位。
 pub fn buy_recruit_slot(
     state: &mut PlayerState,
     package: &Package,
@@ -769,8 +748,7 @@ fn check_recruit_balance(
     Ok(())
 }
 
-/// 与客户端 CalcCommonRecruitBuildCost 一样，时间档位价格 + 所选标签数价格。
-/// FBO 会省略值为 0 的标量；本内容包的两个价格表均为 0，不能把缺失字段当作缺配置。
+// CalcCommonRecruitBuildCost 累加时长和标签数的价格。FBO 会省略为零的价格字段。
 fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> Result<i64, RuleError> {
     let pool = package
         .root_record(GACHA_TABLE, GACHA_CLASS)
@@ -807,7 +785,6 @@ fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> R
         .ok_or_else(|| RuleError::bad_request("公开招募价格溢出"))
 }
 
-/// 开始招募：写槽位状态并消耗 1 张招聘许可，返回刷新出的 tags。
 pub fn normal_gacha(
     state: &mut PlayerState,
     package: &Package,
@@ -866,13 +843,11 @@ pub fn normal_gacha(
             },
         )?;
     }
-    // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
     Resource::of("TKT_RECRUIT", RECRUIT_LICENSE_ID, None).debit(state, Some((package, now)), "招聘许可", 1)?;
     dtnext_rules_core::mission::on_recruit_start(state, package)?;
     Ok(record)
 }
 
-/// 加急完成招募：尚未到期时消耗 1 张加急许可，到期或已加急则不重复消费。
 pub fn boost_normal_gacha(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -900,7 +875,6 @@ pub fn boost_normal_gacha(
     Ok(())
 }
 
-/// finishNormalGacha 的随机结果（WAL payload 内容）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishRecord {
     pub char_id: String,
@@ -908,16 +882,13 @@ pub struct FinishRecord {
     pub tags: Vec<i64>,
 }
 
-/// finishNormalGacha 的结果。
 #[derive(Debug, Clone)]
 pub struct FinishOutcome {
     pub char_get: CharGetOutcome,
     pub record: FinishRecord,
-    /// 本次招募首次点亮、且带奖励组的累计型勋章（`/gacha/finishNormalGacha` 同响应推 medalFinish）。
     pub finished_medals: Vec<String>,
 }
 
-/// 领取招募结果：校验状态、消费冻结结果、重置槽位并发干员。
 pub fn finish_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
@@ -971,7 +942,6 @@ pub fn finish_normal_gacha(
     })
 }
 
-/// refreshTags 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshOutcome {
@@ -990,7 +960,6 @@ impl RefreshOutcome {
     }
 }
 
-/// 刷新招募标签前按实际进驻推进，结算时只花费已有的人脉库存。
 pub fn refresh_normal_tags_at(
     state: &mut PlayerState,
     package: &Package,
@@ -1083,7 +1052,6 @@ fn refresh_normal_tags_impl(
     Ok(outcome)
 }
 
-/// 标签 id → 名称（响应/调试用）。
 pub fn tag_names(package: &Package, tags: &[i64]) -> Vec<String> {
     let Ok(data) = load(package) else {
         return vec![String::new(); tags.len()];

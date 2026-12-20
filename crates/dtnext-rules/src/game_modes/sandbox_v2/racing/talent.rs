@@ -2,10 +2,7 @@ use serde_json::{Value, json};
 
 use super::Context;
 
-// PC 2.7.91, resVersion 26-11-13-06-34-18-84612175. The ability bundle
-// supplies the prefab keys and buff_template_holder supplies the action
-// graphs. The public track data describes the bonuses. Timings, healing
-// strength and force not published by either source use local values.
+// PC 2.7.91 的预制体和 buff_template_holder 只提供动作。未公开的时序、治疗量与力度使用本地值。
 const SPEED: &str = "addition@racing_max_move_speed";
 const ACCELERATION: &str = "addition@racing_acceleration";
 const STAMINA: &str = "addition@racing_max_hp";

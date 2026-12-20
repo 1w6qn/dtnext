@@ -130,7 +130,6 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
             }) else {
                 continue;
             };
-            // 只标记这次实际重建且位于预期路径的文件。
             if fs::canonicalize(path).is_ok_and(|p| p == tool.installed(repo)) {
                 artifacts.push((tool, version.to_owned()));
             }

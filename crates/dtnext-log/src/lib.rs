@@ -1,5 +1,3 @@
-//! Shared diagnostic logging. Gameplay WAL, captures, progress protocols and CLI
-//! results are separate data streams and must not be sent through this module.
 mod config;
 mod record;
 

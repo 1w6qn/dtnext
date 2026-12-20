@@ -91,7 +91,6 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         table.indexes = (!indexes.is_empty()).then_some(indexes);
     }
 
-    // 运行期解码用的合并 schema（类字段表 + 枚举名表）落到包根目录
     let schema_file = "schema.json";
     let (classes, enums) = containers::write_schema_json(&schemas, &package.join(schema_file))?;
 

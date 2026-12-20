@@ -1,5 +1,3 @@
-//! 全量存档导入与测试档初始化。
-
 use anyhow::ensure;
 use serde_json::Value;
 

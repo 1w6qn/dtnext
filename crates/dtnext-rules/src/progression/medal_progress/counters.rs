@@ -1,5 +1,3 @@
-//! 各玩法的事件累计入口。
-
 use super::*;
 
 pub(crate) fn record_sandbox_v2(state: &mut PlayerState, topic: &str, char_id: Option<&str>) {
@@ -45,14 +43,11 @@ pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
     bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost);
 }
 
-/// TotalCheckinCount 只计成功签到。
 pub fn record_checkin(state: &mut PlayerState) {
     bump_counter(state, "TotalCheckinCount", 1);
 }
 
-/// 勋章 CrisisUseAssist / CrisisV2UseAssist：危机合约结算确认「使用助战」时按赛季 +1。
-///
-/// 计数器键 `模板|赛季`：V1/V2 各自独立；refresh_medals 按「存档基线 + 该计数器」回算进度。
+// 危机合约 V1、V2 的助战次数按模板和赛季分别累计。
 pub fn record_crisis_assist(state: &mut PlayerState, template: &str, season_id: &str) {
     let Some(key) = counter_key(template, &[season_id.to_string()]) else {
         return;

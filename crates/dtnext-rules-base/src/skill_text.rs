@@ -1,9 +1,6 @@
-//! 基建技能描述中的数值、关键词与干员显示名匹配。
-
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use dtnext_data::Package;
 
-/// 取锚点后的第一个无符号整数，允许数字包在富文本标签内。
 pub fn number_after(text: &str, anchor: &str) -> Option<i64> {
     let (_, rest) = text.split_once(anchor)?;
     let digits = rest.trim_start_matches(|ch: char| !ch.is_ascii_digit());

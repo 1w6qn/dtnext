@@ -1,21 +1,5 @@
-//! 集成战略 V2 地图生成。
-//!
-//! 证据优先级：
-//! 1. 官服抓包（2023-07..2024-05，12 份 finishEvent）：zone_1 的
-//!    map.zones 键为字符串 "1"、zone.index=1；节点 index 为字符串 x*100+y；生成时节点字段只有
-//!    index/pos/next/type + 可选 stage/visibility/zone_end；zone 体只有 {id,index,nodes,variation}。
-//!    rogue_6 构造、节点抽取及其起点/AP 由 rogue6.rs 处理。
-//! 2. 六主题列数、类型权重、边规则和 rogue_6 构造模板取自参考实现。
-//! 3. 内容包 roguelike_topic_table：Stages 的 Key 向量顺序是关卡池的唯一权威来源（禁止排序）。
-//!
-//! 固定键与 seed 驱动 splitmix64，同一 (theme, zone, seed) 生成相同地图。
-//!
-//! 已知偏差与样本限制：
-//! - rogue_4/5/6 缺少足量官服地图快照；rogue_6 使用已溯源的构造表。
-//! - rogue_3 初始只揭示起点列。抓包 res_1061 的 x1 已揭示与 module.vision 有关。
-//! - rogue_2 variation 局按抓包补
-//!   1 条跨列 key 边（0→(1,y)），variation 取抓包出现的两个 id。
-//! - 跨列 dy 允许大于 1（抓包规则），不是参考实现的「y-1/y/y+1」。
+//! 关卡池依赖 Stages 的内容包顺序。官服抓包中跨列边的纵向距离可大于一格。
+//! 后期主题 rogue_4 到 rogue_6 的布局和权重缺少足量官服样本。
 
 use dtnext_data::{Package, Record};
 use serde_json::{Map, Value, json};
@@ -45,7 +29,6 @@ pub use rogue6::{
     Rogue6Floor, Rogue6FloorOptions, Rogue6Route, generate_rogue6_floor, rogue6_portal_templates,
 };
 
-/// splitmix64 的 keyed 随机源：种子 = FNV-1a(seed_bytes + key)，保证同一 (seed,key) 同序列。
 struct Rng {
     state: u64,
 }
@@ -136,7 +119,6 @@ pub(crate) fn generate_zone(
         let truth = mist.then(|| grid.truth());
         return Ok((grid.into_zone(), truth));
     }
-    // 第 >=2 层：先按 (theme, zone) 派生层内种子，生成器内部所有键控 RNG 都以此 seed 为根。
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
     let grid = match theme {
         "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules, 0),
@@ -181,7 +163,6 @@ pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Opt
     Some(grid.into_zone())
 }
 
-/// 生成抓包确认的 rogue_3 深埋迷境布局。
 pub(crate) fn generate_rogue3_portal_zone(
     detail: &Record<'_>,
     zone_id: &str,
@@ -459,10 +440,6 @@ fn portal_stage(
     pick_stage(&mut rng, &pool)
 }
 
-/// 对已生成地图中的战斗关卡池应用每局配置。
-///
-/// 地图生成器的主题布局与关卡槽位规则保持内置实现；只有配置了对应 stage 池时，
-/// 才替换内容包候选中的抽样结果。这样不会改变未配置主题的旧字节结果。
 pub(crate) fn apply_stage_pool_config(
     generated: &mut Value,
     truth: Option<&mut Value>,
@@ -577,24 +554,16 @@ fn weighted_stage(
     None
 }
 
-/// 同列纵向边策略。
 enum Vertical {
-    /// 无纵向边（rogue_1/4/5）。
     None,
-    /// 从指定列起每对相邻 y 加双向 key 边（rogue_3 从 x=1 起）。
     From(usize),
-    /// 概率加双向 key 边（rogue_2）。
     Chance(f64),
-    /// 从指定列起按概率加双向 key 边（第 2..7 层：参考实现只在 x!=0 铺竖直边）。
     ChanceFrom(usize, f64),
 }
 
-/// 规则网格：列高 + 每列节点类型/关卡/可见性/终点标记 + 出边。
 struct Grid {
     seed: u64,
-    /// map.zones 的键（第 1 层恒为 "1"；第 >=2 层为层号字符串；rogue_6 为 1000+zone-1）。
     key: String,
-    /// 区域索引用于 zone.id 与随机种子键。
     zone: i64,
     index: i64,
     zone_type: Option<i64>,
@@ -655,15 +624,12 @@ impl Grid {
         self.real_stages[x][y] = Some(stage);
     }
 
-    /// 把公开节点改写成迷雾态：type=256 + visibility，公开 stage 清空；
-    /// 真实 type/stage 保留在 shadow（real_types/real_stages），由 dnExt 真相驱动揭示。
     fn mask_node(&mut self, x: usize, y: usize, hidden_kind: i64) {
         self.types[x][y] = UNKNOWN;
         self.stages[x][y] = None;
         self.visibility[x][y] = Some(hidden_kind);
     }
 
-    /// 服务端真相（shadow）：{"nodes":{<index>:{"type":..[,"stage":..]}}}。
     fn truth(&self) -> Value {
         let mut nodes = Map::new();
         for x in 0..self.heights.len() {
@@ -699,7 +665,6 @@ impl Grid {
         self.next[x][y].push((tx, ty, key));
     }
 
-    /// 跨列边 + 同列纵向边。full=true 时逐列全连（rogue_4/5 的参考实现语义）。
     fn build_edges(&mut self, full: bool, vertical: Vertical, rules: &FloorConfig) {
         let full = full && rules.forward_edge_percent.is_none();
         let forward = rules.forward_edge_percent.map_or(0.5, percent);
@@ -735,7 +700,6 @@ impl Grid {
                     self.add_edge(x, y, x + 1, ty, false);
                 }
             }
-            // 连通性兜底：下一列每个节点至少一条入边。
             for ty in 0..nxt {
                 let covered = (0..cur).any(|y| {
                     self.next[x][y]
@@ -927,7 +891,6 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
     }
 }
 
-/// rogue_2：5 列 7/9 节点；x0 起点战斗，x4 BATTLE_SHOP 终点；variation 局多 1 条跨列 key 边。
 fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|y_size|rogue_2|1|2");
     let x2 = if rng.chance(0.5) { 3 } else { 1 };
@@ -996,7 +959,6 @@ fn sami_opening_heights(seed: u64) -> Vec<usize> {
     vec![2, h1, h2, 2]
 }
 
-/// rogue_3：4 列 9/10 节点；x0 两个起点战斗（关卡不同），x3 两个 BATTLE_SHOP 终点。
 fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut grid = Grid::new(seed, "1", 1, 1, sami_opening_heights(seed), None);
     let normal = stage_pool(detail, "ro3_n_1_");
@@ -1044,7 +1006,6 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid
 }
 
-/// 按节点自身真实类型补 stage（战斗节点由 assign_battle_stage 决定关卡池）。
 fn list_assign_battle_stage(
     grid: &mut Grid,
     detail: &Record<'_>,
@@ -1058,12 +1019,10 @@ fn list_assign_battle_stage(
     assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
 }
 
-/// 迷雾态 visibility 枚举：战斗位（NORMAL/ELITE/BOSS）=2，其余=1。
 fn hidden_kind_of(ty: i64) -> i64 {
     if ty & 0b111 != 0 { 2 } else { 1 }
 }
 
-/// 第Ⅰ层两条战斗入口、两列可选路线、末列诡意行商。
 fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|rogue4|first-floor");
     let heights = vec![2, 2 + rng.below(2), 2 + rng.below(2), 1];
@@ -1093,28 +1052,10 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid
 }
 
-// ===========================================================================
-// 第 2..7 层
-//
-// 证据与置信度：
-// - rogue_2/rogue_3 的列数、每列节点数、层尾类型与节点类型集合有官方抓包
-//   （tmp/movescene/pairs.json，51 份全量 zones 快照：rogue_2 zone_2..5/7、rogue_3 zone_2..5）；
-// - rogue_4 取参考实现 sarkaz-layout.ts:69-177（PRTS「区域」表），无官方抓包；
-//
-// 与参考实现的已知偏差：
-// - 节点 index 仍为 x*100+y；参考实现第 1 层之外的「同列不连续 y（分支间隔）」不模拟；
-// - 层尾 BOSS 不参与层内类型权重（参考实现给 BOSS 权重 10，但抓包 rogue_2 zone_2..5 共 11 份
-//   样本里没有层中 BOSS，故按抓包剔除）；
-// - rogue_2/rogue_3/rogue_4 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
-//   保留节点类型。
-// ===========================================================================
-
-/// 主题序号字符串："rogue_2" -> "2"。
 fn theme_number(theme: &str) -> &str {
     theme.strip_prefix("rogue_").unwrap_or(theme)
 }
 
-/// 按 (theme, zone, 列号) 键控生成每列节点数，可覆盖层尾前列高。
 fn zone_heights(
     seed: u64,
     theme: &str,
@@ -1134,12 +1075,10 @@ fn zone_heights(
         .collect()
 }
 
-/// 内容包 Stages 中第一个匹配前缀的关卡（保持内容包顺序）。
 fn first_stage(detail: &Record<'_>, prefix: &str) -> Option<String> {
     stage_pool(detail, prefix).into_iter().next()
 }
 
-/// 给一个已定类型的节点补 stage（仅 BATTLE_NORMAL/BATTLE_ELITE；BOSS 由层尾函数补）。
 fn assign_battle_stage(
     grid: &mut Grid,
     detail: &Record<'_>,
@@ -1203,7 +1142,6 @@ fn assign_shop_stage(
     }
 }
 
-/// 填充中间列（0..len-1）的类型与战斗关卡。
 fn fill_mid_columns(
     grid: &mut Grid,
     detail: &Record<'_>,
@@ -1227,7 +1165,6 @@ fn fill_mid_columns(
     }
 }
 
-/// 布置层尾列（最后一列）：类型 + zone_end + BOSS 关卡。
 fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail: &[i64]) {
     let last = grid.heights.len() - 1;
     let n = theme_number(theme);
@@ -1246,8 +1183,7 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
     }
 }
 
-/// rogue_2 第 2..7 层：node-scenes.ts:178-226 排布 + 抓包层尾
-/// （z2/z4 两颗得偿所愿、z3/z5 险路恶敌、隐藏层 z7 险路恶敌单点；z6 无抓包，按 z7 投影）。
+/// 层尾依据抓包。第六层缺少样本，暂按第七层处理。
 fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
     if zone == 6 {
         let mut grid = Grid::new(seed, "6", 6, 6, vec![1, 1, 1, 1], None);
@@ -1277,8 +1213,7 @@ fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     grid
 }
 
-/// rogue_3 第 2..7 层：sami.ts:1072-1086 尺寸 + 抓包层尾（z2 两颗得偿所愿、z3/z5 险路恶敌、
-/// z4 得偿所愿×2 + 诡意行商×1）。非起点列同第 1 层一样按迷雾下发 type=256 + visibility。
+/// 官服抓包中第二层末有两处得偿所愿，第四层末另有一处诡意行商。
 fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let (columns, max_branch, tail) = match zone {
         2 => (4usize, 3usize, vec![WISH, WISH]),
@@ -1310,8 +1245,6 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     }
     fill_tail(&mut grid, detail, "rogue_3", zone, &tail);
     grid.build_edges(false, Vertical::From(1), rules);
-    // 迷雾：起点列（x=0）真实可读，其余列一律 type=256 + visibility（战斗 2 / 非战斗 1），
-    // 被遮蔽节点的关卡保存在迷雾真值中。
     for x in 0..grid.heights.len() {
         for y in 0..grid.heights[x] {
             if x == 0 {
@@ -1324,8 +1257,6 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     }
     grid
 }
-
-// rogue_4（萨卡兹的无终奇语）：官方「区域」节点排布（sarkaz-layout.ts:69-177）
 
 const ANY4: [i64; 10] = [
     BATTLE_NORMAL,
@@ -1466,8 +1397,6 @@ fn rogue4_layout(zone: i64) -> R4Layout {
     layout
 }
 
-/// rogue_4 第 2..8 层：按官方排布逐列铺类型，ANY 列随机（排除 forbidden）、required 补位、
-/// zone_4 前四列战斗列恰 2、末列 BOSS 指定关卡；逐列全连（各主题下一列节点数 ≤ maxBranches）。
 fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     grid_rogue4_zone_inner(detail, zone, seed, rules, false)
 }
@@ -1510,7 +1439,6 @@ fn grid_rogue4_zone_inner(
         for y in 0..column.rows {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_4|{zone}|{x}|{y}"));
             let mut ty = column.types[y % column.types.len()];
-            // ANY 列：从该层可用类型里随机（排除禁区）。
             if column.types.len() > 1 && column.types == ANY4 {
                 let pool: Vec<i64> = ANY4
                     .iter()
@@ -1528,7 +1456,6 @@ fn grid_rogue4_zone_inner(
                     pick_uniform(&mut rng, &pool, rules)
                 };
             }
-            // 必现类型：首个非战斗、非必现的位置强制补一个。
             if let Some(index) = required_left.iter().position(|required| *required == ty) {
                 required_left.remove(index);
             } else if let Some(want) = required_left.first().copied()
@@ -1573,8 +1500,6 @@ fn grid_rogue4_zone_inner(
     }
     let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, 0.5) };
     grid.build_edges(false, vertical, rules);
-    // 参考实现按 maxBranches 截断出边（sarkaz-layout.ts:315-325）；本排布各列节点数均 ≤
-    // maxBranches，截断不改变结果，但保留该语义以防后续排布变更。
     if layout.max_branches > 0 {
         for x in 0..grid.next.len() {
             for y in 0..grid.next[x].len() {

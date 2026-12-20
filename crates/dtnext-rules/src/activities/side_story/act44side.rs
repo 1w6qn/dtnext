@@ -1,5 +1,3 @@
-//! 墟的活动进度、相谈室和奖励。
-
 mod battle;
 mod content;
 mod game;

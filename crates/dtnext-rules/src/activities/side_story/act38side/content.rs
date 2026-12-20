@@ -1,5 +1,3 @@
-//! 内容包提供委托日程、样片旋转和首通报酬。
-
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;

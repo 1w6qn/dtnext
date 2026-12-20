@@ -12,9 +12,7 @@ use serde_json::Value;
 
 use crate::{RuleError, activities::missions, mission, open_server::v3};
 
-/// Initialize ordinary eligibility and reconcile only progress proven by the
-/// freshly generated template. Run after roster, stages, and base are seeded.
-/// Reward receipts are created only by the ordinary grant paths, with their items.
+// 依赖干员、关卡和基建初始化结果，须在三者就绪后结算。
 pub(super) fn seed(
     state: &mut PlayerState,
     package: &Package,
@@ -25,32 +23,22 @@ pub(super) fn seed(
 
     settle_welcome_check_in(&mut draft, package, now)?;
     let settled_credit = super::base_entitlements::seed(&mut draft, package, now)?;
-    // Use the same server day, registration cohort, and availability windows
-    // as first login. In particular, daily refresh can open today's check-in,
-    // and the monthly path only claims elapsed, registered days.
     settle_ordinary_check_in(&mut draft, package, now)?;
     crate::checkin::refresh_daily(&mut draft, package, now)?;
     crate::open_server::refresh_daily(&mut draft, package, now)?;
     crate::open_server::v3::refresh_daily(&mut draft, package, now)?;
 
-    // Native campaign ladders award eligibility (not rewardStatus) from
-    // existing best annihilation counts. Ordinary daily/weekly task rows
-    // and their actual refresh anchor must be initialized by their owner.
     crate::campaign::refresh(&mut draft, package, now)?;
     crate::mission::refresh_missions(&mut draft, package, now)?;
     crate::equipment_mission::seed_owned_missions(&mut draft, package)?;
 
-    // Side-story permanent mission data and the mainline support track
-    // are not covered by the generic mission reconciler.
+    // 通用任务刷新不包含常驻别传和主线支援进度。
     crate::mainss::refresh(&mut draft, package, now)?;
-    // Permanent side-story archives open via mainss, not the ordinary retro
-    // unlock path. Run restoration only after both sources of access are materialized.
+    // 常驻章节由 mainss 开放，记录修复须等它和普通回溯都完成初始化。
     crate::retro::claim_earned_retro_trails(&mut draft, package, now)?;
     crate::mainline_bp::refresh(&mut draft, package, now)?;
     crate::mainline_clue::settle_authored_template(&mut draft, package, now)?;
 
-    // These normal rules read real event windows, entry eligibility, and
-    // saved stage facts. They do not convert battle counters into receipts.
     missions::refresh_act9d0_missions(&mut draft, package, now)?;
     missions::refresh_default_activity_missions(&mut draft, package, now)?;
     missions::refresh_firework_missions(&mut draft, package, now)?;
@@ -72,8 +60,6 @@ pub(super) fn seed(
     Ok(())
 }
 
-// Settle existing level-ladder offers through the ordinary local transaction.
-// Keep the normal item grants and limits; no payment-provider receipt exists.
 fn settle_level_gifts(
     state: &mut PlayerState,
     package: &Package,
@@ -104,8 +90,7 @@ fn settle_level_gifts(
     Ok(())
 }
 
-// The authored registration date selects the normal welcome cohort.
-// Do not change cohorts or borrow future dates to fill a short window.
+// 注册时间决定新人分组，不能为补齐奖励改组或借用未来日期。
 fn settle_welcome_check_in(
     state: &mut PlayerState,
     package: &Package,
@@ -132,8 +117,6 @@ fn settle_welcome_check_in(
             "Welcome template schedule exceeds the replay bound",
         ));
     }
-    // The generator has already chosen the registration date and cohort.
-    // Prior days are sign-in opportunities, never registration rewrites.
     let Some(registered) = state
         .get_i64(&["status", "registerTs"])
         .filter(|&time| time > 0 && time <= now)
@@ -156,7 +139,6 @@ fn settle_welcome_check_in(
                 .max(unlock_start)
                 .max(registered)
         };
-        // If a required stage only opens in a later day, skip that whole day.
         if time > now
             || game_day_key(time) != key
             || v3::available_data(state, package, time).is_none()
@@ -189,14 +171,15 @@ fn settle_standard_missions(
         "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
     ];
     let index = mission_index(package);
-    // An ordinary chained MAIN group may reveal only one more row per
-    // pass. e79 already has 94 such rows, so derive a convergence bound
-    // from the complete mission catalogue, with allowance for V3 rows.
-    let passes = package
+    // 主线链每轮可能只解锁一项，按目录长度限制轮数并为 V3 任务预留余量。
+    const V3_PASS_ALLOWANCE: usize = 64;
+    let max_mission_passes = package
         .keys(dtnext_rules_core::mission::MISSION_TABLE, "Missions")
-        .map_or(64, |keys| keys.len().saturating_add(64))
+        .map_or(V3_PASS_ALLOWANCE, |keys| {
+            keys.len().saturating_add(V3_PASS_ALLOWANCE)
+        })
         .min(4096);
-    for _ in 0..passes {
+    for _ in 0..max_mission_passes {
         let mut changed = false;
         let mut groups = std::collections::BTreeSet::new();
         for &bucket in BUCKETS {
@@ -483,7 +466,6 @@ fn counter_window_open(
         "WEEKLY" | "GUIDE" | "MAIN" | "SUB" | "RETRO" => {
             group.is_empty() || load_group(package, group).is_some_and(|row| row.is_open(now))
         }
-        // Activity windows are resolved by the edition-specific caller.
         _ => false,
     }
 }
@@ -497,9 +479,7 @@ fn seed_private_counter(
 ) -> Result<(), RuleError> {
     use dtnext_rules_core::mission::{MissionTarget, conditions_met, set_node, target_of};
 
-    // These local, single-number counters retain their saved value on the
-    // native refresh path. Do not infer a companion purchase, reward, replay,
-    // assist visit, troop load-out, or other record from the presence of a task.
+    // 独立任务计数不能证明购买、助战或战斗等关联记录存在。
     let branch = meta.param.first().map(String::as_str).unwrap_or("");
     let periodic = matches!(meta.ty.as_str(), "DAILY" | "WEEKLY");
     let campaign_kills =
@@ -513,10 +493,7 @@ fn seed_private_counter(
             None
         };
     let local_counter = match (meta.template.as_str(), branch) {
-        // Native CompleteMainStage accepts an exact ordinary stage ID,
-        // including tutorials; CompleteStage branch 0 accepts a listed ID.
-        // A canonical passing rank proves one clear, not replay, practice
-        // participation, or repeated completions.
+        // 通关等级只能证明一次通关，不能证明代理、演习或重复通关。
         ("CompleteMainStage", "1") if meta.ty == "MAIN" && target_of(meta) == 1 => meta
             .param
             .get(1)
@@ -529,14 +506,10 @@ fn seed_private_counter(
                     .any(|id| template_has_stage_pass(state, package, id))
             })
         }
-        // Their native periodic claim consults the ordinary mission vector,
-        // not a battle record, a friend row, or a purchase receipt. This is
-        // not also a seed for any of those separate domains.
         ("CompleteStageAnyType" | "EnemyKillInAnyStage" | "StageWithAssistChar", _) => periodic,
         ("StageWithEnemyKill", _) => periodic && meta.param.len() == 2,
         ("BattleWithEnemyKill", "0") => campaign_kills.is_some(),
-        // This permanent task observes actual scenario income, not the
-        // template's starting credit wallet or another cycle's counters.
+        // 此任务只统计场景内实际收入，排除初始信用余额和其他周期计数。
         ("ReceiveSocialPoint", "0") if meta.ty == "SUB" => {
             settled_credit > 0 && settled_credit >= target_of(meta)
         }
@@ -630,8 +603,6 @@ fn settle_welcome_voucher_exchange(
         return Ok(());
     }
 
-    // No cash, packs, characters, skins, special contract goods, or unlock
-    // purchases. Select a cheap genuine flat voucher good from the same release.
     for kind in [
         ShopListKind::Extra,
         ShopListKind::High,
@@ -734,9 +705,7 @@ fn settle_ordinary_check_in(
     {
         return Ok(());
     }
-    // The current calendar is only one month. History available in this
-    // package can contribute to the lifetime count via the same normal reward
-    // transaction; an old registration date alone is not proof of past claims.
+    // 当前日历只覆盖当月，累计进度须以实际领取为准，不能由注册时间推算。
     for time in ordinary_calendar_dates(package, registered, now)? {
         check_in(state, package, time)?;
     }
@@ -753,9 +722,7 @@ fn settle_ordinary_check_in(
     Ok(())
 }
 
-/// The fictional full-template doctorate began on 2019-05-01 in UTC+8.
-/// This is its real in-world registration date, not a UI override or the
-/// construction scenario clock. It must not be applied to ordinary saves.
+// 2019-05-01 是满档模板的注册日，与模拟施工时间独立，不能用于普通账号。
 pub(super) fn registration_start(base_ready_at: i64) -> i64 {
     const FULL_TEMPLATE_REGISTRATION: i64 = 1_556_640_000;
     FULL_TEMPLATE_REGISTRATION.min(base_ready_at)
@@ -802,8 +769,6 @@ fn template_campaign_kills(
     now: i64,
     stage: &str,
 ) -> Option<i64> {
-    // Reuse the already authored standard personal best, not a battle
-    // completion count, weekly contribution or reward receipt.
     crate::campaign::validate_campaign_stage(state, package, now, stage).ok()?;
     let max = crate::campaign::campaign_max_kills(package, stage).ok()?;
     state

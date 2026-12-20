@@ -1,5 +1,3 @@
-//! Bounded line protocol for long-lived planners. Only the caller knows how to
-//! decode a game state or encode an event. Keep protocol logic out of Search.
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 use std::sync::{Mutex, MutexGuard};

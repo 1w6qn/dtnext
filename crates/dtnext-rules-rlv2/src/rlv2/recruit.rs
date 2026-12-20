@@ -1,5 +1,3 @@
-//! 集成战略 V2 招募券发放与招募生命周期。
-
 use super::*;
 use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::equipment::char_equips;
@@ -109,9 +107,6 @@ fn ensure_recruit_pending(
     Ok(true)
 }
 
-/// 招募券入账到 inventory.recruit 的槽位 t_1/t_2/...（不生成 pending）。
-///
-/// 商店购买与奖励共用同一槽位规则。调用方在客户端要打开招募时激活。
 pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now: i64) -> String {
     let mut inv = inventory_obj(current);
     let mut recruit = inv
@@ -139,10 +134,6 @@ pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now
     index
 }
 
-/// 招募券入账：inventory.recruit 的槽位 t_1/t_2/...，并确保存在对应 RECRUIT pending。
-///
-/// 官方抓包（chooseBattleReward 2025-01-20T08-26-03）：选到招募券时 inventory.recruit 新增
-/// t_N（state=1 且 list 载有冻结候选）和 RECRUIT 待办随同一回包下发。
 pub(super) fn gain_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -162,7 +153,6 @@ pub(super) fn gain_recruit_ticket(
     Ok(())
 }
 
-/// 招募结果。未改档时返回空 delta。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecruitOutcome {
     /// recruitChar 成功时返回的 chars（官方是完整养成结构的单元素数组）。
@@ -254,10 +244,7 @@ impl RecruitOutcome {
     }
 }
 
-/// 招募（1 → 2）扣除希望，移除该票的 RECRUIT 并将干员加入队伍。
-///
-/// 候选已在 active 落档，这里只做选择消费（抓包 res1051）：chars[0] 是候选原样（instId 保留
-/// 选项号），troop.chars 用 1 基顺序号新增并去掉 isUpgrade/isCure/population/troopInstId。
+/// 官服 res1051 的响应保留候选序号，入队后才按编队顺序分配实例号。
 pub fn recruit_char(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -403,7 +390,6 @@ fn recruit_char_inner(
         }
     }
     project_capped_skills(pkg, &mut result);
-    // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
     let RecruitEntry { mut player, cost, mut troop, mut troop_chars } =
         prepare_recruit(&current, &result)?;

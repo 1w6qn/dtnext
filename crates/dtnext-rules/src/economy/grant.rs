@@ -1,5 +1,3 @@
-//! 发奖入口。单项发放返回是否入账，批量发放还需按活动和收藏包规则生成响应明细。
-
 mod activity;
 pub(crate) mod gallery;
 mod standard;
@@ -166,7 +164,6 @@ pub(crate) fn grant_activity_potential(
     }))
 }
 
-/// 发放单个奖励；返回是否真的入账（缺少内容包的 CHAR 返回 false）。
 pub fn grant_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -227,7 +224,6 @@ pub fn grant_reward(
     Ok(granted)
 }
 
-/// 批量发放并聚合成响应 items（同 type+id 合并，保留首次出现顺序）。
 pub fn grant_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -240,7 +236,6 @@ pub fn grant_rewards(
             merge_items(&mut out, granted);
             continue;
         }
-        // 收藏包在响应里也按内容物展开（参考实现 `items:get` 收到的是 uniqueItem 列表）。
         if reward.item_type == "UNI_COLLECTION" {
             let contents = package
                 .and_then(|package| uni_collection_contents(package, &reward.id, reward.count));
@@ -277,7 +272,6 @@ pub fn grant_rewards(
     Ok(out)
 }
 
-/// 确认一项奖励完整发放后才发布候选状态；坏收藏包不能部分发放。
 pub(crate) fn grant_confirmed_bundle(
     state: &mut PlayerState,
     package: Option<&Package>,

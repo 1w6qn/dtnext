@@ -1,4 +1,4 @@
-//! 好友名片的公共资料来自被查询玩家，关系字段来自请求者快照，私有活动数据不公开。
+// 好友关系取自请求者快照，目标玩家仅提供可公开的名片字段。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,21 +15,18 @@ pub struct SocialProfileContext {
     pub viewer_uid: String,
     pub now: i64,
     pub phase_now: i64,
-    /// 当前业务日内，已成功记录访问的好友 uid。
     pub visited_friend_ids: Vec<String>,
     /// 请求者当前有效库存中，按赠送者 uid 统计的线索张数，不是历史赠送总量。
     pub received_clue_count: BTreeMap<String, i64>,
 }
 
-/// 一批好友资料共用同一份请求者快照，按 UTC+8 04:00 切日。
 pub fn social_profile_context(
     viewer: &mut PlayerState,
     viewer_uid: &str,
     now: i64,
     phase_now: i64,
 ) -> SocialProfileContext {
-    // 旧名单只有 UTC 日编号，没有各次访问的时间。UTC 20:00（本地04:00）以后，
-    // 同一 UTC 日里的访问可能属于前一个业务日，此时不能拿旧名单推断“今日已访”。
+    // 旧名单只有 UTC 日编号。UTC 20:00 后同日访问可能属于上个游戏日，无法推断今日已访。
     let mut visited_friend_ids = if now.rem_euclid(86_400) < 20 * 3600
         && viewer.get_i64(&["dnExt", "meetingBoard", "visitCreditDay"])
             == Some(now.div_euclid(86_400))
@@ -87,7 +84,6 @@ pub fn social_profile_context(
     }
 }
 
-/// 拼好友名片并叠加请求者视角的关系字段；不会写任一玩家状态。
 pub fn social_profile_for(
     target: &mut PlayerState,
     target_uid: &str,
@@ -293,8 +289,7 @@ pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
         }
         rooms.insert(kind.to_string(), group);
     }
-    // The native visiting furniture/modifier managers read the meeting layout too.
-    // Read only the visual solution, never the host's clue/share/message state.
+    // 客户端也读取会客室布局，必须排除房主的线索、分享和留言状态。
     let mut meeting = Map::new();
     for id in state.object_keys(&["building", "rooms", "MEETING"]).unwrap_or_default() {
         if slots[&id]["roomId"].as_str() != Some("MEETING") {
@@ -346,7 +341,6 @@ pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
     })
 }
 
-/// 账号 id 兼容客户端线索对象的 int uid 与已有存档中的 string uid。
 fn account_id(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
@@ -368,8 +362,7 @@ fn meeting_room(state: &mut PlayerState) -> Option<Value> {
     rooms.as_object()?.values().next().cloned()
 }
 
-/// 上板线索仍在 ownStock；待接收与已入库线索均属于目前持有的外来线索。
-/// 重复 id 不重复计数，已过期线索不因尚未触发基建结算而继续出现在关系资料里。
+// 上板线索仍在 ownStock，待接收和已入库的线索都算持有。基建尚未结算时也要排除过期项。
 fn live_clues(room: &Value, now: i64) -> Vec<&Value> {
     let mut ids = BTreeSet::new();
     let mut clues = Vec::new();
@@ -499,7 +492,6 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
     Value::Array(out)
 }
 
-/// 补齐提供者已经解锁、但还未切换过的阿米娅形态，不改变原槽位选中的形态。
 pub fn project_amiya_assist_templates(
     state: &mut PlayerState,
     package: &dtnext_data::Package,
@@ -541,7 +533,6 @@ pub fn project_amiya_assist_templates(
     }
 }
 
-/// 会客室留言板：boardInfo（留言 id 列表）+ infoShare.ts。缺会客室时返回空板/0。
 fn meeting_board(state: &mut PlayerState) -> (Value, i64) {
     let Some(Value::Object(rooms)) = state.get(&["building", "rooms", "MEETING"]) else {
         return (json!([]), 0);
@@ -569,7 +560,6 @@ fn meeting_board(state: &mut PlayerState) -> (Value, i64) {
     )
 }
 
-/// 干员密录（dexNav.teamV2）：每个队伍 → 已解锁条数。
 fn team_v2(state: &mut PlayerState) -> Value {
     let Some(Value::Object(teams)) = state.get(&["dexNav", "teamV2"]) else {
         return json!({});
@@ -585,7 +575,6 @@ fn team_v2(state: &mut PlayerState) -> Value {
     Value::Object(out)
 }
 
-/// 名片勋章板：自定义布局展开成 medal.custom.customs[customIndex]，模板展开成 groupId + medalList。
 fn medal_board(state: &mut PlayerState) -> Value {
     let Some(Value::Object(board)) = state.get(&["social", "medalBoard"]) else {
         return json!({ "type": "EMPTY", "custom": null, "template": null });
@@ -619,8 +608,7 @@ fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Value {
 
 const PLAYER_MEDAL_BOARD_LIST: &[&str] = &["social", "medalBoardList"];
 
-/// Own-player JSON uses PlayerMedalBoard's JsonProperty names. Keep request
-/// names and the stored rows independent from this projection.
+// 本人名片使用 PlayerMedalBoard 的 JSON 别名，请求和存档仍用原字段名。
 pub fn own_medal_boards_for_wire(state: &mut PlayerState) -> Option<Value> {
     let mut projected = state.get(PLAYER_MEDAL_BOARD_LIST)?;
     let mut changed = false;

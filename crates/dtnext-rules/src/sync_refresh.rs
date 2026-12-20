@@ -1,5 +1,4 @@
-//! syncData 在状态版本和游戏日未变、时钟未回退且未超时的情况下跳过重复回算。
-//! 仅由时间触发的变化最多延迟 [`GATE_TTL_SECS`] 秒。
+// 仅由时间触发的变化最多延迟 GATE_TTL_SECS 秒。
 
 use dtnext_data::Package;
 use dtnext_rules_core::medal::MedalRefresh;
@@ -21,7 +20,6 @@ const GATE_TTL_SECS: i64 = 60;
 
 #[derive(Debug, Clone, Default)]
 pub struct SyncRefresh {
-    /// 勋章刷新结果（跳过时是默认值，`finished_ids` 为空）。
     pub medals: MedalRefresh,
     pub skipped: bool,
 }

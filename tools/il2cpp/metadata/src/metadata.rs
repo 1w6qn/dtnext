@@ -1,9 +1,3 @@
-//! 元数据加载器与查询接口。
-//!
-//! [`Metadata`] 持有整个文件字节与解析后的各区段；查询方法负责把原始下标翻译成
-//! 名字/区间。加载时会做结构完整性校验（区段长度能整除记录大小、成员区间不越界、
-//! 计数总和与区段长度一致），避免把错位的数据静默当成有效结果。
-
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::index::{full_names, NameIndex};
@@ -16,30 +10,18 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::OnceLock;
 
-/// 版本 29 的 `Il2CppImageDefinition` 字节数。
 pub const IMAGE_SIZE: usize = 40;
-/// 版本 29 的 `Il2CppAssemblyDefinition` 字节数。
 pub const ASSEMBLY_SIZE: usize = 64;
-/// 版本 29 的 `Il2CppTypeDefinition` 字节数（含 4 字节未识别字段）。
 pub const TYPE_DEF_SIZE: usize = 92;
-/// 版本 29 的 `Il2CppMethodDefinition` 字节数。
 pub const METHOD_DEF_SIZE: usize = 32;
-/// 版本 29 的 `Il2CppFieldDefinition` 字节数。
 pub const FIELD_DEF_SIZE: usize = 12;
-/// 版本 29 的 `Il2CppParameterDefinition` 字节数。
 pub const PARAMETER_DEF_SIZE: usize = 12;
-/// 版本 29 的 `Il2CppPropertyDefinition` 字节数。
 pub const PROPERTY_DEF_SIZE: usize = 20;
-/// 版本 29 的 `Il2CppEventDefinition` 字节数。
 pub const EVENT_DEF_SIZE: usize = 24;
-/// 版本 29 的 `Il2CppGenericContainer` 字节数。
 pub const GENERIC_CONTAINER_SIZE: usize = 16;
-/// 版本 29 的 `Il2CppGenericParameter` 字节数。
 pub const GENERIC_PARAMETER_SIZE: usize = 16;
-/// 版本 29 的 `Il2CppStringLiteral` 字节数。
 pub const STRING_LITERAL_SIZE: usize = 8;
 
-/// 一个托管字符串字面量。
 #[derive(Debug, Clone, Serialize)]
 pub struct StringLiteral {
     /// 字节长度（不是字符数）。
@@ -48,7 +30,6 @@ pub struct StringLiteral {
     pub data_index: i32,
 }
 
-/// 元数据总览，供 `info` 命令与测试使用。
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
     pub version: i32,
@@ -67,7 +48,6 @@ pub struct Summary {
     pub string_pool_bytes: usize,
 }
 
-/// 解析后的 `global-metadata.dat`。
 pub struct Metadata {
     data: Vec<u8>,
     header: Header,
@@ -101,7 +81,6 @@ impl std::fmt::Debug for Metadata {
 }
 
 impl Metadata {
-    /// 从文件打开并解析。
     pub fn open(path: impl AsRef<Path>) -> Result<Metadata> {
         let path = path.as_ref();
         let data = std::fs::read(path).map_err(|source| Error::Io {
@@ -111,7 +90,6 @@ impl Metadata {
         Self::from_bytes(data)
     }
 
-    /// 从内存字节解析。
     pub fn from_bytes(data: Vec<u8>) -> Result<Metadata> {
         let header = Header::parse(&data)?;
 
@@ -318,7 +296,6 @@ impl Metadata {
             .map(|s| (s.offset, s.end()))
             .unwrap_or((0, 0));
 
-        // 区段结构校验：记录区间必须落在对应数组里。
         for (i, t) in types.iter().enumerate() {
             if t.method_count > 0 {
                 let start = t.method_start;
@@ -364,7 +341,6 @@ impl Metadata {
         })
     }
 
-    /// 元数据版本。
     pub fn version(&self) -> i32 {
         self.header.version
     }
@@ -376,7 +352,6 @@ impl Metadata {
         Ok(hit)
     }
 
-    /// 按区段名返回已校验范围的原始字节。
     pub fn section_bytes(&self, name: &str) -> Option<&[u8]> {
         self.header.bytes(&self.data, name)
     }
@@ -386,12 +361,10 @@ impl Metadata {
         &self.header.sections
     }
 
-    /// 原始文件字节。
     pub fn data(&self) -> &[u8] {
         &self.data
     }
 
-    /// 字符串池视图。
     pub fn strings(&self) -> StringPool<'_> {
         let bytes = self
             .header
@@ -400,7 +373,6 @@ impl Metadata {
         StringPool::new(bytes)
     }
 
-    /// 取字符串。
     pub fn string(&self, index: u32) -> Result<&str> {
         self.strings().get(index)
     }
@@ -449,7 +421,6 @@ impl Metadata {
         &self.string_literals
     }
 
-    /// 字面量数据区段（`stringLiteralData`）。
     pub fn literal_data(&self) -> &[u8] {
         let (start, end) = self.literal_data_range;
         &self.data[start..end]
@@ -466,14 +437,12 @@ impl Metadata {
         std::str::from_utf8(&data[start..end]).ok()
     }
 
-    /// 类型名（不含命名空间）。
     pub fn type_name(&self, ty: &TypeDef) -> &str {
         self.strings()
             .get_opt(ty.name_index)
             .unwrap_or("<bad string>")
     }
 
-    /// 类型全名：有命名空间时是 `Namespace.Name`，否则就是 `Name`。
     pub fn type_full_name(&self, ty: &TypeDef) -> String {
         let name = self.strings().get_lossy(ty.name_index);
         let ns = self.strings().get_lossy(ty.namespace_index);
@@ -484,7 +453,6 @@ impl Metadata {
         }
     }
 
-    /// 按类型名取所属镜像。
     pub fn image_of_type_index(&self, type_index: usize) -> Option<&Image> {
         let idx = i32::try_from(type_index).ok()?;
         self.images.iter().find(|img| {
@@ -494,14 +462,12 @@ impl Metadata {
         })
     }
 
-    /// 按镜像名取镜像。
     pub fn image_by_name(&self, name: &str) -> Option<&Image> {
         self.images
             .iter()
             .find(|img| self.strings().get_lossy(img.name_index) == name)
     }
 
-    /// 程序集名。
     pub fn assembly_name(&self, asm: &Assembly) -> String {
         self.strings().get_lossy(asm.name.name_index)
     }
@@ -526,7 +492,6 @@ impl Metadata {
         &self.methods[start..end]
     }
 
-    /// 方法参数。
     pub fn parameters_of(&self, method: &MethodDef) -> &[ParameterDef] {
         if method.parameter_count == 0 || method.parameter_start < 0 {
             return &[];
@@ -536,7 +501,6 @@ impl Metadata {
         &self.parameters[start.min(self.parameters.len())..end.min(self.parameters.len())]
     }
 
-    /// 类型的属性。
     pub fn properties_of(&self, ty: &TypeDef) -> &[PropertyDef] {
         if ty.property_count == 0 || ty.property_start < 0 {
             return &[];
@@ -546,7 +510,6 @@ impl Metadata {
         &self.properties[start.min(self.properties.len())..end.min(self.properties.len())]
     }
 
-    /// 类型的事件。
     pub fn events_of(&self, ty: &TypeDef) -> &[EventDef] {
         if ty.event_count == 0 || ty.event_start < 0 {
             return &[];
@@ -561,12 +524,10 @@ impl Metadata {
             .get_or_init(|| full_names(self.strings(), &self.types, None))
     }
 
-    /// 按全名精确查类型（重复时返回第一个）。
     pub fn find_type(&self, full_name: &str) -> Option<&TypeDef> {
         self.find_type_index(full_name).map(|i| &self.types[i])
     }
 
-    /// 按全名精确查类型的下标（`types()` 里的位置，供 `RuntimeView` 按下标取大小/偏移）。
     pub fn find_type_index(&self, full_name: &str) -> Option<usize> {
         if let Some(cache) = &self.persistent {
             return cache.lookup(self, full_name).into_iter().next();
@@ -576,7 +537,6 @@ impl Metadata {
             .and_then(|idxs| idxs.first().copied())
     }
 
-    /// 按全名精确查所有重名类型（跨镜像）。
     pub fn find_types_exact(&self, full_name: &str) -> Vec<&TypeDef> {
         if let Some(cache) = &self.persistent {
             return cache
@@ -591,7 +551,6 @@ impl Metadata {
             .unwrap_or_default()
     }
 
-    /// 类型全名包含 `needle`（大小写不敏感）的所有类型。
     pub fn find_types(&self, needle: &str) -> Vec<&TypeDef> {
         let needle = needle.to_ascii_lowercase();
         self.types
@@ -604,7 +563,6 @@ impl Metadata {
             .collect()
     }
 
-    /// 方法名包含 `needle`（大小写不敏感）的所有方法（可限定类型）。
     pub fn find_methods<'a>(&'a self, needle: &str, ty: Option<&'a TypeDef>) -> Vec<MethodRef<'a>> {
         let needle = needle.to_ascii_lowercase();
         let mut out = Vec::new();
@@ -643,7 +601,6 @@ impl Metadata {
         out
     }
 
-    /// 字段名包含 `needle`（大小写不敏感）的所有字段（可限定类型）。
     pub fn find_fields<'a>(&'a self, needle: &str, ty: Option<&'a TypeDef>) -> Vec<FieldRef<'a>> {
         let needle = needle.to_ascii_lowercase();
         let mut out = Vec::new();
@@ -682,35 +639,30 @@ impl Metadata {
         out
     }
 
-    /// 方法名。
     pub fn method_name(&self, method: &MethodDef) -> &str {
         self.strings()
             .get_opt(method.name_index)
             .unwrap_or("<bad string>")
     }
 
-    /// 字段名。
     pub fn field_name(&self, field: &FieldDef) -> &str {
         self.strings()
             .get_opt(field.name_index)
             .unwrap_or("<bad string>")
     }
 
-    /// 参数名。
     pub fn parameter_name(&self, param: &ParameterDef) -> &str {
         self.strings()
             .get_opt(param.name_index)
             .unwrap_or("<bad string>")
     }
 
-    /// 属性名。
     pub fn property_name(&self, prop: &PropertyDef) -> &str {
         self.strings()
             .get_opt(prop.name_index)
             .unwrap_or("<bad string>")
     }
 
-    /// 事件名。
     pub fn event_name(&self, event: &EventDef) -> &str {
         self.strings()
             .get_opt(event.name_index)
@@ -718,9 +670,6 @@ impl Metadata {
     }
 
     /// 元数据里引用到的最大 `Il2CppType` 下标 + 1（即 `types` 表大小的下界）。
-    ///
-    /// `Il2CppType` 表还可能包含元数据没直接引用到的条目（泛型实例、数组类型等），
-    /// 所以真实 `typesCount` 只会大于等于这个值。
     pub fn max_type_index_plus_one(&self) -> i32 {
         let mut max = 0i32;
         for ty in &self.types {
@@ -748,7 +697,6 @@ impl Metadata {
         max
     }
 
-    /// 类型总览。
     pub fn summary(&self) -> Summary {
         Summary {
             version: self.version(),
@@ -768,13 +716,6 @@ impl Metadata {
         }
     }
 
-    /// 一致性自检：返回发现的问题（空表示通过）。
-    ///
-    /// 覆盖：
-    /// * 每个类型 token 是否满足 IL2CPP 约定：高字节 `0x02`（TypeDef 表），
-    ///   低 24 位是「在所属镜像内的序号 + 1」；
-    /// * 类型/方法/字段计数总和是否与区段容量一致；
-    /// * 每个类型的字段/方法区间是否落在数组内（加载时已强制）。
     pub fn validate(&self) -> Vec<String> {
         let mut issues = Vec::new();
         let field_sum: usize = self.types.iter().map(|t| t.field_count as usize).sum();
@@ -829,14 +770,12 @@ impl Metadata {
     }
 }
 
-/// 方法引用：方法本身 + 声明类型。
 #[derive(Debug, Clone, Copy)]
 pub struct MethodRef<'a> {
     pub declaring_type: &'a TypeDef,
     pub method: &'a MethodDef,
 }
 
-/// 字段引用：字段本身 + 声明类型。
 #[derive(Debug, Clone, Copy)]
 pub struct FieldRef<'a> {
     pub declaring_type: &'a TypeDef,

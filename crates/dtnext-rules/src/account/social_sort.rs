@@ -1,11 +1,8 @@
-//! 好友排序的活动公开投影；只读取被查询玩家，不暴露私有活动子树。
-
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-/// 仅接受模板中的单个标识符，不解释路径、转义或通配符。
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -37,9 +34,6 @@ fn team_quest_public(activity: &Value) -> Option<Value> {
     Some(json!({ "inTeam": in_team, "leaveTs": leave_ts }))
 }
 
-/// 按 activity.{type}.{id} 查询键生成响应中的 activity 对象。
-///
-/// 校验检索键和内容包中的活动类型，实时活动优先读取小队记录。
 pub fn social_sort_activity(
     state: &mut PlayerState,
     package: &Package,
@@ -65,7 +59,6 @@ pub fn social_sort_activity(
             }
             continue;
         }
-        // BasicInfo 索引已指向字典 Value 的 BasicData，不再把记录当 Key/Value wrapper。
         let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id) else {
             continue;
         };

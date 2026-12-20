@@ -1,5 +1,3 @@
-//! 共竞目标的内容、玩家任务、积分里程碑和客户端投影。
-
 pub mod progress;
 pub mod teams;
 

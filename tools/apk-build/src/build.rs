@@ -1,26 +1,3 @@
-//! End-to-end repack pipeline.
-//!
-//! The pipeline mirrors LocalArk `build.py::build_game` but is deliberately
-//! toolchain-free: it consumes an already-built module APK / dex / payload
-//! inputs instead of invoking `javac`/`d8`/`aapt`/`apksigner`.
-//!
-//! ```text
-//! official.apk
-//!   ├─ zip::read_member("AndroidManifest.xml")  → axml::parse_info
-//!   │      └─ axml::clone_for_package           → package/label/permission rename
-//!   │      └─ axml::append_components           → bootstrap provider/activity
-//!   │      └─ axml::set_application_attr        → android:networkSecurityConfig
-//!   ├─ zip::read_member("resources.arsc")       → arsc::rename_package
-//!   │      └─ arsc::add_file_resource           → res/raw/arklocal_ca.pem
-//!   │      └─ arsc::redirect_file_resource      → res/xml/arklocal_network.xml
-//!   ├─ nsc::build(hosts, ca_id)                 → replacement XML
-//!   └─ zip::rewrite → zip::align → sign::sign_apk → verify → build.json
-//! ```
-//!
-//! Honesty rule: `device_install_verified` stays false unless the caller
-//! actually installed the APK on a device and says so; `build()` never claims
-//! it.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -29,63 +6,41 @@ use anyhow::{bail, Context, Result};
 use crate::report::{BuildReport, Check};
 use crate::{arsc, axml, nsc, sign, zip};
 
-/// Manifest attribute id of `android:networkSecurityConfig` (API 24+).
 pub const ATTR_NETWORK_SECURITY_CONFIG: u32 = 0x0101_0527;
 
-/// Zip member rewritten to point at the generated network-security-config.
 pub const NSC_MEMBER: &str = "res/xml/arklocal_network.xml";
-/// Zip member holding the PEM certificate the client should trust.
 pub const CA_MEMBER: &str = "res/raw/arklocal_ca.pem";
-/// Where an injected module APK is stored (nested, stored uncompressed).
 pub const MODULE_MEMBER: &str = "assets/arklocal/module.apk";
 
-/// Official package name of the upstream client.
 pub const OFFICIAL_PACKAGE: &str = "com.hypergryph.arknights";
-/// Package name used by the reference repack.
 pub const LOCAL_PACKAGE: &str = "com.hypergryph.arknights.localtest";
 
-/// One file copied into the output APK as an extra member.
 #[derive(Debug, Clone)]
 pub struct InputEntry {
-    /// Zip member name.
     pub name: String,
-    /// Local source file.
     pub path: PathBuf,
     /// Store uncompressed (required for nested APKs / payloads the game maps).
     pub stored: bool,
 }
 
-/// Everything the repack needs to know.
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
     pub input_apk: PathBuf,
     pub output_apk: PathBuf,
-    /// Scratch directory for intermediate zips and stage logs.
     pub build_dir: PathBuf,
-    /// Holds `sign-key.pem`/`sign-cert.pem` and `ca-key.pem`/`ca-cert.pem`.
     pub identity_dir: PathBuf,
-    /// Source package name (renamed to `new_package`).
     pub old_package: String,
     pub new_package: String,
-    /// Application label applied to every string that shares the old label.
     pub label: Option<String>,
-    /// Hosts covered by the generated `domain-config`.
     pub hosts: Vec<String>,
-    /// Optional module APK injected at [`MODULE_MEMBER`] (stored).
     pub module_apk: Option<PathBuf>,
-    /// Dex files appended as `classesN.dex` after the highest existing index.
     pub extra_dex: Vec<PathBuf>,
-    /// Extra files (assets, payloads) copied into the APK.
     pub entries: Vec<InputEntry>,
-    /// Components appended to `<application>`.
     pub components: Vec<axml::ComponentSpec>,
-    /// v3 signer minSdkVersion (also the reported platform floor).
     pub min_sdk: u32,
-    /// `zipalign -p` alignment for uncompressed entry data.
     pub alignment: u32,
     /// Trust platform anchors in addition to the injected CA.
     pub system_anchors: bool,
-    /// Certificate subject for a freshly generated identity.
     pub identity_subject: String,
     /// Reject the input unless it hashes to this value.
     pub expect_sha256: Option<String>,
@@ -129,7 +84,6 @@ impl Default for BuildOptions {
 }
 
 impl BuildOptions {
-    /// Convenience constructor for the standard official-APK repack.
     pub fn for_official(input_apk: impl Into<PathBuf>, output_apk: impl Into<PathBuf>) -> Self {
         Self {
             input_apk: input_apk.into(),
@@ -139,8 +93,6 @@ impl BuildOptions {
     }
 }
 
-/// Build the local-test APK and return the audit report.
-///
 /// Hard failures (unreadable zip, unparsable manifest, missing pinned hash
 /// mismatch) return `Err`. Verification results that are merely negative are
 /// recorded in `report.checks`; call [`BuildReport::require_all_checks`] to
@@ -159,7 +111,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
 
     let mut checks = Vec::new();
 
-    // 1. Pin and hash the official input, exactly like `build.py`.
     let input_sha256 = zip::sha256_file(&opts.input_apk)?;
     match &opts.expect_sha256 {
         Some(expected) if *expected != input_sha256 => {
@@ -172,7 +123,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         )),
     }
 
-    // 2. Manifest identity.
     let manifest_raw = zip::read_member(&opts.input_apk, "AndroidManifest.xml")?;
     let info = axml::parse_info(&manifest_raw)?;
     if info.package != opts.old_package && info.package != opts.new_package {
@@ -185,7 +135,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
     }
     check_version(&mut checks, &info, opts);
 
-    // 3. Manifest rewrite (package + permissions + labels).
     let renames_package = info.package == opts.old_package;
     let (mut manifest, edits) = if renames_package {
         axml::clone_for_package(
@@ -198,7 +147,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         (manifest_raw.clone(), Vec::new())
     };
 
-    // 4. resources.arsc: package name, CA file resource, NSC resource.
     let mut arsc_bytes = zip::read_member(&opts.input_apk, "resources.arsc")?;
     if renames_package {
         arsc_bytes = arsc::rename_package(&arsc_bytes, &opts.old_package, &opts.new_package)?;
@@ -222,8 +170,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         };
     arsc_bytes = bytes;
 
-    // Redirect the client's own NSC when it has one (official APK); otherwise
-    // allocate a fresh `xml` file resource for fixtures without one.
     let official_nsc =
         arsc::find_file_resource(&arsc_bytes, "res/xml/network_security_config.xml")?;
     let nsc_resource_id = match official_nsc {
@@ -250,7 +196,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         },
     };
 
-    // 5. Point `<application android:networkSecurityConfig>` at it.
     manifest = axml::set_application_attr(
         &manifest,
         "networkSecurityConfig",
@@ -258,17 +203,14 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         axml::AttrValue::Reference(nsc_resource_id),
     )?;
 
-    // 6. Bootstrap components, appended at the end of `<application>`.
     if !opts.components.is_empty() {
         manifest = axml::append_components(&manifest, &opts.new_package, None, &opts.components)?;
     }
 
-    // 7. Cryptographic identity: signing key and the CA the client trusts.
     let signer = load_or_create(&opts.identity_dir, "sign", &opts.identity_subject)?;
     let ca = load_or_create(&opts.identity_dir, "ca", "CN=LocalArk local build CA")?;
     let ca_pem = ca.cert_pem()?;
 
-    // 8. Zip rewrite.
     let mut replacements = BTreeMap::new();
     replacements.insert("AndroidManifest.xml".to_string(), manifest.clone());
     replacements.insert("resources.arsc".to_string(), arsc_bytes);
@@ -333,7 +275,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         ),
     ));
 
-    // 9. Alignment before signing (signing must stay last).
     let aligned = opts.build_dir.join("aligned.apk");
     zip::align(&rewritten, &aligned, opts.alignment)?;
     checks.push(match zip::check_alignment(&aligned, opts.alignment) {
@@ -377,7 +318,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
         },
     );
 
-    // 11. Read the identity back out of the produced APK.
     let out_manifest = zip::read_member(&opts.output_apk, "AndroidManifest.xml")?;
     let out_info = axml::parse_info(&out_manifest)?;
     checks.push(if out_info.package == opts.new_package {
@@ -437,7 +377,6 @@ pub fn build(opts: &BuildOptions) -> Result<BuildReport> {
     Ok(report)
 }
 
-/// Result of verifying an already-built APK.
 #[derive(Debug, Clone)]
 pub struct VerifyOutcome {
     pub checks: Vec<Check>,
@@ -452,7 +391,6 @@ impl VerifyOutcome {
     }
 }
 
-/// Verify a built APK; when a build report is supplied, also compare its hashes.
 pub fn verify(apk: &Path, report: Option<&Path>) -> Result<VerifyOutcome> {
     let mut checks = Vec::new();
     let manifest = axml::parse_info(&zip::read_member(apk, "AndroidManifest.xml")?)?;
@@ -506,7 +444,6 @@ pub fn verify(apk: &Path, report: Option<&Path>) -> Result<VerifyOutcome> {
     })
 }
 
-/// `<output>.apk` -> `<output>.apk.build.json`, matching `build.py`.
 pub fn report_path_for(output_apk: &Path) -> PathBuf {
     let mut name = output_apk.file_name().unwrap_or_default().to_os_string();
     name.push(".build.json");
@@ -536,7 +473,6 @@ fn check_version(checks: &mut Vec<Check>, info: &axml::ManifestInfo, opts: &Buil
     }
 }
 
-/// Load a PEM identity from `dir`, generating and persisting one on first use.
 fn load_or_create(dir: &Path, stem: &str, subject: &str) -> Result<sign::Signer> {
     let key_path = dir.join(format!("{stem}-key.pem"));
     let cert_path = dir.join(format!("{stem}-cert.pem"));
@@ -552,7 +488,6 @@ fn load_or_create(dir: &Path, stem: &str, subject: &str) -> Result<sign::Signer>
     Ok(signer)
 }
 
-/// One past the highest `classesN.dex` index (`classes.dex` = 1).
 fn next_dex_index(apk: &Path) -> Result<usize> {
     let mut max = 0usize;
     for member in zip::list_members(apk)? {
@@ -572,7 +507,6 @@ fn next_dex_index(apk: &Path) -> Result<usize> {
     Ok(max + 1)
 }
 
-/// UTC ISO-8601 timestamp without a date library.
 fn now_iso8601() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

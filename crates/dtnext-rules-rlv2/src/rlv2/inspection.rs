@@ -1,4 +1,3 @@
-//! Read-only, client-visible projection for the desktop run inspector.
 use serde_json::{Value, json};
 
 use super::event_kind as kind;
@@ -90,7 +89,6 @@ pub fn project_with_journey(current: &Value, stored: Option<Value>, package: Opt
     view
 }
 
-
 const MAX_BYTES: usize = 240 * 1024;
 
 type Point = (i64, i64, i64);
@@ -99,9 +97,6 @@ fn point(row: &Value) -> Option<Point> {
     Some((row["zone"].as_i64().filter(|z| *z > 0)?, x, y))
 }
 
-/// Snapshot only visible identities and positions, not options, inventory
-/// payloads or the hidden map. Stored inside the same staged request as the
-/// successful transition; a rejected or rolled-back request leaves no entry.
 #[derive(Default)]
 pub struct Observation {
     game: Value,

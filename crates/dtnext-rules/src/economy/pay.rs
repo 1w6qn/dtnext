@@ -1,5 +1,4 @@
-//! 分片维护 created → paid → delivered，客户端不能写付款状态。
-//! AllProductList 仅用于匹配在售商品与商店。月卡按内容包 ID 识别，必须已付款且金额匹配。
+// 只有分片能确认付款，客户端提交的商品信息不能证明已支付。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,20 +17,14 @@ use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
 use crate::{ConfigBlobs, RuleError};
 
 const FILE_PRODUCTS: &str = "AllProductList.json";
-/// 订单状态：已创建。
 pub const STATUS_CREATED: &str = "created";
-/// 订单状态：已支付。
 pub const STATUS_PAID: &str = "paid";
-/// 订单状态：已发货。
 pub const STATUS_DELIVERED: &str = "delivered";
-/// 现金包前缀。
 const PREFIX_CASH: &str = "CS_";
-/// 组合包前缀。
 const PREFIX_GP: &str = "GP_";
 
 static ORDER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// 商品位（AllProductList.productList 一条）。
 #[derive(Debug, Clone, Default)]
 pub struct PayProduct {
     pub store_id: i64,
@@ -42,7 +35,6 @@ pub struct PayProduct {
     pub platform: i64,
 }
 
-/// 支付商品表（只读）。
 #[derive(Debug, Clone, Default)]
 pub struct PayTables {
     products: Vec<PayProduct>,
@@ -61,7 +53,6 @@ impl PayTables {
         Ok(Self::from_value(&raw))
     }
 
-    /// 从已解析 JSON 构造。
     pub fn from_value(raw: &Value) -> Self {
         let list = raw
             .get("productList")
@@ -93,18 +84,15 @@ impl PayTables {
         Self { products }
     }
 
-    /// 商品数量。
     pub fn product_count(&self) -> usize {
         self.products.len()
     }
 
-    /// 按商品位 id 查找。
     pub fn product(&self, store_id: i64) -> Option<&PayProduct> {
         self.products.iter().find(|p| p.store_id == store_id)
     }
 }
 
-/// 一条支付订单。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PayOrder {
@@ -159,7 +147,6 @@ impl PayOrder {
     }
 }
 
-/// 未确认（未发货）订单 id 列表。
 pub fn unconfirmed_order_ids(
     orders: &[PayOrder],
     uid: i64,
@@ -232,7 +219,6 @@ pub fn create_order(
     ))
 }
 
-/// 确认发货结果。
 #[derive(Debug, Clone, Default)]
 pub struct PayConfirmOutcome {
     pub extended_monthly_sub: bool,
@@ -275,7 +261,6 @@ impl PayConfirmOutcome {
     }
 }
 
-/// 确认订单并发货：状态机 + 商品复核 + 按前缀发货；成功才把订单标记 delivered。
 pub fn confirm_order(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -439,7 +424,6 @@ fn deliver_subscription(
     }))
 }
 
-/// 按 goodId 前缀发货；返回 None 表示发货失败（订单保留）。
 fn deliver(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -468,7 +452,6 @@ fn deliver(
     Ok(None)
 }
 
-/// 订单号：14 位 UTC 时间 + 18 位随机数字。
 pub fn gen_order_id(uid: i64, now: i64) -> String {
     let seed = order_seed(uid, now);
     format!("{}{}", utc_datetime14(now), random_digits(seed, 18))
@@ -489,7 +472,6 @@ fn random_digits(seed: u64, len: usize) -> String {
     out
 }
 
-/// UTC 时间戳格式化为 14 位 YYYYMMDDhhmmss。
 pub fn utc_datetime14(ts: i64) -> String {
     let days = ts.div_euclid(86_400);
     let secs = ts.rem_euclid(86_400);
@@ -500,12 +482,10 @@ pub fn utc_datetime14(ts: i64) -> String {
     format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
 }
 
-/// 把响应里的 items 转成 ItemBundle JSON 数组。
 pub fn items_json(items: &[GrantedItem]) -> Value {
     Value::Array(items.iter().map(GrantedItem::to_json).collect())
 }
 
-/// 把订单转成存档 JSON（调试/重放用）。
 pub fn order_json(order: &PayOrder) -> Value {
     json!({
         "orderId": order.order_id,
@@ -520,7 +500,6 @@ pub fn order_json(order: &PayOrder) -> Value {
     })
 }
 
-/// 记录奖励到 GrantedItem（供重放/校验使用）。
 pub fn reward_items(
     state: &mut PlayerState,
     package: Option<&Package>,

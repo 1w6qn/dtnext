@@ -1,4 +1,3 @@
-//! Combat effects kept separate from scheduling and replay bookkeeping.
 use super::*;
 use std::cmp::Reverse;
 

@@ -1,4 +1,3 @@
-//! 阶段提示与同局状态变化的推送。触发条件和消息先后顺序由各阶段决定。
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,7 +1,4 @@
-//! 2020 年原版和 2021 年复刻的免税纪念品店。
-//!
-//! 商品分组、库存和价格见 PRTS 的「玛莉娅·临光」和「玛莉娅临光2021」。
-//! 商品编号沿用样本存档中的活动前缀和序号，未留下购买记录的编号按商品顺序补齐。
+// 库存与定价取 PRTS「玛莉娅·临光」「玛莉娅临光2021」，缺少购买记录的编号按货单顺序补齐。
 
 use dtnext_rules_core::activity::act13d5::{ORIGINAL, ORIGINAL_SHOP, RERUN, RERUN_TOKEN, TOKEN};
 use serde_json::{json, Map, Value};

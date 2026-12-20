@@ -32,8 +32,7 @@ pub struct AutoChessData {
 }
 
 impl AutoChessData {
-    /// Dictionary keys and field names follow the official JSON layout. Enum values
-    /// remain integers because the package schema does not retain their enum types.
+    // 包内 schema 缺少枚举类型信息，沿用原生 JSON 的整数表示。
     pub fn load(package: &Package) -> Option<Self> {
         if let Some(bytes) = package.tables.get(TABLE)?.json.as_deref() {
             return Self::load_regulation_json(package, package.content_hash.clone(), bytes)
@@ -149,7 +148,6 @@ impl AutoChessData {
         window: impl Fn(&str) -> Option<(i64, i64, i64)>,
     ) -> Option<Self> {
         let constants = shared.get_mut("constData")?.as_object_mut()?;
-        // The legacy local enemy generator reads the shared count.
         let special_enemy_count = constants.get("specialEnemyNum")?.as_i64()?;
         constants
             .entry("specialEnemyNumSingle")

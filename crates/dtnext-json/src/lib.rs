@@ -1,13 +1,8 @@
-//! Owned JSON decoding through simd-json, the Rust port of simdjson.
-//! Serialization and the JSON/Serde data model are unchanged. Borrowed DTOs,
-//! streaming decoders and raw byte spans should still use serde_json directly.
-
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use simd_json::{Node, StaticNode, Tape};
 use std::{any::TypeId, cell::RefCell, collections::HashSet, io::Read};
 
-/// JSON 解码器允许的最大容器嵌套层数，写入带外层对象的记录时也要计入包装层。
 pub const DEPTH_LIMIT: usize = 127;
 
 /// 外层已占用的容器深度由调用方扣除，空容器也占一层。
@@ -29,8 +24,6 @@ thread_local! {
     static BUFFERS: RefCell<simd_json::Buffers> = RefCell::new(simd_json::Buffers::default());
 }
 
-/// Decodes an owned value without changing the caller's immutable input.
-///
 /// Not for types with byte-exact RawValue fields or custom deserializers that
 /// depend on the original lexemes; use serde_json directly for those types.
 pub fn from_slice<T: DeserializeOwned + 'static>(input: &[u8]) -> serde_json::Result<T> {
@@ -83,7 +76,6 @@ fn accelerated<T: DeserializeOwned + 'static>(input: &[u8]) -> Option<T> {
         return None;
     }
     if dynamic {
-        // No intermediate DOM or second parse for the common untyped case.
         return tape.deserialize().ok();
     }
     // The upstream generic tape visitor can accept partially consumed

@@ -1,5 +1,3 @@
-//! 「火蓝之心」首开和复刻的活动状态、里程碑与扭蛋机。
-
 pub(crate) mod battle;
 mod content;
 

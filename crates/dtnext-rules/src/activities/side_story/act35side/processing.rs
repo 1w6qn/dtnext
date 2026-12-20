@@ -184,7 +184,6 @@ impl Workbench {
             ("card_clst_1" | "card_clst_3", 2 | 3) | ("card_clst_2", 3)
         );
         let (batches, divisor) = if equalize {
-            // 两种原料都存在时全部投入，按总量的一半向上取整。
             let total: i128 = recipe
                 .inputs
                 .keys()

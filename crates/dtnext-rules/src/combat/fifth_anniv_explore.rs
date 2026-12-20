@@ -1,5 +1,3 @@
-//! EP14 隐秘战线。客户端可见的在局、任务及上一支小队保存在 mainline.explore。
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
@@ -565,7 +563,6 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> Result<Node,
             .map(|part| format!("eventSerial_{chain}_{part}"))
             .find(|id| !game.log.pass_events.contains(id));
         if let Some(id) = next.filter(|id| content.events.contains_key(id)) {
-            // 一条事件链首次出现后，在后续决策保留可推进的事件。
             let started = game
                 .log
                 .pass_events

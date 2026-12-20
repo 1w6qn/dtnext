@@ -1,10 +1,4 @@
 //! Native battle scene downlinks for 2.7.92 and the 2.7.71 season client.
-//!
-//! Field widths and order follow the installed GameAssembly.dll readers.
-//! AllStateSyncData.Read is RVA 0x2932c70, SceneStatus.Read is 0x29381f0,
-//! PreparationStatus.Read is 0x2935060 and the purchase response is 0x2949f50.
-//! Season field order follows the 2.7.71 AutoChessBattleAllStateSyncData,
-//! AutoChessBattleSceneStatus and their nested DataStream readers.
 
 use std::io;
 

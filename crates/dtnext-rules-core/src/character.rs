@@ -1,5 +1,3 @@
-//! 干员职业、技能、信赖上限与升变形态查询。
-
 use dtnext_data::{List, Package};
 use crate::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use crate::{RuleError, reward::ITEM_TYPE_ENUM};
@@ -38,7 +36,6 @@ pub fn assist_rarity_limit(package: Option<&Package>) -> Vec<i64> {
     }
 }
 
-/// 干员职业枚举（CharacterData.Profession）。
 pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 /// 信赖上限缺省值（官方 `FavorTable.maxFavor`）。
 pub const DEFAULT_MAX_FAVOR: i64 = 25570;
@@ -74,7 +71,6 @@ pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     profession_from_mask(package, patch.i64("Profession")?).map(str::to_owned)
 }
 
-/// 从内容包读信赖上限（缺表/缺字段回退 25570）。
 pub fn load_max_favor(package: &Package) -> i64 {
     let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
         return DEFAULT_MAX_FAVOR;
@@ -84,7 +80,6 @@ pub fn load_max_favor(package: &Package) -> i64 {
         .unwrap_or(DEFAULT_MAX_FAVOR)
 }
 
-/// 技能官方解锁表（skillId + 解锁所需精英阶段）。
 pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Vec::new();
@@ -344,7 +339,6 @@ pub fn template_unlocked(
     true
 }
 
-/// 养成材料（character_table LvlUpCost 的一件，对齐 ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CharCostItem {
     pub id: String,

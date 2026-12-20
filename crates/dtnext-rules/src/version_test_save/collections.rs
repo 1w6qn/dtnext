@@ -75,8 +75,7 @@ fn complete_furniture(
         if !state.contains(&in_use) {
             state.set_i64(&in_use, 0)?;
         }
-        // Template ownership is not a timed purchase or activity receipt.
-        // Normal acquisitions remain the source of furnitureTs for medals.
+        // 模板所有权不提供获得时间，勋章所需的 furnitureTs 仅由实际获得事件写入。
     }
     Ok(())
 }
@@ -85,8 +84,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) else {
         return Ok(());
     };
-    // Materialize the complete ordinary layout before creating its skin
-    // children; an existing partial card would skip default initialization.
+    // 先补齐默认名片再写皮肤，已有部分名片会导致默认初始化跳过。
     crate::home::initialize_starter_appearance(state, package, now)?;
     crate::business_card::initialize_default(state, package, now)?;
     if let Some(data) = root.table("HomeBackgroundData") {
@@ -189,7 +187,6 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     settle_gallery_first_rewards(state, package, root, now)
 }
 
-
 fn settle_gallery_first_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -277,8 +274,7 @@ fn seed_operator_archives(
             let mut unlock = state.fork();
             match crate::addon_story_unlock(&mut unlock, package, now, character, id) {
                 Ok(_) => {
-                    // Keep only the normal archive unlock. Do not enqueue
-                    // its optional notification or synthesize story playback.
+                    // 解锁回顾时不产生可选通知或播放记录。
                     if let Some(record) = unlock.get(&path) {
                         state.set_value(&path, record)?;
                     }
@@ -292,8 +288,7 @@ fn seed_operator_archives(
 }
 
 fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
-    // The handbook flag marks an enemy as known independently of kills and
-    // per-stage encounters. Do not synthesize either form of battle history.
+    // 图鉴已知状态与击杀、逐关遭遇记录独立。
     for id in package.keys("enemy_handbook_table", "EnemyData").unwrap_or_default() {
         let path = ["dexNav", "enemy", "enemies", &id];
         if !state.contains(&path)
@@ -307,7 +302,6 @@ fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> Result<(),
     Ok(())
 }
 
-
 fn settle_team_collection_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -319,8 +313,6 @@ fn settle_team_collection_rewards(
     ids.sort_unstable();
     let mut count = 0;
     for id in ids {
-        // The ordinary rule counts only actual roster favor and writes an
-        // ordinary claim receipt only after successfully granting the reward.
         if !team_collection_reward(state, package, now, &id)?.is_empty() {
             count += 1;
         }
@@ -328,8 +320,6 @@ fn settle_team_collection_rewards(
     Ok(count)
 }
 
-/// Reuse the ordinary claim routes without granting starter entitlements or
-/// touching the underlying collection or favor progress.
 pub(crate) fn settle_earned_collection_rewards(
     state: &mut PlayerState,
     package: &Package,

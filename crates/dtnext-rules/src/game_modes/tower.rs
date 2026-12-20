@@ -1,5 +1,3 @@
-//! 保全派驻对局状态机与内容包。`roster` 管理编队和临时增调，`rewards` 管理周期、记录和结算。
-
 mod rewards;
 mod roster;
 
@@ -35,7 +33,6 @@ const MISSION_DATA: &str = "MissionData";
 const MISSION_GROUP: &str = "MissionGroup";
 const EQUIP_DICT: &str = "EquipDict";
 
-/// 开战写入、结算消费的凭证位于 `dnExt.tower.pending`。
 const PENDING_BATTLE: &str = "pending";
 const ASSIST_USED: &str = "assistUsed";
 const NO_ASSIST_RECORDS: &str = "noAssistRecords";
@@ -74,16 +71,13 @@ impl TrapInfo {
     }
 }
 
-/// battleFinish 结果：`decrypt_failed` 时路由回失败投影（drop/isNewRecord/trap 空 + 空增量）。
 #[derive(Debug, Clone, Default)]
 pub struct BattleFinishOutcome {
     pub decrypt_failed: bool,
     pub passed: bool,
     pub trap: Vec<TrapInfo>,
-    /// 普通与应急模式分别记录最高通关层数。
     pub is_new_record: bool,
     pub drop: Vec<TallyDrop>,
-    /// 任务酬劳统计的前后值（响应 `reward.low/high` 的 from/to）。
     pub reward: SweepReward,
 }
 
@@ -131,7 +125,6 @@ impl SweepReward {
     }
 }
 
-/// 扫荡结果（ok=false 时路由回 `{"result":1, ...delta}`）。
 #[derive(Debug, Clone, Default)]
 pub struct TowerSweepOutcome {
     pub ok: bool,
@@ -141,9 +134,6 @@ pub struct TowerSweepOutcome {
     pub best: i64,
 }
 
-// 内容包访问
-
-/// `climb_tower_table.DetailConst` 的归一视图（缺表时用官方常量兜底）。
 #[derive(Debug, Clone)]
 struct DetailConst {
     unlock_stage: String,
@@ -261,7 +251,6 @@ fn list_strings(record: Record<'_>, field: &str) -> Vec<String> {
         .collect()
 }
 
-/// 该塔在指定模式下的关卡 id 列表（未知塔/该模式无关卡时为空）。
 fn tower_levels(package: Option<&Package>, tower_id: &str, is_hard: bool) -> Vec<String> {
     let Some(record) = tower_record(package, tower_id) else {
         return Vec::new();
@@ -270,7 +259,6 @@ fn tower_levels(package: Option<&Package>, tower_id: &str, is_hard: bool) -> Vec
     list_strings(record, field)
 }
 
-/// 关卡 id → 层号（`levels[levelId].layerNum`；未知返回 0）。
 fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
     package
         .and_then(|pkg| pkg.record(TOWER_TABLE, LEVELS, level_id))
@@ -283,7 +271,6 @@ fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a
         .filter(|key| TACTICAL_KEYS.contains(key))
 }
 
-/// 干员势力 id（`MainPower` 的 nationId / groupId / teamId，与参考实现同口径）。
 fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
     let Some(record) =
         package.and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
@@ -366,25 +353,19 @@ pub(crate) fn next_idle_check(state: &mut PlayerState, package: &Package, now: i
         .min()
 }
 
-// PRTS「保全派驻」：每月 16 日 04:00 刷新报酬额度，四期重置派驻清理记录。
-// 阶段报酬暂存至结算，数据增补条和仪的额度取 DetailConst，layerReward 不占额度。
-// 官服 tower.season.period.items 仅统计本期结算或扫荡入库量，未参与时为空对象。
-// cur 从 0 起算，season_12 第三期为 2，season_7 第二期为 1。
+// PRTS「保全派驻」每月 16 日 04:00 刷新额度，四期重置清理记录。layerReward 不占额度，cur 从 0 起算。
 
 const PERIOD_CYCLE_LEN: i64 = 4;
 const PERIOD_REFRESH_DAY: i64 = 16;
 const PERIOD_REFRESH_HOUR: i64 = 4;
-/// 存档时间一律是 UTC 秒；玩法日界按 +8 时区计算（与 mission 引擎同口径）。
 const LOCAL_TZ_OFFSET: i64 = 8 * 3600;
 
-/// 不晚于 `now` 的奖励周期起点（绝对时间戳，UTC 秒）。
 fn period_start(now: i64) -> i64 {
     let local = now + LOCAL_TZ_OFFSET;
     let (mut year, mut month, _) = civil_from_days(local.div_euclid(86_400));
     let mut start =
         days_from_civil(year, month, PERIOD_REFRESH_DAY) * 86_400 + PERIOD_REFRESH_HOUR * 3600;
     if start > local {
-        // 本月 16 日 04:00 还没到 → 取上一月
         if month == 1 {
             year -= 1;
             month = 12;
@@ -403,7 +384,6 @@ fn period_end(start: i64) -> i64 {
     period_start(start + 32 * 86_400) - 1
 }
 
-/// `season_start` 之后已经过去的完整奖励周期数（0 = 身处赛季第一个周期）。
 fn cycles_since(season_start: i64, now: i64) -> i64 {
     let mut index = 0i64;
     let mut start = period_start(now);
@@ -414,13 +394,11 @@ fn cycles_since(season_start: i64, now: i64) -> i64 {
     index
 }
 
-/// 一个关卡（`levels[levelId]`）的作战报酬展示条目。
 struct LevelDrop {
     item_id: String,
     count: i64,
 }
 
-/// 读 `levels[levelId].DropInfo.DisplayDropInfo`（字典 entry 的 Key/Value 两列）。
 fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
     let Some(package) = package else {
         return Vec::new();
@@ -656,7 +634,6 @@ fn mission_def(package: Option<&Package>, mission_id: &str) -> Option<MissionDef
     })
 }
 
-/// 任务目标值（参考实现口径：TowerRecruit 取 param[1]、TowerSettleLayer 取 param[3]，其余 1）。
 fn mission_target(mission: &MissionDef) -> i64 {
     let pick = |index: usize| -> i64 {
         mission
@@ -672,10 +649,6 @@ fn mission_target(mission: &MissionDef) -> i64 {
         _ => 1,
     }
 }
-
-// ---------------------------------------------------------------------------
-// 存档 tower 分区读写（整分区读改写，缺字段按官服形状补齐）
-// ---------------------------------------------------------------------------
 
 fn empty_tactical() -> Value {
     let mut map = Map::new();
@@ -708,7 +681,6 @@ fn empty_current() -> Value {
     })
 }
 
-/// 补齐 tower 分区的全部必需字段（不写档，返回归一后的值）。
 fn ensure_tower_value(mut root: Value) -> Value {
     if !root.is_object() {
         root = json!({});
@@ -827,7 +799,6 @@ fn require_state(root: &Value, expected: &str) -> Result<(), RuleError> {
     )))
 }
 
-/// 以分片序号、时间和操作区分对局随机流。
 pub fn tower_seed(uid: &str, seq: u64, now: i64, tag: &str) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     let mut add = |bytes: &[u8]| {
@@ -843,7 +814,6 @@ pub fn tower_seed(uid: &str, seq: u64, now: i64, tag: &str) -> u64 {
     hash
 }
 
-/// splitmix64：[0, n) 均匀取值。
 struct Rng {
     state: u64,
 }
@@ -862,10 +832,6 @@ impl Rng {
         (crate::random::next_u64(&mut self.state) % n as u64) as usize
     }
 }
-
-// ---------------------------------------------------------------------------
-// 建局 / 初始化 / 战斗 / 招募（对局状态机）
-// ---------------------------------------------------------------------------
 
 fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailConst) -> bool {
     let cleared = detail.unlock_stage.is_empty()
@@ -1273,7 +1239,6 @@ pub fn battle_finish(
     Ok(outcome)
 }
 
-/// 从解密后的战斗数据解析 trap（`extraBattleInfo` 里 `DETAILED,<id>,<alias>,legion_gain_reward_trap`）。
 fn parse_trap(value: &Value) -> Vec<TrapInfo> {
     let Some(info) = value
         .get("battleData")
@@ -1298,10 +1263,6 @@ fn parse_trap(value: &Value) -> Vec<TrapInfo> {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// 招募 / 副神卡 / 结算 / 领奖 / 扫荡
-// ---------------------------------------------------------------------------
 
 pub fn choose_sub_god_card(
     state: &mut PlayerState,

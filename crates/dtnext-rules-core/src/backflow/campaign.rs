@@ -1,5 +1,3 @@
-//! 剿灭作战开放时段与训练场景全开查询。
-
 use dtnext_data::{Package, Record};
 
 pub const CAMPAIGN_TABLE: &str = "campaign_table";

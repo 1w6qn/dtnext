@@ -1,5 +1,3 @@
-//! 危机合约 V1/V2 的玩家命令、查询和结果事务。
-
 use super::*;
 
 impl ShardWorker {

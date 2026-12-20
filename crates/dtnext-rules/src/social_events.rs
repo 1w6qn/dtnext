@@ -1,5 +1,3 @@
-//! 收件按事件类型分发。跨玩法投递与社交回执在同一候选态生效。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};

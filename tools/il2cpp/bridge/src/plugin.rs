@@ -1,25 +1,4 @@
-//! 插件系统：把「观测/扩展」从桥核心里拆出来。
-//!
-//! 设计目标：核心只负责 IL2CPP 读写，任何额外的采集、上报、UI 都由插件提供。
-//!
-//! * **内置驱动器**：实现 [`BuiltinPlugin`]，编译进桥 DLL（当前有叠加层驱动器）。
-//! * **Lua 插件**：由共享 Lua 运行时在游戏的 `LuaEnv.Tick` 中加载。
-//! * **动态插件**：插件目录下的 `.dll`（Windows）或 `.so`（Android），导出 C ABI：
-//!
-//!   ```c
-//!   // 可选，返回插件名（UTF-8，NUL 结尾）
-//!   const char *il2cpp_plugin_name(void);
-//!   // 必须，返回 0 表示成功；api 在插件生命周期内有效
-//!   int il2cpp_plugin_init(const struct PluginApi *api);
-//!   // 可选
-//!   void il2cpp_plugin_shutdown(void);
-//!   ```
-//!
-//!   [`PluginApi`] 是版本化的 C 结构体，只暴露函数指针（`log` / `emit`），
-//!   因此插件可以用任意语言写，不需要和 Rust 的 `dyn` 布局兼容。
-//!
-//! 插件产生的事件进入一个有界环（默认 512 条），通过管道的 `events` 操作读取，
-//! 这样「监控 Unity 日志」不需要额外的 IPC。
+//! 外部插件共享版本化的 C ABI，不能跨动态库传递 Rust trait 对象。
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, CStr};
@@ -61,7 +40,6 @@ pub const DEFAULT_EVENT_CAPACITY: usize = 512;
 #[derive(Clone, Copy)]
 pub struct PluginApi {
     pub version: u32,
-    /// 写一行日志（桥日志文件）。
     pub log: unsafe extern "C" fn(*const c_char),
     /// 发一个事件：`plugin`、`kind`、`text`（UTF-8，NUL 结尾）。
     pub emit: unsafe extern "C" fn(*const c_char, *const c_char, *const c_char),
@@ -90,7 +68,6 @@ struct Inner {
     dropped: u64,
 }
 
-/// 插件宿主：事件环 + 插件生命周期。
 pub struct PluginHost {
     inner: Mutex<Inner>,
     api: PluginApi,
@@ -105,7 +82,6 @@ pub struct PluginHost {
 
 static HOST: OnceLock<Arc<PluginHost>> = OnceLock::new();
 
-/// 全局插件宿主（桥进程内只有一个）。
 pub fn global() -> Option<&'static Arc<PluginHost>> {
     HOST.get()
 }
@@ -170,11 +146,7 @@ impl PluginHost {
         self.capacity
     }
 
-    /// 启动内置插件，然后扫描插件目录里的动态原生插件。
-    ///
-    /// `unity-log` / `enemy-hp` 已经改成 Lua 插件（由 `runtime::lua` 在 Lua 就绪后
-    /// 加载并在 `plugins` 列表里登记）。共享 Lua 运行时独立启动，不受叠加层开关
-    /// 影响；叠加层的 Rust 侧驱动器负责 Win32 键盘/鼠标轮询和把事件喂给 Lua 面板。
+    /// 共享 Lua 运行时独立启动，不受叠加层开关影响。
     pub fn start(self: &Arc<Self>) {
         if self.stop.load(Ordering::Acquire) || self.started.swap(true, Ordering::AcqRel) {
             return;
@@ -237,7 +209,6 @@ impl PluginHost {
         &self.api
     }
 
-    /// 追加一条事件；环满时丢最旧的那条并计数。
     pub fn emit(&self, plugin: &str, kind: &str, text: impl AsRef<str>) {
         let text = text.as_ref();
         let text = if text.len() > 4000 {
@@ -277,7 +248,6 @@ impl PluginHost {
         drop(evicted);
     }
 
-    /// 插件诊断与桥共用日志格式及文件。
     pub fn log(&self, text: &str) {
         crate::diagnostics::log("plugin", text);
     }

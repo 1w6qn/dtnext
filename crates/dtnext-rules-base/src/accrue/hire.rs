@@ -1,4 +1,4 @@
-//! 人力办公室联络。存档 processPoint 是本次联络剩余工作量，不是累计量。
+//! processPoint 表示本次联络的剩余工作量。
 
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use crate::ext::ext_get_i64;

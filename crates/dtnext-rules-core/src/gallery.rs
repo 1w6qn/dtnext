@@ -1,5 +1,3 @@
-//! 形艺特辑和签到唯一奖励共用的图鉴查询与存档初始化。
-
 use crate::character::{SKINS_CONTAINER, SKIN_TABLE};
 use crate::tables::{DISPLAY_META_CLASS as CLASS, DISPLAY_META_TABLE as TABLE};
 use crate::RuleError;

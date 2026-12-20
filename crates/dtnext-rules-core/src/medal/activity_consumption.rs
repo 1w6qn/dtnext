@@ -1,5 +1,3 @@
-//! 活动消费勋章：当前期从原生勋章表读取，历史版门槛仅由勘误数据补齐。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

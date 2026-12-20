@@ -21,7 +21,6 @@ fn apply_start(
             entry.set(DungeonStageField::PracticeTimes, practice_times);
         }
         state.put_dungeon_stage_entry(entry)?;
-        // /quest/saveBattleReplay 通过最近一次可存录像的战斗反查 stageId。
         ext_set(
             state,
             &["battle", LAST_BATTLE],
@@ -65,18 +64,14 @@ fn apply_start(
     Ok(())
 }
 
-/// battleStart 选项（各玩法入口共用的开战参数）。
 #[derive(Debug, Clone, Default)]
 pub struct BattleStartOptions<'a> {
     pub use_practice_ticket: bool,
-    /// 助战干员的形态 ID（无助战时为 None）。
     pub assist_friend: Option<&'a str>,
-    /// 是否代理作战（客户端 isReplay）。
     pub is_replay: bool,
     pub is_retro: bool,
 }
 
-/// 悖论开战的 outcome 与落档标记。
 #[derive(Debug, Clone, Default)]
 pub struct MiniBattleStart {
     pub outcome: StandardBattleStartOutcome,
@@ -141,7 +136,6 @@ pub fn battle_start(
     quest_start(state, package, now, stage_id, options, squad, battle_id, ApMode::Standard)
 }
 
-/// Start a native sandbox run, independently of the generic practice flag.
 #[allow(clippy::too_many_arguments)]
 pub fn six_star_battle_start(
     state: &mut PlayerState,
@@ -292,7 +286,6 @@ pub(super) struct BattleFee {
     ap_debit: i64,
 }
 
-/// 开战预览和实际扣费共用这次只读计算。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn battle_fee(
     state: &mut PlayerState, package: &Package, now: i64, stage: &StandardBattleStage,
@@ -316,7 +309,6 @@ pub(super) fn battle_fee(
     if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
         ap_fail_return = 0;
     }
-    // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
     let is_ap_protect =
         if (no_cost || protection.mark_protected)
             && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
@@ -340,7 +332,6 @@ pub(super) fn battle_fee(
     BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit }
 }
 
-/// battleStart 内核：`addon_stage` 标记本次开战是否经干员密录（悖论模拟）入口。
 #[allow(clippy::too_many_arguments)]
 fn battle_start_checked(
     state: &mut PlayerState,
@@ -389,15 +380,13 @@ fn battle_start_checked(
     if !activity::stage_available(state, package, now, &stage) {
         return Ok(rejected);
     }
-    // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
     if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
         return Ok(rejected);
     }
     if !activity::squad_allowed(state, requested, squad, options.assist_friend) {
         return Ok(rejected);
     }
-    // 开局条件（stageStartConds）：如 8-16 / 14-19 要求编队带「精英二阿米娅」。
-    // isNotPass=true 表示只在关卡未通关时校验（见 StageStartCond 注释）。
+    // 8-16 等关卡要求编队中有精二阿米娅，普通前置关卡条件无法表达。
     if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
         let cleared = state
             .get_i64(&[DUNGEON, "stages", stage.stage_id.as_str(), "state"])

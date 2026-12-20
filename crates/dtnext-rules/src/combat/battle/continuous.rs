@@ -16,7 +16,6 @@ use crate::{GrantedItem, RuleError};
 mod limits;
 pub(super) use limits::{batch_policy, BatchPolicy};
 
-/// 管理诊断与战斗入口共享同一份连战区间。
 pub fn batch_policy_diagnostics(package: &Package) -> Value {
     let policy = batch_policy(package);
     let source = match policy {

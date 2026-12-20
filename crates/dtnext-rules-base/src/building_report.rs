@@ -1,15 +1,6 @@
-//! 基建副手报告的日聚合。
-
 use dtnext_state::PlayerState;
 
-/// 副手报告（/building/getAssistReport）的 dnExt 日聚合状态。
-///
-/// 官服实测（2026-11-12 受控实验）：报告**日内冻结**——当天结算制造/交付订单后响应逐字节不变；
-/// 只有跨过 04:00 日界，刚结束的游戏日才被结算成新桶。因此这里分两层：
-/// - `dnExt.building.assistReport.cur`：当前游戏日（最近一次日界之后）的累计，不直接下发；
-/// - `dnExt.building.assistReport.days.<ts>`：已结算桶，`ts` 用该游戏日**结束**的 04:00 日界。
-/// 读端返回 `boundary(now)` 起连续 4 个 ts（= 最近 4 个刚结束的游戏日）；缺桶返回空对象/空数组，
-/// 不伪造历史。`dnExt` 不进 `user_bytes` / `playerDataDelta`。
+/// 官服实测副手报告日内冻结。cur 只累计，跨过 04:00 后以结束日界为键写入 days。
 const ASSIST_REPORT_CUR: [&str; 3] = ["building", "assistReport", "cur"];
 const ASSIST_REPORT_DAYS: [&str; 3] = ["building", "assistReport", "days"];
 /// 报告窗口：刚结束的一天 + 前 3 天（与官服 4 桶一致）。
@@ -19,10 +10,7 @@ fn assist_report_empty() -> serde_json::Value {
     serde_json::json!({ "manufacture": {}, "trading": {}, "favor": {} })
 }
 
-/// 等到（必要时创建/推进）当前游戏日的 `cur`，并把刚结束的游戏日结算进 `days`。
-///
-/// 返回当前游戏日起点日界；跨多日只结算一次（按自然结束日 `start + 86400` 记账，中间缺失的
-/// 日界不伪造桶），窗口外旧桶就地清理。
+/// 跨多日只结算已有记录的游戏日，中间的空档不补报。
 fn assist_report_advance(
     state: &mut PlayerState,
     now: i64,
@@ -82,7 +70,6 @@ fn assist_report_advance(
     Some(boundary)
 }
 
-/// 给当日 `favor` 补齐缺少观测记录的副手（无变化时 `[v,v]`）。
 fn assist_report_final_favor(
     cur: &serde_json::Value,
     roster: &[(i64, f64)],
@@ -101,8 +88,6 @@ fn assist_report_final_favor(
     serde_json::Value::Object(favor)
 }
 
-/// 制造站结算：在当前游戏日按产出物品累加 `count` 与实际生产秒 `time`（多房间逐次累加），
-/// 日内只写 `cur`，跨 04:00 后由 `assist_report_advance` 结算成已结束日桶。
 pub fn assist_report_add_manufacture(
     state: &mut PlayerState,
     now: i64,
@@ -133,7 +118,6 @@ pub fn assist_report_add_manufacture(
     let _ = crate::ext_set(state, &path, value);
 }
 
-/// 贸易结算：按到账币种在当前游戏日分别累加真实收益与实际成交数，不重分旧报表。
 pub fn assist_report_add_trading(
     state: &mut PlayerState,
     now: i64,
@@ -170,10 +154,7 @@ fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// 当前副手（`building.assist` 里 >0 的槽）与其 `favorPoint` 快照，顺序稳定。
-///
-/// `favorPoint` 在存档里是浮点叶子（`accrue_favor` 用 `leaf_f64` 累加），必须用 `get_f64` 读，
-/// 否则日内有一次 `+gain` 后整数读取会失败、报告退化成 0。
+/// 日内累加后的 favorPoint 可能含小数，用整数读取会丢失信赖。
 pub fn assist_report_favor_snapshot(state: &mut PlayerState) -> Vec<(i64, f64)> {
     let ids = assist_report_assist_ids(state);
     assist_report_favor_for(state, ids)
@@ -194,10 +175,7 @@ fn assist_report_favor_for(
         .collect()
 }
 
-/// 记录副手信赖的当日首次值 / 最近值：`before` 保持当日首次观测，`after` 取当日最大值。
-///
-/// 无变化也落 `[v,v]`，使已结算桶能列出当日全部副手（与官服 4 桶一致）；仅当袭击值倒退
-/// （异常）时跳过。tick 的 WAL 重放会再次以同一 (before, after) 落到同一 `cur`，取值幂等。
+/// 信赖没有变化也保留前后值，以便列出当天全部副手。
 pub fn assist_report_record_favor(
     state: &mut PlayerState,
     now: i64,
@@ -309,8 +287,6 @@ fn assist_report_closed_favor(
     }
 }
 
-/// 读端：按 04:00 日界起连续 0/-1/-2/-3 天的**已结束**游戏日桶组装 4 个报告；
-/// 缺桶的日期返回空对象/空数组（不伪造）。
 pub fn assist_report_read(
     state: &mut PlayerState,
     now: i64,

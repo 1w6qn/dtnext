@@ -1,14 +1,4 @@
-//! 内置插件 `overlay`：原位信息与设置工具箱的 Rust 侧驱动器。
-//!
-//! 界面由 `lua/ui/overlay.lua` 与 `lua/ui/inline_hud.lua` 在主线程驱动。
-//! 状态与按钮直接挂在当前场景的原生控件下，管理页只借用游戏设置的内容区。
-//!
-//! 1. Win32 轮询快捷键与指针，不依赖客户端是否启用了 Unity 的旧输入后端。
-//!    Lua 将客户区坐标映射到 Unity 屏幕坐标（左下原点）。
-//! 2. 批量传递插件事件与状态。F8 显隐场景信息，或从工具箱返回原设置页。
-//!
-//! 默认启用；独立宿主（`DTNEXT_STANDALONE=1`，没有 Unity 引擎）自动跳过，
-//! `DTNEXT_OVERLAY=0` 可关闭，`DTNEXT_OVERLAY_INPUT=0` 可只关输入轮询。
+//! 窗口客户区与 Unity 的屏幕坐标原点不同，坐标转换由 Lua 处理。
 
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -157,8 +147,6 @@ impl BuiltinPlugin for OverlayPlugin {
 pub fn battle_input() -> serde_json::Value {
     serde_json::json!({"focused":false,"supported":false,"inputMode":"touch"})
 }
-
-// ===== Win32 输入轮询 =====
 
 #[cfg(windows)]
 #[repr(C)]

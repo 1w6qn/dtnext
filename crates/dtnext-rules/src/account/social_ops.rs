@@ -1,5 +1,3 @@
-//! 助战干员、名片勋章板与昨日信用领取。
-
 use std::collections::HashSet;
 
 use dtnext_data::Package;
@@ -14,10 +12,8 @@ use serde_json::{json, Map, Value};
 use crate::account_events::AccountProgress;
 use crate::RuleError;
 
-/// 名片勋章板模板表与根类（medal_table 顶层是 MedalData：MedalList + MedalTypeData）。
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
 
-/// 名片勋章板允许的类型（客户端 NameCardMedalType）。
 const MEDAL_BOARD_TYPES: [&str; 3] = ["EMPTY", "CUSTOM", "TEMPLATE"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,7 +21,6 @@ pub struct AssistOutcome {
     pub count: usize,
 }
 
-/// Fill only missing positions already unlocked by a completed meeting room.
 pub fn initialize_friend_assist_slots(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -328,7 +323,6 @@ fn validate_assist_options(
     Ok(())
 }
 
-/// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
 fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
     package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
@@ -338,7 +332,6 @@ fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MedalOutcome {
-    /// 写入后的模板勋章列表（EMPTY/CUSTOM 为空）。
     pub medal_ids: Vec<String>,
 }
 
@@ -361,7 +354,6 @@ pub struct MedalBoardChoice {
     pub template_group: String,
 }
 
-/// 先校验全部展示项，再写列表和旧面板的首项投影。
 pub fn set_card_show_medals(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -543,7 +535,6 @@ pub(crate) fn medal_group_medals(
     None
 }
 
-/// 模板组勋章 + 每个勋章对应的进阶勋章（MedalList[medalId].AdvancedMedal）。
 fn expand_advanced_medals(package: &Package, base: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(base.len() + 8);
     for medal_id in base {
@@ -561,7 +552,6 @@ fn expand_advanced_medals(package: &Package, base: &[String]) -> Vec<String> {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SocialPointOutcome {
-    /// 本次实际入账的信用点数（0 = 无可领）。
     pub point: i64,
 }
 

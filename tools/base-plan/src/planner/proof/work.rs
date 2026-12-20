@@ -120,8 +120,7 @@ pub(super) fn filter_factory_pairs(paths: &[Option<Vec<i64>>], mut active: u32, 
     active
 }
 
-/// A monotone upper rank at fixed experience can only get stronger as we
-/// grant more Gold: the same cash and ending balance remain affordable.
+/// 固定经验后，增加赤金不会降低可达的收益上界。
 fn first_potential_gold(mut hi: i64, wins: impl Fn(i64) -> bool) -> i64 {
     let mut lo = 0;
     while lo < hi {
@@ -137,8 +136,7 @@ fn ceil_batches(output: i64, batch: Batch) -> Option<i64> {
     Some(output / batch.output + i64::from(output % batch.output != 0))
 }
 
-/// Cached by suffix: at each factory count, at most the remaining factories
-/// can earn EXP work. Dominated pairs stay dominated after any future shift.
+/// 被支配的产量组合在追加任意班次后仍被支配。
 fn product_work(
     speed: &rules::room_speed::ManufactureSpeedCeiling,
     shifts: &[Shift],
@@ -365,10 +363,7 @@ impl Work {
             min_rate, credit: first_credit, bars: i64::try_from(required).ok()?, first_seconds: d0, unit,
             second_room_work, second_layout_work: (i128::from(d1) * i128::from(second_total_rate)).min(3 * second_room_work),
         };
-        // Individual rooms may each reach their peak, but not all at once.
-        // For the cash-to-premium implication use both independent caps:
-        // all physical station maxima, and all Gold work in the joint
-        // layout after gifting every already stored Gold point.
+        // 各站无法保证同时达到峰值。将逐站上限与计入已有进度的联合工时上限取交集。
         let peak_gold = self.speed.gold_rates.iter().take(4).copied().max()?.checked_add(3)?;
         let joint_work = i128::from(d0.checked_add(d1)?).checked_mul(i128::from(peak_gold))?
             .checked_add(first_credit.into_iter().sum())?;
@@ -599,9 +594,7 @@ impl Work {
         Some((unit, dp))
     }
 
-    // Combine per-station batch floors and per-period product budgets BEFORE
-    // maximizing over recipe choices. Separate frontiers can otherwise use
-    // different recipe trajectories to justify one pair of outputs.
+    // 先合并各站的整批产量和每班配方预算，避免同一对产出依赖互不相容的配方。
     fn recipe_cases(
         &self,
         model: &Model<'_>,
@@ -861,10 +854,7 @@ impl Work {
         (patterns > 0).then_some(RecipeCases { patterns, mixed_staff_tightened_patterns, opening_staff_floor_cuts, replayed_recipe_history_masks: staged_history.values().filter(|h| h.is_some()).count(), ranks, final_by_opening, minimum_opening_rates, minimum_first_rates_by_pair, minimum_final_rates, improvement_pairs })
     }
 
-
-    /// Replay exactly the prefix that precedes every staffing action for
-    /// this canonical product mask. Changes are made on a scratch fork,
-    /// at the true planning clock and without any extra collection.
+    /// 仅在班初时钟重放配方前缀，不额外收货。
     pub(super) fn history_after_recipe_prefix(
         &self, model: &Model<'_>, state: &mut PlayerState, start: i64, mask: usize,
     ) -> Option<Vec<i64>> {
@@ -878,8 +868,7 @@ impl Work {
         let mut staged = state.fork();
         let mut prefix = Vec::new();
         let mut wanted = BTreeMap::new();
-        // Frame::with_order appends all formula choices in model-room
-        // order, ahead of the sorted staffing changes.
+        // 配方先于排班，房间顺序须与 Frame::with_order 一致。
         for room in model.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
             if !room.production.enabled || room.production.mandatory.is_some() { return None; }
             let index = self.stations.iter().position(|s| s.id == room.id)?;
@@ -899,12 +888,9 @@ impl Work {
             wanted.insert(room.id.clone(), (chosen, gold));
         }
         if wanted.len() != self.stations.len() { return None; }
-        // A future room anchor only withholds work. Recipe changes may
-        // set it to this actual planning time, never earlier; do not
-        // advance the building or spend any time before the first action.
+        // 换方可能将未来的房间时钟重置到班初，但不能提前获得工时。
         let (applied, moves) = model.apply_actions(&mut staged, &prefix, start).ok()??;
-        // apply_actions has no per-call tick/finalize; splitting before
-        // staffing does not affect staff counting or the underlying state.
+        // 分开执行前缀与排班依赖 apply_actions 不推进时钟或额外结算。
         if moves != 0 || applied.len() != prefix.len()
             || rules::accrue::building_clock(&mut staged) != Some(start) { return None; }
         self.stations.iter().map(|station| {
@@ -920,10 +906,7 @@ impl Work {
             let initial = room_ids(state, slot);
             let at_prefix = room_ids(&mut staged, slot);
             if at_prefix != initial { return None; }
-            // The original/retained crew can subsequently lose people,
-            // never fill a vacant seat before this room's own assignment.
-            // After that assignment, any successful projection belongs
-            // to the fresh case. A failed refresh keeps an earlier value.
+            // 本站换人前只可能减员。后续刷新失败会保留旧值，因此旧速度和重算上界都要覆盖。
             support.product_roster_peak(*gold, &at_prefix).map(|fresh| fresh.max(raw))
         }).collect()
     }
@@ -1141,7 +1124,6 @@ mod rate_tests {
             }
         }
     }
-
 
     #[test]
     fn room_caps_must_agree_on_one_terminal_recipe() {

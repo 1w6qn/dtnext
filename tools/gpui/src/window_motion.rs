@@ -1,4 +1,3 @@
-//! Reuse the last composed frame during native, same-monitor title-bar drags.
 use std::{cell::Cell, ffi::c_void};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -31,7 +30,7 @@ unsafe extern "system" {
 struct Drag {
     active: Cell<bool>,
     monitor: Cell<*mut c_void>,
-    pending: Cell<Option<(usize, isize)>>,
+    pending_move: Cell<Option<(usize, isize)>>,
 }
 
 pub(crate) fn install(window: &gpui::Window) {
@@ -78,19 +77,18 @@ unsafe extern "system" fn message(
                 if !monitor.is_null() && monitor == drag.monitor.get() {
                     // GPUI 0.2.2 marks the entire scene dirty on WM_MOVE even when its
                     // size and scale are unchanged. Windows already moves the surface.
-                    drag.pending.set(Some((wparam, lparam)));
+                    drag.pending_move.set(Some((wparam, lparam)));
                     return 0;
                 }
                 drag.monitor.set(monitor);
-                drag.pending.set(None); // the new position supersedes the old pending position
+                drag.pending_move.set(None);
             }
             WM_SIZE | WM_DPICHANGED | WM_DISPLAYCHANGE | WM_EXITSIZEMOVE => {
                 if msg == WM_EXITSIZEMOVE {
                     drag.active.set(false);
                 }
-                // Publish the final position, or publish before GPUI handles a real size/DPI change.
-                if let Some((w, l)) = drag.pending.take() {
-                    DefSubclassProc(hwnd, WM_MOVE, w, l);
+                if let Some((move_wparam, move_lparam)) = drag.pending_move.take() {
+                    DefSubclassProc(hwnd, WM_MOVE, move_wparam, move_lparam);
                 }
             }
             _ => {}

@@ -1,4 +1,3 @@
-//! Local-only resource preferences and recoverable catalog edits.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},

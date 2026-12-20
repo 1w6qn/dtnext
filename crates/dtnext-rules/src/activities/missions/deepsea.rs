@@ -1,5 +1,3 @@
-//! 愚人号各版本的任务进度、代币与战斗条件。
-
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 use super::*;
 

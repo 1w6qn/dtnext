@@ -1,5 +1,3 @@
-//! 战报与关卡存档各自提供观测值，统一由任务执行层归并进度。
-
 use super::*;
 use ProgressUpdate::{Accumulate, Maximum};
 

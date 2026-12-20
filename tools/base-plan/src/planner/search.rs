@@ -1,5 +1,3 @@
-//! 按访问班次扩展并筛选排班候选，原排班同时作为比较基线。
-
 use anyhow::Result;
 use std::collections::BTreeSet;
 
@@ -15,7 +13,6 @@ struct Seed {
     outcome: (i64, i64, i64, i64),
 }
 
-// 只对未达标的部分计进度，达标后按主目标择优。
 struct Milestone {
     value: fn(&Node) -> i64,
     target: i64,
@@ -32,8 +29,8 @@ impl Milestone {
     }
 
     fn consider(&mut self, node: &Node, model: &Model<'_>) {
-        let key = |n: &Node| ((self.value)(n).min(self.target), model.rank(n, false));
-        if self.best.as_ref().is_none_or(|old| key(node) > key(old)) {
+        let milestone_rank = |n: &Node| ((self.value)(n).min(self.target), model.rank(n, false));
+        if self.best.as_ref().is_none_or(|old| milestone_rank(node) > milestone_rank(old)) {
             self.best = Some(node.fork());
         }
     }
@@ -176,14 +173,14 @@ pub(super) fn run(
             && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
         {
             for lane in std::iter::once(&mut pool).chain(default_pool.iter_mut()) {
-                if !options.drain_natural_drones || lane.candidates.is_empty() {
+                if !options.drain_natural_drones || !lane.candidates.has_feasible_evaluation() {
                     lane.candidates.push(baseline.fork(), model, terminal);
                 }
             }
         }
         frontier = pool.finish(model, shift, terminal)?;
         if let Some(base) = default_pool {
-            if base.candidates.is_empty() {
+            if !base.candidates.has_feasible_evaluation() {
                 default_count = 0;
             } else {
                 // 维持默认路线原有顺序，避免同分时改变下一班的截断位置。

@@ -1,4 +1,3 @@
-//! 愚人节活动：校验/响应编码完成后追加分区收据，WAL 成功后发布候选态。
 use super::*;
 use serde_json::{json, Value};
 

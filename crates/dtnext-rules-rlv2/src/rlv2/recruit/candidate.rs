@@ -1,5 +1,3 @@
-//! 招募资格、希望消耗、技能上限与候选干员投影。
-
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::*;
 
@@ -326,7 +324,6 @@ pub(super) fn base_hope(theme: &str, rarity: i64, upgrade: bool) -> i64 {
     costs.get(rarity as usize).copied().unwrap_or(0)
 }
 
-/// RecruitTickets / UpgradeTickets 的条目（都是 dict<string, Data>，dtnext-data 只暴露 list 视图）。
 pub(super) fn recruit_ticket_info<'a>(detail: &Record<'a>, ticket_id: &str) -> Option<Record<'a>> {
     ticket_definition(detail, ticket_id).map(|(info, _)| info)
 }
@@ -413,7 +410,7 @@ pub(in crate::rlv2) fn build_recruit_candidate(
     let mut evolve_phase = source_evolve;
     let mut level = source.get("level").and_then(Value::as_i64).unwrap_or(1);
     let mut exp = source.get("exp").and_then(Value::as_i64).unwrap_or(0);
-    // 首次招募精二干员：官方降为精一满级（参考实现 recruit.ts:424-431；抓包 res1049 候选 26）。
+    // 官服 res1049 的候选 26 显示，首次招募精二干员时降为精一满级。
     if source_evolve == 2 {
         evolve_phase = 1;
         exp = 0;

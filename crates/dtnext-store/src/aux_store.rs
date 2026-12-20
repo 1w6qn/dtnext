@@ -16,17 +16,13 @@ impl AuxStore {
         })
     }
 
-    /// 非玩家数据读取。
     pub fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(AUX)?;
         Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
     }
 
-    /// 非玩家数据写入并立即 fsync（邮件等没有 WAL 重放兜底的数据必须用这个）。
-    ///
-    /// Durability::None 的提交在后续 Immediate 提交之前不落盘，kill -9 会整段丢失；
-    /// 玩家分区行有 WAL 重放兜底，aux 行没有，所以对持久性有要求的 aux 写走本方法。
+    /// 辅助数据没有玩家 WAL 兜底，需在返回前持久化。
     pub fn aux_set_durable(&self, key: &str, value: &[u8]) -> Result<()> {
         let mut txn = self.db.begin_write()?;
         txn.set_durability(Durability::Immediate)?;

@@ -1,5 +1,3 @@
-//! 视相博物馆的开战凭证、得分、珐琅与兑换台。
-
 mod content;
 mod report;
 

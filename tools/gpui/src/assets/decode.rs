@@ -1,4 +1,3 @@
-//! Decode supported native texture formats; no catalogue or UI state.
 use image::{RgbaImage, imageops::FilterType};
 fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(

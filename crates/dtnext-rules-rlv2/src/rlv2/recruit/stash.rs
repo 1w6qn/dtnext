@@ -1,5 +1,3 @@
-//! 暂存招募券、跨层返还与重新启用。
-
 use super::*;
 
 fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
@@ -144,7 +142,6 @@ pub(in crate::rlv2) fn stashed_ticket_count(current: &Value) -> usize {
         .map_or(0, Vec::len)
 }
 
-/// 将未使用的非初始招募券收纳到后续对局可用的存票区。
 pub fn stash_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -224,7 +221,6 @@ fn stash_recruit_ticket_inner(
     Ok(true)
 }
 
-/// 取出一张存票并立即激活；候选使用业务时间确定性生成。
 pub fn use_stashed_ticket(
     state: &mut PlayerState,
     pkg: &Package,

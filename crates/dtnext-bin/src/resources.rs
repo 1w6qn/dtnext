@@ -1,4 +1,3 @@
-//! 启动前资源更新与不可变发布选择；运行期不启动后台更新任务。
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;

@@ -75,7 +75,6 @@ impl Partition {
 }
 
 impl PlayerState {
-    /// 完整 user 对象的预估字节数，不物化缓存。
     pub fn user_size_hint(&self) -> usize {
         2 + self.parts.iter()
             .filter(|part| part.key.name != EXT_PARTITION)
@@ -83,7 +82,6 @@ impl PlayerState {
             .sum::<usize>()
     }
 
-    /// 把公开分区直接写入调用者的响应缓冲，不额外持有一份完整 user。
     pub fn write_user_into(&mut self, out: &mut Vec<u8>) {
         self.write_user_projection_into(out, false);
     }
@@ -123,7 +121,6 @@ impl PlayerState {
         out.push(b'}');
     }
 
-    /// 全量 user 对象字节（拼接一次，之后复用缓存）。
     pub fn user_bytes(&mut self) -> &[u8] {
         if self.full.is_none() {
             let mut out = Vec::with_capacity(self.user_size_hint());
@@ -137,17 +134,14 @@ impl PlayerState {
         String::from_utf8_lossy(self.user_bytes()).into_owned()
     }
 
-    /// 导出完整 user 对象字节（多玩家种子/快照用）；顺带刷新全量缓存。
     pub fn to_bytes(&mut self) -> Vec<u8> {
         self.user_bytes().to_vec()
     }
 
-    /// 仍以原始/共享字节保存的分区数（诊断与内存预算用）。
     pub fn raw_partitions(&self) -> usize {
         self.parts.iter().filter(|part| part.raw.is_some()).count()
     }
 
-    /// 已解析成类型化槽树的分区数。
     pub fn parsed_partitions(&self) -> usize {
         self.parts.iter().filter(|part| part.tree.is_some()).count()
     }
@@ -175,7 +169,6 @@ impl PlayerState {
         }
     }
 
-    /// 仍有未落库分区的分区名（诊断/日志用）。
     pub fn persist_dirty_partitions(&self) -> Vec<&str> {
         self.parts
             .iter()

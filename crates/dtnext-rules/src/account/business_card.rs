@@ -1,9 +1,3 @@
-//! 名片编辑：按原生 EditNameCardFlag 位掩码隔离字段，全部校验后一次写入。
-//!
-//! 组件顺序只包含可移除模块；固定模块由皮肤配置决定。皮肤必须已拥有；
-//! 模板写入 skin.tmpl[skinId]，不会在没有 SKIN_ID 标志时更换当前皮肤。
-//! 客户端在未选中的模式字段显式传 null，这些字段不参与校验或写入。
-
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
@@ -20,7 +14,6 @@ const MISC: i64 = 4;
 const SKIN_TMPL: i64 = 8;
 const ALL_FLAGS: i64 = 15;
 
-/// 名片 id 类别（皮肤 / 组件）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameCardKind {
     Skin,
@@ -48,8 +41,7 @@ fn card_entry<'a>(data: Record<'a>, kind: NameCardKind, id: &str) -> Option<Reco
     })
 }
 
-/// Seed only the authored built-in theme for a fresh role. An existing partition,
-/// including an explicit null, belongs to the save and must not be replaced.
+// 已有分区即使为 null 也属于存档，不能重新发放初始主题。
 pub(crate) fn initialize_default(
     state: &mut PlayerState,
     package: &Package,
@@ -74,8 +66,7 @@ pub(crate) fn initialize_default(
     let Some(show_detail) = skin.bool("DefaultShowDetail") else {
         return Ok(());
     };
-    // The bundled FBO omits zero/false scalars. Require the authored empty
-    // condition and schedule lists as well as the scalar checks.
+    // FBO 会省略零值和 false，确认内置主题还需检查解锁条件和排期均为空。
     if skin.str("Id") != Some(id)
         || skin.i64("UnlockConditionCnt").unwrap_or_default() != 0
         || skin.bool("IsTimeLimit").unwrap_or_default()
@@ -136,8 +127,7 @@ fn object_field<'a>(
         .ok_or_else(|| RuleError::internal(format!("名片 {field} 必须是对象")))
 }
 
-/// 原生 EditNameCardFlag 是可组合的位掩码。未选中字段忽略；选中字段形状不符时
-/// 保持兼容空操作，业务校验失败则报错。所有修改先落在克隆值，避免组合请求部分生效。
+// 客户端会给 EditNameCardFlag 未选中的字段传 null。选中字段格式错误时按协议忽略整次编辑，业务校验失败才报错。
 pub fn edit_name_card(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -217,8 +207,7 @@ pub fn edit_name_card(
         let Some(misc) = content.get("misc").and_then(Value::as_object) else {
             return Ok(false);
         };
-        // PlayerNameCardMisc 只定义这两个布尔字段。兼容已有存档及请求中的 0/1；
-        // 不同表现但语义相同的值保留原表示，避免无变化请求推进任务。
+        // 旧档用 0/1 表示布尔值。语义相同时保留原表示，避免无效编辑推进任务。
         let mut updates = Vec::new();
         for field in ["showDetail", "showBirthday"] {
             if let Some(value) = misc.get(field) {

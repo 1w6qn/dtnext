@@ -1,5 +1,3 @@
-//! 水月与深蓝之树的追忆映射与深入探索。
-
 use super::super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 

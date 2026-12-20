@@ -1,5 +1,3 @@
-//! 普通开战的活动资格、费用和凭证。各阶段由开战入口穿插在通用校验与扣费之间。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};

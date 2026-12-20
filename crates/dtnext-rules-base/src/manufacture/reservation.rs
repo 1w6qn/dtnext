@@ -1,5 +1,3 @@
-//! Costs that already left the player's spendable balance for one manufacture plan.
-
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -126,8 +124,7 @@ enum Balance<'a> {
     Item(&'a str),
 }
 
-/// Release the unfinished portion of the old plan and book the new one in a
-/// single balance calculation. No wallet changes on rejection.
+/// 旧计划未完成部分的退款须与新计划扣款一并校验。
 pub(super) fn exchange(
     state: &mut PlayerState,
     old: Option<&Reservation>,

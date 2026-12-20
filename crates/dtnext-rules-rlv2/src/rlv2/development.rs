@@ -1,5 +1,3 @@
-//! 集成战略局外成长节点与前置关系。
-
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};

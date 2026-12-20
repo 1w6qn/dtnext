@@ -6,21 +6,16 @@ use crate::{reset::{game_day_key, game_day_start_from_key, game_week_start_day},
 const MINIMUM_BASE_DAYS: i64 = 3;
 
 fn elapsed_template_days(now: i64) -> i64 {
-    // Where the current native week already has time for more qualifying
-    // collections, let the same daily business path realize that progress.
     game_day_key(now).saturating_sub(game_week_start_day(now))
         .clamp(0, 6).max(MINIMUM_BASE_DAYS)
 }
 
-/// Opening time of the authored, disposable full-progress scenario, not a
-/// login time and never applied to an existing account.
+// 仅为新建满档模板设置场景开始时间，不改已有账号的登录时间。
 pub(super) fn scenario_start(now: i64) -> i64 {
     game_day_start_from_key(game_day_key(now).saturating_sub(elapsed_template_days(now)))
 }
 
-/// Let the ordinary credit clock advance consecutive elapsed base
-/// days. The day marker, pending reward and credit are produced only by
-/// ordinary rules; no friends, assist usage, furniture or order is injected.
+// 按已过的基建日逐日结算，确保信用与日标记来自同一套规则。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<i64, RuleError> {
     let fail = |reason: &str| RuleError::internal(format!("Template base credit: {reason}"));
     let start = scenario_start(now);

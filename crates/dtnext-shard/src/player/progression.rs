@@ -1,5 +1,3 @@
-//! 任务、关卡、勋章与故事进度的规则调用和响应。
-
 use super::PlayerWorker;
 use crate::activities::{
     push,
@@ -21,7 +19,7 @@ fn single_item_json(
 }
 
 impl PlayerWorker {
-    /// /mission/confirmMission：原生单领响应仅有增量；周期档位另由客户端发起兑换。
+    /// 单领只回增量，周期档位由客户端另行兑换。
     pub(crate) fn confirm_mission_response(
         &mut self,
         now: i64,
@@ -42,7 +40,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::confirm_mission_body))
     }
 
-    /// /mission/confirmMissionList 响应（批量领取，items 已按 id 合并）。
     pub(crate) fn confirm_mission_list_response(
         &mut self,
         now: i64,
@@ -69,7 +66,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::confirm_mission_list_body(&items, part.as_bytes())))
     }
 
-    /// /mission/autoConfirmMissions 响应（按类型批量领取）。
     pub(crate) fn auto_confirm_missions_response(
         &mut self,
         now: i64,
@@ -99,7 +95,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// /mission/confirmMissionGroup：items 对应 C# MissionGroupRewards（含 charGet）。
+    /// 任务组奖励须包含 MissionGroupRewards.charGet。
     pub(crate) fn confirm_mission_group_response(
         &mut self,
         now: i64,
@@ -130,7 +126,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /mission/confirmMultiGroupMissionList 响应（先逐条确认任务、再逐组领取，合并 items）。
     pub(crate) fn confirm_multi_group_mission_list_response(
         &mut self,
         now: i64,
@@ -164,7 +159,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /mission/exchangeMissionRewards：C# ExchangeMissionRewardsResponse 只声明增量信封。
     pub(crate) fn exchange_mission_rewards_response(
         &mut self,
         now: i64,
@@ -189,7 +183,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::exchange_mission_rewards_body))
     }
 
-    /// /reslock/*（四方向共用一个响应形状：仅 delta）。
     pub(crate) fn reslock_response(
         &mut self,
         kind: dtnext_rules::ReslockKind,
@@ -228,7 +221,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    /// /medal/rewardMedal（items + delta）。
     pub(crate) fn medal_reward_response(
         &mut self,
         now: i64,
@@ -254,7 +246,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /medal/setCustomData（仅 delta）。
     pub(crate) fn medal_set_custom_data_response(
         &mut self,
         index: Option<&str>,
@@ -266,7 +257,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::medal_set_custom_data_body))
     }
 
-    /// /user/checkIn（签到奖励 + 订阅奖励 + delta）。
     pub(crate) fn check_in_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算签到"))?;
         let outcome =
@@ -427,7 +417,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    /// /user/recvLongTermCheckInReward（一次性奖励 + 领取记录）。
     pub(crate) fn long_term_check_in_reward_response(
         &mut self,
         now: i64,
@@ -448,7 +437,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /user/receiveTeamCollectionReward（items + delta）。
     pub(crate) fn team_collection_reward_response(
         &mut self,
         now: i64,
@@ -472,7 +460,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /storyreview/markStoryAcceKnown（只回增量）。
     pub(crate) fn story_review_mark_acce_known_response(&mut self) -> ShardResult {
         let changed =
             dtnext_rules::mark_story_acce_known(&mut self.player).map_err(ShardError::from)?;
@@ -480,7 +467,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::storyreview_mark_acce_known_body))
     }
 
-    /// /storyreview/readStory（readCount + delta）。
     pub(crate) fn story_review_read_response(
         &mut self,
         now: i64,
@@ -497,7 +483,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /storyreview/unlockStoryByCoin（unlockTs + delta）。
     pub(crate) fn story_review_unlock_response(
         &mut self,
         now: i64,
@@ -515,7 +500,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /storyreview/rewardGroup（items + delta）。
     pub(crate) fn story_review_reward_group_response(
         &mut self,
         now: i64,
@@ -552,7 +536,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /story/finishStory 的内容包奖励、引导进度与 delta。
     pub(crate) fn finish_story_response(
         &mut self,
         now: i64,
@@ -567,7 +550,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::story_finish_story_body(&items, part.as_bytes())))
     }
 
-    /// /charBuild/getSpCharMissionReward（items + delta）。
     pub(crate) fn sp_char_mission_reward_response(
         &mut self,
         now: i64,
@@ -600,7 +582,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /charBuild/addonStory/unlock（rewards 恒 null + pushMessage + delta）。
     pub(crate) fn addon_story_unlock_response(
         &mut self,
         now: i64,
@@ -629,7 +610,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/squadFormation（编队槽位覆盖）。
     pub(crate) fn squad_formation_response(
         &mut self,
         squad_id: i64,
@@ -656,7 +636,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/unlockHideStage（未知关卡 400）。
     pub(crate) fn unlock_hide_stage_response(
         &mut self,
         stage_id: &str,
@@ -669,7 +648,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::quest_unlock_hide_stage_body))
     }
 
-    /// /quest/editStageSixStarTag（六星词条保存）。
     pub(crate) fn edit_stage_six_star_tag_response(
         &mut self,
         stage_id: &str,
@@ -687,7 +665,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/confirmSixStarReward（里程碑发奖 + 解锁关卡）。
     pub(crate) fn confirm_six_star_reward_response(
         &mut self,
         now: i64,
@@ -714,7 +691,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/finishStoryStage（首通奖励 + result）。
     pub(crate) fn finish_story_stage_response(
         &mut self,
         now: i64,
@@ -774,7 +750,6 @@ impl PlayerWorker {
         ))
     }
 
-    /// /quest/getMainlineCache（发缓存奖励并清空）。
     pub(crate) fn get_mainline_cache_response(
         &mut self,
         now: i64,
@@ -791,7 +766,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/getCowLevelReward（幂等：已领不再发）。
     pub(crate) fn get_cow_level_reward_response(
         &mut self,
         now: i64,
@@ -809,7 +783,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /quest/getMainlineRecordRewards，按绑定关卡发奖并保留实际 ItemGet.charGet。
     pub(crate) fn get_mainline_record_rewards_response(
         &mut self,
         now: i64,

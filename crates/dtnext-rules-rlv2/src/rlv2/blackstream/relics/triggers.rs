@@ -1,4 +1,3 @@
-//! 收藏品的地图、战斗和过层触发点；层数走客户端 Relic.layer。
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];

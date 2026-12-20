@@ -1,5 +1,3 @@
-//! 制造订单、配方切换与无人机加速。
-
 use super::PlayerWorker;
 use crate::{ShardReply, ShardResult};
 use dtnext_contract::response;
@@ -7,9 +5,7 @@ use dtnext_rules::{ManufactFormula, RuleError};
 use std::collections::HashMap;
 
 impl PlayerWorker {
-    /// /building/settleManufacture —— 结算制造站产出，响应 {supplement, playerDataDelta}。
-    ///
-    /// supplement 对齐参考实现：值为结算的房间数（前端用它判断是否有房间被处理）。
+    /// 客户端根据 supplement 判断有多少房间完成了结算。
     pub(crate) fn settle_manufacture_response(
         &mut self,
         ts: i64,
@@ -63,8 +59,7 @@ impl PlayerWorker {
         Ok(())
     }
 
-    /// /building/changeManufactureSolution →
-    /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
+    /// 切换配方前须按原配方结算。
     pub(crate) fn change_manufacture_solution_response(
         &mut self,
         formulas: &HashMap<String, dtnext_rules::ManufactFormula>,
@@ -82,7 +77,6 @@ impl PlayerWorker {
             ),
             |outcome| outcome.accepted,
         )?;
-        // v47 起 apply_timed_change 已在换方后统一刷新技能、生产倒计时和事件。
         if outcome.accepted && dtnext_rules::accrue::building_clock(&mut self.player).is_some()
             && !dtnext_rules::trading::production_idle_enabled(&mut self.player)
         {
@@ -103,7 +97,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /building/accelerateSolution。
     pub(crate) fn accelerate_solution_response(
         &mut self,
         now: i64,

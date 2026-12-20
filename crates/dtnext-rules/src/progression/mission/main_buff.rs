@@ -1,5 +1,3 @@
-//! 国服第十二章预热「战备支援」的任务与信赖加成。
-
 use super::*;
 use dtnext_rules_core::stage::StandardBattleStage;
 

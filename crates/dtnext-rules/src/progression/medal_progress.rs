@@ -1,9 +1,4 @@
-//! 勋章进度与达成结算。可从存档推导的进度在同步时回算，单场战报和限时通关由事件结算。
-//! 累计事件用冻结的存档基线加 `dnExt.medal.counters` 增量，避免重复计算历史进度。
-//!
-//! 进度型勋章的 `val` 为 `[[进度, 目标]]`，目标优先沿用存档中的合法 Int32 值，
-//! 缺失时从 `unlockParam` 推导。标记型勋章只写完成时间 `fts`。
-//! 集齐章仅由前置章首次达成触发，延迟处理见 [`mark_pending_finished`]。
+// 单场战报与限时通关只能由事件推进。累计事件须冻结初始存档进度，避免重复计入历史。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
@@ -79,10 +74,7 @@ pub use battle::{record_battle_stats, BattleMedalOutcome};
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
 
-/// 干员稀有度索引（character_table.Rarity 枚举：TIER_1 = 0 … TIER_6 = 5）。
-///
-/// 注意 Rarity 在内容包里是 **整数枚举**（不是 "TIER_N" 字符串）；勋章
-/// GotChars 模板的 UnlockParam[1] 也是同一 0 基索引（参考实现 rarityToIndex 口径）。
+// GotChars 的 UnlockParam[1] 与内容包 Rarity 使用相同的零基索引。
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
     pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
         .and_then(|rec| rec.i64("Rarity"))
@@ -128,39 +120,23 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
 struct Ctx<'a> {
     defs: &'a MedalDefs,
     editions: Editions<'a>,
-    /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: std::cell::OnceCell<Vec<MedalChar>>,
     first_gain: Option<HashMap<String, i64>>,
-    /// 已完成（state=3）的任务 id 集合。
     claimed: HashSet<String>,
-    /// 每种信赖点数对应的百分比与干员人数。
     favor: Option<Vec<(i64, i64)>>,
-    /// dungeon.stages 的 stageId → state（PassStageSome 用；惰性加载）。
     stages: Option<HashMap<Arc<str>, i64>>,
-    /// campaignsV2.instances 的 剿灭图 id → maxKills（CampaignsComplete 用；惰性加载）。
     campaign_kills: Option<HashMap<String, i64>>,
-    /// 已解锁的干员密录（"charId|storyId"；troop.addon.<char>.story.<set>.fts > 0）。
     char_stories: Option<HashMap<String, HashSet<Arc<str>>>>,
-    /// 剧情组 id → 已解锁剧情 id 集合（按内容表匹配时排除重复/其它组条目）。
     story_groups: Option<HashMap<String, HashSet<String>>>,
-    /// 塔 id → (best, hardBest)（tower.outer.towers；PassTower 用；惰性加载）。
     tower_best: Option<HashMap<String, (i64, i64)>>,
-    /// 已完成「无失误通关」的塔 id 集合（dnExt.tower.noMistake；PassTower 隐藏章用）。
     no_mistake: Option<HashSet<String>>,
-    /// 物品 id → 获得时间戳（skin.skinTs / background.bgs[].unlock / avatar.avatar_icon[].ts）。
     item_times: Option<HashMap<String, i64>>,
-    /// 危机合约赛季 id → (常驻行动地点分数, 轮换行动地点分数)。
     crisis_points: Option<HashMap<String, (i64, i64)>>,
-    /// 事件累计类模板的存档基线（同一模板族里存档 val 的最高进度）。
     baselines: HashMap<&'a str, i64>,
-    /// 已集齐（完整收集）的家具主题数（BuildingGotFurnitureThemeCount；惰性计算）。
-    themes: Option<i64>,
-    /// 危机合约 V2 赛季快照（crisisV2.seasons；CrisisV2* 勋章用；惰性加载）。
+    completed_furniture_themes: Option<i64>,
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
-    /// 集成战略各主题快照（rlv2.outer；Rlv2* 静态勋章用；惰性加载）。
     rlv2: &'a OnceLock<HashMap<String, Rlv2Theme>>,
     sandbox_v3: HashMap<String, Option<Value>>,
-    /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
 }
 
@@ -213,7 +189,6 @@ fn join_game_days(register_ts: i64, now: i64) -> i64 {
     (calendar_day(now) - calendar_day(register_ts) + 1).max(0)
 }
 
-/// 把进度条型回算结果摊平成 (进度, 目标)（`evaluate_progress` 的返回形状）。
 fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
     match derived {
         Derived::Progress { progress, target } => Some((progress, target)),
@@ -373,7 +348,7 @@ fn refresh_with_defs(
         rlv2: rlv2.map_or(&local_themes, |cached| &cached.themes),
         sandbox_v3: HashMap::new(),
         baselines,
-        themes: None,
+        completed_furniture_themes: None,
         editions: Editions::load(pkg, now),
     };
 

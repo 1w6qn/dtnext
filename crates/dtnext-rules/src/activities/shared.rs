@@ -1,5 +1,3 @@
-//! 各活动共用的内容表、时间窗、关卡进度与奖励能力。
-
 pub(crate) mod battle;
 pub(crate) mod medals;
 pub(crate) mod rewards;

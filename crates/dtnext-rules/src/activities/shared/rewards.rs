@@ -1,5 +1,3 @@
-//! 活动专属的消耗品、潜能和形艺特辑礼包。
-
 use dtnext_data::Package;
 use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use serde_json::Value;
@@ -7,7 +5,6 @@ use serde_json::Value;
 use crate::RuleError;
 
 pub(crate) trait ActivityRewards {
-    /// 校验活动消耗品有效期，未实际入账时返回错误。
     fn grant_activity_rewards(
         &mut self,
         package: &Package,

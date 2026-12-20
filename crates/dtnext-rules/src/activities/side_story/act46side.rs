@@ -1,5 +1,3 @@
-//! 「雪山降临1101」期次、重建进度与结算。
-
 pub(crate) mod battle;
 mod content;
 pub(crate) mod currency;

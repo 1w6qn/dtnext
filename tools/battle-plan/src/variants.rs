@@ -1,7 +1,5 @@
-//! Explicit offline scenario binding. Random selection in the game is not
-//! inferred: a scenario means one authored alternative per (wave, fragment,
-//! group), plus its local pack. Never discard blank or zero-weight choices,
-//! fabricate a native seed or relabel a single branch as a general solution.
+//! Each (wave, fragment, group) selects one alternative and its local pack.
+//! Coverage includes blank and zero-weight choices and makes no assumption about native RNG.
 use crate::{
     Catalog, End, Entry, Observation, Options, Outcome, Plan, Stage, World, compact, map::Board,
     rules::Rules, source::Identity,
@@ -195,9 +193,7 @@ pub struct Certificate {
     pub failed: Option<Counterexample>,
 }
 
-/// Replay one *fixed* list of actions, at identical timestamps, under every
-/// bounded assignment. A successful proof covers the discrete model only.
-/// Never substitute a policy that silently adapts its deployment times.
+/// Every assignment must clear with identical commands and timestamps.
 fn certify(
     c: &Catalog,
     e: &Entry,
@@ -377,8 +373,6 @@ pub fn robust(
             "variant_limit: {} > {MAX_CASES}",
             deck.variants
         );
-        // Start with a candidate that covers the higher-count alternatives.
-        // The actual proof still covers zero-count options as well.
         let mut focus = 0;
         let mut early = BTreeSet::from([0, deck.variants - 1]);
         for g in &deck.groups {
@@ -403,16 +397,14 @@ pub fn robust(
             focus += g.stride * heaviest.context("empty_random_group")?.0 as u64;
         }
         early.insert(focus);
-        // Both extremes are cheap to try. A heavy wave often needs a long
-        // tail, whereas a sparse wave may demand a much shorter timeline.
-        let initial = focus;
+        let heaviest_variant = focus;
         let mut seen = BTreeSet::new();
         for i in 0..rounds {
             if b.should_stop() {
                 break;
             }
             report.rounds = i + 1;
-            let baseline = i == 1 && initial != 0;
+            let baseline = i == 1 && heaviest_variant != 0;
             if baseline {
                 focus = 0
             }
@@ -431,19 +423,15 @@ pub fn robust(
                 focus = (focus + 1) % deck.variants;
                 continue;
             };
-            // Identical fixed commands have identical meaning on every
-            // branch, even if they came from a different source variant.
-            let key = |p: &Plan| serde_json::to_vec(&(&p.actions, &p.skills));
-            if !seen.insert(key(&best.plan)?) {
+            let timeline_key = |p: &Plan| serde_json::to_vec(&(&p.actions, &p.skills));
+            if !seen.insert(timeline_key(&best.plan)?) {
                 focus = (focus + 1) % deck.variants;
                 continue;
             }
             if report.check(c, e, &best.plan, b, &mut early)? {
                 break;
             }
-            // A shorter wave may end before a late deployment or activation.
-            // Remove only the commands after the earliest witnessed finish;
-            // never waive replay's requirement that every command ran.
+            // Shorter waves can end before the last command. Replay rejects unplayed actions.
             let mut end = best.plan.outcome.tick;
             while let Some(f) = &report.last_counterexample {
                 if b.should_stop() || f.reason != "unplayed_action" || f.tick >= end {
@@ -453,7 +441,7 @@ pub fn robust(
                 let mut trial = best.plan.clone();
                 trial.actions.retain(|a| a.tick <= end);
                 trial.skills.retain(|a| a.tick <= end);
-                if !seen.insert(key(&trial)?) {
+                if !seen.insert(timeline_key(&trial)?) {
                     break;
                 }
                 let mut w = World::observe(&prep.stage, &trial.observation, b)?;
@@ -478,7 +466,7 @@ pub fn robust(
                 break;
             }
             compact(&prep.stage, &mut best.plan, b)?;
-            if seen.insert(key(&best.plan)?) && report.check(c, e, &best.plan, b, &mut early)? {
+            if seen.insert(timeline_key(&best.plan)?) && report.check(c, e, &best.plan, b, &mut early)? {
                 break;
             }
             focus = report

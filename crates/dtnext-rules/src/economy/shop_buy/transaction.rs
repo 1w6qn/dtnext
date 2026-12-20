@@ -1,5 +1,4 @@
-//! Owner-visible changes on a single successful candidate, never an order identifier
-//! or a full inventory snapshot. Compare totals, not timed item instance numbers.
+// 只比较玩家物品总量，避免暴露订单标识或把限时物品实例变化算成收支。
 use dtnext_state::{PlayerState, WalletCurrency};
 use super::{BuyOutcome, ShopPurchase};
 use crate::{journey_receipts::{record, Receipt}, RuleError};
@@ -24,8 +23,7 @@ fn total(state: &mut PlayerState, id: &str) -> Option<i64> {
         })
 }
 
-/// Only decreases are itemized; positive grants are taken from the transaction's result.
-/// The ninth entry is enough for Receipt::bounded to mark the visible eight as truncated.
+// 只记录扣款，收入沿用发货结果。第九项用于标记前八项展示不全。
 pub fn net_debits(
     mut before: PlayerState, after: &mut PlayerState, pool: Option<&str>,
 ) -> Vec<(String,i64,i64)> {

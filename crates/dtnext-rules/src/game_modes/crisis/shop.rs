@@ -1,7 +1,4 @@
-//! PRTS 归档商品目录驱动的危机合约商店。
-//!
-//! 本服商品 id 标识归档条目，原生购买记录通过对应的商品 id 合并。
-//! 目录只提供历史数值，物品存在性与类型仍以本次规则收到的内容包为准。
+// PRTS 归档只提供历史价格与库存。商品编号须映射到原生记录，物品及类型由当前内容包确认。
 
 mod v2;
 pub use v2::{buy_v2, refresh_v2_progress};
@@ -166,7 +163,6 @@ where
 }
 
 impl Catalog {
-    /// 只解析编译时嵌入的有来源目录；无 IO，无缺省价格或 panic。
     pub fn load() -> Result<Self, RuleError> {
         let document: Document = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
         if document.version != 1
@@ -257,8 +253,7 @@ impl Catalog {
             })
     }
 
-    /// 官方旧商品 id 没有可信映射时，不能把其正购买计数视为本服限购零次。
-    /// 必须比较本代际所有赛季的精确 id；旧赛季本服记录不应误锁新赛季。
+    // 历史购买量不能当作零。先核对同代所有赛季的精确 ID，避免把旧赛季记录误算为本期购买。
     fn has_unmapped_purchases(
         &self,
         v2: bool,
@@ -439,7 +434,6 @@ fn partition(v2: bool) -> &'static str {
     }
 }
 
-/// 读取原生 shop；缺字段可使用空值，已有错误字段不静默修复。
 fn read_shop(state: &mut PlayerState, v2: bool) -> Result<Value, RuleError> {
     let root = state.get(&[partition(v2)]);
     if root.as_ref().is_some_and(|value| !value.is_object()) {
@@ -493,8 +487,6 @@ fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
     Ok(counts)
 }
 
-/// 原生 getGoodList：空目录、缺内容包或该内容包不支持的商品不进入列表。
-/// 存在未映射历史正购买计数时隐藏有限商品，不伪造其剩余限购数量。
 pub fn list(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -641,7 +633,6 @@ fn check_capacity(
     Ok(())
 }
 
-/// 原子购买：校验目录、分区、数量、限购、余额及库存，完整发货后才发布状态。
 pub fn buy(
     state: &mut PlayerState,
     package: Option<&Package>,

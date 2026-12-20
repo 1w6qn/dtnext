@@ -1,5 +1,3 @@
-//! 基建内容解锁和奖池更新的通知观察点。只返回新变化，不持久化消息本身。
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dtnext_data::{Package, Record};
@@ -92,7 +90,6 @@ fn refresh_music(
     Ok(())
 }
 
-/// Shared eligibility before the next normal sync updates the persisted music projection.
 pub(crate) fn music_unlock_eligible(
     state: &mut PlayerState,
     row: &Record<'_>,

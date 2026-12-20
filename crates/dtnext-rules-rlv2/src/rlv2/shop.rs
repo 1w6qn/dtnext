@@ -1,5 +1,3 @@
-//! 集成战略 V2 商店内容生成与交互。
-
 use super::blackstream_relics as relics;
 use super::*;
 
@@ -97,9 +95,7 @@ pub(super) fn build_shop_content(
     } else {
         format!("zone_{zone}_shop")
     };
-    // 半价店规则按各主题抓包核对。
-    // r3 = 惊讶协同/第六层/商店异变，r4 = zone_6_shop；r2 不按店半价，由每件的 rd 决定；
-    // r1 没有抓包，沿用旧口径（default_shop 半价）并标 WEAK。
+    // 水月按商品的 rd 单独决定折扣。傀影缺少抓包，暂沿用 default_shop 半价。
     let theme_no = theme_number(theme);
     let half = match theme_no {
         2 | 6 => false,
@@ -237,7 +233,6 @@ pub(super) fn build_shop_content(
             specs.push((id.to_owned(), price));
         }
     }
-    // 按店型估算基础货位，额外货位在补齐前计入目标；黑流用独立货架追加。
     let extra_slots = match theme_no {
         1 => ["bank_reward_1", "bank_reward_5"].into_iter().filter(|id| has(id)).count(),
         6 => 0,
@@ -1028,7 +1023,6 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
     shop["recycleGoods"] = Value::Array(recycle);
 }
 
-/// 定位 BATTLE_SHOP pending（旧版参考实现的 SHOP 形状也兼容）。
 pub(super) fn find_shop_event(pending: &[Value]) -> Option<usize> {
     if pending_has_copper(pending) {
         return None;
@@ -1056,7 +1050,6 @@ pub(super) fn pending_has_battle(pending: &[Value]) -> bool {
     })
 }
 
-/// 商店事件内容键：当前客户端 battleShop，旧参考实现 shop。
 fn shop_content_key(event: &Value) -> Option<&'static str> {
     let content = event.get("content")?;
     if content.get("battleShop").is_some() {
@@ -1068,7 +1061,6 @@ fn shop_content_key(event: &Value) -> Option<&'static str> {
     }
 }
 
-/// 商店事件里的 ShopContent 副本。
 pub(super) fn shop_content(event: &Value) -> Option<Value> {
     let key = shop_content_key(event)?;
     event
@@ -1077,7 +1069,6 @@ pub(super) fn shop_content(event: &Value) -> Option<Value> {
         .cloned()
 }
 
-/// 把重建后的 ShopContent 写回同 index 的事件。
 pub(super) fn replace_shop_content(event: &mut Value, shop: Value) {
     if let Some(key) = shop_content_key(event) {
         event["content"][key] = shop;
@@ -1105,8 +1096,6 @@ fn good_position(goods: &[Value], select: &str) -> Option<usize> {
         .position(|good| good.get("index").and_then(Value::as_str) == Some(select))
 }
 
-/// 商店购买支付：gold/hp 走 player.property，其它 priceId 走 inventory.consumable。
-/// 余额不足时返回 false 且不改任何状态（官方静默 no-op）。
 fn pay_shop_price(
     state: &mut PlayerState,
     player: &mut Value,
@@ -1184,7 +1173,6 @@ fn pay_shop_price(
     true
 }
 
-/// 购买一个商店条目：先支付、再售罄、再发货；支付失败时整条 no-op。
 fn buy_shop_good(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1485,7 +1473,6 @@ fn recycle_rl06_scrap(
     Ok(true)
 }
 
-/// 基于当前 cursor 节点重建同 index 的 ShopContent（用于 direct refresh / r2 DICE 后换货）。
 pub(super) fn rebuild_shop_for_event(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1530,10 +1517,7 @@ pub(super) fn rebuild_shop_for_event(
     Some(shop)
 }
 
-/// `/rlv2/shopAction` 的统一语义：buy[] → recycle[] → leave。
-///
-/// 2.7.71 客户端用本入口；2.7.91 的 `buyGoods/leaveShop` 由 shard 适配到同一规则。
-/// 返回 false 表示没有可消费商店或购买/回收全部为 no-op。
+/// 2.7.91 将 2.7.71 的 shopAction 拆为 buyGoods 和 leaveShop。
 pub fn shop_action(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1884,7 +1868,6 @@ fn apply_shop_action(
     Ok((true, pushes))
 }
 
-/// 2.7.91 兼容：`buyGoods {select,leave}` → 统一 shopAction。
 pub fn buy_goods(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1895,7 +1878,6 @@ pub fn buy_goods(
     shop_action(state, pkg, now, select, &[], leave)
 }
 
-/// `/rlv2/leaveShop`：空 request，清商店并按层末规则推进。
 pub fn leave_shop(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<bool, RuleError> {
     shop_action(state, pkg, now, &[], &[], true)
 }
@@ -1918,7 +1900,6 @@ pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, sh
         content["shop"]["goods"] = json!(goods.collect::<Vec<_>>());
     }
 }
-
 
 fn rl06_refresh_base(pkg: &Package, current: &Value) -> i64 {
     RL06_REFRESH_STEP + super::blackstream_difficulty::shop_refresh_surcharge(pkg, current)
@@ -2228,11 +2209,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     Ok(true)
 }
 
-/// `/rlv2/shopBattleStart`：把当前商店切成战后洗劫状态，并在队首排入
-/// `BATTLE { state: 0, addExcludeList }`。
-///
-/// 官服样本要求从 cursor 所在商店节点读取关卡；没有 stage 时保持 no-op，
-/// 不在规则层猜关卡。所有校验完成前不得修改 eventSeq、pending 或 dnExt。
+/// 官服商店战读取当前节点的关卡，缺少 stage 时不能自行选关。
 pub fn shop_battle_start(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2350,7 +2327,6 @@ pub fn shop_battle_start(
     )?;
     Ok(true)
 }
-/// 往商店商品表里按类别随机取一件（池空时跳过）。
 fn take_shop_item(
     draw: &impl Fn(&str) -> Vec<String>,
     kind: &str,

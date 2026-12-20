@@ -1,12 +1,9 @@
-//! 确定性抽样与主题配置加权。
-
 use dtnext_state::PlayerState;
 
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 use crate::RuleError;
 
-/// SeededRng 的 [0, n) 取样。
 pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
     if n <= 1 {
         0
@@ -106,19 +103,16 @@ pub(super) fn pick_pool_n(
         .collect()
 }
 
-/// SeededRng 的概率判定，供跨模块规则共用。
 pub(super) fn rng_chance(rng: &mut SeededRng, probability: f64) -> bool {
     rng.next_f64() < probability
 }
 
-/// 从候选里按确定性顺序取 n 个不重复项。
 pub(super) fn pick_n(rng_seed: u64, candidates: &[String], n: usize) -> Vec<String> {
     if candidates.is_empty() || n == 0 {
         return Vec::new();
     }
     let mut pool = candidates.to_vec();
     let mut rng = SeededRng::new(rng_seed);
-    // Fisher-Yates：确定性打乱后取前 n 个。
     for i in (1..pool.len()).rev() {
         let j = (rng.next_f64() * (i + 1) as f64) as usize;
         pool.swap(i, j.min(i));

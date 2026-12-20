@@ -1,5 +1,3 @@
-//! Recruit and promotion buffs on held roguelike relics.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
@@ -195,11 +193,6 @@ pub(super) struct CandidateEffects {
     pub(super) recruit_cost_once_slots: Vec<String>,
 }
 
-/// Resolves content-pack modifiers for one operator candidate.
-///
-/// The caller supplies a stable seed and the number of successful limited direct upgrades
-/// already used in this run. One-shot relic slot IDs are returned for consumption only after
-/// the candidate is actually recruited.
 pub(super) fn candidate_effects(
     pkg: &Package,
     current: &Value,

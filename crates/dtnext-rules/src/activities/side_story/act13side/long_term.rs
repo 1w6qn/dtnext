@@ -14,7 +14,6 @@ fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
     state
         .get_i64(&["dnExt", EXT, &activity.id, "dailyCommits"])
         .unwrap_or_else(|| {
-            // 导入档的累计任务保留已记录的完成次数。
             activity
                 .long_missions
                 .iter()

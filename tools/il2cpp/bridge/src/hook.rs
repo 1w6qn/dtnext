@@ -1,5 +1,3 @@
-//! 「调用原方法」用的迷你 x86-64 跳板。
-//!
 //! 入口替换需要覆盖方法开头至少 `min_len` 字节；要在桩里继续调原方法，就得先把
 //! 被覆盖的指令搬到一块可执行内存（跳板），执行完再跳回原方法体。这里只实现
 //! 常见函数序言的**长度解码 + 相对寻址重定位**，遇到不认识的指令直接报错，绝不
@@ -7,9 +5,7 @@
 
 use anyhow::{bail, Result};
 
-/// 一条被搬走的指令。
 struct Insn {
-    /// 指令长度（含前缀/立即数/位移）。
     len: usize,
     /// 指令内 rel32 字段的偏移。
     rel32: Option<usize>,
@@ -22,7 +18,6 @@ struct Insn {
 /// 跳板字节 = 搬走的指令 + `jmp` 回原方法。
 pub struct Trampoline {
     pub bytes: Vec<u8>,
-    /// 从入口搬走了多少字节（入口补丁也要覆盖这么多）。
     pub consumed: usize,
 }
 
@@ -127,7 +122,6 @@ fn write_i32(out: &mut [u8], at: usize, value: i64, origin: usize, at_src: usize
     Ok(())
 }
 
-/// 解码 `code[at..]` 处的一条指令。
 fn decode(code: &[u8], at: usize) -> Result<Insn> {
     if at >= code.len() {
         bail!("代码越界");
@@ -147,7 +141,6 @@ fn decode(code: &[u8], at: usize) -> Result<Insn> {
     let op = *code.get(i).ok_or_else(|| anyhow::anyhow!("操作码越界"))?;
     let op_at = i;
 
-    // 单字节、无操作数。
     if matches!(
         op,
         0x90..=0x99
@@ -181,7 +174,6 @@ fn decode(code: &[u8], at: usize) -> Result<Insn> {
         }
         return Ok(insn);
     }
-    // rel32 跳转 / call / push imm32。
     if op == 0xE8 || op == 0xE9 || op == 0x68 {
         let mut insn = insn(i + 5 - at);
         if op != 0x68 {
@@ -189,7 +181,6 @@ fn decode(code: &[u8], at: usize) -> Result<Insn> {
         }
         return Ok(insn);
     }
-    // 0F 双字节操作码。
     if op == 0x0F {
         let op2 = *code
             .get(i + 1)
@@ -217,7 +208,6 @@ fn decode(code: &[u8], at: usize) -> Result<Insn> {
         bail!("不支持的 0F {op2:02X} 指令");
     }
 
-    // 带 ModR/M 的常见指令（算术/移动/比较/移位/组）。
     let has_modrm = matches!(
         op,
         0x00..=0x03
@@ -275,7 +265,6 @@ fn decode_modrm(code: &[u8], at: usize, modrm_at: usize, imm: usize) -> Result<I
     let mut rip_disp32 = None;
     if md != 3 {
         if rm == 4 {
-            // SIB 字节。
             code.get(modrm_at + 1)
                 .ok_or_else(|| anyhow::anyhow!("SIB 越界"))?;
             len += 1;

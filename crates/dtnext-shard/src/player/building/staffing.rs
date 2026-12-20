@@ -1,5 +1,3 @@
-//! 进驻、休息、副手与换班预设。
-
 use super::PlayerWorker;
 use dtnext_rules::building_report::{assist_report_favor_snapshot, assist_report_record_assist_change};
 use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
@@ -8,7 +6,6 @@ use dtnext_data::Package;
 use dtnext_rules::RuleError;
 
 impl PlayerWorker {
-    /// /building/assignChar —— 派驻干员，响应 {playerDataDelta}。
     pub(crate) fn assign_char_response(
         &mut self,
         now: i64,
@@ -28,7 +25,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::assign_char_body))
     }
 
-    /// 批量换班，按本次实际变化人数提示。
     pub(crate) fn batch_change_work_char_response(
         &mut self,
         now: i64,
@@ -54,7 +50,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::batch_change_work_char_body(part.as_bytes(), push.as_deref())))
     }
 
-    /// /building/batchRestChar —— 清岗 + 自动补宿舍，响应 {playerDataDelta}（HTTP 200）。
     pub(crate) fn batch_rest_char_response(
         &mut self,
         now: i64,
@@ -73,7 +68,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::batch_rest_char_body(part.as_bytes(), push.as_deref())))
     }
 
-    /// /building/useOnePresetQueue —— 应用推荐预设队列，响应 {playerDataDelta}（HTTP 202）。
     pub(crate) fn use_one_preset_queue_response(
         &mut self,
         now: i64,
@@ -97,7 +91,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::use_one_preset_queue_body))
     }
 
-    /// /building/addPresetQueue —— 追加预设队列，响应 {playerDataDelta}（HTTP 200）。
     pub(crate) fn add_preset_queue_response(
         &mut self,
         room_slot_id: &str,
@@ -115,7 +108,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::add_preset_queue_body))
     }
 
-    /// /building/deletePresetQueue —— 按下标删除，响应 {playerDataDelta}（HTTP 200）。
     pub(crate) fn delete_preset_queue_response(
         &mut self,
         room_slot_id: &str,
@@ -132,7 +124,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::delete_preset_queue_body))
     }
 
-    /// /building/editPresetQueue —— 覆盖指定下标，响应 {playerDataDelta}（HTTP 200）。
     pub(crate) fn edit_preset_queue_response(
         &mut self,
         room_slot_id: &str,
@@ -151,7 +142,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::edit_preset_queue_body))
     }
 
-    /// /building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
     pub(crate) fn set_building_assist_response(
         &mut self,
         package: Option<&Package>,
@@ -186,7 +176,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_building_assist_body))
     }
 
-    /// /building/changePresetName。
     pub(crate) fn change_preset_name_response(
         &mut self,
         slot_id: Option<&str>,
@@ -203,7 +192,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_preset_name_body))
     }
 
-    /// /building/editLockQueue。
     pub(crate) fn edit_lock_queue_response(
         &mut self,
         lock_pos: Option<&serde_json::Value>,

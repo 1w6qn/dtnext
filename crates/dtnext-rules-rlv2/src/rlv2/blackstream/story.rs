@@ -1,4 +1,3 @@
-//! 黑流树海结局：资格、剧情节点、关卡事实和奖励。
 use crate::rlv2::push;
 use super::super::{blackstream_mechanics::has_relic, *};
 

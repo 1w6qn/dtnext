@@ -1,5 +1,3 @@
-//! 勋章定义、累计基线和达成事件。制造站与全量刷新使用同一份历史进度和集齐章判定。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use dtnext_data::Package;
@@ -28,28 +26,16 @@ pub use crate::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
 pub const FOOTBALL_TEMPLATE: &str = "Act1FootballScores";
 use crate::tables::{TOWER_TABLE, ACTIVITY_CLASS};
 const TOWER_CONTAINER: &str = "Towers";
-/// 活动表：`activity_table.BasicInfo.<activityId>` 带 `StartTime` / `EndTime`，
-/// 用于判定活动关卡章是否处在活动期间（官服活动章只在活动期按通关事件累加）。
 pub use crate::tables::{ACTIVITY_TABLE, ACTIVITY_BASIC_INFO};
-/// 区域 → 活动 id 映射（`activity_table.ZoneToActivity`，dict<string,string>）。
 const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
-/// 关卡表（取 `Stages[stageId].ZoneId` 反查活动）。
 use crate::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
-/// 事件侧点亮集合（`dnExt.medal.pendingFinished`）：battleFinish / 干员密录等直写 `fts`
-/// 的路径把新达成 id 记在这里，下一轮 `refresh_medals` 并入 `newly_finished` 后清空，
-/// 供集齐章（空 Template + PreMedalIdList）在「前置章达成事件」上结算。
 const PENDING_FINISHED_PATH: &[&str] = &["medal", "pendingFinished"];
 
 #[derive(Debug, Clone, Default)]
 pub struct MedalRefresh {
-    /// 进度被改写（或首次点 fts）的勋章数。
     pub updated: usize,
-    /// 本轮新达成的勋章数。
     pub finished: usize,
-    /// 本轮首次点亮、且内容包里带非空 MedalRewardGroup 的勋章 id（syncData 据此推 medalFinish）。
-    ///
-    /// 这是本仓沿用的保守推送范围；客户端可消费任意勋章 id 的 medalFinish，
-    /// 官服完整推送时机尚未抓包确认。
+    /// 仅为带 MedalRewardGroup 的新勋章推送 medalFinish，官服完整推送范围尚未确认。
     pub finished_ids: Vec<String>,
 }
 
@@ -60,7 +46,6 @@ pub fn param_num(param: &[String], index: usize, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
-/// 关卡清单首段的所属活动 id（`act34side_01;act34side_ex01` → `act34side`）。
 fn stage_spec_activity(spec: &str) -> String {
     let first = spec
         .split(';')
@@ -73,7 +58,6 @@ fn stage_spec_activity(spec: &str) -> String {
         .unwrap_or_default()
 }
 
-/// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
 pub fn stat_number(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(number)) => number
@@ -110,7 +94,6 @@ pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) {
     }
 }
 
-/// 读事件侧点亮集合（不删除；刷新成功后再清空，失败时下一轮还能重试）。
 pub fn pending_finished(state: &mut PlayerState) -> HashSet<String> {
     let mut out = HashSet::new();
     if let Some(Value::Array(items)) = crate::ext::ext_get(state, PENDING_FINISHED_PATH) {
@@ -127,7 +110,6 @@ fn clear_pending_finished(state: &mut PlayerState) {
     let _ = crate::ext::ext_remove(state, PENDING_FINISHED_PATH);
 }
 
-/// 关卡 id 所属活动 id：去掉 `#f#`（突袭）后缀，按 `_` 前缀截断且前缀以 `act` 开头。
 pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
     let base = stage_id.split('#').next().unwrap_or(stage_id);
     let (prefix, _) = base.rsplit_once('_')?;
@@ -176,7 +158,6 @@ pub fn activity_template_shop<'a>(pkg: &'a Package, activity_id: &str) -> Option
         .filter(|shop| !shop.is_empty())
 }
 
-/// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
 #[derive(Clone, Copy)]
 pub enum Derived {
     Progress { progress: i64, target: i64 },
@@ -219,7 +200,6 @@ pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
     }
 }
 
-/// 存档里还没有这条勋章时，按官方条目形状建一条空条目（val 空、未达成）。
 pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), RuleError> {
     if state.contains(&["medal", "medals", medal_id]) {
         return Ok(());
@@ -237,8 +217,7 @@ fn note_finished(out: &mut MedalRefresh, def: &MedalDef) {
     }
 }
 
-/// 仅由新达成的前置章触发，迭代至嵌套的集齐章全部结算。
-/// 延迟处理仍沿用最后一枚前置章的完成时间。
+/// 延迟结算的集齐章沿用最后一枚前置章的完成时间。
 pub fn settle_collection_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -438,7 +417,6 @@ pub fn finish_refresh(
             note_finished(&mut out, def);
         }
     }
-    // 结算成功后再清除 pending，失败时保留供重试。
     if full {
         clear_pending_finished(state);
     } else if !event_finished.is_empty() {

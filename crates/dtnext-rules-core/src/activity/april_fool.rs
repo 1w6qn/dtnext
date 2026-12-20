@@ -1,5 +1,3 @@
-//! 四月辑录的首开、复刻和剧情回看窗口。
-
 use dtnext_data::{Package, Record};
 
 use super::window::ActivityPeriod;

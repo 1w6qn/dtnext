@@ -256,7 +256,6 @@ impl SpecialPreparation {
         } else if let Some(bounty) = bounty_effect(season, id) {
             Some(bounty)
         } else if effects.is_some() && context.mode_id.starts_with("mode_multi_") {
-            // 联合机变先锁定选择，最后一席确定后才结算战术。
             self.pending_tactic = Some(id.clone());
             None
         } else {

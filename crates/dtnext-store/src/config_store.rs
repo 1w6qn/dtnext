@@ -66,7 +66,6 @@ impl ConfigStore {
         Ok(updated)
     }
 
-    /// 配置行读取（服务端配置/静态表字节）。
     pub fn config_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(CONFIG)?;
@@ -124,7 +123,6 @@ impl ConfigStore {
         Ok(updated)
     }
 
-    /// 按前缀枚举配置行 key。
     pub fn config_keys(&self, prefix: &str) -> Result<Vec<String>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(CONFIG)?;

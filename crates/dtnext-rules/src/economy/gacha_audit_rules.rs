@@ -1,4 +1,3 @@
-//! Audited corrections for missing server-side pool details, keyed by content package.
 use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;

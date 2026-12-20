@@ -793,7 +793,6 @@ async fn run_server() -> anyhow::Result<()> {
             friends.retry_pending(clock.server_time_seconds()).await;
         }
     });
-    // 管理面独立运行，监听或配置失败不影响游戏服务。
     let admin_listen = cfg
         .admin_listen
         .clone()

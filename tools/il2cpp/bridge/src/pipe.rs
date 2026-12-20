@@ -1,12 +1,3 @@
-//! 本地桥传输：Windows 命名管道或回环 TCP，一行一个 JSON 请求/响应。
-//!
-//! * 服务端（DLL 里）：[`serve`] 不断接受连接、读一行、交给 [`crate::ops::Bridge`]、
-//!   回一行。请求之间串行处理（IL2CPP 不是线程安全的，且调试场景不需要并发）。
-//! * 客户端（CLI 里）：[`exchange`] 连一次、发一行、收一行。
-//!
-//! 管道名默认 [`crate::DEFAULT_PIPE`]。Android 使用 `tcp://127.0.0.1:18791`，
-//! 桌面 CLI/MCP 可经 `adb forward tcp:18791 tcp:18791` 连接同一个端点。
-
 use anyhow::{bail, Context, Result};
 #[cfg(windows)]
 use std::ffi::c_void;
@@ -22,7 +13,6 @@ use crate::ops::Bridge;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Android 进程内默认监听端点；只监听回环地址。
 pub const DEFAULT_ANDROID_ENDPOINT: &str = "tcp://127.0.0.1:18791";
 const MAX_TOKEN_BYTES: usize = 256;
 
@@ -325,7 +315,6 @@ fn write_all(pipe: *mut c_void, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// 服务端占位（非 Windows）。
 #[cfg(not(windows))]
 fn serve_named_pipe<H: Host>(
     _bridge: Bridge<H>,
@@ -335,7 +324,6 @@ fn serve_named_pipe<H: Host>(
     bail!("命名管道只在 Windows 上实现")
 }
 
-/// 客户端：发一行请求，返回完整的一行响应。默认总时限为十秒。
 pub fn exchange(pipe_name: &str, request_line: &str) -> Result<String> {
     exchange_timeout(pipe_name, request_line, DEFAULT_TIMEOUT)
 }
@@ -528,7 +516,6 @@ fn exchange_named_pipe_timeout(
     }
 }
 
-/// 客户端占位（非 Windows）。
 #[cfg(not(windows))]
 fn exchange_named_pipe_timeout(
     _pipe_name: &str,
@@ -744,7 +731,6 @@ fn serve_tcp_listener_inner<H: Host>(
     Ok(())
 }
 
-/// 便捷：`exchange` 后把响应解析成 JSON。
 pub fn exchange_json(pipe_name: &str, request_line: &str) -> Result<serde_json::Value> {
     exchange_json_timeout(pipe_name, request_line, DEFAULT_TIMEOUT)
 }

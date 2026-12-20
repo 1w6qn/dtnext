@@ -1,8 +1,4 @@
-//! 无人机购买按中枢等级选择货币。
-//! - 控制中枢等级 >= building_data.ApToLaborUnlockLevel（官方 4）时用理智兑换：
-//!   \`buyCount = costAp × ApToLaborRatio\`（官方 2，即 1 理智 = 2 架），反算 \`apCost = ceil(buyCount / ratio)\`；
-//! - 中枢未达解锁等级（或 ratio <= 0）时走旧口径：1 源石（androidDiamond）= 10 架；
-//! 先结算自然充能，兑换超出库存上限时不扣费。
+// 中枢等级决定无人机兑换币种，容量按自然充能结算后的库存判断。
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
@@ -10,42 +6,29 @@ use dtnext_state::PlayerState;
 
 use crate::RuleError;
 
-/// 官方缺省：1 理智兑换 2 架无人机。
 const DEFAULT_AP_TO_LABOR_RATIO: i64 = 2;
-/// 官方缺省：控制中枢 4 级解锁理智兑换。
 const DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL: i64 = 4;
 /// 未解锁时的旧口径：1 源石换 10 架。
 const DIAMOND_TO_LABOR: i64 = 10;
 
-/// 购买被拒绝的原因（不写状态，空 delta）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuyLaborReject {
-    /// 手数非正 / 请求里 buyCount 与 costAp 都缺失。
     InvalidCount,
-    /// 理智（或源石）不足。
     NotEnoughResource,
-    /// 结算自然充能后，兑换量超过剩余容量。
     Capacity,
-    /// 存档里没有 \`building.status.labor\`（fail-closed）。
     NoLabor,
 }
 
-/// 一次购买的结果（费用与实际到账）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuyLaborOutcome {
     pub applied: bool,
     pub reject: Option<BuyLaborReject>,
-    /// 消耗的理智。
     pub ap_spent: i64,
-    /// 消耗的源石（未解锁路径）。
     pub diamond_spent: i64,
-    /// 实际到账的无人机数（封顶后的差值）。
     pub labor_gained: i64,
-    /// 购买后的 labor.value。
     pub labor_value: i64,
 }
 
-/// building_data 根记录里的兑换常数。
 #[derive(Debug, Clone, Copy)]
 struct LaborConstants {
     ratio: i64,
@@ -77,7 +60,6 @@ fn load_constants(package: Option<&Package>) -> LaborConstants {
     }
 }
 
-/// 控制中枢当前等级（多个 CONTROL 档位取最高；没有则 0）。
 fn control_level(state: &mut PlayerState) -> i64 {
     let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
         return 0;
@@ -104,9 +86,6 @@ pub fn assist_unlocked(state: &mut PlayerState, package: Option<&Package>) -> bo
         .is_some_and(|required| required >= 0 && control_level(state) >= required)
 }
 
-/// /building/buyLabor：理智（或源石）兑换无人机。
-///
-/// \`buy_count\` 与 \`cost_ap\` 都是可选的（客户端只发 \`costAp\`）；两者都缺 → 拒绝。
 pub fn buy_labor_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -161,8 +140,7 @@ fn buy_labor_inner(
     };
 
     let with_ap = control_level(state) >= constants.unlock_level && constants.ratio > 0;
-    // 原生请求以 costAp 报价，不能在未解锁时把同一请求当成旧版源石购买，
-    // 也不能按与报价不符的 buyCount 另扣更多理智。
+    // 原生 costAp 是理智报价，不能折成源石或按冲突的 buyCount 多扣理智。
     if cost_ap.is_some_and(|ap| {
         !with_ap || ap <= 0 || ap.checked_mul(constants.ratio) != Some(count)
     }) {
@@ -205,7 +183,6 @@ fn buy_labor_inner(
         });
     }
 
-    // 未解锁：1 源石 = 10 架。
     let diamonds = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
     if diamonds < count {
         return Ok(BuyLaborOutcome {

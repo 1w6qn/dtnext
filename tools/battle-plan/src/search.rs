@@ -1,5 +1,3 @@
-//! Anytime multi-start placement with lane-pressure features and repair from
-//! replay failures. No stage names, solutions or per-character ID lists.
 #[path = "repair.rs"]
 mod repair;
 use crate::{
@@ -827,10 +825,7 @@ impl Job {
         })
     }
 }
-/// A single, bounded prefix checkpoint for a stream of related requests.
-/// Older revisions never supply *future* actions here; they are suggestions
-/// only in Engine and must independently pass strict replay. Divergent or
-/// rewound inputs automatically use full prefix validation instead.
+/// Caches only the validated prefix. Rewound or divergent inputs require full replay.
 pub struct RollingInput {
     prep: Arc<Prepared>,
     latest: Option<(Observation, World)>,
@@ -867,10 +862,10 @@ impl RollingInput {
     }
 }
 
-/// Near a local optimum, making the next leak later and killing one more
-/// target are different objectives. Deep searches alternate neighborhoods;
-/// global publication always uses the same strict replay and ordering.
-const EPOCH: u32 = 512;
+const ATTEMPTS_PER_EPOCH: u32 = 512;
+const SEEN_ORDER_LIMIT: usize = 8192;
+
+// Rotate search objectives without changing the public ranking.
 fn local_objective(out: &Outcome, epoch: u32, rank: u8) -> (u8, i64, i64, i64) {
     let first = out.first_leak.map_or(out.tick, |hit| hit.tick);
     let spare = out.first_leak.map_or(0, |hit| i64::from(hit.hp));
@@ -889,18 +884,16 @@ pub struct Engine {
     attempt: u32,
     seen: HashSet<Vec<Pick>>,
     advice: repair::Advice,
-    local: Option<(u8, i64, i64, i64)>,
+    epoch_best: Option<(u8, i64, i64, i64)>,
     hint: Vec<Pick>,
     elite: Vec<Pick>,
     focus: Option<Focus>,
-    best: std::cell::Cell<(u8, i64)>,
-    exact: Option<Plan>,
+    verified_best: std::cell::Cell<(u8, i64)>,
+    prior_candidate: Option<Plan>,
     pub last_error: Option<String>,
     effective: usize,
 }
-/// Reuse timestamps only when the entire observed prefix matches. A fresh
-/// digest and a *strict* replay still gate publication. Slot-filling an
-/// unchanged prefix would gratuitously spend DP on an extra late operator.
+// Refilling an unchanged prefix can waste DP on a late deployment.
 fn continuation(old: &Plan, job: &Job) -> Option<Plan> {
     let before = &old.observation;
     let now = &job.obs;
@@ -909,33 +902,29 @@ fn continuation(old: &Plan, job: &Job) -> Option<Plan> {
         || now.tick >= old.outcome.tick
         || now.disabled != before.disabled
         || now.blocked_tiles != before.blocked_tiles
-        || now.dp.is_some()
-        || !now.operator_hp.is_empty()
-        || !now.enemy_hp.is_empty()
+        || now.has_current_correction()
+        || !now.corrections_follow(before)
     {
         return None;
     }
-    if !now.corrections_follow(before) {
-        return None;
-    }
-    let a = old.actions.partition_point(|item| item.tick <= now.tick);
-    let k = old.skills.partition_point(|item| item.tick <= now.tick);
+    let committed_actions = old.actions.partition_point(|item| item.tick <= now.tick);
+    let committed_skills = old.skills.partition_point(|item| item.tick <= now.tick);
     if !now
         .committed
         .iter()
-        .eq(before.committed.iter().chain(&old.actions[..a]))
+        .eq(before.committed.iter().chain(&old.actions[..committed_actions]))
         || !now
             .skills
             .iter()
-            .eq(before.skills.iter().chain(&old.skills[..k]))
+            .eq(before.skills.iter().chain(&old.skills[..committed_skills]))
     {
         return None;
     }
     Plan::create(
         &job.prep.stage,
         now,
-        old.actions[a..].to_vec(),
-        old.skills[k..].to_vec(),
+        old.actions[committed_actions..].to_vec(),
+        old.skills[committed_skills..].to_vec(),
         old.outcome.clone(),
     )
     .ok()
@@ -947,26 +936,24 @@ impl Engine {
     pub fn build(job: Job, prior: Option<&Plan>, revision: u64) -> Self {
         let s = &job.prep.stage;
         let mut hint = Vec::new();
-        let mut exact = None;
+        let mut prior_candidate = None;
         let mut seed = job.opts.seed;
         if let Some(old) = prior
             && old.identity == s.identity
         {
-            // Revalidate even for identical observations. Never reuse a score
-            // (or an action) directly under another revision.
             if old.observation == job.obs
                 && (old.outcome.end == End::Perfect || job.opts.attempts > 1)
             {
-                exact = Some(old.clone())
+                prior_candidate = Some(old.clone())
             } else {
-                exact = continuation(old, &job);
+                prior_candidate = continuation(old, &job);
             }
             if old.outcome.end != End::Perfect && revision != 0 {
                 // Different repeated short windows should explore different
                 // branches. Static solves remain a pure function of the seed.
                 seed ^= Rng(revision).next();
             }
-            hint = exact
+            hint = prior_candidate
                 .as_ref()
                 .unwrap_or(old)
                 .actions
@@ -978,7 +965,7 @@ impl Engine {
         Self {
             job,
             advice: repair::Advice::default(),
-            local: None,
+            epoch_best: None,
             rng: Rng(seed),
             root_seed: seed,
             attempt: 0,
@@ -986,15 +973,15 @@ impl Engine {
             hint,
             elite: Vec::new(),
             focus: None,
-            best: std::cell::Cell::new((0, i64::MIN)),
-            exact,
+            verified_best: std::cell::Cell::new((0, i64::MIN)),
+            prior_candidate,
             last_error: None,
             effective: 0,
         }
     }
     fn propose(&mut self, b: &Budget) -> Vec<Pick> {
         let mut d = Draft::start(&self.job.prep, &self.job.world);
-        let attempt = self.attempt % EPOCH;
+        let attempt = self.attempt % ATTEMPTS_PER_EPOCH;
         if self.attempt == 0 && !self.hint.is_empty() {
             d.seed(&self.hint);
             if d.picks.len() == self.hint.len() {
@@ -1029,9 +1016,7 @@ impl Engine {
                     d.seed(&carry)
                 }
                 4 | 5 | 7 => {
-                    // Local repair: keep both flanks of a strong schedule. Replace
-                    // one deployment near the first leak, instead of repeatedly
-                    // throwing away every later healer and blocker.
+                    // Preserve later healers and blockers when replacing one deployment.
                     let old = carry.remove(pivot);
                     d.seed(&carry);
                     let occupied = d.picks.len();
@@ -1055,10 +1040,7 @@ impl Engine {
         } else {
             self.focus.as_ref()
         };
-        // A deterministic opener is valuable for the default seed. A caller
-        // requesting an alternative seed (including a counterexample round)
-        // must be able to escape that opener even if the very first proposal
-        // was perfect on one branch and failed on another.
+        // Counterexample rounds need a different opener even if the default cleared one branch.
         let profile = if attempt == 0 && (self.job.opts.seed != 0 || self.attempt > 0) {
             (self.rng.next() as u32).max(1)
         } else {
@@ -1077,14 +1059,12 @@ impl Engine {
             _ => 1,
         };
         let score = (rank, outcome.score());
-        let epoch = (self.attempt - 1) / EPOCH;
+        let epoch = (self.attempt - 1) / ATTEMPTS_PER_EPOCH;
         let objective = local_objective(&outcome, epoch, rank);
-        // Exploration-only state is deliberately separate from the best
-        // verified plan. It can be discarded without weakening a certificate.
-        if (epoch == 0 && score > self.best.get())
-            || (epoch > 0 && self.local.is_none_or(|old| objective > old))
+        if (epoch == 0 && score > self.verified_best.get())
+            || (epoch > 0 && self.epoch_best.is_none_or(|old| objective > old))
         {
-            self.local = Some(objective);
+            self.epoch_best = Some(objective);
             self.effective = w.units[self.job.world.units.len()..]
                 .iter()
                 .take_while(|u| outcome.first_leak.is_none_or(|l| u.deployed <= l.tick))
@@ -1094,7 +1074,7 @@ impl Engine {
                 repair::Advice::capture(s, &self.job.world, &w, self.focus.as_ref(), &outcome);
             self.elite = order;
         }
-        if score <= self.best.get() {
+        if score <= self.verified_best.get() {
             return Ok(None);
         }
         let actions = w.units[self.job.world.units.len()..]
@@ -1113,24 +1093,21 @@ impl Search for Engine {
         if self.attempt >= self.job.opts.attempts || b.should_stop() {
             return Step::Exhausted;
         }
-        if let Some(plan) = self.exact.take() {
+        if let Some(plan) = self.prior_candidate.take() {
             self.attempt += 1;
-            // The prefix and the score still pass through verify(). The old
-            // order only guides the next mutation if the first one is partial.
             self.effective = self.hint.len();
             self.elite = std::mem::take(&mut self.hint);
             self.focus = Focus::new(&self.job.prep.stage, &plan.outcome);
             return Step::Candidate(plan);
         }
-        if self.attempt > 0 && self.attempt.is_multiple_of(EPOCH) {
+        if self.attempt > 0 && self.attempt.is_multiple_of(ATTEMPTS_PER_EPOCH) {
             self.advice = repair::Advice::default();
-            self.local = None;
+            self.epoch_best = None;
             self.elite.clear();
             self.focus = None;
             self.effective = 0;
-            self.rng = Rng(self.root_seed.wrapping_add(u64::from(self.attempt / EPOCH)));
-            // Bound transposition memory even for 100k-candidate jobs.
-            if self.seen.len() >= 8192 {
+            self.rng = Rng(self.root_seed.wrapping_add(u64::from(self.attempt / ATTEMPTS_PER_EPOCH)));
+            if self.seen.len() >= SEEN_ORDER_LIMIT {
                 self.seen.clear()
             }
         }
@@ -1157,7 +1134,7 @@ impl Search for Engine {
             return Verdict::Reject;
         }
         let score = p.outcome.score();
-        self.best.set((
+        self.verified_best.set((
             match p.outcome.end {
                 End::Perfect => 3,
                 End::Cleared => 2,

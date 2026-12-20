@@ -1,18 +1,13 @@
-//! `global-metadata.dat` 头部。
-//!
 //! v29 和 v31 共有 31 对字节偏移与长度，使用小端序。两版的方法记录宽度不同。
 //! 布局参照 Perfare/Il2CppDumper 的 Il2CppDumper/Il2Cpp/MetadataClass.cs，
 //! v29 本地样本在头部与首段间另有填充，解析时以表中实际偏移为准。
 
 use crate::error::{Error, Result};
 
-/// `global-metadata.dat` 的固定魔数。
 pub const SANITY: u32 = 0xFAB1_1BAF;
 
-/// 已实现的元数据版本。
 pub const SUPPORTED_VERSIONS: [i32; 2] = [29, 31];
 
-/// 版本 29 的头部字节数。
 pub const HEADER_LEN_V29: usize = 256;
 
 /// 版本 29 的区段名，顺序即头部字段顺序。
@@ -50,35 +45,28 @@ pub const SECTION_NAMES_V29: [&str; 31] = [
     "exportedTypeDefinitions",
 ];
 
-/// 头部里的一个区段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Section {
-    /// 区段名（与 Unity 头字段同名）。
     pub name: &'static str,
     /// 相对文件开头的字节偏移。
     pub offset: usize,
-    /// 区段字节数。
     pub size: usize,
 }
 
 impl Section {
-    /// 区段末尾偏移。
     pub fn end(&self) -> usize {
         self.offset + self.size
     }
 }
 
-/// 解析后的元数据头部。
 #[derive(Debug, Clone)]
 pub struct Header {
-    /// 元数据版本。
     pub version: i32,
     /// 区段表，顺序与文件一致。
     pub sections: Vec<Section>,
 }
 
 impl Header {
-    /// 从文件字节解析头部并校验区段范围。
     pub fn parse(data: &[u8]) -> Result<Header> {
         if data.len() < 8 {
             return Err(Error::TooSmall { size: data.len() });
@@ -131,12 +119,10 @@ impl Header {
         Ok(Header { version, sections })
     }
 
-    /// 按名字取区段。
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|s| s.name == name)
     }
 
-    /// 按名字取区段字节切片。
     pub fn bytes<'a>(&self, data: &'a [u8], name: &str) -> Option<&'a [u8]> {
         self.section(name).map(|s| &data[s.offset..s.end()])
     }

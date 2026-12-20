@@ -1,5 +1,4 @@
-//! RL06 常规层的实托邦及命运节点。地图／战斗调用方负责选择时机、投影和提交。
-//! `Weather` 是客户端 `current.module.weather`；第五层真箱落点只写入 dnExt。
+//! 第五层真箱落点只写入 dnExt，不能随 current.module.weather 下发。
 
 use dtnext_rules_core::tables::RLV2_TABLE;
 use crate::rlv2::push;
@@ -34,7 +33,6 @@ pub(crate) struct Weather {
     weather_step: i32,
 }
 
-/// 特例由调用方读取局内一次性效果，不接受客户端指定。
 #[derive(Clone, Copy, Default)]
 pub(crate) enum PractopiaRoll<'a> {
     #[default]

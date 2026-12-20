@@ -45,8 +45,7 @@ pub(super) fn origin(package: Option<&Package>) -> Value {
     })
 }
 
-/// None 是缺少可比来源，并非版本一致。老凭证没有来源时沿用原有结算规则；
-/// 两个已知版本冲突时才拒绝。定制内容明确为空和历史上未记录该字段不同。
+// 旧凭证缺少来源时无法比较，仅拒绝两个已知版本的冲突。定制内容显式为空也属于已知值。
 pub(super) fn origin_matches(recorded: &Value, package: &Package) -> Option<bool> {
     let content = recorded["contentHash"].as_str().filter(|id| valid_hash(id))?;
     if !valid_hash(&package.content_hash) {
@@ -357,7 +356,6 @@ pub fn recordings<'a>(
                 row["origin"] = source["origin"].clone();
                 row["startedAt"] = source["startedAt"].clone();
                 row["battleId"] = source["battleId"].clone();
-                // 索引不批量解压。选定记录后再按原生格式和目标关卡校验。
                 "unchecked"
             };
             row["status"] = json!(status);

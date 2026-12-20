@@ -1,4 +1,3 @@
-//! 生息演算的响应通知，按同一请求提交前后的玩法状态生成。
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};

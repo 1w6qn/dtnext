@@ -1,5 +1,3 @@
-//! 基建时间推进、版本激活与客户端事件时间投影。
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -11,9 +9,7 @@ use crate::{next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormu
 mod activation;
 pub use activation::{CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
 
-/// 缺少可推导进度时的兜底前移秒数。
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
-/// 单次 tick 允许的最大前移（防止损坏存档里的荒谬值）。
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
 #[derive(Clone, Copy)]
@@ -79,7 +75,6 @@ pub fn fast_forward(
     refresh_events(state, resources.formulas, resources.trading, now, Some(package))
 }
 
-/// 动作入口在按旧速度结算、投影新技能后刷新房间倒计时和下一次同步事件。
 pub fn refresh_events(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -87,8 +82,6 @@ pub fn refresh_events(
     ts: i64,
     package: Option<&Package>,
 ) -> Result<()> {
-    // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
-    // 每次 tick 克隆一次约占 0.3-0.5 ms）。
     let Some(room_types) = player.object_keys(&["building", "rooms"]) else {
         return Ok(());
     };
@@ -133,8 +126,7 @@ pub fn refresh_events(
                 let full = player
                     .array_len(&["building", "rooms", "TRADING", &slot_id, "stock"])
                     .is_some_and(|len| len as i64 >= limit);
-                // 满单时没有可交付的新生产事件；保留订单/进度，只停倒计时。
-                // 每次都按当前库存重算，交付腾出空位后可从 -1 恢复。
+                // 满单只停倒计时，腾出空位后仍从原有订单进度继续。
                 let timeline_exists = player
                     .get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"])
                     .is_some_and(|max| max > 0);
@@ -196,8 +188,7 @@ pub fn refresh_events(
         player.set_i64(&path_refs, *value)?;
     }
 
-    // event.building = min(下一个 04:00/16:00 边界, 最小未来 completeWorkTime)
-    // —— 客户端在 event.building 时刻触发下一次 /building/sync。
+    // 客户端在 event.building 时刻触发下一次 /building/sync。
     let boundary = next_daily_boundary(ts);
     let earliest = future_cwts.iter().copied().min().unwrap_or(boundary);
     let mut target = boundary.min(earliest);
@@ -221,10 +212,7 @@ pub fn refresh_events(
     Ok(())
 }
 
-/// 制造站：累计生产并重算倒计时。
-///
-/// 返回 `None` 表示该槽位不适用新逻辑（非运行中/配方未知），调用方退回旧的前移行为；
-/// 返回 `Some((next_cwt, changed))`，即使倒计时未改也必须计入下一事件候选。
+/// 倒计时未变也要计入下一事件，只有 None 才回退到通用前移。
 pub fn tick_manufacture(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -243,7 +231,6 @@ pub fn tick_manufacture(
     };
     let last_update = player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
     let accrual = crate::manufacture::accrue_manufacture_with(player, &formula, slot_id, ts)?;
-    // accrue_manufacture 在做了推进时一定会刷新 lastUpdateTime。
     let changed = last_update != player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
     let remain = player
         .get_i64(&slot_field(slot_id, "remainSolutionCnt"))
@@ -285,7 +272,6 @@ fn cwt_path(rtype: &str, slot_id: &str) -> Vec<String> {
     ]
 }
 
-/// 计算一个过去/缺失的 completeWorkTime 应前移到哪个未来时刻（配方缺失时的旧行为）。
 fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) -> i64 {
     match rtype {
         "MANUFACTURE" => {
@@ -295,7 +281,6 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
             if remain <= 0 {
                 return -1;
             }
-            // 无配方数据 → 不结算生产，让剩余时间保持不变。
             let remaining = player
                 .get_i64(&["building", "rooms", rtype, slot_id, "completeWorkTime"])
                 .zip(player.get_i64(&["building", "rooms", rtype, slot_id, "lastUpdateTime"]))
@@ -305,9 +290,7 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
             ts.saturating_add(remaining.clamp(1, MAX_REFRESH_SECONDS))
         }
         "TRADING" => {
-            // 下一订单刷新时刻：now + (maxPoint - processPoint) / speed。
-            // next 由 accrue_trading 整体写回（Value::Object → 原始字节叶子，其下的
-            // maxPoint/processPoint 不能再按路径读），所以这里克隆这个小对象。
+            // 贸易站整体写回 next 后，其内部字段不能再按路径读取。
             let next = player
                 .get(&["building", "rooms", rtype, slot_id, "next"])
                 .and_then(|value| value.as_object().cloned());

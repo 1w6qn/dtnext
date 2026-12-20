@@ -1,5 +1,3 @@
-//! 产业合作洽谈会的日程、签约和行业赞助。
-
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};

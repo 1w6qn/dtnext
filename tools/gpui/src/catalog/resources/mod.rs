@@ -61,7 +61,6 @@ pub fn releases(root: &Path) -> Result<Releases> {
         }
     }
     all.sort_by(|(a, _), (b, _)| b.assets.cmp(&a.assets).then(a.id.cmp(&b.id)));
-    // Compare only same-version candidates with the same indexed content package.
     let mut buckets = std::collections::BTreeMap::<_, Vec<usize>>::new();
     for i in 0..all.len() {
         let (release, manifest) = &all[i];
@@ -204,7 +203,6 @@ fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) ->
         for root in [&ra.directory, &rb.directory] {
             let bytes = read_limit(&safe(root)?, budget.min(4 * 1024 * 1024))?;
             budget -= bytes.len() as u64;
-            // Preserve parsed JSON type and value semantics, not editorial whitespace.
             let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
             values.push(dtnext_json::from_slice::<Value>(raw)?);
         }

@@ -1,9 +1,4 @@
-//! CG 收藏（`/cg/getCgCollection`、`addCgCollection`、`removeCgCollection`）。
-//!
-//! 收藏列表是服务器侧独立数据，不属于玩家公开存档；两份参考实现均如此
-//! （DoctorateTs `cg-store.ts` 与 opendoctoratepy `server/user.py` 的 `cgList`）。
-//! 本仓保存到隐藏分区 `dnExt.cgCollection`，按添加顺序去重，不进入全量／delta。
-//! 新增时按内容包 `stage_table.CgGalleryCgs` 校验 CG id；移除保持幂等。
+// CG 收藏通过独立接口读取，不能进入玩家全量或增量。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -16,7 +11,6 @@ pub use dtnext_rules_core::stage::STAGE_TABLE as CG_TABLE;
 pub const CG_CONTAINER: &str = "CgGalleryCgs";
 const COLLECTION_KEY: &str = "cgCollection";
 
-/// 当前收藏列表（按添加顺序）。
 pub fn cg_collection(state: &mut PlayerState) -> Vec<String> {
     ext_get(state, &[COLLECTION_KEY])
         .and_then(|value| value.as_array().cloned())
@@ -29,7 +23,6 @@ pub fn cg_collection(state: &mut PlayerState) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 收藏一个 CG；未知 id 拒绝，重复添加幂等。
 pub fn add_cg_collection(
     state: &mut PlayerState,
     package: &Package,
@@ -50,7 +43,6 @@ pub fn add_cg_collection(
     Ok(list)
 }
 
-/// 取消收藏；未收藏时幂等。
 pub fn remove_cg_collection(
     state: &mut PlayerState,
     cg_id: &str,

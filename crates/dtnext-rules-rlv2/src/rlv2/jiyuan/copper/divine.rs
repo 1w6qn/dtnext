@@ -1,5 +1,3 @@
-//! 界园场景的投钱检定。结果绑定本次待处理事件，确认后恢复场景流程。
-
 use super::*;
 use crate::rlv2::{battle_reward::grant_reward_item, choice::pinned_scene_content};
 

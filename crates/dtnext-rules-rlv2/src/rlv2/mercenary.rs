@@ -1,5 +1,3 @@
-//! 黑流树海应急助力：从主题内容生成佣兵名单，并管理一次性出战。
-
 use super::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE, official_skills};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKIN_TABLE, SKINS_CONTAINER};

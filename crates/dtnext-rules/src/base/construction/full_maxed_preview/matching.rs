@@ -24,8 +24,7 @@ fn connect(graph: &mut [Vec<Edge>], from: usize, to: usize, capacity: usize, cos
     });
 }
 
-/// Capacity-constrained assignment: maximize filled slots, then maximize the
-/// count that retain their standard room type. The caller owns all room gates.
+// 优先填满槽位，再尽量保留标准房型。调用方已校验房间条件。
 pub(super) fn match_empty_rooms(
     slots: &[(String, Vec<&'static str>)],
     needs: &[(&'static str, usize)],
@@ -70,8 +69,7 @@ pub(super) fn match_empty_rooms(
         connect(&mut graph, room_nodes[room], sink, count, 0);
     }
 
-    // Negative residual edges let later assignments move earlier choices.
-    // Iterate ordered nodes/edges and keep the first equal-cost path.
+    // 残量网络的负边允许改派已分配的房间。同成本路径按固定遍历顺序取第一条。
     loop {
         let mut distances = vec![None; graph.len()];
         let mut previous = vec![None; graph.len()];

@@ -1,5 +1,3 @@
-//! 会客室留言板、情报分享与访客信用。历史名片与表情由分片跨玩家事件维护。
-
 mod history;
 pub use history::public_card as public_board_visitor;
 pub use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time};
@@ -12,32 +10,21 @@ use serde_json::{json, Value};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::RuleError;
 
-/// messageLeaveBoardConstData 子表的类名。
 const MESSAGE_LEAVE_CLASS: &str = "clz_Torappu_MeetingClueData_MessageLeaveBoardConstData";
 
-/// 每位访客留言的社交点（官方 30）。
+/// 缺省值来自 messageLeaveBoardConstData 及会客室信用配置。
 pub const DEFAULT_VISITOR_BONUS: i64 = 30;
-/// 每周留言板社交点上限（官方 300）。
 pub const DEFAULT_VISITOR_BONUS_LIMIT: i64 = 300;
-/// 主动信用上限（official creditInitiativeLimit，实测 100）。
 pub const DEFAULT_CREDIT_INITIATIVE_LIMIT: i64 = 100;
-/// 被动信用上限（creditPassiveLimit，实测 100）。
 pub const DEFAULT_CREDIT_PASSIVE_LIMIT: i64 = 100;
-/// 保底每次访问信用（creditGuaranteed，实测 10）。
 pub const DEFAULT_CREDIT_GUARANTEED: i64 = 10;
 
-/// 会客室留言板/信用常数（从内容包读，逐项回退官方缺省值）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeetingBoardConstants {
-    /// 每位访客留言的社交点（messageLeaveBoardConstData.visitorBonus）。
     pub visitor_bonus: i64,
-    /// 每周留言板社交点上限（visitorBonusLimit）。
     pub visitor_bonus_limit: i64,
-    /// 主动信用（情报分享）每周上限（CreditInitiativeLimit）。
     pub credit_initiative_limit: i64,
-    /// 被动信用（每日结算）上限（CreditPassiveLimit）。
     pub credit_passive_limit: i64,
-    /// 每位访客的保底信用（CreditGuaranteed）。
     pub credit_guaranteed: i64,
 }
 
@@ -53,7 +40,6 @@ impl Default for MeetingBoardConstants {
     }
 }
 
-/// 从内容包读会客室留言板/信用常数（缺表/缺字段逐项回退官方缺省值）。
 pub fn load_meeting_board_constants(package: &Package) -> MeetingBoardConstants {
     let mut out = MeetingBoardConstants::default();
     if let Some(root) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS) {
@@ -81,16 +67,11 @@ pub fn load_meeting_board_constants(package: &Package) -> MeetingBoardConstants 
     out
 }
 
-/// 留言板内容（客户端 BuildingPayloadGetMessageBoardContentResponse 的数值字段）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardContent {
-    /// 本周访客数（sp.thisWeek）。
     pub weekly_visit: i64,
-    /// 上周访客数（sp.lastWeekSum）。
     pub last_week_visit: i64,
-    /// 上周可领取社交点（sp.lastWeek）。
     pub last_week_sp_reward: i64,
-    /// 上次展示时间（leave.lastShowTs）。
     pub last_show_ts: i64,
     pub this_week: Vec<Value>,
     pub last_week: Vec<Value>,
@@ -99,7 +80,6 @@ pub struct BoardContent {
     current_credit: Option<(i64, i64)>,
 }
 
-/// 空留言板（缺会客室/无留言板记录时）。
 pub fn empty_board(now: i64) -> BoardContent {
     BoardContent {
         weekly_visit: 0,
@@ -110,13 +90,11 @@ pub fn empty_board(now: i64) -> BoardContent {
     }
 }
 
-/// 会客室首个槽位 id。
 fn meeting_slot(state: &mut PlayerState) -> Option<String> {
     let rooms = state.get(&["building", "rooms", "MEETING"])?;
     rooms.as_object()?.keys().next().cloned()
 }
 
-/// 官方缺省 messageLeave（旧存档懒初始化用）。
 pub fn default_message_leave() -> Value {
     json!({
         "inUse": false,
@@ -127,7 +105,6 @@ pub fn default_message_leave() -> Value {
     })
 }
 
-/// 读 sp 里的数值字段（缺字段 → 0）。
 fn sp_i64(leave: &Value, key: &str) -> i64 {
     leave
         .get("sp")
@@ -136,7 +113,6 @@ fn sp_i64(leave: &Value, key: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// 留言板字段数值（只读；不做懒初始化）。
 fn board_of(leave: &Value) -> BoardContent {
     BoardContent {
         weekly_visit: sp_i64(leave, "thisWeek"),
@@ -147,14 +123,12 @@ fn board_of(leave: &Value) -> BoardContent {
     }
 }
 
-/// 读与会客室 messageLeave 对象（缺房间/缺字段 → None）。
 fn read_leave(state: &mut PlayerState, slot_id: &str) -> Option<Value> {
     state
         .get(&["building", "rooms", "MEETING", slot_id, "messageLeave"])
         .filter(Value::is_object)
 }
 
-/// 整字段写回 messageLeave（读改写，避免把对象写成 Raw 叶子）。
 fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<(), RuleError> {
     state.set_value(
         &["building", "rooms", "MEETING", slot_id, "messageLeave"],
@@ -163,7 +137,6 @@ fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<
     Ok(())
 }
 
-/// 打开自己的留言板，领取上周仍未领取的现代访客信用，并推进 lastShowTs。
 pub fn get_message_board_content(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -198,7 +171,6 @@ pub fn get_message_board_content(
     Ok(board)
 }
 
-/// 读取他人留言板内容（只读，不推进 lastShowTs、不写对方状态）。
 pub fn others_message_board_content(state: &mut PlayerState, now: i64) -> BoardContent {
     let mut board = BoardContent::default();
     if let Some(slot) = meeting_slot(state) {
@@ -208,14 +180,11 @@ pub fn others_message_board_content(state: &mut PlayerState, now: i64) -> BoardC
     board
 }
 
-/// 确认留言板奖励结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BoardRewardOutcome {
-    /// 本次领取的社交点（0 = 无可领）。
     pub reward: i64,
 }
 
-/// 信息板本周按钮领取本周未领信用；保留旧存档 lastWeek 字段的确认兼容。
 pub fn confirm_message_board_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -259,7 +228,6 @@ fn award_board_credit(
     Ok(())
 }
 
-/// 会客室 socialReward 是否有未领取信用（infoShare.reward = 0/1）。
 fn info_share_reward_flag(room: &Value) -> i64 {
     let mut pending = 0i64;
     if let Some(reward) = room.get("socialReward").and_then(Value::as_object) {
@@ -270,13 +238,11 @@ fn info_share_reward_flag(room: &Value) -> i64 {
     i64::from(pending > 0)
 }
 
-/// 开始情报分享：推进 infoShare.ts / reward，并推进会客室干员 AP 累积。
 pub fn start_info_share(
     state: &mut PlayerState,
     package: Option<&dtnext_data::Package>,
     now: i64,
 ) -> Result<(), RuleError> {
-    // 会客室干员 AP 随时间累积（参考实现 _accrueCharAp）。
     crate::accrue::accrue_char_ap(state, now)?;
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(());
@@ -303,16 +269,13 @@ pub fn start_info_share(
         ],
         info_share,
     )?;
-    // 任务事件：开启情报分享（参考实现 misc.ts 在写档后 emit StartInfoShare）。
     if let Some(package) = package {
         crate::mission::on_start_info_share(state, package, now)?;
     }
     Ok(())
 }
 
-/// 原生 `transferExpireTime` 读取截止时间，`transferringSocialPoint` 读取 InitiatorBonus。
-/// 历史 start_info_share/get_info_share_reward 仍供旧 OP_CLUE WAL 重放；
-/// 新请求由 social_events 候选状态和 OP_SOCIAL_COMMIT 原子提交，避免改变旧日志语义。
+/// 客户端从 transferExpireTime 读取截止时间，从 transferringSocialPoint 读取发起者奖励。
 fn info_share_constants(package: Option<&Package>) -> (i64, i64) {
     let root = package.and_then(|package| package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS));
     let duration = root
@@ -352,7 +315,6 @@ pub fn accrue_info_share(
     )?)
 }
 
-/// 开启一次真实分享：验证完整线索板后消费七张线索，并记录可恢复的单次会话。
 pub fn start_info_share_session(
     state: &mut PlayerState,
     package: &Package,
@@ -425,7 +387,6 @@ pub fn start_info_share_session(
     Ok(())
 }
 
-/// 只暴露真实投递的访客事实给 net；名片字段仍由所属分片读取并按客户端白名单投影。
 pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
     let recent = ext_get(state, &["socialRelations", "visitors"])
         .and_then(|value| value.as_object().cloned())
@@ -447,8 +408,7 @@ pub fn building_visitors(state: &mut PlayerState, now: i64) -> Value {
     json!({"share":deadline,"recent":valid(recent),"sharing":valid(sharing)})
 }
 
-/// 到期发起者奖励固定为内容包 InitiatorBonus；同一截止时间只允许领取一次。
-/// 访客人数只用于展示，不再参与奖励数值，亦不重新填充 socialReward.search。
+/// 访客人数仅用于展示，发起者奖励固定为 InitiatorBonus。
 pub fn claim_info_share_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -478,7 +438,6 @@ pub fn claim_info_share_reward(
     Ok(true)
 }
 
-/// 会客室槽位等级（building.roomSlots 里 roomId == MEETING 的第一个槽位，缺省 1）。
 fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
     let slot = state.find_map_str_field(&["building", "roomSlots"], "roomId", |id, room| {
         (room == "MEETING").then(|| id.to_owned())
@@ -507,7 +466,6 @@ pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
     }
 }
 
-/// 好友位以内容包的基础上限和已建会客室的当前相位为准。
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize {
     const BASE: usize = 115;
     let Some(package) = package else {
@@ -534,8 +492,6 @@ pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize
     base.saturating_add(extra)
 }
 
-/// 单次情报分享/访问的信用量：building_data.MeetingData.Phases[level-1].FriendSlotInc，
-/// 缺相位/值 <=0 时回退 creditGuaranteed（参考实现 _meetingCreditPerVisit）。
 pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerState) -> i64 {
     let constants = match package {
         Some(package) => load_meeting_board_constants(package),
@@ -559,18 +515,13 @@ pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerSta
     constants.credit_guaranteed.max(1)
 }
 
-/// 情报分享结果（getInfoShareReward）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InfoShareOutcome {
-    /// 本次有效访客数（好友列表长度，net 侧统计）。
     pub friend_count: i64,
-    /// 每位访客入账的主动信用（friendSlotInc，缺省 creditGuaranteed）。
     pub credit_per_visit: i64,
-    /// 入账后的 socialReward.search。
     pub search_credit: i64,
 }
 
-/// 读取会客室 socialReward（缺字段 → {daily:0,search:0}）。
 fn social_reward_of(room: &Value) -> Value {
     match room.get("socialReward").filter(|value| value.is_object()) {
         Some(value) => value.clone(),
@@ -578,11 +529,6 @@ fn social_reward_of(room: &Value) -> Value {
     }
 }
 
-/// 情报分享：结算会客室干员 AP、推进 infoShare 会话、按访客数累积主动信用。
-///
-/// 对齐参考实现 getInfoShareReward（logic/meeting.ts:566）：validList 为好友名片列表，
-/// 信用累积 = socialReward.search + friendCount × friendSlotInc，封顶 creditInitiativeLimit；
-/// infoShare.reward = (daily + search > 0 ? 1 : 0)。
 pub fn get_info_share_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -666,12 +612,9 @@ pub fn get_info_share_reward(
     })
 }
 
-/// 访问好友基建结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VisitOutcome {
-    /// 本次是否计入访客信用（非好友/超限/重复访问 → false，不写状态）。
     pub credited: bool,
-    /// 入账后的 status.socialPoint。
     pub social_point: i64,
 }
 
@@ -767,18 +710,13 @@ pub fn credit_active_share_visit(
     Ok(awarded)
 }
 
-/// 旧回放入口：按旧 UTC 日账本与参考实现访问信用，新请求不应调用。
-///
-/// 对齐参考实现 visitBuilding（logic/misc.ts:631）：dayKey = floor(now/86400)，计数与
-/// 已计次好友列表按自然日重置；每日计数落服务端专用分区
-/// `dnExt.meetingBoard.visitCredit*`（不下发客户端）。好友关系由调用方（net）校验，规则层只做限次判定。
+/// 沿用 UTC 自然日账本，当前会话制访问信用另行结算。
 pub fn visit_building(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     friend_id: &str,
 ) -> Result<VisitOutcome, RuleError> {
-    // 任务事件：访问好友基建（VisitBuilding）——参考实现在请求入口无条件计 1（不看是否计入信用）。
     if let Some(package) = package {
         crate::mission::on_visit_building(state, package)?;
     }

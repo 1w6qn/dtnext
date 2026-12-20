@@ -1,4 +1,3 @@
-//! 时间推进和工作状态判定共用的时钟与版本开关。
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 use dtnext_state::PlayerState;

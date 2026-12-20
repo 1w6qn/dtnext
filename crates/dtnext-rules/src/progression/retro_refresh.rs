@@ -1,8 +1,4 @@
-//! 回溯的内容补缺、周领取机会和成功签到后的结晶领取。
-//!
-//! 原生 `supplement=true` 表示本周已经补充（没有领取机会），不是“可以领取”。
-//! 周锚属于服务端状态，放在 dnExt.retro；旧 lst/nst 只无损归档，不解释其含义。
-//! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
+// 原生 supplement=true 表示本周已补充，不能再次领取。满仓时保留机会。
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE};
@@ -16,11 +12,9 @@ use crate::RuleError;
 const RETRO_TYPE: &str = "enum__Torappu_RetroType";
 const MAX_COIN: i64 = i32::MAX as i64;
 
-/// 一次内容/周边界刷新。刷新只恢复领取机会，不直接发结晶。
 #[derive(Debug, Clone, Default)]
 pub struct RetroRefresh {
     pub changed: bool,
-    /// 此前没有 coin 字段，本次按 InitRetroCoin 初始化。
     pub seeded: bool,
     pub added_blocks: usize,
     pub added_trails: usize,
@@ -157,7 +151,6 @@ struct RetroActivity {
 }
 
 impl RetroActivities {
-    // 只投影内容包常量。开放时间和未知类型的报错时机仍由本次业务时钟决定。
     fn load(pkg: &Package) -> Result<Self, RuleError> {
         let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST)
             .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
@@ -168,7 +161,6 @@ impl RetroActivities {
                 continue;
             }
             let Some(act) = pkg.record(RETRO_TABLE, RETRO_ACT_LIST, &id) else {
-                // 保留清单顺序，前面的活动仍按原顺序先检查存档。
                 activities.push(None);
                 break;
             };
@@ -187,8 +179,7 @@ impl RetroActivities {
     }
 
     fn trail(pkg: &Package, id: &str, start: i64) -> Option<(i64, Vec<String>)> {
-        // 如 2026-10-29 包的“揭幕者们”已预告轨迹，但没有 RetroTrailList 条目。
-        // 缺表、空表或不完整的奖励清单均不播种，保留历史进度。
+        // 活动可能已预告但尚无完整的 RetroTrailList，不能提前建立奖励进度。
         let trail = pkg.record(RETRO_TABLE, RETRO_TRAIL_LIST, id)?;
         let reward_start = trail.i64("TrailStartTime").unwrap_or(start);
         let list = trail.list("TrailRewardList")?;
@@ -412,7 +403,6 @@ pub fn prepare_refresh(
             && week(now)? == week(last.checked_at)?
             && last.retro.matches(retro)
             && last.marker.matches(marker)
-            // 只有对象才能按活动 id 读到参与标记，缺失与非对象均无参与记录。
             && match (&last.participated, &participated) {
                 (Some(a), Some(b)) => a.matches(b),
                 (None, None) => true,
@@ -456,10 +446,6 @@ pub fn prepare_refresh(
     Ok(prepared)
 }
 
-/// 成功签到后的自然补充，自包含 refresh；满仓保留机会，实际补入后才置 supplement=true。
-///
-/// 低等级数量由等级 cap 限定，领取量不超过 RetroCoinPerWeek 和剩余储存空间。
-/// 已有超上限库存不截断。调用方必须保证本次确实领取了每日签到奖励。
 pub fn claim_on_checkin(
     state: &mut PlayerState,
     pkg: &Package,

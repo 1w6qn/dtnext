@@ -197,7 +197,6 @@ fn record_medals(
     Ok(())
 }
 
-/// 各期单独判定模板和目标值，按表顺序返回本次达成的勋章，再追加集齐章。
 pub(in crate::multiplayer) fn settle(
     state: &mut PlayerState,
     package: &Package,

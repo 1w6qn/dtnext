@@ -1,5 +1,3 @@
-//! 有限大小的动态活动 BSON 文档，来源为 activity_table.DynActs。
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use dtnext_data::Package;

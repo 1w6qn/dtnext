@@ -1,5 +1,3 @@
-//! 奖励定义、入账前的转换与响应合并。实际入账由规则入口负责。
-
 use dtnext_data::{List, Package, Record};
 
 mod replication;
@@ -8,10 +6,8 @@ pub use replication::{
     positive_replication_exchange, replicate_furniture, replication_entries, split_furniture,
 };
 
-/// 物品类型枚举名（item_table 里 ItemType 字段引用它）。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 
-/// 发放出去的物品（响应里的 items 元素，字段对齐客户端 ItemBundle）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GrantedItem {
     pub id: String,
@@ -26,7 +22,6 @@ impl GrantedItem {
     }
 }
 
-/// 内容包物品类型枚举；未知值沿用奖励定义的 MATERIAL 缺省。
 pub fn item_type_name(package: &Package, value: i64) -> String {
     package
         .enum_name(ITEM_TYPE_ENUM, value)
@@ -34,7 +29,6 @@ pub fn item_type_name(package: &Package, value: i64) -> String {
         .to_string()
 }
 
-/// 一条奖励定义（`MissionTable` 的 `MissionDisplayRewards` / `ItemBundle` 同形）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct RewardBundle {
     pub id: String,
@@ -103,7 +97,6 @@ impl RewardBundle {
         Ok(out)
     }
 
-    /// 按内容包顺序解码 ItemBundle 列表，跳过非表项。
     pub fn from_list(package: &Package, list: List<'_>) -> Vec<Self> {
         let mut out = Vec::with_capacity(list.len());
         for index in 0..list.len() {
@@ -115,7 +108,6 @@ impl RewardBundle {
     }
 }
 
-/// 一次实际发货的汇总，以及保留逐次干员获取结果的 ItemGet/RewardItemModel 明细。
 #[derive(Debug, Clone, Default)]
 pub struct GrantOutcome {
     pub items: Vec<GrantedItem>,
@@ -131,7 +123,6 @@ pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
     }
 }
 
-/// 合并两组响应条目。
 pub fn merge_items(dst: &mut Vec<GrantedItem>, src: Vec<GrantedItem>) {
     for item in src {
         merge_item(dst, item);

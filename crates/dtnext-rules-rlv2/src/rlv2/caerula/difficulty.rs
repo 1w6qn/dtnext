@@ -1,4 +1,3 @@
-//! 水月与深蓝之树常规行动的累进难度。
 use super::super::*;
 
 use super::super::caerula_progress::{THEME, display, run_development};

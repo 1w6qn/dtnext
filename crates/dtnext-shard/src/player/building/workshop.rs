@@ -1,5 +1,3 @@
-//! 加工产出、家具分解和 DIY 投影。
-
 use super::PlayerWorker;
 use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
 use dtnext_contract::{errors, response};
@@ -36,7 +34,6 @@ impl PlayerWorker {
         ))
     }
 
-    /// /building/upgradeDiyLevel（刷 event.building，不扣费）。
     pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
         let outcome =
             dtnext_rules::upgrade_diy_level(&mut self.player, now).map_err(anyhow_to_shard)?;
@@ -48,7 +45,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_diy_level_body))
     }
 
-    /// /building/workshopDecomposition。
     pub(crate) fn workshop_decomposition_response(
         &mut self,
         furni_id: &str,
@@ -82,7 +78,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::workshop_decomposition_body(&results, part.as_bytes())))
     }
 
-    /// /building/saveDiyPresetSolution。
     pub(crate) fn save_diy_preset_solution_response(
         &mut self,
         payload: &serde_json::Value,
@@ -100,7 +95,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::save_diy_preset_solution_body))
     }
 
-    /// /building/changeDiySolution。
     pub(crate) fn change_diy_solution_response(
         &mut self,
         now: i64,
@@ -126,7 +120,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_diy_solution_body))
     }
 
-    /// /building/changeBGM：未知或锁定音乐保持本机原有 400 拒绝响应格式。
     pub(crate) fn change_bgm_response(
         &mut self,
         now: i64,

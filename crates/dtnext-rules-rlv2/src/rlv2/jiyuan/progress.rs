@@ -1,4 +1,3 @@
-//! 界园常规行动、游览者列表与深入探索的局外进度。
 use super::super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 

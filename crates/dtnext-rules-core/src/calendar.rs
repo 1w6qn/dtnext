@@ -14,7 +14,6 @@ pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, (doy - (153 * mp + 2) / 5 + 1))
 }
 
-/// 公历日期 → 1970-01-01 起的天数。
 pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = year - if month <= 2 { 1 } else { 0 };
     let era = year.div_euclid(400);

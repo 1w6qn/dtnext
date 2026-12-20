@@ -1,5 +1,3 @@
-//! 候选状态的共享与隔离。
-
 use std::sync::{Arc, Weak};
 
 use crate::{Obj, PlayerState, Raw, Val};
@@ -66,9 +64,7 @@ impl PlayerState {
         Some(ObjectStamp(Arc::downgrade(obj)))
     }
 
-    /// 准备一次可回滚的业务操作；保留版本、delta 和持久化脏位，写入互不影响。
     /// 调用方必须先完成校验/持久化，再用准备好的状态替换原状态。
-    /// 已解析的分区直接共享槽树，未解析的分区共享原始字节。
     pub fn fork(&self) -> Self {
         Self {
             parts: self.parts.clone(),

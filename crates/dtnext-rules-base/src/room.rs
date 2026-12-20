@@ -1,6 +1,3 @@
-//! 换班前按旧速度推进制造、贸易和训练，写入排班后先处理「患难之交」，再重算心情与速度。
-//! 派驻以 roomSlots 的 charInstIds 为准，训练室另需同步 trainer 和 trainee。
-
 use std::collections::HashSet;
 
 use dtnext_data::Package;
@@ -10,20 +7,12 @@ use serde_json::Value;
 use crate::mood::read_building_ap;
 use crate::RuleError;
 
-/// 房间容量所在表与容器字段（manifest 里的字段名）。
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const ROOMS_FIELD: &str = "Rooms";
-/// 训练室类型名（房间 slot 的 roomId 取值）。
 pub const TRAINING_ROOM: &str = "TRAINING";
-/// 宿舍（「患难之交」心情互换只在宿舍换班时触发）。
 pub const DORMITORY_ROOM: &str = "DORMITORY";
-/// 训练室房间记录容器（building.rooms.TRAINING）。
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 
-/// 读房间某一级的进驻上限。
-///
-/// 数据路径：building_data.Rooms[roomId].Phases[level-1].MaxStationedNum。
-/// 房间/等级/字段缺失时返回 None（调用方不做上限校验）。
 pub fn room_capacity(package: &Package, room_id: &str, level: i64) -> Option<i64> {
     if level < 1 {
         return None;
@@ -37,16 +26,12 @@ pub fn room_capacity(package: &Package, room_id: &str, level: i64) -> Option<i64
 /// 派驻被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignReject {
-    /// 房间槽位不存在（客户端持有过期布局）。
     UnknownRoomSlot,
     InvalidRoom,
     InvalidInstance { inst_id: i64 },
     DuplicateInstance { inst_id: i64 },
-    /// 进驻人数超过房间等级上限。
     OverCapacity { assigned: i64, capacity: i64 },
-    /// 干员已有在训或待领取的计划，不能移出该训练位。
     TrainingLocked { inst_id: i64 },
-    /// 新入训练位的干员不在本级专精候选中。
     TraineeNotEligible { inst_id: i64 },
 }
 
@@ -100,19 +85,12 @@ fn validate_assignment(
     None
 }
 
-/// 一次派驻的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AssignOutcome {
-    /// 是否真的改了状态（同值写入为 false，不产生 delta）。
     pub changed: bool,
-    /// 业务拒绝原因；Some 时 changed 必为 false。
     pub reject: Option<AssignReject>,
 }
 
-/// 派驻干员到房间槽位。
-///
-/// `now` 用于先把旧速度的生产区间结算到请求时刻，禁止换班后追溯套用新速度。
-/// package 为 None（没有内容包）时跳过上限校验且只能结算训练，其余语义不变。
 pub fn assign_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -120,7 +98,6 @@ pub fn assign_char(
     room_slot_id: &str,
     char_inst_ids: &[i64],
 ) -> Result<AssignOutcome, RuleError> {
-    // 快照当前房间槽位（48 项，值很小）；后续写操作走单路径 delta。
     let slots = state
         .get(&["building", "roomSlots"])
         .and_then(|value| value.as_object().cloned())
@@ -186,7 +163,6 @@ pub fn assign_char(
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut changed = false;
 
-    // 先从所有房间清掉这些干员（置 -1），避免同一位干员被两个房间同时派驻。
     if !wanted.is_empty() {
         for (slot_key, slot_value) in &slots {
             // 目标房间随后整体覆盖，不需要先清（避免同值重复写入导致非幂等）。
@@ -218,7 +194,6 @@ pub fn assign_char(
         }
     }
 
-    // 整体写入目标房间的干员列表（保留客户端给的空位 -1）。
     let list: Vec<Value> = char_inst_ids.iter().map(|id| Value::from(*id)).collect();
     if state.set_value(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
@@ -227,12 +202,10 @@ pub fn assign_char(
         changed = true;
     }
 
-    // 训练室：同步 trainer/trainee 结构（客户端据 state 渲染训练进度）。
     if !tracked && room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
         changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
     }
 
-    // 宿舍「患难之交」：满心情进驻者与前一位互换心情（官方在换班后、重算档位前做）。
     if room_id == DORMITORY_ROOM {
         let previous = slot_members(slots.get(room_slot_id));
         count_dorm_entries(state, package, now, &previous, char_inst_ids)?;
@@ -245,7 +218,6 @@ pub fn assign_char(
         }
     }
 
-    // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
     crate::accrue::refresh_staffing(state, package, now)?;
 
     Ok(AssignOutcome {
@@ -254,7 +226,6 @@ pub fn assign_char(
     })
 }
 
-/// 找出「正在训练且出现在本次派驻列表里」的干员。
 fn training_lock_conflict(state: &mut PlayerState, char_inst_ids: &[i64]) -> Option<i64> {
     let rooms = state.get(&["building", "rooms", TRAINING_ROOMS_FIELD])?;
     for room in rooms.as_object()?.values() {
@@ -299,12 +270,10 @@ fn tracked_training_conflict(state: &mut PlayerState, slot: &str, ids: &[i64]) -
     })
 }
 
-/// 把拥有所有权的路径段转成借用切片（set_value 只接受 &[&str]）。
 fn as_path(segments: &[String]) -> Vec<&str> {
     segments.iter().map(String::as_str).collect()
 }
 
-/// 训练室换人：trainer = 列表第 1 位，trainee = 列表第 2 位（对齐参考实现）。
 fn sync_training_room(
     state: &mut PlayerState,
     room_slot_id: &str,
@@ -322,7 +291,6 @@ fn sync_training_room(
             field.to_string(),
         ]
     };
-    // trainer：只有 charInstId 与 state。
     let trainer_path = path("trainer", "charInstId");
     changed |= state.set_value(&as_path(&trainer_path), Value::from(trainer))?;
     let trainer_state_path = path("trainer", "state");
@@ -331,7 +299,6 @@ fn sync_training_room(
         Value::from(if trainer > 0 { 3 } else { 0 }),
     )?;
 
-    // trainee：charInstId / targetSkill / speed / state（processPoint 只在新建时补 0）。
     let existing = state.get(&[
         "building",
         "rooms",
@@ -359,10 +326,8 @@ fn sync_training_room(
     Ok(changed)
 }
 
-// 指定名单时直接排班，仅给槽位时自动选组，空请求按槽位键顺序处理全基建。
-// 自动选组比较 clamp(ap / FULL_AP, 0, 1) 的平均值，排除训练位和涣散干员，平手取前组。
+// 仅指定槽位时自动选组，空请求覆盖全基建。平均心情比例相同取靠前的组。
 
-/// 心情满值（与 accrue::MAX_CHAR_AP 同值，单位 AP）。
 pub const FULL_AP: i64 = 8_640_000;
 const TIMED_AUTO_PRESET: &[&str] = &["building", "timedAutoPresetSince"];
 const DORM_ENTRY_ORDER: &[&str] = &["building", "dormEntryOrderSince"];
@@ -483,18 +448,14 @@ fn with_current_preset_mood<T>(
     Ok(outcome)
 }
 
-/// 一次批量换班的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BatchOutcome {
     /// 排班实际变化的干员数（按槽位逐位比较，缺位与 -1 等价）。
     pub changed_count: usize,
-    /// 发生变化的 roomSlotId（按处理顺序）。
     pub changed_slots: Vec<String>,
-    /// 是否空体全局自动模式。
     pub auto: bool,
 }
 
-/// 批量换班：显式列表 / 单房间自动 / 空体全局自动。
 pub fn batch_change_work_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -523,7 +484,6 @@ fn apply_batch_change_work_char(
     let mut targets: Vec<(String, Vec<i64>)> = Vec::new();
     match (room_slot_id, char_inst_ids) {
         (None, _) => {
-            // 空体全局自动：所有房间，按槽位名排序保证确定性。
             let mut keys: Vec<String> = slots.keys().cloned().collect();
             keys.sort();
             let training = preset_exclusions(state);
@@ -568,7 +528,6 @@ fn apply_batch_change_work_char(
     if targets.is_empty() {
         return Ok((BatchOutcome { auto: room_slot_id.is_none(), ..BatchOutcome::default() }, false));
     }
-    // 先按旧速度结算，再批量改排班。
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = BatchOutcome {
         auto: room_slot_id.is_none(),
@@ -580,7 +539,6 @@ fn apply_batch_change_work_char(
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
             continue;
         }
-        // 先把这些干员从其它房间清成 -1（目标房间随后整体覆盖）。
         let wanted: HashSet<i64> = target.iter().copied().filter(|id| *id > 0).collect();
         let current_slots = room_slots(state);
         for other in current_slots.keys() {
@@ -624,7 +582,6 @@ fn apply_batch_change_work_char(
     Ok((outcome, applied))
 }
 
-/// 当前 roomSlots 快照（键 → 槽位对象）。
 fn room_slots(state: &mut PlayerState) -> serde_json::Map<String, serde_json::Value> {
     state
         .get(&["building", "roomSlots"])
@@ -632,7 +589,6 @@ fn room_slots(state: &mut PlayerState) -> serde_json::Map<String, serde_json::Va
         .unwrap_or_default()
 }
 
-/// 把 wanted 里的干员从某个房间槽位置成 -1。返回是否发生变化。
 fn clear_ids_from_slot(
     state: &mut PlayerState,
     room_slot_id: &str,
@@ -668,7 +624,6 @@ fn clear_ids_from_slot(
     Ok(changed)
 }
 
-/// 逐位比较排班：缺位与 -1 等价（对齐参考实现 changedCount 口径）。
 fn positional_changes(before: &[serde_json::Value], after: &[i64]) -> usize {
     let len = before.len().max(after.len());
     (0..len)
@@ -727,7 +682,6 @@ fn already_working(state: &mut PlayerState, slot: &str, members: &[i64]) -> bool
         == members.iter().copied().filter(|id| *id > 0).collect()
 }
 
-/// 房间预设队列里"心情比例最高"的一组；没有队列 / 全被排除时返回 None。
 fn pick_highest_ap_preset(
     state: &mut PlayerState,
     room_slot_id: &str,
@@ -801,18 +755,14 @@ fn pick_highest_ap_preset(
     best
 }
 
-// 原生请求无业务字段；显式干员列表为兼容入口。现行规则参照 PRTS《罗德岛基建》
-// 批量编辑以及「相见欢」锁位公告：可用床位优先选低心情干员，满心情者仅在
-// 指定床位被替换时离开。床位按氛围优先、楼层靠上、位置靠前排列。
+// 原生空请求按 PRTS《罗德岛基建》及「相见欢」锁位公告安排休息。满心情者仅在床位被替换时离开。
 
-/// 一次批量休息的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestOutcome {
     /// 被从岗位上清下来的占位数（同一干员占多个位置会多次计数）。
     pub removed: usize,
     /// 被安排进宿舍床位的干员数（含满心情让位后的重新入住）。
     pub filled: usize,
-    /// 是否发生了任何状态变化。
     pub changed: bool,
 }
 
@@ -825,7 +775,6 @@ fn locked_rest_seats(state: &mut PlayerState, slot: &str) -> Vec<bool> {
     }
 }
 
-/// 原生空请求自动安排未进驻、心情未满的干员，按心情从低到高排入可用宿舍位。
 pub fn batch_rest_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -841,7 +790,6 @@ pub fn batch_rest_char(
         HashSet::new()
     };
 
-    // 1) 显式列表：把这些人从所有房间清成 -1。
     if let Some(list) = char_inst_ids {
         let wanted: HashSet<i64> = list
             .iter()
@@ -885,7 +833,6 @@ pub fn batch_rest_char(
         }
     }
 
-    // 自动休整：未进驻且心情未满，旧版本只选心情耗尽者。
     let slots = room_slots(state);
     let mut occupied: HashSet<i64> = HashSet::new();
     for slot in slots.values() {
@@ -1014,26 +961,19 @@ pub fn batch_rest_char(
     Ok(outcome)
 }
 
-/// 宿舍是否被锁定（`dnExt.building.presetQueues[slotId].locked`，私服扩展字段）。
 fn preset_queue_locked(state: &mut PlayerState, room_slot_id: &str) -> bool {
     crate::ext::ext_get(state, &["building", "presetQueues", room_slot_id, "locked"])
         .and_then(|value| value.as_bool())
         .unwrap_or(false)
 }
 
-/// 一次「使用预设队列」的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsePresetOutcome {
-    /// 是否真的应用了一组预设（no-op 时为 false）。
     pub applied: bool,
-    /// 被应用的干员组（逐位，含 -1 空位；no-op 时为空）。
     pub char_inst_ids: Vec<i64>,
 }
 
-/// 按客户端 index 应用指定预设；省略 index 保留旧自动换班模式。
-///
-/// 无效索引、损坏队列、未知/重复干员或训练位冲突均在结算前拒绝，不产生状态变化。
-/// 容量与派驻副作用复用 assign_char；显式选择不按心情高低替换成其它队列。
+/// 省略 index 时才按心情自动选组。显式选择无效时须在结算前拒绝。
 pub fn use_one_preset_queue_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1089,7 +1029,6 @@ pub fn use_one_preset_queue_at(
     })
 }
 
-/// 自动换班入口：应用房间预设队列里心情比例最高的一组。
 pub fn use_one_preset_queue(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1123,9 +1062,7 @@ fn apply_auto_preset_queue(
         return Ok(UsePresetOutcome::default());
     }
     let wanted: HashSet<i64> = group.iter().copied().filter(|id| *id > 0).collect();
-    // 先按旧速度结算，再应用预设队列。
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
-    // 先把这个组里的干员从其它房间清位（键名排序，回放确定性）。
     let slots = room_slots(state);
     let mut slot_ids: Vec<String> = slots.keys().cloned().collect();
     slot_ids.sort();
@@ -1135,7 +1072,6 @@ fn apply_auto_preset_queue(
         }
         clear_ids_from_slot(state, slot_id, &wanted)?;
     }
-    // 再整体写入目标房间（同值 set_value 不会标脏）。
     state.set_value(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
         serde_json::Value::Array(group.iter().copied().map(serde_json::Value::from).collect()),
@@ -1163,18 +1099,13 @@ fn apply_auto_preset_queue(
 
 // 官服 presetQueue 只存干员组数组，不含名称或锁定标记。
 
-/// 一次预设队列增删改的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresetQueueOutcome {
-    /// 槽位/房间对象/参数都合法、操作确实执行（越界索引算未执行）。
     pub applied: bool,
-    /// 队列内容真的变了（同值写入不标脏，delta 里不会出现该分区）。
     pub changed: bool,
-    /// 操作后的队列长度。
     pub queue_len: usize,
 }
 
-/// 追加一个预设队列（/building/addPresetQueue）。
 pub fn add_preset_queue(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1222,7 +1153,6 @@ pub fn add_preset_queue(
     })
 }
 
-/// 删除指定下标的预设队列（/building/deletePresetQueue）。
 pub fn delete_preset_queue(
     state: &mut PlayerState,
     room_slot_id: &str,
@@ -1263,7 +1193,6 @@ fn valid_preset_members(
         && validate_assignment(state, package, &slot, ids).is_none()
 }
 
-/// 覆盖指定下标的预设队列（/building/editPresetQueue）。
 pub fn edit_preset_queue(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1304,7 +1233,6 @@ pub fn edit_preset_queue(
     })
 }
 
-/// 槽位的房间类型（roomSlots[slot].roomId）；空串/缺失返回 None。
 fn preset_room_type(state: &mut PlayerState, room_slot_id: &str) -> Option<String> {
     let room_id = state
         .get(&["building", "roomSlots", room_slot_id, "roomId"])?
@@ -1316,7 +1244,6 @@ fn preset_room_type(state: &mut PlayerState, room_slot_id: &str) -> Option<Strin
     Some(room_id)
 }
 
-/// 房间对象里的预设队列（不存在时按空队列处理）；房间对象本身缺失时返回 None（= no-op）。
 fn read_preset_queue(
     state: &mut PlayerState,
     room_type: &str,
@@ -1333,7 +1260,6 @@ fn read_preset_queue(
     )
 }
 
-/// 写回预设队列；同值不标脏。
 fn write_preset_queue(
     state: &mut PlayerState,
     room_type: &str,
@@ -1351,7 +1277,6 @@ fn write_preset_queue(
     Ok(true)
 }
 
-/// 当前排班（roomSlots[slot].charInstIds），缺失按空列表。
 fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
     state
         .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
@@ -1365,7 +1290,6 @@ fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// 干员组 → JSON 数组（整数直写）。
 fn ids_to_json(ids: &[i64]) -> serde_json::Value {
     serde_json::Value::Array(ids.iter().map(|id| serde_json::Value::from(*id)).collect())
 }

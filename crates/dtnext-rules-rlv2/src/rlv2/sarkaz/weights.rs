@@ -45,7 +45,6 @@ pub(in crate::rlv2) fn alchemy_rare_tier(rng: &mut SeededRng) -> i64 {
 pub(in crate::rlv2) struct BattleDrops {
     pub(in crate::rlv2) fragment_count: usize,
     pub(in crate::rlv2) idea: bool,
-    /// 同一藏品奖励组内的备选项稀有度。
     pub(in crate::rlv2) relic_tiers: Vec<i64>,
 }
 

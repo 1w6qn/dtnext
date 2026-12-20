@@ -1,5 +1,3 @@
-//! 线索、访客、信赖与副手报告。
-
 use crate::player_ops::building::ClueOp;
 use super::PlayerWorker;
 use dtnext_rules::building_report::assist_report_read;
@@ -9,7 +7,6 @@ use dtnext_data::Package;
 use dtnext_rules::ClueConstants;
 
 impl PlayerWorker {
-    /// /building/visitBuilding（返回完整响应体）。
     pub(crate) fn visit_building_response(
         &mut self,
         now: i64,
@@ -219,7 +216,6 @@ impl PlayerWorker {
         }
     }
 
-    /// /building/gainIntimacy。
     pub(crate) fn gain_intimacy_response(
         &mut self,
         now: i64,
@@ -251,7 +247,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::gain_intimacy_body))
     }
 
-    /// /building/gainAllIntimacy。
     pub(crate) fn gain_all_intimacy_response(&mut self, now: i64, basic_favor_per_day: i64) -> ShardResult {
         let package = self.package.as_deref();
         let outcome = dtnext_rules::intimacy::with_favor_claim_window(
@@ -290,7 +285,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// /building/gainAssistIntimacy。
     pub(crate) fn gain_assist_intimacy_response(
         &mut self,
         now: i64,
@@ -320,7 +314,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())))
     }
 
-    /// /building/confirmPrivateDormIntimacy（抬到上限）。
     pub(crate) fn confirm_private_dorm_intimacy_response(
         &mut self,
         char_inst_id: i64,
@@ -345,14 +338,8 @@ impl PlayerWorker {
         )))
     }
 
-    /// /building/getAssistReport（自身基建最近 4 个游戏日的副手报告）。
-    ///
-    /// 时间桶对齐官服抓包（tmp/off2/…/assistReport.json）：当天 04:00 日界起，连续 -1/-2/-3 天。
-    /// 官服实测报告日内冻结：日内结算只累计进 `cur`，读端返回的都是**已结束**游戏日的桶
-    /// （`boundary(now)` = 刚结束那一天的桶）。制造 `itemId→{count,time}`（time 为累计生产秒）、
-    /// 贸易 `4001→{count,order}`、副手 `favorChange:[before,after]`；缺桶返回空对象/空数组（不伪造历史）。
+    /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
     pub(crate) fn get_assist_report_response(&mut self, now: i64) -> ShardResult {
-        // 官服 assistReport 的 favorChange 上限即 FavorTable.maxFavor（25570）。
         let reports = assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR);
         let reports = serde_json::to_vec(&reports).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();

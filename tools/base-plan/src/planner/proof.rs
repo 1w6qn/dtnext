@@ -84,7 +84,6 @@ fn filter_joint_factory_batches(projections: &[Option<work::ImprovementPair>], m
     bits
 }
 
-
 fn combine_factory_floors(
     previous: Option<Vec<Option<Vec<i64>>>>, actual: Option<&[Option<Vec<i64>>]>,
 ) -> Option<Vec<Option<Vec<i64>>>> {
@@ -260,8 +259,7 @@ impl Frame {
                 }
             }
         }
-        // Fix factory seats before support-room digits so a factory prefix can
-        // rule out all later staff choices. Keep old cursors in their own order.
+        // 工厂前缀可排除全部辅助房后缀，已有游标仍须使用原顺序。
         match order {
             1 => rooms.sort_by_key(|r| r.production),
             2 => rooms.sort_by_key(|r| !r.manufacturing),
@@ -545,8 +543,7 @@ impl Frame {
             self.done = true;
         }
         'candidate: while !self.done {
-            // A large prefix-only skip can run for much longer than one
-            // simulation. Keep its unvisited cursor, never finish the frame.
+            // 前缀跳过也可能超时，必须保留未访问的游标。
             if expired(deadline) { return None; }
             if self.outside_cell() { self.done = true; break; }
             if let Some(recipes) = &self.gold_recipes {
@@ -579,10 +576,7 @@ impl Frame {
             }
             let rank_reference = trajectory.and_then(|(_, _, reference)| reference);
             let local_rank = active_mask.and_then(|i| recipe_ranks.or_else(|| self.recipe_cases.as_ref().map(|c| c.ranks.as_slice()))?.get(i).copied().flatten());
-            // Before staffing, generated nonzero choice digits are distinct
-            // forced strategy/formula changes. A different positive occupant
-            // also requires a changed action in its *destination* room;
-            // moving a worker cannot populate another room's seat for free.
+            // 非零策略和配方各占一次操作。调入干员还须在目标房执行换人。
             let mut necessary_changes = if self.choices_first {
                 self.digits[..self.choices.len()].iter().filter(|&&d| d != 0).count()
             } else { 0 };
@@ -1492,8 +1486,6 @@ pub(super) fn run(
         .as_ref()
         .map(|e| e.ceiling(model, &initial, visits[0], shifts, seconds[0], true, None));
     if let Some(preparation) = preparation.as_ref() {
-        // Read-only math for the same bound input, not imported closures,
-        // witnesses or any other state from a previous cell.
         if preparation.recipe_diagnostics.borrow().is_none() {
             if let Some(rows) = ceiling.as_ref().and_then(|root| root.recipe_cases.as_ref())
                 .and_then(|cases| cases.final_by_opening.as_ref())
@@ -1853,9 +1845,8 @@ pub(super) fn run(
     let mut per_shift = vec![0usize; shifts.len()];
     let mut warm = None;
     let mut projections = 0;
-    // 单班满座排列已超过限额时，优先试算跨班方案。小树保持原有评估次数。
     let n = pool.len() - 1;
-    let permutations = (0..seat_count.min(n)).fold(1usize, |v, i| v.saturating_mul(n - i));
+    let single_shift_permutations = (0..seat_count.min(n)).fold(1usize, |v, i| v.saturating_mul(n - i));
     let allowance = if scoped {
         0
     } else if limit == 0 {
@@ -1863,27 +1854,25 @@ pub(super) fn run(
     } else {
         (limit / 2).min(512)
     };
-    let large = permutations > limit.max(20_000);
+    let large_search = single_shift_permutations > limit.max(20_000);
     let unique_zero_actions = budget == 0
         && options.orundum.is_none()
         && options.end_gold_reserve.is_none_or(|r| r <= model.reserve);
     let guide_eligible = !resume && deadline.is_none()
         && !unpruned
         && !checking
-        && large
+        && large_search
         && cap == usize::MAX
         && shifts.iter().all(|s| s.can_plan())
         && unique_zero_actions;
-    let seed_closes = ceiling
+    let seed_reaches_ceiling = ceiling
         .as_ref()
         .zip(incumbent.best.as_ref())
         .is_some_and(|(bound, best)| bound.rank <= model.rank(best, true));
-    // If the basic schedule already saturates the resource cap, avoid
-    // building expensive heuristic station teams at all.
     let mut first_witness_evaluations = 0;
     let mut zero_action_split = false;
-    if !resume && (large || checking)
-        && !seed_closes
+    if !resume && (large_search || checking)
+        && !seed_reaches_ceiling
         && unique_zero_actions
         && allowance >= shifts.len()
         && ceiling.is_some()
@@ -1904,9 +1893,7 @@ pub(super) fn run(
             first_witness_evaluations += 1;
             state = frame.evaluate(model, first, shift, budget)?;
         }
-        // Any other canonical route necessarily executes a start action.
-        // Separate the exact zero-action rank from the optimistic bound for
-        // routes that have at least one action, including all the tie-breaks.
+        // 只有一条零动作路径，其余路径的动作数下界为 1，平分时也适用。
         if zero_resolved {
             let bound = ceiling.as_mut().unwrap();
             let mut upper = bound.rank;

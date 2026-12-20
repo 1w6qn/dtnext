@@ -1,4 +1,3 @@
-//! 干员技能、外观、职业切换、潜能与语音设置。
 use dtnext_data::{Package, Record};
 pub use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, SKINS_CONTAINER,
@@ -16,15 +15,12 @@ use serde_json::{Map, Value};
 use crate::RuleError;
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
-/// 满潜私人信件的物品类型；具体 ID 通过 FullPotentialCharacters 绑定干员。
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
-/// 潜能上限兜底（官方 MaxPotentialLevel 恒为 5）。
 const DEFAULT_MAX_POTENTIAL: i64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CharOutcome {
     pub changed: bool,
-    /// boostPotential 的业务结果字段（参考实现恒回 1）。
     pub result: i64,
     /// 参与操作的干员实例（日志用，-1 = 列表型端点）。
     pub char_inst_id: i64,
@@ -114,7 +110,6 @@ pub(crate) fn skill_upgrade_plan(
     })
 }
 
-/// /charBuild/setDefaultSkill：设置默认技能（-1 = 无默认技能）。
 pub fn set_default_skill(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -158,7 +153,6 @@ pub fn set_default_skill(
     })
 }
 
-/// /charBuild/upgradeSkill：主技能等级 1→7（逐档累计材料）。
 pub fn upgrade_skill(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -182,12 +176,9 @@ pub fn upgrade_skill(
     if target_level < 2 || target_level <= current {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    // 上限校验提前做：AllSkillLvlup 长度 = 可升级档位数（6 → 最高 7 级）。
     let Some(plan) = skill_upgrade_plan(package, &char_id, current, target_level) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    // 精英化前置：逐档校验目的等级的 UnlockCond.Phase。数据实测（2.7.71）：
-    // 技能 2/3/4 级需 PHASE_0，5/6/7 级需 PHASE_1 ⇒ E0 干员最高只能升到 4 级。
     let evolve_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
     if plan
         .phase_needs
@@ -217,7 +208,6 @@ pub fn upgrade_skill(
     Ok(CharOutcome::done(char_inst_id))
 }
 
-/// /charBuild/changeCharSkin：换装（默认皮/精二皮/已持有皮肤三种口径）。
 pub fn change_char_skin(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -265,8 +255,7 @@ pub(crate) fn eligible_template_notices(state: &mut PlayerState, package: &Packa
     let Some(chars) = package.keys(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER) else { return Vec::new() };
     let mut result = Vec::new();
     for char_id in chars {
-        // 通知仅需两个标量，不能为每次账号同步物化全队的技能、装备与皮肤。
-        // 保留存档顺序和原始键（可能是 "001"）；首个可解析键若非正数仍跳过此干员。
+        // 同步时避免物化全队技能、装备与皮肤。保留原始键（如 "001"）及存档顺序。
         let Some((inst, key)) = state.find_map_str_field(&["troop", "chars"], "charId", |key, id| {
             if id != char_id { return None; }
             Some((key.parse::<i64>().ok()?, key.to_owned()))
@@ -284,8 +273,7 @@ pub(crate) fn eligible_template_notices(state: &mut PlayerState, package: &Packa
     result
 }
 
-/// /charBuild/changeCharTemplate：切换异格模板（空串/自身 charId = 切回基础形态）。
-/// 专精进行中或待领取时禁止换职业，以免训练目标随 currentTmpl 改变。
+// 专精进行中或待领取时不能换职业，否则训练目标会随 currentTmpl 改变。
 pub fn change_char_template(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -553,7 +541,6 @@ pub fn boost_potential(
         return Ok(CharOutcome::empty(char_inst_id));
     }
     if full_voucher {
-        // 启封时一并消耗这名干员剩余的个人信物。
         for token in personal_tokens {
             let count = prepared.inventory_count(token);
             if count > 0 {
@@ -578,7 +565,6 @@ fn validate_voice_language(voice_lan: &str) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// /charBuild/setCharVoiceLan：先校验整批实例及其可用语种，再应用，不能部分写入。
 pub fn set_char_voice_lan(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -607,7 +593,6 @@ pub fn set_char_voice_lan(
     })
 }
 
-/// /charBuild/batchSetCharVoiceLan：全局语音设置（全体实例 + status + npcAudio）。
 pub fn batch_set_char_voice_lan(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -650,7 +635,6 @@ pub fn batch_set_char_voice_lan(
     })
 }
 
-/// /char/changeMarkStar：按 charId 设置星级标记（请求键 set，兼容 chrIdDict）。
 pub fn change_mark_star(
     state: &mut PlayerState,
     marks: &Map<String, Value>,

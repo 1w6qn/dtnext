@@ -1,5 +1,3 @@
-//! 循心觅迹的术法、查访和活动进度。
-
 mod answers;
 mod content;
 mod drops;

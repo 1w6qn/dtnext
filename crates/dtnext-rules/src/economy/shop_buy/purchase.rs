@@ -32,7 +32,6 @@ pub enum ShopPurchase {
 }
 
 impl ShopPurchase {
-    /// 家具组按请求顺序逐件检查停销，商品归组及数量由购买规则校验。
     pub fn check_goods<E>(&self, mut check: impl FnMut(&str) -> Result<(), E>) -> Result<(), E> {
         match self {
             Self::FurniGroup { goods, .. } => {

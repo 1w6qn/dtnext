@@ -1,7 +1,4 @@
-//! 运行期 schema：内容包 schema.json 的只读视图（类字段表 + 枚举名表）。
-//!
-//! 由 tools/data-package 的 index 子命令从官方 fbs-schemas 合并落盘，运行期只读、
-//! 不解析 FlatBuffers 描述文件。字段的 slot 是 vtable 字节偏移（4/6/8...）。
+//! 字段 slot 是 vtable 的字节偏移量，从 4 开始，步长为 2。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,7 +7,6 @@ use anyhow::{bail, Context, Result};
 
 use crate::fbo;
 
-/// 字段的读取形态（决定读几个字节 / 怎么跳）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Str,
@@ -19,9 +15,7 @@ pub enum Kind {
     F64,
     /// 整数，参数为字节宽度（1/2/4/8）。
     Int(u8),
-    /// 子表（uoffset）。
     Table,
-    /// 子表数组（uoffset 数组）。
     VecTable,
     VecStr,
     VecF32,
@@ -366,14 +360,11 @@ impl Schema {
         self.enums.len()
     }
 
-    /// 按枚举类名 + 整数值取成员名（如 Torappu_ItemType 的 23 → AP_SUPPLY）。
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {
         self.enums.get(enum_name)?.name(value)
     }
 }
 
-/// 把 schema 里的类型串转成读取形态。
-///
 /// 官方抽取器把 int / enum / uint 统一写成 "enum"，把 long 写成 "long"；
 /// 其余保持 FlatBuffers 原生写法。
 pub fn parse_kind(ty: &str) -> (Kind, Option<String>) {

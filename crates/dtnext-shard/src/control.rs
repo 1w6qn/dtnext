@@ -1,18 +1,19 @@
 use crate::*;
 
-/// 管理面输入校验：uid / 分区键不能为空，长度上限 64 字符。
+const MAX_CONTROL_TOKEN_CHARS: usize = 64;
+const MAX_RAW_PARTITION_BYTES: usize = 1024 * 1024;
+
 pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Result<(), ControlError> {
     if value.is_empty() {
         return Err(ControlError::new(format!("{what} must not be empty")));
     }
-    if value.chars().count() > 64 {
-        return Err(ControlError::new(format!("{what} too long (max 64 chars)")));
+    if value.chars().count() > MAX_CONTROL_TOKEN_CHARS {
+        return Err(ControlError::new(format!("{what} too long (max {MAX_CONTROL_TOKEN_CHARS} chars)")));
     }
     Ok(())
 }
 
 impl ShardWorker {
-    /// 在所属分片执行一条管理面控制命令。
     pub(super) fn handle_control(&mut self, req: ControlRequest) {
         match req {
             ControlRequest::Ping { reply } => {
@@ -175,7 +176,6 @@ impl ShardWorker {
         })))
     }
 
-    /// 读单个分区的完整 JSON 字节；分区不存在回 None，超过 1 MiB 回错误。
     fn control_read_partition(
         &mut self, uid: &str, key: &str, now: Option<i64>, timing: Option<&mut PartitionTiming>,
     ) -> ControlResult {
@@ -245,8 +245,7 @@ impl ShardWorker {
         if !player.player.append_partition_json(key, &mut out) {
             return Ok(ControlReply::Partition(None));
         }
-        // 单分区上限 1 MiB：正常分区（如 dungeon 约 263KB）不会触发，超限视为存档异常。
-        if out.len() > 1024 * 1024 {
+        if out.len() > MAX_RAW_PARTITION_BYTES {
             return Err(ControlError::new("partition too large"));
         }
         Ok(ControlReply::Partition(Some(out)))

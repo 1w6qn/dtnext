@@ -1,10 +1,4 @@
-//! 2025 ARKnoNIGHTS 评价星判定。
-//!
-//! 官方 ActivityTable.Act6FunData.StageAchievementMap 给出目标 ID/描述，
-//! StageAdditionMap.FeverCoinNum 给出各关首个收集目标。
-//! PRTS《四月辑录》2025 /《愚人节活动/2025》明确评价星独立于通关状态、
-//! 可以跨场积累；因此仅在目标本身要求通关时检查战斗结果。
-//! https://prts.wiki/w/四月辑录#2025
+// PRTS「四月辑录」2025 的评价星可跨场累积，只有目标明确要求通关时才核对战斗结果。
 
 use dtnext_data::Package;
 use serde_json::{Map, Value};
@@ -19,9 +13,7 @@ fn count(value: &Value) -> Option<i64> {
         .filter(|value| (0..=i32::MAX as i64).contains(value))
 }
 
-/// SIMPLE 类型的动作日志有固定逗号前缀；仅接受完整键，不做子串匹配。
-/// 客户端 Nodes.LogExtraBattleInfoUnsafe.Execute 使用 `{logType},{key}`；
-/// 官方 buff_template_holder 中的收集、同格、飞越和击倒目标使用固定日志键。
+// LogExtraBattleInfoUnsafe 以「类型,键」写入日志，SIMPLE 事件须完整匹配。
 fn log_count(extra: Option<&Map<String, Value>>, key: &str) -> Option<i64> {
     let extra = extra?;
     extra
@@ -61,9 +53,7 @@ fn reached_exit(extra: Option<&Map<String, Value>>, enemies: &[&str], full_hp: b
     })
 }
 
-/// 返回本场有依据达成的目标；调用方仅增补存档键，保留历史成就及其值。
-///
-/// 限时目标使用本场未取整的毫秒数，保留秒数边界精度。
+// 限时目标使用本场未取整的毫秒数，避免在秒数边界误判。
 pub(super) fn earned(
     package: &Package,
     stage: &str,
@@ -95,7 +85,6 @@ pub(super) fn earned(
         let first_collect = target.i64("SortId") == Some(1)
             && coin.is_some_and(|coin| threshold.is_some_and(|threshold| coin >= threshold));
         let objective = match id {
-            // 同场全收集并通关。
             "act6fun_achv_0102" => passed && coin.is_some_and(|coin| coin >= 9),
             // 官方 act6fun_achievement_04 在同格计时完成时记录 stay_with_char。
             "act6fun_achv_0202" => {
@@ -134,7 +123,6 @@ pub(super) fn earned(
             "act6fun_achv_s0102" => {
                 passed && log_count(extra, "kill_char").is_some_and(|count| count >= 6)
             }
-            // 抵达蓝点意味着本场通关。
             "act6fun_achv_s0202" => passed && elapsed_ms <= 50_000,
             _ => false,
         };

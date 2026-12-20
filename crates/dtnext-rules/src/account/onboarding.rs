@@ -1,4 +1,3 @@
-//! First authenticated full sync for a fresh, unseeded game role.
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
@@ -10,8 +9,7 @@ pub use crate::onboarding_phase::{mark_new, pending, started};
 
 const AMIYA: &str = "char_002_amiya";
 
-/// Older first syncs could consume onboarding without usable display data.
-/// Restore only missing defaults, without changing an existing public profile.
+// 旧档可能已完成引导却缺少展示数据，仅补默认值。
 pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
     if !started(state) {
         return Ok(());
@@ -28,8 +26,7 @@ pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> 
     user_profile::initialize_default_avatars(state, package, ts)
 }
 
-// Save repair may already have materialized the one starter. The history seeder
-// numbers from one, so invoking it on a partially populated roster is destructive.
+// 历史名单从 1 开始编号，重建会覆盖存档修复已补入的初始干员。
 fn starter_roster(state: &mut PlayerState) -> bool {
     let chars = state.object_len(&["troop", "chars"]);
     let dex = state.object_len(&["dexNav", "character"]);

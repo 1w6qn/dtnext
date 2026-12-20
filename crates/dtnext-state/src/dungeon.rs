@@ -1,5 +1,3 @@
-//! Typed ownership of native dungeon stage rows and their scalar counters.
-
 use anyhow::{bail, Result};
 use serde_json::{Map, Value};
 
@@ -74,7 +72,6 @@ impl<'stage> DungeonStageEntry<'stage> {
         self.field_value(field)?.as_i64()
     }
 
-    /// Read the wire value for a rule that historically coerces its number.
     pub fn field_value(&self, field: DungeonStageField) -> Option<&Value> {
         self.fields.get(field.wire())
     }
@@ -113,8 +110,7 @@ impl PlayerState {
         )
     }
 
-    /// Preserve the old scalar stageId write used by quest unlock without
-    /// changing which leaves the client receives in the delta.
+    /// 解锁任务只能下发 stageId 叶子，避免覆盖已有进度。
     pub fn set_dungeon_stage_id(&mut self, stage: &str) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", stage, "stageId"],
@@ -122,8 +118,7 @@ impl PlayerState {
         )
     }
 
-    /// Use this when the rule historically retains missing counters in
-    /// existing rows rather than filling them in before settlement.
+    /// 保留已有行中缺失的计数器，避免提前填入结算默认值。
     pub fn dungeon_stage_entry<'stage>(
         &mut self,
         stage: &'stage str,
@@ -135,8 +130,7 @@ impl PlayerState {
         }
     }
 
-    /// Load a row for battle, filling the same missing/invalid numeric
-    /// fields as the native default without dropping additional fields.
+    /// 只修复缺失或非法的数值，保留额外字段。
     pub fn dungeon_stage_entry_with_defaults<'stage>(
         &mut self,
         stage: &'stage str,

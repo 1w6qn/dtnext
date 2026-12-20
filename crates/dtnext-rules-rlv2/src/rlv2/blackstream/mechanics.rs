@@ -1,4 +1,3 @@
-//! RL06 地图生命周期：节点外追猎与区域推进。
 use super::super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::super::blackstream_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,

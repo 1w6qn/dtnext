@@ -1,5 +1,3 @@
-//! 危机合约的两个协议代际。场景目录在启动期加载，战斗凭证留在 dnExt。
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -14,7 +12,6 @@ use crate::{ConfigBlobs, GrantedItem, RuleError};
 mod v1;
 pub use v1::*;
 
-/// V2 节点/指标集状态：已达成待领取 / 已领取（CS NodeState.ACTIVED=1、CLAIMED=2）。
 pub const CRISIS_V2_STATE_READY: i64 = 1;
 pub const CRISIS_V2_STATE_CLAIMED: i64 = 2;
 
@@ -44,12 +41,9 @@ fn discard_obsolete_pending(
     Ok(())
 }
 
-/// 危机合约只读静态表（启动期加载一次，跨分片共享）。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisTables {
-    /// `crisis/<season>.json` 的整份文档（{ts,data,playerDataDelta}）。
     pub v1: Option<Value>,
-    /// `crisisV2/<season>.json` 的整份文档（{info,ts,playerDataDelta}）。
     pub v2: Option<Value>,
     pub v1_season: String,
     pub v2_season: String,
@@ -63,7 +57,6 @@ pub struct CrisisTables {
 }
 
 impl CrisisTables {
-    /// 两个赛季独立加载，缺失或非法 JSON 只影响对应赛季。
     pub fn from_source(
         v1_src: &ConfigBlobs,
         v2_src: &ConfigBlobs,
@@ -154,7 +147,6 @@ impl CrisisTables {
         self.v2.as_ref()?.get("info")
     }
 
-    /// V1 赛季 id（data.seasonInfo[0].seasonId）。
     pub fn v1_season_id(&self) -> String {
         self.v1_data()
             .and_then(|data| data.get("seasonInfo"))
@@ -166,7 +158,6 @@ impl CrisisTables {
             .to_string()
     }
 
-    /// V2 赛季 id（info.seasonId）。
     pub fn v2_season_id(&self) -> String {
         self.v2_info()
             .and_then(|info| info.get("seasonId"))
@@ -174,16 +165,12 @@ impl CrisisTables {
             .unwrap_or("")
             .to_string()
     }
-
-
 }
 
 fn read_season(src: &ConfigBlobs, season: &str) -> Option<Value> {
     let bytes = src.get(&format!("{season}.json"))?;
     dtnext_json::from_slice(bytes).ok()
 }
-
-// ==================== 通用 JSON/状态辅助 ====================
 
 fn abandoned(report: &Value) -> bool {
     ["giveUp", "interrupt"]
@@ -199,12 +186,10 @@ fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// 取对象子键（不存在/不是对象时返回 None）。
 fn child<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|child| child.is_object())
 }
 
-/// 取（必要时创建）对象子键为对象。
 fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
     if !parent.is_object() {
         *parent = json!({});
@@ -216,8 +201,6 @@ fn ensure_obj_child<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
     }
     map.get_mut(key).expect("child")
 }
-
-// ==================== V1 存档分区 ====================
 
 fn ensure_crisis_root(mut root: Value) -> Value {
     if !root.is_object() {
@@ -245,7 +228,6 @@ fn store_crisis(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError
     Ok(state.set_value(&["crisis"], root.clone())?)
 }
 
-/// 取（必要时创建）V1 赛季记录，补齐 permanent 子块。
 fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     let seasons = ensure_obj_child(root, "season");
     let season = ensure_obj_child(seasons, season_id);
@@ -278,24 +260,18 @@ fn ensure_v1_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     season
 }
 
-// ==================== V1 端点 ====================
-
-/// /crisis/getInfo 结果（响应额外字段）。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisV1Info {
     pub ts: i64,
     pub data: Value,
-    /// 本次是否写脏了存档（lst/nst/current 刷新）。
     pub changed: bool,
 }
 
-/// /crisis/battleStart 结果。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisBattleStart {
     pub total_risks: i64,
 }
 
-/// /crisis/battleFinish 结果（updateInfo.point 的前后值）。
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CrisisV1Finish {
     pub score: i64,
@@ -308,10 +284,8 @@ pub struct CrisisV1Finish {
     pub unlocked: Vec<String>,
 }
 
-/// 商店交易与 V2 历史端点共用的结果。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisEmptyOutcome {
     pub items: Vec<GrantedItem>,
-    /// 本次是否真的改了存档（领取类端点用；购买类恒真，不参与判定）。
     pub changed: bool,
 }

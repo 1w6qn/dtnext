@@ -1,6 +1,4 @@
-//! 商店购买、凭证兑换与潜能道具分解（客户端 2.7.71）。
-//! 列表和购买共用商品目录与限定池货单。分片负责付款、收据和候选态提交。
-//! GP 直接领取仅限明确零价且有限购的礼包，月卡只通过已付款订单发货。
+// 直接领取 GP 仅限明确零价且有限购的礼包，月卡须由已付款订单发货。
 
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::Package;
@@ -32,7 +30,6 @@ pub struct BuyOutcome {
     pub reward_items: Vec<Value>,
     /// 中坚甄选合同对应原生 RewardItemModel.charGet。
     pub selected_char: Option<crate::char_grant::CharGetOutcome>,
-    /// `/shop/buyGachaSkinGood` 的皮肤 id（无盲盒数据时为 None）。
     pub skin_id: Option<String>,
 }
 
@@ -65,12 +62,9 @@ const DIAMOND: &str = "4002";
 const FURNI_COIN: &str = "3401";
 const GP_TICKET_TYPE: &str = "GIFTPACKAGE_TKT";
 
-/// 货币来源（扣费口径）。
 #[derive(Debug, Clone)]
 enum Currency {
-    /// 物品货币：id + 物品类型提示（类型优先从内容包 item_table 反查）。
     Item { id: String, ty: Option<String> },
-    /// 信用（status.socialPoint）。
     SocialPoint,
 }
 
@@ -83,7 +77,6 @@ impl Currency {
     }
 }
 
-/// 内容包 → 物品类型名。
 fn item_type_of(package: Option<&Package>, item_id: &str) -> Option<String> {
     let package = package?;
     let record = package.record(ITEM_TABLE, ITEM_CONTAINER, item_id)?;
@@ -91,7 +84,6 @@ fn item_type_of(package: Option<&Package>, item_id: &str) -> Option<String> {
     package.enum_name(ITEM_TYPE_ENUM, ty).map(str::to_string)
 }
 
-/// 扣费：余额不足返回 false（业务拒绝，不写存档）；足够则按同一来源扣减。
 fn charge(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -120,7 +112,6 @@ fn charge(
     Ok(true)
 }
 
-/// JSON 数字（整数或整值浮点）→ i64。
 fn value_i64(value: &Value) -> Option<i64> {
     value
         .as_i64()
@@ -135,7 +126,6 @@ fn field_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-/// 在 `goodList` / `goods` 数组中按 goodId 找商品。
 fn find_good_list_good(table: &Value, list_key: &str, good_id: &str) -> Option<Value> {
     table
         .get(list_key)
@@ -148,7 +138,6 @@ fn find_good_list_good(table: &Value, list_key: &str, good_id: &str) -> Option<V
         })
 }
 
-/// 商品条目里的 `item` 三元组（id/type/count）。
 fn good_item(good: &Value) -> Option<(String, String, i64)> {
     let item = good.get("item")?;
     let id = field_str(item, "id")?.to_string();
@@ -157,7 +146,6 @@ fn good_item(good: &Value) -> Option<(String, String, i64)> {
     Some((id, ty, count))
 }
 
-/// 正整数校验（非法 → 400，与客户端/参考实现一致）。
 fn positive_count(count: i64) -> Result<i64, RuleError> {
     if count <= 0 || count > i64::from(i32::MAX) {
         return Err(RuleError::bad_request(format!("非法购买数量：{count}")));
@@ -181,7 +169,6 @@ fn exceeds_avail(
         .is_none_or(|total| total > avail)
 }
 
-/// 写购买记录 `shop.<store>.info = [{id, count}]`（累加；保留存档其它字段）。
 fn record_purchase(
     state: &mut PlayerState,
     store: &str,
@@ -221,7 +208,6 @@ fn record_purchase(
     Ok(())
 }
 
-/// GP 分档已购次数（`shop.GP[sub].info`）。
 fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
     let Some(node) = state.get(&["shop", "GP", sub]) else {
         return 0;
@@ -245,7 +231,6 @@ pub(super) fn gp_purchase_limit_reached(
         && gp_purchase_count(state, sub, good_id) >= limit)
 }
 
-/// 写 GP 分档购买记录 `shop.GP[sub].info`。
 fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Result<(), RuleError> {
     let mut node = state.get(&["shop", "GP", sub]).unwrap_or_else(|| json!({}));
     if !node.is_object() {
@@ -279,7 +264,6 @@ fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Resu
     Ok(())
 }
 
-/// 在全部分档里按 goodId 找 GP 礼包：返回（礼包条目, 存档分档键）。
 fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
     for (sub, group) in [("weekly", "weeklyGroup"), ("monthly", "monthlyGroup")] {
         if let Some(pack) = gp
@@ -310,7 +294,6 @@ fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
     None
 }
 
-/// GP 礼包 `items` → 奖励定义（类型缺失时按 item_table 反查）。
 pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<RewardBundle> {
     let Some(items) = pack.get("items").and_then(Value::as_array) else {
         return Vec::new();
@@ -358,10 +341,8 @@ pub(super) fn gp_ticket_price(package: &Package, ticket_id: &str) -> Option<i64>
     digits.parse::<i64>().ok()
 }
 
-/// 按 UTC+8 的 04:00 划分结算日。
 const RESET_OFFSET_SECS: i64 = 4 * 3600;
 
-/// 月序号（年 * 100 + 月），按本地时区 04:00 重置边界计算。
 fn month_index(now: i64) -> i64 {
     let days = (now + RESET_OFFSET_SECS).div_euclid(86_400);
     let (year, month, _) = civil_from_days(days);
@@ -391,8 +372,7 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
     Ok(true)
 }
 
-// 同月 HS 与 CLASSIC 的阶梯编号并不同步。只认整月的显式售卖窗口，
-// 不从编号推算月份，也不把常驻或随卡池轮换的商品当作月度商品。
+// HS 与 CLASSIC 的阶梯编号不同步，月度商品须按显式整月窗口识别。
 fn covers_shop_month(good: &Value, month: i64) -> bool {
     let (Some(start), Some(end)) = (field_i64(good, "goodStartTime"), field_i64(good, "goodEndTime")) else {
         return false;
@@ -468,7 +448,7 @@ pub fn refresh_monthly_shop(
             return Ok(false);
         }
     } else {
-        // 导入时只记基线。存档 lastRefreshTs 在 2025-10 时 LS 编号曾为 69，不能用阶梯编号反推月份。
+        // 导入时只记基线，不能用 LS 阶梯编号反推月份。
         crate::ext::ext_set_i64(state, &["shop", "lsResetMonth"], month)?;
         // 隐藏基线同样是持久化变更；调用方必须提交收据，跨月才能正确识别重置。
         return Ok(true);
@@ -512,7 +492,6 @@ fn buy_store_good(
         generated = tables.social_list(package, state, now);
         &generated
     } else if kind == ShopListKind::Lmtgs {
-        // 展示与合法兑换使用同一份已验证目录，不从寻访资料推测商品。
         generated = crate::limited_shop::list_body(tables, gacha, now);
         &generated
     } else if kind == ShopListKind::Low {
@@ -525,7 +504,6 @@ fn buy_store_good(
         tables.table(kind)
     };
     if kind == ShopListKind::Low {
-        // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
         if tables.low_shop_ended(now) {
             return Ok(BuyOutcome::rejected());
         }
@@ -858,7 +836,6 @@ fn record_voucher_mission(
     Ok(())
 }
 
-/// 信用商店附加写档：累计信用消费（干员解锁进度数据源）+ 干员合同购买数 + curShopId。
 fn apply_social_extras(
     state: &mut PlayerState,
     good: &Value,
@@ -896,7 +873,6 @@ fn apply_social_extras(
     state.set_value(&["shop", "SOCIAL", "curShopId"], json!(shop_id))?;
     Ok(())
 }
-/// 高级/通用凭证区的进度商品：一次推进一档（count 固定 1 档）。
 fn buy_progress_tier(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1030,7 +1006,6 @@ pub(super) fn buy_cash_good(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 去掉 `_r<版本>` 后缀（现金商品记账键用产品规范 id）。
 pub fn strip_revision_suffix(good_id: &str) -> &str {
     let Some(pos) = good_id.rfind("_r") else {
         return good_id;
@@ -1042,7 +1017,6 @@ pub fn strip_revision_suffix(good_id: &str) -> &str {
     good_id
 }
 
-/// 存档里某商店是否已购过某 goodId。
 fn purchased_contains(state: &mut PlayerState, store: &str, good_id: &str) -> bool {
     let Some(info) = state.get(&["shop", store, "info"]).filter(Value::is_array) else {
         return false;
@@ -1070,7 +1044,6 @@ fn furniture_price(good: &Value, cost_type: Option<&str>) -> Result<(Currency, i
     Ok((currency, price))
 }
 
-/// 家具商店单件购买，校验完整商品后再扣费发货。
 fn buy_furni_good(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1111,7 +1084,6 @@ fn buy_furni_good(
     Ok(outcome)
 }
 
-/// 家具组购买：同一商品先聚合；组归属、窗口、限购与整单余额全部满足后结算。
 fn buy_furni_group(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1216,7 +1188,6 @@ fn buy_furni_group(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 皮肤商店购买：仅接受在售目录商品，使用配置价格，不为目录外皮肤编造售价。
 fn buy_skin_good(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1435,7 +1406,6 @@ pub(super) fn buy_gp_good(
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
     };
-    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
     let diamond_price = diamond_level_gp_price(&pack, &sub);
     if sub == "monthlySub"
         || (!paid_or_developer && !is_free_gp(&pack) && diamond_price.is_none())
@@ -1489,8 +1459,6 @@ pub(super) fn buy_gp_good(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 用组合包票券（GIFTPACKAGE_TKT）兑换 GP 礼包：券价格档必须与礼包 `price` 相等；
-/// 月卡（monthlySub）仅供列表展示，不提供购买入口。
 fn buy_gp_good_with_ticket(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1547,7 +1515,6 @@ fn buy_gp_good_with_ticket(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 按干员稀有度将潜能道具分解为凭证。
 pub fn decompose_potential_item(
     state: &mut PlayerState,
     package: &Package,
@@ -1622,7 +1589,6 @@ pub fn decompose_potential_item(
     })
 }
 
-/// 潜能道具转换表（`gacha_table.{Potential,ClassicPotential}MaterialConverter.Items`，按稀有度索引）。
 fn potential_converters(
     package: &Package,
     classic: bool,
@@ -1648,7 +1614,6 @@ fn potential_converters(
     Some(out)
 }
 
-/// 普通皮肤券兑换：在售、isRedeem、未拥有、券类型与指定有效实例均须匹配。
 pub fn use_voucher_skin(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1698,8 +1663,7 @@ pub fn use_voucher_skin(
             return Ok(BuyOutcome::rejected());
         }
         let item_id = item_id_hint.expect("validated itemId");
-        // 普通时装自选券只兑目录中明确标记 isRedeem 的在售商品；
-        // V2 回顾券另有当期回顾范围，不能拿普通目录推导其资格。
+        // 回顾券的资格由当期回顾范围决定，不能按普通目录的 isRedeem 推断。
         if item_id != "voucher_skin" || item_type_of(package,item_id).as_deref() != Some("VOUCHER_SKIN") {
             return Ok(BuyOutcome::rejected());
         }
@@ -1733,7 +1697,6 @@ pub fn use_voucher_skin(
     })
 }
 
-/// 支付发货、券兑换与分解在拒绝时保留调用方状态。
 pub(super) fn atomic_purchase(
     state: &mut PlayerState,
     apply: impl FnOnce(&mut PlayerState) -> Result<BuyOutcome, RuleError>,

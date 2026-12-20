@@ -1,14 +1,6 @@
-//! 生息演算各主题的成就与进度回算。
-
 use super::*;
 
-/// Sbv3 成就桥接：读 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`。
-///
-/// - `complete.achievement` 含 `achieve` ⇒ 该成就已完成，返回内容表阈值 `complete_threshold`
-///   （成就阈值是「完成时已达」，只能当下界用）；
-/// - 否则读 `pending.achievement[achieve] = [cur, max]` 的 `cur`；无条目/`cur<=0` 返回 `None`
-///   （不让半程为 0 的勋章占条目）。
-///
+// 已完成成就只保留达成标记，内容表阈值只能证明进度下界。
 fn sandbox_v3_achievement(
     ctx: &mut Ctx,
     state: &mut PlayerState,
@@ -53,7 +45,6 @@ pub(super) fn sandbox_progress(
             progress_pair(counter_progress(&ctx.baselines, state, template, param, param_num(param, index, 0))?)
         }
         "Sbv2UpgradeBase" => {
-            // param = [主题, 目标等级]；进度 = 驻扎地等级 base.baseLv（客户端 BaseInfo.baseLv）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -64,9 +55,7 @@ pub(super) fn sandbox_progress(
             Some((level, target))
         }
         "Sbv2FinishQuest" => {
-            // param = [主题, 主线条件 id]；getMethod 是「完成全部主线剧情」，达成即 1/1。
-            // Sbv2 的 quest.complete 存的是任务行 id（真实官服档 49 项里精确含 mainline3c），
-            // 与参数完全同名，故精确相等即可；不存在 mainline3c_* 族，前缀匹配会放宽口径。
+            // V2 的 quest.complete 保存任务行 ID，必须精确匹配。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let cond = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() || cond.is_empty() {
@@ -79,7 +68,6 @@ pub(super) fn sandbox_progress(
             Some((i64::from(done), 1))
         }
         "Sbv2UnlockCook" => {
-            // param = [主题, 菜谱数]；进度 = cook.book 的键数（已解锁的食品调和配方）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -91,8 +79,6 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv2PlaceBuilding" => {
-            // param = [主题, 建筑 id]；getMethod 指「摆放作战中心」，判指定建筑是否已放在
-            // 主地图任一节点（main.stage.node[*].building[].key）；参数为空时退化为「任一建筑」。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let building_id = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() {
@@ -111,11 +97,7 @@ pub(super) fn sandbox_progress(
             Some((i64::from(placed), 1))
         }
         "Sbv2PassRiftLevel" => {
-            // param = [主题, 难度 id]；getMethod 指「完成一次难度等级 3 的百变陌域探索」。
-            // riftInfo.difficultyLvMax 的键是陌域地图 id、值是最高通关难度等级；内容表
-            // riftDifficultyData.difficulty_3={riftId:"random_dungeon_1",difficultyLevel:3}，
-            // 而 hunt_difficulty_3 属于狩猎陌域（hunt_dungeon_1），与百变陌域不是同一体系。
-            // 故只统计 random_dungeon_* 地图的最高难度，hunt_dungeon_* 不计入。
+            // 百变陌域与狩猎陌域各有难度体系，同级狩猎通关不能计入。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let difficulty = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() {
@@ -134,11 +116,7 @@ pub(super) fn sandbox_progress(
             Some((i64::from(done), 1))
         }
         "Sbv2CatchAnimal" => {
-            // param = [主题, 目标只数, 分号分隔的动物 id 清单]。已捕获动物有两个落点：
-            // ① main.stage.node[*].animal[].enemy[]——兽栏已放入的猎获动物（官方真实档 1002.json
-            //    HOME 节点含 sandbox_1_animal_7 count=1，且该档 _09 已达成）；
-            // ② build.animal——背包里的动物道具库存（同上真实档 6 键值全 0）。
-            // 导入档仅能从兽栏和仓库取下界。新捕捉记录可能与这两处重叠。
+            // 导入档只能从兽栏和仓库推导捕获数下界，两者可能与新捕捉记录重叠。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -188,7 +166,6 @@ pub(super) fn sandbox_progress(
             Some((caught.max(recorded), target))
         }
         "Sbv2UnlockTech" => {
-            // param = [主题, 科技节点数]；进度 = tech.unlock 的长度（已点亮技术脉络节点）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -200,10 +177,7 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv2SurviveDays" => {
-            // param = [主题, 模式, 天数]；getMethod 是「单局险途测试演算生存 6 日」。
-            // 险途最佳天数在 challenge.best.day（客户端 History.day；官方伪档 99999、真实档无
-            // 险途记录时为 null）；当前进行中的险途局才读 main.game.day。
-            // summary.SANDBOX_V2.<主题>.day/inChallenge 只是镜像，不作主来源。
+            // summary 仅是镜像，只有当前险途局的 main.game.day 能与历史最佳天数比较。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let mode = param.get(1).map(String::as_str).unwrap_or("");
             let target = param_num(param, 2, 0);
@@ -226,7 +200,6 @@ pub(super) fn sandbox_progress(
             Some((history_best.max(running), target))
         }
         "Sbv2KillBoss" => {
-            // param = [主题, 首领数]；进度 = base.bossKill 的长度（使生命值归零的无主地区块数）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -238,11 +211,7 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv3BaseUpgrade" => {
-            // param = [主题, 目标等级]；进度 = 主题档的 base.level。
-            //
-            // 不能回退到 summary.SANDBOX_V3.<主题>.baseLv：官服真实档（2026-11-12 抓包）里
-            // SANDBOX_V3.sandbox_2 整档为 null、summary.baseLv=1，而该勋章 val 是 [[0,5]]
-            // ⇒ 官方只认主题档里的 base.level（无档 = 0），summary 是进局快照、不是勋章口径。
+            // 未进局时 summary.baseLv 可能已为 1，官服勋章仍为 0，须以主题档为准。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -259,12 +228,7 @@ pub(super) fn sandbox_progress(
             Some((level.max(0), target))
         }
         "Sbv3QuestFinish" => {
-            // param = [主题, 主线终点任务 id]；getMethod 是「完成全部主线剧情」。
-            // Sbv3 的 quest.complete 存的是 questLine id（客户端默认档为 mainline1..4），不是任务 id；
-            // 内容表 sandbox_perm_table 的 questData[<任务 id>].questLine 给出映射（如
-            // mainline4_7.questLine=mainline4）。本仓数据层暂无字典嵌套读取器，故用「任务 id 去掉
-            // 末段数字得 line id」的等价推导；同时也接受服务端直接写入任务 id 的形态，并兼容
-            // pending 中该任务 state>=1（COMPLETED）的中间态。
+            // V3 的 quest.complete 可存任务线 ID，例如 mainline4_7 属于 mainline4。兼容直接记录的任务 ID。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let quest = param.get(1).map(String::as_str).unwrap_or("");
             if theme.is_empty() || quest.is_empty() {
@@ -331,7 +295,6 @@ pub(super) fn sandbox_progress(
             Some((progress, target))
         }
         "Sbv3GainCookbook" => {
-            // param = [主题, 食谱数]；进度 = inventory.cookbook 的长度（已解锁食谱）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -347,7 +310,6 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv3ClearDebris" => {
-            // param = [主题, 地块数]；进度 = base.debris 的长度（每条是一个已清理地块坐标）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -363,9 +325,7 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv3DeployBuilding" => {
-            // param = [主题, 建筑类型, 数量]；getMethod「累计部署 3 个装饰建筑」。
-            // base.building 的键是已摆放建筑的 itemId（值是该建筑的坐标/朝向列表）；
-            // 当前主题的装饰建筑 itemId 以 <主题>_building_base_decoration 开头。
+            // base.building 按物品 ID 分组，每个坐标条目对应一座建筑。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let kind = param.get(1).map(String::as_str).unwrap_or("");
             let target = param_num(param, 2, 0);
@@ -391,8 +351,7 @@ pub(super) fn sandbox_progress(
             Some((count, target))
         }
         "Sbv3PassDungeon" => {
-            // param = [主题, 次数, 难度下限]；getMethod「累计建设 N 次待开发区」。进度 =
-            // 导入档保留难度通关下界，新局按实际完成次数累计。
+            // 导入档只能推断难度通关下界，新局另计实际完成次数。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -433,7 +392,6 @@ pub(super) fn sandbox_progress(
             Some((cleared, target))
         }
         "Sbv3TechUnlock" => {
-            // param = [主题, 节点数]；进度 = tech.unlock 的长度（已点亮统筹系统节点）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {

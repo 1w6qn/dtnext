@@ -14,8 +14,7 @@ use crate::{medal::reward_medal_v2, medal_progress::refresh_medals, RuleError};
 
 type ActivityLinks = BTreeMap<String, BTreeSet<String>>;
 
-/// Read the package's explicit medal-group → activity links. An activity medal
-/// without a provable open edition is not pre-awarded by the template.
+// 活动勋章须能确认当前开放期次才可预授。
 fn activity_links(package: &Package) -> ActivityLinks {
     let Some(types) = package
         .root_record(MEDAL_TABLE, "clz_Torappu_MedalData")
@@ -54,8 +53,7 @@ fn visible_and_available(
         if linked || ids.is_some_and(|ids| !ids.is_empty()) {
             return linked;
         }
-        // Old layouts may not carry links. Accept only an explicit activity
-        // parameter which exists as a real active edition, never a guessed id.
+        // 旧包缺少关联表时只接受指向有效活动的显式参数。
         return str_list(&definition, "UnlockParam").first().is_some_and(|activity| {
             package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity).is_some()
                 && ActivityPeriod::Play.is_open_with_positive_start(package, activity, now)
@@ -87,7 +85,6 @@ fn sole_safe_reward_group(package: &Package, definition: Record<'_>) -> Option<S
     }
     Some(id.to_owned())
 }
-
 
 fn run_ordinary_recruitments(
     state: &mut PlayerState,
@@ -142,7 +139,6 @@ fn complete_reward_bearing_recruitment_medals(
 ) -> Result<(), RuleError> {
     use dtnext_rules_core::medal::counter_value;
 
-    // Bound template generation even if a future release raises its targets.
     const MAX_TEMPLATE_RECRUITMENTS: i64 = 1_000;
     let target = ids.iter().filter_map(|id| {
         let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
@@ -159,22 +155,18 @@ fn complete_reward_bearing_recruitment_medals(
     run_ordinary_recruitments(state, package, now, completed, target)
 }
 
-/// Run the existing medal evaluator against real, already generated template
-/// state. Import only proven medal rows, not its counters, pending push items,
-/// or other data. No battle/receipt simulation or front-door runtime identity.
+// 只合并已证实的勋章条目。临时计数、待推送项和其他状态不进入模板。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let Some(ids) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) else { return Ok(()); };
     let links = activity_links(package);
     let mut draft = state.fork();
     complete_reward_bearing_recruitment_medals(&mut draft, package, &ids, &links, now)?;
-    // Completion and a reward may affect predicates for another medal. The
-    // universe is finite; only merges of new medal ids or receipts continue.
+    // 奖励可触发其他勋章，只有新增勋章或领取记录才需继续。
     loop {
         let mut evaluation = draft.fork();
         refresh_medals(&mut evaluation, package, now)?;
         let mut changed = false;
-        // Resolve collection dependencies within this evaluator result; a
-        // fresh pass would no longer see already accepted children as new.
+        // 集齐关系须在本轮处理，下一轮不会再将已接纳的前置章视作新增。
         loop {
             let mut added = false;
             for id in &ids {
@@ -208,8 +200,6 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
                 continue;
             }
             if let Some(group) = sole_safe_reward_group(package, def) {
-                // Production v2 validation and actual delivery are both
-                // required; leave an unsupported or no-op receipt unclaimed.
                 let mut payment = draft.fork();
                 if reward_medal_v2(&mut payment, package, now, id, &group)
                     .is_ok_and(|receipt| receipt.finished && !receipt.items.is_empty())
@@ -232,8 +222,7 @@ struct PublicMedalIndex {
     group_dates: BTreeMap<String, i64>,
 }
 
-/// The public collection definition differs from the currently earnable set.
-/// An expired event can still have medals an older player legally displays.
+// 过期活动勋章仍可展示，公开图鉴的范围大于当前可获得的范围。
 fn public_medal_index(package: &Package) -> PublicMedalIndex {
     let mut index = PublicMedalIndex::default();
     let Some(types) = package
@@ -295,8 +284,6 @@ fn historically_collectible(
     let Some(category) = definition.str("MedalType").filter(|category| public.categories.contains(*category)) else {
         return false;
     };
-    // Names plus an obtain/description/collection condition are sourced in
-    // the native catalogue; generic internal records are not entitlements.
     if definition.str("MedalName").is_none_or(|name| name.trim().is_empty())
         || (definition.str("GetMethod").is_none_or(|value| value.trim().is_empty())
             && definition.str("Description").is_none_or(|value| value.trim().is_empty())
@@ -311,9 +298,7 @@ fn historically_collectible(
     if let Some(published) = historical_event_status(package, id, definition, links, now) {
         return published;
     }
-    // Older event groups may have no ActivityBasicInfo row in this package.
-    // A public group's release or an already elapsed native expiry window
-    // still proves historic publication; unknown or exclusively future does not.
+    // 旧活动可能缺少 ActivityBasicInfo，已发布的组或已过的期限也能证明曾经公开。
     if display > 0 || group_date > 0 { return true; }
     definition.list("ExpireTimes").is_some_and(|ranges| {
         (0..ranges.len()).filter_map(|i| ranges.table(i)).any(|range| {
@@ -330,8 +315,7 @@ fn seed_public_collection(
     let public = public_medal_index(package);
     let mut pending: Vec<_> = ids.iter().filter_map(|id| {
         let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
-        // Preloaded catalogue ownership is not an earned claim. Reward-bearing
-        // medals must come through the evaluator above, not historical preload.
+        // 预载图鉴不能证明领奖资格，带奖励的勋章须由进度规则判定。
         if def.list("MedalRewardGroup").is_some_and(|groups| !groups.is_empty()) {
             return None;
         }
@@ -348,9 +332,7 @@ fn seed_public_collection(
                 continue;
             }
             let path = ["medal", "medals", id];
-            // fts is the ordinary collection ownership timestamp. This is the
-            // template's preload time, not a historic player accomplishment.
-            // Preserve any actual receipt and never create a claimed reward.
+            // fts 取模板预载时间，已有领奖记录须保留。
             let mut row = state.get(&path).filter(serde_json::Value::is_object)
                 .unwrap_or_else(|| serde_json::json!({"id":id,"val":[],"rts":-1}));
             row["fts"] = serde_json::json!(now.max(1));
@@ -378,8 +360,6 @@ mod tests {
         let package = Package::open(path).unwrap();
         let now = 1_797_650_000;
         let mut state = PlayerState::default_minimal();
-        // A legitimate main-story prerequisite in this isolated fixture,
-        // without pre-seeding recruitment counters or claim receipts.
         state.set_dungeon_stage("main_00-02", DungeonStageField::State, 3).unwrap();
         state.wallet_set(WalletCurrency::Gold, 100_000_000).unwrap();
         state.wallet_set(WalletCurrency::RecruitLicense, 9_999).unwrap();

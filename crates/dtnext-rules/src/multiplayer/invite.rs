@@ -27,7 +27,6 @@ fn object_mut<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Str
     entry.as_object_mut().expect("object inserted above")
 }
 
-/// /invite/switchInviteAccept：写 closeAccept（operate == 0 表示关闭接受）。
 pub fn switch_invite_accept(
     state: &mut PlayerState,
     invite_type: &str,

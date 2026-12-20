@@ -1,5 +1,3 @@
-//! Side Story 共用关卡与战斗处理；期次选择、玩家资格与发奖策略仍由活动持有。
-
 pub(in crate::activities) mod battle;
 mod stages;
 

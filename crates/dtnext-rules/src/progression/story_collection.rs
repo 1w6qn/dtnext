@@ -1,5 +1,3 @@
-//! 故事集活动的开放窗口、关卡代币和客户端状态。
-
 use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
 pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};

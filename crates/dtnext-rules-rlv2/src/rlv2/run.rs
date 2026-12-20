@@ -3,7 +3,6 @@ use super::*;
 
 mod prepare_policy;
 
-/// createGame：整体覆盖 current 八节，随后生成开局 pending 事件链；返回 pushMessage 列表。
 pub fn create_game(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -461,8 +460,6 @@ fn legacy_opening_pending(
     (pending, outer)
 }
 
-/// 选择开局分队（GAME_INIT_RELIC 事件）。无 pending / 非法 select 时静默 no-op
-/// （官方：chooseInitialRelic 非法 select 不报错）。
 pub fn choose_initial_relic(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -525,8 +522,6 @@ pub fn choose_initial_relic(
         super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
     }
 
-    // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
-    // recruit_cost、upgrade_cost、battle_extra_reward 等由局内 buff 注册表处理。
     let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
     let mut module = state
         .get(&["rlv2", "current", "module"])
@@ -657,10 +652,7 @@ pub fn choose_initial_relic(
     Ok(Vec::new())
 }
 
-/// 选择深入调查开局探索工具（GAME_INIT_EXPLORE_TOOL）。
-///
-/// `select` 是 pending `initExploreTool.items` 的字典键；选项快照是权威来源，
-/// 选择时不重读内容包、不推进 eventSeq。无对局/无 pending/非法键均静默 no-op。
+/// select 是已下发 initExploreTool.items 的键，选取时不得重读内容或推进事件序号。
 pub fn choose_initial_explore_tool(
     state: &mut PlayerState,
     now: i64,
@@ -757,10 +749,7 @@ pub fn give_up_game(
     Ok(GiveUpOutcome::Cleared)
 }
 
-/// `/rlv2/setPinned`：设置或取消全局置顶主题。
-///
-/// `id=null`/空串取消置顶并写 JSON null；非空 id 必须是内容包已登记主题。
-/// 该字段位于 `rlv2.pinned`，不依赖当前对局，也不修改 current/outer。
+/// 置顶保存在全局 rlv2.pinned，取消时须写 JSON null。
 pub fn set_pinned(
     state: &mut PlayerState,
     pkg: &Package,

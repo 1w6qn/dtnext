@@ -1,5 +1,3 @@
-//! 集成战略随机池的逐主题权重配置。
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

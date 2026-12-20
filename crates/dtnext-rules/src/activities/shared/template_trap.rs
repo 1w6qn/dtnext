@@ -1,13 +1,10 @@
-//! 陷阱队写档。活动规则决定领域开放时间及可编入的陷阱。
-
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::RuleError;
 
-/// 设置结果：applied=false 表示业务失败（HTTP 200 + result:1，不写档）；
-/// changed=false 表示与存档一致（不产生 delta，也不需要 WAL 记录）。
+// applied=false 表示业务拒绝，changed=false 也可能是重复提交同一编队。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrapSquadOutcome {
     pub applied: bool,
@@ -98,7 +95,6 @@ pub fn submit_trap_squad(
     set_trap_squad(state, domain, squad)
 }
 
-/// 设置陷阱队：写 templateTrap.domains[trapDomainId].squad。
 pub fn set_trap_squad(
     state: &mut PlayerState,
     trap_domain_id: Option<&str>,

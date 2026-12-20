@@ -1,12 +1,9 @@
-//! 仅修复能够从现有干员和内容定义确定的引用，不创建玩家资产。
-
 use dtnext_data::Package;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, SKIN_TABLE, SKINS_CONTAINER as SKINS,
     CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use serde_json::{Map, Value};
-
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) else {
@@ -105,7 +102,6 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
             *slot = Value::Null;
             continue;
         };
-        // 十进制数字字符串可无损转回原生 int；不猜测非数值实例引用。
         entry.insert("charInstId".into(), Value::from(inst));
         let Some(package) = package else {
             continue;
@@ -310,7 +306,6 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
         })
         .collect();
     candidates.sort_by_key(|(inst, _, _)| *inst);
-    // 已存在秘书的皮肤正确归属即保留，包括存档已拥有的商业皮肤。
     if current.zip(current_skin).is_some_and(|(secretary, skin)| {
         roster
             .values()

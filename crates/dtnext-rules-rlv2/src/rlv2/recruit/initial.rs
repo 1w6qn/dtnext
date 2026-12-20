@@ -1,8 +1,5 @@
-//! 开局招募组、主题奖励与初始券处理条件。
-
 use super::*;
 
-/// 中文职业 → 招募券 id 里的英文职业名（RecruitTickets 的键后缀）。
 const PROFESSIONS: [(&str, &str); 8] = [
     ("先锋", "pioneer"),
     ("近卫", "warrior"),
@@ -14,7 +11,6 @@ const PROFESSIONS: [(&str, &str); 8] = [
     ("特种", "special"),
 ];
 
-/// 随机组优先用的三张券（参考实现：5star + quad_melee + quad_ranged 都在包里才用）。
 const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
 pub(super) const RL06_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
 const RL06_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
@@ -81,13 +77,6 @@ fn recruit_group_desc(detail: &Record<'_>, group: &str) -> Option<String> {
     None
 }
 
-/// 按 select 决定发哪几张招募券。
-///
-/// - 含「随机」的组：month_team_N → 随机 2 张职业券；其余随机组 → 5star/quad_melee/
-///   quad_ranged（三张都在包内时），否则随机 3 张职业券；
-/// - 写明「X、Y招募券各一张」的组：按职业映射各一张；
-/// - 写明「各两张」的组（rogue_1 challenge 的 c4/c5）：每个职业两张；
-/// - 都不命中：随机 3 张职业券（官方兜底行为）。
 fn pick_recruit_tickets(
     pkg: &Package,
     theme: &str,
@@ -173,7 +162,6 @@ fn pick_recruit_tickets(
             PoolKind::RecruitTicket,
         );
     }
-    // 按中文职业名在 Desc 里出现的先后顺序取券。
     let mut hits: Vec<(usize, String)> = Vec::new();
     for (cn, en) in PROFESSIONS {
         if let Some(pos) = desc.find(cn) {
@@ -371,11 +359,6 @@ fn show_blackstream_practitioner(
     init.insert("team".into(), json!(team));
 }
 
-/// 选择开局招募组合（GAME_INIT_RECRUIT_SET）→ 发 3 张职业招募券。
-///
-/// 官方顺序：先校验有对局（无局 400 RLV2_NO_ACTIVE_GAME），再判断 RECRUIT pending 不存在
-/// 或 tickets 非空时幂等返回；成功时删除 RECRUIT_SET 事件、按 select 发券，
-/// 最后把券 index 写回 GAME_INIT_RECRUIT 的 tickets。
 pub fn choose_initial_recruit_set(
     state: &mut PlayerState,
     pkg: &Package,

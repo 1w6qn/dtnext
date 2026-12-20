@@ -1,5 +1,3 @@
-//! 从当前玩家状态回算任务进度。
-
 use dtnext_rules_core::character::assist_rarity_limit;
 use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
@@ -23,9 +21,7 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
     }
 }
 
-/// HasChar：Param = [分支, 需要数量, 精英阶段(evolvePhase), 需要等级, 需要星级(-1/0=不限), 职业(ALL=不限)]。
-/// 官服档 `sub_15` 为 3/1、`sub_11` 为 2/1，按实际人数计数。
-/// `sub_10025` 的 `1,1,1,10,-1,PIONEER` 要求先锋同时满足精一和 10 级。
+// HasChar 的精英阶段和等级须同时满足，进度按实际人数计算。
 fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     if meta.param.len() < 5 {
         return -1;
@@ -68,10 +64,7 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     matched
 }
 
-/// HasEquipment：Param = [变体, 稀有度(^), 装备等级(^), 目标数量]。
-///
-/// 精二干员（evolvePhase >= 2）身上每个「已解锁 ADVANCED、稀有度命中且等级命中」的模组各计 1；
-/// 返回真实命中数（目标位是 Param[3]，官方进度可超额）。
+// HasEquipment 按符合条件的模组数计，同一干员可贡献多次。
 fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     if meta.param.len() < 4 {
         return -1;
@@ -131,8 +124,6 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     matched
 }
 
-/// HasRoom：Param = [变体, 目标房间数, 需要等级, 房间类型]。
-/// 官服档 `guide_54` 要求两间 2 级发电站，目标取房间数。
 fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     if meta.param.len() < 4 {
         return -1;
@@ -192,21 +183,17 @@ pub(crate) fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &Miss
         "DiyComfort" => diy_comfort_value(state, meta),
         "CharIntimacy" => char_intimacy_value(state, pkg, meta),
         "HasEquipment" => has_equipment_value(state, pkg, meta),
-        // 玩家等级（Param[1] 目标等级）：直接读存档等级回算。
         "UpgradePlayer" if meta.param.len() >= 2 => state
             .get_i64(&["status", "level"])
             .unwrap_or(0)
             .max(0)
             .min(int_or(&meta.param[1], 1).max(1)),
-        // 势力全员收集：按当前存档已全员收集的势力数回算（真实门槛在 Param[1]）。
         "GainTeamChar" => completed_power_count(state, pkg),
         _ => -1,
     }
 }
 
-/// 状态回算：信赖达到 Param[2]% 的干员数（`CharIntimacy`）。
 fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
-    // Param = [占位, 目标干员数, 信赖百分比阈值]
     if meta.param.len() < 3 {
         return -1;
     }
@@ -224,7 +211,6 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
         .sum()
 }
 
-/// 人数门槛按名册回算。精英化重置等级，但高阶段已跨过低阶段的等级要求。
 fn growth_count(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     let Ok(phase) = param_at(meta, 2).parse::<i64>() else { return -1 };
     let level = if meta.template == "UpgradeChar" {

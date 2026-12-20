@@ -62,7 +62,6 @@ pub fn prepare_unlock(
     now: i64,
 ) -> Result<Option<UnlockReceipt>, RuleError> {
     let Some(lock) = lock_id(stage_id) else {
-        // 其他活动的同一路由仍返回原有空增量。
         let known = package
             .keys(STAGE_TABLE, FOG_TABLE)
             .into_iter()

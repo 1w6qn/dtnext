@@ -1,5 +1,3 @@
-//! 单场勋章的战报证据与达成形态。
-
 use super::*;
 use crate::activities::missions::activity_battle_event_count;
 
@@ -45,7 +43,6 @@ impl MedalEvent {
     }
 }
 
-/// 单场战斗统计模板：条件在本场满足即点亮（达成型，不累计场次）。
 pub(crate) const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageKilled",
     "PassStageKilledLess",
@@ -54,7 +51,6 @@ pub(crate) const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageWithSimpleTokenCountMore",
     "PassStageWithSimpleTokenCountLess",
     "PassStageWithSimpleTokenCountMax",
-    // 单场战斗统计族（pass-stats，第 120 切片扩展）：11 个达成型模板。
     "PassStageWithBossRush",
     "PassStageWithTrapSurvived",
     "PassStageWithTrapSurvivedLess",
@@ -70,22 +66,14 @@ pub(crate) const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageWithDeadInLess",
     "PassStageWithoutBossShield",
     "PassStageWithReedResidue",
-    // 单场战报统计（非 PassStage 前缀）：通关任一活动关卡时该统计累计 >= N（getMethod
-    // 「通关任一活动关卡时总计改变变奏至少3次」；官服档 medal_activity_29side_07 val=[]）。
     "SimpleTokenCountMoreInManyStages",
-    // 活动单场统计（第九十三/一百三十四切片）：活动期间单场达成即点亮。
     "ActivityPassStageWithSimpleTokenCountMore",
-    // 矢量突破 V2 单场（活动关池）：通关指定关并按单场统计/敌人计数判定。
     "ActVecBreakV2LevelSimpleEventAtLeast",
     "ActVecBreakV2PassStageWithEnemyKilled",
     "ActVecBreakV2PassStageWithSkillUsed",
 ];
 
-/// 达成型模板是否要补写 `val=[[1,1]]`。
-///
-/// 【实测】官服真实存档里本族 26 枚已达成样本：21 枚 `val=[[1,1]]`，5 枚 `val=[]`
-/// （LessDeploy ×3、DetailDiffCountMore ×1、WithoutBossShield ×1）；旧 7 个模板在存档里全部是 `[]`。
-/// 因此只对观测到 `[[1,1]]` 的模板补写目标位，LessDeploy/DetailDiffCountMore 保持空 val。
+// 官服的单场达成章同时存在空 val 和 [[1,1]]，仅对已确认使用后者的模板补写目标。
 fn battle_template_writes_val(template: &str) -> bool {
     matches!(
         template,
@@ -99,7 +87,6 @@ fn battle_template_writes_val(template: &str) -> bool {
             | "PassStageWithTower"
             | "PassStageWithEnemyActiveLess"
             | "PassStageWithKillSurvive"
-            // 活动单场族（第一百三十四切片）：实测样本 35side_06/35side_07 达标后 val=[[1,1]]。
             | "ActivityPassStageWithSimpleTokenCountMore"
             | "ActVecBreakV2LevelSimpleEventAtLeast"
             | "ActVecBreakV2PassStageWithEnemyKilled"
@@ -107,15 +94,7 @@ fn battle_template_writes_val(template: &str) -> bool {
     )
 }
 
-/// 活动单场族（4 个模板）的判定：参数位与通用单场族不同，param[0] 是活动 id。
-///
-/// 【参数布局】（medal_table.medalList[].unlockParam，第一百三十四切片实测）
-/// - ActivityPassStageWithSimpleTokenCountMore：[活动, 通关门槛, 关卡, 统计键, 至少数]
-/// - ActVecBreakV2LevelSimpleEventAtLeast：[活动, 通关门槛, 关卡, 统计键, 至少数]
-/// - ActVecBreakV2PassStageWithEnemyKilled：[关卡, 敌人 id, 计数类型, 至少数]
-/// - ActVecBreakV2PassStageWithSkillUsed：[关卡, 统计键, 至少数]
-///
-/// 通关门槛统一叠加 completeState >= 2 下限；所属活动与开放窗口由 record_battle_stats 门控。
+// 前两种模板首参数为活动 ID，另两种为关卡 ID。所属活动和窗口由 record_battle_stats 校验。
 fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
     match template {
         "ActivityPassStageWithSimpleTokenCountMore" | "ActVecBreakV2LevelSimpleEventAtLeast" => {
@@ -163,12 +142,10 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
     }
 }
 
-/// 单个模板的判定：通关门槛（param[0]）+ 关卡（param[1]）+ 本场统计条件。
 fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
     let template = def.template.as_str();
     let param = &def.params;
-    // 缺失统计与真实的「零次」不同：否则不完整战报会免费满足 <=0 / 零部署等条件，
-    // 连带错误点亮镀层。空数组/空对象仍表示本场已上报、且没有对应事件。
+    // 缺少统计不能证明零次，否则不完整战报也会触发零部署条件和镀层。显式空集合才表示已上报且无事件。
     let volcano_bottle = stats.stage_id == "act27side_mo01"
         && template == "PassStageWithSimpleCountMore"
         && param.get(2).is_some_and(|enemy| enemy == "trap_123_stmbot")
@@ -191,7 +168,7 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
     } else if template != "PassStageWithBossRush" && !stats.extra_info.is_object() {
         return false;
     }
-    // 活动单场族参数位不同（param[0] 是活动 id 而不是通关门槛），先分流。
+    // 活动模板的首参数可能是活动或关卡 ID，需要单独解析。
     if matches!(
         template,
         "ActivityPassStageWithSimpleTokenCountMore"
@@ -280,18 +257,14 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             let names = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
             token_stat_value(stats.extra_info, &names) >= param_num(param, 3, 1).max(1)
         }
-        // —— 单场战斗统计族（pass-stats）：全部已在前置校验里过了「3★ + 目标关卡」。 ——
         "PassStageWithBossRush" => {
-            // param = [通关门槛(2), 首领关, 目标数]；门槛与关卡已校验，目标数恒 1。
             true
         }
         "PassStageWithTrapSurvived" => {
-            // param = [门槛, 关卡, 装置键, 至少存活数]。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
         }
         "PassStageWithTrapSurvivedLess" => {
-            // param = [门槛, 关卡, 装置键, 存活上限]（缺键记 0）。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
         }
@@ -307,7 +280,6 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             }
         }
         "PassStageWithActiveLess" => {
-            // param = [门槛, 关卡, 装置键, 计数上限]。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) <= param_num(param, 3, 0).max(0)
         }
@@ -324,7 +296,6 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             })
         }
         "PassStageWithTower" => {
-            // param = [门槛, 关卡, 装置键, 至少数]。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             let need = param_num(param, 3, 1).max(1);
             if crate::act11d0::stage_belongs(stats.stage_id) {
@@ -336,31 +307,28 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             }
         }
         "PassStageWithDetailDiffCountMore" => {
-            // param = [门槛, 关卡, 装置键, 统计键, 至少数]。
             let key = param.get(3).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
         }
         "PassStageWithLessDeploy" => {
-            // param = [门槛, 关卡, 装置键, 部署上限]；语义为严格小于（实测官服样本 limit=8/4/1）。
+            // 部署上限按严格小于判定。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) < param_num(param, 3, 0)
         }
         "PassStageWithEnemyActiveLess" => {
-            // param = [门槛, 关卡, 敌人 id, 计数类型, 上限]；同一 (敌人,计数类型) 行的值 <= 上限（缺行 = 0）。
             let enemy = param.get(2).map(String::as_str).unwrap_or("");
             let counter = param.get(3).map(String::as_str).unwrap_or("");
             enemy_stat_row(stats.enemy_stats, enemy, counter) <= param_num(param, 4, 0).max(0)
         }
         "PassStageWithKillSurvive" => {
-            // param = [门槛, 关卡, 敌人 id, (参考忽略的计数类型)]；enemyStats 出现过该敌人即达成。
+            // KillSurvive 只要求该敌人出现，忽略计数类型。
             enemy_stat_hit(
                 stats.enemy_stats,
                 param.get(2).map(String::as_str).unwrap_or(""),
             )
         }
         "SimpleTokenCountMoreInManyStages" => {
-            // param = [通关门槛, 关卡清单, 战报统计键, 至少次数]；单场战报里该统计累计 >= 阈值。
-            // 战报键是复合键（如 `audio_type_changed,...`），按「键名含统计名」聚合（同 battle_info_stat）。
+            // 统计名可能只是复合键的一部分，例如 audio_type_changed。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
         }

@@ -244,29 +244,24 @@ fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, Rul
     Ok(roster)
 }
 
-/// 构造满配档的基础资产，再补齐当前内容包的解锁进度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveTemplate {
     NewPlayer,
     Maxed,
 }
 
-/// Generates a fresh standard player snapshot. This is not an update operation.
 pub fn save_template(
     kind: SaveTemplate, package: Option<&Package>, now: i64,
 ) -> Result<PlayerState, RuleError> {
     save_template_with_shop(kind, package, None, now)
 }
 
-/// The same template, with the current release's verified ordinary shop data.
-/// It may settle a real local materials exchange, never provider/payment state.
 pub fn save_template_with_shop(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
 ) -> Result<PlayerState, RuleError> {
     save_template_with_shop_tables(kind, package, shop, None, now)
 }
 
-/// Generate using the currently loaded release's ordinary and event shop catalogs.
 pub fn save_template_with_shop_tables(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>,
     event_shop: Option<&crate::TemplateShopTables>, now: i64,

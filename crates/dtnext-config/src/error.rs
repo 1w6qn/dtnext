@@ -1,6 +1,5 @@
 use std::fmt;
 
-/// A process-configuration parse or validation failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("config: {0}")]

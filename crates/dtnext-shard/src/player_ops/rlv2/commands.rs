@@ -1,6 +1,5 @@
 pub use dtnext_rules::rlv2::NodeMissionAction;
 
-/// 集成战略命令参数。
 pub enum Rlv2Command {
     Copper(dtnext_rules::rlv2::CopperCommand),
     NodeMission(NodeMissionAction),
@@ -39,13 +38,11 @@ pub enum Rlv2Command {
         option_id: String,
     },
     CloseRecruitTicket { id: String },
-    /// 将本次查到的候选保存到招募券。
     GetTicketAssistList {
         ticket_index: String,
         profession: String,
         assist_list: Vec<serde_json::Value>,
     },
-    /// 从招募券保存的候选资料中招募。
     RecruitAssistChar {
         ticket_index: String,
         profession: String,
@@ -95,7 +92,6 @@ pub enum Rlv2Command {
     GridZoneReadStepZero,
 }
 
-/// 萨卡兹的无终奇语局内命令。
 pub enum Rlv2SarkazCommand {
     LoseFragment {
         fragment_index: String,

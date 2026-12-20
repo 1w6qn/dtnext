@@ -1,12 +1,8 @@
-//! 单玩家工作区、响应缓存与增量投影。
-
 mod account;
 mod building;
 mod operators;
 mod progression;
 mod sync;
-
-
 
 use crate::ShardError;
 use anyhow::Result;
@@ -15,19 +11,16 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use std::sync::Arc;
 
-/// 单玩家工作区。
 pub(super) struct PlayerWorker {
     pub(super) player: PlayerState,
-    /// 共享只读内容包（mmap + schema）；分片内解码记录零拷贝。
     pub(super) package: Option<Arc<Package>>,
     cache: Option<BodyCache>,
-    /// /building/sync 响应缓存（与 syncData 缓存独立，318 号测例口径）。
+    /// building/sync 与 syncData 的投影和缓存独立。
     building_cache: Option<BodyCache>,
     pub(super) mail_meta_cache: Option<crate::mail::CachedMailMeta>,
     pub(super) account_squads: dtnext_rules::autochess::season::AccountSquads,
     pub(super) checked_retro: Option<dtnext_rules::retro_refresh::CheckedRetro>,
     pub(super) sync_cache: dtnext_rules::sync_refresh::SyncCache,
-    /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
     /// Informational notice is sent at most once per resident player, not persisted in the save.
     pub(super) sent_server_notice: bool,
@@ -114,7 +107,6 @@ impl PlayerWorker {
         self.building_cache = candidate.building_cache.filter(|cache| cache.version == self.player.version());
     }
 
-    /// 接受已准备的状态；不重置 LRU。
     pub(super) fn publish_state(&mut self, prepared: PlayerState) {
         self.player = prepared;
         self.cache = self.cache.take().filter(|cache| cache.matches_user(&self.player));
@@ -154,7 +146,6 @@ impl PlayerWorker {
         }
     }
 
-    /// 任务奖励列表序列化（响应里的 items 字段）。
     pub(super) fn granted_items_json(
         items: &[dtnext_rules::GrantedItem],
     ) -> Result<Vec<u8>, ShardError> {

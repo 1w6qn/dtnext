@@ -1,5 +1,3 @@
-//! 基建房间、生产、线索与干员进驻的 HTTP 请求。
-
 use crate::bindings::PlayerResponse;
 use crate::server::{bad_request, PostContext};
 use crate::server::{json_ok, send_to_shard, shard_reply};

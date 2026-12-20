@@ -1,5 +1,3 @@
-//! 阵地足球锦标的对局凭证、净胜球纪录和奖杯进度。
-
 mod content;
 pub(crate) mod training;
 

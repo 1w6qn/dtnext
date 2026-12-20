@@ -1,5 +1,3 @@
-//! 对局属性及背包写入；奖励流程和主题规则复用这些操作。
-
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -11,7 +9,6 @@ use super::{
     RLV2_TABLE,
 };
 
-/// 分队 immediate_reward 落到 property（资源型物品 id 的后缀即资源名）。
 pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i64) {
     if amount == 0 {
         return;
@@ -68,7 +65,6 @@ pub(super) fn next_slot_index<'a>(keys: impl Iterator<Item = &'a String>, prefix
     format!("{prefix}{}", max.map_or(start, |cur| cur + 1))
 }
 
-/// 玩家 property 子对象里的一个 i64 字段加值（字段缺失按 0）。
 pub(super) fn add_property_i64(player: &mut Value, key: &str, amount: i64) {
     if amount == 0 {
         return;
@@ -79,7 +75,6 @@ pub(super) fn add_property_i64(player: &mut Value, key: &str, amount: i64) {
     }
 }
 
-/// 玩家 property.hp 的 current/max 加值（先读后写，缺失子对象时不动）。
 pub(super) fn add_hp(player: &mut Value, key: &str, amount: i64) {
     if amount == 0 {
         return;
@@ -100,7 +95,6 @@ pub(super) fn add_hp(player: &mut Value, key: &str, amount: i64) {
     }
 }
 
-/// property.hp.current 夹到 hp.max（官方 addHp 之后 clampHpCurrent）。
 pub(super) fn clamp_hp_current(player: &mut Value) {
     let Some(hp) = player
         .get("property")
@@ -121,10 +115,6 @@ pub(super) fn clamp_hp_current(player: &mut Value) {
     }
 }
 
-/// 当前对局背包 inventory 子对象（rlv2.current.inventory，缺失/坏形状时按官方空态补建）。
-///
-/// 注意：inv 与 player 是 current 下的兄弟节点（真实存档 current 键序为
-/// player,record,map,inventory,game,troop,buff,module），不要写进 player 里。
 pub(super) fn inventory_obj(current: &Value) -> Value {
     match current.get("inventory") {
         Some(inv) if inv.is_object() => inv.clone(),
@@ -132,7 +122,6 @@ pub(super) fn inventory_obj(current: &Value) -> Value {
     }
 }
 
-/// 藏品类物品入账：inventory.relic 的槽位 r_0/r_1/...（官方首件是 r_0）。
 pub(super) fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64) {
     if relic_id.is_empty() {
         return;
@@ -196,7 +185,6 @@ pub(super) fn gain_exploration_relic(
     Ok(())
 }
 
-/// 机制物品计数（官方钥匙/战术道具/定制券等都记在 inventory.consumable[id]，有 0 下限）。
 pub(super) fn consumable_add(current: &mut Value, item_id: &str, count: i64) {
     if item_id.is_empty() || count == 0 {
         return;
@@ -231,7 +219,6 @@ pub(super) fn add_active_tool(current: &mut Value, item_id: &str, now: i64) {
     current["inventory"] = inv;
 }
 
-/// 探索工具入账：`inventory.exploreTool` 的 e_0/e_1... 槽位（无官方商店样本，C）。
 pub(super) fn add_explore_tool(current: &mut Value, item_id: &str, count: i64, now: i64) {
     if item_id.is_empty() {
         return;

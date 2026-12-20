@@ -1,5 +1,3 @@
-//! Active skill selection shared by facility-specific evaluators.
-
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 use dtnext_data::Package;
@@ -33,7 +31,6 @@ pub fn enable_activity_room_exclusion(
     Ok(())
 }
 
-/// Normalized family name shared by all level rows of one skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SkillFamily<'a>(&'a str);
 
@@ -51,7 +48,6 @@ impl<'a> SkillFamily<'a> {
     }
 }
 
-/// A content-package skill row after operator level and room eligibility are resolved.
 #[derive(Debug, Clone)]
 pub struct ActiveBuff {
     pub buff_id: String,
@@ -68,7 +64,6 @@ impl ActiveBuff {
     }
 }
 
-/// Return all unlocked skill rows matching the operator's current facility.
 pub fn active_buffs(
     package: &Package,
     char_id: &str,
@@ -88,7 +83,6 @@ pub fn active_buffs(
     )
 }
 
-/// Select the highest unlocked row in each skill slot when the elapsed clock is active.
 pub fn active_buffs_with_slot_selection(
     package: &Package,
     char_id: &str,
@@ -225,7 +219,6 @@ fn room_type_of_flag(flag: i64) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// Compatibility helper for existing facility evaluators.
 pub fn buff_group_key(buff_id: &str) -> &str {
     SkillFamily::of(buff_id).as_str()
 }

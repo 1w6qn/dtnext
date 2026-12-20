@@ -1,4 +1,3 @@
-//! Client bootstrap and immutable CDN objects; binaries never enter the game JSON path.
 mod cache;
 pub mod history;
 mod index;

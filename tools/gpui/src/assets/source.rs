@@ -54,8 +54,7 @@ impl Kind {
     }
 
     fn thumbnail(self, texture: Texture<'_>) -> Option<RgbaImage> {
-        // Inventory art is 184 px BC7. Average each block directly for the small
-        // tiles instead of allocating a full-size image and invoking the scaler.
+        // 直接按 BC7 块取均值，省去全尺寸中间图。
         if matches!(self, Self::Items)
             && texture.format == 25
             && texture.width == 184
@@ -75,7 +74,9 @@ impl Kind {
     }
 }
 
-pub(super) const LIMIT: u64 = 32 * 1024 * 1024;
+pub(super) const BUNDLE_BYTE_LIMIT: u64 = 32 * 1024 * 1024;
+pub(super) const THUMBNAIL_BYTE_LIMIT: usize = 32 * 1024 * 1024;
+pub(super) const GROUP_LIMIT: usize = 64;
 
 /// Prefer hot-update files over the matching logical bundle in the factory directory.
 /// An ambiguous or unreadable hot-update file must not suppress the factory fallback.
@@ -126,19 +127,19 @@ pub(crate) fn read(root: &Path, kind: Kind) -> HashMap<String, RgbaImage> {
         return HashMap::new();
     };
     let mut images = HashMap::new();
-    let mut remaining = 32 * 1024 * 1024;
-    for candidates in bundles(&root, kind).into_values().take(64) {
+    let mut thumbnail_bytes_left = THUMBNAIL_BYTE_LIMIT;
+    for candidates in bundles(&root, kind).into_values().take(GROUP_LIMIT) {
         for tier in candidates {
             let [path] = tier.as_slice() else { continue };
             let mut bytes = Vec::new();
             if File::open(path)
-                .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+                .and_then(|file| file.take(BUNDLE_BYTE_LIMIT + 1).read_to_end(&mut bytes))
                 .ok()
-                .is_none_or(|len| len as u64 > LIMIT)
+                .is_none_or(|len| len as u64 > BUNDLE_BYTE_LIMIT)
             {
                 continue;
             }
-            match decode(kind, &bytes, &mut images, &mut remaining) {
+            match decode(kind, &bytes, &mut images, &mut thumbnail_bytes_left) {
                 Decoded::Full => return images,
                 Decoded::Used => break,
                 Decoded::Invalid | Decoded::Unused => {}
@@ -159,7 +160,7 @@ pub(super) fn decode(
     kind: Kind,
     bytes: &[u8],
     images: &mut HashMap<String, RgbaImage>,
-    remaining: &mut usize,
+    thumbnail_bytes_left: &mut usize,
 ) -> Decoded {
     let Ok(bundle) = dtnext_unityfs::open(bytes) else { return Decoded::Invalid };
     let Some((name, meta)) = bundle.files().find(|(n, _)| n.starts_with("CAB-") && !n.contains('.'))
@@ -180,10 +181,10 @@ pub(super) fn decode(
         }
         let Some(image) = kind.thumbnail(texture) else { continue };
         let size = image.as_raw().len();
-        if size > *remaining {
+        if size > *thumbnail_bytes_left {
             return Decoded::Full;
         }
-        *remaining -= size;
+        *thumbnail_bytes_left -= size;
         images.insert(key.to_owned(), image);
         used = true;
     }

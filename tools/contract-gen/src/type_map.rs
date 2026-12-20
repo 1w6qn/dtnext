@@ -1,17 +1,4 @@
-//! 从反编译客户端提取服务路径对应的请求和响应类型。
-//!
-//! confidence tiers, best first:
-//!   exact                    class words equal the path words (/building/assignChar -> BuildingAssignCharRequest)
-//!   domain-stripped          class words equal the path words without the leading domain (/user/useItem -> UseItemRequest)
-//!   suffix                   class words end with the trailing path words (/account/syncStatus -> PlayerSyncStatusRequest)
-//!   prefix-exact / prefix-domain-stripped / prefix-suffix
-//!                            same three tiers, but a token may be a prefix of the other (manufacture ~ manufact)
-//!
-//! The decompiled client is Cpp2Il output: method bodies are stubbed, so call sites carry no
-//! literals. The only literal evidence is the rare BindToResponse<T>("path", ...) binding, which is
-//! recorded as ground truth; everything else is derived from the path/class-name conventions.
-//!
-//! Output is deterministic: sorted by path, no timestamps, no absolute machine paths.
+//! Cpp2Il 的方法体是占位符。显式 BindToResponse 绑定可直接采信，其余路径靠命名推断。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -111,7 +98,6 @@ struct OverrideDef {
     /// 用人工核对结果补字段，避免「类名正确但 fields 为空」。
     #[serde(default)]
     request_fields: Option<Vec<FieldOverride>>,
-    /// 显式响应字段，语义同 request_fields。
     #[serde(default)]
     response_fields: Option<Vec<FieldOverride>>,
     /// 证据（必填）：类名来自哪里、为什么启发式匹配不到。
@@ -119,7 +105,6 @@ struct OverrideDef {
     evidence: String,
 }
 
-/// 手工声明的字段（name/ty 与生成物 TypeRef.fields 同形）。
 #[derive(Debug, Clone, Deserialize)]
 struct FieldOverride {
     name: String,
@@ -509,7 +494,6 @@ struct Candidate<'a> {
     words: Vec<String>,
 }
 
-// 所有匹配规则都对齐末词。短词必须相等，允许前缀匹配时至少前四个字节相同。
 fn match_key(words: &[String]) -> &[u8] {
     let last = words.last().map_or(&[][..], |word| word.as_bytes());
     &last[..last.len().min(4)]
@@ -627,7 +611,6 @@ fn override_type_ref(
     })
 }
 
-/// 应用手工覆盖：启发式覆盖不到的路径必须由人工证据补（evidence 非空）。
 fn apply_overrides(
     mappings: &mut [Mapping],
     overrides: &OverrideFile,

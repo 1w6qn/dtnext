@@ -1,4 +1,3 @@
-//! Player-facing projections shared by live and stopped saves. Never return raw extensions.
 mod materials;
 pub use materials::target;
 use dtnext_data::Package;
@@ -116,8 +115,7 @@ pub fn record_finish(
     })
 }
 
-/// Match the business package, player prerequisites and actual resource balances. This does
-/// not claim a map is startable: final squad, route-specific rules and settlement remain in game.
+// 此处只核对基础资格和余额，编队及各入口条件仍须在开战时校验。
 pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> Value {
     let mut view = json!({"serverTime":now, "contentHash":package.content_hash, "id":id});
     let Some(stage) = super::resolve_stage_at(package, id, now) else {
@@ -217,8 +215,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     view
 }
 
-/// Keep only gameplay details validated against the provider's offered slot. Never carry the
-/// provider's profile, name or account identifier into a player-facing inspection result.
+// 仅展示已核实的助战槽位详情，不能暴露提供者资料或账号标识。
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct BorrowedOperator {
@@ -236,8 +233,7 @@ impl BorrowedOperator {
     pub fn checked(offered: &Value, request: &Value) -> Option<Self> {
         let base = offered["charId"].as_str()?;
         if request["charId"].as_str()? != base { return None; }
-        // Omitted native optional fields are not evidence of a conflict. An explicit changed
-        // level, selected skill, mastery or module, however, must lead back to the chooser.
+        // 原生可选字段省略不表示失效，只有显式冲突才要求重选助战。
         for key in ["level","evolvePhase","mainSkillLvl","potentialRank"] {
             if request.get(key).is_some_and(|v| !v.is_null() && *v != offered[key]) { return None; }
         }

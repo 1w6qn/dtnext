@@ -1,6 +1,3 @@
-//! 基建被动结算使用整数秒。换班前以旧速度推进制造、贸易和训练。
-//! 导入档缺少 trainingMaxPoint 时按技能 completeUpgradeTime 判定完成。
-
 use std::collections::{HashMap, HashSet};
 
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
@@ -18,14 +15,11 @@ pub(crate) use elapsed::project_labor_speed;
 pub(crate) use hire::hire_stock_full;
 pub use hire::refresh_hire_timeline;
 
-/// 默认充能恢复间隔（秒/点）；内容包缺表时使用（官方建筑表 360）。
 pub const DEFAULT_LABOR_RECOVER_TIME: i64 = 360;
 /// 默认每日信赖量；内容包缺表时使用（官方 720，即每小时 30）。
 pub const DEFAULT_BASIC_FAVOR_PER_DAY: i64 = 720;
-/// 干员 AP 上限（官方 8,640,000）。
 pub const MAX_CHAR_AP: f64 = 8_640_000.0;
 
-/// building_data 根记录里的基建标量常数。
 #[derive(Debug, Clone, Copy)]
 pub struct BuildingConstants {
     pub labor_recover_time: i64,
@@ -41,7 +35,6 @@ impl Default for BuildingConstants {
     }
 }
 
-/// 从内容包 building_data 根记录读基建常数；缺表/缺字段分别退回默认值。
 pub fn load_building_constants(package: &Package) -> BuildingConstants {
     let defaults = BuildingConstants::default();
     let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
@@ -59,10 +52,7 @@ pub fn load_building_constants(package: &Package) -> BuildingConstants {
     }
 }
 
-/// 干员心情（AP）：ap += elapsed × changeScale，clamp 到 [0, 8640000]。
-///
-/// 走状态层的批量快通道（一次遍历 building.chars 条目，避免逐人 5 层路径解析）。
-/// 返回 (推进了 lastApAddTime 的人数, AP 实际上升的人数)。
+/// 分别返回更新计时的人数和心情实际恢复的人数。
 pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
     Ok(player.advance_char_ap(ts as f64, MAX_CHAR_AP))
 }
@@ -153,7 +143,6 @@ fn accrue_favor_for(
     for inst in targets {
         let inst_key = inst.to_string();
         let inst_str = inst_key.as_str();
-        // 读旧基准并刷新 lastFavorAddTime（存在 dnExt.building.favor.<inst>）；不在 building.chars 则跳过。
         if !player.contains(&["building", "chars", inst_str]) {
             continue;
         }
@@ -172,7 +161,6 @@ fn accrue_favor_for(
         if gain <= 0.0 {
             continue;
         }
-        // 累加 troop.chars / troop.charGroup 的 favorPoint；不在 troop.chars 则跳过。
         if crate::favor::add_points(player, package, inst_str, gain, cap)?.is_none() {
             continue;
         }
@@ -181,12 +169,9 @@ fn accrue_favor_for(
     Ok(updated)
 }
 
-/// 一次训练室推进的统计。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TrainingAccrual {
-    /// 推进了 lastUpdateTime 的训练室数。
     pub rooms_advanced: usize,
-    /// 训练进度到达 maxPoint、转为待领取（state=2）的训练室数。
     pub rooms_completed: usize,
 }
 
@@ -196,11 +181,6 @@ impl TrainingAccrual {
     }
 }
 
-/// 训练室进度结算（对齐参考实现 mastery.ts 的 _accrueTraining）。
-///
-/// processPoint += elapsed × trainee.speed；maxPoint>0 且到达上限 → trainee.state=2（待领取）。
-/// 只推进 state===1（TRAINING）的房间，并刷新房间 lastUpdateTime（写标量叶子，
-/// 不整体覆盖 trainee 对象，避免 PlayerState 的 Raw 叶子塌陷）。
 pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccrual> {
     accrue_training_with_package(player, None, ts)
 }
@@ -249,13 +229,12 @@ fn accrue_training_with_package(
             .and_then(number_f64)
             .unwrap_or(0.0);
         let after = before + elapsed * speed;
-        // 训练时长上限存在 dnExt（旧版写在 trainee.maxPoint，客户端契约里没有）。
+        // 客户端 trainee 不含 maxPoint，训练上限保存在 dnExt。
         let max_point =
             crate::ext::ext_get(player, &["building", "trainingMaxPoint", slot_id.as_str()])
                 .and_then(|value| value.as_f64())
                 .unwrap_or(0.0);
-        // 官服/导入档的进行中训练没有 dnExt.maxPoint；此时以 troop skill 的绝对
-        // completeUpgradeTime 作为完成兜底，避免 state=1 永久卡住。
+        // 导入档缺少私有上限时，按技能的绝对完成时间判定。
         let trainee_inst = trainee
             .get("charInstId")
             .and_then(Value::as_i64)
@@ -291,7 +270,6 @@ fn accrue_training_with_package(
                 crate::specialization::settle_assistance(player, package, &slot_id, room)?;
             }
         }
-        // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
         let progress = if completed && max_point > 0.0 {
             max_point
         } else {
@@ -337,7 +315,6 @@ fn accrue_training_with_package(
     Ok(out)
 }
 
-/// 维护暖机工时。已建立时间基准的存档按房间和座位判断是否重新进驻。
 pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
     let elapsed_clock = building_clock(state).is_some();
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
@@ -477,8 +454,6 @@ pub fn refresh_staffing(
     Ok(())
 }
 
-/// 在换班等改写速度之前，用旧速度推进制造/贸易/训练；导入档缺少
-/// `dnExt.trainingMaxPoint` 时用 troop skill 的 `completeUpgradeTime` 兜底完成。
 pub fn accrue_building_outputs_to(
     state: &mut PlayerState,
     package: Option<&Package>,

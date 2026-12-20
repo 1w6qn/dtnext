@@ -1,5 +1,3 @@
-//! 普通战报和勋章共用关卡归属。开战凭证、跨期共用关卡和专属玩法另行判定。
-
 use super::sidestory::SideStory;
 use dtnext_data::Package;
 use serde_json::Value;

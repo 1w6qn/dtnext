@@ -1,5 +1,3 @@
-//! 任务、任务组和周期奖励的内容表读取与目标值解析。
-
 use super::*;
 
 #[derive(Debug, Clone, Default)]
@@ -36,7 +34,6 @@ impl GroupDef {
     }
 }
 
-/// 周期奖励定义（PeriodicalRewards 与 WeeklyRewards 合并视图）。
 #[derive(Debug, Clone, Default)]
 pub struct PeriodRewardDef {
     pub is_weekly: bool,
@@ -76,7 +73,6 @@ pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
     out
 }
 
-/// 只读任务定义（不含 Rewards，用于批量扫描）。
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     match pkg.record(MISSION_TABLE, "Missions", mission_id) {
         Some(rec) => Some(meta_from_record(pkg, mission_id, &rec, None)),
@@ -132,7 +128,6 @@ pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     })
 }
 
-/// 读周期奖励定义（先查 DAILY 表，再查 WEEKLY 表）。
 pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodRewardDef> {
     if let Some(rec) = pkg.record(MISSION_TABLE, "PeriodicalRewards", reward_id) {
         return Some(PeriodRewardDef {
@@ -160,10 +155,7 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
     })
 }
 
-/// 每日任务周期（时间窗 + 星期几）当前生效的 (任务组 id, 奖励组 id)。
-///
-/// 数据：`DailyMissionPeriodInfo[]`，每项 `{StartTime, EndTime, PeriodList[{Period[], MissionGroupId, RewardGroupId}]}`；
-/// `Period` 是星期列表（1=周一 .. 7=周日）。同一天既有任务组也有奖励组（两者 id 不同）。
+/// Period 以周一为 1，任务组和奖励组使用不同的 ID。
 fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
     if act3d0_daily::in_period(now) {
         return (act3d0_daily::GROUP.to_owned(), act3d0_daily::REWARD_GROUP.to_owned());
@@ -214,17 +206,14 @@ fn daily_groups_for_weekday(period: &Record<'_>, weekday: i64) -> Option<(String
     None
 }
 
-/// 当前生效的每日任务组 id（`MissionGroups` 的键；查不到返回空串）。
 pub fn daily_mission_group(pkg: &Package, now: i64) -> String {
     daily_period_groups(pkg, now).0
 }
 
-/// 当前生效的每日奖励组 id（按时间窗 + 星期几；查不到返回空串）。
 pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
     daily_period_groups(pkg, now).1
 }
-/// 当前生效的每周奖励组 id：在时间窗覆盖 now 的配置里取 BeginTime 最大的一组
-///（同一组的多档配置共享同一窗口；历史窗口可能重叠，不能按字典序取）。
+/// 历史窗口可能重叠，按生效时间取最新组。
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
     let Some(keys) = pkg.keys(MISSION_TABLE, "WeeklyRewards") else {
         return String::new();
@@ -287,8 +276,7 @@ impl RewardPeriod {
     }
 }
 
-/// 当前奖励组的全部档位（按 SortIndex 升序）。自动兑换必须按表里的档位走，
-/// 不能只遍历存档里已有的键：新周期首次领取时存档还没有当前组的键。
+/// 新周期首次领取时存档可能没有当前组的键，自动兑换须以内容表为准。
 pub fn period_rewards_for_group(
     pkg: &Package,
     is_weekly: bool,
@@ -341,14 +329,7 @@ pub fn param_at(meta: &MissionDef, index: usize) -> &str {
     meta.param.get(index).map(String::as_str).unwrap_or("")
 }
 
-/// 任务目标值（官方存档 `progress[0].target` 的口径）。
-///
-/// 官方 target 既不是「Param 里最大正整数」也不是「恒 1」，而是**按模板参数位**取值：
-/// 用内容包 1208 条 task 的 param + 真实官服档 477 条任务节点全量对拍得出（0 差异），
-/// 例如 `sub_13`（HasChar 需要 2 名干员）target=2、`sub_163`（DiyComfort 2 间房）target=2、
-/// `sub_20004`（HasEquipment 4 件模组）target=4、`weekly_701`（CompleteStageAnyType 10 次）target=10。
-/// 播种（SUB 组 / 周期组 / 特勤周任务）、链式推进、回算写回必须共用这一份口径，
-/// 否则客户端进度条与官方显示不一致（历史实现用「最大正整数」会把 sub_163 的 target 写成 5000）。
+/// 目标参数位经官服存档核对。sub_163 的目标是 2 间宿舍，5000 是舒适度门槛。
 pub fn target_of(meta: &MissionDef) -> i64 {
     let param = |index: usize| -> i64 { int_or(param_at(meta, index), 0) };
     let branch = param_at(meta, 0);
@@ -362,9 +343,7 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         },
         // 「任意一关达成即完成」：Param[2] 是星数门槛，target 恒 1。
         "CompleteAnyStage" => 1,
-        // 活动指定关卡的通关次数或累计击杀数。
         "CompleteStageAct" | "EnemyKill" => param(2),
-        // 击杀/次数类：Param[1] 是目标值。
         "CompleteStageAnyType"
         | "EnemyKillInAnyStage"
         | "CompleteCampaign"
@@ -372,7 +351,6 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         | "TakeOverReplay"
         | "CostAp"
         | "Rlv2SettleGame" => param(1),
-        // 指定关卡单场击杀：关卡清单形态（含 '_'）时目标在 Param[2]，否则在 Param[1]。
         "StageWithEnemyKill" => {
             if param_at(meta, 1).contains('_') {
                 param(2)
@@ -395,7 +373,6 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         "Rlv2GainItem" if branch == "1" => param(1),
         "Rlv2ShopRecycle" => param(2),
         "Rlv2SettleGameTimes" => 1,
-        // 其余「Param[1] = 目标值」的模板族（日常/周常/特勤与养成/基建单目标）。
         "Act3d0GainPoint"
         | "Act3d0Gacha"
         | "BuyShopItem"
@@ -426,7 +403,6 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         | "SendClue"
         | "StartInfoShare"
         | "BoostNormalGacha" => param(1),
-        // 一次性模板（Param 无目标位）：target 恒 1。
         _ => 1,
     };
     MissionTarget::new(meta, target.max(1)).display

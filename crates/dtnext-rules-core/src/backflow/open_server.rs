@@ -1,9 +1,6 @@
-//! 开服活动配置和资源关全服开放时段。
-
 use crate::stage::STAGE_TABLE;
 use dtnext_data::{Package, Record};
 
-/// open_server_table 根类（FlatBuffers 根记录）。
 pub use crate::tables::{OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS};
 
 pub fn lookup<'a>(data: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {

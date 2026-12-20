@@ -1,8 +1,4 @@
-//! 玩家加载期的保守修复：只处理明确登记的结构、类型与悬空引用。
-//!
-//! 不把其他玩家/种子的进度当默认值；未知字段与合法可空字段保持原样。
-//! 调用方先持久化冻结的分区 patch，再发布候选态。被替换的原值保存在
-//! `dnExt.saveRepair.originals`，不下发客户端。文件字节损坏不属于本模块。
+// 加载时只修复已登记的结构和引用。原值保存在 dnExt.saveRepair.originals，未知字段与合法空值保留。
 
 mod references;
 
@@ -13,8 +9,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-/// 经核对的必要结构。空字典不携带条目模板，不能凭空生成资产/任务/通关记录。
-/// 结构按官服存档核对，可空业务字段不登记。
+// 空字典不携带条目模板，不能用默认值生成资产、任务或通关记录。
 const DEFAULTS: &str = r#"{
   "status": {
     "nickName":"Doctor", "nickNumber":"0001", "level":1, "exp":0,
@@ -380,7 +375,6 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
         && root["troop"]["chars"].as_object().is_some_and(Map::is_empty)
         && root["dexNav"]["character"].as_object().is_some_and(Map::is_empty);
     if minimal {
-        // Build the initial secretary from this release without a recruitment award.
         let basis = json!({"troop":root["troop"], "dexNav":root["dexNav"]});
         let mut starter = PlayerState::from_save_json(&serde_json::to_vec(&basis)?)?;
         if crate::char_grant::seed_history_roster(&mut starter, package, unlock, [AMIYA].into_iter())? == 1 {
@@ -397,7 +391,6 @@ fn read_snapshot(state: &mut PlayerState) -> Result<Value> {
     dtnext_json::from_slice(&state.storage_bytes()).context("decode player for repair")
 }
 
-/// 在 JSON 副本上规划，不触碰原状态或其脏位；无 IO、无隐式时钟和随机数。
 pub fn prepare(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -437,7 +430,6 @@ fn plan(
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     let schema = SCHEMA.get_or_init(|| dtnext_json::from_str(DEFAULTS).expect("save repair schema"));
     let before = original.as_object().context("player state must be an object")?;
-    // 按存档顺序复制必要结构和可选修复分区，其他分区留在原快照中。
     let mut repaired = Value::Object(
         before.iter()
             .filter(|(key, _)| {

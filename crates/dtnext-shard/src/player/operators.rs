@@ -1,5 +1,3 @@
-//! 干员养成、装备与编队信息响应。
-
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
 use dtnext_contract::response;
@@ -23,7 +21,6 @@ pub(crate) fn apply_char_template(
 }
 
 impl PlayerWorker {
-    /// /charBuild/setDefaultSkill（默认技能 / -1 清空）。
     pub(crate) fn set_default_skill_response(
         &mut self,
         char_inst_id: i64,
@@ -41,7 +38,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_default_skill_body))
     }
 
-    /// /charBuild/upgradeSkill（逐档累计扣费）。
     pub(crate) fn upgrade_skill_response(
         &mut self,
         now: i64,
@@ -113,7 +109,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_skin_sp_state_body))
     }
 
-    /// /charBuild/boostPotential（result 字段 + delta）。
     pub(crate) fn boost_potential_response(
         &mut self,
         now: i64,

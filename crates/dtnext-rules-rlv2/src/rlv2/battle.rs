@@ -33,7 +33,6 @@ pub(super) fn chest_count(boxes: &Value) -> i64 {
     boxes.as_object().into_iter().flat_map(Map::values).filter_map(Value::as_i64).sum()
 }
 
-/// 一场战斗的权威结果：battleFinish 请求里的 data（AES 战报）解密后得到。
 #[derive(Debug, Clone)]
 pub struct BattleOutcome {
     pub complete_state: i64,
@@ -77,7 +76,6 @@ impl BattleOutcome {
     }
 }
 
-/// 战斗结算后的走向（供 shard 记录日志/审计）。
 #[derive(Debug, Clone)]
 pub struct BattleFinishOutcome {
     pub victory: bool,
@@ -85,7 +83,6 @@ pub struct BattleFinishOutcome {
     pub push_messages: Vec<Value>,
 }
 
-/// 内容包 PlayerLevelTable 的一行（达到该级所需经验与该级效果）。
 pub(super) struct LevelRow {
     pub(super) level: i64,
     pub(super) exp: i64,
@@ -94,13 +91,7 @@ pub(super) struct LevelRow {
     pub(super) max_hp_up: i64,
 }
 
-/// 移动到目标节点并开战。
-///
-/// 官服开战请求与响应符合以下约束。
-/// - to 是权威输入：按坐标找当前层节点，取节点 stage 为实际关卡；
-/// - 响应顶层额外回 battleId，目标节点补 fts=now；
-/// - cursor=to、trace 追加一条、state=PENDING，pending 前插 BATTLE；
-/// - 关卡以地图赋值为准；界园额外校验剧情暂离的干员不可编入战斗。
+/// 官服以目标坐标对应的地图关卡为准。
 pub fn move_and_battle_start(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -223,7 +214,6 @@ pub(super) fn start_battle_at_node(
         Some((ty, stage)) => (*ty, stage.clone()),
         None => (public_type, None),
     };
-    // 战斗节点：官方事件位标志 BATTLE_NORMAL=1 / BATTLE_ELITE=2 / BATTLE_BOSS=4。
     let is_battle = node_type & 0b111 != 0
         || public_type & 0b111 != 0
         || (!matches!(theme.as_str(), "rogue_4" | "rogue_5")
@@ -502,7 +492,6 @@ pub(super) fn start_battle_at_node(
     Ok(battle_id)
 }
 
-/// 启动当前节点排队的战斗，不移动地图游标。
 pub fn start_queued_battle(
     state: &mut PlayerState,
     pkg: &Package,
@@ -820,7 +809,6 @@ fn start_queued_battle_inner(
     Ok(battle_id)
 }
 
-/// 解密并结算集成战略战斗。
 pub fn battle_finish_with_data(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -957,7 +945,6 @@ pub(super) fn logged_counter(report: &Value, suffix: &str) -> i64 {
         .clamp(0, 999)
 }
 
-/// 胜利时即时结算经验和等级，转入 BATTLE_REWARD。失败或终战转入 GAME_SETTLE。
 pub fn battle_finish(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1187,8 +1174,7 @@ fn battle_finish_inner(
         Default::default()
     };
     let mut sami_perfect = outcome.perfect();
-    // GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
-    // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
+    // 官服结算摘要的战斗次数与轨迹到达数不一致，不能从 trace 推导。
     let battle_slot = if hunt && !hunt_boss {
         None
     } else if node_type & 4 != 0 {
@@ -2162,7 +2148,6 @@ fn record_step_battle(
     Ok(())
 }
 
-/// 各主题提供关卡经验，按指挥等级表逐级扣除经验并发放升级属性。
 fn apply_battle_exp(
     property: &mut Value,
     rows: &[LevelRow],
@@ -2240,7 +2225,6 @@ fn apply_battle_exp(
     })
 }
 
-/// 内容包 DetailConst.PlayerLevelTable（dict<等级, PlayerLevelData>）。
 pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
     let Some(consts) = detail.table("DetailConst") else {
         return Vec::new();

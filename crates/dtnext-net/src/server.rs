@@ -103,7 +103,6 @@ mod social;
 const POST_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const POST_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(
     listener: TcpListener,
     clock: Clock,
@@ -184,7 +183,6 @@ pub(crate) fn is_appstore_payment_path(path: &str) -> bool {
             .is_some_and(is_appstore_payment)
 }
 
-/// 请求入口：先记抓包草稿，路由完成后回填状态码/耗时/响应体。
 async fn handle(
     req: Request<Incoming>,
     clock: Clock,
@@ -382,18 +380,15 @@ fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_cont
     dtnext_contract::find_endpoint(contract_method, path)
 }
 
-/// 统一的 400 响应体（与旧行为逐字节一致）。
 pub(crate) fn bad_request() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::BAD_REQUEST)
 }
-/// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
     let uid = req.headers().get("uid").and_then(|v| v.to_str().ok());
     let secret = req.headers().get("secret").and_then(|v| v.to_str().ok());
     state.authenticate(uid, secret)
 }
 
-/// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
 pub(crate) async fn send_to_shard<C: PlayerOperation>(
     state: &ServerState,
     uid: &str,
@@ -403,7 +398,6 @@ pub(crate) async fn send_to_shard<C: PlayerOperation>(
     state.handle_for(uid).execute(uid, now, operation).await.ok()
 }
 
-/// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。
 fn error_response(def: dtnext_contract::errors::ErrorDef) -> Response<Full<Bytes>> {
     json_status(
         StatusCode::from_u16(def.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
@@ -419,7 +413,6 @@ fn unauthorized() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::MISSING_SECRET)
 }
 
-/// 把分片结果写成 HTTP 响应（成功状态码取自契约表：200 普通 / 202 building 批量端点）。
 pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
     let success = if status == 202 {
         StatusCode::ACCEPTED
@@ -436,7 +429,6 @@ pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<
     }
 }
 
-/// 指定状态码的按需 gzip JSON 响应。
 fn json_encoded_status(status: StatusCode, body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
     let mut builder = Response::builder().status(status).header(
         hyper::header::CONTENT_TYPE,
@@ -455,7 +447,6 @@ async fn read_body(body: Incoming, limit: usize) -> Option<Bytes> {
     let result = tokio::time::timeout(POST_BODY_TIMEOUT, Limited::new(body, limit).collect()).await;
     Some(result.ok()?.ok()?.to_bytes())
 }
-
 
 fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()
@@ -479,7 +470,6 @@ pub(crate) fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<By
         .expect("valid response")
 }
 
-/// 复刻 Express 默认 404（旧实现行为：未匹配方法与路径返回 HTML）。
 pub(crate) fn not_found(method: &Method, path: &str) -> Response<Full<Bytes>> {
     let text = format!("Cannot {} {}", method, path);
     let body = format!(

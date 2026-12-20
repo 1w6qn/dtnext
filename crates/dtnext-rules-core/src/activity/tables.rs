@@ -1,5 +1,3 @@
-//! 活动内容包的只读查询；期次选择和时间判定由调用方负责。
-
 use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_data::record::key_values;
 use dtnext_data::{List, Package, Record};

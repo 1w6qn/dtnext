@@ -1,6 +1,5 @@
 //! 服务端扩展路径。客户端全量状态和增量均不包含该分区。
 
-
 use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -20,12 +19,10 @@ fn with_ext_path<T>(path: &[&str], visit: impl FnOnce(&[&str]) -> T) -> T {
     }
 }
 
-/// 读 `dnExt` 下的路径（不存在返回 None）。
 pub fn ext_get(state: &mut PlayerState, path: &[&str]) -> Option<Value> {
     with_ext_path(path, |keys| state.get(keys))
 }
 
-/// 写 `dnExt` 下的路径（中间缺失的键按空对象补齐）。
 pub fn ext_set(
     state: &mut PlayerState,
     path: &[&str],
@@ -50,7 +47,6 @@ pub fn ext_write(
     ext_set(state, path, serde_json::to_value(record)?)
 }
 
-/// 删除 `dnExt` 下的路径。
 pub fn ext_remove(state: &mut PlayerState, path: &[&str]) -> Result<bool, crate::RuleError> {
     Ok(with_ext_path(path, |keys| state.remove_value(keys))?)
 }
@@ -59,12 +55,10 @@ pub fn ext_get_str(state: &mut PlayerState, path: &[&str]) -> Option<String> {
     with_ext_path(path, |keys| state.get_str(keys))
 }
 
-/// 读 `dnExt` 下的整数。
 pub fn ext_get_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
     with_ext_path(path, |keys| state.get_i64(keys))
 }
 
-/// 写 `dnExt` 下的整数。
 pub fn ext_set_i64(
     state: &mut PlayerState,
     path: &[&str],
@@ -73,7 +67,6 @@ pub fn ext_set_i64(
     ext_set(state, path, serde_json::Value::from(value))
 }
 
-/// `dnExt` 下某个对象的键列表（缺省为空）。
 pub fn ext_object_keys(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
     match ext_get(state, path) {
         Some(Value::Object(map)) => map.keys().cloned().collect(),

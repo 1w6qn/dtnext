@@ -1,5 +1,4 @@
-//! Bounded offline observation: one ordinary blocker and its first hit.
-//! Does not implement ServerEvaluator or produce a settlement result.
+// 只观测单个阻挡者的首次命中，不能用于结算。
 
 use super::{
     BattleSpec, Cell, Failure, Release,
@@ -14,7 +13,6 @@ pub enum Motion {
     Flight,
 }
 
-/// Explicit calibration, not inferred native timing or character stats.
 #[derive(Clone, Copy, Debug)]
 pub struct EnemyCalibration {
     pub speed_milli_tiles_per_second: NonZeroU32,
@@ -27,7 +25,6 @@ pub struct BlockerCalibration {
     /// Distance before the blocked tile center, within the incoming leg.
     pub contact_distance_milli_tiles: u16,
     pub windup_ticks: u32,
-    /// Resolved physical hit after mitigation, supplied by the fixture.
     pub damage_after_mitigation: NonZeroU32,
 }
 
@@ -41,8 +38,7 @@ pub struct FirstHit {
     pub remaining_hp: u32,
 }
 
-/// Probe only the first blocked target of a single plain unit. An enemy
-/// stops on the incoming leg, but remains a target of the unit blocking it.
+// 敌人在进入阻挡格途中停止，但仍可被阻挡者选中。
 pub fn first_blocked_hit(
     spec: &BattleSpec,
     expected_release: &Release,

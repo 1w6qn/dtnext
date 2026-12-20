@@ -274,11 +274,6 @@ pub(super) fn append_recruit_ticket_rewards(
     Ok(())
 }
 
-/// 发放一件战斗奖励物品（官方分发表按 items[id].type 走，参考实现 inventory.ts:338-680）。
-///
-/// 已落地类型：GOLD/HP/HPMAX/POPULATION/EXP/SQUAD_CAPACITY/SHIELD/KEY_POINT/DICE_POINT/
-/// RELIC/RECRUIT_TICKET/UPGRADE_TICKET/LOCKED_TREASURE/CAPSULE/BP_POINT；
-/// 主题专用模块处理思绪、零件等局内物品。
 pub(super) fn grant_reward_item(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -635,8 +630,7 @@ pub(super) fn grant_reward_item(
                 json!(remaining.saturating_add(count).max(0));
         }
         "LOCKED_TREASURE" => {
-            // 官方钥匙路径：只有奖励带 _actual_id（客户端已开出的藏品 id）才扣钥匙并发藏品；
-            // 没有 _actual_id 时秘匣留在背包等客户端后续开启（WEAK：骰子路径未实现）。
+            // 缺少 _actual_id 时秘匣留在背包。骰子开匣尚未实现。
             if let Some(relic_id) = actual {
                 let consts = detail.table("GameConst");
                 let key_id = consts
@@ -816,13 +810,7 @@ pub(super) fn grant_reward_item(
     Ok(pushes)
 }
 
-/// 领取一组战斗奖励。
-///
-/// 以下行为依据 76 份 choose 抓包核对。
-/// - 请求 {index,sub}：index 选组、sub 选组内子项（同组多子项只在「多张券二选一」出现）；
-/// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档，返回 false）；
-/// - 返回值表示是否改档。
-/// - 发到招募券时前插 RECRUIT pending；EXP 走无三星加成的升级循环。
+/// 官服抓包中 index 选组，sub 必须精确命中组内子项。
 pub fn choose_battle_reward(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -868,7 +856,6 @@ pub fn choose_battle_reward(
     let Some(items) = group.get("items").and_then(Value::as_array) else {
         return Ok((false, Vec::new()));
     };
-    // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
     let Some(mut item) = items
         .iter()
         .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
@@ -981,10 +968,7 @@ pub fn choose_battle_reward(
     Ok((true, pushes))
 }
 
-/// 结束战斗奖励界面。
-///
-/// 官方 51 份 finish 抓包：49 份 state=WAIT_MOVE + pending 清空并展开 map；另有 2 份在层终点
-/// 立刻转入 PENDING（DICE/PREDICT）。层末判断与 leaveShop/selectChoice 共用同一 helper。
+/// 官服抓包中，层末领奖后可能直接进入 DICE 或 PREDICT。
 pub fn finish_battle_reward(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1113,5 +1097,3 @@ fn finish_battle_reward_inner(
     }
     Ok(pushes)
 }
-
-// 场景选项结算（/rlv2/selectChoice）

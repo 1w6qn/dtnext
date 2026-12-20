@@ -1,5 +1,3 @@
-//! 宝石铭刻的课程、结业进度与里程碑领奖。
-
 mod content;
 mod course;
 mod processing;
@@ -155,7 +153,6 @@ pub fn apply(
         return Err(RuleError::bad_request("宝石铭刻尚未开放"));
     }
     if matches!(action, Action::Settle) {
-        // 结算在写入最新通关记录后一次性收集定时和前置解锁。
         initialize(state, &activity)?;
     } else {
         refresh_courses(state, &activity, now, true)?;

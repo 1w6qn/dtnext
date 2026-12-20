@@ -46,7 +46,6 @@ pub fn ap_currency(coin: &str, ap_cost: i64, rank: i64) -> RewardBundle {
     RewardBundle::new(coin, count, "ACTIVITY_ITEM")
 }
 
-/// 返回普通掉落数量，供同量发放的额外代币使用。
 pub fn award_currency(
     first: &mut Vec<RewardBundle>,
     normal: &mut Vec<RewardBundle>,

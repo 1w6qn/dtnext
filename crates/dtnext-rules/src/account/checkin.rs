@@ -1,9 +1,3 @@
-//! 每日签到（/user/checkIn）与团队收集奖励（/user/receiveTeamCollectionReward）。
-//!
-//! 签到按官方内容包的生效组及 04:00（UTC+8）游戏日惰性刷新；独立刷新锚放在
-//! 隐藏分区 dnExt.checkIn，旧 checkInRefreshDay 在首次成功请求时迁移。
-
-
 use dtnext_rules_core::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::reward::{item_type_name, RewardBundle};
@@ -62,7 +56,6 @@ fn set_int(map: &mut Map<String, Value>, key: &str, value: i64) {
     map.insert(key.to_string(), Value::from(value));
 }
 
-/// 月卡订阅奖励；状态有效期和内容档位有效期必须同时覆盖 now。
 pub(crate) fn subscription_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -83,8 +76,7 @@ pub(crate) fn subscription_rewards(
     let current_id = root
         .str("CurrentMonthlySubId")
         .ok_or_else(|| RuleError::internal("签到内容缺少当前月卡档位"))?;
-    // MonthlySubItem 是 dict<string, list<MonthlyDailyBonusGroup>>，不允许在时间窗外
-    // 回退最后一档，否则过期内容包仍可能发出错误的月卡奖励。
+    // 过期内容包不能回退到最后一档，否则仍会发出月卡奖励。
     let groups = package
         .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
         .ok_or_else(|| RuleError::internal("签到内容缺少月卡奖励列表"))?;
@@ -112,7 +104,6 @@ pub(crate) fn subscription_rewards(
     Err(RuleError::internal("签到内容未覆盖当前月卡奖励时间窗"))
 }
 
-/// 签到结果（响应里 signInRewards / subscriptionRewards 两个数组）。
 #[derive(Debug, Default)]
 pub struct CheckInOutcome {
     pub sign_in: Vec<GrantedItem>,
@@ -163,7 +154,6 @@ fn prepare_day(
     Ok((map, day, changed))
 }
 
-/// 同步大厅时开放当天的签到档位，奖励仍由 /user/checkIn 结算。
 pub fn refresh_daily(
     state: &mut PlayerState,
     package: &Package,
@@ -221,7 +211,6 @@ pub fn check_in(
         item_type: item_type_name(package, item.i64("ItemType").unwrap_or_default()),
     };
     let subscription = subscription_rewards(state, package, now)?;
-    // 累计签到天数（长期签到进度）：每次真正完成签到 +1，与 checkInRewardIndex 分开保存。
     let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
     set_int(&mut map, "showCount", show_count);
     set_int(&mut map, "checkInRewardIndex", index);
@@ -236,14 +225,12 @@ pub fn check_in(
         }
     }
 
-    // 奖励、领取记录和刷新锚在同一准备态提交；直接调用规则时也不留下部分发奖。
     let mut prepared = state.fork();
     let sign_in = prepared.grant_rewards(package, now, &[reward])?;
     if sign_in.is_empty() {
         return Err(RuleError::internal("签到奖励未实际发放"));
     }
     let subscription_items = prepared.grant_rewards(package, now, &subscription)?;
-    // 只在本次真正完成签到时领取本周事相结晶，与签到奖励和记录一起原子提交。
     prepared.checkin_claimed(package, now)?;
     write_partition(&mut prepared, &map)?;
     ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
@@ -255,7 +242,6 @@ pub fn check_in(
     })
 }
 
-/// 累计签到按 showCount 判定，活动和奖励档位各有独立的开放时间。
 pub fn long_term_check_in_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -342,7 +328,6 @@ pub fn long_term_check_in_reward(
     Ok(Vec::new())
 }
 
-/// 团队收集奖励：势力信赖合计达标才发奖，领取记录写 collectionReward.team。
 pub fn team_collection_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -399,10 +384,7 @@ pub fn team_collection_reward(
     Ok(items)
 }
 
-/// 某势力已收集干员的显示信赖合计，同一 charId 的重复实例只取最高信赖。
-/// PC HandBookV2MissionTrackPoint._RefreshFavorSumMap 累加 FavorDB.GetFavorData(raw).percent。
-/// 原生 TraverseCharForceId 会排除 HandbookDict.IsLimited 模板；其它不同 charId 的
-/// 异格仍逐个计数，不能按 SpCharGroups 全部合并。
+// PC 按显示信赖百分比累加。TraverseCharForceId 只排除 HandbookDict.IsLimited 模板，不能合并整个 SpCharGroups。
 fn favor_total(state: &mut PlayerState, package: &Package, power_id: &str) -> i64 {
     let Some(char_keys) = state.object_keys(&["troop", "chars"]) else {
         return 0;

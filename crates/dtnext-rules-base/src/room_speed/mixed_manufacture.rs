@@ -2,9 +2,6 @@ use std::collections::BTreeMap;
 
 use std::sync::{Arc, Mutex};
 
-/// Immutable recipe ceilings and a cache of joint unique-worker assignments.
-/// Each key lists the Gold, EXP, and all-recipe coefficients for a room that
-/// may draw on its first-visit roster. Order of those rooms is immaterial.
 pub(super) struct TimedProfiles {
     ids: Vec<i64>,
     rates: Vec<[i64; 3]>,

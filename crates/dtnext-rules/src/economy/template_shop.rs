@@ -1,18 +1,5 @@
-//! 模板商店的目录、限购与活动余额同步。
-//! 客户端依据：PC 2.7.91 dump.cs:751085–751133 的 TemplateGet/BuyGood DTO，
-//! 以及 reference/tmp/templateShop/getGoodList/1020.json、buyGood/1021.json 历史官服载荷。
-//! - 目录从配置源 templateShop.json 读取；只有 shop_act39side 已与上述目录捕获逐字段核对，
-//!   其他店仍受旧目录的版本与价格证据限制，不把第三方数据当作官方定价。
-//! - 八月集市的价格与库存依照 PRTS 首开及复刻货单。缺完整目录时按货单顺序编号，
-//!   与历史存档可见的商品键和 `char_folnic_progress` 对齐。
-//! - 苦鳞酒馆的活动目录缺失时，按历史存档与 PRTS 的库存和价格表恢复。
-//! - 首开甜梦会堂按 PRTS「众生行记」r448226 的价格和库存恢复，商品键沿用复刻编号形式。
-//! allPriceDict.maxPrice 含义未证实，保留原值。PROGRESS 按独立的 progressInfo 逐档购买。
-//! - 营业窗口与活动映射使用 BasicInfo.TemplateShopId/Type/Id；同步现存 coin/actCoin，
-//!   两处余额不一致时拒绝。特典中古市场按抽选券库存结算，购买时同步活动与商店余额。
-//!   狂欢夜集市以商店余额为准，购买后更新活动余额。
-//!   无活动映射的店使用目录窗口。
-//! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
+// 仅 shop_act39side 的配置已逐字段核对官服目录抓包。allPriceDict.maxPrice 含义未确认，保留原值。
+// 八月集市按 PRTS 两期货单顺序补编号，甜梦会堂首开按 PRTS「众生行记」r448226 和复刻编号恢复。
 
 mod authored;
 mod act13side;
@@ -55,14 +42,12 @@ mod deepsea;
 mod volcano;
 
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
-/// 存档分区。
 pub const ROOT: &str = "tshop";
 /// 历史 WAL 的枢纽店币镜像；新请求通过内容包活动映射。
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
 const ACT12_RERUN_SHOP_ID: &str = "shop_act12sre";
-/// 没有未来扩充时的同步时间（历史官服响应为 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
 
 /// 模板商店静态表。营业窗口以内容包活动时间为准，外置表 startTime/endTime 仅兜底。
@@ -72,7 +57,6 @@ pub struct TemplateShopTables {
 }
 
 impl TemplateShopTables {
-    /// 未提供模板商店配置时使用内置商店。
     pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
         let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) else {
             return Ok(Self::default());
@@ -83,7 +67,6 @@ impl TemplateShopTables {
         Ok(Self::from_value(&raw))
     }
 
-    /// 从已解析的 JSON 构造（数组/字典双形态归一）。
     pub fn from_value(raw: &Value) -> Self {
         let mut shops = act13side::builtin_shops();
         act44side::add_fallbacks(&mut shops);
@@ -129,7 +112,6 @@ impl TemplateShopTables {
         Self { shops }
     }
 
-    /// Verify the local catalog against the live Act9d0 edition and its token.
     pub fn local_act9d0_shop<'a>(
         &self, package: Option<&'a Package>, shop_id: &str, now: i64,
     ) -> Option<&'a str> {
@@ -161,8 +143,7 @@ impl TemplateShopTables {
         outcome.data["endTime"] = json!(window.end);
     }
 
-    /// Render a known live activity whose catalog has not been installed. This
-    /// response-only view never enters the catalog used by the purchase path.
+    // 未安装目录的活动仅可展示，不能凭展示数据购买。
     pub fn unavailable_activity_list(
         &self, package: Option<&Package>, shop_id: &str, now: i64,
     ) -> Option<GoodListOutcome> {
@@ -201,7 +182,6 @@ impl TemplateShopTables {
         })
     }
 
-    /// 已加载商店数。
     pub fn shop_count(&self) -> usize {
         self.shops.len()
     }
@@ -271,14 +251,12 @@ impl Default for TemplateShopTables {
     }
 }
 
-/// 商品列表结果。
 #[derive(Debug, Clone)]
 pub struct GoodListOutcome {
     pub data: Value,
     pub next_sync_time: i64,
 }
 
-/// 字典/数组双形态归一：数组按 key_field 取键（缺失时用下标）。
 fn keyed(value: Option<&Value>, key_field: &str) -> Map<String, Value> {
     let mut out = Map::new();
     match value {
@@ -302,7 +280,6 @@ fn keyed(value: Option<&Value>, key_field: &str) -> Map<String, Value> {
     out
 }
 
-/// 档位表归一：数组形态元素包一层 {progressGoodId, items}，取 items。
 fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
     match value {
         Some(Value::Array(items)) => {
@@ -326,7 +303,6 @@ fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
     }
 }
 
-/// 单家商店归一，保留商品与累计消费奖励目录。
 fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
     let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
@@ -400,7 +376,6 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     Value::Object(shop)
 }
 
-/// 取/建 tshop.{shopId} 条目并补齐 coin/info/progressInfo 形状。
 fn shop_entry<'a>(root: &'a mut Value, shop_id: &str) -> &'a mut Map<String, Value> {
     if !root.is_object() {
         *root = Value::Object(Map::new());
@@ -945,7 +920,6 @@ impl TemplateShopTables {
                 })
                 .collect();
         }
-        // A quote never grants items, updates stock, records medals or writes a receipt.
         if let Some(view) = preview {
             view.status = "可兑换";
             return Ok(BuyOutcome { items: Vec::new() });
@@ -1073,7 +1047,6 @@ impl TemplateShopTables {
             .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
         Ok(Some((converted, tokens)))
     }
-
 }
 
 fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBundle> {
@@ -1082,7 +1055,6 @@ fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBun
         .then_some(reward)
 }
 
-/// 在全部 shopGroup 中定位商品与其所在分组（返回 分组 id、分组、商品）。
 fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, &'a Value)> {
     let groups = shop.get("shopGroup")?.as_object()?;
     for (group_id, group) in groups {
@@ -1163,7 +1135,6 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     Some(index)
 }
 
-/// 商店当前是否在营业窗口内（内容包优先，外置表兜底；end<=0 表示无期限）。
 fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
     if let Some(package) = package {
         let edition = match shop_id {
@@ -1193,7 +1164,6 @@ fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -
     true
 }
 
-/// BasicInfo 的精确活动映射；只同步已存在的活动币字段。
 fn coin_mirrors(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1328,7 +1298,6 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
     true
 }
 
-/// 已购次数（tshop.{shopId}.info）。
 fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
     entry
         .get("info")
@@ -1341,7 +1310,6 @@ fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// 记录购买次数（同 id 累加，缺失则追加）。
 fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
     let Some(list) = entry.get_mut("info").and_then(Value::as_array_mut) else {
         return;
@@ -1358,7 +1326,6 @@ fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
     list.push(json!({ "id": good_id, "count": total }));
 }
 
-/// 读 PROGRESS 档位推进状态（缺省 {order:1,count:0}）。
 fn progress_state(entry: &Map<String, Value>, progress_id: &str) -> (i64, i64) {
     let record = entry
         .get("progressInfo")
@@ -1375,7 +1342,6 @@ fn progress_state(entry: &Map<String, Value>, progress_id: &str) -> (i64, i64) {
     (order, extra)
 }
 
-/// 写 PROGRESS 档位推进状态。
 fn store_progress(entry: &mut Map<String, Value>, progress_id: &str, order: i64, extra: i64) {
     let Some(progress) = entry.get_mut("progressInfo").and_then(Value::as_object_mut) else {
         return;

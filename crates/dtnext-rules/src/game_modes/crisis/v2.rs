@@ -53,7 +53,6 @@ fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> Result<bool, RuleEr
     Ok(state.set_value(&["crisisV2"], root.clone())?)
 }
 
-/// 取（必要时创建）V2 赛季记录，补齐 permanent 子块（CS PlayerCrisisV2Season 形状）。
 fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     let seasons = ensure_obj_child(root, "seasons");
     let season = ensure_obj_child(seasons, season_id);
@@ -84,7 +83,6 @@ fn ensure_v2_season<'a>(root: &'a mut Value, season_id: &str) -> &'a mut Value {
     season
 }
 
-/// 地图作战类型：PERMANENT / TEMPORARY / None（非本季地图或缺 stageType）。
 fn map_stage_type<'a>(info: &'a Value, map_id: &str) -> Option<&'a str> {
     if map_id.is_empty() {
         return None;
@@ -237,7 +235,6 @@ impl Schedule {
                     json_i64(stage, "rewardEndTime").saturating_add(1),
                 ]
             });
-        // 额外槽可能晚于来源地图开放，轮询必须在槽自身的开放时间重新判定。
         let rune_times = main_map(info)
             .and_then(|map| info["mapDetailDataMap"][map]["dailyRuneUnlcokDataMap"].as_object())
             .into_iter()

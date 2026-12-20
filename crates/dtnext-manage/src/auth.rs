@@ -1,7 +1,3 @@
-//! 鉴权辅助：从请求头取 Bearer / Cookie / Origin，供 HTTP 层使用。
-//!
-//! 只读请求头，不接触 body，便于在 \`into_parts()\` 之后继续使用。
-
 use hyper::header::HeaderMap;
 
 /// \`Authorization: Bearer <token>\`（大小写前缀都接受）。
@@ -13,7 +9,6 @@ pub fn bearer(headers: &HeaderMap) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// 取指定名字的 Cookie 值（不做解码：会话 id 是 hex）。
 pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let header = headers.get("cookie")?.to_str().ok()?;
     for part in header.split(';') {

@@ -1,5 +1,3 @@
-//! 分片存储：WAL、玩家分区、惰性恢复与快照的生命周期。
-
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -17,13 +15,11 @@ use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, OP
 use crate::persist;
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
-/// 分片持久化状态：状态库 + WAL 尾部 + WAL 写入器。
 pub(super) struct ShardStore {
     // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
     seed_template: Option<SeedTemplate>,
     dir: PathBuf,
     shard_id: u32,
-    /// 玩家状态库（按分区分行；只写被改过的分区）。
     db: PlayerDb,
     /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
     pending: HashMap<String, Vec<PendingRecord>>,
@@ -31,7 +27,6 @@ pub(super) struct ShardStore {
     encoder: partition_wal::Encoder,
     /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
     wal_failed: bool,
-    /// 下一条 WAL 记录的序号。
     next_seq: u64,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
@@ -96,7 +91,6 @@ impl ShardStore {
     }
 }
 
-/// 持有已打开的库及其 WAL 索引；核对其他分片时不裁尾、不轮换、不回收。
 pub(super) struct PreparedStore {
     db: PlayerDb,
     dir: PathBuf,
@@ -183,7 +177,6 @@ impl ShardStore {
         }
     }
 
-    /// 判定是否已有恢复来源，不物化玩家。
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
         self.has_player_timed(uid, None)
     }
@@ -193,12 +186,10 @@ impl ShardStore {
         Phase::observe(database, || self.db.has_player(uid))
     }
 
-    /// 非玩家数据读取（邮件行等）。
     pub(super) fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.db.aux_get(key)
     }
 
-    /// 非玩家数据写入（立即 fsync；邮件行没有 WAL 重放兜底）。
     pub(super) fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
         self.db.aux_set_durable(key, value)
     }
@@ -515,7 +506,6 @@ impl ShardStore {
         self.wal.close()
     }
 
-    /// 物化一个玩家：状态库分区行 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
     pub(super) fn materialize(
         &mut self,
         seed: &PlayerSeed,
@@ -612,7 +602,6 @@ struct SnapshotStats {
     bytes: usize,
 }
 
-/// 统计分片目录下日志的字节数；读目录失败时只将这个值记为 0。
 fn store_log_bytes(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
@@ -712,7 +701,6 @@ impl ShardWorker {
         }
     }
 
-    /// 只关闭 WAL（不写快照，等同崩溃现场）。
     pub(super) fn close(&mut self) -> Result<()> {
         if let Some(store) = self.store.take() {
             store.close()?;

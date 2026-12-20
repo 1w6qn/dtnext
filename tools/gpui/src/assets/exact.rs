@@ -1,4 +1,3 @@
-//! Save artwork proven against the selected release, not the installed version label.
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File},
@@ -13,7 +12,7 @@ use image::RgbaImage;
 use md5::{Digest, Md5};
 use serde::Deserialize;
 
-use super::source::{Decoded, Kind, LIMIT, decode};
+use super::source::{BUNDLE_BYTE_LIMIT, Decoded, GROUP_LIMIT, Kind, THUMBNAIL_BYTE_LIMIT, decode};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Source {
@@ -135,7 +134,7 @@ impl Entry {
     }
 
     fn valid_digest(&self) -> bool {
-        self.ab_size > 0 && self.ab_size <= LIMIT
+        self.ab_size > 0 && self.ab_size <= BUNDLE_BYTE_LIMIT
             && self.meta & 1 == 0
             && self.md5.len() == 32 && self.md5.bytes().all(|c| c.is_ascii_hexdigit())
     }
@@ -143,9 +142,7 @@ impl Entry {
     fn native_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         let bytes = read_bounded(path, self.ab_size)?;
         ensure!(bytes.len() as u64 == self.ab_size, "原生资源字节数不符");
-        // Some installed artwork rows describe native bytes with MD5, even when
-        // totalSize describes a differently sized transport. Do not assume the
-        // reverse: if this digest cannot verify raw bytes, this path is unproven.
+        // 部分清单的 totalSize 对应传输文件，MD5 却对应原生资源。只接受能校验原生字节的记录。
         ensure!(format!("{:x}", Md5::digest(&bytes)).eq_ignore_ascii_case(&self.md5), "原生资源摘要不符");
         Ok(bytes)
     }
@@ -197,15 +194,13 @@ fn group(
             groups.entry(key).and_modify(|entry| *entry = None).or_insert(Some(row));
         }
     }
-    const GROUP_LIMIT: usize = 64;
     let mut coverage = Coverage {
         expected: groups.len(),
         skipped: groups.len().saturating_sub(GROUP_LIMIT),
         ..Coverage::default()
     };
     let mut images = HashMap::new();
-    let mut remaining = 32 * 1024 * 1024;
-    // Bounded independently from manifest size and runtime image memory.
+    let mut thumbnail_bytes_left = THUMBNAIL_BYTE_LIMIT;
     for row in groups.into_values().take(GROUP_LIMIT) {
         let Some(row) = row.filter(|r| r.valid_digest()) else {
             coverage.rejected += 1;
@@ -223,7 +218,7 @@ fn group(
             let Ok(bytes) = row.native_bytes(&path) else { bad = true; continue };
             let before = images.len();
             let start = decode_time.as_ref().map(|_| Instant::now());
-            let result = decode(kind, &bytes, &mut images, &mut remaining);
+            let result = decode(kind, &bytes, &mut images, &mut thumbnail_bytes_left);
             if let (Some(total), Some(start)) = (decode_time.as_deref_mut(), start) {
                 *total = Some(total.unwrap_or_default().saturating_add(start.elapsed()));
             }

@@ -1,5 +1,3 @@
-//! 内容包 DPI1 索引的读取、编码与离线校验。
-
 mod format;
 use format::Layout;
 pub use format::{encode_index, validate_index_for_table};
@@ -37,7 +35,6 @@ impl Index {
         Self::parse(Data::MMmap(mmap))
     }
 
-    /// 测试/内存场景：从字节解析。
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
         Self::parse(Data::Owned(bytes))
     }
@@ -59,7 +56,6 @@ impl Index {
         self.layout.key_kind
     }
 
-    /// 按索引顺序遍历 (主键字节, 记录在 FBO 内的绝对偏移)。
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], u32)> + '_ {
         let bytes = self.data.as_ref();
         (0..self.len()).map(move |i| {
@@ -70,7 +66,6 @@ impl Index {
         })
     }
 
-    /// 二分查找主键，返回记录在 FBO 内的绝对偏移。键按字节序排序（u32 键存十进制文本）。
     pub fn find(&self, key: &[u8]) -> Option<u32> {
         let bytes = self.data.as_ref();
         let mut lo = 0usize;

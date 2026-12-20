@@ -1,24 +1,4 @@
-//! `/rlv2/gameSettle` 消费 GAME_SETTLE，生成 game、outer 与 delta_sections。
-//!
-//! 证据优先级：
-//! 1. 官服抓包 D:/develop/DoctorateTs/reference/tmp/rlv2_gameSettle_res_*.json +
-//!    rlv2_gameSettle_response{264,706}.json（6 对 pre→settle，逐字段复算）；
-//! 2. 2.7.71 真实存档 D:/develop/DoctorateTs/data/user/databases/1.json（outer 各节形状与上限）；
-//! 3. 参考实现 D:/develop/DoctorateTs/app/game/modules/roguelike/settle.ts（exploreBreakdown 口径）；
-//! 4. 内容包 roguelike_topic_table（Details.<theme>.Difficulties 的 ScoreFactor、Milestones 的
-//!    TokenNum 上限；一律现读，不写死主题常量）。
-//!
-//! 样本限制与实现取舍：
-//! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
-//! - 水月与萨米 buff.score 上限按客户端的内容包公式计算；其他主题保留原实测上限；
-//! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
-//! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
-//!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
-//! - detailStr 用未压缩的 zlib stored block，客户端可解码，体积大于官服样本。
-//! - detailStr 按 player.trace 合并本局采集的战斗和招募，未采集的场景与商店细项省略。
-//! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
-//!   706 单样本；
-//! - 黑流树海另结算生命游戏、源流样本、本月委托与实践者报酬。
+//! 挑战结算的 game.challenge 形状仅有官服 706 单个样本。
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -33,16 +13,12 @@ use crate::RuleError;
 use super::common::{default_ending, mode_id};
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
-/// 通过层数档位分（下标 = 通过层数，>7 按 7 截取）。rogue_6 第 1 档为 40（参考实现实测）。
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
-/// 通过层数档位分（黑流树海 / rogue_6）：第 1 档 40，其余同上。
 const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
 
-/// buff 效率常量：6/6 抓包都是 1.2000000000000002（比 1.2 大 1 ulp，1.0 + 0.2 在 f64 里
-/// 恰好等于 1.2，拼不出抓包的浮点形状，故直接用字面量）。来源未知，WEAK。
+/// 六份抓包均比 1.2 高一个浮点间隔，来源未确认。
 const BUFF_EFFICIENCY: f64 = 1.2000000000000002;
 
-/// 水月与萨米：常规结算视图用成长点总量乘得分兑换比计算累计上限。
 fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
     if !matches!(theme, "rogue_2" | "rogue_3") {
         return Some(22400); // 其他主题保留原实测上限。
@@ -79,7 +55,6 @@ pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// 结算响应与强制下发的 outer 节名。
 pub struct GameSettleOutcome {
     pub theme: String,
     pub game: Value,
@@ -89,15 +64,6 @@ pub struct GameSettleOutcome {
     pub sp_operator_info: Vec<Value>,
 }
 
-/// 消费 current.player.pending 里的 GAME_SETTLE，返回结算响应三段，并清空 current。
-///
-/// 失败模式：
-/// - current 为空 / 无 current.game 主题（无对局）→ 400「当前没有进行中的集成战略对局」；
-/// - current 存在但 pending 里没有 GAME_SETTLE → 400「当前没有待结算的集成战略对局」；
-/// - GAME_SETTLE 的 content/result/brief/record 形状不对 → 400「结算数据无效」。
-///
-/// 成功时副作用：outer.<theme>.{bp.point,buff.score} 记账、clear dnExt.rlv2.truth、
-/// current 八节置 null（与官方响应 playerDataDelta 一致）。record 不改写（阶段 D）。
 pub fn game_settle(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -128,10 +94,6 @@ fn game_settle_inner(
         .ok_or_else(|| RuleError::bad_request("当前没有待结算的集成战略对局"))?;
     let content = settle.get("content").ok_or_else(invalid)?;
     let success = content.get("success").and_then(Value::as_i64).unwrap_or(0);
-    // detailStr / popReport 由调用方（battleFinish/giveUpGame）生成，结算只校验存在性，
-    // 不改写：官方结算响应里没有这两个键。
-    let _detail_str = content.get("detailStr");
-    let _pop_report = content.get("popReport");
     let result = content.get("result").ok_or_else(invalid)?;
     let brief = result
         .get("brief")
@@ -158,7 +120,6 @@ fn game_settle_inner(
         .to_string();
     let mode_grade = brief.get("modeGrade").and_then(Value::as_i64).unwrap_or(0);
 
-    // ---- outer 结算前快照 ----
     let outer_before = state
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
@@ -202,7 +163,6 @@ fn game_settle_inner(
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
 
-    // ---- score ----
     let growth_score_cap = buff_score_cap(pkg, &theme);
     let mut score = build_score(
         state, pkg, &theme, &mode, mode_grade, &record, &brief, success, &current, &outer,
@@ -387,7 +347,6 @@ fn game_settle_inner(
             caerula_challenge = crate::rlv2::caerula::modes::settle_challenge(state, pkg, now, &mut outer, &brief)?;
         }
     }
-    // ---- 写入局外结算态 ----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(final_points));
     }
@@ -406,7 +365,6 @@ fn game_settle_inner(
     let sp_operator_info = (pkg.services.progress)(state, pkg, now, &settlement)?;
     crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
 
-    // ---- game ----
     let mut game = Map::new();
     game.insert("brief".into(), brief.clone());
     game.insert("record".into(), record.clone());
@@ -528,8 +486,6 @@ fn jiyuan_passed_with_sky_return(
     Some(passed.saturating_add(success).saturating_add(bonus))
 }
 
-/// 组装 score 七字段（detail 7 行 / scoreFactor / score / buff / bp / gp / gpChange /
-/// accumulation），顺序与抓包一致（serde_json 默认 BTreeMap，线序由客户端解析，不敏感）。
 #[allow(clippy::too_many_arguments)]
 fn build_score(
     state: &mut PlayerState,
@@ -669,12 +625,7 @@ fn build_score(
     }))
 }
 
-/// 难度倍率：Difficulties 里 (ModeDifficulty, Grade) 命中行的 ScoreFactor。
-///
-/// - Grade=null 的行按 Grade 0 匹配；命中行 ScoreFactor=null → 0.0（706 CHALLENGE 实测）；
-/// - 完全没有命中行 → 1.0；
-/// - HARD 特例（WEAK）：内容包没有 ModeDifficulty=3 行，2125 抓包 1.2 = 普通难度 Grade 4，
-///   先按 (NORMAL, 4) 回退。
+/// 命中行缺 ScoreFactor 时按 0 处理（官服 706）。HARD 缺行，暂按 2125 单一样本对应的普通四档处理。
 fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> f64 {
     if theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE") {
         return 0.0;
@@ -768,7 +719,6 @@ fn exchange_score(state: &mut PlayerState, pkg: &Package, path: &[&str]) -> Opti
     })
 }
 
-// 两个调用方都在通过内容包可交换性、档位、替代奖励检查并移除原实例后调用。
 pub(super) fn mark_traded_relic(
     state: &mut PlayerState, pkg: &Package, current: &Value, id: &str,
 ) -> Result<(), RuleError> {
@@ -792,8 +742,6 @@ fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Val
         .count() as i64
 }
 
-/// 物品计数（行 5）优先取局内累计的 dnExt.rlv2.record.items，
-/// 缺失时按参考实现口径回退「藏品键数 + 战术道具键数」。
 fn progress_items(state: &mut PlayerState, current: &Value) -> i64 {
     if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]) {
         return value;
@@ -811,8 +759,6 @@ fn progress_items(state: &mut PlayerState, current: &Value) -> i64 {
     (relic + tool) as i64
 }
 
-/// 招募计数（行 6）：优先 dnExt.rlv2.record.recruits，缺失时回退 inventory.recruit 里
-/// result 为真的条数（参考实现 settle.ts exploreBreakdown 同口径）。
 fn progress_recruits(state: &mut PlayerState, current: &Value) -> i64 {
     if let Some(value) = crate::ext::ext_get_i64(state, &["rlv2", "record", "recruits"]) {
         return value;
@@ -882,16 +828,7 @@ pub(super) fn record_recruit(
     Ok(())
 }
 
-/// 生成 detailStr：base64(zlib(JSON))。
-///
-/// 官方 backend 用 deflate；rules 依赖里没有 flate2，这里用 zlib 合法但**不压缩**的
-/// stored block（0x78 0x01 + stored + adler32），客户端 inflate 能解。
-///
-/// - 非水月主题：{brief,troopChars,initial,zones}；zones.index/zoneId/variation 取
-///   map.zones；pass = zoneId != brief.endZoneId；zones.steps 按 player.trace 生成
-///   {index = x*100+y, position, type, pass}；失败局终战层最后一个 step pass=false
-///   （官方 6 份样本 4/4）；initial 取开局支援、发券时的藏品和逐次招募记录。
-/// - rogue_2：按进入顺序记录各区域初始灯火，骰子只计确认的点数，排异按获得顺序记录实例 ID。
+/// detailStr 使用 zlib 未压缩块。只收录已采集的战斗与招募，场景和商店细项缺失。
 pub fn build_detail_str(
     state: &mut PlayerState,
     theme: &str,
@@ -1013,7 +950,6 @@ pub fn build_detail_str(
     BASE64.encode(zlib_stored(&bytes))
 }
 
-/// 纯 Rust zlib 容器：2 字节头 + 若干 stored block + adler32 大端。
 fn zlib_stored(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + 16);
     out.push(0x78);
@@ -1036,7 +972,6 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// zlib adler32。
 fn adler32(data: &[u8]) -> u32 {
     let mut a: u32 = 1;
     let mut b: u32 = 0;
@@ -1047,7 +982,6 @@ fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-/// 结算前主题 outer 缺节时按 2.7.71 存档形状补最小骨架（正常对局 createGame 已补齐）。
 fn ensure_outer_sections(outer: Value) -> Value {
     let mut map = outer.as_object().cloned().unwrap_or_default();
     if !map.get("bank").map(Value::is_object).unwrap_or(false) {
@@ -1103,12 +1037,8 @@ fn invalid() -> RuleError {
     RuleError::bad_request("结算数据无效")
 }
 
-// 失败、终战或放弃时写入 GAME_SETTLE 的摘要
-
-/// 内容包枚举：节点类型（record.cntArrivedNodeType 的键名）。
 const EVENT_TYPE_ENUM: &str = "enum__Torappu_RoguelikeEventType";
 
-/// 结算摘要：官方 GAME_SETTLE.content.result 的 brief / record 两段。
 pub struct SettleSummary {
     pub theme: String,
     pub brief: Value,
@@ -1138,22 +1068,7 @@ impl SettleSummary {
     }
 }
 
-/// 生成 GAME_SETTLE 的 brief/record（battleFinish 失败/终战、giveUpGame 共用）。
-///
-/// 数据来源只有 rlv2.current（player/map/troop/inventory/buff/module）、
-/// dnExt.rlv2.battle.zone（终战所在层）与 dnExt.rlv2.run.*（战斗/击杀等计数）；
-/// 同一 state 和业务时间下结算结果确定。
-///
-/// 以下规则按 6 对官服抓包逐字段复算。
-/// - cntZone / zones / cntArrivedNode 由 player.trace 推导（6/6）；
-/// - cntRecruitChar / cntRecruitFree / cntRecruitAssist / cntRecruitNpc /
-///   cntRecruitProfession 由 troop.chars 推导（6/6）；
-/// - cntPerfectBattle = dnExt.rlv2.run.perfectBattle（官方与 property.conPerfectBattle 5/6 不符）；
-/// - cntBattleNormal/Elite/Boss 与 cntKillEnemy 不能由 trace 推导（官方计数与到达数
-///   有 ±1 偏差），故走 dnExt 运行计数；
-/// - band = inventory.relic 里分队 id（抓包 706 与 264 佐证）；
-/// - 水月通关按首次到达顺序取末层。抓包 702 从绀碧摇篮返回第五层终战，
-///   endZoneId 仍与 record.zones 和 san.zone 的末项 zone_7 一致。
+/// 官服 702 从绀碧摇篮返回第五层终战，endZoneId 仍按首次到达顺序取末层 zone_7。
 pub fn build_summary(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1180,7 +1095,6 @@ pub fn build_summary(
     let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
     let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
 
-    // 移动、战斗和招募累计的计数缺失时按 0 处理。
     let battle_zone = crate::ext::ext_get_i64(state, &["rlv2", "battle", "zone"]);
     let cnt_battle_normal = run_counter(state, &["rlv2", "run", "battles", "normal"]);
     let cnt_battle_elite = run_counter(state, &["rlv2", "run", "battles", "elite"]);
@@ -1190,7 +1104,6 @@ pub fn build_summary(
     let cnt_upgrade_char = run_counter(state, &["rlv2", "run", "upgradeChar"]);
     let cnt_protect_box = run_counter(state, &["rlv2", "run", "protectBox"]);
 
-    // 基础属性。
     let level = property.get("level").and_then(Value::as_i64).unwrap_or(0);
     let hp = property
         .pointer("/hp/current")
@@ -1205,9 +1118,7 @@ pub fn build_summary(
         .pointer("/population/max")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    // 官方 record.cntPerfectBattle 与 property.conPerfectBattle 不同（6 对抓包 5 例不符：
-    // 2045 0/14、2125 0/1、2233 0/3、2403 0/4、264 3/5），以 dnExt 运行计数为准；
-    // 旧对局无计数时回退 property（WEAK：旧档的完美战数不可复原）。
+    // 六组抓包中有五组完美战数与 conPerfectBattle 不符，旧档缺失局内计数时只能近似。
     let perfect_battle = crate::ext::ext_get_i64(state, &["rlv2", "run", "perfectBattle"])
         .unwrap_or_else(|| {
             property
@@ -1216,11 +1127,9 @@ pub fn build_summary(
                 .unwrap_or(0)
         });
 
-    // 分队 / 藏品 / 探索工具（inventory.relic 与 inventory.exploreTool 都是槽位对象）。
     let (band, relic_list) = relic_and_band(&inventory);
     let explore_tools = slot_id_list(inventory.get("exploreTool"));
 
-    // trace 推导：层数、层顺序、到达节点类型计数。
     let zone_order = trace_zone_order(&trace);
     let cnt_zone = zone_order.len() as i64;
     let zones: Vec<Value> = zone_order
@@ -1244,7 +1153,6 @@ pub fn build_summary(
         cnt_arrived_node_type.insert(name, json!(next + 1));
     }
 
-    // troop.chars 推导：干员列表、招募数、招募类型分布、职业分布。
     let troop_chars = collect_troop_chars(&troop);
     let cnt_recruit_char = troop_chars.len() as i64
         + run_counter(state, &["rlv2", "run", "retiredMercenaries"]);
@@ -1270,7 +1178,6 @@ pub fn build_summary(
         }
     }
 
-    // 主题机制（vision/chaos/totem/squadBuff）。
     let vision = module
         .pointer("/vision/value")
         .and_then(Value::as_i64)
@@ -1344,7 +1251,6 @@ pub fn build_summary(
         .then(|| current["map"]["zones"][ended_zone.to_string()]["id"].as_str())
         .flatten().map(str::to_owned).unwrap_or_else(|| format!("zone_{ended_zone}"));
 
-    // endProperty：公共四键 + 主题附加（证据见函数文档）。
     let mut end_property = Map::new();
     end_property.insert("hp".into(), json!(hp));
     end_property.insert("gold".into(), json!(gold));
@@ -1428,8 +1334,7 @@ pub fn build_summary(
         Value::Object(cnt_arrived_node_type),
     );
     record.insert("relicList".into(), json!(relic_list));
-    // 官方 capsuleList 是运行期获得的胶囊 id 数组（2125 期望 ["rogue_1_capsule_3"]，
-    // 而 pre buff.capsule=null）=> 取自 dnExt 运行计数（参考 settle.ts:311 progress.capsules）。
+    // 官服 2125 的 buff.capsule 为空，结算仍列出本局获得的胶囊。
     let capsules = crate::ext::ext_get(state, &["rlv2", "run", "capsules"])
         .filter(Value::is_array)
         .unwrap_or_else(|| json!([]));
@@ -1446,7 +1351,7 @@ pub fn build_summary(
     match theme.as_str() {
         "rogue_2" => {
             record.insert("squadBuff".into(), squad_buff);
-            // 官方 rogue_2 抓包恒 []（WEAK：未找到非空来源）。
+            // 水月抓包均为空数组，尚无非空样本。
             record.insert("charBuff".into(), json!(char_buff_list(&troop)));
         }
         "rogue_3" => {
@@ -1473,10 +1378,7 @@ pub fn build_summary(
     })
 }
 
-/// 结算响应顶层 outer（官方抓包 7 键）。
-///
-/// mission.before/after 投影委托槽，只有委托的新入账计入 missionBp；
-/// 常规探索和实践者报酬分别由 game.score 和 game.monthTeam 展示。
+/// missionBp 只含委托新增收益，常规探索和实践者报酬分别列在 score 与 monthTeam。
 pub fn build_settle_outer(
     outer_before: &Value, outer_after: &Value, mission_samples: i64, relic_samples: i64,
 ) -> Value {
@@ -1550,7 +1452,6 @@ fn run_counter(state: &mut PlayerState, path: &[&str]) -> i64 {
     crate::ext::ext_get_i64(state, path).unwrap_or(0)
 }
 
-/// 键尾数字（槽位/编队序）：r_12 → 12；非数字结尾排在最前并保持原顺序。
 fn slot_number(key: &str) -> i64 {
     let digits: String = key
         .chars()
@@ -1563,7 +1464,6 @@ fn slot_number(key: &str) -> i64 {
     digits.parse().unwrap_or(0)
 }
 
-/// 槽位对象按槽位数字升序取 id（inventory.relic / inventory.exploreTool）。
 fn slot_ids(object: Option<&Value>) -> Vec<String> {
     let Some(map) = object.and_then(Value::as_object) else {
         return Vec::new();
@@ -1589,8 +1489,7 @@ fn slot_id_list(object: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// inventory.relic → (分队 id, 藏品 id 列表)。
-/// 分队道具本身也算藏品槽（r_6 等），但官方 record.relicList 不含分队 id（702 抓包逐项比对）。
+/// 官服 702 的分队占用藏品槽，但 record.relicList 排除分队 ID。
 fn relic_and_band(inventory: &Value) -> (String, Vec<String>) {
     let relic = inventory.get("relic");
     let mut band = String::new();
@@ -1617,7 +1516,6 @@ fn is_band_relic(id: &str) -> bool {
     id.split('_').any(|seg| seg == "band")
 }
 
-/// trace 中层的首次出现顺序。
 fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
     let mut order = Vec::new();
     for entry in trace {
@@ -1630,7 +1528,6 @@ fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
     order
 }
 
-/// 按 trace 的 {zone,position} 找 map 节点（index = x*100+y；兜底按 pos 扫）。
 fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
     let zone = entry.get("zone").and_then(Value::as_i64)?;
     let x = entry
@@ -1654,7 +1551,6 @@ fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
     })
 }
 
-/// 结算 record.zones 的一项：map.zones.<zone> 的 id/index/variation。
 fn record_zone(map: &Value, zone: i64) -> Value {
     let key = zone.to_string();
     let Some(zone_value) = map.get("zones").and_then(|zones| zones.get(&key)) else {
@@ -1675,7 +1571,6 @@ fn record_zone(map: &Value, zone: i64) -> Value {
     })
 }
 
-/// troop.chars → 官方 record.troopChars（按编队序号升序，仅 6 个字段）。
 fn collect_troop_chars(troop: &Value) -> Vec<Value> {
     let Some(chars) = troop.get("chars").and_then(Value::as_object) else {
         return Vec::new();
@@ -1709,7 +1604,6 @@ fn value_text(value: &Value) -> String {
     }
 }
 
-/// 干员职业枚举名（record.cntRecruitProfession 的键）。
 fn char_profession(pkg: &Package, char_id: &str, mask: bool) -> Option<String> {
     let value = pkg
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)?
@@ -1722,9 +1616,6 @@ fn char_profession(pkg: &Package, char_id: &str, mask: bool) -> Option<String> {
     }
 }
 
-/// brief.innerMission / innerMissionProcess：局内委托对象 `{tmpl, progress}` 变换为
-/// 布尔 + 进度数组（702 抓包：innerMission=true、innerMissionProcess=[33,15]）；
-/// 无委托时 false/null。
 fn inner_mission_fields(player: &Value) -> (bool, Value) {
     // 702 抓包：player.innerMission 是数组 [{tmpl, progress}]，brief.innerMission=true、
     // innerMissionProcess 取首个委托的 progress。

@@ -1,5 +1,3 @@
-//! 支付订单：旧文件导入、持久化订单行与玩家支付端点。
-
 use super::*;
 
 pub(super) const PAY_ORDERS_KEY: &str = "pay:orders";
@@ -32,7 +30,6 @@ const PAY_IMPORTED_KEY: &str = "pay:imported";
 type PaymentRenderer<'a> = dyn Fn(dtnext_rules::PayConfirmOutcome, &str) -> ShardResult + 'a;
 
 impl ShardWorker {
-    /// 读支付订单行（"pay:orders"）：缺行 = 空；无状态库 = 空（端点降级为不接单）。
     fn pay_orders_load(&self) -> Result<Vec<dtnext_rules::PayOrder>, ShardError> {
         let Some(store) = self.store.as_ref() else {
             return Ok(Vec::new());
@@ -44,7 +41,6 @@ impl ShardWorker {
             .map_err(|err| ShardError::internal(format!("decode pay orders row: {err}")))
     }
 
-    /// 写支付订单行（整行覆盖并立即 fsync；订单没有 WAL 重放兜底）。
     fn pay_orders_save(&self, orders: &[dtnext_rules::PayOrder]) -> Result<(), ShardError> {
         let bytes = serde_json::to_vec(orders)
             .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
@@ -56,7 +52,6 @@ impl ShardWorker {
             .map_err(anyhow_to_shard)
     }
 
-    /// 把旧订单文件（data/pay/orders.json）一次性导入状态库；置标记后不再探测。
     pub(super) fn import_legacy_pay_orders(&self, path: Option<&std::path::Path>) {
         let Some(store) = self.store.as_ref() else {
             return;

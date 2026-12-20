@@ -6,7 +6,6 @@ use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
 use crate::RuleError;
 
-
 pub(super) struct Content<'a> {
     pub areas: BTreeMap<&'a str, Area<'a>>,
     pub points: BTreeMap<&'a str, &'a str>,
@@ -255,8 +254,7 @@ fn validate_references(content: &Content<'_>) -> Result<(), RuleError> {
 fn read_card<'a>(id: &'a str, row: Record<'a>) -> Option<Card<'a>> {
     let (gain, params) = match row.i64("GainType").unwrap_or_default() {
         0 => {
-            // 首发与 2.7.91 内容包都只提供解锁说明。关卡见 PRTS「叙拉古人」，
-            // 人物事项按 2023 复刻实测流程，并与首发事项脚本交叉核对。
+            // 内容包只有解锁说明。关卡取 PRTS「叙拉古人」，人物事项按 2023 复刻实测流程。
             let (gain, param) = match id {
                 "char_card_Texas" => (Gain::Stage, "act21side_01"),
                 "char_card_Lavinia" => (Gain::Stage, "act21side_03"),

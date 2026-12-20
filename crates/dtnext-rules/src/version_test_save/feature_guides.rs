@@ -1,5 +1,3 @@
-//! Complete eligible permanent feature introductions in the authored full template.
-
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
@@ -103,8 +101,7 @@ impl Capabilities {
         {
             return true;
         }
-        // Use the stable trigger and scope together: an unrelated activity
-        // sharing a key must not be treated as an account feature guide.
+        // 同名活动引导可能复用触发键，须同时核对作用域。
         if id.starts_with("obt/guide/equip/") && trigger == "CUSTOM_OPERATION" {
             return match key {
                 "uniequip_sys_intro" => self.advanced_module,
@@ -168,7 +165,6 @@ impl Capabilities {
     }
 }
 
-// Only the exact first-entry cutscenes of already accessible modes qualify.
 fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();
     let released = |value: Option<i64>| value.is_some_and(|start| start > 0 && start <= now);
@@ -224,8 +220,7 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
         });
         let excluded = condition.list("ExcludedFlags");
         let base_alternative = id == "obt/guide/bd/meeting_intro_v2_np";
-        // The no-assist branch sets the shared authored flag, so the
-        // mutually exclusive assisted alternative is never marked as read.
+        // 无助战分支已写共享标记，不能把互斥的助战分支也标成已读。
         let stronghold_default = id == "activities/autochess/Guide/guide_auto_chess_deploy_home"
             && excluded.as_ref().is_some_and(|flags| {
                 flags.len() == 1 && flags.str(0) == Some("deploy_home_guide_done")
@@ -246,13 +241,10 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
     })
 }
 
-/// Invoke ordinary story completion, including its configured rewards and
-/// prerequisite checks. This is seed-time data, not a sync or UI override.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     settle(state, package, now).map(drop)
 }
 
-/// Complete only permanent introductions whose ordinary prerequisites are met.
 pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
     let capabilities = Capabilities::read(state, package, now);
     let mut pending = package.keys(story_review::STORY_TABLE, story_review::STORIES_CONTAINER)

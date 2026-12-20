@@ -206,7 +206,6 @@ pub(super) fn build(
     if gpui {
         // 启动器要能在动态 VC++ 运行库缺失时显示修复指引。
         let mut launcher = command("rustc")?;
-        // 启动器由 rustc 单独构建，清单路径在编译时写入，无需随包读取 JSON。
         let service_paths = crate::tools()
             .filter(|tool| tool.service)
             .map(|tool| tool.windows_path())

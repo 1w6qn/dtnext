@@ -1,7 +1,3 @@
-//! 集成战略 V2 规则门面。业务阶段按 run、exploration、battle、shop、recruit 等模块划分。
-//! 跨阶段事件序号、确定性种子和运行计数器由 common 维护；状态仍由所属 shard 独占。
-//! 地图生成、抽取权重与结算分别归入 map、pools、settle；共享节点类型及内容表键由本领域统一维护。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_state::PlayerState;
@@ -169,7 +165,6 @@ pub use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
 pub use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;
-/// 由分片在实时请求前持久化；重放旧日志不会提前启用新定价。
 pub fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
     recruit_effects::enable_hope_pricing(state)
 }
@@ -260,7 +255,7 @@ fn authored_reopen_cooldown_active(
             .is_some_and(|seconds| seconds > 0 && now < last.saturating_add(seconds))
 }
 
-/// 黑流奖励算法在建局时钉住，避免重放旧 WAL 时重新抽出不同奖励。
+/// 黑流奖励算法在建局时固定，同一局沿用相同版本。
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BlackstreamPoolRevision {
@@ -268,7 +263,6 @@ pub enum BlackstreamPoolRevision {
     RarityV1,
 }
 
-/// createGame 请求（契约 RoguelikeTopicCreateGameRequest）。
 pub struct CreateGameArgs {
     pub theme: String,
     pub mode: String,
@@ -278,7 +272,6 @@ pub struct CreateGameArgs {
     pub blackstream_pool_revision: BlackstreamPoolRevision,
 }
 
-/// 放弃请求是否改变了对局。
 pub enum GiveUpOutcome {
     Cleared,
     NoRun,

@@ -1,4 +1,3 @@
-//! Exercise the public repair and template entry points using same-version content.
 use dtnext_data::Package;
 use dtnext_rules::{SaveTemplate, claim_earned_retro_trails, retro_trail_reward, save_template};
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};

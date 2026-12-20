@@ -1,10 +1,4 @@
-//! 六星关卡词条与推演计分。
-//!
-//! 词条来自关卡自身 `AdvancedRuneIdList1/2`：两级各可选一个，保存为
-//! `dungeon.sixStar.stages.<stageId>.tagSelected`；首次写入补 `tagFinish=0`。
-//! 推演计分按官方口径：行动完成时每个词条等级给 1 分，重复作战只补尚未给出的
-//! 等级；`tagFinish` 是累计等级（1/2），章节（里程碑组）之间互不继承。
-//! 关卡与词条均以内容包为准，未知或跨关卡的词条整笔拒绝，不落部分状态。
+// tagFinish 按词条累计等级计分，重复作战只补差额，章节间不继承。
 
 use std::collections::BTreeSet;
 
@@ -32,7 +26,6 @@ fn rune_ids(record: dtnext_data::Record<'_>, field: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// 找到关卡所属的里程碑组，返回 (groupId, 组记录)。
 fn milestone_group<'a>(
     package: &'a Package,
     stage_id: &str,
@@ -51,7 +44,6 @@ fn milestone_group<'a>(
     None
 }
 
-/// 本次行动选择的词条对应到累计等级：任一二级词条 = 2，否则一级 = 1。
 fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
     let level1 = rune_ids(record, "AdvancedRuneIdList1");
     let level2 = rune_ids(record, "AdvancedRuneIdList2");
@@ -105,7 +97,6 @@ pub(crate) fn simulation_score(
     })))
 }
 
-/// 保存六星关卡词条（`/quest/editStageSixStarTag`）。
 pub fn edit_stage_six_star_tag(
     state: &mut PlayerState,
     package: &Package,
@@ -161,11 +152,6 @@ pub fn edit_stage_six_star_tag(
     Ok(())
 }
 
-/// 行动完成后的推演计分；返回本次新给出的分数。
-///
-/// `selected` 是本次行动使用的词条（优先取开战凭证，缺失时回退存档
-/// `tagSelected`）。只有非演习、三星完成（completeState >= 3）才计分；
-/// 重复作战按 `tagFinish` 累计等级只补差额。
 pub fn accrue_six_star_point(
     state: &mut PlayerState,
     package: &Package,
@@ -229,11 +215,6 @@ pub fn accrue_six_star_point(
     Ok(gain)
 }
 
-/// 里程碑领奖（`/quest/confirmSixStarReward`）。
-///
-/// 点数达到 `NodePoint` 且尚未确认的档位置为 CONFIRMED：REWARD 档按
-/// `RewardList` 发奖，UNLOCK_STAGE 档把 `UnlockStageId` 写入已解锁关卡。
-/// 未知/未达标的 id 跳过；配置错误或未发货时，整条请求保留待领状态。
 pub fn confirm_six_star_reward(
     state: &mut PlayerState,
     package: &Package,

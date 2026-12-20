@@ -1,8 +1,3 @@
-//! JSON-RPC 协议：一行一个 JSON 对象。
-//!
-//! 请求：`{"id":1,"op":"read_field","class":"0x7fff...","field":"m_data","object":"0x..."}`。
-//! 响应：`{"id":1,"ok":true,"data":{...}}` 或 `{"id":1,"ok":false,"error":"..."}`。
-//!
 //! 指针统一用十六进制字符串或整数（`u64`）传，客户端不必知道宿主是不是 64 位。
 
 use anyhow::{bail, Context, Result};
@@ -10,13 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::host::Arg;
 
-/// 请求。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Request {
     pub id: u64,
     pub op: String,
-    /// 类指针（十六进制字符串或整数）。
     pub class: Option<u64>,
     /// 对象指针（`None` = 静态字段/静态方法）。
     pub object: Option<u64>,
@@ -28,19 +21,14 @@ pub struct Request {
     pub argc: Option<i32>,
     /// 写入用的十六进制字节（`"0a0b"`）。
     pub hex: Option<String>,
-    /// 调用参数（见 [`Arg::from_json`]）。
     pub args: Vec<serde_json::Value>,
     /// `hook_method`：是否先调用原方法（需要能搬移入口指令），再决定返回值。
     pub call_original: Option<bool>,
-    /// `events`：最多返回多少条（默认 100，处理时再 clamp）。
     pub limit: Option<u64>,
     /// `events`：只返回 seq 大于它的新事件。
     pub since: Option<u64>,
-    /// `events`：按事件类型过滤（log / warning / error / status …）。
     pub kind: Option<String>,
-    /// `lua_eval`：要执行的 Lua 源码。
     pub code: Option<String>,
-    /// `lua_eval`：chunk 名（报错定位用）。
     pub chunk: Option<String>,
     /// `lua_eval`：true = 在调用线程立即执行（独立宿主调试用；游戏里不要用）。
     pub now: Option<bool>,
@@ -73,13 +61,11 @@ impl Default for Request {
 }
 
 impl Request {
-    /// 从一行 JSON 解析；指针字段接受字符串（`"0x..."`）或整数。
     pub fn from_line(line: &str) -> Result<Request> {
         let value: serde_json::Value = dtnext_json::from_str(line).context("请求不是合法 JSON")?;
         Self::from_value(value)
     }
 
-    /// 从 JSON 值解析。
     pub fn from_value(value: serde_json::Value) -> Result<Request> {
         let obj = value.as_object().context("请求必须是 JSON 对象")?;
         let op = obj
@@ -132,7 +118,6 @@ impl Request {
         })
     }
 
-    /// 解析调用参数。
     pub fn parse_args(&self) -> Result<Vec<Arg>> {
         self.args.iter().map(Arg::from_json).collect()
     }
@@ -169,7 +154,6 @@ pub fn parse_hex_u64(s: &str) -> Result<u64> {
     }
 }
 
-/// 响应。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Response {
     pub id: u64,

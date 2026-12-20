@@ -1,4 +1,3 @@
-//! 黑流树海零件箱：内容定义、实例、载具耐久与事件估价。
 use super::super::*;
 use std::collections::BTreeSet;
 

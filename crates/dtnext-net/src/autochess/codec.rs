@@ -1,11 +1,4 @@
-//! AutoChess native Socket framing and DataStream encoding.
-//!
-//! Verified against the installed GameAssembly.dll (SHA256
-//! CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF).
-//! ServerNetMsgSerializer.Serialize (RVA 0x2bcc0e0) writes payload length,
-//! message ID, then payload. ByteArray defaults to big endian (0x3e4d770),
-//! String2 uses a UTF-8 byte length (0x3e4c130), and List2 uses a u16 count.
-//! IRRP adds an i32 request ID before the protocol body (0x2bc6be0).
+//! IRRP 在协议正文前额外写入 i32 请求号。
 
 use std::future::poll_fn;
 use std::io;
@@ -380,7 +373,6 @@ pub struct JoinRequest<'a> {
 }
 
 impl<'a> JoinRequest<'a> {
-    /// CommonJoinUp.OnWrite, RVA 0x2bbeeb0.
     pub fn decode(body: &'a [u8]) -> io::Result<Self> {
         let mut reader = Reader::new(body);
         let request = Self {
@@ -408,7 +400,6 @@ pub struct Heartbeat {
 }
 
 impl Heartbeat {
-    /// HeartBeat.OnWrite 0x2bc2530 and HeartBeatRet.OnRead 0x2bc2360.
     pub fn decode(body: &[u8]) -> io::Result<Self> {
         let mut reader = Reader::new(body);
         let heartbeat = Self {
@@ -434,7 +425,6 @@ pub struct SceneInfo<'a> {
 }
 
 impl SceneInfo<'_> {
-    /// STSceneInfo.Read, RVA 0x20d5200.
     pub fn write(&self, writer: &mut Writer) -> io::Result<()> {
         writer.write_string2(self.scene_id)?;
         writer.write_string2(self.address)?;
@@ -453,7 +443,6 @@ pub struct RoundEnemyInfo<'a> {
 }
 
 impl<'a> RoundEnemyInfo<'a> {
-    /// AutoChessBattleRoundEnemyInfo.Write, RVA 0x2935670.
     fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
         Ok(Self {
             enemy_type: reader.read_u8()?,
@@ -474,7 +463,6 @@ pub struct ChessPosition {
 }
 
 impl ChessPosition {
-    /// AutoChessBattleChessPosUnitInfo.Write, RVA 0x2933c00.
     fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
         Ok(Self {
             instance_id: reader.read_i32()?,
@@ -569,7 +557,6 @@ pub struct BattleStepAction {
 }
 
 impl BattleStepAction {
-    /// AutoChessBattleStepActionData.Write, RVA 0x214a070.
     fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
         Ok(Self {
             operation: BattleStepOperation::try_from(reader.read_u8()?)?,
@@ -587,7 +574,6 @@ pub struct BattleBondChange {
 }
 
 impl BattleBondChange {
-    /// AutoChessSelfBattleBondAddInfo.Write, RVA 0x294a080.
     fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
         Ok(Self {
             temporary: reader.read_bool()?,
@@ -608,7 +594,6 @@ pub struct HelpBattleEnemy<'a> {
 }
 
 impl<'a> HelpBattleEnemy<'a> {
-    /// AutoChessBattleEscapedEnemyInfo.Write, RVA 0x2934060.
     fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             owner_index: reader.read_u8()?,
@@ -629,7 +614,6 @@ pub struct HelpBattleKill<'a> {
 }
 
 impl<'a> HelpBattleKill<'a> {
-    /// AutoChessHelpBattleKillInfo.Write, RVA 0x2949c10.
     fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             killer_index: reader.read_u8()?,
@@ -742,7 +726,6 @@ impl<'a> BattleRequest<'a> {
             message_id::BATTLE_PREPARATION_READY_UP => Self::PreparationReady {
                 ready_type: reader.read_u8()?,
             },
-            // AutoChessBattleSceneSelfBattleFinishUp.OnWrite, RVA 0x2937530.
             message_id::BATTLE_SELF_FINISH_UP => Self::SelfBattleFinish {
                 round: reader.read_u8()?,
                 from_rejoin: reader.read_bool()?,
@@ -752,7 +735,6 @@ impl<'a> BattleRequest<'a> {
                 characters: reader
                     .read_list2(|reader| CharacterBattleStatus::read(reader, legacy_season))?,
             },
-            // AutoChessBattleSceneHelpBattleFinishUp.OnWrite, RVA 0x2936550.
             message_id::BATTLE_HELP_FINISH_UP => Self::HelpBattleFinish {
                 round: reader.read_u8()?,
                 from_rejoin: reader.read_bool()?,
@@ -771,14 +753,12 @@ impl<'a> BattleRequest<'a> {
                 is_frozen: reader.read_bool()?,
             },
             message_id::BATTLE_SHOP_UPGRADE_UP => Self::ShopUpgrade,
-            // AutoChessBattleSceneUseEquipUp.OnWrite, RVA 0x2938640.
             message_id::BATTLE_USE_EQUIP_UP => Self::UseEquip {
                 char_chess_instance_id: reader.read_i32()?,
                 equip_chess_instance_id: reader.read_i32()?,
                 is_change_equip: reader.read_bool()?,
                 unload_instance_id: reader.read_i32()?,
             },
-            // AutoChessBattleSceneDestroyChessUp.OnWrite, RVA 0x2936340.
             message_id::BATTLE_DESTROY_CHESS_UP => Self::DestroyChess {
                 instance_id: reader.read_i32()?,
                 chess_type: reader.read_u8()?,
@@ -794,13 +774,11 @@ impl<'a> BattleRequest<'a> {
             message_id::BATTLE_SELF_CHOICE_PICK_UP => Self::SelfChoicePick {
                 slot_id: reader.read_u8()?,
             },
-            // AutoChessBattleSceneSelfBattleAddBondUp.OnWrite, RVA 0x2937310.
             message_id::BATTLE_ADD_BOND_LAYERS_UP => Self::AddBondLayers {
                 source_instance_id: reader.read_i32()?,
                 request_sequence: reader.read_i16()?,
                 changes: reader.read_list2(BattleBondChange::read)?,
             },
-            // AutoChessBattleSceneActionUp.OnWrite, RVA 0x2935790.
             message_id::BATTLE_BOSS_ACTION_UP => Self::BossActions {
                 sequence: reader.read_i32()?,
                 player_index: reader.read_u8()?,

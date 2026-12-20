@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::rewards::RewardGrants;
 use crate::RuleError;
 
-/// 官方任务定义绑定计数与奖励；当前名片和活动分享配置均为无限计数、无奖励。
 pub fn confirm_share_mission(
     state: &mut PlayerState,
     package: &Package,

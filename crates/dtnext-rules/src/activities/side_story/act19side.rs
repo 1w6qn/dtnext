@@ -1,5 +1,3 @@
-//! 绿野幻梦首开、复刻和常驻别传的关卡与活动货币。
-
 pub(crate) mod drops;
 pub(crate) mod hidden;
 

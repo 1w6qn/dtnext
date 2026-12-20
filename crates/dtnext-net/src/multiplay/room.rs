@@ -1,5 +1,3 @@
-//! Socket-facing projection of the independent Multiplay application service.
-
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;

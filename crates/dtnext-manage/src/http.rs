@@ -1,11 +1,3 @@
-//! 管理面 HTTP：路由、鉴权、信封、错误码与内置控制台。
-//!
-//! - 成功 \`{"ok":true,"requestId":"<16hex>","data":...}\`
-//! - 失败 \`{"ok":false,"requestId":...,"error":{"code":"ADMIN_*","msg":"中文简述"}}\`
-//! - Bearer token = operator（全部端点）；浏览器走 ticket → 会话 Cookie，写端点另需 CSRF。
-//!
-//! 本模块通过 \`Backend\` 访问分片状态（由 dtnext-bin 注入控制通道）。
-
 mod capture;
 
 use std::collections::HashMap;
@@ -33,14 +25,10 @@ use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode, Sha
 use crate::session::{rand_hex, Role, Session};
 use crate::ManageContext;
 
-/// 一次性 ticket 有效期。
 const TICKET_TTL: Duration = Duration::from_secs(60);
-/// 后端（分片控制通道）单次读超时。
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
-/// 分区内容直接返回的上限，超过走 413。
 const PARTITION_LIMIT: usize = 256 * 1024;
 const SAVE_IMPORT_LIMIT: usize = 8 * 1024 * 1024;
-/// 非 JSON 分区的文本预览长度（字符）。
 const PREVIEW_CHARS: usize = 2_000;
 const DEFAULT_PLAYER_LIMIT: usize = 50;
 const MAX_PLAYER_LIMIT: usize = 200;
@@ -49,7 +37,6 @@ const COOKIE_NAME: &str = "dn_admin";
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
                    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-/// 管理面运行态：上下文 + 内存票据表（不落盘）。
 struct State<B: Backend> {
     ctx: ManageContext<B>,
     tickets: Mutex<HashMap<String, Instant>>,
@@ -58,7 +45,6 @@ struct State<B: Backend> {
     local_listener: bool,
 }
 
-/// 启动管理面：绑定地址并 serve 直到 shutdown 触发。
 pub async fn serve<B: Backend + 'static>(
     addr: String,
     ctx: ManageContext<B>,
@@ -486,8 +472,6 @@ async fn route<B: Backend>(
         _ => Err(ApiError::not_found("接口不存在")),
     }
 }
-
-// 端点
 
 const GOLD_GRANT_TTL: Duration = Duration::from_secs(300);
 
@@ -981,8 +965,6 @@ async fn config<B: Backend>(
     ))
 }
 
-// 会话（ticket → Cookie）
-
 async fn session_ticket<B: Backend>(
     state: &State<B>,
     headers: &HeaderMap,
@@ -1068,8 +1050,6 @@ async fn session_logout<B: Backend>(
     Ok(resp)
 }
 
-// 鉴权
-
 /// 已认证调用者：Bearer 或会话 Cookie。
 struct Caller {
     bearer: bool,
@@ -1142,8 +1122,6 @@ fn require_write<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Ca
     Ok(caller)
 }
 
-// 后端调用（统一 2s 超时）
-
 async fn timed<F, T>(fut: F) -> Result<T, ApiError>
 where
     F: Future<Output = T>,
@@ -1186,8 +1164,6 @@ fn shard_json(stat: &ShardStat) -> Value {
         "walBytes": stat.wal_bytes,
     })
 }
-
-// 控制台静态资源（编译期内嵌）
 
 fn console<B: Backend>(
     ctx: &ManageContext<B>,
@@ -1240,8 +1216,6 @@ fn console<B: Backend>(
         .expect("static console response");
     Ok(resp)
 }
-
-// 请求体 / 响应辅助
 
 fn only_get(method: &Method) -> Result<(), ApiError> {
     if method == Method::GET || method == Method::HEAD {
@@ -1351,8 +1325,6 @@ fn clear_cookie_header() -> HeaderValue {
     .expect("valid clear cookie")
 }
 
-// 参数解析
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1423,8 +1395,6 @@ fn pct_decode(input: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
-
-// 错误信封
 
 struct ApiError {
     status: StatusCode,

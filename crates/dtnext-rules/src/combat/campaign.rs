@@ -1,7 +1,4 @@
-//! /campaignV2/*：官方 CampaignTable 驱动的突破、委托、战斗和扫荡结算。
-//!
-//! BreakFeeAdd 提高每周上限，不是当周合成玉奖励。GainLadders 按阶段类型与歼灭数
-//! 提供理智返还和收益；训练场景不产出合成玉。
+// BreakFeeAdd 提高周上限，不计入当周合成玉收益。训练场景不产出合成玉。
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -21,7 +18,6 @@ const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
 const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
 const DAY_SECONDS: i64 = 86_400;
 
-/// 与 CampaignStageType 和 DropGains 的枚举键一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i64)]
 pub enum CampaignStageKind {
@@ -105,7 +101,6 @@ fn gain_ladders(
     Err(RuleError::bad_request("该关卡不支持此剿灭阶段类型"))
 }
 
-/// 只读阶梯结算。阶段类型应在 battleStart 校验后存入战斗快照，完成时沿用。
 pub fn campaign_gain(
     package: &Package,
     stage_id: &str,
@@ -326,7 +321,6 @@ pub fn needs_return_training_refresh(state: &mut PlayerState, package: &Package,
     return_training_window(state, package, now).is_some()
 }
 
-/// 刷新临时根对象；调用方通过全部校验后再整体提交，拒绝请求不得顺手跨周写档。
 fn refresh_root(
     root: &mut Value,
     package: &Package,
@@ -403,7 +397,6 @@ fn refresh_root(
     Ok(())
 }
 
-/// 登录/同步刷新：官方开放时间表与周预算变化合并成一次 campaignsV2 写入。
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
     let mut root = root_value(state);
     let before = root.clone();
@@ -514,7 +507,6 @@ fn stage_kind(
     } else {
         return Err(RuleError::bad_request("剿灭关卡当前未开放"));
     };
-    // 是否开放由时间表决定；存在但为空的 GainLadders 使用客户端的零收益默认值。
     gain_ladders(package, stage_id, kind)?;
     Ok(kind)
 }
@@ -535,7 +527,6 @@ fn check_campaign_unlock(
     };
     for field in fields {
         let required_stage = constants.str(field).unwrap_or("");
-        // dungeon.stages 使用 PlayerStageState，PASS=2 / COMPLETE=3。
         if required_stage.is_empty()
             || state
                 .get_i64(&["dungeon", "stages", required_stage, "state"])
@@ -554,7 +545,6 @@ fn check_campaign_unlock(
     Ok(())
 }
 
-/// 只读检查存档开放列表及轮换时间；不会把历史突破纪录当作开战资格。
 pub fn validate_campaign_stage(
     state: &mut PlayerState,
     package: &Package,
@@ -624,7 +614,7 @@ fn refresh_missions(root: &mut Value, package: &Package, now: i64) {
     }
 }
 
-/// 新版战斗结算入口；kind 必须来自本次开战快照，防止跨轮换重分类。
+// kind 须来自开战快照，防止跨轮换重分类。
 pub fn accrue_campaign_result(
     state: &mut PlayerState,
     package: &Package,
@@ -699,7 +689,6 @@ pub fn accrue_kills(
     accrue_kills_with_sweep(state, package, now, stage_id, kills, false)
 }
 
-/// 领取一次性突破物品，并永久提高周上限；同一请求内重复索引只处理一次。
 pub fn break_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -793,8 +782,7 @@ pub fn ex_mission_reward(
     Ok(fee_add)
 }
 
-/// Settle only configured, earned rotation milestones. Preview on a fork so a
-/// no-op cannot change weekly timestamps, unlocks or unrelated player state.
+// 在副本上预览，避免无奖励时仍修改周时间戳和解锁状态。
 pub fn settle_earned_ex_missions(
     state: &mut PlayerState,
     package: &Package,
@@ -975,7 +963,6 @@ pub(crate) fn sweep_preview(state: &mut PlayerState, package: &Package, now: i64
     }
 }
 
-/// 代理指挥只接受当前常驻/轮换委托及合格的 sweepMaxKills 纪录；收益与返还读官方阶梯。
 pub fn battle_sweep(
     state: &mut PlayerState,
     package: &Package,
@@ -1067,7 +1054,6 @@ fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Vec<Rew
     out
 }
 
-/// 一档突破奖励。
 struct Ladder {
     kill_cnt: i64,
     fee_add: i64,
@@ -1095,7 +1081,6 @@ fn ladders(package: &Package, stage_id: &str) -> Result<Vec<Ladder>, RuleError> 
     Ok(out)
 }
 
-/// getBreakReward 的结果。
 #[derive(Debug, Clone, Default)]
 pub struct BreakRewardOutcome {
     pub fee_add: i64,

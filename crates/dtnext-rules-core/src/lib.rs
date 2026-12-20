@@ -1,5 +1,3 @@
-//! 跨玩法共用的规则类型、内容查询、资源操作与玩家进度结算。
-
 pub mod activity;
 pub mod gallery;
 pub mod backflow;
@@ -81,7 +79,6 @@ impl From<serde_json::Error> for RuleError {
     }
 }
 
-/// Read an ordered content string vector; missing fields and non-string entries are skipped.
 pub fn str_list(record: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
     let Some(list) = record.list(name) else {
         return Vec::new();

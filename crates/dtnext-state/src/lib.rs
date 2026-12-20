@@ -25,7 +25,6 @@ use serde_json::Value;
 
 use slots::{encode_key_json, split_top_object, Obj, SplitData, Val};
 
-/// 分区未修改时的数据来源。
 #[derive(Clone)]
 enum Raw {
     /// 与种子/快照缓冲共享的区间（零拷贝）。
@@ -106,7 +105,6 @@ pub const EXT_PARTITION: &str = "dnExt";
 
 struct PartitionKey {
     name: String,
-    /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
     json: Vec<u8>,
 }
 
@@ -115,14 +113,12 @@ struct Partition {
     key: Arc<PartitionKey>,
     /// 原始分区字节，或与解析树相符的压缩字节。
     raw: Option<Raw>,
-    /// 类型化槽树（被修改或深读取过）。
     tree: Option<Arc<Obj>>,
     /// 最近一次原始表示的长度，仅用于编码缓冲区预分配。
     size_hint: usize,
     dirty: bool,
     /// 整个分区都变了（无法按路径投影），delta 里下发完整分区。
     whole: bool,
-    /// 脏路径（分区内的键路径，如 ["3003"] 或 ["itempack_mod_6", "", "count"]）。
     paths: Vec<Vec<String>>,
     /// 自上次落库以来被修改（与 delta 脏位分离：delta 每次响应后清空）。
     persist_dirty: bool,
@@ -142,7 +138,6 @@ impl Partition {
         }
     }
 
-    /// 追加本分区的紧凑 JSON 字节（未改的 raw 直拷，槽树则直接编码）。
     fn write_into(&self, out: &mut Vec<u8>) {
         if let Some(raw) = &self.raw {
             raw.write_into(out);
@@ -197,7 +192,6 @@ impl ClientStamp {
     }
 }
 
-/// 一个玩家的状态。
 pub struct PlayerState {
     parts: Vec<Partition>,
     index: Arc<HashMap<String, usize>>,
@@ -269,7 +263,6 @@ impl PlayerState {
         self.deleted.extend(deletes.0);
     }
 
-    /// 从旧存档 JSON（user 全量对象）导入；先经 serde 规范化再拆分区。
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
         let value: Value =
             dtnext_json::from_slice(bytes).map_err(|err| anyhow!("parse save json: {err}"))?;
@@ -305,7 +298,6 @@ impl PlayerState {
         })
     }
 
-    /// 从分区行（状态库读出的 (分区名, 分区字节)）重建状态。
     pub fn from_parts(parts: Vec<(String, Vec<u8>)>) -> Result<Self> {
         let mut list = Vec::with_capacity(parts.len());
         let mut index = HashMap::with_capacity(parts.len());
@@ -372,11 +364,7 @@ impl PlayerState {
         }
     }
 
-    /// 基建 AP 结算快通道（语义见 dtnext_rules::accrue::accrue_char_ap）。
-    ///
-    /// 一次遍历 building.chars 的条目直接读写叶子：312 名干员 × 2 次写入若走
-    /// 路径 API（每层一次哈希 + 每写一次路径字符串分配），tick 里约 0.25-0.4 ms；
-    /// 直接遍历条目后只剩标量读写。返回 (推进了 lastApAddTime 的人数, AP 上升人数)。
+    /// 返回推进 lastApAddTime 的人数和实际恢复 AP 的人数，二者在满 AP 时不同。
     pub fn advance_char_ap(&mut self, ts: f64, max_ap: f64) -> (usize, usize) {
         let Some(&idx) = self.index.get("building") else {
             return (0, 0);
@@ -444,9 +432,7 @@ impl PlayerState {
         (advanced, recovered)
     }
 
-    /// 基建信赖结算：给一个在岗/助战干员累加信赖（troop.chars 与 troop.charGroup 同步）。
-    ///
-    /// 实例不在 troop.chars 中时返回 false。
+    /// 干员实例和同组干员的信赖值须同步结算。
     pub fn add_favor_point(&mut self, inst: &str, gain: f64) -> bool {
         let Some(&idx) = self.index.get("troop") else {
             return false;
@@ -503,10 +489,7 @@ impl PlayerState {
         true
     }
 
-    /// 把整个分区标记为脏：下一次 delta 下发完整分区（building/sync 的恒全量响应使用）。
-    ///
-    /// 不创建不存在的分区；不额外升版本（脏路径/整分区替换已经升过版本，
-    /// 这里只提升 delta 粒度）。
+    /// 提升 delta 粒度，写入时已经更新过版本。
     pub fn mark_partition_whole(&mut self, key: &str) -> bool {
         let Some(&idx) = self.index.get(key) else {
             return false;
@@ -522,9 +505,7 @@ impl PlayerState {
         true
     }
 
-    /// 标脏：segments 为空表示整个分区变了，否则记录分区内的脏路径。
-    ///
-    /// 整分区已被标记 whole 时不记录路径（也避免每个标量写入分配一份路径字符串）。
+    // 空路径表示整个分区。
     fn mark_dirty(&mut self, idx: usize, segments: &[&str]) {
         let part = &mut self.parts[idx];
         part.persist_dirty = true;
@@ -596,7 +577,6 @@ const MINIMAL_SAVE: &str = r#"{
   "background": { "selected": "bg_black", "bgs": {} }
 }"#;
 
-/// 把一份完整 user JSON（种子/旧快照/cold blob）拆成 (分区名, 分区字节)。
 pub fn split_save_parts(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let split = split_top_object(bytes).map_err(|err| anyhow!("split save json: {err}"))?;
     let mut out = Vec::with_capacity(split.len());

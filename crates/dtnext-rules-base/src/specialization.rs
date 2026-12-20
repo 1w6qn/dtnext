@@ -1,22 +1,5 @@
-//! 训练室专精的开始、协助与领取。
-//! 官方机制（prts.wiki 训练室页）：
-//! - 专精条件：精英 2 + 技能 7 级；单技能最高专三；专精等级上限 = 训练室等级；
-//! - 专精配置来自 character_table.Characters[charId].Skills[i].SpecializeLevelUpData[targetLevel-1]
-//!   （2.7.71 起由 levelUpCostCond 更名；字段 LvlUpTime / LevelUpCost / UnlockCond.Phase）；
-//! - trainee 状态：EMPTY=0 / TRAINING=1 / OUTOFDATE=2 / WAITING=3；训练进度由
-//!   crate::accrue::accrue_training 按 processPoint 推进，到 maxPoint 置 2（待领取）；
-//! - trainee 恒为对象（置 null 会让客户端读 trainee.charInstId 崩溃 → 存档破坏），
-//!   复位只改字段（state=3 WAITING、targetSkill=-1）。
-//!
-//! PlayerState 的 Raw 叶子不能再往下写子路径，
-//! 因此这里对 training 房间只写标量叶子（trainee.xxx / trainer.xxx / lastUpdateTime），
-//! 技能表则整体读改写当前职业的 skills（数组在该模型里本来就是 Raw 叶子）。
-//!
-//! 同组干员单次实际协助满 5 小时，下一次训练的基础时长减半。
-//! - 武道由全程协助的教官在训练完成时累计，按教官实例存点，满点可即时完成近卫专一；
-//! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
-//! - `trainee.speed = 1 + room.buff.speed`，`maxPoint` 保留基础秒数；skill
-//!   `completeUpgradeTime = now + ceil(maxPoint/speed)`，换班改变速度后按剩余点数重算 ETA。
+//! 客户端直接读取 trainee.charInstId，空位也必须保留 trainee 对象。
+//! 训练室按标量字段写入，避免整条记录成为不可按子路径更新的 Raw 叶子。
 
 use dtnext_rules_core::character::{CHAR_PATCH_TABLE, profession_from_mask, PATCH_CHARS_CONTAINER};
 use serde_json::{Map, Value};
@@ -36,7 +19,6 @@ pub(crate) use wisdom::settle_assistance;
 
 pub use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, PROFESSION_ENUM};
 
-/// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
 pub fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Option<String> {
     let record = package
         .record(CHAR_PATCH_TABLE, "PatchChars", char_id)
@@ -50,73 +32,50 @@ pub fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Opti
     name.map(str::to_string)
 }
 
-/// 训练室容器字段（building.rooms.TRAINING）。
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
-/// 训练室房间类型名（buff RoomType 过滤用）。
 pub const TRAINING_ROOM_TYPE: &str = "TRAINING";
 
 /// 武道（train_spd_bd&reduceTime）累计上限（官方 gamedata_const：3 点）。
 pub const WISDOM_CAP: i64 = 3;
-/// 存档缺失训练室等级时的兜底（参考实现 ?? 3）。
 const DEFAULT_ROOM_LEVEL: i64 = 3;
 /// 专精基础训练时长兜底（官方专一 8 小时）。
 const DEFAULT_LVL_UP_TIME: i64 = 28800;
 
-/// 某个专精档位的配置（LvlUpTime / 材料 / 精英化前置）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecCond {
-    /// 基础训练时长（秒）：专一 28800 / 专二 57600 / 专三 86400。
     pub lvl_up_time: i64,
     pub costs: Vec<crate::CharCostItem>,
-    /// 该档位自带的精英化前置（官方数据恒为 2）。
     pub phase_need: i64,
 }
 
-/// 升级请求（客户端 CS UpgradeSpecializationRequest 的可选字段）。
+/// 原生客户端只传技能下标。
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeRequest {
     pub char_inst_id: Option<i64>,
-    /// CS 唯一实际发送的字段：技能下标。
     pub skill_index: Option<i64>,
-    /// 兼容字段（参考实现不消费）。
     pub target_level: Option<i64>,
 }
 
-/// 升级被拒绝的原因（不写状态、空增量）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecReject {
-    /// 找不到训练室或待训练干员。
     NoTrainee,
-    /// 干员不存在。
     NoChar,
     /// 特勤干员只通过特勤培训提升专精。
     SpecialOperator,
-    /// 技能下标越界。
     NoSkill,
-    /// 技能未解锁（skill.unlock != 1）。
     SkillLocked,
-    /// 未精英 2。
     NeedElite,
-    /// 技能等级 < 7。
     NeedSkillLevel,
-    /// 已专三。
     MaxLevel,
-    /// 客户端报价不是当前技能的下一档。
     TargetLevelMismatch,
-    /// 训练室等级 < 目标专精等级。
     RoomLevelTooLow,
-    /// 该档位没有专精配置。
     NoCondition,
-    /// 档位自带的精英化前置未满足。
     NeedPhase,
-    /// 已有训练或待领取计划（同一训练室只能一个训练计划）。
     TrainerBusy,
-    /// 材料不足。
     CannotAfford,
 }
 
 impl SpecReject {
-    /// 日志/诊断用的稳定短名。
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NoTrainee => "no-trainee",
@@ -137,7 +96,6 @@ impl SpecReject {
     }
 }
 
-/// 开始训练的结果。
 #[derive(Debug, Clone, Default)]
 pub struct SpecUpgradeOutcome {
     pub applied: bool,
@@ -145,28 +103,20 @@ pub struct SpecUpgradeOutcome {
     pub char_inst_id: i64,
     pub target_skill: i64,
     pub target_level: i64,
-    /// 即时完成（配置 specialization_time_zero 或武道触发）。
     pub instant: bool,
-    /// 训练完成时刻（即时完成 = now）。
     pub complete_time: i64,
 }
 
-/// 领取专精的结果。
 #[derive(Debug, Clone, Default)]
 pub struct SpecCompleteOutcome {
     pub applied: bool,
     pub reject: Option<SpecReject>,
     pub char_inst_id: i64,
     pub target_skill: i64,
-    /// 结算后的专精等级。
     pub settled_level: i64,
-    /// 结算后的武道点数（无教官技能 = 0）。
     pub wisdom_points: i64,
 }
 
-/// 读取专精档位配置（character_table 的 SpecializeLevelUpData）。
-///
-/// 干员/技能/档位缺失返回 None；LvlUpTime 缺失按专一 8 小时兜底。
 pub fn spec_cond(
     package: &Package,
     char_id: &str,
@@ -284,7 +234,6 @@ fn set_scalar(
     Ok(state.set_value(&path_refs(segments), value)?)
 }
 
-/// 训练室容器（building.rooms.TRAINING）的只读克隆。
 fn training_rooms(state: &mut PlayerState) -> Option<Map<String, Value>> {
     state
         .get(&["building", "rooms", TRAINING_ROOMS_FIELD])?
@@ -310,14 +259,12 @@ fn trainee_state(room: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-/// 按 charInstId / targetSkill 的匹配条件找训练室（参考实现的推导顺序）。
 fn find_room<'a>(
     rooms: &'a Map<String, Value>,
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
     waiting_only: bool,
 ) -> Option<(&'a String, &'a Value)> {
-    // Map 的键序在 serde_json 下是 BTreeMap（稳定）；显式排序保证回放确定性。
     let mut keys: Vec<&String> = rooms.keys().collect();
     keys.sort();
     for key in keys {
@@ -351,14 +298,12 @@ fn find_room<'a>(
     None
 }
 
-/// 训练室等级（building.roomSlots[slot].level；缺失按 3 兜底）。
 fn room_level(state: &mut PlayerState, slot_id: &str) -> i64 {
     state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(DEFAULT_ROOM_LEVEL)
 }
 
-/// 训练室当前进驻干员（roomSlots[slot].charInstIds）。
 fn room_chars(state: &mut PlayerState, slot_id: &str) -> Vec<i64> {
     state
         .get(&["building", "roomSlots", slot_id, "charInstIds"])
@@ -370,7 +315,6 @@ fn room_chars(state: &mut PlayerState, slot_id: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// 教官 charInstId：room.trainer.charInstId > 0 时优先，否则训练位第 1 位。
 fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
     let from_room = room
         .get("trainer")
@@ -434,7 +378,6 @@ fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) 
     .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"))
 }
 
-/// 干员是否涣散（心情 AP <= 0；缺失按不涣散处理）。
 fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
     let key = char_key(inst);
     state
@@ -443,7 +386,6 @@ fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
         .is_some_and(|ap| ap <= 0.0)
 }
 
-/// 教官是否有武道技能（train_spd_bd&reduceTime），返回目标职业过滤。
 fn wisdom_profession(
     state: &mut PlayerState,
     package: &Package,
@@ -476,7 +418,6 @@ fn wisdom_profession(
     Some(buff.targets.first().cloned())
 }
 
-/// 武道累计点数（room.buff.reduceTimeBd.cnt；缺失按 0）。
 fn wisdom_points(room: &Value) -> i64 {
     room.get("buff")
         .and_then(|buff| buff.get("reduceTimeBd"))
@@ -518,7 +459,6 @@ fn set_wisdom(
     Ok(())
 }
 
-/// 复位训练室为 WAITING（只改字段，trainee 保留对象）。
 fn reset_trainee_waiting(
     state: &mut PlayerState,
     slot_id: &str,
@@ -571,7 +511,6 @@ pub(crate) fn clear_stale_completed_training(
     Ok(true)
 }
 
-/// 读当前职业的技能条目（含原生 PlayerCharPatch）。
 pub(crate) fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Option<Value> {
     let char = crate::character::char_object(state, inst)?;
     let (_, _, profile) = crate::character::active_profile(&char)?;
@@ -613,7 +552,6 @@ pub(crate) fn translate_training_deadline(
     Ok(())
 }
 
-/// 整体读改写技能数组：settle=true 结算专精，否则标记训练中。
 fn write_skill(
     state: &mut PlayerState,
     inst: i64,
@@ -655,7 +593,6 @@ fn write_skill(
     crate::character::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
-/// 结算专精：specializeLevel = target_level，state=0，completeUpgradeTime=-1。
 fn settle_skill(
     state: &mut PlayerState,
     inst: i64,
@@ -700,7 +637,6 @@ fn finish_training(
     Ok(())
 }
 
-/// 选训练室：优先该干员已在的房，其次空训练位，最后第一个房间（参考实现口径）。
 fn choose_room<'a>(
     rooms: &'a Map<String, Value>,
     char_inst_id: i64,
@@ -734,7 +670,7 @@ fn choose_room<'a>(
         .and_then(|key| rooms.get(*key).map(|room| (*key, room)))
 }
 
-/// 训练室当前有效速度（1 + 房间 `buff.speed`）。房间 speed 已包含在岗训练技能与中枢全局训练加成。
+/// 房间 speed 已包含在岗训练技能与中枢加成。
 fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
     1.0 + state
         .get_f64(&[
@@ -748,7 +684,6 @@ fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// 换班/中枢变更后刷新进行中训练的计划速度与剩余 ETA。
 pub(crate) fn refresh_training_speeds(
     state: &mut PlayerState,
     now: i64,
@@ -894,7 +829,6 @@ fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> Re
     Ok(())
 }
 
-/// 写训练开始后的 trainee/trainer/lastUpdateTime（逐标量叶子）。
 fn write_training_start(
     state: &mut PlayerState,
     slot_id: &str,
@@ -926,13 +860,11 @@ fn write_training_start(
         path.push(field.to_string());
         set_scalar(state, &path, value)?;
     }
-    // 训练时长上限属于服务端扩展（旧版写 trainee.maxPoint，客户端契约里没有）。
     crate::ext::ext_set_i64(
         state,
         &["building", "trainingMaxPoint", slot_id],
         training_seconds,
     )?;
-    // trainer：缺失时按参考实现建 {charInstId:-1,state:1}（只写标量，保持对象可继续写）。
     let has_trainer = state
         .get(&[
             "building",
@@ -956,7 +888,6 @@ fn write_training_start(
     Ok(())
 }
 
-/// /building/upgradeSpecialization：开始（或在即时模式下直接完成）专精训练。
 pub fn upgrade_specialization(
     state: &mut PlayerState,
     package: &Package,
@@ -994,7 +925,6 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     }
-    // 训练室推导：显式 charInstId 优先；否则找 WAITING 且 targetSkill 匹配的 trainee。
     let derived = find_room(&rooms, request.char_inst_id, target_skill, true);
     let char_inst_id = request
         .char_inst_id
@@ -1128,7 +1058,6 @@ pub fn upgrade_specialization(
     }
     crate::character::pay_costs(state, package, event_time, &cond.costs)?;
 
-    // 武道：累计满上限 + 教官持有技能 + 职业匹配 + 目标专一 → 立即完成并消耗。
     let slot_chars = room_chars(state, &slot_id);
     let trainer = trainer_inst(room, &slot_chars);
     let wisdom = if trainer > 0 && !is_dispersed(state, trainer) {
@@ -1202,9 +1131,6 @@ pub fn upgrade_specialization(
     Ok(out)
 }
 
-/// /building/completeUpgradeSpecialization：领取训练完成的专精。
-///
-/// 先按 now 结算训练进度（等价于客户端先做一次 /building/sync），再做时长门控。
 pub fn complete_upgrade_specialization(
     state: &mut PlayerState,
     package: &Package,
@@ -1212,7 +1138,7 @@ pub fn complete_upgrade_specialization(
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
 ) -> Result<SpecCompleteOutcome, RuleError> {
-    // 只有成功领取才提交按需时间推进；非法或未完成请求不留下缺少 WAL 的部分变化。
+    // 领取失败须丢弃本次按需推进的训练进度。
     let mut prepared = state.fork();
     let out = complete_upgrade_specialization_prepared(
         &mut prepared,
@@ -1240,7 +1166,6 @@ fn complete_upgrade_specialization_prepared(
         now
     };
     let mut out = SpecCompleteOutcome::default();
-    // 按需结算训练进度（与 /building/sync 的 accrue_training 同语义）。
     if crate::accrue::building_clock(state).is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     } else {
@@ -1279,10 +1204,7 @@ fn complete_upgrade_specialization_prepared(
             return Ok(out);
         }
     };
-    // 完成的必须是本室在训、且已到达「待领取」（state=2）的训练计划：此前只按请求 targetSkill
-    // 结算，空训练位也能把任意已解锁技能直接结算（零材料专精），请求技能与在训技能不一致时
-    // 同样会白送另一技能的专精等级；state 由训练开始/结算维护，官方导入档同样带 state=2，
-    // 因此不再依赖 dnExt 的 trainingMaxPoint（种子档没有该键，旧判定会拒绝合法领取）。
+    // 官服导入档没有私有训练上限，须以本室待领计划和技能下标为准。
     let trained_inst = trainee_inst(&room);
     let trained_skill = room_trainee(&room)
         .and_then(|trainee| trainee.get("targetSkill"))
@@ -1330,7 +1252,6 @@ fn complete_upgrade_specialization_prepared(
     }
     let settled_level = specialize_level + 1;
     finish_training(state, package, inst, skill_index, settled_level)?;
-    // 仅结算成功才复位 trainee（保留对象）。
     reset_trainee_waiting(state, &slot_id, inst, now)?;
     out.settled_level = settled_level;
     // 新记录在实际完训时已结算武道；旧记录仍按领取时的教官累计。

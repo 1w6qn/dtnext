@@ -14,8 +14,6 @@ pub(super) struct Completion {
     certificates: usize,
 }
 
-/// Reserve initial scenario currency for the authored ordinary exchanges.
-/// This funds only disposable template transactions, not an existing account.
 pub(super) fn starting_red_currency(shop: &ShopTables, now: i64, baseline: i64) -> i64 {
     let cost = shop.table(ShopListKind::Extra)["goodList"]
         .as_array()
@@ -91,9 +89,7 @@ fn require_char_receipts(
     }
 }
 
-/// Only the disposable mature template invokes this. Credit permits one
-/// contract per native day; qualifying earlier purchases actually cost credit
-/// and deliver the normal items. No history is fabricated to hide a shelf.
+// 信用合同每天只能购入一份，解锁所需的普通商品也须实际扣款发货。
 pub(super) fn seed(
     state: &mut PlayerState,
     package: &Package,
@@ -163,8 +159,6 @@ pub(super) fn seed(
             if day == today {
                 break;
             }
-            // Buy only the ordinary goods actually needed for the next
-            // threshold. Do not clear all material rows or assign counters.
             for _ in 0..goods.len() {
                 let spent = draft
                     .get_i64(&["shop", "SOCIAL", "costSocialPoint"])

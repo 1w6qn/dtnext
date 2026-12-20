@@ -423,7 +423,6 @@ impl Economy {
         let cards: Vec<_> = cards.collect();
         let mut weights: Vec<_> = cards.iter().map(|id| used.weight(season, id)).collect();
         if account_for_offers {
-            // 与干员补货一致，先抽可用商品的阶次，再在同阶内按份数抽取。
             let available = weights.iter().filter(|&&weight| weight > 0).count();
             let draw = self.sample(available)?;
             let index = weights.iter().enumerate().filter(|(_, weight)| **weight > 0).nth(draw)?.0;
@@ -528,8 +527,7 @@ impl Economy {
         };
         next.restock(&shop, false, &[])?;
         if !data.is_legacy() {
-            // Frozen offers survive the round boundary once, and become normal
-            // offers in the new preparation phase.
+            // 冻结商品只跨一次回合，新休整期按普通商品处理。
             for good in next.goods.values_mut() {
                 good.is_frozen = false;
             }
@@ -664,8 +662,7 @@ impl Economy {
                     next.spend(next.refresh_price)?;
                 }
                 if !data.is_legacy() {
-                    // An explicit reroll releases the offer lock. Automatic
-                    // restocks and skill-only restocks still retain frozen slots.
+                    // 手动刷新解除冻结，自动和技能补货仍须保留冻结栏位。
                     next.goods.clear();
                 }
                 next.restock(&shop, true, &[])?;
@@ -901,7 +898,6 @@ impl Economy {
             .filter(|item| is_round_projection(shop.season, &item.chess_id))
             .map(|item| item.inst_id)
             .collect();
-        // 同一干员晋升后，其余投影已卸下，不再触发。
         for item in projections {
             let Some(unit) = self
                 .characters
@@ -1221,8 +1217,7 @@ impl Economy {
     }
 
     fn opening_bans_only_restrict_pool(data: &AutoChessData, season: &Value) -> bool {
-        // Only the audited Regulation expansion aliases opening restrictions
-        // to its recruiting pool. Older/unknown seasons retain their old rule.
+        // 只有规程扩展将开局限制映射到招募池，旧赛季沿用原判定。
         data.season(super::data::ACTIVITY_ID, super::data::REGULATION_EXPANSION_ID)
             .is_some_and(|current| std::ptr::eq(current, season))
     }
@@ -1238,8 +1233,7 @@ impl Economy {
         &self, data: &AutoChessData, season: &Value, mode: &Value, id: &str,
     ) -> bool {
         self.board_bond_available(data, season, mode, id)
-            // A pool restriction alone is not a license to manufacture layers
-            // for an absent bond: require a real prior board/deck count.
+            // 仅有棋池限制无法证明存在盟约层数，须有先前在场或备战计数。
             && (!self.opening_bans.contains(id)
                 || self.bonds.get(id).is_some_and(|state| state.char_cnt > 0))
     }
@@ -1313,8 +1307,7 @@ impl Economy {
             let downward = template == "count_threshold_downward";
             let board_and_deck =
                 scope.as_str() == Some("BOARD_AND_DECK") || scope.as_i64() == Some(1);
-            // Regulation data encodes bench membership in the scope even when
-            // isActiveInDeck is false. Preserve legacy precedence for the flag.
+            // 规程用 scope 表示备战席，即使 isActiveInDeck 为 false。旧版仍以标志为先。
             let include_bench = !(downward || golden)
                 && ((!data.is_legacy() && board_and_deck)
                     || record["isActiveInDeck"].as_bool().unwrap_or(board_and_deck));
@@ -1353,8 +1346,7 @@ impl Economy {
             let previous = self.bonds.get(id);
             let stack_persist_cnt = previous.map(|bond| bond.stack_persist_cnt).unwrap_or(0);
             let stack_tmp_cnt = previous.map(|bond| bond.stack_tmp_cnt).unwrap_or(0);
-            // Report explicit deactivation for a known downward bond rather than silently
-            // dropping it when its last matching unit temporarily leaves the battlefield.
+            // 最后一名匹配单位离场时须显式通知失活，省略字段无法清除已有状态。
             if char_cnt == 0
                 && stack_persist_cnt == 0
                 && stack_tmp_cnt == 0
@@ -1436,8 +1428,7 @@ impl Economy {
     }
 
     fn reindex_shop_offers(&mut self, old_chars: i32, new_chars: i32, new_items: i32) {
-        // Preserve bought-out holes and freeze state. Expanding the shop
-        // creates empty slots, not free new offers.
+        // 扩容只加空槽，不能补发售罄商品或取消冻结。
         self.goods = std::mem::take(&mut self.goods).into_iter().filter_map(|(old_slot, mut good)| {
             let slot = if old_slot < old_chars {
                 (old_slot < new_chars).then_some(old_slot)?
@@ -1505,8 +1496,7 @@ impl Economy {
             let frozen_matches = self.goods.values().filter(|good| matching(good)).count();
             let needed = usize::from(refresh.minimum).saturating_sub(frozen_matches);
             guaranteed.extend(characters.iter().filter(|good| matching(good)).cloned());
-            // If freezes or the legal pool leave no way to meet the requested
-            // minimum, keep the charge for the next eligible manual refresh.
+            // 冻结或池内余量不足时，次数保留至下次符合条件的手动刷新。
             let enough = if stock.legacy {
                 !guaranteed.is_empty()
             } else {

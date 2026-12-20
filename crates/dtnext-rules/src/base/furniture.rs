@@ -1,5 +1,3 @@
-//! DIY 与加工站分解共用家具索引。已摆放的家具不可分解，副产物使用整数百分比和加权池。
-
 use std::collections::{BTreeMap, HashMap};
 
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
@@ -9,49 +7,30 @@ use dtnext_state::PlayerState;
 
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
-/// `building_data` 根记录的表名与类名。
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
-/// 分解产物兜底（参考实现 `processedProductId ?? "30012"` / `processedProductCount ?? 2`）。
 pub const DEFAULT_PRODUCT_ID: &str = "30012";
 pub const DEFAULT_PRODUCT_COUNT: i64 = 2;
-/// 单件分解副产物概率上限（`ProcessedByProductPercentage` 是整数百分比）。
 const MAX_BYPRODUCT_PERCENTAGE: i64 = 100;
-/// 分解随机序列的 dnExt 计数路径（随快照 / WAL 重放持久，永不客户端可见）。
 const DECOMPOSE_SEQ_PATH: &[&str] = &["building", "decomposeSeq"];
 
-/// 分解副产物池的一项（`FurnitureData.ProcessedByProductGroup` 的 `WorkshopExtraWeightItem`）。
-///
-/// 与加工站合成的 `ExtraOutcomeGroup` 同型：命中后按 `Weight` 加权只出一件，`ItemCount` 缺省 1。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ByProductItem {
     pub item_id: String,
     pub item_count: i64,
-    /// 权重；内容包省略默认值时为 1。
     pub weight: i64,
 }
 
-/// 单个家具的 Excel 信息。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FurnitureInfo {
-    /// 舒适度（DIY 方案氛围求和用）。
     pub comfort: i64,
-    /// 加工站分解产物 id（缺失时调用方回退 `30012`）。
     pub product_id: Option<String>,
-    /// 单件分解产物数量（缺失时调用方回退 2）。
     pub product_count: Option<i64>,
-    /// 家具主题 id（ThemeId，勋章 BuildingGotFurnitureThemeCount 按主题去重计数）。
     pub theme_id: Option<String>,
     /// 单件分解产出副产物的概率（整数百分比 0-100，`ProcessedByProductPercentage`）。
     pub byproduct_percentage: i64,
-    /// 副产物加权池（`ProcessedByProductGroup`；空 = 无副产物配置）。
     pub byproduct_group: Vec<ByProductItem>,
 }
 
-/// 家具 id → Excel 信息。
-///
-/// 除逐件信息外，还维护「主题 → 内容包里该主题的家具件数」，供勋章
-/// `BuildingGotFurnitureThemeCount` 统计「完整收集的主题数」用（官服口径，见
-/// `medal_progress::furniture_theme_count`）。
 #[derive(Debug, Clone, Default)]
 pub struct FurnitureIndex {
     map: HashMap<String, FurnitureInfo>,
@@ -108,28 +87,20 @@ impl FurnitureIndex {
         self.map.contains_key(furniture_id)
     }
 
-    /// 单件舒适度（未知家具 0）。
     pub fn comfort(&self, furniture_id: &str) -> i64 {
         self.get(furniture_id).map(|info| info.comfort).unwrap_or(0)
     }
 
-    /// 家具主题 id（无主题的家具返回 None）。
     pub fn theme(&self, furniture_id: &str) -> Option<&str> {
         self.get(furniture_id)
             .and_then(|info| info.theme_id.as_deref())
     }
 
-    /// 某主题在内容包里的家具件数（未知主题返回 0）。
     pub fn theme_total(&self, theme_id: &str) -> i64 {
         self.theme_totals.get(theme_id).copied().unwrap_or(0)
     }
 
-    /// 「完整收集」的主题数：拥有的该主题家具件数 ≥ 内容包里该主题的件数。
-    ///
-    /// 官服口径（medal_build_furniset_01/02/03）：真实存档拥有 142 件家具、覆盖 13 个主题，
-    /// 但集齐的只有 4 个（furniM_set_basicRoom 15/15、furni_set_photoStudio 19/19、
-    /// furni_set_snowVenue 18/18、furni_set_warehouse 12/12），官服勋章 val 恰为
-    /// [[4,5]]/[[4,10]]；按「去重主题数」（13）回算会误点亮（2026-11-12 官服存档对拍）。
+    // 官服勋章按集齐的主题计数。实测存档覆盖 13 个主题，集齐 4 个，进度为 4。
     pub fn complete_theme_count<'a>(&self, owned_ids: impl Iterator<Item = &'a str>) -> i64 {
         let mut owned: HashMap<&str, i64> = HashMap::new();
         for furniture_id in owned_ids {
@@ -143,7 +114,6 @@ impl FurnitureIndex {
             .count() as i64
     }
 
-    /// 分解产物 (itemId, count)：未知家具回退 `30012 × 2`（参考实现口径）。
     pub fn product(&self, furniture_id: &str) -> (String, i64) {
         match self.get(furniture_id) {
             Some(info) => (
@@ -156,7 +126,6 @@ impl FurnitureIndex {
         }
     }
 
-    /// 分解副产物配置 `(整数百分比, 加权池)`；无配置/未知家具返回 `(0, 空)`。
     pub fn byproduct(&self, furniture_id: &str) -> (i64, &[ByProductItem]) {
         match self.get(furniture_id) {
             Some(info) => (info.byproduct_percentage, &info.byproduct_group),
@@ -164,9 +133,6 @@ impl FurnitureIndex {
         }
     }
 
-    /// 插入一条索引（测试/探针构造合成索引用；生产路径只走 [`load_furniture_index`]）。
-    ///
-    /// 同 id 覆盖时同步扣减旧主题计数，保证 `theme_total` 与索引内容一致。
     pub fn insert(&mut self, furniture_id: impl Into<String>, info: FurnitureInfo) {
         let furniture_id = furniture_id.into();
         if let Some(previous) = self.map.get(&furniture_id) {
@@ -183,7 +149,6 @@ impl FurnitureIndex {
     }
 }
 
-/// 从内容包读家具表（缺表/缺字段返回空索引）。
 pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
     let mut index = FurnitureIndex::default();
     let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
@@ -277,7 +242,6 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
 }
 
 impl FurnitureIndex {
-    /// DIY 方案（墙纸/地板/地毯/其它家具）的舒适度求和（未知家具按 0）。
     pub fn solution_comfort(&self, solution: &serde_json::Value) -> i64 {
         let mut total = 0i64;
         let Some(object) = solution.as_object() else {
@@ -303,32 +267,23 @@ impl FurnitureIndex {
     }
 }
 
-/// 分解被拒绝的原因（参考实现是静默 `return`，这里保留原因用于日志）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecomposeReject {
-    /// `furniId` 为空或 `times <= 0`。
     InvalidTimes,
-    /// 存档里没有这件家具。
     FurnitureMissing,
-    /// 内容包中没有这件家具，不能按默认产物分解。
     UnknownFurniture,
-    /// 可用数量不足（正常请求为 count-inUse，历史 WAL 为 count）。
     NotEnough,
 }
 
-/// `/building/workshopDecomposition` 的结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecompositionOutcome {
     pub applied: bool,
     pub reject: Option<DecomposeReject>,
     pub furni_id: String,
     pub times: i64,
-    /// 分解后剩余数量。
     pub remaining: i64,
     pub product_id: String,
-    /// 实际入账的产物数量（单件产物 × 次数）。
     pub product_count: i64,
-    /// 本次分解入账的副产物 `(itemId, 数量)`（同 id 已合并；无副产物时为空）。
     pub byproduct: Vec<(String, i64)>,
 }
 pub fn decompose_furniture(
@@ -385,9 +340,7 @@ pub fn decompose_furniture(
     out.product_id = product_id;
     out.product_count = total;
 
-    // 内容包 ProcessedByProductPercentage（整数百分比）×
-    // `ProcessedByProductGroup`（加权池，命中只出一件）。官方 2.7.71 数据全为 0/空，
-    // 因此真实档始终走「无副产物」分支、不写 dnExt 计数器；换包/构造索引才产生随机。
+    // ProcessedByProductPercentage 是每件独立命中的整数百分比，命中后按权重选一项。
     let (percentage, group) = index.byproduct(furni_id);
     if percentage > 0 && !group.is_empty() {
         let counter = crate::ext::ext_get_i64(state, DECOMPOSE_SEQ_PATH).unwrap_or(0);
@@ -408,14 +361,12 @@ pub fn decompose_furniture(
             dtnext_rules_core::item::Resource::Inventory(&item_id).credit(state, item_count)?;
             merge_bundle(&mut gained, item_id, item_count);
         }
-        // 只有真正掷过随机才推进计数器，保证官方数据下 dnExt 保持缺席。
         crate::ext::ext_set_i64(state, DECOMPOSE_SEQ_PATH, counter.saturating_add(1))?;
         out.byproduct = gained;
     }
     Ok(out)
 }
 
-/// 分解副产物随机种子：`(dnExt 计数器, furniId, times)` 的 FNV-1a 64。
 fn decompose_seed(counter: i64, furni_id: &str, times: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     for byte in (counter as u64).to_le_bytes() {
@@ -433,7 +384,6 @@ fn decompose_seed(counter: i64, furni_id: &str, times: i64) -> u64 {
     hash
 }
 
-/// 按 `Weight` 加权从副产物池抽一件（池非空由调用方保证；空池返回 None）。
 fn weighted_byproduct(rng: &mut SeededRng, group: &[ByProductItem]) -> Option<(String, i64)> {
     if group.is_empty() {
         return None;
@@ -450,7 +400,6 @@ fn weighted_byproduct(rng: &mut SeededRng, group: &[ByProductItem]) -> Option<(S
     Some((last.item_id.clone(), last.item_count.max(1)))
 }
 
-/// 把 `(itemId, 数量)` 合并进结果列表（同 id 累加，保留首次出现顺序）。
 fn merge_bundle(list: &mut Vec<(String, i64)>, item_id: String, item_count: i64) {
     if let Some(entry) = list.iter_mut().find(|(id, _)| *id == item_id) {
         entry.1 += item_count;

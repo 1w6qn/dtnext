@@ -1,5 +1,3 @@
-//! 无忧梦呓的演出大厅和活动关卡。
-
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_state::PlayerState;

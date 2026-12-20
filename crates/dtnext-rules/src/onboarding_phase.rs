@@ -1,5 +1,3 @@
-//! 新角色首次同步和首次解锁基建共用的开局阶段。
-
 use dtnext_state::PlayerState;
 
 use crate::RuleError;

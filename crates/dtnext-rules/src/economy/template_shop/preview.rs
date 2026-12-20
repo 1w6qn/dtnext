@@ -1,4 +1,3 @@
-//! Read-only activity shop: run the purchase gates in a discarded fork, never grant.
 use super::*;
 
 pub(super) struct Quote {
@@ -24,7 +23,6 @@ fn name<'a>(id: &'a str, shop: &'a Value) -> &'a str {
 }
 
 impl TemplateShopTables {
-    /// Only open shops are selectable. The detail query includes a stable id, not a row number.
     pub fn player_exchange(
         &self, state: &PlayerState, package: &Package, now: i64,
         selection: &str, allowed: impl Fn(&str) -> bool,

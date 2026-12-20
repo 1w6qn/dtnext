@@ -1,4 +1,3 @@
-//! 国服逐局掉落观察的抽样器。资料来自运营配置；本模块无网络或文件访问。
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
@@ -43,7 +42,6 @@ pub struct DropPatterns {
     stages: BTreeMap<String, BTreeMap<WindowKey, Window>>,
 }
 
-/// 一次结算内的实际取样次数，含多倍代理。仅在提交后供分片记录。
 #[derive(Debug, Clone, Default)]
 pub struct DropCoverage {
     pub sampled: u64,

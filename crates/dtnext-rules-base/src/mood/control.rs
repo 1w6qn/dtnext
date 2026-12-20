@@ -1,5 +1,3 @@
-//! 控制中枢技能条件、设施加成与中枢投影。
-
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use super::*;
 
@@ -94,32 +92,22 @@ pub(super) fn control_room_mood_penalty(
 /// 控制中枢线格式投影值（心情类已换算为 ×100 的整数；生产系数为小数比例）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ControlProjection {
-    /// `buff.global.apCost`：中枢内所有干员心情恢复（同种效果取最高）。
     pub global_ap_cost: i64,
-    /// `buff.apCost[instId]`：逐干员恢复量（各持有者叠加）。
     pub per_inst_ap_cost: Vec<(i64, i64)>,
-    /// `buff.<room>.apCost`：其他/部分设施在岗干员恢复（room2 / room1）。
     pub room_ap_costs: Vec<(&'static str, i64)>,
-    /// `buff.dormitory.recover`：宿舍全局恢复。
     pub dorm_recover: i64,
-    /// `buff.manufacture.speed`：所有制造站生产力（小数，0.02 = +2%）。
     pub manufacture_speed: f64,
     /// 仅贵金属配方制造站生效的全局生产力（`control_prod_bd_spd`）。
     pub manufacture_gold_speed: f64,
-    /// `buff.trading.speed`：所有贸易站订单效率。
     pub trading_speed: f64,
-    /// 人力办公室联络速度。
     pub hire_speed: f64,
     /// 只比较办公室固有联络速度的全局阈值技能。
     pub(crate) hire_threshold_bonus: Option<(f64, f64)>,
     /// 仅作用于计算技能的设施计数，不改变真实房间或电力。
     pub(crate) extra_power_facilities: i64,
-    /// 集群狩猎的每名制造站深海猎人效率和单站上限。
     pub(crate) abyssal_manufacture: Option<(f64, f64)>,
     pub(crate) room_products: HashMap<String, ControlRoomProducts>,
-    /// `buff.meeting.speedUp`：会客室线索搜集速度。
     pub meeting_speed_up: f64,
-    /// `buff.training.speed`：训练室专精速度。
     pub training_speed: f64,
 }
 
@@ -156,7 +144,6 @@ pub(crate) fn control_trade_limit(buff: &ActiveBuff) -> i64 {
     }
 }
 
-/// 作用于目标房间内成员的中枢技能；与全局速度加成分开。
 pub(super) fn control_room_products(
     slots: &[(String, String, i64, Vec<i64>)],
     control_members: &[(i64, String)],
@@ -250,13 +237,10 @@ pub(super) fn control_room_products(
     result
 }
 
-/// 其他设施（room2）心情恢复作用域，官方键名与存档一致。
 const OTHER_FACILITY_ROOMS: [&str; 5] = ["power", "manufacture", "trading", "hire", "meeting"];
-/// 部分设施（room1）：发电/人力/会客。
 const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
 /// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
 const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
-/// 控制中枢心情类 buff 前缀（`_double`/`_reset` 另有特判，不在此族）。
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
 const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
 const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
@@ -326,8 +310,6 @@ pub fn enable_control_static_skill_scope(
     Ok(())
 }
 
-
-/// 控制中枢全局生产系数：buffId 前缀 → 目标房间（与参考实现 `CONTROL_TARGET_PREFIX` 同口径）。
 pub(super) fn control_target_room(buff_id: &str) -> Option<&'static str> {
     const TABLE: &[(&str, &'static str)] = &[
         ("control_prod_", "MANUFACTURE"),
@@ -349,7 +331,6 @@ pub(super) fn control_target_room(buff_id: &str) -> Option<&'static str> {
         .map(|(_, room)| *room)
 }
 
-/// 中文房间名 → 房间类型（条件技能描述里的「进驻在<X>的干员」）。
 fn room_name_to_type(text: &str) -> Option<&'static str> {
     const TABLE: &[(&str, &'static str)] = &[
         ("制造站", "MANUFACTURE"),
@@ -368,10 +349,8 @@ fn room_name_to_type(text: &str) -> Option<&'static str> {
         .map(|(_, room)| *room)
 }
 
-/// 基建在岗干员分布（控制中枢全局系数的条件技能计数用）。
 #[derive(Debug, Clone, Default)]
 pub(super) struct RoomOccupancy {
-    /// 每个房间槽位：(房间类型, 在岗干员 charId)。
     pub(super) slots: Vec<(String, Vec<String>)>,
     pub(super) training_specialization: bool,
     pub(super) faction_roster: bool,
@@ -390,7 +369,6 @@ pub(super) fn training_specialization_active(state: &mut PlayerState, slot: &str
         })
 }
 
-
 impl RoomOccupancy {
     pub(super) fn matches_faction(&self, package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
         // “异格”按档案标记，其他技能名单有定义时不扩大到整国或整队。
@@ -407,7 +385,6 @@ impl RoomOccupancy {
             .flat_map(|(_, chars)| chars.iter().map(|char_id| char_id.as_str()))
     }
 
-    /// 基建内在岗干员里属于该派系的人数。
     fn members_matching(&self, package: &Package, kind: FactionKind, term: &str) -> usize {
         self.members()
             .filter(|char_id| self.matches_faction(package, char_id, kind, term))
@@ -429,7 +406,6 @@ impl RoomOccupancy {
             .count()
     }
 
-    /// 指定房间类型内属于该派系的人数（各槽位合计）。
     fn room_members_matching(
         &self,
         room: &str,
@@ -449,7 +425,6 @@ impl RoomOccupancy {
             .sum()
     }
 
-    /// 指定房间类型里「该派系人数 ≥ need」的槽位数（「每个存在 N 名…的贸易站」）。
     fn rooms_with_at_least(
         &self,
         room: &str,
@@ -472,7 +447,6 @@ impl RoomOccupancy {
     }
 }
 
-/// 描述里所有带 `%` 的数值（`<@cc.vup>+2%</>` → 0.02、`<@cc.vdown>-15%</>` → -0.15）。
 pub fn parse_percent_values(description: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut rest = description;
@@ -506,9 +480,7 @@ pub fn parse_percent_values(description: &str) -> Vec<f64> {
     out
 }
 
-/// 资源点消费型控制系数：`每有 N 点 <$cc.bd_x> … +M%`。
-///
-/// 返回 `(资源标签, floor(池/步长) × M)`；标签保留 `bd_` 前缀，与 resource_points 的池键一致。
+/// 资源标签保留 bd_ 前缀，与资源池键一致。
 pub(super) fn resource_scaled_control_value(
     description: &str,
     pool: &HashMap<String, i64>,
@@ -529,7 +501,6 @@ pub(super) fn resource_scaled_control_value(
     Some((tag, (points / step).floor() * percent))
 }
 
-/// 中枢生产加成返回目标房间和小数比例，无法识别的条件按零处理。
 pub(super) fn control_coefficient_value(
     buff: &ActiveBuff,
     self_inst: i64,
@@ -613,7 +584,6 @@ pub(super) fn control_coefficient_value(
         });
     }
     let base = percentages.first().copied()?;
-    // token 类：「当与 X 干员进驻控制中枢一起工作时」。
     if description.contains("当与") && description.contains("一起工作") {
         let (kind, term) = parse_faction_term(description)?;
         // 「一起工作」指的是另一名干员（持有者自身属该派系时不算）。
@@ -622,7 +592,6 @@ pub(super) fn control_coefficient_value(
         });
         return Some((target, if matched { base } else { 0.0 }));
     }
-    // 数量门槛类：「如果有 2 台以上<tag>进驻在发电站」。
     if description.contains("台以上") {
         let met = if current_control_scope {
             let (prefix, _) = description.split_once("台以上")?;
@@ -645,7 +614,6 @@ pub(super) fn control_coefficient_value(
         };
         return Some((target, if met { base } else { 0.0 }));
     }
-    // 房间计数类：「每个存在 3 名<派系>干员的贸易站」。
     if description.contains("每个存在") {
         let need = parse_vup_values(description)
             .first()
@@ -656,14 +624,12 @@ pub(super) fn control_coefficient_value(
         let rooms = occupancy.rooms_with_at_least(room, package, kind, term, need as usize);
         return Some((target, base * rooms as f64));
     }
-    // 房间派系计数类：「每个进驻在制造站的<派系>干员」。
     if description.contains("每个进驻在") {
         let (kind, term) = parse_faction_term(description)?;
         let room = room_name_to_type(description).unwrap_or(target);
         let count = occupancy.room_members_matching(room, package, kind, term);
         return Some((target, base * count as f64));
     }
-    // 全基建派系计数类：「基建内（不包含副手…）每有 1 名<派系>干员」，可带上限。
     if description.contains("每有")
         && description.contains("干员")
         && !description.contains("热情值")
@@ -684,7 +650,6 @@ pub(super) fn control_coefficient_value(
     Some((target, base))
 }
 
-/// 派系/阵营关键词种类（官方富文本 `<$cc.g.X>` / `<$cc.tag.X>` / `<$cc.nation.X>`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FactionKind {
     Group,
@@ -692,7 +657,6 @@ pub(super) enum FactionKind {
     Nation,
 }
 
-/// 从描述里解析派系关键词（如 `<$cc.g.sp>` → ("sp")）。
 pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str)> {
     let candidates = [
         ("<$cc.g.", FactionKind::Group),
@@ -713,7 +677,6 @@ pub(super) fn parse_faction_term(description: &str) -> Option<(FactionKind, &str
     best.map(|(_, kind, term)| (kind, term))
 }
 
-/// 干员是否属于派系关键词（sp=异格，g=GroupId，tag=TeamId，nation=NationId）。
 pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
     let Some(rec) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return false;
@@ -914,7 +877,6 @@ pub(super) fn control_projection_from_active(
         let points = other_facility.max(partial + if lonely { expanded } else { 0.0 });
         room_ap_costs.push((room, points_to_scale(points)));
     }
-    // 生产系数（control_prod/tra/meeting/hire/train）：同种效果取最高后跨技能求和。
     let mut prod_best: HashMap<&'static str, HashMap<String, f64>> = HashMap::new();
     let mut hire_threshold_bonus: Option<(f64, f64)> = None;
     let mut extra_power_facilities = 0_i64;
@@ -1073,7 +1035,6 @@ pub(super) fn write_control_projection(
     Ok(written)
 }
 
-/// 写 f64 字段（值不同才算变更，1e-9 内视为同值），返回是否写入。
 fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> Result<usize, RuleError> {
     if let Some(current) = state.get(path).and_then(|stored| stored.as_f64()) {
         if (current - value).abs() < 1e-9 {
@@ -1086,7 +1047,6 @@ fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> Result
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-/// 写 i64 字段（值不同才算变更），返回是否写入。
 pub(super) fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result<usize, RuleError> {
     if state.get_i64(path) == Some(value) {
         return Ok(0);
@@ -1097,7 +1057,6 @@ pub(super) fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-/// 只更新中枢投影，保留 changeScale。
 pub fn recompute_control_projection(
     state: &mut PlayerState,
     package: &Package,

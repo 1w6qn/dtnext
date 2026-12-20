@@ -32,10 +32,7 @@ pub(super) fn unlocked(
         return Ok(true);
     }
 
-    // 内容包关卡的 UnlockCondition 为空。PRTS 的 2025 关卡页记载
-    // 普通路线的前序关卡，AK-S-1 和 AK-S-2 分别从 AK-4 和 AK-7 分支。
-    // https://prts.wiki/w/AK-S-1
-    // https://prts.wiki/w/AK-S-2
+    // 内容包缺少 UnlockCondition。PRTS 2025 关卡页记载 AK-S-1 和 AK-S-2 分别从 AK-4 和 AK-7 分支。
     let previous = match stage {
         "act6fun_02" => "act6fun_01",
         "act6fun_03" => "act6fun_02",

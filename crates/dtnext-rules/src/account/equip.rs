@@ -1,5 +1,4 @@
-//! 模组按 UniEquipData 的 CharId 和 TmplId 归属到具体职业，空 TmplId 表示基础职业。
-//! 解锁只检查存档中的任务进度，战斗进度由战斗结算推进。
+// UniEquipData 的空 TmplId 指基础职业。
 
 pub(crate) mod catalog;
 
@@ -19,11 +18,9 @@ use serde_json::{json, Map, Value};
 use crate::char_ops::merge_costs;
 use crate::RuleError;
 
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipOutcome {
     pub changed: bool,
-    /// 业务结果字段（解锁/升级回包 `result`；0 = 成功）。
     pub result: i64,
     pub char_inst_id: i64,
 }
@@ -115,7 +112,6 @@ fn load_equip<'a>(package: &'a Package, equip_id: &str) -> Option<EquipDef<'a>> 
     })
 }
 
-/// 解锁 / 升级条件：精英化阶段、等级、以及该档位要求的信赖点（`UnlockFavors` 缺省 = 不要求）。
 fn condition_ok(def: &EquipDef<'_>, char: &Map<String, Value>, level: i64) -> bool {
     let phase = char_i64(char, "evolvePhase").unwrap_or(0);
     let char_level = char_i64(char, "level").unwrap_or(0);
@@ -134,7 +130,6 @@ fn condition_ok(def: &EquipDef<'_>, char: &Map<String, Value>, level: i64) -> bo
         .unwrap_or(true)
 }
 
-/// 解锁任务是否全部完成（读取 `equipment.missions[id].value/target`；缺 target 视为未完成）。
 fn missions_completed(state: &mut PlayerState, missions: &[String]) -> bool {
     for id in missions {
         let value = state
@@ -150,9 +145,7 @@ fn missions_completed(state: &mut PlayerState, missions: &[String]) -> bool {
     true
 }
 
-/// 装备操作只使用已有职业，不创建模板。
 struct Target {
-    /// 目标对象的可变拷贝（基础形态是整份干员对象，模板是模板条目）。
     node: Map<String, Value>,
     template_id: Option<String>,
 }
@@ -207,7 +200,6 @@ fn resolve_target(
     })
 }
 
-/// 把目标对象写回状态；返回是否真的产生写入。基础形态只写 equip / currentEquip 两个字段。
 fn write_target(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -258,7 +250,6 @@ fn write_target(
     Ok(changed)
 }
 
-/// 读取目标对象里的模组条目（缺失 / 非对象时返回默认占位 `{hide:1,locked:1,level:1}`）。
 fn equip_entry(node: &Map<String, Value>, equip_id: &str) -> Map<String, Value> {
     node.get("equip")
         .and_then(Value::as_object)
@@ -295,7 +286,6 @@ fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> 
     merged
 }
 
-/// /charBuild/unlockEquipment：解锁模组（条件 + 任务 + 材料）。
 pub fn unlock_equipment(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -349,7 +339,6 @@ pub fn unlock_equipment(
     Ok(EquipOutcome::done(char_inst_id))
 }
 
-/// /charBuild/upgradeEquipment：把模组升到目标等级（逐档累计材料）。
 pub fn upgrade_equipment(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -405,7 +394,6 @@ pub fn upgrade_equipment(
     Ok(EquipOutcome::done(char_inst_id))
 }
 
-/// /charBuild/setEquipment：装备已解锁的模组（写 `currentEquip`）。
 pub fn set_equipment(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -445,7 +433,6 @@ pub fn set_equipment(
     Ok(EquipOutcome::done(char_inst_id))
 }
 
-/// Read-only, using the exact current form, unlock missions and per-level tables of the write path.
 pub(crate) fn upgrade_targets(
     state: &mut PlayerState, package: &Package, operator: &Map<String,Value>, active: &str,
 ) -> Vec<(String, i64, Vec<CharCostItem>, Vec<String>)> {

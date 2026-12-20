@@ -1,5 +1,3 @@
-//! 固定布局的基建收益规划，只在存档副本上调用现行规则。
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -477,9 +475,9 @@ impl Model<'_> {
         if !strategies.is_empty() {
             proposals.push(strategies.clone());
         }
-        let mut row: Vec<Vec<Vec<Action>>> = vec![Vec::new(); self.rooms.len()];
+        let mut room_candidates = vec![Vec::new(); self.rooms.len()];
         let mut preferred = Vec::new();
-        let mut mixed = Vec::new();
+        let mut recipe_choices = Vec::new();
         let mut refreshed_all = Vec::new();
         let mut taken = BTreeSet::new();
         for (index, r) in self.rooms.iter().enumerate() {
@@ -492,7 +490,7 @@ impl Model<'_> {
                         (!active || current.as_ref() != Some(recipe))
                             .then(|| Action::Formula(r.id.clone(), recipe.clone(), None))
                     ).collect();
-                    mixed.push(choices);
+                    recipe_choices.push(choices);
                 }
                 for (choice, recipe) in r.production.options.iter().enumerate() {
                     if active && current.as_ref() == Some(recipe)
@@ -503,7 +501,7 @@ impl Model<'_> {
                         continue;
                     }
                     let action = Action::Formula(r.id.clone(), recipe.clone(), None);
-                    row[index].push(vec![action.clone()]);
+                    room_candidates[index].push(vec![action.clone()]);
                     if choice == 0 {
                         preferred.push(action);
                     }
@@ -560,7 +558,7 @@ impl Model<'_> {
                 }
                 if fresh != team {
                     let assigned = Action::Assign(r.id.clone(), fresh.clone());
-                    row[index].push(vec![assigned.clone()]);
+                    room_candidates[index].push(vec![assigned.clone()]);
                     if self
                         .options
                         .max_staff_rooms_per_shift
@@ -605,19 +603,19 @@ impl Model<'_> {
                         other_ids[seat] = old;
                         actions.push(Action::Assign(other.id.clone(), other_ids));
                     }
-                    row[index].push(actions);
+                    room_candidates[index].push(actions);
                 }
             }
             if r.kind == "TRADING" && team.len() >= 2 && team[0] > 0 && team[1] > 0
                 && !team[..2].iter().any(|id| self.options.daily.locked_staff.contains(id)) {
                 team.swap(0, 1);
-                row[index].push(vec![Action::Assign(r.id.clone(), team)]);
+                room_candidates[index].push(vec![Action::Assign(r.id.clone(), team)]);
             }
         }
         if !preferred.is_empty() {
             proposals.push(preferred.clone());
         }
-        let alternate: Vec<_> = mixed.iter().filter_map(|pair| pair[1].clone()).collect();
+        let alternate: Vec<_> = recipe_choices.iter().filter_map(|pair| pair[1].clone()).collect();
         if !alternate.is_empty() {
             proposals.push(alternate.clone());
         }
@@ -643,22 +641,21 @@ impl Model<'_> {
         }
         let mut seen = BTreeSet::new();
         proposals.retain(|plan| seen.insert(plan.clone()));
-        // 小布局直接覆盖全部二选一配方；分支不足时轮转分界，仍为换班留出空间。
         let available = limit.saturating_sub(proposals.len());
-        let mixed_budget = if self.rooms.iter().any(|r| r.auto_assignment)
-            && self.options.max_staff_rooms_per_shift != Some(0)
-        {
+        let reserve_staff_candidates = self.rooms.iter().any(|r| r.auto_assignment)
+            && self.options.max_staff_rooms_per_shift != Some(0);
+        let recipe_budget = if reserve_staff_candidates {
             available.div_ceil(2)
         } else {
             available
         };
-        for plan in mixed_production(&mixed, mixed_budget) {
+        for plan in sample_recipe_combinations(&recipe_choices, recipe_budget) {
             if seen.insert(plan.clone()) {
                 proposals.push(plan);
             }
         }
-        // 配方已有整组候选。优先给生产房各一次换人机会，避免宿舍和重复配方耗尽预算。
-        for (room, choices) in self.rooms.iter().zip(&row) {
+        // 先给生产房留换人机会，避免宿舍和重复配方耗尽预算。
+        for (room, choices) in self.rooms.iter().zip(&room_candidates) {
             if proposals.len() >= limit {
                 break;
             }
@@ -671,9 +668,8 @@ impl Model<'_> {
                 }
             }
         }
-        // 各房间轮流取一个候选，不让操作者最多的房间吃光搜索预算。
-        for rank in 0..row.iter().map(Vec::len).max().unwrap_or_default() {
-            for options in &row {
+        for rank in 0..room_candidates.iter().map(Vec::len).max().unwrap_or_default() {
+            for options in &room_candidates {
                 if proposals.len() >= limit {
                     proposals.truncate(limit);
                     return proposals;
@@ -685,8 +681,7 @@ impl Model<'_> {
                 }
             }
         }
-        // 小候选池常有余量。将同房的单人替换合并成整队，并一并尝试开工配方。
-        for (index, choices) in row.iter().enumerate() {
+        for (index, choices) in room_candidates.iter().enumerate() {
             if proposals.len() >= limit {
                 break;
             }
@@ -889,9 +884,7 @@ impl Model<'_> {
         self.evaluate_with_opening(parent, actions, shift, drone_budget, enforce_production, orundum_active, None, None)
     }
 
-    /// The proof may inspect the settled same-time opening after all known
-    /// actions, before the costly full interval. Normal simulation never
-    /// supplies this strictly conservative predicate.
+    /// 证明只可在班初动作全部结算后，用必要条件排除分支。
     fn evaluate_with_opening(
         &self,
         parent: &Node,
@@ -900,7 +893,7 @@ impl Model<'_> {
         drone_budget: i64,
         enforce_production: bool,
         orundum_active: Option<bool>,
-        opening: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
+        opening_feasible: Option<&mut dyn FnMut(&mut PlayerState) -> bool>,
         opening_prefix: Option<&mut Option<OpeningPrefix>>,
     ) -> Result<Option<Node>> {
         let Shift {
@@ -963,7 +956,7 @@ impl Model<'_> {
             return Ok(None);
         };
         if staff_rooms_changed > self.staff_limit(parent) { return Ok(None); }
-        if opening.is_some_and(|check| !check(state)) { return Ok(None); }
+        if opening_feasible.is_some_and(|check| !check(state)) { return Ok(None); }
         next.staff_room_changes += staff_rooms_changed;
         let before_tick = drone_balance(state);
         self.tick(state, end)?;
@@ -1185,7 +1178,7 @@ fn add_team_variants(
     }
 }
 
-fn mixed_production(choices: &[Vec<Option<Action>>], budget: usize) -> Vec<Vec<Action>> {
+fn sample_recipe_combinations(choices: &[Vec<Option<Action>>], budget: usize) -> Vec<Vec<Action>> {
     let n = choices.len();
     if n < 2 || budget == 0 {
         return Vec::new();
@@ -1204,9 +1197,6 @@ fn mixed_production(choices: &[Vec<Option<Action>>], budget: usize) -> Vec<Vec<A
                 plan(&|i| usize::from((i + offset) % n < split))
             }).collect();
     }
-    // For explicit multi-recipe lists, enumerate the small Cartesian product
-    // exactly. If it does not fit, stagger every station through its own list.
-    // This affects only fast search, never the exact proof decision space.
     let width = choices.iter().try_fold(1_usize, |total, row| total.checked_mul(row.len()));
     if let Some(width) = width.filter(|&w| w <= budget) {
         let mut stride = 1;
@@ -1274,8 +1264,8 @@ fn best_deliveries(orders: &[GoldOrder], available: i64) -> Vec<usize> {
     if total <= available {
         return (0..orders.len()).collect();
     }
-    // 正常贸易库存远小于此预算；坏档也不能让背包无限膨胀。
-    let limit = available.clamp(0, 4096);
+    const MAX_KNAPSACK_BARS: i64 = 4096;
+    let limit = available.clamp(0, MAX_KNAPSACK_BARS);
     let mut states = BTreeMap::from([(0i64, (0i64, Vec::<usize>::new()))]);
     for (i, order) in orders.iter().enumerate() {
         if order.cost > limit {
@@ -1363,7 +1353,6 @@ pub(crate) enum Check {
     Seat(String),
 }
 
-/// 在存档的副本上沿线上业务时钟评估排班。
 pub(crate) fn solve(
     snapshot: &PlayerState,
     package: &Package,

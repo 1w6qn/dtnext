@@ -1,5 +1,3 @@
-//! 争锋频道活动存档、对局凭证和结算入口。
-
 mod content;
 pub mod live;
 mod settle;

@@ -1,11 +1,6 @@
-//! 累计事件的计数、冻结基线与进度换算。
-
 use super::*;
 
-/// 事件累计类模板的计数器键：同一键的多个勋章共享同一累计量。
-///
-/// 键同时用于「存档基线」与「dnExt 计数器」，两者相加即真实累计值
-/// （官方只在事件发生时累加，存档里只留最近写入的进度，因此基线取同族最高值）。
+/// 同键勋章共享存档基线和后续事件计数。
 pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
     match template {
         "RecruitCount"
@@ -101,7 +96,6 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
-        // 同活动、同统计键的勋章共享累计量。
         "ActivityHoldTaichi" => Some(template.to_owned()),
         "ActivityKilledTotal" | "ActivityBattleHeal" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
@@ -134,7 +128,6 @@ pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
-        // 危机合约助战按赛季累计。
         "CrisisUseAssist" | "CrisisV2UseAssist" => {
             let season = param.first().map(String::as_str).unwrap_or("");
             if season.is_empty() {
@@ -259,10 +252,7 @@ pub(super) fn baseline_keys(
     keys
 }
 
-/// 冻结计数器基线：首次见到某个计数器键时，把当时存档里的官方累计进度写进
-/// `dnExt.medal.baseline.<key>`，之后一律用该值。
-///
-/// 回算会把基线与计数器的和写回 val。再次从 val 推导基线会重复累计（活动代币实测从 150 变为 300）。
+/// 回算后的 val 已包含新增计数，再从它推导基线会重复计入这部分进度。
 pub fn freeze_baselines<'a>(
     state: &mut PlayerState,
     defs: &'a MedalDefs,
@@ -289,7 +279,6 @@ pub fn freeze_baselines<'a>(
     out
 }
 
-/// 读 `dnExt.medal.counters.<key>`（缺省 0）。
 pub fn counter_value(state: &mut PlayerState, key: &str) -> i64 {
     crate::ext::ext_get_i64(state, &["medal", "counters", key])
         .unwrap_or(0)
@@ -312,7 +301,6 @@ pub fn record_recycle(state: &mut PlayerState, times: i64) {
     bump_counter(state, "BuildingRecycleProductCount", times);
 }
 
-/// 勋章 BuildingWorkshopSynthesisGroupByID：记录实际加工过的不同配方，同一配方批量/拆单都只计一次。
 pub fn record_workshop_group(state: &mut PlayerState, group: &str, formula_id: &str) {
     if group.is_empty() || formula_id.is_empty() {
         return;
@@ -323,11 +311,7 @@ pub fn record_workshop_group(state: &mut PlayerState, group: &str, formula_id: &
     }
 }
 
-/// 已知加工配方的去重数量，只是导入旧档时的保守下界。
-///
-/// 客户端存档没有配方历史；旧请求次数 counter 与历史 val 都无法反推出配方 id，
-/// 因此不能把它们与新观察集合直接相加。调用方以 max(saved_progress, known_count)
-/// 保留原有有效进度，已授章仍保持冻结。
+/// 旧档的请求次数和勋章进度都无法还原配方 ID，已知配方数只能作为进度下界。
 pub fn workshop_group_progress(state: &mut PlayerState, group: &str) -> i64 {
     match crate::ext::ext_get(state, &["medal", "workshopRecipes", group]) {
         Some(Value::Object(recipes)) => recipes
@@ -338,7 +322,6 @@ pub fn workshop_group_progress(state: &mut PlayerState, group: &str) -> i64 {
     }
 }
 
-/// 事件模板进度：累计量使用基线 + 计数器；不同加工配方只取已知去重集合下界。
 pub fn counter_progress(
     baselines: &HashMap<&str, i64>,
     state: &mut PlayerState,

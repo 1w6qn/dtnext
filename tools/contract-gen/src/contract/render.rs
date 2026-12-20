@@ -55,12 +55,10 @@ impl Contracts {
         out.push_str("    pub response: &'static str,\n");
         out.push_str("    pub envelope: EnvelopeKind,\n");
         out.push_str("    pub priority: u8,\n");
-        out.push_str("    /// 成功响应的 HTTP 状态码（200 普通端点 / 202 building 批量端点）。\n");
         out.push_str("    pub status: u16,\n");
         out.push_str("    pub implemented: bool,\n");
         out.push_str("    pub source: &'static str,\n");
         out.push_str("    pub route: Option<Route>,\n");
-        out.push_str("    /// 是否需要 uid/secret 鉴权。\n");
         out.push_str("    pub auth: bool,\n");
         out.push_str(
             "    /// 该路径是否必须出现在客户端 ServiceCode 面（server_time 这类为 false）。\n",
@@ -92,13 +90,10 @@ impl Contracts {
             ).unwrap();
         }
         out.push_str("];\n\n");
-        out.push_str("/// 全部端点。\n");
         out.push_str("pub fn all() -> &'static [Endpoint] {\n    ENDPOINTS\n}\n\n");
-        out.push_str("/// 按路径精确查找（ENDPOINTS 按 path 排序，二分）。\n");
         out.push_str("pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {\n");
         out.push_str("    ENDPOINTS\n        .binary_search_by(|e| e.path.cmp(path))\n        .ok()\n        .map(|i| &ENDPOINTS[i])\n");
         out.push_str("}\n\n");
-        out.push_str("/// 按 method + path 精确查找（契约按 path、method 排序；二分后验证精确匹配）。\n");
         out.push_str(
             "pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {\n",
         );
@@ -109,7 +104,6 @@ impl Contracts {
         out.push_str("    let normalized = if service.starts_with('/') { service.to_string() } else { format!(\"/{}\", service) };\n");
         out.push_str("    ENDPOINTS.iter().find(|e| e.service == normalized)\n");
         out.push_str("}\n\n");
-        out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
         out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
         out.push_str("}\n\n#[cfg(feature = \"routes\")]\npub use routes::*;\n");
         query::render_queries(&self.declarations.handlers, &mut out);
@@ -149,7 +143,6 @@ fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
         out.push_str("    }\n");
     }
     out.push_str("}\n\n");
-    out.push_str("/// 在网络 crate 中生成按领域拆分的类型化 POST 入口。\n");
     out.push_str("#[macro_export]\nmacro_rules! define_post_dispatch {\n");
     out.push_str("    ($bindings:ident, $ctx:ident, $bytes:ty, $reply:ty, $bad:path) => {\n");
     out.push_str("        pub(super) async fn dispatch(route: $crate::PostRoute, ctx: $ctx<'_>, body: $bytes) -> $reply {\n            match route {\n");
@@ -222,7 +215,7 @@ fn render_fields(reference: Option<&TypeRefDef>, out: &mut String) {
 }
 
 fn render_types(type_map: &TypeMapFile, out: &mut String) {
-    out.push_str("\n/// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。\n");
+    out.push('\n');
     out.push_str("#[cfg(feature = \"catalog\")]\npub mod types {\n");
     out.push_str("    use crate::EnvelopeKind;\n\n");
     out.push_str("    #[derive(Debug)]\n");
@@ -264,26 +257,18 @@ fn render_types(type_map: &TypeMapFile, out: &mut String) {
         out.push_str(" },\n");
     }
     out.push_str("    ];\n\n");
-    out.push_str("    /// 按路径精确查找（MAPPINGS 按 path 排序）。\n");
     out.push_str("    pub fn find(path: &str) -> Option<&'static TypeMapping> {\n");
     out.push_str("        MAPPINGS.iter().find(|mapping| mapping.path == path)\n    }\n}\n");
 }
 
-/// 生成 surface 模块：客户端全量 ServiceCode 与覆盖标记。
-/// 生成 errors 模块：统一错误响应（静态 body / 动态模板），dtnext-net 与 dtnext-shard 直接引用。
 fn render_errors(errors: &[ErrorRow], out: &mut String) {
-    out.push_str("/// 统一错误响应：由 contracts/errors.json 生成（静态 body 与旧实现逐字节一致；template 定义用 body_with_msg 填动态文案）。\n");
     out.push_str("pub mod errors {\n");
-    out.push_str("    /// 一条错误响应定义。\n");
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub struct ErrorDef {\n        pub code: &'static str,\n        pub status: u16,\n        /// 线上响应体里的 code 字段值（模板定义可能与 code 不同）。\n        pub wire_code: &'static str,\n        /// 静态响应体；模板定义里是含 {msg} 的模板文本。\n        pub body: &'static str,\n        /// 含 {msg} 的动态模板（None = 静态 body）。\n        pub template: Option<&'static str>,\n    }\n\n");
     for def in errors {
-        let note = if def.note.is_empty() {
-            def.code.as_str()
-        } else {
-            def.note.as_str()
-        };
-        out.push_str(&format!("    /// {note}\n"));
+        if !def.note.is_empty() {
+            writeln!(out, "    /// {}", def.note).unwrap();
+        }
         let template = match &def.template {
             Some(template) => format!("Some({template:?})"),
             None => "None".to_string(),
@@ -293,7 +278,6 @@ fn render_errors(errors: &[ErrorRow], out: &mut String) {
             def.code, def.code, def.status, def.wire_code, def.body, template
         ));
     }
-    out.push_str("    /// 全部错误定义。\n");
     out.push_str("    pub const ALL: &[ErrorDef] = &[");
     let names: Vec<&str> = errors.iter().map(|def| def.code.as_str()).collect();
     out.push_str(&names.join(", "));
@@ -308,39 +292,32 @@ fn render_errors(errors: &[ErrorRow], out: &mut String) {
     out.push_str("}\n\n");
 }
 
-/// 生成 results 模块：业务 result 码（HTTP 200 + 固定 `{"result":N}` 响应体）。
 fn render_results(results: &[ResultDefJson], out: &mut String) {
-    out.push_str("/// 业务 result 码：由 contracts/results.json 生成（HTTP 200 + 固定响应体，客户端按 result 分支）。\n");
+    out.push_str("/// 业务失败仍返回 HTTP 200，客户端按 result 分支。\n");
     out.push_str("pub mod results {\n");
-    out.push_str("    /// 一条业务 result 定义（body 与参考实现逐字节一致）。\n");
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub struct ResultDef {\n        pub code: &'static str,\n        pub result: i64,\n        pub body: &'static str,\n    }\n\n");
     for def in results {
-        let note = if def.note.is_empty() {
-            def.code.as_str()
-        } else {
-            def.note.as_str()
-        };
-        out.push_str(&format!("    /// {note}\n"));
+        if !def.note.is_empty() {
+            writeln!(out, "    /// {}", def.note).unwrap();
+        }
         out.push_str(&format!(
             "    pub const {}: ResultDef = ResultDef {{ code: {:?}, result: {}, body: {:?} }};\n\n",
             def.code, def.code, def.result, def.body
         ));
     }
-    out.push_str("    /// 全部业务 result 定义。\n    pub const ALL: &[ResultDef] = &[");
+    out.push_str("    pub const ALL: &[ResultDef] = &[");
     let names: Vec<&str> = results.iter().map(|def| def.code.as_str()).collect();
     out.push_str(&names.join(", "));
     out.push_str("];\n\n");
-    out.push_str("    /// 按业务 result 码查找。\n    pub fn find(code: &str) -> Option<&'static ResultDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
-    out.push_str("    /// 响应体字节（HTTP 200 直接写回）。\n    pub fn body_bytes(def: ResultDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
-    out.push_str("}\n\n");
+    out.push_str("    pub fn find(code: &str) -> Option<&'static ResultDef> {\n        ALL.iter().find(|def| def.code == code)\n    }\n\n");
+    out.push_str("    pub fn body_bytes(def: ResultDef) -> &'static [u8] {\n        def.body.as_bytes()\n    }\n");
+    out.push_str("}\n");
 }
 
 fn render_surface(surface: &[SurfaceRow], out: &mut String) {
-    out.push_str("\n/// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。\n");
-    out.push_str("/// implemented 表示该路径已被端点表实现（不是 planned）。\n");
+    out.push('\n');
     out.push_str("#[cfg(feature = \"catalog\")]\npub mod surface {\n");
-    out.push_str("    /// 客户端常量与路径的对应方式。\n");
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub enum MatchKind {\n        Exact,\n        Segment,\n        Loose,\n        Missing,\n    }\n\n");
     out.push_str("    #[derive(Debug)]\n");
@@ -363,17 +340,14 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
         ));
     }
     out.push_str("    ];\n\n");
-    out.push_str("    /// 按路径精确查找（ALL 按 path 排序；同路径别名取第一行）。\n");
+    out.push_str("    /// 同一路径有多个服务码时返回第一项。\n");
     out.push_str("    pub fn find(path: &str) -> Option<&'static ServiceCode> {\n");
     out.push_str("        ALL.iter().find(|code| code.path == path)\n    }\n\n");
-    out.push_str("    /// 首段域（例如 /building/sync 的域是 building）。\n");
     out.push_str("    pub fn domain(path: &str) -> &str {\n");
     out.push_str("        path.trim_start_matches('/').split('/').next().unwrap_or(\"\")\n    }\n");
     out.push_str("}\n");
 }
 
-/// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
-/// 生成 parse 里的一次字段提取；带值域约束时套上运行时校验函数（违反 → BodyError::OutOfRange/BadLength → 400）。
 fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
     if field.read == FieldRead::Project {
         let reader = field.ty.projection().expect("validated field projection");
@@ -426,19 +400,14 @@ fn render_requests(contracts: &Contracts, out: &mut String) {
     if contracts.declarations.request_rows.is_empty() {
         return;
     }
-    out.push_str("\n/// 请求体类型与解析：字段别名、缺省语义、类型校验都由这里生成。\n");
+    out.push('\n');
     out.push_str("pub mod request {\n");
     out.push_str("    use crate::body::{Body, BodyError, BodyMode};\n");
     for &index in &contracts.declarations.request_rows {
         let row = &contracts.rows[index];
         let name = row.request.as_deref().expect("validated request type");
         let body = row.body.as_ref().expect("validated request body");
-        out.push_str(&format!(
-            "\n    /// {} 的请求体（{}；body mode {}）。\n",
-            row.path,
-            name,
-            body.mode.as_str()
-        ));
+        out.push('\n');
         out.push_str("    #[derive(Debug, Clone, Default, PartialEq)]\n");
         out.push_str(&format!("    pub struct {name} {{\n"));
         for field in &body.fields {
@@ -483,8 +452,6 @@ fn render_requests(contracts: &Contracts, out: &mut String) {
     out.push_str("}\n");
 }
 
-/// 生成 response 模块：每个声明了 response_layout 的端点得到一个
-/// `<handler>_body(...) -> Vec<u8>` 编码函数（字段顺序与种类来自契约）。
 fn response_param(field: &ResponseFieldRow) -> &str {
     if field.kind == RespKind::Delta { "delta" } else { &field.name }
 }
@@ -494,17 +461,13 @@ fn render_responses(contracts: &Contracts, out: &mut String) {
     if functions.is_empty() {
         return;
     }
-    out.push_str("\n/// 响应体编码：字段顺序/种类来自契约，花括号与逗号由运行时统一拼。\n");
+    out.push('\n');
     out.push_str("pub mod response {\n");
     out.push_str("    use crate::encode::{body, Part};\n");
     for (index, func) in functions {
         let row = &contracts.rows[*index];
         let layout = row.response_layout.as_ref().expect("validated response layout");
-        write!(
-            out,
-            "\n    /// {} 的响应体（成功状态 {}）。\n    pub fn {func}(",
-            row.path, row.status
-        ).unwrap();
+        write!(out, "\n    pub fn {func}(").unwrap();
         for (i, field) in layout.iter().enumerate() {
             if i != 0 {
                 out.push_str(", ");
@@ -523,7 +486,7 @@ fn render_responses(contracts: &Contracts, out: &mut String) {
         out.push_str("    }\n");
     }
     out.push_str(&format!(
-        "\n    /// 生成的响应体编码函数数量。\n    pub const RESPONSE_COUNT: usize = {};\n",
+        "\n    pub const RESPONSE_COUNT: usize = {};\n",
         functions.len()
     ));
     out.push_str("}\n");

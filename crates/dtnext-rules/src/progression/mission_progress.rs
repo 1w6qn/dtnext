@@ -1,9 +1,4 @@
-//! 任务进度、领取与周期奖励。`mission_table` 的任务类型决定存档分组。
-//!
-//! 事件累计允许超过目标，状态回算保留已有的超额进度。目标参数因模板而异，
-//! [`target_of`] 的取值已与内容包 1208 条任务及官服存档 477 个节点核对。
-//! 前置任务领取与关卡通关都可能解锁后继，主线缺少显式前置时按编号排序。
-//! 每日和每周任务以 `status.lastRefreshTs` 为锚，在本地 04:00 换期。
+// 超额进度在状态回算后仍需保留。不同任务模板的目标参数位置由 target_of 统一判断。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
@@ -56,7 +51,6 @@ pub(crate) use special_operator::{
     sync_special_training, sync_special_weekly,
 };
 
-/// 由上层指定独立维护进度的任务，以及奖励入账时要联动的业务。
 pub(crate) struct MissionRules {
     pub external_progress: fn(&Package, &MissionDef) -> bool,
     pub grant: fn(
@@ -64,7 +58,6 @@ pub(crate) struct MissionRules {
     ) -> Result<(), RuleError>,
 }
 
-/// 新手任务组（SUB 桶为空时初始化）。
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
 /// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
 pub(super) const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
@@ -72,7 +65,7 @@ pub(super) const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_
 const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
 /// 客户端战斗加密 key 字段：官服存档里恒等于 lastOnlineTs（登录时刻），会话内同步不推进。
 const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
-/// 官服每隔 10 秒连续同步 36 次未变，隔夜重登后更新。60 秒取自参考实现的刷新节流，实际阈值未知。
+// 实测会话内连续同步不刷新，隔夜重登刷新。60 秒沿用参考实现，官服阈值未知。
 const SESSION_GAP_SECONDS: i64 = 60;
 
 fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
@@ -118,7 +111,6 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
         for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
             let Some(group) = load_group(pkg, &id) else { continue };
             if group.rewards.is_empty() && !group.mission_ids.is_empty() {
-                // 成员缺少定义时，整组都不能自动完成。
                 let members = group.mission_ids.iter()
                     .map(|task| meta_of(pkg, task).map(|meta| (meta.ty, task.clone())))
                     .collect::<Option<Vec<_>>>();
@@ -156,7 +148,6 @@ fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> Result<usi
     Ok(touched)
 }
 
-/// 组奖励领取标记的键：`missionGroup` 缺省时退化为任务 id（与官方 `missionGroups` 一致）。
 fn group_key_of(meta: &MissionDef) -> &str {
     if meta.mission_group.is_empty() {
         meta.id.as_str()
@@ -165,7 +156,6 @@ fn group_key_of(meta: &MissionDef) -> &str {
     }
 }
 
-/// 任务达标后仍处于可领取状态，确认领取时才发奖并置为已领取。
 fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
@@ -173,8 +163,6 @@ fn refresh_mission(
 ) -> Result<bool, RuleError> {
     ProgressUpdate::reconcile(state, pkg, meta, evaluate_value)
 }
-
-// —— 任务组（SUB 新手任务链）——
 
 fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<usize, RuleError> {
     // 已完成组的任务可能已在历史清理/导入时移除；完成标记阻止重新生成可领奖节点。
@@ -199,15 +187,12 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
         let Some(meta) = index.definitions.get(mission_id) else {
             continue;
         };
-        // 一组可以有多个并行链头/后继。可见性由表中的前置和关卡条件决定，
-        // 不能把数字后缀顺序当作一条串行链（如 sub_7 与 sub_8 同时开放）。
+        // 同组可有多条并行链，如 sub_7 与 sub_8 同时开放，不能根据数字后缀串联。
         let node_state = if conditions_met(state, pkg, meta) {
             MISSION_STATE_ACTIVE
         } else {
             MISSION_STATE_LOCKED
         };
-        // 目标位按内容包口径（组内既有「满足即完成」也有「N 次/N 名」型任务，
-        // 真实档 sub_13 target=2、sub_25 target=5、sub_163 target=2）。
         if set_node(state, meta, node_state, target_of(meta), 0)? {
             created += 1;
         }
@@ -217,7 +202,6 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
     }
     if let Some(head) = ids.first() {
         if let Some(meta) = index.definitions.get(head) {
-            // 组奖励领取标记：只在缺失时补 0；已有 1（已领过）不回退。
             let group_key = group_key_of(meta);
             if state
                 .get_i64(&["mission", "missionGroups", group_key])
@@ -230,7 +214,6 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
     Ok(created)
 }
 
-/// 已领取 GUIDE 组奖励后，下一组整组开放；缺失节点才播种，既有历史状态不重建。
 fn seed_following_guide_groups(
     state: &mut PlayerState,
     pkg: &Package,
@@ -269,7 +252,6 @@ fn seed_following_guide_groups(
     Ok(touched)
 }
 
-/// 同步新开的支线组，并补齐已打开但缺失成员的组，不覆盖已有进度。
 pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     let mut touched = 0;
     let existing: HashSet<_> = state
@@ -300,8 +282,7 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
     Ok(touched)
 }
 
-/// 换期时整表替换档位，不能只清零已有键。官服档仅保留当期 `reward_daily_g_70` 的
-/// 10 个档位和 `reward_weekly_g_4` 的 13 个档位。
+// 官服仅保留当期奖励档位，换期时须替换整表。
 fn reset_rewards_ladder(
     state: &mut PlayerState,
     pkg: &Package,
@@ -335,7 +316,6 @@ fn reset_rewards_ladder(
     Ok(changed)
 }
 
-/// 新播种任务的节点：链头（无前置）state=2 可见可做，链中 state=1 隐藏。
 fn seed_node(meta: &MissionDef) -> Value {
     let state = if meta.pre_mission_ids.is_empty() {
         MISSION_STATE_ACTIVE
@@ -348,7 +328,6 @@ fn seed_node(meta: &MissionDef) -> Value {
     })
 }
 
-/// 整桶重建为初始态（官方周期刷新语义：换组即替换整桶，旧组条目随之删除）。
 fn reseed_group_bucket(
     state: &mut PlayerState,
     pkg: &Package,
@@ -376,7 +355,6 @@ fn reseed_group_bucket(
     Ok(usize::from(changed))
 }
 
-/// 每日任务播种：换成当前周期的任务组（参考实现 dailyRefresh：删旧组、按链头状态重建）。
 fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     let group = daily_mission_group(pkg, now);
     if group.is_empty() {
@@ -430,7 +408,6 @@ fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(Stri
             }
         }
     }
-    // 组编号不决定任务的原有处理顺序。
     changes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     changes
 }
@@ -455,8 +432,7 @@ fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Re
     Ok(touched)
 }
 
-/// 业务操作前的周期刷新；不更新在线时间或战斗会话密钥。
-/// 与同步入口共用重置逻辑，避免同一任务组跨日时仍能领取旧进度或兑换旧点数。
+// 业务操作前只刷新周期，不能改变在线时间或战斗会话密钥。
 pub fn refresh_mission_period(
     state: &mut PlayerState,
     pkg: &Package,
@@ -488,8 +464,7 @@ pub fn refresh_mission_period(
     Ok(touched + 1)
 }
 
-/// 同步时除周期重置外，补齐已拥有特勤干员的任务，并维护现有新会话判定。
-/// 官服存档 lastRefreshTs 可早于 lastOnlineTs=pushFlags.status；普通业务不能改后两者。
+// 官服 lastRefreshTs 可早于 lastOnlineTs 和 pushFlags.status，后两者只在新会话更新。
 fn reset_periodic(
     state: &mut PlayerState, pkg: &Package, now: i64, owned_so: &HashSet<String>,
 ) -> Result<usize, RuleError> {
@@ -498,7 +473,6 @@ fn reset_periodic(
     touched += seed_special_operator(state, pkg, owned_so)?;
     let last_online = state.get_i64(&LAST_ONLINE_PATH).unwrap_or(0);
     if last_online <= 0 || now.saturating_sub(last_online) >= SESSION_GAP_SECONDS {
-        // 新会话：lastOnlineTs 与 pushFlags.status 同时推进到本次登录时刻（官服两值相等）。
         state.set_i64(&LAST_ONLINE_PATH, now)?;
         state.set_i64(&PUSH_FLAGS_STATUS_PATH, now)?;
         touched += 1;
@@ -555,7 +529,6 @@ pub(crate) struct CheckedMissions {
 
 impl CheckedMissions {
     fn capture(state: &mut PlayerState, index: &Arc<MissionIndex>) -> Option<Self> {
-        // MAIN 为空时，根组是否播种还取决于本次业务时间。
         if state.object_len(&["mission", "missions", "MAIN"])? == 0 {
             return None;
         }
@@ -605,8 +578,7 @@ fn refresh_active(
     Ok(touched)
 }
 
-/// 真正没有 MAIN 进度/完成组历史的新号，只播种表里唯一的 MAIN 根组。
-/// 不硬编码任务 id；数据有多个根或根时间窗不生效时保守不播种。
+// 只为无历史的新号补唯一且生效的 MAIN 根组，多根时无法推断入口。
 fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     if state.object_len(&["mission", "missions", "MAIN"]).unwrap_or(0) > 0 {
         return Ok(0);
@@ -677,8 +649,7 @@ pub(crate) fn refresh_progress(
     Ok(touched)
 }
 
-/// 主线任务没有显式 PreMissionIds，按官方编号推进下一条。
-/// SUB / DAILY / WEEKLY 的图依赖由 unlock_ready_missions 处理，不能用后缀近似。
+// MAIN 没有显式前置时按编号推进，其他分组须按任务图解锁。
 fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> Option<String> {
     let current = meta_of(pkg, mission_id)?;
     if current.ty != "MAIN" {
@@ -691,7 +662,6 @@ fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     if meta.ty != current.ty {
         return None;
     }
-    // 只有还没开始的下一任务才推进；已在进行中（或已领取）的任务保持原状。
     let candidate_state = state_of(state, &meta.ty, &candidate);
     if candidate_state != MISSION_STATE_LOCKED && candidate_state != 0 {
         return None;
@@ -702,10 +672,6 @@ fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     Some(candidate)
 }
 
-/// 按显式任务图与关卡门槛解锁所有已播种的后继（支持分叉和多个前置）。
-///
-/// `sub_86` 同时解锁 `sub_87..93`，`sub_7` 解锁 `sub_9` 而非 `sub_8`。
-/// 后缀只用于主线的隐式顺序；激活时保留既有进度，再从存档回算。
 fn unlock_ready_missions(
     state: &mut PlayerState,
     pkg: &Package,

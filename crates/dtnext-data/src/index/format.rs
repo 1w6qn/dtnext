@@ -102,7 +102,6 @@ impl Layout {
     }
 }
 
-/// 编码按字节序排列的键及其在 FBO 中的绝对记录偏移。
 pub fn encode_index(
     keys: &[Vec<u8>],
     record_offsets: &[u32],
@@ -135,7 +134,6 @@ pub fn encode_index(
     Ok(bytes)
 }
 
-/// 离线校验索引与实际表大小是否一致，并核对记录和键的边界。运行时读取路径不变。
 pub fn validate_index_for_table(bytes: &[u8], fbo_size: Option<usize>) -> Result<(usize, u8)> {
     let layout = Layout::parse(bytes)?;
     ensure!(

@@ -1,8 +1,5 @@
-//! 表内任务的进度确认、后继解锁、组奖励和周期档位兑换。
-
 use super::*;
 
-/// 只在领域层选择发奖方式，不改变公共任务状态或存档。
 pub(crate) enum ClaimReward {
     Standard,
     Special { recipient: String, amount: i64 },
@@ -65,8 +62,7 @@ pub(crate) fn confirm_standard(
 ) -> Result<(), RuleError> {
     let (target, value) = first_progress(state, &meta).unwrap_or((1, 1));
     let target = target.max(1);
-    // 官方进度只增不减：真实档已领取条目存在 value > target 的超额样本（sub_11 = 2/1、
-    // guide_34 = 12/1），领取时不得把 value 拉回 target。
+    // 官服允许 value 超过 target，领取时须保留超额进度。
     write_node(
         state,
         &meta,
@@ -107,7 +103,6 @@ pub(crate) fn confirm_standard(
     }
     (rules.grant)(state, pkg, now, &rewards, out, &meta.ty)?;
     complete_rewardless_group(state, pkg, &meta.mission_group)?;
-    // 同链下一个任务置为进行中并立即回算一次（目标位按内容包口径；保留存档里已有的目标值）。
     if let Some(next) = next_mission_id(state, pkg, &meta.id) {
         if let Some(next_meta) = meta_of(pkg, &next) {
             let (target, value) = first_progress(state, &next_meta)

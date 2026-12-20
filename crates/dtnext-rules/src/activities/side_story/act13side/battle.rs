@@ -50,7 +50,7 @@ pub(crate) fn adjust_stage_drops(
     }
 }
 
-// 两期均用相同的首通数量。当前关卡表只有首通掉落的物品类型，数量取 PRTS 的两期关卡表。
+// 关卡表缺少首通数量，按 PRTS 两期关卡表的相同数值发放。
 fn first_clear_tokens(number: &str) -> i64 {
     match number {
         "01" | "02" | "03" | "s01" | "s02" | "s03" => 40,
@@ -99,7 +99,6 @@ fn daily_matches(
             let at_least = condition == "8";
             let total = targets.into_iter().try_fold(0i64, |sum, target| {
                 let count = event_count(stats, target, event)?;
-                // 莫尼克与罗伊两个目标都必须被击败。
                 (!at_least || count > 0).then(|| sum.saturating_add(count))
             });
             total.is_some_and(|count| {

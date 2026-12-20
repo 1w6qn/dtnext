@@ -1,7 +1,4 @@
-//! 全息作战矩阵（/recalRune/*）。
-//!
-//! 解锁关卡、指标分组与报酬来自 RecalRuneData；已核实的历史公开开放时间由规则数据补充。
-//! 基础指标必须生效且不计分，批次开放后常驻：<https://prts.wiki/w/全息作战矩阵>。
+// PRTS「全息作战矩阵」规定基础指标强制生效但不计分，批次开放后常驻。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +11,6 @@ use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
 use crate::RuleError;
 
-/// 重构符文数据所在表（与 crisis V2 共享表同根）。
 pub const CRISIS_V2_TABLE: &str = "crisis_v2_table";
 pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
 pub const RECAL_RUNE_FIELD: &str = "RecalRuneData";
@@ -76,14 +72,10 @@ impl PublicOpeningFloor {
     }
 }
 
-// 静态表
-
 #[derive(Debug, Clone)]
 pub struct RecalStage {
     pub stage_id: String,
-    /// junior 档奖章分（表内缺省按 0）。
     pub junior_medal_score: i64,
-    /// senior 档奖章分（表内缺省按 0）。
     pub senior_medal_score: i64,
     runes: BTreeMap<String, RecalRune>,
 }
@@ -158,7 +150,6 @@ impl RecalStage {
         self.selection(&selected).map(|(_, score)| score)
     }
 
-    /// 该关登记的符文条数（诊断用）。
     pub fn rune_count(&self) -> usize {
         self.runes.len()
     }
@@ -167,7 +158,6 @@ impl RecalStage {
 #[derive(Debug, Clone)]
 pub struct RecalSeason {
     pub season_id: String,
-    /// 服务端有效开放时间（秒，UNIX）；不改客户端资源。
     pub start_ts: i64,
     junior_reward: Option<RewardBundle>,
     senior_reward: Option<RewardBundle>,
@@ -183,7 +173,6 @@ impl RecalSeason {
         self.stages.len()
     }
 
-    /// 该档位奖励（表内缺项时 None）。
     pub fn reward(&self, senior: bool) -> Option<&RewardBundle> {
         if senior {
             self.senior_reward.as_ref()
@@ -192,13 +181,11 @@ impl RecalSeason {
         }
     }
 
-    /// 逐关迭代（奖章计数用）。
     pub fn stages(&self) -> impl Iterator<Item = (&str, &RecalStage)> {
         self.stages.iter().map(|(id, stage)| (id.as_str(), stage))
     }
 }
 
-/// 重构符文静态表（缺内容包时为空表，端点一律 fail-closed）。
 #[derive(Debug, Clone, Default)]
 pub struct RecalRuneTables {
     seasons: BTreeMap<String, RecalSeason>,
@@ -208,7 +195,6 @@ pub struct RecalRuneTables {
 }
 
 impl RecalRuneTables {
-    /// 从内容包加载（缺表/缺段时返回空表）。
     pub fn load(package: &Package) -> Self {
         let mut tables = Self::default();
         let Some(root) = package.root_record(CRISIS_V2_TABLE, CRISIS_V2_CLASS) else {
@@ -369,7 +355,6 @@ impl RecalRuneTables {
     }
 }
 
-/// FlatBuffers dict（[{Key,Value}] 列表）逐条展开。
 fn dict_entries<'a>(record: &Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
     let Some(list) = record.list(field) else {
         return Vec::new();
@@ -388,7 +373,6 @@ fn dict_entries<'a>(record: &Record<'a>, field: &str) -> Vec<(String, Record<'a>
     out
 }
 
-/// 读一条 ItemBundle 奖励（缺 id / count 非正时 None）。
 fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<RewardBundle> {
     let item = record.table(field)?;
     let id = item.str("Id").unwrap_or("").to_string();
@@ -403,8 +387,6 @@ fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<
         .to_string();
     Some(RewardBundle::new(id, count, item_type))
 }
-
-// 存档分区
 
 fn read_root(state: &mut PlayerState) -> Value {
     match state.get(&[ROOT]) {
@@ -453,7 +435,6 @@ fn reward_claimed(root: &Value, season_id: &str, key: &str) -> bool {
         == Some(1)
 }
 
-/// 战斗上下文（battleStart 写入的 seasonId/stageId/runes，落在 `dnExt.recalRune.pending`）。
 fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<String>), RuleError> {
     let missing = || RuleError::bad_request("重构符文战斗上下文缺失或赛季/关卡不在数据表中");
     let Some(pending) =
@@ -487,31 +468,22 @@ fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<Strin
     Ok((season_id, stage_id, runes))
 }
 
-// 端点
-
 #[derive(Debug, Clone)]
 pub struct RecalBattleFinish {
     pub season_id: String,
     pub stage_id: String,
-    /// 1 = 通关，0 = 未通关。
     pub state: i64,
-    /// 本次得分（所选符文分值之和）。
     pub score: i64,
-    /// 本次是否刷新该关最高分（同分不算）。
     pub new_record: bool,
     pub runes: Vec<String>,
-    /// 剩余生命值（解密失败为 0）。
     pub hp: i64,
     pub ts: i64,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct RecalSeasonReward {
-    /// 本次实际发放的物品（已领时为空）。
     pub items: Vec<crate::GrantedItem>,
-    /// 是否已处于领取态（含本次领取）。
     pub claimed: bool,
-    /// 分区是否真的写入了领取标记。
     pub changed: bool,
 }
 
@@ -668,8 +640,6 @@ fn earned_season_medals(root: &Value, season: &RecalSeason, senior: bool) -> i64
     earned
 }
 
-/// Claim only actually earned current season tiers. No match, score or unlock
-/// state is created by this operation.
 pub(crate) fn settle_earned_season_rewards(
     state: &mut PlayerState,
     package: &Package,

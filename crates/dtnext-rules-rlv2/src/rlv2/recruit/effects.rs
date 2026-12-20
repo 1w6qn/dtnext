@@ -1,5 +1,3 @@
-//! 按券保留一次性效果，招募结束后再结算。
-
 use super::*;
 
 const RECRUIT_EFFECT_STATE: &[&str] = &["rlv2", "run", "recruitEffects"];

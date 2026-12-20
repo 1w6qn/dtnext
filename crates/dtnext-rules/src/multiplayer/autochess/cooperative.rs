@@ -2,8 +2,7 @@ use super::*;
 use super::super::titles;
 use std::collections::VecDeque;
 
-/// Observed release strings are compatibility hints, not identity or credentials.
-/// Old clients need not send either value. Unknown never means "verified".
+// 版本字符串只提示兼容性，不能证明身份。旧客户端可能省略，未知版本不能标为已验证。
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseHint {
@@ -577,8 +576,7 @@ impl Room {
     fn expected_release(&self, package: Option<&Package>) -> ReleaseHint {
         let served = Self::served_release(package);
         let hints = || self.seats.iter().filter_map(|s| s.release_hint.as_ref());
-        // Agreement between clients is still useful without a full manifest,
-        // but must not be reported as verification against the server.
+        // 客户端版本彼此相同不能证明与服务端目录匹配。
         ReleaseHint {
             client: served.client.or_else(|| hints().find_map(|h| h.client.clone())),
             assets: served.assets.or_else(|| hints().find_map(|h| h.assets.clone())),
@@ -619,8 +617,7 @@ impl Room {
         Ok(())
     }
 
-    /// The caller already owns this seat. Exclude UIDs, names, tickets, secrets,
-    /// scene identifiers, chats and private unit lists from this projection.
+    // 本人席位的投影也须排除身份、票据、场景标识、聊天和私有名单。
     pub fn player_diagnostics(&self, uid: &str, package: Option<&Package>,
                               data: Option<&AutoChessData>, now: i64) -> Option<Value> {
         let own = self.index(uid).ok()?;
@@ -848,9 +845,7 @@ impl Room {
     ) -> Result<i64, RuleError> {
         let invited = search_range.is_none();
         if !invited {
-            // Do not fill the last place in an incompatible matchmaking room.
-            // A private invitation may enter the lobby to see which seat needs
-            // updating; every path into briefing rechecks all seats.
+            // 私人邀请允许进大厅查看版本冲突，随机匹配不能补满冲突房间。进入简报前须复核全员版本。
             let expected = self.expected_release(Some(package));
             if let Some(joining) = ReleaseHint::read(release_hint) {
                 if joining.client.as_ref().zip(expected.client.as_ref()).is_some_and(|(a, b)| a != b)
@@ -1000,8 +995,7 @@ impl Room {
             RoomPhase::Building => self.disbanded = true,
             RoomPhase::Matching if self.seats.len() >= self.minimum_seats() => {
                 if self.preflight(package, data).is_err() {
-                    // A version conflict must not trap the room in a loop of
-                    // expired timeouts where even Leave would be rejected.
+                    // 版本冲突时也须允许离开，避免超时重试持续锁住房间。
                     if self.auto_match { self.disbanded = true; } else { self.to_building(now); }
                 } else {
                     self.start_briefing(package, data, time)?;
@@ -1029,8 +1023,7 @@ impl Room {
         Ok(())
     }
 
-    /// An explicit new mode selection may replace an unmatched solo queue.
-    /// Never replace a shared lobby or a battle with this recovery path.
+    // 切换模式只可替换未匹配的单人队列，不能覆盖共享大厅或战斗。
     pub fn can_replace_unmatched_queue(&self, uid: &str) -> bool {
         !self.disbanded && self.owner_uid == uid
             && replaceable_queue(self.phase, self.auto_match, self.seats.len())
@@ -1113,7 +1106,6 @@ impl Room {
     ) -> Result<(), RuleError> {
         let duration = enter_seconds(package, data, "BAND_CHECK")?;
         if super::super::data::is_regulation_version(&self.template().version_id) {
-            // 规程预览结束时随机确定玩家区顺序，之后由房间快照固定席位。
             use rand::seq::SliceRandom;
             self.seats.shuffle(&mut StdRng::seed_from_u64(self.seed));
         }
@@ -1229,7 +1221,6 @@ impl Room {
         }
         self.help = None;
         self.special_queue = None;
-        // 先结完各席的回合奖励，再按当前棋池生成共享选项。
         for index in 0..self.seats.len() {
             if self.seats[index].alive() {
                 Self::refresh_character_stock(&mut self.seats, index, season);
@@ -1329,8 +1320,7 @@ impl Room {
         let (recipient, selection) = if let [only] = peers.as_slice() {
             (Some(*only), None)
         } else {
-            // The catalogue says greatest matching-bond headcount, random on
-            // a tie. A multi-bond transfer's aggregation rule is unverified.
+            // 目录要求匹配盟约人数最多，同数随机。多盟约的合并计数方式未确认。
             let bonds = from.economy.character_bond_ids(season, carrier);
             if bonds.len() != 1 {
                 return Err(RuleError::bad_request("多个存活队友时，信标需使用单一盟约的干员"));
@@ -1364,8 +1354,7 @@ impl Room {
         self.delivered_beacon_gifts.clear();
         let mut gifts = std::mem::take(&mut self.pending_beacon_gifts);
         let current_round = self.seats.iter().find(|seat| seat.alive()).map(|seat| seat.run.round);
-        // Resolve all eligible selections before a grant can change the board
-        // and only after this round's preparation has started for every seat.
+        // 所有席位进入休整后再统一选定目标，避免前一笔赠送改变棋盘。
         for gift in &mut gifts {
             if current_round.is_some_and(|round| round >= gift.due_round) {
                 if let Some(selection) = gift.selection.take() {
@@ -1432,8 +1421,7 @@ impl Room {
         if tied.is_empty() {
             return None;
         }
-        // Uniform seeded draw, isolated from the shop's random stream; reload
-        // before first delivery sees the same recipient for the same board.
+        // 赠送使用独立于商店的随机序列，保证首次交付前重载仍选中同一接收者。
         let seed = self.seed
             ^ (u64::from(gift.source_item as u32) << 16)
             ^ (u64::from(gift.due_round) << 8)
@@ -1765,7 +1753,6 @@ impl Room {
         if enemies.is_empty() || defenders.is_empty() {
             return self.end_round(data, time, &enemies);
         }
-        // 按席混排，席内维持原出场顺序。将实际顺序随 HelpRound 保存。
         if !data.is_legacy() {
             use rand::seq::SliceRandom;
             let round = self.seats[defenders[0]].run.round;
@@ -1881,7 +1868,6 @@ impl Room {
             }
         }
         if let Some(kills) = report.and_then(|(reporter, _)| help.bounty_kills.get(reporter)) {
-            // 敌人身份来自原席已下发的波次，发给联防实际击杀席。
             let mut coins = BTreeMap::<usize, i32>::new();
             for (id, coin) in help_bounties(&self.seats) {
                 if let Some(&killer) = kills.get(&id) {
@@ -2018,8 +2004,7 @@ impl Room {
     ) -> Result<Value, RuleError> {
         let team = self.token_scope(self.index(uid)?, args)?;
         if team && matches!(self.phase, RoomPhase::Building | RoomPhase::Matching) && action == "connect" {
-            // An explicit null means this connection has no current login
-            // observation. Never continue showing a previous login as checked.
+            // 显式 null 表示此连接没有登录观测，不能沿用上次验证结果。
             if let Some(raw) = args.get("releaseHint") {
                 let hint = ReleaseHint::read(raw);
                 let index = self.index(uid)?;
@@ -2600,7 +2585,6 @@ impl Room {
                 let current = usize::try_from(queue.curr_queue_index).ok()
                     .and_then(|cursor| queue.players_queue.get(cursor));
                 if current.is_some_and(|entry| usize::from(entry.uid_index) == index) {
-                    // 已退出席位不领超时奖励，立即开始下一席的选择时间。
                     self.pick_special(data, None, None, now)?;
                 }
             } else if self.all_ready() {
@@ -2943,8 +2927,7 @@ impl HelpRound {
                     deployed_attackers.insert(id.saturating_add(offset), index);
                 }
             }
-            // Match SeatBoard::rebase_instances, which appends the second defence
-            // board's combat instances beyond the first board's IDs.
+            // 与 SeatBoard::rebase_instances 一致，第二块联防棋盘的实例号接在第一块之后。
             offset = offset.saturating_add(ids.copied().max().unwrap_or(0));
         }
         let mut title_owners = BTreeMap::new();
@@ -3112,8 +3095,6 @@ fn match_time(data: &AutoChessData) -> i64 {
         .max(1)
 }
 
-// A sealed NPC evaluator must produce the same ordinals the native result uses.
-// These reports are fixtures for the settlement seam, not an NPC simulation.
 #[cfg(test)]
 #[test]
 #[ignore = "requires the installed regulation package"]
@@ -3150,7 +3131,6 @@ fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
         Seat::new(run, false, 0)
     };
 
-    // Exercise both directions: the second seat may supply the leak OR defend.
     for (leaker, defender, room_instance) in [(1, 0, 2050), (0, 1, 2)] {
         let mut room = Room {
             seed: 13,
@@ -3197,8 +3177,7 @@ fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
     }
 }
 
-/// Base table evidence only: these frames do not include skills, gear,
-/// potential, cultivation, or combat effects, and do not imply a hit time.
+// 基础帧不含技能、装备或养成效果，无法据此确定命中时间。
 #[cfg(feature = "stronghold-npc-lab")]
 #[derive(Debug)]
 pub struct LabFighterBase {
@@ -3227,12 +3206,9 @@ pub struct LabBaseFrame {
     pub base_attack_interval: f32,
 }
 
-// A bounded opening planner for the disabled independent-seat experiment.
-// Invoke only on a test room, where the caller has identified a separate AI seat.
+// 独立席位实验仅限测试房间，调用方须确认 AI 席位。
 #[cfg(feature = "stronghold-npc-lab")]
 impl Room {
-    /// Look up release base frames for the actual deployed AI instance.
-    /// Unevaluated loadout is explicit; callers cannot pass this as damage.
     pub fn lab_deployed_fighter_base(
         &self,
         package: &Package,
@@ -3337,8 +3313,7 @@ impl Room {
         let seat = &self.seats[index];
         let economy = &seat.run.economy;
         let season = self.template().season(data)?;
-        // Intentionally handle only the first unit. Do not replace a token-bearing
-        // layout with a partial character-only snapshot, or guess about merges.
+        // 只处理首个单位，避免用不完整快照替换带召唤物的阵容。
         if self.phase != RoomPhase::Preparation || uid == self.owner_uid || !seat.alive()
             || seat.ready || self.deadline <= now || data.is_legacy()
             || !economy.characters.is_empty() || !economy.overflow_character_rewards.is_empty()
@@ -3346,8 +3321,7 @@ impl Room {
         {
             return Ok(None);
         }
-        // The caller supplies terrain-compatible cells from the sealed field plan;
-        // the existing board still owns bounds and the usual placement checks.
+        // 调用方已筛选地形，棋盘仍须检查边界与可放置性。
         let Some(cell) = deployment_cells.iter().copied()
             .find(|cell| economy.board_cells.battlefield.contains(cell))
         else {
@@ -3386,7 +3360,6 @@ impl Room {
         Ok(Some((unit, placed)))
     }
 }
-
 
 #[cfg(feature = "stronghold-npc-lab")]
 #[test]
@@ -3484,7 +3457,6 @@ fn independent_opening_piece_uses_room_rules() {
     assert_eq!(room.seats[0].run.economy.shared_character_copies().get(normal), Some(&1));
     assert_eq!(serde_json::to_value(&room.seats[0]).unwrap(), human);
 
-    // Check the shared-pool observer with a separate fixture DIY instance.
     let diy_id = season["diyChessDict"].as_object().unwrap().keys().next().unwrap();
     let mut diy = unit.clone();
     diy.inst_id = i32::MAX;

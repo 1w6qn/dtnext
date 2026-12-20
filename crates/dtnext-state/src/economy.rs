@@ -1,6 +1,3 @@
-//! Typed ownership boundary for the player's wallet and root inventory.
-//! Wire paths remain native client paths; only commands own their mutations.
-
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 

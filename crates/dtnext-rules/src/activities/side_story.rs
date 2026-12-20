@@ -1,5 +1,3 @@
-//! Side Story 按活动 ID 组织；首开与复刻共享对应模块。
-
 pub mod act12side;
 pub mod act13side;
 pub mod act17side;

@@ -1,25 +1,4 @@
-//! 开服签到（/activity/getChainLogInReward 等 3 个端点）。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/activities/checkin/openServer.ts，
-//! 数据全部来自官方内容包 open_server_table（根类 clz_Torappu_OpenServerSchedule）：
-//!
-//! - Schedule: [{Id, VersionId, StartTs, EndTs}]，按 now 落在 [StartTs, EndTs] 选出生效时段；
-//! - DataMap[schedule.Id]: {ChainLoginData[0..6], CheckInData[0..13]}，
-//!   每档 {Order, ColorId, Item{ItemId, ItemType, Count, Name}}；
-//! - 存档 openServer.{chainLogin, checkIn, fullOpen}：
-//!   chainLogin {isAvailable, nowIndex, history[7]}、checkIn {isAvailable, history[14]}，
-//!   history[i] == 1 表示「该档已达成、未领取」，领取后置 0。
-//!
-//! 参考实现靠事件总线的 refresh:daily 在登录时推进；本实现把惰性刷新放在 syncData 的
-//! 会话刷新流程中，领奖入口只做同一规则的幂等校验。刷新日锚存于隐藏分区 dnExt：
-//! - 活动生效且首次访问：初始化结构，连签推进一天（history 追加 1）、累计签到追加一天；
-//! - 跨天（day key 变大）：连签若间隔 >1 天则重新计算（nowIndex=-1、history=[]）再推进一天；
-//!   累计签到只追加一天（与参考实现每个登录日一次刷新一致）；
-//! - 活动不在生效窗口：isAvailable=false，不推进进度。
-//!
-//! 与参考实现的偏离：参考实现把 reward 返回成数组，而客户端 GetChainLogInRewardResponse.reward
-//! 是单条 ActivityItemModel（type/id/count），本实现按客户端契约回单条对象（不可领取时 null）；
-//! 终奖 rewards 回数组。V3 的签到和里程碑使用独立的客户端分区。
+// history 中的 1 表示已达成、未领取。客户端的连签 reward 是单个对象或 null，只有终奖 rewards 是数组。
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::reward::{item_type_name, RewardBundle};
@@ -34,23 +13,17 @@ pub mod v3;
 
 pub use dtnext_rules_core::backflow::open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
 
-/// 时段表与数据字典字段。
 pub const SCHEDULE_FIELD: &str = "Schedule";
 pub const DATA_MAP_FIELD: &str = "DataMap";
 pub const CHAIN_LOGIN_CONTAINER: &str = "ChainLoginData";
 pub const CHECKIN_CONTAINER: &str = "CheckInData";
-/// 物品类型枚举。
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-/// 连签天数（ChainLoginData 0..6，第 7 档下标 6 为终奖）。
 pub const CHAIN_DAYS: usize = 7;
-/// 累计签到档位（CheckInData 0..13）。
 pub const CHECKIN_DAYS: usize = 14;
-/// 连签终奖下标。
 pub const CHAIN_FINAL_INDEX: usize = 6;
 const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
-/// 当前生效时段 id（StartTs <= now <= EndTs），无匹配返回 None。
 fn active_schedule_id(package: &Package, now: i64) -> Option<String> {
     let root = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
     let schedule = root.list(SCHEDULE_FIELD)?;
@@ -67,12 +40,10 @@ fn active_schedule_id(package: &Package, now: i64) -> Option<String> {
     None
 }
 
-/// 某个时段的数据记录（DataMap[scheduleId]）。
 fn data_record<'a>(package: &'a Package, schedule_id: &str) -> Option<Record<'a>> {
     package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, schedule_id)
 }
 
-/// 从数据容器的第 index 档读出一条奖励。
 fn reward_at(
     package: &Package,
     record: &Record<'_>,
@@ -100,7 +71,6 @@ fn reward_at(
     })
 }
 
-/// 存档 openServer 分区（缺省视为空对象）。
 fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
     match state.get(&["openServer"]) {
         Some(Value::Object(map)) => map,
@@ -108,7 +78,7 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
     }
 }
 
-/// 整体写回 openServer 分区（子对象里含数组，状态层会落成 Raw 叶子，只能整体读改写）。
+// openServer 包含数组，可能已存为 Raw 叶子，须整体读写。
 fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> Result<(), RuleError> {
     state.set_value(&["openServer"], Value::Object(map.clone()))?;
     Ok(())
@@ -176,7 +146,6 @@ fn advance_chain_login(
     Ok(())
 }
 
-/// 累计签到推进一步（history 稠密追加 1；已达 14 天不再推进）。
 fn advance_checkin(check_in: &mut Map<String, Value>) {
     let history = history_mut(check_in, "history");
     if history.len() < CHECKIN_DAYS {
@@ -191,7 +160,6 @@ fn update_availability(map: &mut Map<String, Value>, key: &str, days: usize, act
     activity.insert("isAvailable".to_string(), Value::Bool(active && !exhausted));
 }
 
-/// 兜底初始化 + 惰性每日推进；返回活动是否生效（状态一律由调用方写回）。
 fn ensure_daily(
     state: &mut PlayerState,
     map: &mut Map<String, Value>,
@@ -237,7 +205,6 @@ fn ensure_daily(
     Ok(active && stored.is_none_or(|previous| day >= previous))
 }
 
-/// 登录同步时惰性推进开服连签与累计签到。04:00 游戏日锚保证同日幂等。
 pub fn refresh_daily(
     state: &mut PlayerState,
     package: &Package,
@@ -307,7 +274,6 @@ fn claim_reward(
     Ok(reward)
 }
 
-/// 领取连签第 index 天奖励；不可领取返回 None（活动未生效 / 未达成 / 已领取 / 未知档位）。
 pub fn chain_login_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -328,7 +294,6 @@ pub fn chain_login_reward(
     )
 }
 
-/// 领取连签终奖（第 7 天）。
 pub fn chain_login_final_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -346,7 +311,6 @@ pub fn chain_login_final_rewards(
     Ok(reward.into_iter().collect())
 }
 
-/// 领取累计签到第 index 档奖励。
 pub fn open_server_checkin_reward(
     state: &mut PlayerState,
     package: &Package,

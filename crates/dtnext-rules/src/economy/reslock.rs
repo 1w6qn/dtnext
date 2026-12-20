@@ -1,8 +1,4 @@
-//! 保险库：在客户端选定的库存/消耗品容器间搬移物品。
-//!
-//! 存入资格来自 `item_table.Items.CanReslock`，方向来自 `ClassifyType`。
-//! 取出不再检查 CanReslock，允许版本调整资格后的历史物品正常取回。
-//! 数量和实例键遵守客户端 int32 容器；消耗品完整保留原实例的有效期 ts。
+// 取出时不再校验 CanReslock，以便资格调整后仍可取回历史物品。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -15,7 +11,6 @@ pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 const CLASSIFY_TYPE_ENUM: &str = "enum__Torappu_ItemClassifyType";
 const MAX_COUNT: i64 = i32::MAX as i64;
 
-/// 保险库操作方向（WAL payload 里以 wire 名记录）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReslockKind {
     LockInventory,
@@ -45,7 +40,6 @@ impl ReslockKind {
     }
 }
 
-/// 保证物品允许存入保险库（未知物品/未标记都拒绝）。
 pub fn assert_reslockable(package: Option<&Package>, item_id: &str) -> Result<(), RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包未加载，无法校验保险库资格"));
@@ -226,7 +220,6 @@ fn assert_active(ts: i64, now: i64) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// 库存物品存入保险库；全部校验通过后才修改两侧数量。
 pub fn lock_inventory(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -254,7 +247,6 @@ pub fn lock_inventory(
     Ok(count)
 }
 
-/// 库存物品取出；历史资格关闭不妨碍取回，但仍校验容器分类。
 pub fn unlock_inventory(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -371,7 +363,6 @@ pub fn unlock_consumable(
     Ok(count)
 }
 
-/// 调度一条新版保险库操作；业务时间由分片显式传入并随 WAL 重放。
 pub fn apply_reslock(
     state: &mut PlayerState,
     package: Option<&Package>,

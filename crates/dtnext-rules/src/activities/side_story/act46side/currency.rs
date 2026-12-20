@@ -1,5 +1,3 @@
-//! 观测站后勤处首开和复刻共用同一套余额校验与镜像更新。
-
 use dtnext_rules_core::activity::act46side::{ACTIVITY_TYPE, ORIGINAL, RERUN};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;

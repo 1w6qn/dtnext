@@ -1,5 +1,3 @@
-//! 输入清单和完成全局校验后的契约模型。
-
 mod render;
 mod report;
 mod validate;
@@ -129,7 +127,6 @@ fn read_json<T: DeserializeOwned + 'static>(path: &Path) -> Result<T> {
     dtnext_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
 }
 
-/// 客户端 ServiceCode 面清单（contracts/service-codes.json）。
 #[derive(Debug, Deserialize)]
 struct SurfaceFile {
     #[serde(default)]
@@ -142,9 +139,7 @@ struct SurfaceFile {
 
 #[derive(Debug, Clone, Deserialize)]
 struct SurfaceCodeDef {
-    /// 客户端常量名（如 BUILDING_SYNC）。
     code: String,
-    /// 归一化路径（生成器会再归一化并校验）。
     path: String,
     /// 原始字面量：可能无前导 /、带尾随空格（归一化前的证据）。
     #[serde(default)]
@@ -152,7 +147,6 @@ struct SurfaceCodeDef {
     /// exact | segment | loose | missing
     #[serde(rename = "match", default = "default_match_kind")]
     match_kind: String,
-    /// 同批路由统计命中的条数。
     #[serde(default)]
     refs: u32,
     #[serde(default)]
@@ -199,7 +193,6 @@ struct SurfaceRow {
     implemented: bool,
 }
 
-/// 客户端类型映射清单（contracts/type-map.json）：服务路径 -> 请求/响应类。
 #[derive(Debug, Default, Deserialize)]
 struct TypeMapFile {
     #[serde(default)]
@@ -257,7 +250,6 @@ struct FieldInfoDef {
     ty: String,
 }
 
-/// 请求体描述：决定生成的 `parse` 的宽松程度与字段提取方式。
 #[derive(Debug, Clone, Deserialize)]
 struct BodyDef {
     /// lenient | nullable-object | optional-object | strict-object | json-object
@@ -268,7 +260,6 @@ struct BodyDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct FieldDef {
-    /// Rust 字段名（snake_case），生成到请求 struct 上。
     name: String,
     /// JSON 线名：第一个是主名，其余是客户端版本差异的兼容别名。
     wire: Vec<String>,
@@ -281,7 +272,6 @@ struct FieldDef {
     /// client（默认，必须是客户端类字段）| compat（客户端类没有该字段，为兼容其它客户端保留）。
     #[serde(default)]
     source: Option<String>,
-    /// 值域约束（可选）：整数 min/max、字符串 non-empty/len-max。违反 → 400（与类型错误同层）。
     #[serde(default)]
     check: Option<CheckDef>,
 }
@@ -315,7 +305,6 @@ impl CheckDef {
     }
 }
 
-/// 响应体结构（可选）：声明顶层字段顺序与种类，由生成器产出 `response::<handler>_body`。
 #[derive(Debug, Clone, Deserialize)]
 struct ResponseDef {
     encoder: Option<String>,
@@ -396,15 +385,6 @@ impl GenBodyMode {
             "strict-object" => Ok(Self::StrictObject),
             "json-object" => Ok(Self::JsonObject),
             other => bail!("unsupported body mode: {other}"),
-        }
-    }
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Lenient => "lenient",
-            Self::NullableObject => "nullable-object",
-            Self::OptionalObject => "optional-object",
-            Self::StrictObject => "strict-object",
-            Self::JsonObject => "json-object",
         }
     }
     fn rust(self) -> &'static str {
@@ -541,9 +521,7 @@ struct FieldRow {
     ty: FieldTy,
     required: bool,
     read: FieldRead,
-    /// 是否必须在客户端请求类里存在同名字段。
     client: bool,
-    /// 值域约束（生成到 parse 里）。
     check: Option<CheckDef>,
 }
 #[derive(Debug, Clone, Deserialize)]
@@ -557,21 +535,17 @@ struct EndpointDef {
     envelope: String,
     #[serde(default)]
     priority: u8,
-    /// 成功响应状态码（200 普通端点 / 202 building 批量端点）。
     #[serde(default = "default_status")]
     status: u16,
     #[serde(default = "default_state")]
     state: String,
     #[serde(default)]
     source: String,
-    /// 请求体描述（可选）：有它才生成 parse 与字段提取。
     #[serde(default)]
     body: Option<BodyDef>,
     query: Option<query::QueryDef>,
-    /// 响应体描述（可选）：有它才生成 `response::<handler>_body` 编码器。
     #[serde(default)]
     response_layout: Option<ResponseDef>,
-    /// 网络绑定的 module::action 路径。
     #[serde(default)]
     handler: Option<String>,
     /// 缺省使用端点声明的请求类型。
@@ -599,7 +573,6 @@ fn default_status() -> u16 {
     200
 }
 
-/// 统一错误响应清单（contracts/errors.json）：生成 `dtnext_contract::errors`。
 #[derive(Debug, Deserialize)]
 struct ErrorsFile {
     #[serde(default)]
@@ -612,7 +585,6 @@ struct ErrorsFile {
 struct ErrorDefJson {
     /// 生成用的大写蛇形标识（如 BAD_REQUEST）；模板可与线上 code 不同（见 wire_code）。
     code: String,
-    /// HTTP 状态码（4xx/5xx）。
     status: u16,
     /// 响应体：静态 JSON 文本，或含一个 `{msg}` 占位符的模板。
     body: String,
@@ -623,7 +595,6 @@ struct ErrorDefJson {
     note: String,
 }
 
-/// 校验后的错误定义。
 #[derive(Debug, Clone)]
 struct ErrorRow {
     code: String,
@@ -635,7 +606,6 @@ struct ErrorRow {
     note: String,
 }
 
-/// 业务 result 码清单（contracts/results.json）：生成 `dtnext_contract::results`。
 #[derive(Debug, Deserialize)]
 struct ResultsFile {
     #[serde(default)]
@@ -646,9 +616,7 @@ struct ResultsFile {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ResultDefJson {
-    /// 生成用的大写蛇形标识（如 LOGIN_INVALID_TOKEN）。
     code: String,
-    /// 响应体里的 `result` 数值（HTTP 200）。
     result: i64,
     /// 固定响应体（JSON 对象，必须含与该定义一致的 result）。
     body: String,
@@ -718,9 +686,7 @@ impl Envelope {
 
 #[derive(Debug, Clone)]
 struct ResponseFieldRow {
-    /// 生成函数参数名（delta 字段除外）。
     name: String,
-    /// 响应 JSON 的顶层字段名。
     wire: String,
     kind: RespKind,
     client: bool,
@@ -734,12 +700,10 @@ struct Row {
     response: String,
     envelope: Envelope,
     priority: u8,
-    /// 成功响应状态码（200 / 202）。
     status: u16,
     implemented: bool,
     source: String,
     body: Option<BodyRow>,
-    /// 响应体字段顺序（声明的顶层键）。
     response_layout: Option<Vec<ResponseFieldRow>>,
     encoder: Option<String>,
     handler: Option<HandlerDecl>,

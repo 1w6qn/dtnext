@@ -1,4 +1,3 @@
-//! Incremental beam retention for a single objective or the final constrained round.
 use super::{Model, Node, orundum};
 use anyhow::{Result, bail, ensure};
 use std::cmp::Reverse;
@@ -39,9 +38,8 @@ impl Candidates {
             closest: None,
         }
     }
-    // Baseline fallback depends on feasible evaluations, not final-target filtering.
-    pub(super) fn is_empty(&self) -> bool {
-        !self.seen_feasible
+    pub(super) fn has_feasible_evaluation(&self) -> bool {
+        self.seen_feasible
     }
 
     pub(super) fn push(&mut self, node: Node, model: &Model<'_>, terminal: bool) {
@@ -86,28 +84,27 @@ impl Candidates {
             }
             self.nodes.remove(index);
         }
-        // Insert after equal ranks to preserve the previous stable-sort tie order.
-        let at = self
+        let after_ties = self
             .nodes
             .partition_point(|old| model.rank(old, terminal) >= rank);
-        // 无跨班底线时保留完整排名。同收支的排班可能有不同心情和在制进度。
+        // 同收支的排班可能有不同心情和在制进度。
         let diversify = !terminal
             && (options.min_exp > 0
                 || options.min_lmd > 0
                 || options
                     .end_gold_reserve
                     .is_some_and(|goal| goal > model.reserve));
-        if !diversify && at >= options.beam {
+        if !diversify && after_ties >= options.beam {
             return;
         }
-        self.nodes.insert(at, node);
+        self.nodes.insert(after_ties, node);
         if self.nodes.len() <= options.beam {
             return;
         }
-        // 有底线时只在后半束优先覆盖不同收支。
         let mut discard = options.beam;
         if diversify {
-            for i in (options.beam.div_ceil(2)..=options.beam).rev() {
+            let protected_count = options.beam.div_ceil(2);
+            for i in (protected_count..=options.beam).rev() {
                 let outcome = |n: &Node| (n.lmd, n.exp, n.bars, n.drones);
                 if self.nodes[..i]
                     .iter()

@@ -1,5 +1,3 @@
-//! 萨米局外文化比较、分队资格与冬夜展览馆。
-
 use super::super::{buff_unlocked, development, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use dtnext_rules_core::{character::{CHARACTER_TABLE, CHARS_CONTAINER}, RuleError};

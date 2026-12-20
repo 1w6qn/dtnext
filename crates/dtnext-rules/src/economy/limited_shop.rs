@@ -1,6 +1,4 @@
-//! /shop/getLMTGSGoodList 与 /shop/buyLMTGSGood 共享限定兑换目录。
-//! 卡池、兑换代币与兑换截止用于范围校验；寻访 UP 和历史干员不代表可兑换商品。
-//! 只有该期已配置的正式目录行可展示或查找，未配置时返回空目录。
+// 寻访 UP 和历史干员不能证明兑换资格，只有当期正式目录才能授权兑换。
 
 use std::collections::HashSet;
 
@@ -16,7 +14,6 @@ pub struct LimitedShopView {
     pub goods: Vec<Value>,
 }
 
-/// 当前兑换窗的卡池与币种。仅有排期不能生成商品；带正式目录的查询使用 list_body。
 pub fn view(tables: Option<&GachaTables>, now: i64) -> LimitedShopView {
     let Some(tables) = tables else {
         return LimitedShopView::default();
@@ -112,7 +109,6 @@ fn explicit_rows(static_list: &Value, pool_id: &str, coin_id: &str, now: i64) ->
         .cloned()
         .collect()
 }
-/// 正式目录保持原始行、顺序与限购；过期、跨池或错误币种的行不进入同一份清单。
 pub fn limit_list(static_list: &Value, tables: Option<&GachaTables>, now: i64) -> Value {
     let mut selected = view(tables, now);
     if let Some(pool_id) = selected.pool_id.as_deref() {

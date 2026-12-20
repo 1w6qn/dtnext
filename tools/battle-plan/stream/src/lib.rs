@@ -1,6 +1,4 @@
-//! Budgeted incremental planning. `Search` owns domain logic and replay;
-//! this crate owns deadlines, monotonic quality, cancellation, and publication.
-//! A replay result is only a claim about the model supplied by the caller.
+//! Replay guarantees apply only to the caller's search model.
 #![forbid(unsafe_code)]
 
 mod budget;
@@ -161,8 +159,7 @@ fn drive<D: Search + ?Sized, V: Borrow<Verified<D::Plan, D::Score>>>(
                 continue;
             }
         }
-        // Re-check after replay and scoring: neither can smuggle a late result
-        // into the stream even if an implementation ignored its own deadline.
+        // Replay and scoring may have crossed the publication cutoff.
         let elapsed = match budget.checkpoint() {
             Ok(elapsed) => elapsed,
             Err(reason) => break reason,

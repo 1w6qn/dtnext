@@ -12,11 +12,8 @@ fn committed_opening_work(clock: Option<i64>, last: Option<i64>, start: i64, rem
     clock == Some(start) && last.is_some_and(|last| last >= start) && remaining > 0.0 && remaining < max as f64
 }
 
-/// Earliest warmup eligibility of each potentially minted premium ID.
-/// Calendar completion bounds only the total mint count over the visit.
-/// Inside a segment, a later-iterated station may use IDs written by an
-/// earlier station at a later simulated instant. Grant all potential IDs
-/// at opening; only pre-segment warmup can delay their eligibility.
+/// 同一分段内，后遍历的站能使用前站在较晚模拟时刻写出的订单号。
+/// 因此整段只限制总数，段内只用暖机时间限制各编号的资格。
 fn premium_release_times(
     uid: i64, opening_max: i64, first_ready: &[i64], cycle: i64,
     seconds: i64, alpha_at: i64, beta_at: i64,
@@ -100,9 +97,7 @@ fn minimum_delivery_work(
         .map(|i| dp[i]).min().unwrap_or(i64::MAX))
 }
 
-/// Upper bound on simultaneous work: for every subset of stations that
-/// actually benefits from the roster bound, seat only distinct workers.
-/// All remaining stations independently retain their complete history rate.
+/// 共享排班上界只约束使用它的站，其他站可各自沿用完整的历史速率。
 fn joint_trade_rate(speed: &crate::room_speed::TradeRates, historic: &[i64]) -> Option<i128> {
     if historic.is_empty() || historic.len() > 8 || speed.base <= 0 { return None; }
     let mut gains: Vec<_> = speed.members.values().copied().collect();
@@ -125,10 +120,7 @@ fn joint_trade_rate(speed: &crate::room_speed::TradeRates, historic: &[i64]) -> 
     Some(best + historic.len() as i128)
 }
 
-/// Restrict whole-visit mint counts, never intra-segment ID timestamps.
-/// Every completed new premium costs its full long order, and every other
-/// mint except at most one incoming job per station costs a full shortest
-/// order. Those incoming jobs are deliberately free in this lower bound.
+/// 每站允许一笔跨班订单免计工时。其余新溢价单须付完整长单工时，普通单至少付最短工时。
 fn max_mints_with_premiums(
     seconds: i64, rate: i128, stations: usize, shortest: i64, long: i64, premiums: i64, cap: usize,
 ) -> Option<usize> {
@@ -144,9 +136,7 @@ fn max_mints_with_premiums(
     Some(total.min(cap))
 }
 
-/// Joint whole-order boxes for up to three anchored trade rooms. For each
-/// total of newly completed premiums, keep the largest mint count that pays
-/// every room subset's work with physically distinct final crew.
+/// 最多三座贸易站。每个站点子集的工时预算都必须能由互不重复的最终成员满足。
 fn boxed_visit_mint_cap(
     speed: &crate::room_speed::TradeRates,
     // (historic rate, remaining locked work in scaled units, free storage)
@@ -188,9 +178,7 @@ fn boxed_visit_mint_cap(
             if a + b > cap || (n > 1 && u + v > capacity[3]) { continue; }
             for &(c, r, w) in lane(2) {
                 if p + q + r != premiums || a + b + c > cap || a + b + c <= best { continue; }
-                // Anchored unfinished orders existed in every room before
-                // staffing. The only premium holder cannot start newly
-                // numbered orders at two sites after that one staffing.
+                // 每站开场已有未完成订单。只换班一次时，唯一的长单技能持有者不能在两站开新单。
                 if usize::from(p > 0) + usize::from(q > 0) + usize::from(r > 0) > 1 { continue; }
                 if n > 2 && (u + w > capacity[5] || v + w > capacity[6] || u + v + w > capacity[7]) {
                     continue;
@@ -208,11 +196,7 @@ fn possible_warmup_headstart(state: &mut PlayerState, key: &str, start: i64) -> 
     saved.saturating_add(start.saturating_sub(anchor).max(0))
 }
 
-/// Start from an optimistic completion time for the incoming job, then ask which mixes of
-/// short and long newly started orders could actually fit before the visit.
-/// Stock only grows within the interval. Each transition uses the fastest
-/// possible team at that stock (even if that means changing team for free),
-/// and rounds its duration down. That is a relaxation, not a sampled order mix.
+/// 交付前库存只增不减。每笔都允许换成该库存下最快的队伍，并向下取整工时。
 fn fit_long_orders(
     curve: &[(i64, i64)],
     opening_stock_max: usize,
@@ -321,10 +305,7 @@ pub struct LongOrderBound {
     long: i64,
 }
 
-/// A paid visit can empty the queue without successfully overwriting the
-/// previous projection. A later station may therefore combine low stock
-/// and a high historical rate, even one written by a crew without the
-/// premium holder. Do not couple that rate to the current stock here.
+/// 交付可能清空库存而未覆盖旧速率，因此低库存也能沿用没有长单持有者的高效班组速率。
 fn future_whole_order_upper(curve: &[(i64, i64)], seconds: i64, long: i64) -> Option<(i64, i64)> {
     if seconds <= 0 || long <= 1 { return None; }
     let rate = curve.iter().map(|&(any, with_holder)| any.max(with_holder)).max()?.checked_add(1)?;
@@ -346,9 +327,7 @@ fn stock_rate_prefix(curve: &[(i64, i64)]) -> Option<Vec<i64>> {
     (!prefix.is_empty()).then_some(prefix)
 }
 
-/// Before each visit, either the previously retained rate or a fresh
-/// projection is possible. Any intervening sale can reduce actual
-/// stock, but it cannot raise the highest stock already visited.
+/// 交付能降低当前库存，却不会降低已达到的库存峰值。
 fn history_stock_after_visit(prefix: &[i64], prior: usize, seconds: i64, shortest: i64) -> Option<usize> {
     if seconds <= 0 || shortest <= 1 { return None; }
     let inherited = *prefix.get(prior)?;
@@ -365,9 +344,7 @@ fn history_stock_after_visit(prefix: &[i64], prior: usize, seconds: i64, shortes
     Some(stock)
 }
 
-/// Low present stock must coexist with a possibly high retained rate.
-/// The separate historical stock bound rules out retaining projections
-/// from an inventory that no earlier visit could have reached.
+/// 保留的速率只能来自此前班次可达到的库存。
 fn fit_future_orders_with_history(
     prefix: &[i64], prior: usize, seconds: i64, shortest: i64, long: i64,
 ) -> Option<i64> {
@@ -381,17 +358,14 @@ fn fit_future_orders_with_history(
     fit_long_orders(&curve, opening, None, seconds, shortest.checked_sub(1)?, long.checked_sub(1)?, None)
 }
 
-/// Ordinal mode bits: no warmup, one alpha, two alpha, one beta.
-/// Allow every warmed subset (even one suppressed by another buff).
+/// 位序依次为未暖机、单 α、双 α 和单 β。上界允许被其他技能压制的组合。
 fn earliest_legacy_premium_mode(mask: u8, alpha: [i64; 2], beta: i64) -> i64 {
     [0, alpha[0], alpha[1], beta].into_iter().enumerate()
         .filter(|(i, _)| mask & (1 << i) != 0).map(|(_, when)| when)
         .min().unwrap_or(i64::MAX)
 }
 
-/// Each entry is a necessary upper signature for the relaxed calculation,
-/// not an equivalence of playable operators or a replacement in a witness.
-/// Both of the other seats may optimistically take the same signature.
+/// 估算时另两个工位可取同一份上界，实际排班仍须区分干员。
 #[derive(Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd)]
 struct WarmSeat {
     roles: u8,
@@ -400,9 +374,7 @@ struct WarmSeat {
     head: i64,
 }
 
-/// Permissive, station-anchored warmup profiles, not a quotient of the
-/// actual eligible staff or proof cursor. Every profile retains its IDs
-/// so prefix occupancy can invalidate that profile.
+/// 保留实际干员 ID，已占用的工位可据此排除相应暖机组合。
 pub struct CrewSeatCatalog {
     slot: String,
     clock: CrewOrderClock,
@@ -445,10 +417,8 @@ pub struct CrewOrderClock {
     required_legacy_mode: Option<(String, u8)>,
 }
 
-/// A lower mint-time envelope, used *only* under the verified natural
-/// synchronization invariant. Every station's first completion needs its
-/// bounded opening work, and later completions must pay a full short job.
-/// Ties are simultaneous: no ordinal is mapped to any station.
+/// 仅在已确认自然同步时使用。每站首单按剩余工时计，后续至少支付最短单工时。
+/// 同秒完成的订单并列，不为编号指定所属站。
 fn synchronized_mint_times(first: &[i64], cycle: i64, seconds: i64) -> Option<Vec<i64>> {
     if cycle <= 0 || seconds <= 0 || first.is_empty() { return None; }
     let mut schedule = Vec::new();
@@ -464,9 +434,7 @@ fn synchronized_mint_times(first: &[i64], cycle: i64, seconds: i64) -> Option<Ve
     Some(schedule)
 }
 
-/// Each station contributes a separate lower envelope. Sorting only
-/// their union bounds the global order numbers; it gives no station
-/// ownership or reorders events at the same second.
+/// 各站时间下界合并排序后仅限制全局订单号，不能推断归属或同秒顺序。
 fn fixed_staff_mint_times(lanes: &[(i64, i64)], seconds: i64, prior: &[i64]) -> Option<Vec<i64>> {
     if lanes.is_empty() || seconds <= 0 || prior.len() > 512 { return None; }
     let mut candidates = Vec::new();
@@ -559,7 +527,6 @@ impl LongOrderBound {
             .filter(|(legacy, _)| legacy == slot)
             .map_or(0, |(_, modes)| earliest_legacy_premium_mode(*modes, alpha, beta));
         if ready_to_complete > clock.seconds { return Some(0); }
-        // Work and warmup may elapse in parallel.
         times[stock + 1] = incoming.checked_div(rate)?.max(ready_to_complete);
         // Stock only increases before the next delivery. A retained earlier
         // same-visit projection therefore used no greater stock. The rate
@@ -673,11 +640,7 @@ impl LongOrderBound {
         Some(best)
     }
 
-    /// Enumerate manufacturing-relevant identities that one sufficiently
-    /// fast holder team would occupy. Preserve actual IDs for every
-    /// overlapping worker; only workers irrelevant to all manufacturing
-    /// domains may share a skyline. Unknown clocks, profiles or budget
-    /// leave the join unapplied rather than removing any real team.
+    /// 可能同时用于制造的干员必须保留实际 ID。时钟、候选或预算不明时跳过联合限制，以免漏掉可行班组。
     pub fn opening_trade_factory_footprints(
         &self, clock: &CrewOrderClock, slot: &str, catalog: &CrewSeatCatalog,
         need: i64, carry: bool, control_base: Option<i64>, mut deadline_spent: impl FnMut() -> bool,
@@ -732,8 +695,7 @@ impl LongOrderBound {
         }
         Some(footprints)
     }
-    /// Additional necessary center-seat restriction, with complete retained
-    /// site speed and pre-assignment control base already in the bound.
+    /// 中枢席位约束须保留整站历史速度和换班前的中枢加成。
     pub fn station_new_premiums_with_required_center(
         &self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
         need: i64, permitted: impl Fn(i64) -> bool, base: i64,
@@ -742,16 +704,12 @@ impl LongOrderBound {
         self.partial_warm_holder_cap_using(clock, slot, &catalog, &[], need, permitted, base, false)
     }
 
-    /// Optimistic maximum for one station and a proved set of possible
-    /// final workers. Saved and prior crews retain their day-wide rate
-    /// even if their members are now required elsewhere.
+    /// 旧班组的干员即使已被调往其他设施，原站仍可保留当天的历史速率。
     pub fn possible_station_new_premiums(&self, clock: &CrewOrderClock, state: &mut PlayerState,
         slot: &str, old_cap: i64, permitted: impl Fn(i64) -> bool,
     ) -> Option<i64> {
         if !permitted(self.holder) { return Some(0); }
-        // The catalogue variant intersects the same roster/warmup
-        // relaxation with the globally valid per-stock capacity. Keep the
-        // previous calculation if some optional profile cannot be proven.
+        // 无法确认额外的库存限制时保留原上界。
         if let Some(catalog) = self.crew_seat_catalog(clock, state, slot) {
             if let Some(cap) = self.partial_warm_holder_cap(clock, slot, &catalog, &[], old_cap, &permitted) {
                 return Some(cap);
@@ -804,10 +762,7 @@ impl LongOrderBound {
         Some(best)
     }
 
-    /// Capture known positive opening orders once per planning frame. No
-    /// number is assigned within a segment by this clock; every ID in the
-    /// whole-period prefix is available as soon as this crew could use its
-    /// most favorable valid draw distribution.
+    /// 分段内不能从时钟推断订单号的分配时刻，按班组能使用最有利抽取分布的时刻放开整段编号。
     pub fn crew_order_clock(&self, state: &mut PlayerState, start: i64, seconds: i64) -> Option<CrewOrderClock> {
         if !fixed_orders_enabled(state) || !production_idle_enabled(state)
             || crate::accrue::building_clock(state) != Some(start) || seconds <= 0 || self.speed.curve.len() < 2
@@ -878,9 +833,7 @@ impl LongOrderBound {
         Some(CrewOrderClock { uid, opening_max, mint_cap, limit, start, seconds, stations, synchronized, required_legacy_mode: None })
     }
 
-    /// A fresh premium on the remaining unlocked legacy order still
-    /// requires this visit's holder in this same station. Previously locked
-    /// payout is deliberately excluded from this narrower conclusion.
+    /// 未锁定的旧单要产生新溢价，本班长单持有者必须在该站。已锁定的收益不受此限制。
     pub fn surviving_legacy_premium_room(
         &self, state: &mut PlayerState, start: i64, end: i64,
     ) -> Option<(&str, i64)> {
@@ -911,9 +864,7 @@ impl LongOrderBound {
         }
     }
 
-    /// Condition the range of possible fresh IDs on the minimum number
-    /// of already *completed* premiums. This reduces the number minted,
-    /// never sets a wall-clock or a station for any global minted ID.
+    /// 已完成的溢价笔数只能限制新增编号数量，不能确定编号的时刻或归属。
     pub fn crew_order_clock_after_paying_premiums(
         &self, state: &mut PlayerState, start: i64, seconds: i64, premiums: i64,
         control_base: Option<i64>, can_use_fresh: impl Fn(i64) -> bool,
@@ -955,20 +906,15 @@ impl LongOrderBound {
         if let Some(cap) = tightened { clock.mint_cap = clock.mint_cap.min(cap); }
         Some(clock)
     }
-    /// Only call once all same-time roster actions are done. If synchronized
-    /// minting was already proved, per-room actual final crews may tighten
-    /// or shorten that conservative global mint sequence.
+    /// 同一时刻的换班全部完成且已确认同步后，才能用最终班组收紧编号时刻。
     pub fn crew_order_clock_for_fixed_current_staff(
         &self, state: &mut PlayerState, start: i64, seconds: i64,
     ) -> Option<CrewOrderClock> {
         self.crew_order_clock_with_trade_rosters(state, start, seconds, None)
     }
 
-    /// A fixed candidate for every Trade room lets us bound global ID mint
-    /// times before applying unrelated support actions. During same-time
-    /// reassignment a room can only retain a subset of its original or final
-    /// team: it is assigned once and other rooms can only evict staff. The
-    /// independent rate ceiling already grants every control arrangement.
+    /// 每站只派驻一次，其他房间只能调走成员，因此换班中只会出现原班组或最终班组的子集。
+    /// 独立速度上界已经允许任意中枢排班。
     pub fn crew_order_clock_with_trade_rosters(
         &self, state: &mut PlayerState, start: i64, seconds: i64,
         fixed: Option<&[(String, Vec<i64>)]>,
@@ -997,10 +943,7 @@ impl LongOrderBound {
         if let Some(times) = better { clock.synchronized = Some(times); }
         Some(clock)
     }
-    /// Use only this fixed trade crew's warmup skills. Keep saved warmup
-    /// even after a move unless the timestamp and previous room/seat prove
-    /// the reset. Existing pending work is charged separately, so all jobs
-    /// counted here must have freshly minted IDs.
+    /// 只计本班成员的暖机技能。除非时间戳和旧座位能证明重置，否则保留既有暖机。跨班订单另计。
     pub fn crew_orders_at_most(&self, clock: &CrewOrderClock, state: &mut PlayerState, slot: &str,
         initial: &[i64], chosen: &[i64], old: f64) -> Option<i64>
     {
@@ -1027,8 +970,6 @@ impl LongOrderBound {
         self.orders_for_stock_windows(clock, slot, rate, Some(saved), stock_teams, WarmSeat::windows(team), needs_boundary_lock)
     }
 
-    /// Upper bound for new premiums on the known last-shift holder station.
-    /// Existing and inherited jobs must still be accounted separately.
     pub fn new_in_station(&self, state: &mut PlayerState, slot: &str, start: i64, duration: i64) -> Option<i64> {
         let room = state.get(&["building", "rooms", "TRADING", slot])?;
         if room["lastUpdateTime"].as_i64()? < start || room["strategy"].as_str() != Some("O_GOLD") {
@@ -1076,18 +1017,14 @@ impl LongOrderBound {
             self.shortest.checked_sub(1)?, self.long.checked_sub(1)?, None)
     }
 
-    /// The general last-visit cap gives the opening job separately.
-    /// To force a first-visit carry, also exclude earning that extra
-    /// premium on a wholly new opening job in the terminal visit.
+    /// 判断是否必须从首班带入订单时，还要排除末班新开首单取得额外溢价的可能。
     pub fn last_whole_work_cannot_replace_carry(&self, seconds: i64) -> bool {
         let ([_, rate], [_, full]) = (self.rates.as_slice(), self.full_orders.as_slice()) else { return false; };
         if seconds <= 0 || *rate <= 0 || *full < 0 || self.long <= 1 { return false; }
         i128::from(seconds) * (i128::from(*rate) + 1)
             < (i128::from(*full) + 1) * (i128::from(self.long) - 1)
     }
-    /// If all first/second full premiums and one boundary carry are
-    /// required, can the same station pay that entire work plus its
-    /// already-started order? All other potential gains are separate.
+    /// 若两班的全部溢价单和一笔跨班单都必需，同站还须有足够工时完成开场订单。
     pub fn cannot_keep_first_premium_station(
         &self, state: &mut PlayerState, slot: &str, start: i64, durations: [i64; 2],
     ) -> bool {
@@ -1135,8 +1072,7 @@ impl LongOrderBound {
         Some(speed(initial)?.max(speed(chosen)?).max(((1.0 + old.max(0.0)) * SCALE as f64).ceil() as i64))
     }
 
-    /// Deliberately ignore the remaining staffing restrictions: this team
-    /// maximizes the sum of additive per-member upper bounds, not actual rate.
+    /// 放宽剩余排班约束后，个人贡献上界之和可能超过实际速率。
     pub fn strongest_relaxed_holder_crew(
         &self, permitted: impl IntoIterator<Item = i64>,
     ) -> Option<Vec<i64>> {
@@ -1156,8 +1092,7 @@ impl LongOrderBound {
             .chain(best.into_iter().map(|(_, id)| id).filter(|id| *id > 0)).collect())
     }
 
-    /// A search ordering for a replayed incumbent only, never a restriction
-    /// on proof candidates or an equivalence of operator identities.
+    /// 仅用于安排搜索顺序，不能据此排除候选或合并干员。
     pub fn incumbent_candidate_key(&self, id: i64) -> (bool, bool, i64) {
         (id == self.holder, self.warmup_roles.get(&id).is_some_and(|&r| r != 0),
             self.speed.members.get(&id).copied().unwrap_or_default())
@@ -1167,9 +1102,7 @@ impl LongOrderBound {
         pool.iter().all(|id| *id <= 0 || self.speed.members.get(id).is_some_and(|g| *g >= 0))
     }
 
-    /// For a fixed *partial* crew, admit every remaining eligible profile.
-    /// A per-person gain is only an upper bound; concrete roles and all game
-    /// identities continue to be checked by the original exact timeline.
+    /// 班组尚未排满时允许所有剩余候选，个人增益只作估算，实际身份和职责由时间轴验证。
     pub fn optimistic_holder_completion(
         &self, chosen: &[i64], left: usize, available: impl Fn(i64) -> bool,
     ) -> Option<Vec<i64>> {
@@ -1187,14 +1120,12 @@ impl LongOrderBound {
         Some(chosen.iter().copied().chain(best.into_iter().take(left).map(|(_, id)| id)).collect())
     }
 
-    /// Number of full new long jobs affordable by the entire crew work budget.
-    /// Incoming work, warmup and ordinary orders are waived in this relaxation.
+    /// 估算整笔新长单数时免计跨班单、暖机和普通单工时。
     pub fn crew_new_long_cap(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64) -> Option<i64> {
         self.crew_new_long_cap_after_incoming(initial, chosen, old, seconds, 0)
     }
 
-    /// A uniquely matched partially worked lock cannot be replaced while
-    /// positively remaining. Bounds apply only within the anchored visit.
+    /// 只有本班起点能唯一匹配且已有部分进度的锁单才不可替换。
     pub fn required_locked_opening_work(&self, state: &mut PlayerState, slot: &str, start: i64) -> i64 {
         if crate::accrue::building_clock(state) != Some(start) || !has_blocking_opening_lock(state, slot, start) {
             return 0;
@@ -1205,8 +1136,7 @@ impl LongOrderBound {
             .map(|point| point.floor() as i64).unwrap_or(0)
     }
 
-    /// Charge only proven work on the incoming job, rounded in the plan's
-    /// favor, and still give every other second to full new long jobs.
+    /// 只扣除可确认的跨班工时，取整偏向放宽新单上界。
     pub fn crew_new_long_cap_after_incoming(
         &self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, incoming: i64,
     ) -> Option<i64> {
@@ -1270,8 +1200,7 @@ impl LongOrderBound {
             usize::try_from(self.max_orders).ok()?, &historical, &repeat)
     }
 
-    /// First visit uses the anchored shared roster relaxation. Later visits
-    /// permit *every* room to retain even the global strongest history.
+    /// 首班共享排班限制，后续每站都允许保留全局历史峰值。
     pub fn total_trade_work_upper_bound(&self, durations: &[i64]) -> Option<i128> {
         if durations.iter().any(|&d| d <= 0) || durations.is_empty() { return None; }
         let first = self.first_rate_total?.checked_mul(i128::from(durations[0]))?;
@@ -1281,10 +1210,7 @@ impl LongOrderBound {
         durations[1..].iter().try_fold(first, |total, &d| total.checked_add(future.checked_mul(i128::from(d))?))
     }
 
-    /// Allow all visit work for new orders. The caller may omit the
-    /// additional free startup when a positive, anchored, uniquely fixed
-    /// opening order blocks replacement until timed work and is accounted
-    /// separately in the available payout.
+    /// 开场锁单唯一、已有进度且尚未完成时，若其收益已另计，调用方可省去额外的免费首单。
     pub fn pending_crew_cash_ceiling(&self, initial: &[i64], chosen: &[i64], old: f64, seconds: i64, price: i64,
         opening_lock_credited: bool, mandatory_incoming_work: i64,
     ) -> Option<i64> {
@@ -1527,9 +1453,8 @@ impl LongOrderBound {
         let mut full_orders = Vec::new();
         let mut first_joint_mint_caps = None;
         let mut first_last_mint_test = None;
-        // 想象一座不交单的站，开场免费完工一单，以后只做最短单，每单都能
-        // 换成该库存下最快的队伍。每次提速向前取整到秒，跨班延续剩余秒数。
-        // 任何真实站历史上到达同样库存都不会更早，故也覆盖保留的旧投影。
+        // 免费首单后只做最短单，每笔可换用当前库存下最快的班组，跨班保留剩余秒数。
+        // 真实站不可能更早达到相同库存，因此上界也覆盖沿用的旧投影。
         let mut stock = (initial + 1).min(limit) as usize;
         let delay = |n: usize| {
             if n + 1 == curve.len() {
@@ -1647,9 +1572,7 @@ impl LongOrderBound {
                 .and_then(|clock| clock.synchronized).map(|times| times.len());
             let conditional = first_last_mint_test.filter(|&(tested, _)| tested == old_full).map(|(_, cap)| cap);
             if let Some(crew_cap) = result.all_station_crew_ceiling(state, start, durations[0], old_full, conditional) {
-                // With a ceiling conditional on attaining old_full, failing
-                // to reach that count excludes only old_full, not all counts
-                // above the DP's sub-target result under that assumption.
+                // 以达到 old_full 为前提计算的上界未达标时，只能排除 old_full 本身。
                 let reduced = if conditional.is_some() && crew_cap < old_full { old_full - 1 }
                     else { old_full.min(crew_cap) };
                 result.first_crew_premium_cap = Some(reduced);
@@ -1660,7 +1583,6 @@ impl LongOrderBound {
         Some(result)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1692,7 +1614,6 @@ mod tests {
         assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (6, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(1));
         assert_eq!(boxed_visit_mint_cap(&speed, &[(6, 10, 1), (11, 10, 1), (40, 0, 0)], 1, 9, 13, 0, 8), Some(2));
     }
-
 
     #[test]
     fn stock_profile_dominance_must_not_erase_a_favorable_early_mode() {
@@ -1786,7 +1707,6 @@ mod tests {
         }
         assert!(synchronized_mint_times(&[1], 0, 100).is_none());
     }
-
 
     #[test]
     fn crew_clock_rejects_due_or_colliding_opening_orders() {
@@ -1882,7 +1802,6 @@ mod tests {
         assert!(bound.crew_order_clock(&mut state, 100, 7200).is_none());
     }
 
-
     #[test]
     fn selected_warmup_modes_never_borrow_a_missing_partner() {
         let uid = 77;
@@ -1902,7 +1821,6 @@ mod tests {
             assert_eq!(releases.iter().skip(1).filter(|&&ready| ready <= t).count(), expected);
         }
     }
-
 
     #[test]
     fn last_lock_can_be_free_and_exactly_at_the_visit_boundary() {

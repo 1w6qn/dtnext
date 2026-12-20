@@ -1,5 +1,3 @@
-//! 网络层持有账号凭据、鉴权配置和分片路由。
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use dtnext_rules::autochess::simulation::cooperative::ReleaseHint;
@@ -287,7 +285,6 @@ impl ServerState {
         }
     }
 
-    /// 服务端 HTTP 抓包环（管理控制台「抓包」页的数据源）。
     pub fn capture(&self) -> &Arc<Capture> {
         &self.capture
     }
@@ -296,8 +293,6 @@ impl ServerState {
         self.auth_mode
     }
 
-    /// 登录响应体（失败只返回 result 3：body 来自契约 results 表，与旧实现逐字节一致）。
-    ///
     /// single 模式接受任意 token（包括空值），dev 模式要求合法的开发账号 UID。
     pub fn login_body(&self, token: &str) -> Vec<u8> {
         self.login_with_build(token, None, None)
@@ -354,7 +349,6 @@ impl ServerState {
         .into_bytes()
     }
 
-    /// 校验请求凭据；成功返回该请求对应的玩家 uid。
     pub fn authenticate(&self, uid: Option<&str>, secret: Option<&str>) -> Option<String> {
         if self.auth_mode == AuthMode::Managed {
             let actual = self.accounts.as_ref()?.game_uid(secret?)?;
@@ -401,7 +395,6 @@ impl ServerState {
         self.router.handle_for(uid)
     }
 
-    /// 社交关系存储（好友/申请/星标）。
     pub fn social(&self) -> &SocialStore {
         &self.social
     }
@@ -422,13 +415,11 @@ impl ServerState {
         self.router.handle_at(index)
     }
 
-    /// 优雅关停：让每个分片写最终快照、关闭 WAL 后退出（阻塞直到完成）。
     pub fn shutdown(&self) -> anyhow::Result<()> {
         self.router.shutdown()
     }
 }
 
-/// dev 模式的 uid 约束：非空、≤64、字母数字开头、仅 [A-Za-z0-9_.-]。
 pub(crate) fn valid_dev_uid(uid: &str) -> bool {
     if uid.is_empty() || uid.len() > 64 {
         return false;

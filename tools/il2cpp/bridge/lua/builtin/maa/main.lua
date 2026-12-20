@@ -1,5 +1,4 @@
 local Context=assert(DTNEXT_CONTEXT)
--- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
 local T,D,H,E,P=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT,DTNEXT_MAA_RERUN,DTNEXT_MAA_PARADOX

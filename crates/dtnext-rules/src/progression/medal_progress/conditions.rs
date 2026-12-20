@@ -1,9 +1,5 @@
-//! 判定勋章条件，区分标记型与进度型勋章。
-
 use super::*;
 
-/// 2026-11-12 官服档的 142 件家具覆盖 13 个主题，仅集齐 4 个。
-/// `medal_build_furniset_02/03` 的进度分别为 4/5、4/10，按集齐数计算。
 fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
     let Some(owned) = state.object_rows(&["building", "furniture"]) else {
         return 0;
@@ -12,7 +8,6 @@ fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
     index.complete_theme_count(owned.map(|(id, _)| id.as_ref()))
 }
 
-/// 模板回算入口：先处理只有达成标记的模板，其余交给进度条回算。
 pub(super) fn evaluate(
     pkg: &Package,
     ctx: &mut Ctx,
@@ -24,7 +19,6 @@ pub(super) fn evaluate(
     let template = def.template.as_str();
     match template {
         "PassStageSome" => {
-            // param = [要求 state, 分号分隔的关卡列表, 目标数量]（目标缺省 = 列表长度）。
             let need = param_num(param, 0, 1);
             let raw = param.get(1)?;
             let override_list;
@@ -42,11 +36,7 @@ pub(super) fn evaluate(
             if list.halfidle {
                 return ctx.editions.halfidle_stages(state, wanted, param);
             }
-            // 活动关卡章：官服只在活动期间按「通关事件」累加（活动结束后复刻/重打不再推进），
-            // 存档里 `dungeon.stages` 是历史累计状态，回算会把活动结束后的通关也补上
-            // （官服档 13 枚活动章 val 冻结在部分进度、fts=-1）。这类章退出回算，
-            // 改由战斗结算的事件路径 `record_battle_stats` 在活动窗口内累加。
-            // 活动配置已下架也不能退化成永久回算章；没有窗口证据时保留历史值。
+            // 限时通关只由 record_battle_stats 推进，活动下架后也不能用累计关卡状态回算。
             if list.activity_owned && !ctx.editions.shares_stage_progress(raw) {
                 return None;
             }
@@ -65,8 +55,7 @@ pub(super) fn evaluate(
             Some(Derived::Progress { progress, target })
         }
         "PassStoryStageSome" => {
-            // param = [分号分隔的剧情关卡清单, 目标数量]；进度 = 清单内已通关（state>=3）的关卡数。
-            // 与 PassStageSome 区别：没有「要求 state 门槛」的首参数（剧情关通关即 state=3）。
+            // 剧情关参数省略普通 PassStageSome 的 state 门槛。
             let raw = param.first().map(String::as_str).unwrap_or("");
             let wanted: Vec<&str> = raw.split(';').filter(|id| !id.trim().is_empty()).collect();
             if wanted.is_empty() {
@@ -87,7 +76,6 @@ pub(super) fn evaluate(
             Some(Derived::Progress { progress, target })
         }
         "CampaignsComplete" => {
-            // param = [剿灭图 id]；满击杀 400 即视为完成该剿灭图。
             let camp_id = param.first().map(String::as_str).unwrap_or("");
             if camp_id.is_empty() {
                 return None;
@@ -103,7 +91,6 @@ pub(super) fn evaluate(
             Some(Derived::Flag(kills >= CAMPAIGN_FULL_KILLS))
         }
         "CharStoryUnlock" => {
-            // param = [干员 id, 密录组 id]。
             let char_id = param.first().map(String::as_str).unwrap_or("");
             let story_id = param.get(1).map(String::as_str).unwrap_or("");
             if char_id.is_empty() || story_id.is_empty() {
@@ -115,8 +102,7 @@ pub(super) fn evaluate(
             ))
         }
         "UnlockStoryGroup" => {
-            // param 只有剧情组 id；「全部故事」是该组 InfoUnlockDatas 的指定 StoryId 列表。
-            // 新档目标由内容表推导，不能依赖尚不存在的 medal.val；已有正目标仍由刷新层沿用。
+            // 目标取 InfoUnlockDatas 指定的剧情清单，新档尚无 medal.val。
             let group = param.first().map(String::as_str).unwrap_or("");
             if group.is_empty() {
                 return None;
@@ -151,9 +137,7 @@ pub(super) fn evaluate(
             })
         }
         "PassTower" => {
-            // param = [塔 id, 勋章类别, 困难标记]：类别 1 = 隐藏章（「保全工作没有出现失误」），
-            // 0 = 普通/困难通关章（以 困难标记 区分）。参数里的塔 id 是 `tower_n_XX`，与内容包
-            // `climb_tower_table.towers` 的 id 一致。
+            // 类别 1 是无失误隐藏章，类别 0 才按困难标记区分。
             let tower_id = param.first().map(String::as_str).unwrap_or("");
             if tower_id.is_empty() {
                 return None;
@@ -216,8 +200,7 @@ pub(super) fn evaluate(
             Some(Derived::Progress { progress, target: ids.len() as i64 })
         }
         "GotItemBeforeTime" => {
-            // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
-            // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
+            // 获得时间只能证明曾经拥有，无法还原多件数量要求。
             let need = param_num(param, 0, 1);
             let item_id = param.get(1).map(String::as_str).unwrap_or("");
             let deadline = param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok());
@@ -240,7 +223,6 @@ pub(super) fn evaluate(
             })
         }
         "CrisisStageScoreSome" => {
-            // param = [赛季 id, 关卡 id（可为分号列表）, 评价类型, 分数门槛]。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let stages = param.get(1).map(String::as_str).unwrap_or("");
             let threshold = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
@@ -278,9 +260,7 @@ pub(super) fn evaluate(
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 0, 0))
         }
         "TotalCheckinCount" => {
-            // param = [累计签到天数目标]；进度 = max(存档 showCount, 同族基线 + dnExt 计数器)。
-            // showCount 是参考实现每日自动签到天数（checkin.ts:19-43），仅作导入档兜底；
-            // 真实官服档无该字段时只信签到事件计数器，避免多点亮（slice120 裁决 a）。
+            // showCount 仅用于兼容导入档，缺失时只计已记录的签到事件。
             let target = param_num(param, 0, 0);
             let Some(Derived::Progress { progress, .. }) =
                 counter_progress(&ctx.baselines, state, template, param, target)
@@ -297,18 +277,14 @@ pub(super) fn evaluate(
             })
         }
         "BuildingGotFurnitureThemeCount" => {
-            // param = [主题家具套数目标]；进度 = 已拥有家具的去重 ThemeId 数。
             let target = param_num(param, 0, 0);
             if target <= 0 {
                 return None;
             }
-            if ctx.themes.is_none() {
-                ctx.themes = Some(furniture_theme_count(state, pkg));
-            }
-            Some(Derived::Progress {
-                progress: ctx.themes.unwrap_or(0),
-                target,
-            })
+            let progress = *ctx
+                .completed_furniture_themes
+                .get_or_insert_with(|| furniture_theme_count(state, pkg));
+            Some(Derived::Progress { progress, target })
         }
         "BuildingWorkshopSynthesisGroupByID" => {
             // param = [不同配方种数目标, 配方族]；旧次数 counter 不能当作去重配方数。

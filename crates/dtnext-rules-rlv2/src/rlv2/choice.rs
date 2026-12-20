@@ -1,9 +1,6 @@
-//! 集成战略 V2 场景选项结算与层推进。
-
 use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
 use super::*;
 
-/// 内容包 RoguelikeGameChoiceType 的枚举值（schema enum__Torappu_RoguelikeGameChoiceType）。
 const CHOICE_LEAVE: i64 = 1;
 const CHOICE_TELEPORT: i64 = 7;
 const CHOICE_EXPEDITION: i64 = 8;
@@ -16,14 +13,12 @@ const CHOICE_JUMP_PROB: i64 = 22;
 const CHOICE_JUMP: i64 = 23;
 const CHOICE_ZONE_END: i64 = 24;
 
-/// /rlv2/selectChoice 的规则层结果：本次实际发放的道具（响应顶层 items 数组）。
 #[derive(Debug, Clone, Default)]
 pub struct SelectChoiceOutcome {
     pub items: Vec<Value>,
     pub push_messages: Vec<Value>,
 }
 
-/// 内容包 Choices 一行的结算字段。
 struct ChoiceData {
     ty: i64,
     next_scene: String,
@@ -32,7 +27,6 @@ struct ChoiceData {
     description: String,
 }
 
-/// 按 id 从当主题内容包 Choices 里取一行。
 fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceData> {
     let list = detail.list("Choices")?;
     for i in 0..list.len() {
@@ -65,7 +59,6 @@ fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceData> {
     None
 }
 
-/// 描述里 `<@roX.get>N</>` 的数量（官方发奖计数）；无数字（如「特别」）按 1。
 pub(super) fn description_get_count(description: &str) -> i64 {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("get>") {
@@ -121,7 +114,6 @@ fn add_choice_reward(rewards: &mut Vec<(String, i64)>, id: String, count: i64) {
     }
 }
 
-/// 内容包 Items（dict<string, RoguelikeGameItemData>）里是否存在该 id。
 fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
     let Some(list) = detail.list("Items") else {
         return false;
@@ -134,10 +126,7 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
     })
 }
 
-/// 确定性发奖：DisplayData.ItemId 或 FuncIconId 对应的主题道具（抓包 24 个 choice 归纳）。
-///
-/// WEAK：内容包没有 choice→道具映射；icon 命名（key/hpmax/gold/population/...）与
-/// 描述 get 计数是从 24 份 selectChoice 抓包反推的，进阶券/抗干扰指数用描述兜底。
+/// 内容包缺少选项到道具的映射，图标和描述的对应关系由 24 份 selectChoice 抓包推断。
 fn choice_deterministic_items(
     state: &mut PlayerState,
     current: &Value,
@@ -702,10 +691,6 @@ fn grant_choice_item(
     Ok(pushes)
 }
 
-/// DICE 事件内容（官方形状见 tmp/s183/pairs_raw.json 的 DICE 行）。
-///
-/// 组由调用方按来源决定（灯火/CHALLENGE/秘匣/WISH），面数、投点、档位与 mutation/virtue
-/// 由 roll_dice_result 按业务时间和种子键生成。
 pub(super) fn dice_event_content(
     pkg: &Package,
     theme: &str,
@@ -812,7 +797,6 @@ pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
     }
 }
 
-/// 生成一条 SCENE pending 事件（index 用新分配的 e_N）。
 pub(super) fn chain_scene_event(
     detail: &Record<'_>,
     current: &Value,
@@ -883,7 +867,6 @@ fn incident_battle_stage(
     }
 }
 
-/// 当前 cursor 所在节点及索引：(zone 键, 节点 index, zone, x, y, 节点对象)。
 pub(super) fn cursor_node_with_index(
     current: &Value,
 ) -> Option<(String, String, i64, i64, i64, Value)> {
@@ -908,7 +891,6 @@ pub(super) fn cursor_node_with_index(
     None
 }
 
-/// 当前 cursor 所在节点：(zone 键, 节点对象)。
 pub(super) fn cursor_node(current: &Value) -> Option<(String, Value)> {
     let player = current.get("player")?;
     let cursor = player.get("cursor")?;
@@ -931,7 +913,6 @@ pub(super) fn cursor_node(current: &Value) -> Option<(String, Value)> {
     None
 }
 
-/// 把 generate_zone 的 {"zones":{...}} 合并进 current.map。
 pub(super) fn merge_generated_zones(map: &mut Value, generated: &Value) {
     if map.get("zones").and_then(Value::as_object).is_none() {
         map["zones"] = json!({});
@@ -946,11 +927,6 @@ pub(super) fn merge_generated_zones(map: &mut Value, generated: &Value) {
     }
 }
 
-/// 离开层末节点后的公共推进：生成下一层、移动 cursor，并按主题追加入口事件。
-///
-/// 官方 selectChoice 与 leaveShop 的层推进语义相同：当前节点位于本层最后一列时，
-/// 先换到下一层、cursor.position=null，再按主题进入 rogue_2 DICE / rogue_3 PREDICT；
-/// 其余主题保持 WAIT_MOVE。非层末节点不做任何事。
 pub(super) struct LeaveAdvance {
     pub(super) map_changed: bool,
     pub(super) next_state: &'static str,
@@ -1415,19 +1391,6 @@ fn advance_after_exit(
     })
 }
 
-/// 结算场景选项（/rlv2/selectChoice）。
-///
-/// 按 89 组官服抓包重建，消费当前 SCENE 事件
-/// （GAME_INIT_SUPPORT 开局支援走同一端点），按选项发奖并决定后续 pending：
-/// - LEAVE：非层终点 → WAIT_MOVE；层终点 → 进下一层 + 主题入口事件（rogue_3 PREDICT、
-///   rogue_2 DICE 理智检定，其余 WAIT_MOVE）；
-/// - NEXT/TRADE/TRADE_PROB 等带 NextSceneId → 链式 SCENE（只出终结选项）；
-/// - WISH → DICE（预 roll 奖励进 result.reward）+ 链式 SCENE；
-/// - EXPEDITION → EXPEDITION + 原 SCENE（复用原事件 index）；
-/// - 事件选项按 Choices/Items 和描述结算，随机物品固定写入 choiceAdditional/reward；
-/// - type=32 遭遇战选择排队 BATTLE {state:0}，stage 从内容包可推导时预写入节点。
-///
-/// 普通续幕按内容包编号规则推导；已知主题剧情与特殊区域使用各自的状态推进。
 pub fn select_choice(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -1943,7 +1906,7 @@ fn select_choice_inner(
                 )?);
             }
         } else if event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown") {
-            // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
+            // 内容包未提供开局支援的随机收藏品池。
             let pool = if theme == "rogue_6" {
                 super::blackstream_relics::random_pool(state, &detail, &current)
             } else if theme == "rogue_2" { super::caerula_archive::pool(state, &detail, &current, "relic") }
@@ -2647,7 +2610,6 @@ fn select_choice_inner(
             state.set_value(&["rlv2", "current", "map"], map)?;
         }
     }
-    // 场景结算后按 visited ∪ [cursor_x, cursor_x+vision) 刷新迷雾（官方 1723）。
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
         refresh_cursor_fog(state, &mut refreshed)?;
         if let Some(map) = refreshed.get("map").cloned() {

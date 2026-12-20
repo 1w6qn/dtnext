@@ -1,5 +1,3 @@
-//! 故事集的入口、关卡归属、作战窗口和代币入账。
-
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 

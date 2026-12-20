@@ -1,4 +1,3 @@
-//! 特勤培训：记录局内事实，整局结算后按模式与实际难度累计。
 use super::*;
 use std::collections::BTreeSet;
 
@@ -36,7 +35,6 @@ pub(super) fn jiyuan_ending(pkg: &Package, stage: &str) -> Option<String> {
     })
 }
 
-/// 每名干员的局外事实，按 modes.<mode>.<实际难度> 分桶；缺项视为零。
 pub fn training_progress(state: &mut PlayerState, operator_id: &str) -> Value {
     if !matches!(operator_id, "char_4195_radian" | "char_4230_mcnist") {
         return json!({});

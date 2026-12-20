@@ -1,5 +1,3 @@
-//! 联锁竞赛与活动解锁链、普通战斗的衔接。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;

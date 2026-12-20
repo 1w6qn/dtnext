@@ -1,5 +1,3 @@
-//! 多人玩法、协作与邀请规则。
-
 pub mod arkhub;
 pub mod autochess;
 pub mod autochess_verify1;

@@ -1,5 +1,3 @@
-//! 基建同步、制造、贸易与回收站的请求参数。
-
 use dtnext_rules::grant::RewardBundle;
 
 pub enum BuildingCommand {
@@ -73,34 +71,21 @@ pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardB
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClueOp {
-    /// getDailyClue：领取当日线索。
     Daily,
-    /// sendClue：把指定线索送给好友。
     Send { clue_id: String, friend_id: String },
-    /// sendClueAuto：自动送出库存里的第一张线索。
+    /// 自动赠送只取库存中的第一张。
     SendAuto,
-    /// receiveClueToStock：把好友线索收进自有库存。
     Receive { clue_ids: Vec<String> },
-    /// putClueToTheBoard：把线索放上留言板。
     PutBoard { clue_id: String },
-    /// putClueToTheBoardAuto：自动上板全部可上线索。
     PutBoardAuto,
-    /// takeClueFromBoard：按阵营从留言板取回线索。
     TakeBoard { ty: String },
-    /// deleteOwnClue：回收自有线索。
     DeleteOwn { clue_id: String },
-    /// deleteReceiveClue：删除接收到的线索。
     DeleteReceive { clue_id: String },
-    /// getClueBox：查看线索盒（先清理过期线索）。
     Box,
-    /// getMeetingroomReward：领取会客室信用点奖励。
     MeetingReward,
-    /// getMessageBoardContent：读取留言板内容并推进 lastShowTs。
+    /// 读取时会推进 lastShowTs。
     BoardContent,
-    /// confirmMessageBoardReward：领取上周留言板社交点。
     ConfirmBoardReward,
-    /// startInfoShare：推进情报分享会话 + 会客室干员 AP 累积。
     StartInfoShare,
-    /// getInfoShareReward：推进会话 + 按好友访客数累积主动信用（socialReward.search）。
     InfoShareReward { friend_count: i64 },
 }

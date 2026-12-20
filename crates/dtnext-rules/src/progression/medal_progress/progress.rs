@@ -1,8 +1,5 @@
-//! 按模板回算进度和目标值。
-
 use super::*;
 
-/// 单个模板 → 当前进度/目标（进度条类）。返回 None 表示该模板本轮不处理。
 pub(super) fn evaluate_progress(
     pkg: &Package,
     ctx: &mut Ctx,
@@ -75,8 +72,7 @@ pub(super) fn evaluate_progress(
             Some((hits, param_num(param, 0, 0)))
         }
         "CharPotential" => {
-            // param = [分号分隔的干员清单, 潜能等级]；getMethod 文案是「…并提升潜能至满级」，
-            // 官服档 char_286_cast3 的 potentialRank 为 4，medal_growth_potential_03 仍为 0/2，判定时不加一。
+            // 满潜判定直接比较 potentialRank，官服存档中 rank=4 的干员尚未计入。
             let need = param_num(param, 1, 5);
             let raw = param.first().map(String::as_str).unwrap_or("");
             let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
@@ -109,8 +105,6 @@ pub(super) fn evaluate_progress(
             Some((hits, param_num(param, 0, 0)))
         }
         "CharSkillCount" => {
-            // param = [目标人数, 技能等级]（官服文案「拥有 N 名技能等级 Rank7 的干员」）。
-            // 进度 = mainSkillLvl >= 等级的干员数；upgradeSkill 会写该字段，syncData 回算即推进。
             let target = param_num(param, 0, 0);
             let need = param_num(param, 1, 7);
             if target <= 0 {
@@ -124,8 +118,6 @@ pub(super) fn evaluate_progress(
             Some((hits, target))
         }
         "CharEvolvePhase" => {
-            // param = [干员 id, 精英化阶段]：注意 param[0] 是干员而不是目标数量
-            //（参考实现按 parseInt 解析会得到 NaN，这里按数据语义）。
             let char_id = param.first().map(String::as_str).unwrap_or("");
             let need = param_num(param, 1, 2);
             if char_id.is_empty() {
@@ -138,9 +130,6 @@ pub(super) fn evaluate_progress(
             Some((i64::from(hit), 1))
         }
         "GainSixStarGroupPoint" => {
-            // param = [章节组（main_15/16/17）, 积分目标]；数据源 dungeon.sixStar.groups.<group>.point
-            //（客户端 PlayerSixStarMilestone.point）。官方六星里程碑计点由通关事件累加，
-            // 本仓暂不实现计点写入，故该模板只服务导入档 / 已有点数的存档。
             let group = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if group.is_empty() || target <= 0 {
@@ -168,8 +157,6 @@ pub(super) fn evaluate_progress(
                 .and_then(progress_pair)
         }
         "Rlv2PassNode" => {
-            // param = [主题, 节点数]。进度 = record.stageCnt 各关通关次数合计
-            //（官服档 val 是达成时冻结值，当前合计只会更大；主题不存在 = 不处理）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -187,8 +174,7 @@ pub(super) fn evaluate_progress(
             Some((passed, target))
         }
         "Rlv2EndingCollect" => {
-            // param = [主题, 结局种数]；官服文案限定「常规行动或实践者列表下」，
-            // 因此只并集 NORMAL 与 MONTH_TEAM 两个模式的 endingCnt（EASY/CHALLENGE/HARD 不计）。
+            // 勋章只统计常规行动与实践者列表中的结局。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -226,7 +212,6 @@ pub(super) fn evaluate_progress(
             Some((count as i64, param_num(param, 1, 0)))
         }
         "Rlv2CollectRelic" => {
-            // param = [主题, 收藏品数]；进度 = collect.relic 里 state == 2（已收进编目）的件数。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -236,7 +221,6 @@ pub(super) fn evaluate_progress(
             Some((row.relics_owned, target))
         }
         "Rlv2GetTeamReward" => {
-            // param = [主题, 次数]；进度 = monthTeam.reward 的键数（不同实践者列表各一次）。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -246,7 +230,6 @@ pub(super) fn evaluate_progress(
             Some((row.team_rewards, target))
         }
         "Rlv2BpLevel" => {
-            // param = [主题, 等级]；进度 = bp.point 按内容表 milestones 的 tokenNum 阈值换算出的等级。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -281,9 +264,7 @@ pub(super) fn evaluate_progress(
         }
 
         "CrisisV2NodeSome" => {
-            // param = [赛季 id, 分号分隔的节点清单（<地图 id>^<节点键>）, 目标节点数]。
-            // 「达成」按存档 state ≥ 1 计（ACTIVED 待领取也算，与参考实现阈值一致）：
-            // 主测试地在 permanent.{challenge,runePack,reward}，轮换测试地在 temporary.<map>.challenge。
+            // 节点键格式为「地图 ID^节点键」，ACTIVED 待领取也算达成。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let nodes = param.get(1).map(String::as_str).unwrap_or("");
             if season_id.is_empty() || nodes.is_empty() {
@@ -320,9 +301,7 @@ pub(super) fn evaluate_progress(
             Some((hits, param_num(param, 2, listed)))
         }
         "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" => {
-            // param = [赛季 id, 主测试地关卡 id（level_ 前缀）, 维度表, 分数门槛]；目标恒 1。
-            // DimScoreTotal = 「单局各维之和 ≥ 门槛」，读取最佳单局完整分数组。
-            // DimScoreSome = 「任一维历史最高 ≥ 门槛」，读取各维历史最高。
+            // DimScoreTotal 要求同一局的完整分数，只有 DimScoreSome 能使用各维历史最高。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let raw_map = param.get(1).map(String::as_str).unwrap_or("");
             let map_id = raw_map.strip_prefix("level_").unwrap_or(raw_map);
@@ -366,8 +345,6 @@ pub(super) fn evaluate_progress(
             Some((i64::from(reached >= need), 1))
         }
         "CrisisTaskSome" => {
-            // param = [赛季 id, 分号分隔的常驻任务 id 清单, 目标任务数]；
-            // 领取奖励后计入完成数。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let tasks = param.get(1).map(String::as_str).unwrap_or("");
             if season_id.is_empty() || tasks.is_empty() {
@@ -415,12 +392,10 @@ pub(super) fn evaluate_progress(
             Some((hits, param_num(param, 2, 0)))
         }
         "TotalSimpleTokenCount" => {
-            // param = [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]：累计触发次数达目标。
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 2, 0))
                 .and_then(progress_pair)
         }
         "PassStageKilledTotal" => {
-            // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]：累计击杀清单内敌人达目标。
             counter_progress(&ctx.baselines, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
@@ -429,9 +404,7 @@ pub(super) fn evaluate_progress(
                 .and_then(progress_pair)
         }
         "CrisisStageScoreBeforeTime" => {
-            // param = [赛季 id, 关卡 id, 分数门槛, 截止时间戳]：赛季历史最高单场风险等级
-            // >= 门槛且当前时刻不晚于截止时间即达成（deadline <= 0 表示不限时）。
-            // 存档只有赛季永久点数，没有逐关记录，无法校验关卡。
+            // 存档只有赛季永久点数，无法逐关核对风险等级。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let threshold = param_num(param, 2, 0);
             let deadline = param
@@ -455,8 +428,6 @@ pub(super) fn evaluate_progress(
             Some((i64::from(in_window && permanent >= threshold), 1))
         }
         "RecalRuneStageScoreSome" => {
-            // param = [赛季 id, 关卡 id, 分数门槛]：该关历史最高分 record >= 门槛即达成。
-            // 存档路径与 recal_rune.rs ensure_stage_entry 一致。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let stage_id = param.get(1).map(String::as_str).unwrap_or("");
             let threshold = param_num(param, 2, 0);
@@ -477,9 +448,7 @@ pub(super) fn evaluate_progress(
             Some((i64::from(record >= threshold), 1))
         }
         "CampaignsDiamondLimit" => {
-            // param = [本周合成玉上限]：官方在剿灭扫荡结算时写 val=本周上限（绝对量）。
-            // 回算收紧为「分区存在 + 有参战记录 + 上限 >= 目标」，避免新号仅 getInfo
-            // 建键就发章（slice120 裁决 b）。
+            // 只有参战记录才能证明参与剿灭，getInfo 也会给新号建立上限字段。
             let target = param_num(param, 0, 0);
             if target <= 0 {
                 return None;

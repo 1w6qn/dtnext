@@ -1,5 +1,3 @@
-//! 战报勋章的进度写入、累计计数与集齐章结算。
-
 use std::collections::HashSet;
 
 use dtnext_data::Package;
@@ -20,20 +18,11 @@ use super::{
 
 #[derive(Debug, Default)]
 pub struct BattleMedalOutcome {
-    /// 本场新达成的勋章 id（单场达成型 + 累计型跨过目标）。
     pub achieved: Vec<String>,
-    /// 累计计数增量：(counter_key, delta)，同一计数器键只记一次。
     pub counters: Vec<(String, i64)>,
-    /// 达成时冻结的 (medal_id, progress, target)。
     pub vals: Vec<(String, i64, i64)>,
 }
 
-/// 战斗结算后按战报统计结算勋章，返回本场新达成的 id 与累计计数增量。
-///
-/// 单场统计族（达成型）在本场满足条件即点亮；累计族（TotalSimpleTokenCount /
-/// PassStageKilledTotal）先把本场增量记账进 `dnExt.medal.counters.<key>`，再按「存档基线 +
-/// 计数器」判是否跨过目标（目标位优先沿用存档冻结值）。已达成的章直接跳过，因此重复结算/
-/// 旧存档不会回退。
 pub fn record_battle_stats(
     state: &mut PlayerState,
     pkg: &Package,
@@ -66,17 +55,13 @@ pub fn record_battle_stats(
         state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
         out.achieved.push(def.id.clone());
     }
-    // 活动关卡章（PassStageSome）：官方只在活动期间按「通关事件」累加进度——存档里
-    // `dungeon.stages` 是历史累计状态，转常驻后的重打不再推进勋章（官服档里
-    // 13 枚活动章 val 冻结在部分进度、fts=-1，而对应关卡早已全部 state=3）。
-    // 因此这里只在本场关卡命中清单且处于活动窗口时，把「清单内已达标关卡数」写回进度；
-    // refresh_medals 的回算路径对这类章直接跳过（见 evaluate 的 PassStageSome 分支）。
+    // 活动关卡章仅在活动窗口内由通关事件推进。dungeon.stages 包含常驻后的通关，无法据此回补。
     let stage_medals: Vec<&MedalDef> = defs
         .iter()
         .filter(|def| stats.complete_state >= 2 && def.template == "PassStageSome")
         .collect();
     if !stage_medals.is_empty() {
-        // 关卡状态快照按需加载：绝大多数战斗没有命中任何活动关卡章，避免每场都扫 1922 关。
+        // 仅命中活动关卡章时才加载关卡快照，避免每场扫描全表。
         let mut stages = None;
         for def in stage_medals {
             if entry_done(state, &def.id) {
@@ -110,7 +95,6 @@ pub fn record_battle_stats(
             }
         }
     }
-    // 累计族：先冻结基线（首次见到某计数器键时取存档里同族最高进度），再按本场增量记账。
     let consumption = super::activity_consumption::Targets::for_package(pkg);
     let baselines = freeze_baselines(state, &defs, &consumption);
     let mut seen: HashSet<String> = HashSet::new();
@@ -124,7 +108,6 @@ pub fn record_battle_stats(
         }
     }
     if !out.counters.is_empty() {
-        // 跨过目标的累计族勋章：val 写真实进度（不夹到目标位），目标位优先沿用存档冻结值。
         for def in defs.iter() {
             if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str())
                 || entry_done(state, &def.id)

@@ -1,5 +1,3 @@
-//! RLV2 分片处理器：把协议请求适配到规则、WAL 与响应编码。
-
 use crate::player_ops::rlv2::Rlv2SarkazCommand;
 use dtnext_rules::rlv2::context as rogue_context;
 use dtnext_rules::rlv2::inspection::{Action, Observation};
@@ -74,7 +72,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/createGame（建局；current 全量 + 主题 outer 补齐）。
     pub(super) fn rlv2_create_game(
         &mut self,
         uid: &str,
@@ -124,7 +121,6 @@ impl ShardWorker {
         Ok(reply)
     }
 
-    /// /rlv2/chooseInitialRelic（选开局分队藏品）。
     pub(super) fn rlv2_choose_initial_relic(
         &mut self,
         uid: &str,
@@ -150,7 +146,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/chooseInitialRecruitSet（选开局招募组并发券）。
     pub(super) fn rlv2_choose_initial_recruit_set(
         &mut self,
         uid: &str,
@@ -171,7 +166,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/giveUpGame：取消准备或生成正式探索的待结算事件。
     pub(super) fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_observed_exploration(
             uid,
@@ -186,7 +180,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/finishEvent：确认当前开局事件，进层时按节点变化附带推送。
     pub(super) fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_observed_exploration(
             uid,
@@ -209,7 +202,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/moveAndBattleStart（移动开战；官方响应顶层 battleId + playerDataDelta）。
     pub(super) fn rlv2_move_and_battle_start(
         &mut self,
         uid: &str,
@@ -271,7 +263,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_battle_finish(
         &mut self,
         uid: &str,
@@ -304,7 +295,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/chooseBattleReward（领取一组战斗奖励；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_choose_battle_reward(
         &mut self,
         uid: &str,
@@ -327,7 +317,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_observed_exploration(
             uid, now, OP_RLV2_FINISH_BATTLE_REWARD, Action::Event, None,
@@ -344,7 +333,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_move_to(
         &mut self,
         uid: &str,
@@ -363,7 +351,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
     pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
         self.commit_observed_exploration(
             uid,
@@ -382,7 +369,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
     pub(super) fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_CONFIRM_PREDICT,
@@ -420,7 +406,6 @@ impl ShardWorker {
         )
     }
 
-    /// 切片 184：/rlv2/activeRecruitTicket（state0→1，生成候选并前插 RECRUIT）。
     pub(super) fn rlv2_active_recruit_ticket(
         &mut self,
         uid: &str,
@@ -439,7 +424,6 @@ impl ShardWorker {
         )
     }
 
-    /// 切片 184：/rlv2/recruitChar（chars + delta；成功时扣希望并写 troop）。
     pub(super) fn rlv2_recruit_char(
         &mut self,
         uid: &str,
@@ -462,7 +446,6 @@ impl ShardWorker {
         )
     }
 
-    /// 切片 184：/rlv2/closeRecruitTicket（state→3、list=[]，票保留）。
     pub(super) fn rlv2_close_recruit_ticket(
         &mut self,
         uid: &str,
@@ -576,7 +559,7 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/gameSettle：结算、领取委托报酬与清理当前局同一提交。
+    /// 委托报酬必须与清理当前局一起提交。
     pub(super) fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_observed_exploration(
             uid, now, OP_RLV2_GAME_SETTLE, Action::Finish, None,
@@ -645,7 +628,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/bankPut：投入 1 源石锭并结算 BankRewards。
     pub(super) fn rlv2_bank_put(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_rlv2_progression_request(
             uid, now, OP_RLV2_BANK_PUT,
@@ -658,7 +640,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/bankWithdraw：fee_add/exchange 两套取款语义。
     pub(super) fn rlv2_bank_withdraw(
         &mut self,
         uid: &str,
@@ -688,7 +669,7 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/confirmZoneReward：消费区域奖励展示 key，响应恒带完整 current.player。
+    /// 即使只消费展示标记，客户端也需要完整的 current.player。
     pub(super) fn rlv2_confirm_zone_reward(
         &mut self,
         uid: &str,
@@ -714,7 +695,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/rerollNode：rogue_4 节点变化，成功时下发改动节点/构想。
     pub(super) fn rlv2_reroll_node(
         &mut self,
         uid: &str,
@@ -733,7 +713,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/shopBattleStart：排队 BATTLE 并把商店转为战后零价拾取状态。
     pub(super) fn rlv2_shop_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_SHOP_BATTLE_START,
@@ -765,7 +744,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/readEndingChange：确认结局变化提示。
     pub(super) fn rlv2_read_ending_change(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_READ_ENDING_CHANGE,
@@ -777,7 +755,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/setPinned：设置/取消全局置顶主题。
     pub(super) fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: Option<&str>) -> ShardResult {
         self.commit_user_request_checked(
             uid, now, OP_RLV2_SET_PINNED,
@@ -791,7 +768,6 @@ impl ShardWorker {
         )
     }
 
-    /// /rlv2/chooseInitialExploreTool：消费开局探索工具 pending。
     pub(super) fn rlv2_choose_initial_explore_tool(
         &mut self,
         uid: &str,

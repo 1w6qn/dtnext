@@ -1,23 +1,18 @@
-//! 邮箱独立于 PlayerState，分片负责原子提交领取标记、附件和收藏。
-//! MailReward 和 MailGet 的 type 用枚举名，邮件类型和路由用序号。
-//! 客户端元信息的创建时间字段为 createTime，邮件本体为 createAt。
+// 邮件元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// 邮件类型（客户端 MailFromInfo 枚举）。
 pub const TYPE_FROM_PERSON: &str = "FROM_PERSON";
 pub const TYPE_FROM_SYSTEM: &str = "FROM_SYSTEM";
 pub const TYPE_SURVEY: &str = "SURVEY";
 /// MailSenderData.SenderDict 中的罗德岛资源 ID，不是展示文案。
 pub const RHODES_ISLAND_SENDER_ID: &str = "rhodes_island";
 
-/// 缺省有效期（30 天），仅在模板声明 expireDays <= 0 时使用。
 pub const DEFAULT_EXPIRE_SECS: i64 = 30 * 24 * 3600;
 
-/// 邮件附件条目（客户端 MailReward / 领取响应 MailGet 同形）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailReward {
     #[serde(rename = "type", alias = "itemType")]
@@ -134,7 +129,6 @@ fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::E
     })
 }
 
-/// 配置给指定收藏邮件的附加展示数据，对应原生 MailArchiveItemData。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailArchiveItem {
@@ -234,7 +228,6 @@ impl MailItem {
         })
     }
 
-    /// 是否仍有未领取的附件（决定「删除已读邮件」时能否删）。
     pub fn has_attachment(&self) -> bool {
         self.items.iter().any(|item| item.count > 0) && self.receive_at == -1
     }
@@ -244,7 +237,6 @@ impl MailItem {
         self.expire_at > 0 && self.expire_at <= now
     }
 
-    /// 按种子模板生成一封邮件；mailId 由调用方分配（分片侧用全局单调计数器）。
     pub fn from_template(uid: &str, mail_id: i64, template: &MailTemplate, now: i64) -> Self {
         let expire_at = if template.expire_at > 0 {
             template.expire_at
@@ -276,7 +268,6 @@ impl MailItem {
     }
 }
 
-/// 原生问卷邮件视图；没有普通邮件的 mailId/items/collectionId。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SurveyItem {
@@ -295,7 +286,6 @@ pub struct SurveyItem {
     pub platform: i64,
 }
 
-/// 邮件元信息（客户端 Torappu.MailMetaInfo）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailMetaInfo {
@@ -317,7 +307,6 @@ pub struct MailMetaInfo {
     pub ty: String,
 }
 
-/// 邮件模板（种子文件里的一条；写入邮箱时补齐 mailId/uid/createAt/receiveAt）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailTemplate {
@@ -333,7 +322,6 @@ pub struct MailTemplate {
     pub subject: String,
     #[serde(default)]
     pub content: String,
-    /// 有效天数（<= 0 时用 DEFAULT_EXPIRE_SECS）。
     #[serde(default)]
     pub expire_days: i64,
     /// 绝对过期时间戳（> 0 时优先于 expire_days；供种子/运营直接给出日期）。
@@ -363,11 +351,9 @@ pub struct MailState {
 
 #[derive(Debug, Clone, Default)]
 pub struct MailClaim {
-    /// 本次领取的 (mailId, receiveAt)。
     pub claims: Vec<(i64, i64)>,
     /// Type is part of the identity on legacy inboxes. Include only requested ordinary mail.
     pub batch_rows: Vec<(String, i64, &'static str)>,
-    /// 待发放附件（按邮件顺序拼接，未合并）。
     pub items: Vec<MailReward>,
 }
 
@@ -422,8 +408,7 @@ fn attachment_expiry(
             .ok_or_else(|| RuleError::internal("邮件附件的寻访券缺少有效配置或期限"))?;
         return Ok(Some(expiry));
     }
-    // 邮件没有逐项期限，不能把信件有效期当作理智药时长。
-    // 次生预案专用包在通用发奖中直接展开，不会写入消耗品实例。
+    // 信件有效期不能当作理智药时长。次生预案专用包会直接展开，不生成消耗品实例。
     let immediate_pack = kind == "ITEM_PACK" && id == crate::halfidle::ELITE_PACK;
     if !immediate_pack
         && (dtnext_rules_core::item::is_consumable_type(kind)
@@ -452,7 +437,6 @@ impl MailItem {
     }
 }
 
-/// 分片传入领取事务中的候选玩家；任何错误都不会提交附件或邮件收据。
 pub fn grant_claim_rewards(
     state: &mut dtnext_state::PlayerState,
     package: &dtnext_data::Package,
@@ -552,7 +536,6 @@ impl MailState {
         (meta, from, until)
     }
 
-    /// 邮件列表：仅按该邮件类型对应的 id 列表匹配（三列表都为空 → 空列表）。
     pub fn mailbox(
         &self,
         uid: &str,
@@ -571,7 +554,6 @@ impl MailState {
             .unwrap_or_default()
     }
 
-    /// 领取单封邮件：未命中 / 已过期 / 已领取 → 空领取结果。
     pub fn receive(
         &mut self,
         uid: &str,
@@ -599,7 +581,6 @@ impl MailState {
         }
     }
 
-    /// 一键领取：按类别和 ID 过滤，跳过过期或已领取的邮件。
     pub fn receive_all(
         &mut self,
         uid: &str,
@@ -636,7 +617,6 @@ impl MailState {
         claim
     }
 
-    /// 一键删除已读/已领邮件；保留未读空信及未领取附件。
     pub fn remove_all_received(
         &mut self,
         uid: &str,
@@ -695,7 +675,6 @@ fn matches_filters(
     }
 }
 
-/// 解析种子字节（`{"mails": [...]}` 或裸数组）；配置库/文件同一条解析路径。
 pub fn load_seed_bytes(bytes: &[u8]) -> std::io::Result<Vec<MailTemplate>> {
     if let Ok(seed) = dtnext_json::from_slice::<MailSeed>(bytes) {
         return Ok(seed.mails);

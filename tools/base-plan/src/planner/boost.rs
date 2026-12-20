@@ -1,5 +1,3 @@
-//! 无人机候选、预算分配与加速收益。
-
 use std::collections::BTreeSet;
 
 use anyhow::Result;

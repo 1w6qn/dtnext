@@ -1,11 +1,3 @@
-//! 回溯（retro）域：事相结晶解锁插曲、回溯轨迹奖励、复刻通关奖励补领。
-//!
-//! 依据官方 retro_table 与客户端 Retro* DTO / StageDataUtil / ItemUtil：
-//! - unlockRetroBlock：只允许官方已开放块，消耗 RetroUnlockCost 个事相结晶并置 locked=0/open=1；
-//! - getRetroTrailReward：按 retro_table.RetroTrailList[retroId].TrailRewardList 找奖励，
-//!   普通关二/三星计 2/3，突袭关完成计 1；PLAYED 不计星。校验开放时间、块开放与唯一奖励余量，
-//!   已领（兼容数字与布尔标记）幂等；
-//! - getRetroPassReward：按原生待领权限、关联复刻与活动时间校验；缺失权威奖励内容时保留权限。
 use dtnext_data::Package;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
@@ -15,23 +7,18 @@ use dtnext_state::PlayerState;
 
 use crate::{GrantedItem, RuleError};
 
-/// 回溯表名。
 pub use dtnext_rules_core::tables::RETRO_TABLE;
-/// 回溯表根记录类名（顶层标量：InitRetroCoin / RetroCoinPerWeek / RetroUnlockCost 等）。
 pub use dtnext_rules_core::tables::RETRO_ROOT_CLASS;
-/// 轨迹奖励容器字段。
 pub const RETRO_TRAIL_LIST: &str = "RetroTrailList";
 
 const DEFAULT_UNLOCK_COST: i64 = 1;
 
-/// 解锁插曲的结果。
 #[derive(Debug, Clone)]
 pub struct RetroUnlockOutcome {
     pub unlocked: bool,
     pub coin: i64,
 }
 
-/// 读解锁成本（缺表回退 1）。
 pub fn retro_unlock_cost(package: &Package) -> i64 {
     package
         .root_record(RETRO_TABLE, RETRO_ROOT_CLASS)
@@ -40,7 +27,6 @@ pub fn retro_unlock_cost(package: &Package) -> i64 {
         .unwrap_or(DEFAULT_UNLOCK_COST)
 }
 
-/// 解锁一个回溯插曲（消耗事相结晶）。
 pub fn unlock_retro_block(
     state: &mut PlayerState,
     package: &Package,
@@ -148,7 +134,6 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i6
     }
 }
 
-/// 取轨迹奖励定义：(starCount, itemId, count, typeName)。
 fn trail_reward(
     package: &Package,
     retro_id: &str,
@@ -178,7 +163,6 @@ fn trail_reward(
     None
 }
 
-/// 读轨迹关卡列表（retro_table.RetroTrailList[retroId].StageList）。
 fn trail_stages(package: &Package, retro_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Some(record) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
@@ -324,8 +308,6 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
     }
 }
 
-/// Claim only currently earned side-story Record Restoration rewards.
-/// Counts newly recorded receipts, including already-owned unique rewards.
 pub fn claim_earned_retro_trails(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<usize, RuleError> {
@@ -397,7 +379,6 @@ pub struct RetroTrailRewardOutcome {
     pub push_messages: Vec<serde_json::Value>,
 }
 
-/// 领取一个回溯轨迹奖励；未达标/已领/未知奖励回空列表。
 pub fn retro_trail_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -448,7 +429,6 @@ pub fn retro_trail_reward(
             push_messages: Vec::new(),
         }
     } else {
-        // 家具包按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
         let restored = grant_restore_reward(&mut draft, package, now, reward.clone())?;
         RetroTrailRewardOutcome {
             items: restored.items.into_iter().map(|item| item.to_json()).collect(),
@@ -462,5 +442,4 @@ pub fn retro_trail_reward(
     Ok(outcome)
 }
 
-/// 历史复刻通关奖励补领，rewardPerm 记录尚未消费的领取权限。
 pub use super::retro_pass::retro_pass_reward;

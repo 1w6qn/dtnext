@@ -1,12 +1,3 @@
-//! 外部进程内存访问（Windows）：不注入，用 `OpenProcess` + `ReadProcessMemory` /
-//! `WriteProcessMemory` 直接读写目标进程。
-//!
-//! 面向的典型用法：
-//! - `ProcessMemory::open(pid)` 打开进程并枚举模块；
-//! - `game_module("GameAssembly.dll")` 拿运行时基址；
-//! - `read_at(module_base + rva, len)` / `write_at(...)` 读写具体地址；
-//! - 字段读写 = 离线算出的 `fieldOffset` + 对象地址，见 [`ProcessMemory::read_field`]。
-
 use crate::{Error, Result};
 #[cfg(windows)]
 use std::fmt;
@@ -63,7 +54,6 @@ mod imp {
         fn GetLastError() -> u32;
     }
 
-    /// 目标进程里的一个已加载模块。
     #[derive(Debug, Clone)]
     pub struct ProcessModule {
         pub name: String,
@@ -71,7 +61,6 @@ mod imp {
         pub size: u32,
     }
 
-    /// 通过 `OpenProcess` 拿到的目标进程句柄与模块表。
     pub struct ProcessMemory {
         pid: u32,
         handle: Handle,
@@ -105,7 +94,6 @@ mod imp {
     }
 
     impl ProcessMemory {
-        /// 打开进程并枚举模块。`writable` 为真时还会申请写权限。
         pub fn open(pid: u32, writable: bool) -> Result<ProcessMemory> {
             let mut access = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
             if writable {
@@ -133,7 +121,6 @@ mod imp {
             &self.modules
         }
 
-        /// 按名字（大小写不敏感）找模块。
         pub fn module(&self, name: &str) -> Option<&ProcessModule> {
             self.modules
                 .iter()
@@ -237,7 +224,6 @@ mod imp {
             self.read_at(object + field_offset as u64, value_size)
         }
 
-        /// 写字段，语义与 [`ProcessMemory::read_field`] 对称。
         pub fn write_field(&self, object: u64, field_offset: i32, bytes: &[u8]) -> Result<usize> {
             if field_offset < 0 {
                 return Err(Error::Io {

@@ -1,12 +1,9 @@
-//! 技能专精和完成后的响应。
-
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
 use dtnext_contract::response;
 use dtnext_data::Package;
 
 impl PlayerWorker {
-    /// /building/upgradeSpecialization（规则拒绝时返回空 delta，状态不变）。
     pub(crate) fn upgrade_specialization_response(
         &mut self,
         now: i64,
@@ -53,7 +50,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_specialization_body))
     }
 
-    /// /building/completeUpgradeSpecialization（规则拒绝时返回空 delta）。
     pub(crate) fn complete_upgrade_specialization_response(
         &mut self,
         now: i64,

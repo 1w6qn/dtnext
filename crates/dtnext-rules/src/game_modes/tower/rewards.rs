@@ -301,8 +301,6 @@ fn cleared_layers(root: &Value) -> i64 {
     })
 }
 
-/// Personal bests and their authored first-clear rewards for a fresh template.
-/// No run, battle report, squad conditions, or no-assist record is created.
 pub(crate) fn seed_template_milestones(
     state: &mut PlayerState,
     package: &Package,

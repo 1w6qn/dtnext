@@ -9,10 +9,11 @@ pub(super) struct Guide {
     pub(super) projections: usize,
 }
 
-// 只用在前一班实际结算后已恢复的候补。八成班长是候补筛选阈值，实际消耗由规则重算。
+// 候补只按估算心情筛选，实际消耗由规则结算。
 fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &mut Vec<Action>) {
-    let duration =
+    let shift_ap =
         (shift.end - shift.start) as f64 * rules::mood::MOOD_AP_PER_POINT as f64 / 3600.0;
+    let minimum_relief_ap = shift_ap * 0.8;
     let mut busy = BTreeSet::new();
     for r in model.rooms.iter().filter(|r| r.kind != "DORMITORY") {
         busy.extend(room_ids(state, &r.id));
@@ -44,7 +45,7 @@ fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &m
                 || state
                     .get_f64(&["building", "chars", &id.to_string(), "ap"])
                     .unwrap_or_default()
-                    < duration * 0.8
+                    < minimum_relief_ap
             {
                 replace.push(pos);
             }
@@ -61,7 +62,7 @@ fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &m
             if state
                 .get_f64(&["building", "chars", &key, "ap"])
                 .unwrap_or_default()
-                < duration * 0.8
+                < minimum_relief_ap
             {
                 continue;
             }
@@ -389,9 +390,7 @@ impl Guide {
                 }
             }
         }
-        // Order queues and partial batches belong to slots, not to workers.
-        // Exchange complete crews to test those timing differences without
-        // inventing orders or altering the configured settlement policy.
+        // 队列和未完工批次留在原房间，整队对调也会改变结算时机。
         if base.len() == 2 && limit >= 12 {
             let floors = lines.len() + (limit / 3).min(12);
             let mut sample = opening.state.fork();
@@ -856,9 +855,7 @@ impl Guide {
                 }
             }
         }
-        // Follow the current feasible witness, not only the heuristic's
-        // opening mixture. A recipe can change the whole settlement even when
-        // the staffing projection is identical (stock and partial batches).
+        // 即使换人后的速度相同，配方也会改变库存和在制进度。
         let recipe_budget = limit.div_ceil(2);
         let mut recipes = Vec::new();
         'recipes: for (period, actions) in base.iter().enumerate().rev() {

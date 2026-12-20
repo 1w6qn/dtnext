@@ -1,5 +1,3 @@
-//! Standard initial progress for newly created full-progress saves.
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
@@ -57,7 +55,6 @@ fn seed_hologram(state: &mut PlayerState, package: &Package, now: i64) -> Result
             state.set_i64(&status, 1)?;
         }
     }
-    // 'runes' tracks runes actually cleared; only the native claim is run.
     for season in tables.playable_seasons(state, now) {
         for (kind, senior, required) in [
             (0, false, tables.junior_reward_medals()),
@@ -127,13 +124,10 @@ fn seed_campaign(state: &mut PlayerState, package: &Package, now: i64) -> Result
         if kind != Training && state.get_i64(&sweep_path).unwrap_or(0) < kills {
             state.set_i64(&sweep_path, kills)?;
         }
-        // Break rewards only apply the one-time ladder and its weekly cap
-        // increase. They never add this week's earned Orundum or use a card.
+        // 突破奖励只提高周上限，不增加本周已获得的合成玉。
         campaign::break_reward(state, package, now, &stage, &[])?;
     }
-    // The separate rotation milestones award only the permanent cap increase.
     campaign::settle_earned_ex_missions(state, package, now)?;
-    // Ordinary refresh computes availability; no weekly contribution is minted.
     campaign::refresh(state, package, now)?;
     Ok(())
 }

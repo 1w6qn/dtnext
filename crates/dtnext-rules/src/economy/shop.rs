@@ -1,6 +1,4 @@
-//! 商店列表与购买状态投影（客户端 2.7.71）。
-//! shop 配置分区提供售价与商品，shop_client_table 补充展示和解锁条件。
-//! shop-schedule.json 选择生成器及窗口，不顺延过期商品。GP 沿用客户端拼写 condtionTriggerGroup。
+// GP 分组沿用客户端字段拼写 condtionTriggerGroup。
 
 use std::collections::HashMap;
 
@@ -17,7 +15,6 @@ use crate::{ConfigBlobs, RuleError};
 
 mod low_local;
 
-/// 皮肤表/容器（过滤 SkinGoodList 中不存在的 skinId）。
 pub use dtnext_rules_core::character::{SKIN_TABLE, SKINS_CONTAINER as SKIN_CONTAINER};
 /// GP 礼包目录（内容包 `shop_client_table`）：只提供 goodId/展示名/条件类型，无价格/items。
 const SHOP_GP_CONTAINER: &str = "ShopGPDataDict";
@@ -53,7 +50,6 @@ pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
     }
 }
 
-/// 启动时加载、各分片共享的只读售卖表。
 #[derive(Debug, Clone, Default)]
 pub struct ShopTables {
     low: Value,
@@ -74,7 +70,6 @@ pub struct ShopTables {
 }
 
 impl ShopTables {
-    /// 缺失的货单按空表处理，非法数据报错。加载时剔除异常现金礼包。
     pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
@@ -111,7 +106,6 @@ impl ShopTables {
         })
     }
 
-    /// 静态售卖表视图（写端点按 goodId 查商品用；未识别种类返回空对象）。
     pub(crate) fn table(&self, kind: ShopListKind) -> &Value {
         match kind {
             ShopListKind::Low => &self.low,
@@ -172,7 +166,6 @@ impl ShopTables {
         out
     }
 
-    /// 已加载的售卖表份数（诊断用）。
     pub fn loaded_lists(&self) -> usize {
         [
             &self.low,
@@ -210,8 +203,7 @@ impl ShopTables {
         let Some(snapshot_goods) = self.social.get("goodList").and_then(Value::as_array) else {
             return out;
         };
-        // 玩家快照里的合同和账号进度不构成目录。合同占第一栏，
-        // 其余栏仍使用原普通商品 ID、价格和物品；缺项不造货。
+        // 玩家快照只能补普通商品，不能用其中的合同和进度生成兑换目录。
         let remaining_slots = crate::credit_shop::shelf_slots(package).saturating_sub(goods.len());
         goods.extend(
             snapshot_goods
@@ -231,7 +223,6 @@ impl ShopTables {
         out
     }
 
-    /// 列表响应体（不含 playerDataDelta，由调用方合并）。
     pub fn list_body(
         &self,
         kind: ShopListKind,
@@ -251,7 +242,6 @@ impl ShopTables {
                 out
             }
             ShopListKind::High | ShopListKind::Classic => {
-                // Keep upcoming goods, but don't clone expired rows simply to discard them.
                 let mut out = copy_good_list(self.table(kind), |rows| {
                     rows.iter()
                         .filter(|row| !good_window_ended(row, now))
@@ -297,7 +287,6 @@ impl ShopTables {
                 let mut blindboxes = Vec::new();
                 if let Some(rows) = self.skin.get("gachaGoodList").and_then(Value::as_array) {
                     for row in rows.iter().filter(|row| crate::shop_buy::blindbox_open(package, row, now)) {
-                        // 重复商品先不上架；展示和购买都按同一目录。
                         if rows.iter().filter(|other| other["goodId"] == row["goodId"]).count() != 1 {
                             continue;
                         }
@@ -338,7 +327,6 @@ impl ShopTables {
             }
             ShopListKind::Social => self.social_list(package, state, now),
             ShopListKind::VoucherSkin => {
-                // This response only carries goodList; do not clone the rest of the skin catalogue.
                 let goods = match self.skin.get("goodList") {
                     Some(Value::Array(rows)) => Value::Array(skin_goods(
                         rows, package, self.generator(kind) == ShopGenerator::VoucherSkins,
@@ -483,10 +471,7 @@ impl ShopTables {
         out
     }
 
-    /// GP 礼包是否可下发/可购买（列表与购买共用，保证两侧口径一致）。
-    ///
-    /// `sub` 是存档分档键（weekly/monthly/monthlySub/level/oneTime/choose）：周期组还要过组窗口；
-    /// 等级包按存档 `status.level`；月卡要求 goodId 等于内容包根字段（它不在 ShopGPDataDict）。
+    // 月卡不在 ShopGPDataDict 中，商品 ID 取自内容包根字段。
     pub fn gp_pack_sellable(
         &self,
         package: Option<&Package>,
@@ -551,7 +536,6 @@ impl ShopTables {
         }
     }
 
-    /// `getGoodPurchaseState`：按请求 goodIdMap 的 7 个桶逐 goodId 判 1（可买）/-1（已购/限购）。
     pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>) -> Value {
         let mut result = Map::new();
         if let Some(map) = good_id_map.and_then(Value::as_object) {
@@ -595,19 +579,9 @@ impl ShopTables {
         }
         json!({ "result": Value::Object(result) })
     }
-
-
 }
 
-/// 现金礼包是否可售（fail-closed 校验，加载期过滤 + 购买前复核共用）。
-///
-/// 官方档位（PRTS 采购中心「源石交易所」充值表，2026-11 实读）：
-/// `￥6=1(+2)、￥30=6(+6)、￥98=20(+20)、￥198=40(+40)、￥328=66(+66)、￥648=130(+130)`；
-/// 非首充为 `diamondNum + plusNum`（￥30=6+1=7、￥98=20+4=24……）。因此：
-/// - `diamondNum` 是单档基础量，官方最大 130；夹具里的 `CS_6 diamondNum=99999`
-///   （doubleCount 也是 99999、「给你们的小礼物」）是测试礼包，必须不可售；
-/// - `doubleCount` 是**首充总量**（￥30 档 12 = 6+6，而不是 6+6+1），只允许 0（无首充翻倍）、
-///   `2*diamondNum`，或 6 元档已知特例（官方 1+2=3、数据 CS_1 `diamondNum=1,doubleCount=3`）。
+// PRTS「源石交易所」的 doubleCount 是首充总量。6 元档为 1+2，其余翻倍档为基础量的两倍。
 pub(crate) fn cash_good_sellable(good: &Value) -> bool {
     let diamonds = good.get("diamondNum").and_then(value_i64).unwrap_or(0);
     let plus = good.get("plusNum").and_then(value_i64).unwrap_or(0);
@@ -633,14 +607,12 @@ pub(crate) fn cash_good_sellable(good: &Value) -> bool {
     true
 }
 
-/// JSON 整数（整数或整值浮点）。
 fn value_i64(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_f64().map(|f| f.round() as i64))
 }
 
-/// 现金礼包表：剔除不可售的异常/测试条目（`goodList` 里逐项过滤，其余字段不动）。
 fn sanitize_cash_goods(cash: &mut Value) {
     let Some(goods) = cash.get_mut("goodList").and_then(Value::as_array_mut) else {
         return;
@@ -731,7 +703,6 @@ fn good_window_ended(good: &Value, now: i64) -> bool {
         .is_some_and(|end| end > 0 && now > end)
 }
 
-/// 列表投影：过滤掉窗口未开始/已结束的商品（`goodList` 不存在的形状原样返回）。
 fn retain_open_goods(value: &mut Value, now: i64) {
     retain_open_array(value, "goodList", now);
 }
@@ -772,7 +743,6 @@ fn ensure_gp_group(value: &mut Value, key: &str) {
     }
 }
 
-/// GP 对象时间窗：官方载荷用 `startDateTime/endDateTime`（-1/0 表示无期限）。
 fn gp_window_open(value: &Value, now: i64) -> bool {
     if let Some(start) = value.get("startDateTime").and_then(value_i64) {
         if start > 0 && now < start {
@@ -861,9 +831,7 @@ fn level_gp_series(pack: &Value) -> Option<bool> {
     }
 }
 
-/// GP 目录校验：goodId 必须在内容包 `ShopGPDataDict`；月卡 goodId 由根字段单独指定。
-///
-/// 内容包未加载时无法校验（纯静态降级/单测），保持旧行为放行。
+// 内容包缺失时允许使用静态目录，加载后须核对 GP 商品 ID。
 fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
     let Some(package) = package else {
         return true;
@@ -880,7 +848,6 @@ fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
     monthly_sub_good_id(Some(package)).is_some_and(|known| known == good_id)
 }
 
-/// 内容包根字段 `ShopMonthlySubGoodId`（月卡 goodId 的唯一权威来源）。
 pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     let package = package?;
     let root = package.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
@@ -1001,7 +968,6 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
     }
 }
 
-/// 直接从只读目录构造可见行；其他字段和未知形状保持原样。
 fn copy_good_list(table: &Value, mut project: impl FnMut(&[Value]) -> Vec<Value>) -> Value {
     let Some(fields) = table.as_object() else { return table.clone() };
     Value::Object(fields.iter().map(|(key, value)| {
@@ -1066,8 +1032,7 @@ fn add_furni_image_lists(value: &mut Value) {
     }
 }
 
-/// 一次扫描列表所需的已购 ID 和最高数量；顶层 info 优先，GP 分档共用同一口径。
-/// 只要有 ID 就算已购（即便 count 缺失、为零或为负），与购买状态投影保持一致。
+// 购买记录只要有 ID 就算已购，count 缺失或非正也不例外。
 fn purchase_counts<'a>(history: Option<&'a Value>) -> HashMap<&'a str, i64> {
     let mut counts = HashMap::new();
     let Some(map) = history.and_then(Value::as_object) else { return counts };
@@ -1092,7 +1057,6 @@ fn purchase_counts<'a>(history: Option<&'a Value>) -> HashMap<&'a str, i64> {
     counts
 }
 
-/// 存档某商店某 goodId 的已购次数（GP 嵌套分档时取各档最大值）。
 pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) -> i64 {
     let Some(node) = state.get(&["shop", store]) else {
         return 0;

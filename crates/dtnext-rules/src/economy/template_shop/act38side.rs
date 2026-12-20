@@ -95,7 +95,6 @@ fn project_order(
     Ok(state.set_value(path, Value::Object(progress))?)
 }
 
-/// 将埃拉托的最高兑换档位投影到各商店的原生 progressInfo。
 pub fn refresh_firework_exchange(state: &mut PlayerState) -> Result<bool, crate::RuleError> {
     let order = erato_order(state);
     if order == 1 {

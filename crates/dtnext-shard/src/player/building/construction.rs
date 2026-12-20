@@ -1,5 +1,3 @@
-//! 设施建造、升降级、回收与宿舍归属。
-
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
 use dtnext_contract::response;
@@ -34,7 +32,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::boost_recycle_room_body))
     }
 
-    /// /building/setPrivateDormOwner —— 未知宿舍/缺 id 时返回空 delta（200）。
     pub(crate) fn set_private_dorm_owner_response(
         &mut self,
         slot_id: &str,
@@ -69,7 +66,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::clean_room_slot_body(i64::from(outcome.is_some()), part.as_bytes())))
     }
 
-    /// /building/upgradeRoom → 升级房间，响应 {playerDataDelta}。
     pub(crate) fn upgrade_room_response(
         &mut self,
         now: i64,
@@ -106,7 +102,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::upgrade_room_body(labor_failure, part.as_bytes())))
     }
 
-    /// /building/completeUpgradeRoom → 完成建造/升级，响应 {playerDataDelta}（HTTP 202）。
     pub(crate) fn complete_upgrade_room_response(
         &mut self,
         now: i64,
@@ -167,7 +162,6 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::degrade_room_body(&payback, part.as_bytes())))
     }
 
-    /// /building/buildRoom → 建造房间，响应 {playerDataDelta}。
     pub(crate) fn build_room_response(
         &mut self,
         now: i64,

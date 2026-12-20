@@ -1,5 +1,3 @@
-//! 活动结算的消耗品实例：只发内容包 RewardList 中的奖励，不从本地期限规则补造奖励。
-
 use std::collections::{hash_map::Entry, HashMap};
 
 use dtnext_data::Package;
@@ -53,8 +51,7 @@ impl ActivityExpiries {
         let bytes = package.rule_data(RULES_FILE).unwrap_or(DEFAULT_RULES);
         let entries: Vec<ExpiryBinding> =
             dtnext_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        // ItemTimeLimit 是 int 值字典，没有可按行解码的记录。只在编译规则时枚举，
-        // 保留缺索引与空索引的区别，结算不分配键列表。
+        // ItemTimeLimit 是整数值字典，无法按行解码。须区分索引缺失和空索引。
         let timed_items = package
             .keys(ITEM_TABLE, "ItemTimeLimit")
             .ok_or("物品期限索引未加载")?;

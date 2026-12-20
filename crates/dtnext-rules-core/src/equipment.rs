@@ -1,5 +1,3 @@
-//! 干员模组目录与解锁条件。
-
 use dtnext_data::{Package, Record};
 
 use crate::tables::UNIEQUIP_TABLE as TABLE;

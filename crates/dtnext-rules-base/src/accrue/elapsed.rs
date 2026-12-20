@@ -143,8 +143,7 @@ fn advance_interval(
     Ok(true)
 }
 
-/// Advance facility work on a staged save, then translate the local timer anchors back to
-/// the live clock. Account-day effects and shared clue exchange keep real business time.
+/// 快进只平移房间计时，账号日界和共享线索交流仍按真实业务时间结算。
 #[allow(clippy::too_many_arguments)]
 pub fn fast_forward_work(
     state: &mut PlayerState,
@@ -255,7 +254,6 @@ fn mood(state: &mut PlayerState, key: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// 当前速率下下一次心情状态或暖机档位变化的业务秒。
 pub fn next_skill_boundary(
     state: &mut PlayerState,
     cursor: i64,
@@ -515,8 +513,7 @@ fn advance_labor(
     let public = labor.get("processPoint");
     let public_point = public.and_then(Value::as_f64).filter(|point| (0.0..period).contains(point));
     let known_anchor = last.is_finite() && last > 0.0;
-    // An imported native save can start with only completed base-work seconds.
-    // Once the private fraction exists, it alone drives natural recovery.
+    // 原生存档可能只有已完成的基础工时，建立私有小数进度后以它为准。
     let previous = if private.is_none() && known_anchor {
         public_point.unwrap_or(0.0) / period
     } else {
@@ -543,8 +540,7 @@ fn advance_labor(
     let point = work - whole * period;
     let remainder = point / period;
     ext_set(state, LABOR_PROGRESS, Value::from(remainder))?;
-    // This is a public projection at the same anchor, even at full stock.
-    // Leave unrecognized imported wire values intact rather than guessing their unit.
+    // 满库也要投影同一时刻的进度，单位不明的导入值保持原样。
     if known_anchor
         && (private.is_none() || private_number.is_some_and(|fraction| (0.0..1.0).contains(&fraction)))
         && (public.is_none() || public_point.is_some())

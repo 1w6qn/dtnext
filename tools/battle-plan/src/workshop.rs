@@ -1,4 +1,3 @@
-//! Post-search review and single-step edits. Never mutate the source plan.
 use super::{Solved, board_map, load_plan, micros, write_new};
 use crate::{Catalog, End, FPS, Facing, Plan, Stage, World, flow::Budget};
 use anyhow::{Context, Result, bail, ensure};

@@ -1,5 +1,3 @@
-//! 集成战略更新期委托与月度队伍报酬。
-
 use super::*;
 use dtnext_rules_core::reward::{RewardBundle};
 

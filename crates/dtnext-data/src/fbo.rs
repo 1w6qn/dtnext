@@ -1,5 +1,3 @@
-//! 内容包 FlatBuffers 的字节读取。字段槽位是 vtable 的字节偏移。
-
 fn word<const N: usize>(buf: &[u8], pos: usize) -> Option<[u8; N]> {
     buf.get(pos..)?.get(..N)?.try_into().ok()
 }

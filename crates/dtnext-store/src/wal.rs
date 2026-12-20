@@ -1,15 +1,4 @@
-//! 分片持久化：结果日志（WAL）与启动恢复。
-//!
-//! 目录布局（每个分片一个子目录）：
-//!
-//!   <log_dir>/shard-<id>/
-//!     wal-<first_seq>.log   结果日志（DTL3 帧，追加写）
-//!
-//! 一致性语义：
-//! - 位于内存中的玩家，每个改变状态的操作先写 WAL（write-ahead），再改状态；
-//! - 快照 seq=S 表示"包含所有 seq<S 的 WAL 记录对应的状态"；写完快照后删除被覆盖的
-//!   WAL 文件，并从 seq=S 开新文件；
-//! - 启动按帧校验 WAL，按 uid 保存 seq>=S 的记录位置；玩家首次访问时读取并重放自己的尾部记录；
+//! 分片快照水位是下一条待应用的序号。玩家可单独提前落库，恢复时还须核对各自的基线。
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -23,7 +12,6 @@ use anyhow::{bail, ensure, Context, Result};
 const LOG_MAGIC: &[u8; 8] = b"DTL3HDR1";
 const WAL_HEADER_LEN: usize = 44;
 
-/// 一条 WAL 记录。
 #[derive(Debug, Clone)]
 pub struct Record {
     pub seq: u64,
@@ -251,7 +239,6 @@ fn scan_wal(path: &Path, start: u64, last_segment: bool, mode: Scan<'_>) -> Resu
     })
 }
 
-/// 列出目录下所有 WAL 文件，按起始序号升序。
 fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -280,8 +267,7 @@ fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(files)
 }
 
-/// Read-only vnext preflight. Reject every old segment, even if a checkpoint
-/// would otherwise cover it; never truncate or remove an unsupported generation.
+/// 预检覆盖所有段，不能因快照已覆盖而跳过格式检查。
 pub fn validate_directory_format(dir: &Path) -> Result<()> {
     for (_, path) in list_wal_files(dir)? {
         let mut file = File::open(&path)?;
@@ -292,9 +278,7 @@ pub fn validate_directory_format(dir: &Path) -> Result<()> {
     }
     Ok(())
 }
-/// Validate semantic payloads without opening a writer or repairing a tail.
-/// This also checks covered records, so unsupported generations cannot be
-/// silently discarded simply because a checkpoint happens to cover them.
+/// 只读预检也校验已被快照覆盖的记录，不能修复尾帧。
 pub fn validate_directory_records(dir: &Path, validate: impl Fn(&Record) -> Result<()>) -> Result<()> {
     let mut files = list_wal_files(dir)?.into_iter().peekable();
     while let Some((first, path)) = files.next() {
@@ -303,7 +287,6 @@ pub fn validate_directory_records(dir: &Path, validate: impl Fn(&Record) -> Resu
     }
     Ok(())
 }
-/// 单条记录写入后的持久化级别。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppendDurability {
     Flush,
@@ -395,7 +378,6 @@ fn rollback_append(file: &File, valid_bytes: u64, attempted_end: u64) -> std::io
     file.sync_all()
 }
 
-/// WAL 追加器（单文件、单线程）。
 pub struct WalWriter {
     path: PathBuf,
     file: Option<File>,

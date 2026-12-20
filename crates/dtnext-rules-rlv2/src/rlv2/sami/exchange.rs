@@ -1,4 +1,3 @@
-//! 萨米「失与得」的选择、交换档位及场景回执。
 use super::super::*;
 
 const EXCHANGE: &[&str] = &["rlv2", "run", "sami", "exchange"];

@@ -1,5 +1,4 @@
-//! DoctorateTs 3ab8fff6，app/game/modules/roguelike/data/blackstream-data.ts。
-//! 路标档案馆构造快照；保留模板顺序及 sourceId。坐标按客户端节点 ID（x*100+y）编码。
+//! 路标档案馆构造快照经 DoctorateTs 3ab8fff6 整理，保留模板顺序和 sourceId。
 
 use super::*;
 

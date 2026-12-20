@@ -1,22 +1,5 @@
-//! 信赖气泡 add < 0 才为空，零值也可领取。消费后重置 add=-1、ts=0。
-//! 官服 syncData_res_1004 与 gainAllIntimacy_res_1068 中五名助理均按 add 增加信赖。
-//! 同步 troop.chars 和 charGroup 时保留导入档超上限的信赖，私人宿舍需双向关联。
-//!
-//! 气泡生成（时钟载荷 v40 起，`building.favorBubblesSince` 标记）按 PRTS《信赖值》：
-//! - normal：每日 04:00；按全部宿舍氛围总值，单次上限 100；
-//! - assist：每日 04:00/16:00；`building.assist[0]` 为中枢副手按全部宿舍总值、上限 500，
-//!   `[1..]` 为楼层副手（B1→B4，按布局楼层解锁顺序）按该层宿舍氛围，单间上限 125；
-//! - private：每日 04:00/16:00；按所属活动室氛围，单次上限 125；
-//! - 未领取的气泡在下一次同种生成时覆盖；生成只写 add/ts，不直接改 favorPoint。
-//!
-//! 官服活动室氛围 3000 对应 93，符合 floor(氛围 / 32)。普通和副手只有封顶样本，
-//! 共用此换算仍属推断。
-//!
-//! 一手证据：2.7.71 C# PlayerBuildingCharBubble.cs / PlayerBuildingChar.cs；
-//! 2.7.91 本机 IsEmpty RVA 0x2263960（mov eax,[rcx+0x10]; shr eax,31; ret）；
-//! 真实导入档 DoctorateTs/data/user/databases/1.json（add=-1/正数及独立三类气泡；
-//! 活动室 3000→93、5000→125，楼层副手 125、中枢副手 500，ts 均为 16:00 本地边界）；
-//! PRTS《信赖值》r430483 与《控制中枢》r448307（气泡种类、刷新时间、上限与副手位解锁顺序）。
+//! 气泡 add < 0 才为空，零值也可领取。导入档中已超过上限的信赖须保留。
+//! 刷新时间、上限和副手顺序依据 PRTS《信赖值》r430483 与《控制中枢》r448307。
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,51 +13,42 @@ use serde_json::Value;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 
-/// 旧 WAL 的固定领取基准分母（参考实现 `basicFavorPerDay / 60`）。
 const FAVOR_PER_GAIN_DIVISOR: f64 = 60.0;
 
-/// 气泡生成游标（上次结算到的业务秒）；无标记时沿用旧的按时长累积。
 const BUBBLES: &[&str] = &["building", "favorBubblesSince"];
-/// 气泡点数 = floor(氛围 / 32)；32 由真实官服档活动室 3000→93 的唯一非封顶样本确定。
+/// 活动室唯一未封顶样本为氛围 3000 对应 93 点，普通和副手共用除数 32 仍属推断。
 const FAVOR_BUBBLE_DIVISOR: i64 = 32;
 const NORMAL_BUBBLE_CAP: i64 = 100;
 const ASSIST_MAIN_BUBBLE_CAP: i64 = 500;
 const ASSIST_FLOOR_BUBBLE_CAP: i64 = 125;
 const PRIVATE_BUBBLE_CAP: i64 = 125;
 
-/// 是否已切换到官服信赖气泡生成（旧 WAL 与旧档没有该标记，继续按时长累积）。
 pub fn favor_bubbles_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, BUBBLES).is_some()
 }
 
-/// 安装气泡生成并只从当前时刻起算；不追溯生成启用前已经过的刷新点。
-///
-/// 游标取 `now - 1`，使恰在 04:00/16:00 的首次同步仍能生成该边界的气泡。
+/// 游标从 now - 1 起算，使恰逢 04:00 或 16:00 的首次同步能生成当次气泡。
 pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, BUBBLES, now.saturating_sub(1)).map(|_| ())
 }
 
-/// 单次领取的信赖点数（`round(basicFavorPerDay / 60)`，下限 1）。
 pub fn intimacy_gain(basic_favor_per_day: i64) -> i64 {
     let value = (basic_favor_per_day.max(0) as f64 / FAVOR_PER_GAIN_DIVISOR).round() as i64;
     value.max(1)
 }
 
-/// 一次信赖写入的结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IntimacyOutcome {
     /// 新入口表示已消费气泡（含 add=0 或满信赖）；旧入口表示已固定发点。
     pub applied: bool,
     pub char_inst_id: i64,
     pub char_id: Option<String>,
-    /// 写入后的信赖点数。
     pub favor: f64,
     /// 本次增加的整数点数（新入口封顶后的不足 1 点部分不计，实际写入保留小数）。
     pub gain: i64,
     assist_reached_cap: bool,
 }
 
-/// 一次「全部信赖」领取的结果（按消费气泡数计数，含 add=0 或已达上限者）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AllIntimacyOutcome {
     pub normal: i64,
@@ -83,14 +57,12 @@ pub struct AllIntimacyOutcome {
     pub full_favor_assists: Vec<i64>,
 }
 
-/// 一次「助战信赖」写入的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AssistIntimacyOutcome {
     pub assist: i64,
     pub reached_cap: bool,
 }
 
-/// 一次「确认私人宿舍信赖」的结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PrivateDormIntimacyOutcome {
     pub applied: bool,
@@ -99,7 +71,6 @@ pub struct PrivateDormIntimacyOutcome {
     pub favor: i64,
 }
 
-/// 旧 WAL 专用信赖写入（`_addFavor`）：chars 与 charGroup 同步加，不封顶。
 pub fn add_favor(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -143,7 +114,6 @@ pub fn add_favor(
     }))
 }
 
-/// 旧 WAL 专用 `/building/gainIntimacy`：给单名干员加固定信赖。
 pub fn gain_intimacy(
     state: &mut PlayerState,
     basic_favor_per_day: i64,
@@ -163,7 +133,6 @@ pub fn gain_intimacy(
     }
 }
 
-/// 在岗干员实例 id（roomSlots.charInstIds，去重、只留正数）。
 fn staffed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     let mut out = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
@@ -187,7 +156,6 @@ fn staffed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     out
 }
 
-/// 助战干员实例 id（building.assist，去重、只留正数）。
 fn assist_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     let mut out = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
@@ -225,7 +193,6 @@ fn assist_slots(state: &mut PlayerState) -> Vec<(usize, i64)> {
         .collect()
 }
 
-/// 旧 WAL 专用 `/building/gainAllIntimacy`：在岗 + 助战干员各加固定信赖。
 pub fn gain_all_intimacy(
     state: &mut PlayerState,
     basic_favor_per_day: i64,
@@ -245,7 +212,6 @@ pub fn gain_all_intimacy(
     Ok(out)
 }
 
-/// 旧 WAL 专用 `/building/gainAssistIntimacy`：只给助战列表干员加固定信赖。
 pub fn gain_assist_intimacy(
     state: &mut PlayerState,
     basic_favor_per_day: i64,
@@ -260,7 +226,6 @@ pub fn gain_assist_intimacy(
     Ok(out)
 }
 
-/// 旧 WAL 专用 `/building/confirmPrivateDormIntimacy`：把指定干员信赖直接设为上限。
 pub fn confirm_private_dorm_intimacy(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -295,7 +260,6 @@ pub fn confirm_private_dorm_intimacy(
     Ok(out)
 }
 
-/// 消费一名干员的 normal 气泡；不影响同一干员的 assist/private。
 pub fn consume_intimacy(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -305,7 +269,6 @@ pub fn consume_intimacy(
     consume_bubble(state, package, char_inst_id, "normal", max_favor)
 }
 
-/// 消费指定干员的 assist 气泡；保留其他干员与同一干员的其他气泡。
 pub fn consume_assist_intimacy_for(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -321,8 +284,7 @@ pub fn consume_assist_intimacy_for(
     Ok(out)
 }
 
-/// 仅供旧 version=2 WAL：消费全部 assist 气泡，包括已换下的助理。
-/// 所有该版本日志检查点化且旧段不再保留后移除；正常单人请求使用带目标的入口。
+/// 一次消费全部副手气泡，包含已换下的副手。单人领取应使用带目标的入口。
 pub fn consume_assist_intimacy(
     state: &mut PlayerState,
     max_favor: i64,
@@ -336,7 +298,6 @@ pub fn consume_assist_intimacy(
     Ok(out)
 }
 
-/// 消费全部三类气泡；按各类实际消费数量构造客户端响应。
 pub fn consume_all_intimacy(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -374,7 +335,6 @@ pub fn consume_private_dorm_intimacy(
     consume_bubble(state, package, char_inst_id, "private", max_favor)
 }
 
-/// 仅枚举真实基建干员，按实例数字排序，保证批量消费和 WAL 重放顺序确定。
 fn building_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     let mut ids = state
         .object_keys(&["building", "chars"])
@@ -407,8 +367,7 @@ fn private_dorm_owner(state: &mut PlayerState, char_inst_id: i64) -> bool {
     })
 }
 
-// Resolve the current favor window before a client-visible claim. An empty claim
-// must not publish other operators' new bubbles or advance the window cursor.
+// 空领取不得推进游标或向客户端发布其他干员的新气泡。
 pub fn with_favor_claim_window<T>(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -431,10 +390,7 @@ pub fn with_favor_claim_window<T>(
     Ok(outcome)
 }
 
-/// 按已过去的重置点生成三类信赖气泡；返回写入（或刷新 ts）的气泡数。
-///
-/// 只保留最后一个 04:00 的 normal 与最后一个 04:00/16:00 的 assist/private：
-/// 期间未领取的同种气泡本来就会被依次覆盖，压缩生成不改变最终 add/ts。
+/// 未领取的同种气泡会被覆盖，只需补算最近一次对应的刷新点。
 pub fn accrue_favor_bubbles(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -539,7 +495,6 @@ fn total_dorm_comfort(state: &mut PlayerState) -> i64 {
         .sum()
 }
 
-/// 进驻任意设施（活动室除外）的干员；按槽位键排序保证实时与重放同序。
 fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
     let mut slots = state
         .object_keys(&["building", "roomSlots"])
@@ -602,8 +557,7 @@ fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
     owners
 }
 
-/// 楼层副手顺序对应的宿舍氛围：楼层从布局 `Storeys[]` 的地下楼层（B1→B4）按解锁等级排序，
-/// 与 PRTS《控制中枢》的副手位解锁顺序及客户端按楼层偏移取宿舍一致。
+/// 楼层副手按地下层解锁顺序对应 B1 到 B4 的宿舍。
 fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<i64, i64> {
     let ranks = layout_dorm_storey_rank(package);
     let mut slots = state
@@ -624,7 +578,6 @@ fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<
     comforts
 }
 
-/// 宿舍槽位 → 地下楼层序号（B1=0 … B4=3），取自内容包 `building_data.Layouts` 的唯一布局。
 pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
     let mut ranks = HashMap::new();
     let Some(layout_id) = package.keys(BUILDING_TABLE, "Layouts").and_then(|mut keys| {

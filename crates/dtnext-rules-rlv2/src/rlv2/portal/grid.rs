@@ -1832,7 +1832,6 @@ fn execute_route(
     let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
 
-    // 终点处理会写入事件序号、战斗私有状态等；候选状态失败时整体丢弃。
     let mut candidate = state.fork();
     if matches!(terminal, Terminal::Move) {
         use crate::rlv2::blackstream_relics::surprise;

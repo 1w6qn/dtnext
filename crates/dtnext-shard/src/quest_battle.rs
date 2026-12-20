@@ -1,5 +1,3 @@
-//! 普通关卡与活动共用的战斗提交。
-
 use super::*;
 use dtnext_rules::battle::continuous;
 use dtnext_rules::StandardBattleFinishOutcome;
@@ -162,5 +160,4 @@ impl ShardWorker {
         let part = self.take_player_delta_part(uid);
         Ok(ShardReply::plain(reply.body(push.as_deref(), &part)))
     }
-
 }

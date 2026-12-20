@@ -1,9 +1,6 @@
-//! 养成、社交、招募与基建事件对任务进度的影响。
-
 use super::*;
 use crate::squad::SquadSlot;
 
-/// 业务事实不携带任务模板名；模板映射和各进度表的顺序在这里决定。
 pub enum MissionEvent<'a> {
     SquadChanged(&'a [Option<SquadSlot>]),
     SanitySpent(i64),
@@ -33,9 +30,7 @@ impl MissionEvent<'_> {
     }
 }
 
-
-
-/// 事件：提升干员潜能（`BoostPotential` 分支 1 的门槛使用界面等级，非存档零基索引）。
+/// 潜能门槛使用界面等级，存档索引从零开始。
 pub fn on_boost_potential(
     state: &mut PlayerState,
     pkg: &Package,
@@ -91,33 +86,27 @@ fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> 
     char_profession(pkg, selected)
 }
 
-/// 事件：编队改名（`ChangeSquadName` 分支 0，每次 +1）。
 pub fn on_change_squad_name(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress_branch(state, pkg, MissionTemplate::ChangeSquadName, "0", 1)
 }
 
-/// 事件：编辑名片（`EditBusinessCard` 分支 0，每次 +1）。
 pub fn on_edit_business_card(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress_branch(state, pkg, MissionTemplate::EditBusinessCard, "0", 1)
 }
 
-/// 事件：设置基建助战位（`SetBuildingAssist` 分支 0，每次 +1）。
 pub fn on_set_building_assist(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress_branch(state, pkg, MissionTemplate::SetBuildingAssist, "0", 1)
 }
 
-/// 事件：发送线索（`SendClue` 分支 0，每次 +1）。
 pub fn on_send_clue(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     Ok(add_progress_branch(state, pkg, MissionTemplate::SendClue, "0", 1)?
         + advance_collection_branch(state, pkg, now, "SendClue", "0", 1)?)
 }
 
-/// 事件：访问好友基建（`VisitBuilding` 分支 0，每次 +1）。
 pub fn on_visit_building(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress_branch(state, pkg, MissionTemplate::VisitBuilding, "0", 1)
 }
 
-/// 事件：干员心情（基建 ap）恢复（`RecoverCharBaseAp` 分支 0，按恢复人数累加）。
 pub fn on_recover_char_base_ap(
     state: &mut PlayerState,
     pkg: &Package,
@@ -129,7 +118,6 @@ pub fn on_recover_char_base_ap(
     add_progress_branch(state, pkg, MissionTemplate::RecoverCharBaseAp, "0", count)
 }
 
-/// 按模板参数分支（`Param[0]`）推进进度：事件驱动型模板用。
 pub fn add_progress_branch(
     state: &mut PlayerState,
     pkg: &Package,
@@ -171,10 +159,6 @@ fn progress_recruit(
     })
 }
 
-/// 事件：商店购买成功。
-///
-/// 参考实现 `BuyShopItem` 分支语义：0 = LS/HS/ES 各计 1；1 = 信用商店（SOCIAL）计 1；
-/// 3 = 信用商店按花费的社交点累计。
 pub fn on_shop_purchase(
     state: &mut PlayerState,
     pkg: &Package,
@@ -199,16 +183,21 @@ pub fn on_shop_purchase(
     Ok(touched)
 }
 
-/// DiyComfort：分支 0 统计达标宿舍数，分支 1 统计全部已建成宿舍的总氛围值。
 pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    let branch = param_at(meta, 0);
-    if !matches!(branch, "0" | "1") || meta.param.len() < 2 {
+    if meta.param.len() < 2 {
         return -1;
     }
-    let need = int_or(param_at(meta, 2), 0);
-    if branch == "0" && need <= 0 {
-        return -1;
-    }
+    let room_comfort_threshold = match param_at(meta, 0) {
+        "0" => {
+            let threshold = int_or(param_at(meta, 2), 0);
+            if threshold <= 0 {
+                return -1;
+            }
+            Some(threshold)
+        }
+        "1" => None,
+        _ => return -1,
+    };
     let mut value: i64 = 0;
     for slot in state
         .object_keys(&["building", "roomSlots"])
@@ -231,19 +220,15 @@ pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
             continue;
         };
         let comfort = comfort.max(0);
-        value = value.saturating_add(if branch == "0" {
-            i64::from(comfort >= need)
-        } else {
-            comfort
+        value = value.saturating_add(match room_comfort_threshold {
+            Some(threshold) => i64::from(comfort >= threshold),
+            None => comfort,
         });
     }
     value
 }
 
-/// 事件：DIY 房间布置（`DiyComfort`）。
-///
-/// 内容包参数两种形状：`[0, 目标房间数, 舒适度阈值]` 与 `[1, 宿舍总氛围值目标]`。
-/// 两分支均按已建成宿舍快照回算，不能把同一房间反复保存视为新增宿舍或新增氛围值。
+/// 同一宿舍可反复保存，进度须按已建成宿舍的快照计算。
 pub fn on_diy_comfort(
     state: &mut PlayerState,
     pkg: &Package,
@@ -254,10 +239,6 @@ pub fn on_diy_comfort(
     })
 }
 
-/// 事件：制造站结算收集产物。
-///
-/// `ManufactureItem` 分支：1 = 任意产出按数量累加；0 = 指定物品（Param[2]）累加数量；
-/// 2 = 物品集合（Param[2] 以 `#` 分隔）命中任意一个计 1（此处按产出数量累加，与分支 0 同口径）。
 pub fn on_manufacture_settle(
     state: &mut PlayerState,
     pkg: &Package,
@@ -293,7 +274,6 @@ pub fn on_manufacture_settle(
     Ok(touched)
 }
 
-/// 事件：贸易站成功交付订单；分支 0 只认指定货物，分支 1 认任意货物。
 pub fn on_delivery_order(
     state: &mut PlayerState,
     pkg: &Package,
@@ -312,7 +292,6 @@ pub fn on_delivery_order(
     Ok(touched)
 }
 
-/// 事件：加工站合成（`WorkshopSynthesis` 分支 0，按产物 id 与数量累加）。
 pub fn on_workshop_synthesis(
     state: &mut PlayerState,
     pkg: &Package,
@@ -327,7 +306,6 @@ pub fn on_workshop_synthesis(
     })
 }
 
-/// 事件：技能升级（`UpgradeSkill` 分支 0 计次；分支 1 记录达到的最高等级）。
 pub fn on_upgrade_skill(
     state: &mut PlayerState,
     pkg: &Package,
@@ -343,7 +321,6 @@ pub fn on_upgrade_skill(
     Ok(touched)
 }
 
-/// 事件：领取昨日社交点（`ReceiveSocialPoint` 分支 0 按点数累加、分支 1 每次领取计 1）。
 pub fn on_receive_social_point(
     state: &mut PlayerState,
     pkg: &Package,
@@ -357,7 +334,6 @@ pub fn on_receive_social_point(
     Ok(touched)
 }
 
-/// 事件：基建领取干员信赖（`GainIntimacy` 分支 0，按成功互动次数累加）。
 pub fn on_gain_intimacy(
     state: &mut PlayerState,
     pkg: &Package,
@@ -371,9 +347,6 @@ pub fn on_gain_intimacy(
         + advance_collection_branch(state, pkg, now, "GainIntimacy", "0", count)?)
 }
 
-/// 事件：专精等级结算（`UpgradeSpecialization`）。
-///
-/// 分支 0 每次结算 +1；分支 1 仅在结算后的等级 >= Param[1] 时 +1。
 pub fn on_upgrade_specialization(
     state: &mut PlayerState,
     pkg: &Package,
@@ -388,23 +361,19 @@ pub fn on_upgrade_specialization(
     Ok(touched)
 }
 
-/// 事件：加速订单（`AccelerateOrder`，每次成功加速 +1）。
 pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress(state, pkg, MissionTemplate::AccelerateOrder, 1)
 }
 
-/// 事件：开启情报分享（`StartInfoShare`，每次 +1）。
 pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
     Ok(add_progress(state, pkg, MissionTemplate::StartInfoShare, 1)?
         + advance_collection_branch(state, pkg, now, "StartInfoShare", "1", 1)?)
 }
 
-/// 事件：加工站产出副产物（`WorkshopExBonus`，每次触发副产物 +1）。
 pub fn on_workshop_ex_bonus(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     add_progress(state, pkg, MissionTemplate::WorkshopExBonus, 1)
 }
 
-/// 事件：领取全部剿灭突破奖励（`CompleteBreakReward`）。
 pub fn on_complete_break_reward(
     state: &mut PlayerState,
     pkg: &Package,

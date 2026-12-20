@@ -6,8 +6,6 @@ use crate::{
     RuleError,
 };
 
-/// Called only by the authored full-progress template. Closed chapters and
-/// actual player-dependent or unproven paths are left for regular play.
 pub(super) fn seed(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {
@@ -44,8 +42,6 @@ pub(super) fn seed(
         pending = next;
     }
     for group in seeded_groups {
-        // The normal handler requires the complete native set and de-duplicates
-        // the claim. Unread archive flags are not rewritten as viewing records.
         story_review::reward_group(state, Some(package), now, group)?;
     }
     settle_mainline_archives(state, package, now, &groups)?;
@@ -53,9 +49,7 @@ pub(super) fn seed(
     Ok(())
 }
 
-/// Mainline archive entries are enterable, not display-only mini-activity
-/// entries. Only read those whose authored prerequisites and actual saved
-/// stage clears allow the normal archive command to unlock them.
+// 主线回顾可直接阅读，微型活动可能仅供展示，仍须核对实际关卡前置。
 fn settle_mainline_archives(
     state: &mut PlayerState, package: &Package, now: i64, groups: &[String],
 ) -> Result<(), RuleError> {
@@ -93,9 +87,6 @@ fn settle_mainline_archives(
     Ok(())
 }
 
-/// The ordinary main-progress tutorial has an explicit monotonic checkpoint
-/// chain. Start the full template at the reachable end through its native
-/// story command, not through client runtime suppression or viewing records.
 fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut chain = Vec::new();
     let mut target = 0;
@@ -109,9 +100,7 @@ fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> R
         let excluded = row.table("Condition").and_then(|c| c.list("ExcludedFlags"))
             .is_some_and(|flags| !flags.is_empty());
         if excluded {
-            // The alternative beginner skill-upgrade guide is mutually
-            // exclusive. Choose the advanced guide only if its feature
-            // truly exists in the standard prebuilt base.
+            // 两种技能引导互斥，仅在预建基建已支持时选择高级引导。
             let already_built = state.get(&["building","roomSlots"]).and_then(|rooms|
                 rooms.as_object().map(|rooms| rooms.values()
                     .any(|room|room["roomId"]=="TRAINING"&&room["state"]==2))).unwrap_or(false);

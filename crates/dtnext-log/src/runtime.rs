@@ -185,7 +185,6 @@ pub fn report_error(component: &str, error: &dyn fmt::Display) {
     eprintln!("ERROR {}: {}", crate::sanitize(component), crate::sanitize(&error.to_string()));
 }
 
-/// Standard CLI boundary: initialize once and redact failures before printing.
 pub fn cli<E: fmt::Display>(component: &str, run: impl FnOnce() -> Result<(), E>) -> std::process::ExitCode {
     let guard = match init(Config::default(), component) {
         Ok(guard) => guard,

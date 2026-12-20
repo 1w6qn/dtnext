@@ -1,4 +1,3 @@
-//! 黑流树海局外难度、分队资格与结局勋章记录。
 use super::super::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use std::collections::BTreeMap;
@@ -9,7 +8,6 @@ const THEME: &str = "rogue_6";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
 pub(crate) const FAILURE_SUPPORT: &str = "rogue_6_legacy_10";
 
-/// 通关与编目条件只依赖历史和投资记录，不展开整份收藏品。
 pub(super) fn saved_records(state: &mut PlayerState) -> Value {
     let mut outer = Value::Null;
     outer["record"] = state.get(&["rlv2", "outer", THEME, "record"]).unwrap_or_default();
@@ -322,7 +320,6 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
     let endings = ending_clears(state, &outer, "NORMAL");
     open_clear_bands(&mut outer, &detail, now, &endings);
     if outer["collect"]["modeGrade"] != grades || outer["collect"]["band"] != bands {
-        // 保留 collect 的增量粒度及未参与计算的字段。
         let path = ["rlv2", "outer", THEME, "collect"];
         let mut collect = state.get(&path).unwrap_or_default();
         for field in ["modeGrade", "band"] {

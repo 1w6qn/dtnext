@@ -1,5 +1,3 @@
-//! 规则共用的活动内容、期次与入口查询。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 

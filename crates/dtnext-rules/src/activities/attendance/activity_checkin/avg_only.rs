@@ -1,5 +1,3 @@
-//! 纯剧情活动及 2021 年复刻入口的大厅状态。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::{april_fool::RAP_ACTIVITY, window::ActivityPeriod};
 use dtnext_state::PlayerState;

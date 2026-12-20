@@ -1,5 +1,3 @@
-//! 商店消耗品扣费、奖励内容与来源期限校验。
-
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
@@ -36,8 +34,7 @@ pub(crate) fn charge_consumable(
         None => None,
     };
     let mut instances = consumable::shop_payment_instances(state, item_id)?;
-    // 原生比较器按 ts 升序；同期限按实例数值升序是本服务确定性 tie-break。
-    // IsValid 与 gacha v3 一致：count > 0 && (ts < 0 || ts > now)。
+    // 原生按 ts 升序使用，同期限按实例数值升序保证结果确定。
     instances.retain(|instance| {
         instance.count > 0
             && (instance.ts < 0 || instance.ts > now)
@@ -65,8 +62,7 @@ pub(crate) fn charge_consumable(
     Ok(true)
 }
 
-/// 官服导入种子 databases/1.json 的 consumable 中，这些具体物品已有 ts=-1 实例。
-/// 不能把其它同类型物品、名字带 perm 的新物品或缺少 ItemTimeLimit 的物品推断为永久。
+// 仅这些物品在导入存档中有 ts=-1 的实例。名称、同类物品或缺少 ItemTimeLimit 都不能证明永久有效。
 pub(crate) fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
     Some(match item_id {
         "voucher_skin_2" => "VOUCHER_SKIN_V2",
@@ -317,7 +313,6 @@ fn plan_reward(
     Ok(())
 }
 
-/// 先核验全部奖励，再在隔离状态发货；任何条目不支持或发货失败都不能留下部分奖励。
 pub(crate) fn grant_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,

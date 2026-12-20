@@ -1,4 +1,3 @@
-//! Narrow projection and writes for the local Stronghold save editor.
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -19,9 +18,7 @@ pub(super) fn bond_name(data: Option<&AutoChessData>, id: &str) -> String {
         .filter(|s| !s.is_empty()).unwrap_or(id).chars().take(80).collect()
 }
 
-
-/// Split pool restrictions from activation. This projection uses the saved
-/// server status without attempting to recalculate a client's headcount.
+// 限制与激活状态彼此独立，投影沿用已存状态，不从客户端人数反推。
 fn bond_diagnostics(
     run: &Value, data: Option<&AutoChessData>, season: Option<&Value>,
     mode: Option<&Value>, matching: bool,
@@ -179,8 +176,6 @@ pub fn view(
     json!({"seasons": seasons, "busy": busy, "roomActive": room_active})
 }
 
-/// Returns false for stale data or an unsupported field. Values are validated
-/// before the staged state is published by the owning shard.
 pub fn set_value(
     state: &mut PlayerState,
     data: &AutoChessData,

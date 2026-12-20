@@ -1,5 +1,4 @@
-//! 苦鳞酒馆的历史目录。单价、库存和分组见 PRTS 的「愚人号」「愚人号2023」商店表。
-//! 商品 id 顺序与历史官服同步档的购买记录对照，阶梯键为 char_lumen_progress。
+// 价格、库存与分组取 PRTS「愚人号」「愚人号2023」，阶梯键沿用存档的 char_lumen_progress。
 
 use serde_json::{json, Map, Value};
 

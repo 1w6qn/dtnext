@@ -1,5 +1,3 @@
-//! Standard private objective counters on a newly generated full-progress save.
-
 use dtnext_data::Package;
 use dtnext_rules_core::{
     activity::act9d0::basic,
@@ -106,9 +104,7 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     Ok(())
 }
 
-/// Author visual test entitlements directly in a newly generated local maxed
-/// save. The native list makes an owned, limited theme visible after its sale
-/// ends; no purchase, shop counter, currency, notice or order is fabricated.
+// 客户端在停售后仍展示已拥有的限时主题，模板只需设置所有权。
 fn seed_released_special_terminal_themes(
     state: &mut PlayerState,
     package: &Package,
@@ -195,8 +191,7 @@ fn seed_side_stories(
             continue;
         }
         let playing = act9d0::playing(package, edition, now);
-        // Used only to validate that an archived stage belonged to this edition.
-        // Every mutation and claim still runs at now, never at an invented date.
+        // 历史时间仅校验关卡期次，状态变更和领取仍使用当前业务时间。
         let stage_catalogue_at = if playing {
             now
         } else if let Some(end) = basic(package, edition)

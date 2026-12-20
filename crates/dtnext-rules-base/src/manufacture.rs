@@ -1,5 +1,4 @@
-//! 制造站按 lastUpdateTime 累计 elapsed × (1 + buff.speed)，存档 saveTime/tailTime 是相对值。
-//! 每满 costPoint 产出一份，受 remainSolutionCnt 限制，outputSolutionCnt 到结算时才入包。
+//! saveTime 和 tailTime 是相对值，已生产的 outputSolutionCnt 到收货时才入包。
 
 use std::collections::HashMap;
 
@@ -15,18 +14,14 @@ pub fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool 
     reservation::exists(state, slot)
 }
 
-/// 制造配方所在表与容器字段（manifest 里的字段名）。
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
-/// building_data 的根记录类名。
 pub use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_DATA_CLASS;
 /// 加速单位（秒/架无人机）缺省值；官方 `building_data.ManufactReduceTimeUnit = 180`。
 pub const DEFAULT_MANUFACT_REDUCE_TIME_UNIT: i64 = 180;
-/// 制造站基础容量所在的房间 bean 与相位字段。
 pub const MANUFACT_DATA_FIELD: &str = "ManufactData";
 pub const OUTPUT_CAPACITY_FIELD: &str = "OutputCapacity";
 
-/// 读内容包 `building_data.ManufactReduceTimeUnit`（缺失/非法时用缺省 180）。
 pub fn manufact_reduce_time_unit(package: &Package) -> i64 {
     package
         .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
@@ -35,10 +30,7 @@ pub fn manufact_reduce_time_unit(package: &Package) -> i64 {
         .unwrap_or(DEFAULT_MANUFACT_REDUCE_TIME_UNIT)
 }
 
-/// 制造站某一级的仓库基础容量（`building_data.ManufactData.Phases[level-1].OutputCapacity`）。
-///
-/// 官服存档把基础容量落在 `building.rooms.MANUFACTURE.<slot>.capacity`（1/2/3 级 = 24/36/54），
-/// 客户端据此显示仓库容量；缺表/缺字段返回 None（调用方不投影）。
+/// 官服存档的 capacity 为基础仓容，1 至 3 级分别为 24、36、54。
 pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
     if level < 1 {
         return None;
@@ -51,35 +43,26 @@ pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
         .i64(OUTPUT_CAPACITY_FIELD)
 }
 
-/// 配方的一条材料/金币成本。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManufactCost {
     pub id: String,
-    /// ItemType 枚举名（MATERIAL / GOLD / ...）。
     pub ty: String,
     pub count: i64,
 }
 
-/// 一条制造配方（只保留生产结算需要的字段）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManufactFormula {
     pub formula_id: String,
     pub item_id: String,
-    /// 产出一份方案的物品数量。
     pub count: i64,
-    /// 一份方案所需生产点数。
     pub cost_point: i64,
-    /// 每份配方产物占用的制造站仓容（building_data.Weight）。
     pub output_weight: i64,
     pub costs: Vec<ManufactCost>,
-    /// 解锁要求（`RequireRooms`；RoomId 是 RoomType 位标志）；空 = 无要求。
     pub require_rooms: Vec<crate::formula_unlock::RoomRequirement>,
-    /// 解锁要求（`RequireStages`；通关星数 ≥ rank）；空 = 无要求。
     pub require_stages: Vec<crate::formula_unlock::StageRequirement>,
 }
 
-/// 读入全部制造配方；内容包缺失/损坏时返回空表（调用方退回旧行为）。
 pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactFormula> {
     super::formula::load(
         package,
@@ -103,16 +86,11 @@ pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactForm
     )
 }
 
-/// 一次生产累计的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ManufactureAccrual {
-    /// 本次新产出的方案数（已按计划剩余数钳制）。
     pub produced: i64,
-    /// 累计未结算的产出方案数（房间 outputSolutionCnt）。
     pub output_solution_cnt: i64,
-    /// 计划剩余数（房间 remainSolutionCnt）。
     pub remain_solution_cnt: i64,
-    /// 累计生产点数（房间 processPoint）。
     pub process_point: f64,
 }
 
@@ -133,7 +111,7 @@ pub fn enable_warehouse(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
     Ok(())
 }
 
-/// v43 的补齐口径；重放该版本时仍按存档等级处理。
+/// 未启用施工仓容规则时仍按存档等级补齐。
 pub fn backfill_warehouse_capacity(
     state: &mut PlayerState, package: &Package,
 ) -> Result<(), RuleError> {
@@ -276,12 +254,8 @@ pub(crate) fn next_stop(
     Ok(next)
 }
 
-/// 推进一个制造站槽位的生产（只写玩家状态，不结算物品）。
-///
-/// 返回累计结果；房间未运行/配方未知/数据非法时返回默认值且不改状态。
 const STAFFING_TIMELINE: &[&str] = &["building", "manufactureStaffingSince"];
 
-/// Whether an unstaffed factory accrues no work, even with a running queue.
 pub fn staffing_timeline_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, STAFFING_TIMELINE).is_some()
 }
@@ -322,8 +296,7 @@ pub(crate) fn refresh_staffing_state(
     if !staffed {
         set_field(state, slot_id, "completeWorkTime", -1)?;
     }
-    // Keep an already settled, staffed slot out of the timer path; merely occupying a room
-    // cannot start a recipe. A previously finished buffer remains harvestable in STOP.
+    // 进驻不能自动启动配方，停产后仍可领取已有产物。
     let desired = i64::from(staffed && (planned || current == 1));
     if current == desired {
         return Ok(false);
@@ -353,7 +326,6 @@ pub fn accrue_manufacture(
     accrue_manufacture_with(state, &formula, slot_id, ts)
 }
 
-/// 同 accrue_manufacture，但配方已由调用方取得（避免与状态借用冲突）。
 pub fn accrue_manufacture_with(
     state: &mut PlayerState,
     formula: &ManufactFormula,
@@ -383,7 +355,6 @@ pub fn accrue_manufacture_with(
         return Ok(ManufactureAccrual::default());
     }
     if paused_for_staffing(state, slot_id) {
-        // Consume the idle interval without filling any of the paused recipe's work.
         set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(ManufactureAccrual::default());
     }
@@ -445,7 +416,6 @@ pub fn accrue_manufacture_with(
 /// 制造站单次排产份数上限缺省值（官方 building_data 实测 99）。
 pub const MANUFACT_INPUT_CAPACITY: i64 = 99;
 
-/// 读 building_data.ManufactInputCapacity；缺表/非法值回退 99。
 pub fn manufact_input_capacity(package: &Package) -> i64 {
     package
         .root_record(BUILDING_TABLE, BUILDING_DATA_CLASS)
@@ -542,7 +512,6 @@ fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> Resu
     Ok(())
 }
 
-/// 取房间当前配方（克隆一份，避免与 state 的可变借用冲突）。
 pub(crate) fn formula_for(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -556,15 +525,6 @@ pub(crate) fn formula_for(
         .and_then(|id| formulas.get(&id).cloned()))
 }
 
-/// 制造站结算：把 outputSolutionCnt 换成物品入包、扣材料/金币，然后重置房间状态。
-///
-/// 对齐 DoctorateTs settleManufacture + _settleManufactureInternal：
-/// - 先 accrue_manufacture 把到 ts 为止的产出累计进来；
-/// - 产出：formula.itemId × count × outputSolutionCnt 直写 inventory；
-/// - 消耗：costs（GOLD 扣 status.gold，其余扣 inventory），材料不足按可承担份数部分结算；
-/// - 结算后：启用补货且实际收取免费配方 → 排产补至内容包上限，保留下份正在加工的进度；
-///   其余 remainSolutionCnt>0 → 只清空 output，保留配方与部分进度；
-///   否则停止房间（state=0、formulaId=""、倒计时 -1、各计数归零）。
 pub fn settle_manufacture(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -580,7 +540,6 @@ pub fn settle_manufacture(
     };
     for slot_id in room_slot_ids {
         if state.get(&path(slot_id, "state")).is_none() {
-            // 未知/非法 slotId：跳过而不是 500（参考实现同样防御）。
             continue;
         }
         let harvested = collect_room(state, formulas, slot_id, ts, &mut out)?;
@@ -687,12 +646,12 @@ fn collect_room(
     }
     if batches > 0 {
         if let Some(entry) = prepaid.as_mut() {
-            // The output was already paid for when booked. This action only claims it.
+            // 预付计划在排产时已经扣款。
             entry.ready = 0;
             reservation::write(state, slot_id, entry)?;
             set_field(state, slot_id, "outputSolutionCnt", 0)?;
         } else {
-            // Markerless in-flight plans retain their previous, deferred accounting.
+            // 没有预付标记的在制计划仍在收货时扣款。
             crate::item::pay_materials(
                 state, None,
                 costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),
@@ -721,7 +680,6 @@ fn collect_room(
     Ok(harvested)
 }
 
-/// 结算后重置房间（对应参考实现 settleManufacture 里 settle 之后的收尾逻辑）。
 fn reset_room_after_settle(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -742,13 +700,11 @@ fn reset_room_after_settle(
     if restocked {
         set_field(state, slot_id, "remainSolutionCnt", input_capacity)?;
         if remain <= 0 {
-            // 原计划已耗尽，没有可继承的下一份进度。
             set_process_point(state, slot_id, 0.0)?;
             set_field(state, slot_id, "completeWorkTime", -1)?;
         }
     }
     if restocked || remain > 0 {
-        // 有剩余计划时保留已投入下一份的生产进度；只清空本次领取的产出。
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
         set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(restocked);
@@ -766,19 +722,15 @@ fn reset_room_after_settle(
     Ok(false)
 }
 
-
 /// 更换制造方案的结果（对应客户端响应的 change 字段，抓包恒 false）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChangeSolutionOutcome {
-    /// 房间是否存在：false 时按参考实现直接 return（不改状态、空 delta）。
     pub found: bool,
-    /// 目标配方是否可用：false 时按"未解锁"拒绝（不结算已产出、不切换）。
     pub accepted: bool,
     pub settlement: SettleOutcome,
 }
 
-/// 切换前推进并结算已产出的批次。PC 在取消排产时发送空配方和零份量；
-/// 这个组合停止生产，不应走未知配方的拒绝分支。
+/// PC 用空配方和零份量表示取消排产。
 pub fn change_manufacture_solution(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -789,8 +741,7 @@ pub fn change_manufacture_solution(
     input_capacity: i64,
     ts: i64,
 ) -> Result<ChangeSolutionOutcome, RuleError> {
-    // Even without a building clock, a rejected change may not publish its
-    // attempted harvest, refund, or advancement.
+    // 切换失败须一并撤销收货、退款和时间推进。
     let mut staged = state.fork();
     let outcome = change_manufacture_plan(
         &mut staged, package, formulas, room_slot_id, target_formula_id, solution_count,
@@ -882,24 +833,17 @@ fn change_manufacture_plan(
     Ok(out)
 }
 
-/// `/building/accelerateSolution` 的结果。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AccelerateSolutionOutcome {
     pub applied: bool,
     pub slot_id: String,
-    /// 实际消耗的无人机数（cost 缺省时按「立即完成 1 个方案」折算）。
     pub drone_cost: i64,
-    /// 本次加速新产出的方案数。
     pub produced: i64,
-    /// 加速后剩余的排产份数。
     pub remain: i64,
-    /// 加速后的无人机余量。
     pub labor_left: i64,
 }
 
-/// 加速制造站当前方案（CS `BuildingManufactLaborAccelRequest`）。
-///
-/// 按剩余基础工作量和仓容封顶。缺省数量时只完成当前一份，显式零或负数不扣费。
+/// 省略数量只完成当前一份，显式零或负数不扣费。
 pub fn accelerate_solution(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -924,7 +868,6 @@ pub fn accelerate_solution(
     accelerate_solution_with(state, &formula, slot_id, cost, reduce_time_unit, ts)
 }
 
-/// 同 accelerate_solution，但配方由调用方给出（分片层已持有配方表副本时避免整表借用冲突）。
 pub fn accelerate_solution_with(
     state: &mut PlayerState,
     formula: &ManufactFormula,

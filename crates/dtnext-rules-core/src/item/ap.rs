@@ -1,5 +1,3 @@
-//! Server-owned natural sanity clock; the client-facing fields remain status.ap/lastApAddTime.
-
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::ext::{ext_get_i64, ext_set_i64, ONBOARDING_PHASE, ONBOARDING_STARTED};
 use crate::RuleError;
@@ -29,8 +27,7 @@ fn configured_period(package: &Package) -> Option<i64> {
     )).0
 }
 
-/// Default for an account without a recorded clock period. Existing accounts
-/// can carry their own period across missing content, so do not infer a player rate here.
+/// 已有账号可沿用自身周期，缺表时不能用默认值覆盖。
 pub fn ap_regeneration_summary(package: Option<&Package>) -> serde_json::Value {
     let (source, seconds) = match package {
         Some(package) => match configured_period(package) {
@@ -99,8 +96,7 @@ impl Reading {
         let recorded_period = ext_get_i64(state, PERIOD).filter(|&x| x > 0);
         let period = recorded_period.unwrap_or(LEGACY_SECONDS);
         let next = configured_period.unwrap_or(period);
-        // Full JSON save imports discard dnExt. Only a previously recorded period or a
-        // completed local onboarding proves the legacy clock when moving to a new rate.
+        // 完整 JSON 导入会丢弃 dnExt，只有已记录的周期或本地引导完成记录能证明用过旧周期。
         let known = recorded_period.is_some()
             || (next != period && ext_get_i64(state, ONBOARDING_PHASE) == Some(ONBOARDING_STARTED));
         let raw = Clock {
@@ -133,7 +129,6 @@ impl Reading {
     }
 }
 
-/// Read without moving the stored AP clock, for gates and live previews.
 pub fn current_ap(state: &mut PlayerState, package: Option<&Package>, now: i64) -> i64 {
     Reading::read(state, package, now).effective.balance
 }
@@ -232,7 +227,6 @@ mod tests {
         assert_eq!(seconds_from_minutes(0), None);
         assert_eq!(seconds_from_minutes(i64::MAX), None);
     }
-
 
     struct PackageFixture(std::path::PathBuf);
 

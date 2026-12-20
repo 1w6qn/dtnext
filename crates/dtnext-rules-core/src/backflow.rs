@@ -1,5 +1,3 @@
-//! 常驻回归的任务进度、跨日刷新与限时全开权益。
-
 pub mod campaign;
 pub mod open_server;
 

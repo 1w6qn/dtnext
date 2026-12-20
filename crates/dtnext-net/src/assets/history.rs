@@ -1,4 +1,3 @@
-//! Historical roams consume the archived CDN index, not Git file paths.
 use super::{Distribution, index};
 use anyhow::{Context, Result, ensure};
 use dtnext_config::{AssetPlatform, AssetRegion};

@@ -1,5 +1,3 @@
-//! 活动勋章只读查询。一次刷新共享期次，写入、缓存与集齐章结算由进度域负责。
-
 use std::collections::{HashMap, HashSet};
 
 use dtnext_data::Package;

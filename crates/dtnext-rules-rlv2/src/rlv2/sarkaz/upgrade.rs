@@ -15,9 +15,6 @@ fn types(pkg: &Package) -> Option<dtnext_data::List<'_>> {
         .list("NodeUpgradeDataMap")
 }
 
-/// Author the full template's durable impression collection. Normal purchases
-/// additionally cost ideas on a reachable live node; a fresh template has no
-/// such run and must not invent one, its resources, or any temporary upgrade.
 pub fn seed_template_sarkaz_node_upgrades(
     state: &mut PlayerState,
     pkg: &Package,

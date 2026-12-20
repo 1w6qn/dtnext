@@ -1,4 +1,3 @@
-//! 黑流树海收藏品：随机池、入手效果与服务端消费的常驻效果。
 use super::reward_pools;
 use super::super::*;
 use crate::rlv2::pools::PoolKind;
@@ -99,7 +98,6 @@ pub(in crate::rlv2) fn random_pool(
     pool
 }
 
-// 观测权重按来源独立保存；内容包、编目快照与去重仍是实际发放边界。
 type ObservedPools = BTreeMap<&'static str, Vec<(&'static str, usize)>>;
 static POOLS: OnceLock<ObservedPools> = OnceLock::new();
 

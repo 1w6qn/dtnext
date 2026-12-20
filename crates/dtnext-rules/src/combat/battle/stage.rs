@@ -1,21 +1,12 @@
-//! 开战专用的编队要求、理智保护和战力提示。
-
 use super::*;
 
-/// 关卡开局条件（stage_table.StageStartConds 的一条）。
-///
-/// 数据形状：requireChars:[{charId,evolvePhase}]、excludeAssists:[charId]、isNotPass，
-/// 例如 8-16 / 14-19 要求编队里带「精英二阿米娅」。excludeAssists 由「编队槽位只引用本玩家
-/// troop.chars 实例」（助战走 assistFriend 独立字段）天然满足。isNotPass 按「仅在关卡未通关时
-/// 校验」理解（本数据里 4 条全为 true；未在真机验证，但要求的干员是精英化不可逆的阿米娅，
-/// 已通关存档必然仍满足，对官服行为零差异）。
+// 助战通过独立字段传递，不参与编队条件。isNotPass 暂按仅未通关时校验解释，未经真机确认。
 #[derive(Debug, Clone, Default)]
 pub(super) struct StageStartCond {
     pub(super) require_chars: Vec<(String, i64)>,
     pub(super) is_not_pass: bool,
 }
 
-/// 读一关的开局条件；无 requireChars 返回 None。
 pub(super) fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond> {
     let record = package.record(STAGE_TABLE, STAGE_START_CONDS_CONTAINER, stage_id)?;
     let mut require_chars = Vec::new();
@@ -43,7 +34,6 @@ pub(super) fn stage_start_cond(package: &Package, stage_id: &str) -> Option<Stag
     })
 }
 
-/// 区域表是否处在再战激励时间窗口，具体的扣费和返还由开战规则处理。
 pub(super) fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> bool {
     if zone_id.trim().is_empty() {
         return false;
@@ -63,15 +53,14 @@ pub(super) fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> b
         })
 }
 
-/// "精英2 LV.30" → 30（取末尾两位数字，与客户端/参考实现同口径）。
+// DangerLevel 形如「精英2 LV.30」，只取末尾的等级数字。
 fn danger_level_number(danger: &str) -> Option<i64> {
     let tail: String = danger.chars().rev().take(2).collect();
     let digits: String = tail.chars().rev().collect::<String>().replace('.', "");
     digits.parse::<i64>().ok()
 }
 
-/// 战力不足提示：DangerLevel 要求「精英1/精英2 + 等级」，编队任一干员不满足就置
-/// notifyPowerScoreNotEnoughIfFailed（只提示，不拒绝开战；参考实现同口径）。
+// 战力不足只影响客户端提示，不影响开战资格。
 pub(super) fn power_score_not_enough(
     state: &mut PlayerState,
     stage: &StandardBattleStage,
@@ -96,7 +85,6 @@ pub(super) fn power_score_not_enough(
         .any(|(_, phase, level)| *phase < required_phase || *level < stage_level)
 }
 
-/// 悖论模拟开战资格：持有该干员实例，且达到手册 AWAKE 条件（精英化阶段 / 等级）。
 pub(super) fn owns_paradox_char(state: &mut PlayerState, meta: &ParadoxMeta) -> bool {
     let Some(chars) = state.get(&["troop", "chars"]) else {
         return false;

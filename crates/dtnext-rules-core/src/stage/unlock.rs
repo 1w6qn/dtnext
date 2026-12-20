@@ -1,5 +1,3 @@
-//! 按内容包缓存关卡前置反向索引与主线顺序。两种查询都保留原表顺序。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -8,11 +6,9 @@ use dtnext_data::Package;
 use super::{prerequisites, STAGES_CONTAINER, STAGE_TABLE};
 
 pub struct UnlockIndex {
-    /// 关卡表顺序的关卡 id。
     ids: Vec<String>,
     /// 每关的解锁前置（空 = 无条件关卡）；已按 required_state 换算成 state 下限。
     conditions: Vec<Vec<(String, i64)>>,
-    /// 前置关卡 id → 依赖它的关卡下标（表序）。
     dependents: HashMap<String, Vec<usize>>,
     /// 仅官方给定正 SlProgress 的关卡参与主线排序；零值不推测为某个普通难度节点。
     progress_by_stage: HashMap<String, i64>,

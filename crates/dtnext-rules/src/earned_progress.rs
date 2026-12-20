@@ -1,5 +1,4 @@
-//! Explicit, no-cost settlement using genuine persisted eligibility and native rewards.
-//! No new progression is inferred for battles, shopping, unopened archives, or expired events.
+// 仅结算存档已证明的免费奖励。不能据此补建作战、购买或过期活动进度。
 
 use dtnext_data::Package;
 use serde::Serialize;
@@ -52,16 +51,12 @@ fn claim_unambiguous_medals(
     Ok(settled)
 }
 
-/// Calculate the exact same plan for a dry-run and a committed shard operation.
-/// Every helper applies ordinary qualifications and receipts. The input remains
-/// independent even if a late reward fails or writes nothing.
 pub fn prepare(
     player: &PlayerState, package: &Package, now: i64,
 ) -> Result<(PlayerState, Counts), RuleError> {
     let mut draft = player.fork();
     let mut total = Counts::default();
-    // One legitimate reward may qualify another category. Finish that short
-    // chain in the same transaction or publish nothing if it does not settle.
+    // 领取一种奖励可能解锁另一种，须在同一事务内完成连锁结算。
     for _ in 0..8 {
         let mut step = draft.fork();
         let counts = settle_step(&mut step, package, now)?;

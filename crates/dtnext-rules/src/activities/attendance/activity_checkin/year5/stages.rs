@@ -37,7 +37,6 @@ pub(crate) fn temporary_drops<'a>(
     dict_value(drops, "DropInfo", stage_id)
 }
 
-/// 返回首次三星与每次三星的代币数量。
 pub(crate) fn token_rewards(drop_info: Record<'_>, ap: i64) -> (i64, i64) {
     let Some(rows) = drop_info.list("DisplayDetailRewards") else {
         return (0, 0);

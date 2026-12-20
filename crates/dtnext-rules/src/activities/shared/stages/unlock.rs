@@ -6,8 +6,7 @@ use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use super::*;
 use crate::RuleError;
 
-/// 只根据本次通关锚点及存档判定前置。按表序收集后统一写入，不递归解锁下一层。
-/// 普通关卡不赠送免理智次数，特殊次数由各活动单独维护。
+// 先收集再写入，避免一次通关递归解锁下一层。额外免理智次数由活动单独维护。
 pub(crate) fn scan_unlock_chain(
     state: &mut PlayerState,
     package: &Package,

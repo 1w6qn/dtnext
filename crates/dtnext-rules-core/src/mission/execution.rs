@@ -1,8 +1,5 @@
-//! 表内任务的事件分派与进度归并。事件只描述本次观测，写回统一保留历史最高值。
-
 use super::*;
 
-// 模板名仅在内容包边界转换。独立玩法的模板由其自身解析。
 macro_rules! mission_templates {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -35,7 +32,6 @@ mission_templates! {
     CostAp, Rlv2SettleGame, Rlv2SettleGameTimes,
 }
 
-/// 一次业务事件可通知多个模板。索引只持有内容定义，每次通知都读取候选态。
 pub struct MissionExecutor<'a> {
     state: &'a mut PlayerState,
     package: &'a Package,
@@ -76,7 +72,6 @@ impl<'a> MissionExecutor<'a> {
 pub fn tracking(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
     tracking_status(state, pkg, meta) == MissionStatus::InProgress
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MissionStatus {
@@ -137,7 +132,6 @@ pub enum ProgressUpdate {
 }
 
 impl ProgressUpdate {
-    /// 同步和解锁已经选出了具体节点，沿用与事件通知相同的进度合并规则。
     pub fn reconcile(
         state: &mut PlayerState,
         pkg: &Package,

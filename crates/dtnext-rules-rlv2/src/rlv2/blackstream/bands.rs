@@ -1,9 +1,3 @@
-//! 黑流树海 2.7.91 分队的局内补充规则；各阶段调用方负责候选态提交与 WAL。
-//!
-//! 开局赠品/替换继续由 run、scrap、training_effects 处理；指挥、矛头和「时光之末」沿用
-//! battle、blackstream_battle；文明开化沿用 blackstream；开拓者、多边贸易沿用
-//! scrap；团结阵线的免费刷新沿用 mercenary。此处只补这些路径未覆盖的效果。
-
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
@@ -60,7 +54,6 @@ pub(in crate::rlv2) struct RecruitEffects {
     direct_recruits_used: i64,
 }
 
-/// 招募券和助战列表各加载一次；希望、进阶与直升复用同一分队快照。
 pub(in crate::rlv2) fn recruit_effect(
     pkg: &Package,
     current: &Value,
@@ -236,7 +229,6 @@ impl RecruitEffects {
         self.directs(pkg, candidate)
     }
 
-    /// 只替换内容包指定的货架池，不改战斗掉券或其他货架。
     pub(in crate::rlv2) fn shop_slot_pool(&self, original: &str) -> Option<&str> {
         self.buffs
             .iter()
@@ -355,7 +347,6 @@ pub(in crate::rlv2) fn ordinary_battle_rewards(
     }
 }
 
-/// 合并进两条开战路径共用的 unKeepBuff；只投影已有路径未处理的随队藏品。
 pub(in crate::rlv2) fn command_recovery(
     pkg: &Package,
     current: &Value,
@@ -435,7 +426,6 @@ fn zone_entry_effects(pkg: &Package, current: &Value, zone_id: &str) -> ZoneEntr
     effects
 }
 
-/// 从 RL06 应急助力白名单抽取未入队的六星。实例分配、mercenary::character 与通知由调用方复用。
 fn zone_mercenary_ids(pkg: &Package, current: &Value, count: usize, seed: u64) -> Vec<String> {
     if count == 0 || !is_rl06(current) {
         return Vec::new();
@@ -625,7 +615,6 @@ fn geology_node_types(state: &mut PlayerState) -> BTreeSet<i64> {
     }
 }
 
-/// 在移动计划的真实节点尚未改写前收集类型；仅在动作通过校验后提交。
 pub(in crate::rlv2) fn record_geology_nodes(
     state: &mut PlayerState,
     pkg: &Package,
@@ -663,7 +652,6 @@ pub(in crate::rlv2) fn project_geology(state: &mut PlayerState, pkg: &Package, c
     }
 }
 
-/// 供 UI 层数投影与战胜后的追加掉落共用，不改变藏品库存数量。
 pub(in crate::rlv2) fn geology_stacks(state: &mut PlayerState, pkg: &Package, current: &Value) -> usize {
     held_buffs(pkg, current, GEOLOGY_NOTES)
         .iter()

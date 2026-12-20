@@ -1,9 +1,7 @@
-//! Necessary first-visit roles for very high Gold demand. This is an
-//! optimistic packing problem, not a production or staffing simulation.
+//! 赤金需求只给出首班排班的必要条件。
 use super::*;
 
-/// The residual second-visit work required by a first crew tuple. This
-/// is an optimistic integer production cover, not a staffed second plan.
+/// 首班给定后，末班仍须覆盖的最少生产量。
 #[derive(Clone)]
 pub(super) struct GoldBatchNeed {
     pub(super) rooms: [String; 3],
@@ -92,7 +90,6 @@ impl OpeningPremium {
     }
 }
 
-
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct GoldPackingKey {
     room_base: [(i64, usize); 3],
@@ -101,18 +98,13 @@ pub(super) struct GoldPackingKey {
 }
 
 impl GoldRequirement {
-    /// Joint feasibility of all fixed manufacturing prefixes. This is only
-    /// a necessary envelope, not identity equivalence in the real solver.
-    /// A suffix still has to distribute distinct workers and agree on a
-    /// single total hunter count across the three factories.
+    /// 三个制造站的剩余席位须分配不同干员，并共用同一个猎人总数。
     pub(super) fn factory_prefixes_can_pack(&self, fixed: &[Vec<i64>; 3]) -> bool {
         self.factory_prefixes_excluding(fixed, None)
     }
 
     pub(super) fn indispensable_workers(&self) -> BTreeSet<i64> {
-        // For this manufacturing-only relaxation anyone outside each
-        // category's top nine can be replaced by a distinct, no-slower
-        // candidate of the same kind. Only top candidates can be forced.
+        // 共九个席位，同类排名九名以外的干员总有未被占用且不更慢的候补。
         let empty: [Vec<i64>; 3] = Default::default();
         self.ranked.iter().flat_map(|group| group.iter().take(9)).filter_map(|&(id, _)| {
             (!self.factory_prefixes_excluding(&empty, Some(id))).then_some(id)
@@ -123,9 +115,7 @@ impl GoldRequirement {
         self.packing_key_excluding(fixed, forbid.as_slice()).as_ref().is_none_or(|key| self.packing_can_finish(key))
     }
 
-    /// These necessary ID domains condition the integer shared factory
-    /// theorem on each actual candidate in one room; no playable identity
-    /// is ever replaced or chosen as another's representative.
+    /// 逐个固定候选干员，只排除无法满足联合产量的站位。
     pub(super) fn build_station_roles(&self, pool: &[i64], deadline: Option<std::time::Instant>) -> Option<BTreeMap<String, BTreeSet<i64>>> {
         if self.production_impossible || pool.iter().any(|id| *id > 0 && !self.workers.contains_key(id)) {
             return None;
@@ -151,8 +141,7 @@ impl GoldRequirement {
         (!super::expired(deadline)).then_some(proved)
     }
 
-    /// The memo key describes only this relaxed assignment theorem. It
-    /// neither equates live operator identities nor changes canonical seats.
+    /// 该键只用于松弛问题，不能据此合并实际干员或座位。
     pub(super) fn packing_key(&self, fixed: &[Vec<i64>; 3]) -> Option<GoldPackingKey> {
         self.packing_key_excluding(fixed, &[])
     }
@@ -217,9 +206,7 @@ impl GoldRequirement {
                     if hunters > need || a.used & b.used != 0 { continue; }
                     let used = a.used | b.used;
                     let Some(row) = last.get(need - hunters) else { continue; };
-                    // Once the identities in both other factories and the
-                    // hunter count are fixed, more work at this factory can
-                    // only lower (never raise) the residual second work.
+                    // 其余两站和猎人数确定后，增加本站工时不会提高末班需求。
                     let Some(&(_, rate_c)) = row.iter().find(|&&(c, _)| used & c.used == 0) else { continue; };
                     let mut rates = [0; 3];
                     [rates[order[0]], rates[order[1]], rates[order[2]]] = [rate_a, rate_b, rate_c];
@@ -230,10 +217,7 @@ impl GoldRequirement {
         None
     }
 
-
-    /// Can any completion of these actual prefix seats attain the required
-    /// first rate? The unused seats receive the strongest distinct people
-    /// available for each possible hunter count, ignoring all other roles.
+    /// 按猎人人数分别选出最快的不同干员，忽略他们在其他岗位的职责。
     pub(super) fn factory_can_reach(
         &self,
         members: impl IntoIterator<Item = i64>,
@@ -379,8 +363,7 @@ pub(super) fn necessary(
             nonhunter.push((value, false));
         }
     }
-    // Nine positions total. Within either category a selected lower-rate
-    // worker can be replaced by an unused, no-slower top-nine worker.
+    // 共九个岗位，每类保留前九名就能替代所有入选的同类低速干员。
     let clip = |w: &mut Vec<(i64, bool)>| {
         w.sort_unstable_by_key(|&(rate, _)| std::cmp::Reverse(rate));
         w.truncate(9);
@@ -421,10 +404,9 @@ pub(super) fn necessary(
         let &(r, hunter) = rates.get(&id)?;
         ranked[usize::from(hunter)].push((id, r));
     }
+    // 排除其他岗位的预留干员后，可能需要原排名九名以外的替补。
     for list in &mut ranked {
         list.sort_unstable_by_key(|&(id, value)| (std::cmp::Reverse(value), id));
-        // Keep the tail; testing a worker reserved for another role must
-        // admit a same-category replacement below the unfiltered top nine.
     }
     Some(GoldRequirement {
         controller: bound.hunt_holder,
@@ -443,7 +425,6 @@ pub(super) fn necessary(
         hunt_cap: bound.hunt_cap,
     })
 }
-
 
 /// As in necessary(), the caller's GoldCrewBound has excluded an initial
 /// hunt holder in control and hunters initially in factories. Canonical
@@ -625,7 +606,6 @@ mod tests {
         assert!(req.packing_key(&[vec![10, -1], vec![], vec![]]).unwrap() != left);
     }
 
-
     #[test]
     fn jointly_reachable_factories_cannot_borrow_the_same_free_worker() {
         use super::{GoldRequirement, BTreeMap};
@@ -661,7 +641,6 @@ mod tests {
         assert!(!stricter.factory_prefixes_can_pack(&[vec![1, 2, 3], vec![4, 5, 6], vec![7, 8]]));
     }
 
-
     #[test]
     fn fractional_first_work_must_fit_the_second_visit_shared_capacity() {
         use super::GoldBatchNeed;
@@ -693,7 +672,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn only_unreplaceable_makers_are_reserved_from_trade() {
         use super::{GoldRequirement, BTreeMap};
@@ -710,7 +688,6 @@ mod tests {
         req.ranked[0].insert(0, (12, 9));
         assert!(req.indispensable_workers().is_empty());
     }
-
 
     #[test]
     fn distinct_gold_crews_require_the_controller_and_four_hunters() {
@@ -762,5 +739,4 @@ mod tests {
         assert!(!found.production_impossible);
         assert!(super::necessary_from_joint_batches(&bound, &pool, 1, production, [6,0,0]).is_none());
     }
-
 }

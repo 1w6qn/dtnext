@@ -118,7 +118,6 @@ fn normalize_service(raw: &str) -> String {
     }
 }
 
-/// 值域约束必须与该字段类型相容（fail-closed：写错组合直接让生成失败）。
 fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Result<()> {
     match ty {
         FieldTy::StrOrNumber | FieldTy::StrOrInteger => {
@@ -209,14 +208,13 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                             bail!("duplicate wire name {wire} in {}", e.path);
                         }
                     }
-                    if f.required && matches!(FieldTy::parse(&f.ty)?, FieldTy::StrOrNumber) {
-                        // 参考实现里这些字段都不是必填；留着以防以后写错。
+                    let field_ty = FieldTy::parse(&f.ty)?;
+                    if f.required && matches!(field_ty, FieldTy::StrOrNumber) {
                         bail!(
                             "required string-or-number field is not supported: {}",
                             f.name
                         );
                     }
-                    let field_ty = FieldTy::parse(&f.ty)?;
                     if f.read == FieldRead::Project {
                         if f.required || f.check.is_some() || field_ty.projection().is_none() {
                             bail!("invalid field projection for {} in {}: expected an optional projectable type without checks", f.name, e.path);
@@ -408,8 +406,6 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// 校验错误响应清单：标识唯一、状态码 4xx/5xx、body 是 JSON 对象（或含一个 `{msg}` 的模板），
-/// 线上 `code` 字段必须与 wire_code 一致（缺省等于生成标识）。
 pub(super) fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
     let mut out = Vec::with_capacity(file.errors.len());
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -491,7 +487,6 @@ pub(super) fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
     Ok(out)
 }
 
-/// 校验业务 result 清单：标识唯一、body 是 JSON 对象且 `result` 字段等于声明值。
 pub(super) fn build_results(file: &ResultsFile) -> Result<Vec<ResultDefJson>> {
     let mut out = Vec::with_capacity(file.results.len());
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -542,7 +537,6 @@ fn is_service_code_name(name: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// 校验客户端服务码面，并标注每个码是否已被端点表覆盖。
 pub(super) fn build_surface(codes: Vec<SurfaceCodeDef>, rows: &[Row]) -> Result<Vec<SurfaceRow>> {
     if codes.is_empty() {
         bail!("service-code manifest has no codes");
@@ -589,7 +583,6 @@ pub(super) fn build_surface(codes: Vec<SurfaceCodeDef>, rows: &[Row]) -> Result<
         code.implemented = implemented.peek().is_some_and(|row| row.path == code.path);
     }
     let mut paths = out.iter().peekable();
-    // 双向校验：声明为 client 的端点路径必须出现在服务码面里（防止凭空发明路径）。
     for row in rows.iter().filter(|row| row.client_surface) {
         while paths.peek().is_some_and(|code| code.path < row.path) {
             paths.next();
@@ -605,9 +598,7 @@ pub(super) fn build_surface(codes: Vec<SurfaceCodeDef>, rows: &[Row]) -> Result<
     Ok(out)
 }
 
-/// 请求体字段校验（fail-closed）：body 里声明为 client 的字段必须能在客户端请求类里找到同名字段，
-/// 且类型能对上客户端字段类型（string/int/List<int>/List<string>）；客户端类没有的字段必须显式标
-/// source = compat（例如官方客户端空体的 batchChangeWorkChar，其它客户端仍可能带字段）。
+// 客户端类型没有的字段必须显式标注 source = compat。
 fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
     let Some(body) = row.body.as_ref() else {
         return Ok(());
@@ -676,14 +667,13 @@ fn client_field_names(request: &TypeRefDef) -> String {
     }
 }
 
-/// 响应体布局校验（fail-closed）：声明为 client 的字段必须在客户端响应类里存在，且种类相容。
 fn check_response_layout(
     row: &Row,
     layout: &[ResponseFieldRow],
     response: &TypeRefDef,
 ) -> Result<()> {
     let declared: Vec<&str> = response.fields.iter().map(|f| f.name.as_str()).collect();
-    // 客户端类没有析出字段（例如 syncPushMessage）时不猜，交给响应形状测试兜底。
+    // 未能提取字段的响应类（如 syncPushMessage）无法校验字段类型。
     if declared.is_empty() {
         return Ok(());
     }
@@ -691,7 +681,6 @@ fn check_response_layout(
         if !field.client {
             continue;
         }
-        // 布局里的 name 是 Rust 参数名（snake_case），wire 才是客户端类字段名。
         let Some(info) = response.fields.iter().find(|info| info.name == field.wire) else {
             bail!(
                 "response layout field {} (wire {}) for {} is not a field of client class {} (client fields: {:?})",

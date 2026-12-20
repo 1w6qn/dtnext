@@ -1,5 +1,3 @@
-//! 按路径访问槽树；保持增量与落库脏位语义。
-
 use std::sync::Arc;
 
 use crate::slots::{Obj, Val};
@@ -111,7 +109,6 @@ impl PlayerState {
         Some(rows.shared_entries().map(|(key, value)| (key, ObjectRow(value))))
     }
 
-    /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.remove_value_inner(path, false)
@@ -158,7 +155,6 @@ impl PlayerState {
         Ok(true)
     }
 
-    /// 读一个路径的当前值（返回克隆的 Value；热路径请用 get_i64）。
     pub fn get(&mut self, path: &[&str]) -> Option<Value> {
         let (head, rest) = path.split_first()?;
         let tree = self.partition_tree(head)?;
@@ -172,7 +168,6 @@ impl PlayerState {
         self.slot_at(path)?.as_i64()
     }
 
-    /// 读一个路径上的字符串字段。
     pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
         self.slot_at(path)?.string_value().map(|text| text.into_owned())
     }
@@ -202,7 +197,6 @@ impl PlayerState {
         })
     }
 
-    /// 读取对象中的成员数，不克隆对象、键名或内容。
     pub fn object_len(&mut self, path: &[&str]) -> Option<usize> {
         Some(self.object_at(path)?.len())
     }
@@ -225,7 +219,6 @@ impl PlayerState {
         true
     }
 
-    /// 路径是否存在（只查键，不克隆值；热路径的存在性判断用）。
     pub fn contains(&mut self, path: &[&str]) -> bool {
         let Some((head, rest)) = path.split_first() else {
             return false;
@@ -242,14 +235,10 @@ impl PlayerState {
         tree.contains_at(rest)
     }
 
-    /// 读数组路径的元素个数（只扫描原始字节，不构造 Value；贸易站库存上限判断每 tick 用）。
     pub fn array_len(&mut self, path: &[&str]) -> Option<usize> {
         self.slot_at(path)?.array_len()
     }
 
-    /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
-    ///
-    /// 直接读槽树，不构造 serde_json::Value（AP/信赖结算每 tick 读数百次）。
     pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
         self.slot_at(path)?.as_f64()
     }
@@ -282,7 +271,6 @@ impl PlayerState {
         Ok(())
     }
 
-    /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
         ensure_unowned_write(path)?;
         if let [key] = path {
@@ -291,7 +279,6 @@ impl PlayerState {
         self.set_leaf(path, Val::from_json(&value))
     }
 
-    /// 写一个浮点标量（不构造 serde_json::Value；浮点以 Val::Float 存储）。
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
         ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_f64(value))

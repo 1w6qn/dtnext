@@ -1,5 +1,3 @@
-//! 保全派驻分片适配：规则调用、WAL 记录与响应组装。
-
 use super::*;
 use persist::OP_TOWER;
 use serde_json::Value;

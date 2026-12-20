@@ -1,4 +1,3 @@
-//! Player-store v2 gate. Legacy data is rejected before a writable database is opened.
 use anyhow::{ensure, Context, Result};
 use std::{
     fs,

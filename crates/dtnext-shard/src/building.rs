@@ -1,5 +1,3 @@
-//! 分片基建接入：工作坊任务投影和客户端推送。
-
 pub(super) mod timed;
 
 use std::collections::HashMap;

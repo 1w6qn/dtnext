@@ -1,5 +1,3 @@
-//! 回溯内容的开放时间与玩家存档中的解锁标记分开判断。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;

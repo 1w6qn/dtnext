@@ -1,5 +1,3 @@
-//! 黑流树海「失与得」的收藏品分支；零件和结局选项各自结算。
-
 use super::super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
 

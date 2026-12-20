@@ -1,11 +1,8 @@
-//! 界园剧情路线：剧情资格、藏品、秉烛事件与隐藏层编队沿实况推进。
 use super::super::*;
 use std::collections::BTreeSet;
 
 const THEME: &str = "rogue_5";
 
-/// On acquisition, multiply one resource from the content-pack list. Hope is
-/// the spendable remainder, not total historical capacity.
 pub(in crate::rlv2) fn random_item_multipliers(
     pkg: &Package,
     detail: &Record<'_>,

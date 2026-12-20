@@ -1,5 +1,3 @@
-//! Persistent SandBox progress that can be initialized without an active run.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
@@ -147,7 +145,6 @@ fn seed_v3_base(
                     .ok_or_else(|| RuleError::internal("Invalid SandBox base cost"))
             })
             .collect::<Result<_, _>>()?;
-        // Only fund the ordinary base coin, not rare or battle-derived currency.
         if costs.iter().any(|(id, cost)| *id != gold || *cost < 0) {
             break;
         }
@@ -174,8 +171,7 @@ fn seed_v3_base(
         }
         level = next;
     }
-    // The remaining levels are the initial permanent base entitlement of
-    // this template, not world wins. The actual map and quests stay untouched.
+    // 初始基地等级与世界通关独立，不能据此推进地图或任务。
     let mut wonders = BTreeSet::new();
     for (_, row) in levels.range(..=level) {
         if let Some(id) = row.str("WonderId").filter(|id| !id.is_empty()) {

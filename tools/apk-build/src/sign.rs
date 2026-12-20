@@ -1,39 +1,8 @@
-//! APK Signature Scheme v2 + v3 signing and verification, plus self-signed
-//! RSA key/certificate management.
-//!
 //! Android 7.0 (API 24) accepts v2-only APKs; API 28+ prefers v3. The official
 //! APK we repack targets minSdk 28, so v1 (JAR) signing is *not* required for
 //! installation; the LocalArk reference uses `apksig` with v1+v2+v3, and its
 //! own verifier asserts `V3=true`. We implement v2 and v3 and fail closed when
 //! either block cannot be self-verified.
-//!
-//! ## APK Signing Block
-//!
-//! Placed immediately before the central directory; in the final APK the EOCD
-//! `offset of central directory` field points at the *actual* start of the
-//! central directory, i.e. just past the signing block:
-//!
-//! ```text
-//! u64 size_of_block_minus_first_field
-//! repeated: u64 length_of_pair | u32 id | value[length-4]
-//! u64 size_of_block_minus_first_field      (same value again)
-//! [16] "APK Sig Block 42"
-//! ```
-//!
-//! * v2 id: `0x7109871a`, v3 id: `0xf05368c0`.
-//! * v2 value: length-prefixed sequence of signers; each signer is the
-//!   length-prefixed concatenation of `signed_data`, `signatures` and
-//!   `public_key`. The `signed_data` field is itself the length-prefixed
-//!   concatenation of `digests`, `certificates`, `additional_attributes` and
-//!   one trailing empty element (an apksig quirk; verifiers ignore trailing
-//!   bytes). `digests`/`signatures` are length-prefixed sequences of
-//!   `(u32 sig_algo, length-prefixed bytes)` pairs, `certificates` is a
-//!   length-prefixed sequence of length-prefixed certificate DER blobs and
-//!   `public_key` is the DER SubjectPublicKeyInfo.
-//! * v3 value: same outer shape; a v3 signer is `signed_data | u32 min_sdk |
-//!   u32 max_sdk | signatures | public_key`, and its `signed_data` gains the
-//!   same `min_sdk | max_sdk` pair between `certificates` and
-//!   `additional_attributes`.
 //! * Signature algorithm id 0x0103 = RSASSA-PKCS1-v1_5 with SHA-256. The
 //!   signature is computed over the *value bytes* of `signed_data` (i.e.
 //!   without that field's outer 4-byte length prefix).
@@ -45,16 +14,6 @@
 //!   1 MiB chunks; every chunk hash is
 //!   `SHA-256(0xa5 || u32le(chunk_len) || chunk)`, and the final digest is
 //!   `SHA-256(0x5a || u32le(total_chunk_count) || concat(chunk_hashes))`.
-//!
-//! ## Self-signed certificate
-//!
-//! Reference generates the key with `keytool` (PKCS#12, RSA-2048,
-//! `CN=LocalArk local build`) and signs with `apksig`. Here the key is
-//! PKCS#8 PEM and the certificate is a DER X.509 v3 self-signed certificate
-//! produced with the `x509-cert` builder crate (`Profile::Root`), then
-//! stored as PEM next to the key so successive builds keep one identity.
-//! The certificate only has to parse and match the SPKI; Android does not
-//! validate the chain for self-signed APKs.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -84,9 +43,7 @@ use x509_cert::Certificate;
 /// Signature algorithm id used in v2/v3 blocks: RSASSA-PKCS1-v1_5 + SHA-256.
 pub const SIG_ALGO_RSA_PKCS1_SHA256: u32 = 0x0103;
 
-/// APK Signature Scheme v2 block id.
 pub const V2_BLOCK_ID: u32 = 0x7109_871a;
-/// APK Signature Scheme v3 block id.
 pub const V3_BLOCK_ID: u32 = 0xf053_68c0;
 
 /// `additional_attributes` id used by apksig to protect against v3 stripping.
@@ -96,15 +53,10 @@ const V3_SIGNATURE_SCHEME_ID: u32 = 3;
 /// Highest Android SDK version, used as the v3 `maxSdkVersion`.
 const MAX_SDK_VERSION: u32 = 0x7fff_ffff;
 
-/// 16-byte magic trailer of the APK Signing Block.
 const APK_SIG_BLOCK_MAGIC: &[u8; 16] = b"APK Sig Block 42";
-/// EOCD record signature (`PK\x05\x06`).
 const EOCD_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
-/// Fixed part of the EOCD record, excluding the optional comment.
 const EOCD_LEN: usize = 22;
-/// Maximum length of the EOCD comment.
 const EOCD_MAX_COMMENT: usize = 65_535;
-/// Size of the chunks used by the CHUNKED_SHA256 content digest algorithm.
 const CHUNK_SIZE: usize = 1024 * 1024;
 /// Refuse to load APK Signing Blocks larger than this (defensive bound).
 const MAX_SIGNING_BLOCK_LEN: u64 = 64 * 1024 * 1024;
@@ -124,17 +76,13 @@ const SHA256_DIGEST_INFO_PREFIX: [u8; 19] = [
     0x00, 0x04, 0x20,
 ];
 
-/// A signing identity: RSA private key plus its self-signed certificate.
 pub struct Signer {
     key: RsaPrivateKey,
-    /// DER-encoded X.509 certificate.
     cert_der: Vec<u8>,
-    /// `CN=` value from the certificate subject.
     subject: String,
 }
 
 impl Signer {
-    /// Generate a fresh RSA-2048 key and a matching self-signed certificate.
     pub fn generate(subject: &str) -> Result<Self> {
         let mut rng = rsa::rand_core::OsRng;
         let key = RsaPrivateKey::new(&mut rng, 2048).context("generate RSA-2048 private key")?;
@@ -169,7 +117,6 @@ impl Signer {
         })
     }
 
-    /// Load `key.pem` (PKCS#8) and `cert.pem` (X.509 PEM or DER).
     pub fn load_pem(key_pem: &str, cert_pem: &str) -> Result<Self> {
         let key = RsaPrivateKey::from_pkcs8_pem(key_pem).context("parse PKCS#8 PEM private key")?;
         let cert = if cert_pem.contains("-----BEGIN CERTIFICATE-----") {
@@ -190,7 +137,6 @@ impl Signer {
         })
     }
 
-    /// Write the identity as PKCS#8 PEM key + PEM certificate.
     pub fn save_pem(&self, key_path: &Path, cert_path: &Path) -> Result<()> {
         for path in [key_path, cert_path] {
             if let Some(parent) = path.parent() {
@@ -213,66 +159,50 @@ impl Signer {
         Ok(())
     }
 
-    /// DER-encoded certificate.
     pub fn cert_der(&self) -> &[u8] {
         &self.cert_der
     }
 
-    /// PEM-encoded certificate.
     pub fn cert_pem(&self) -> Result<String> {
         parse_certificate(&self.cert_der)?
             .to_pem(LineEnding::LF)
             .context("encode certificate as PEM")
     }
 
-    /// Lowercase hex SHA-256 of the DER certificate (Android's signer identity).
     pub fn cert_sha256(&self) -> String {
         use sha2::{Digest, Sha256};
         hex::encode(Sha256::digest(&self.cert_der))
     }
 
-    /// `CN=` value from the certificate subject.
     pub fn subject(&self) -> &str {
         &self.subject
     }
 }
 
-/// Result of a successful signing pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignResult {
-    /// v2 block present and self-verified.
     pub v2: bool,
-    /// v3 block present and self-verified.
     pub v3: bool,
     pub signers: usize,
-    /// Lowercase hex SHA-256 of the signed APK file.
     pub sha256: String,
-    /// Lowercase hex SHA-256 of the signer certificate.
     pub cert_sha256: String,
 }
 
-/// An APK Signing Block located in an APK.
 #[derive(Debug, Clone, Copy)]
 struct BlockLocation {
-    /// Offset of the block's first byte (its leading `u64` size field).
     start: u64,
     /// Total size of the block, including the leading and trailing `u64` size
     /// fields and the 16-byte magic.
     len: u64,
 }
 
-/// Structural fields of a zip/APK needed for signing and verification.
 struct ZipLayout {
-    /// Raw EOCD record bytes (including its comment, if any).
     eocd: Vec<u8>,
-    /// Actual offset of the central directory (past the signing block, if any).
     cd_offset: u64,
-    /// Size of the central directory.
     cd_size: u64,
     /// Offset at which the zip *content* (everything before the central
     /// directory and its signing block) ends.
     content_end: u64,
-    /// Existing APK Signing Block, if the input is already signed.
     block: Option<BlockLocation>,
 }
 
@@ -382,16 +312,12 @@ pub fn sign_apk(signer: &Signer, input: &Path, output: &Path, min_sdk: u32) -> R
     })
 }
 
-/// Verification result for one APK.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VerifyResult {
     pub v2: bool,
     pub v3: bool,
-    /// Number of signers in the verified v2/v3 block.
     pub signers: usize,
-    /// Lowercase hex SHA-256 of the first signer certificate.
     pub cert_sha256: Option<String>,
-    /// Signature algorithm ids seen, for reporting.
     pub algorithms: Vec<u32>,
 }
 
@@ -462,16 +388,11 @@ pub fn verify_apk(apk: &Path) -> Result<VerifyResult> {
     Ok(result)
 }
 
-/// Verified properties of one scheme block.
 struct SchemeInfo {
     signers: usize,
     cert_sha256: String,
     algorithms: Vec<u32>,
 }
-
-// ---------------------------------------------------------------------------
-// Certificate handling
-// ---------------------------------------------------------------------------
 
 /// Signer used to build the self-signed certificate with the `x509-cert`
 /// builder. It signs the TBSCertificate with RSASSA-PKCS1-v1_5 + SHA-256; the
@@ -573,10 +494,6 @@ fn certificate_cn(cert: &Certificate) -> Result<String> {
     bail!("certificate subject has no CN attribute")
 }
 
-// ---------------------------------------------------------------------------
-// Zip / APK layout parsing
-// ---------------------------------------------------------------------------
-
 fn parse_zip_layout(path: &Path) -> Result<ZipLayout> {
     let mut file = File::open(path).with_context(|| format!("open APK {}", path.display()))?;
     let file_len = file
@@ -640,7 +557,6 @@ fn parse_zip_layout(path: &Path) -> Result<ZipLayout> {
         path.display()
     );
 
-    // Detect (and later strip/replace) an existing APK Signing Block.
     let mut block = None;
     let mut content_end = cd_offset;
     if cd_offset >= 24 {
@@ -707,7 +623,6 @@ fn read_signing_block(path: &Path, location: BlockLocation) -> Result<Vec<u8>> {
     Ok(block)
 }
 
-/// Parse an APK Signing Block into its `(id, value)` pairs.
 fn parse_signing_block_pairs(block: &[u8]) -> Result<Vec<(u32, Vec<u8>)>> {
     ensure!(
         block.len() >= 8 + 24,
@@ -752,10 +667,6 @@ fn parse_signing_block_pairs(block: &[u8]) -> Result<Vec<(u32, Vec<u8>)>> {
     }
     Ok(pairs)
 }
-
-// ---------------------------------------------------------------------------
-// Content digest (CHUNKED_SHA256)
-// ---------------------------------------------------------------------------
 
 fn hash_chunk(chunk: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
@@ -818,10 +729,6 @@ fn compute_chunked_digest(
     }
     Ok(hasher.finalize().into())
 }
-
-// ---------------------------------------------------------------------------
-// v2 / v3 block construction
-// ---------------------------------------------------------------------------
 
 fn to_u32(value: u64, what: &str) -> Result<u32> {
     u32::try_from(value).with_context(|| format!("{what} does not fit in 32 bits: {value}"))
@@ -968,10 +875,6 @@ fn build_signing_block(pairs: &[(u32, Vec<u8>)]) -> Result<Vec<u8>> {
     block.extend_from_slice(APK_SIG_BLOCK_MAGIC);
     Ok(block)
 }
-
-// ---------------------------------------------------------------------------
-// v2 / v3 block verification
-// ---------------------------------------------------------------------------
 
 fn parse_id_value_pairs(buf: &[u8]) -> Result<Vec<(u32, Vec<u8>)>> {
     let mut pairs = Vec::new();
@@ -1229,10 +1132,6 @@ fn verify_digest_and_signature(
     );
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Small I/O helpers
-// ---------------------------------------------------------------------------
 
 /// Writer that hashes everything it forwards, so the signed APK's SHA-256 is
 /// computed without a second pass over the output file.

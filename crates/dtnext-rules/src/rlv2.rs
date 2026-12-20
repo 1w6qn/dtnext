@@ -1,4 +1,3 @@
-//! 集成战略与奖励、勋章和任务的同步结算。
 pub use dtnext_rules_rlv2::rlv2::*;
 
 use dtnext_data::Package;

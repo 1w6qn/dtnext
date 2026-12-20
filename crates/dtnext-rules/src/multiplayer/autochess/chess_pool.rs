@@ -316,8 +316,7 @@ fn fixed_slot(
             || text(old, "tmplId") != text(&slot, "tmplId")
             || old.get("type") != slot.get("type")
     });
-    // Every ordinary, preset or backup slot is explicitly non-borrowed.
-    // Also repair old saves that projected an empty lender object.
+    // 旧档中的空出借人对象也要还原为非借用状态。
     slot["assistInfo"] = Value::Null;
     let default_skill = integer(
         row,
@@ -896,7 +895,6 @@ fn sync_inner(
     defaults: Option<&Squad>,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let (season, mut squad) = context(state, data, act_id, version)?;
-    // 固定棋位按目录查找干员，自选棋位按已保存的选择查找。
     let rows = season.get("charShopChessDatas").and_then(Value::as_object);
     let candidates: HashSet<_> = rows.into_iter().flat_map(|rows| rows.values())
         .chain(squad.values())

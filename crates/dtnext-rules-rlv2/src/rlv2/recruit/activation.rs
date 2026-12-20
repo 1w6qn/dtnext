@@ -1,5 +1,3 @@
-//! 激活招募券并冻结候选，补齐未生成候选的战后待办。
-
 use super::*;
 
 pub fn active_recruit_ticket(

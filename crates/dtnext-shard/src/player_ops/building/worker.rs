@@ -235,12 +235,10 @@ impl ShardWorker {
         })
     }
 
-    /// /building/changeBGM：验证曲库和解锁后，把变更分区写入 WAL。
     pub(crate) fn change_bgm(&mut self, uid: &str, now: i64, music_id: &str) -> ShardResult {
         self.commit_user_request_checked(uid, now, OP_CHANGE_BGM, |player, package| player.change_bgm_response(now, music_id, package))
     }
 
-    /// /building/setBuildingAssist：候选态先结算旧副手，再持久化实际变更分区。
     pub(super) fn set_building_assist(
         &mut self,
         uid: &str,
@@ -254,7 +252,6 @@ impl ShardWorker {
         })
     }
 
-    /// /building/buyLabor：兑换前结算已有无人机充能。
     pub(super) fn buy_labor(
         &mut self,
         uid: &str,
@@ -432,7 +429,6 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, OP_SAVE_DIY_PRESET_SOLUTION, |p, _| p.save_diy_preset_solution_response(payload, &furniture))
     }
 
-    /// /building/changeDiySolution：普通宿舍氛围变化时先结算旧基建时钟。
     pub(super) fn change_diy_solution(
         &mut self,
         uid: &str,
@@ -526,7 +522,6 @@ impl ShardWorker {
         })
     }
 
-    /// /building/workshopSynthesis：推进并合成于候选状态，种子由 WAL 序号与请求推导。
     pub(super) fn workshop_synthesis(
         &mut self,
         uid: &str,

@@ -21,7 +21,6 @@ const CATALOG: &str = include_str!("../../../../data/rune/act5d1.json");
 const LAST_BATTLE_DAY: u8 = 14;
 pub const LAST_SHOP_DAY: u8 = 21;
 
-/// 只读内嵌归档目录；None 表示未启用旧活动，所有写端点明确拒绝。
 #[derive(Debug, Clone)]
 pub struct Tables {
     day: Option<u8>,
@@ -272,7 +271,6 @@ fn valid_days(days: &[u8]) -> bool {
         && days.iter().copied().collect::<BTreeSet<_>>().len() == days.len()
 }
 
-/// 原生 /rune/battleStart 请求中与归档边界有关的字段。
 pub struct StartRequest<'a> {
     pub stage_id: Option<&'a str>,
     pub runes: &'a [String],
@@ -283,7 +281,6 @@ pub struct StartRequest<'a> {
     pub is_replay: bool,
 }
 
-/// score 为本次合法通关的归档风险值；from/to 是本地最高分前后投影。
 #[derive(Debug, Clone)]
 pub struct Finish {
     pub result: i64,
@@ -300,7 +297,6 @@ fn archive_root(state: &mut PlayerState) -> Result<Map<String, Value>, RuleError
     }
 }
 
-/// 只在隐藏分区创建开局凭证；不触碰普通 battle/dungeon、理智、演习券、任务和奖励。
 pub fn battle_start(
     state: &mut PlayerState,
     tables: &Tables,
@@ -379,10 +375,7 @@ fn required_i64(value: &Value, key: &str) -> Result<i64, RuleError> {
         .ok_or_else(|| RuleError::internal(format!("初代危机合约归档凭证缺少 {key}")))
 }
 
-/// 解密、身份和完整性校验全部通过后才消费凭证；失败/撤退不推进最高分。
-///
-/// 日切采用开局时保存的归档日，不要求结算时仍是同一天。调用方在 fork 上执行并将响应、
-/// 变更凭据原子提交；规则本身在全部业务校验完成后才开始写状态。
+// 跨日结算沿用开局时的归档日。战报未通过校验时保留凭证供重试。
 pub fn battle_finish(
     state: &mut PlayerState,
     tables: &Tables,

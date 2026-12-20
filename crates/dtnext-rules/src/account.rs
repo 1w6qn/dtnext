@@ -1,5 +1,3 @@
-//! 玩家资料、干员养成与社交。
-
 pub mod birthday;
 pub mod building_events;
 pub mod business_card;

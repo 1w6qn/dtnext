@@ -1,19 +1,5 @@
-//! 贸易站订单生成、交付和无人机加速。
-//!
-//! 时间与无人机语义以原生 TradingGainOrderSnapshot / LaborAccelStateBean 为准：
-//! - 时间模型（PlayerBuildingTradingNext）：next = {order, processPoint, speed, maxPoint}，
-//!   processPoint 是剩余工作量，按有效速度递减，归零生成订单并装入下一单工作量；
-//!   有效速度 = 1 + room.buff.speed（buff.speed 由 room_speed 投影按在岗干员重算，
-//!   真实存档实证：slot_24 0.78/1.78、slot_14 0.93/1.93、slot_6 0.48/1.48）。
-//! - 贵金属订单：3003 x N -> 4001 x N*rate（rate 官方 500，building_data.goldItems["3003"]），
-//!   常规交付数按内容包 `OrderRarity` 选择权重档（1 {2:100}、2 {2:60,3:40}、3 {2:30,3:50,4:20}），
-//!   订单整周期随交付数变化：2/3/4 赤金 = 8640/12600/16560 秒（官方存档 next.maxPoint 实证）。
-//! - 开采协力策略 O_DIAMOND：3141 x2 -> 4003 x20（官方 Lv3 策略）。
-//! - 特殊订单：O_DIAMOND 优先；佩佩零交付 -> GOLD x2 rate，可露希尔 3003 x2 -> GOLD x3 rate；
-//!   两者写 `special` 且不改变下一周期 `maxPoint`。
-//! - 违约/投资订单：`trade_ord_law` 将交付数 <4 的普通赤金订单标记 breach，`trade_ord_against`
-//!   追加赤金；非违约且 >3 的订单由 `trade_ord_long` 追加龙门币。
-//! - 无人机加速只推进 next 所指的待生产订单，不交付 stock 中已完成的订单。
+//! 原生 TradingGainOrderSnapshot 用剩余工作量除以有效速度计算倒计时。
+//! 官服存档中交付 2、3、4 赤金对应的 maxPoint 分别为 8640、12600、16560 秒。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -31,16 +17,11 @@ use crate::RuleError;
 mod long_bound;
 pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
 
-/// building_data 表名与根记录类名。
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 
-/// 贵金属订单汇率缺省值（官方 building_data.goldItems["3003"] = 500）。
 pub const DEFAULT_GOLD_RATE: i64 = 500;
-/// 加速单位缺省值（秒/架，官方 tradingReduceTimeUnit = 180）。
 pub const DEFAULT_REDUCE_TIME_UNIT: i64 = 180;
-/// 站级订单上限缺省值（官方 tradingData.phases orderLimit = 6/8/10）。
 pub const DEFAULT_ORDER_LIMITS: [i64; 3] = [6, 8, 10];
-/// 开采协力策略解锁等级缺省值（官方 building_data.tradingStrategyUnlockLevel = 3）。
 pub const DEFAULT_STRATEGY_UNLOCK_LEVEL: i64 = 3;
 
 /// 普通订单各档交付数权重；2.7.91 内容包仅给档位，权重取 PRTS 贸易站 r448466。
@@ -50,7 +31,6 @@ const DISTRIBUTION: [&[(i64, i64)]; 3] = [
     &[(2, 30), (3, 50), (4, 20)],
 ];
 
-/// 贸易暖机阈值（秒）：α 3 小时、β 5 小时。
 const WARMUP_ALPHA_SECONDS: i64 = 3 * 3600;
 const WARMUP_BETA_SECONDS: i64 = 5 * 3600;
 /// PRTS r448466 实测暖机峰值分布：α、α+α 与 α+β。α+β 的具体叠加模型未确认，按实测分布采样。
@@ -58,7 +38,6 @@ const WARMUP_ALPHA_DISTRIBUTION: &[(i64, i64)] = &[(4, 55), (3, 30), (2, 15)];
 const WARMUP_ALPHA_ALPHA_DISTRIBUTION: &[(i64, i64)] = &[(4, 65), (3, 22), (2, 13)];
 const WARMUP_BETA_DISTRIBUTION: &[(i64, i64)] = &[(4, 85), (3, 10), (2, 5)];
 
-/// 订单整周期秒数（按交付赤金数；未知档回退 3 赤金档）。
 const ORDER_SECONDS: [(i64, i64); 3] = [(2, 8640), (3, 12600), (4, 16560)];
 const DEFAULT_ORDER_SECONDS: i64 = 12600;
 const DIAMOND_ORDER_SECONDS: i64 = 7200;
@@ -118,14 +97,12 @@ pub fn enable_trade_init(state: &mut PlayerState, now: i64) -> Result<(), RuleEr
     Ok(())
 }
 
-/// 贸易站结算/生成用到的内容包常数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TradingConstants {
     pub gold_rate: i64,
     pub reduce_time_unit: i64,
     pub order_limits: [i64; 3],
     order_rarities: [i64; 3],
-    /// 「开采协力」（O_DIAMOND）策略解锁需要的贸易站等级（官方 3）。
     pub strategy_unlock_level: i64,
 }
 
@@ -142,7 +119,6 @@ impl Default for TradingConstants {
 }
 
 impl TradingConstants {
-    /// 站级订单上限（越界等级钳到 1..=3）。
     pub fn order_limit(&self, level: i64) -> i64 {
         let idx = (level.clamp(1, 3) - 1) as usize;
         self.order_limits[idx].max(1)
@@ -152,13 +128,11 @@ impl TradingConstants {
         self.order_rarities[(level.clamp(1, 3) - 1) as usize]
     }
 
-    /// 加速一架无人机的秒数（至少 1）。
     pub fn drone_unit(&self) -> i64 {
         self.reduce_time_unit.max(1)
     }
 }
 
-/// 从内容包读贸易站常数（缺表/缺字段逐项回退官方缺省值）。
 pub fn load_trading_constants(package: &Package) -> TradingConstants {
     let mut out = TradingConstants::default();
     let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
@@ -206,12 +180,9 @@ pub fn load_trading_constants(package: &Package) -> TradingConstants {
     out
 }
 
-/// 一次时间推进的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TradingAccrual {
-    /// 本次新生成的订单数。
     pub orders_generated: usize,
-    /// 被推进了 lastUpdateTime 的房间数。
     pub rooms_advanced: usize,
 }
 
@@ -221,7 +192,6 @@ impl TradingAccrual {
     }
 }
 
-/// 订单结算里的一件物品（响应 delivered / results 用，字段对齐客户端 ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
     pub id: String,
@@ -235,7 +205,6 @@ impl Bundle {
     }
 }
 
-/// 单笔加速（accelerateOrder）结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccelerateOutcome {
     pub applied: bool,
@@ -305,7 +274,6 @@ fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
     (pending, ceiling.max(pending))
 }
 
-/// 交付/删除腾位或加速后立即投影倒计时；不等待其它房间事件触发 building/sync。
 pub fn refresh_trading_timeline(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -383,7 +351,6 @@ fn roll(uid: i64, inst_id: i64) -> f64 {
     crate::random::next_f64(&mut x)
 }
 
-/// 从一张权重表抽交付数。
 fn pick_from(table: &[(i64, i64)], value: f64) -> i64 {
     let total: i64 = table.iter().map(|(_, weight)| *weight).sum();
     let mut left = value * total as f64;
@@ -396,7 +363,6 @@ fn pick_from(table: &[(i64, i64)], value: f64) -> i64 {
     table.last().map(|(count, _)| *count).unwrap_or(2)
 }
 
-/// 按暖机激活人数选择订单交付数分布。
 fn pick_count(rarity: i64, alpha: i64, beta: i64, value: f64) -> i64 {
     if beta >= 1 {
         return pick_from(WARMUP_BETA_DISTRIBUTION, value);
@@ -410,7 +376,6 @@ fn pick_count(rarity: i64, alpha: i64, beta: i64, value: f64) -> i64 {
     pick_from(DISTRIBUTION[(rarity - 1) as usize], value)
 }
 
-/// 交付数对应的订单整周期秒数。
 fn order_seconds(count: i64) -> i64 {
     ORDER_SECONDS
         .iter()
@@ -419,14 +384,12 @@ fn order_seconds(count: i64) -> i64 {
         .unwrap_or(DEFAULT_ORDER_SECONDS)
 }
 
-/// 固定收益特殊订单；新版在开始计时时确定 `maxPoint`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpecialOrder {
     Pepe,
     Closure,
 }
 
-/// 当前贸易站订单生成特征：特殊订单、违约与龙门币加成。
 #[derive(Debug, Clone, Copy, Default)]
 struct TradeOrderTraits {
     special: Option<SpecialOrder>,
@@ -434,7 +397,6 @@ struct TradeOrderTraits {
     against_extra: i64,
     long_bonus: i64,
     force_two: bool,
-    /// Use the post-skill delivery count for fixed-order duration after the WAL boundary.
     duration_uses_final_count: bool,
     warmup_alpha: i64,
     warmup_beta: i64,
@@ -455,7 +417,6 @@ impl TradeOrderTraits {
     }
 }
 
-/// 当前贸易站在岗干员提供的订单生成特征；佩佩优先于可露希尔。
 fn trade_order_traits(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -543,7 +504,6 @@ fn trade_order_traits(
     traits
 }
 
-/// 生成一笔订单；普通贵金属订单会把下一周期的 maxPoint 改成本单的整周期。
 fn generate_order(
     uid: i64,
     inst_id: i64,
@@ -617,7 +577,7 @@ fn generate_order(
     } else {
         0
     };
-    // Older fixed-order WAL keeps the pre-skill cycle length for forced-two orders.
+    // 未启用周期修正时，强制交付两件的订单仍沿用技能生效前的周期。
     let duration_count = if fixed && !(traits.force_two && traits.duration_uses_final_count) {
         duration_count
     } else {
@@ -698,7 +658,6 @@ mod opening_lock_tests {
         assert!(!has_blocking_opening_lock(&mut state, "a", 10));
     }
 }
-
 
 fn order_rate(order: Option<&Value>, bonus: f64) -> f64 {
     if order.is_some_and(|order| order["special"].as_str() == Some("pepe")) {
@@ -792,7 +751,6 @@ pub(crate) fn idle(state: &mut PlayerState, slot: &str) -> bool {
         .is_some_and(|(limit, len)| len as i64 >= limit.max(1))
 }
 
-/// 建成并进驻的空白贸易站从当前时刻开始首单；已有订单在生效阵容确定后锁定。
 pub fn prepare_fixed_orders(
     state: &mut PlayerState,
     package: &Package,
@@ -891,7 +849,6 @@ pub fn prepare_fixed_orders(
     Ok(())
 }
 
-/// 从描述中解析订单上限的带符号增量（`订单上限+5` / `订单上限-6`）。
 fn direct_order_limit_points(description: &str) -> Option<i64> {
     let (_, rest) = description.split_once("订单上限")?;
     let tag = rest
@@ -1011,10 +968,6 @@ pub fn order_envelope(
     Some((limit, gain))
 }
 
-/// 按当前贸易站排班重算订单上限：基础站级上限 + 技能增量，并写 `buff.limit` / `stockLimit`。
-///
-/// 只消费可静态求值的订单上限增量。`trade_ord_limit_count` / `trade_ord_limit_diff` 的
-/// 实时降上限与订单效率由 `room_speed` 在固定效率汇总后求值；`trade_ord_spd_variable*` 消费最终 `buff.limit`。
 pub(crate) fn apply_trade_limit_projection(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
@@ -1108,13 +1061,6 @@ pub(crate) fn apply_trade_limit_projection(
     Ok(written)
 }
 
-/// 推进所有在岗贸易站的订单时间模型（对应参考实现 _accrueTrading）。
-///
-/// 每 tick 走「只读写标量叶子」的快路径：房间对象（stock 队列 + next）的
-/// serde_json 克隆/重建约 15-25µs/间，而绝大多数 tick 只推进 processPoint 与
-/// lastUpdateTime。只有真的需要生成新订单（进度到阈值且库存未满）时才回落到
-/// 对象级慢路径，最终状态与旧实现一致。
-/// 生成订单时可从内容包读取特殊订单技能。
 pub fn accrue_trading_with_package(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -1216,7 +1162,6 @@ pub fn accrue_trading_with_package(
                     && process_point == max_point as f64
                     && fixed_order(state, slot, pending).is_none())
             {
-                // 要生成新订单：走对象级慢路径（重读房间并重建 next/stock）。
                 accrue_trading_slot_objects(
                     state, constants, package, now, uid, slot, 0.0, &mut out,
                 )?;
@@ -1230,7 +1175,6 @@ pub fn accrue_trading_with_package(
                 &["building", "rooms", "TRADING", slot, "lastUpdateTime"],
                 now,
             )?;
-            // 旧实现每次推进都会写回 order（缺键时补 -1），这里保持同一形状。
             if state
                 .get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
                 .is_none()
@@ -1239,7 +1183,6 @@ pub fn accrue_trading_with_package(
             }
             out.rooms_advanced += 1;
         }
-        // 有效速度是存档投影（changeSaleSolution/room_speed 维护）；不一致时写回。
         let speed_now = state.get_f64(&["building", "rooms", "TRADING", slot, "next", "speed"]);
         if speed_now != Some(eff_speed) {
             normalized |= state.set_f64(
@@ -1254,7 +1197,6 @@ pub fn accrue_trading_with_package(
     Ok(out)
 }
 
-/// 贸易站对象级结算（生成新订单时才走）：整对象读改，语义对齐参考实现。
 fn accrue_trading_slot_objects(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -1437,8 +1379,7 @@ fn accrue_trading_slot_objects(
     Ok(())
 }
 
-/// 加速 next.order 所指的生产订单；调用方先按 now 推进自然生产。
-/// 无人机最多扣到完成当前订单所需的数量，产成品留在 stock 等待正常交付。
+/// 调用方须先推进自然生产。加速仅作用于当前订单，成品仍须正常交付。
 pub fn accelerate_production(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -1536,15 +1477,12 @@ pub fn accelerate_production(
     })
 }
 
-/// `/building/changeStrategy` 的结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct StrategyOutcome {
     pub room_found: bool,
     pub changed: bool,
-    /// 写入后的订单类型（房间不存在时原样返回请求值）。
     pub strategy: String,
 }
-
 
 fn strategy_locked(
     state: &mut PlayerState,
@@ -1559,7 +1497,6 @@ fn strategy_locked(
         || (strategy == "O_DIAMOND" && completed < constants.strategy_unlock_level.max(1))
 }
 
-/// Offline callers without a content package use the default unlock level.
 pub fn change_strategy(
     state: &mut PlayerState,
     slot_id: &str,
@@ -1608,23 +1545,17 @@ pub fn change_strategy_with_constants(
     Ok(out)
 }
 
-/// `/building/changeSaleSolution` 的结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaleSolutionOutcome {
     pub room_found: bool,
     pub changed: bool,
-    /// 策略是否因为站级不足 `tradingStrategyUnlockLevel` 被忽略（O_DIAMOND）。
     pub strategy_locked: bool,
     pub strategy: String,
     pub stock_limit: Option<i64>,
 }
 
-/// `/building/changeSaleSolution`：写订单类型 `strategy` 与库存上限 `stockLimit`。
-///
-/// 客户端字段是 `BuildingChangeShopRequest{roomSlotId, stockIndex, targetFormulaId, solutionCount}`：
-/// `targetFormulaId` → strategy、`solutionCount` → stockLimit（参考实现口径）。
-/// 官方门控：`O_DIAMOND`（开采协力）需贸易站等级 ≥ `tradingStrategyUnlockLevel`（官方 3），
-/// 未达标时忽略策略变更、库存上限照常生效。
+/// BuildingChangeShopRequest 的 targetFormulaId 表示策略，solutionCount 表示库存上限。
+/// 站级不足时忽略开采协力策略，库存上限仍可生效。
 pub fn change_sale_solution(
     state: &mut PlayerState,
     constants: &TradingConstants,
@@ -1676,16 +1607,13 @@ pub fn change_sale_solution(
     Ok(out)
 }
 
-/// `/building/deleteOrder` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteOrderOutcome {
     pub room_found: bool,
     pub removed: bool,
-    /// 删除后队列里剩余的订单数。
     pub remaining: usize,
 }
 
-/// `/building/deleteOrder`：按 `instId` 从 `stock` 移除一张订单（不结算、不返还）。
 pub fn delete_order(
     state: &mut PlayerState,
     slot_id: &str,
@@ -1761,7 +1689,6 @@ impl DeliveryOutcome {
             }
         }
         if let Some(package) = package {
-            // 单笔、批量与整站结算共用成功交付凭据，回归订单任务与周期任务按同一批入账。
             crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade, self.count() as i64)?;
             for (item, count) in by_item {
                 crate::mission::on_delivery_order(state, package, now, item, count)?;
@@ -1946,8 +1873,6 @@ fn deliver<'a>(
     Ok(outcome)
 }
 
-/// 加速 next.order 所指的生产订单；调用方先按 now 推进自然生产。
-/// 无人机最多扣到完成当前订单所需的数量，产成品留在 stock 等待正常交付。
 pub fn accelerate_order(
     state: &mut PlayerState,
     constants: &TradingConstants,

@@ -1,5 +1,3 @@
-//! Read-only UnityFS and SerializedFile readers.
-
 use anyhow::{bail, ensure, Result};
 
 /// Extracted TextAsset (m_Name / m_Script).
@@ -167,7 +165,6 @@ fn decompress_lz4ak(compressed: &[u8], expected: usize) -> Result<Vec<u8>> {
     lz4_block_decompress(&data, expected)
 }
 
-/// Extract all TextAssets from a raw UnityFS bundle.
 pub fn extract_text_assets(unityfs: &[u8]) -> Result<Vec<TextAsset>> {
     let sf = unityfs_to_serialized_file(unityfs)?;
     parse_serialized_file(&sf)
@@ -198,7 +195,6 @@ pub fn unityfs_to_serialized_file(unityfs: &[u8]) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Extract installed bundles without opening external resource references.
 pub fn open(unityfs: &[u8]) -> Result<Bundle> {
     const MAX_DATA: usize = 128 * 1024 * 1024;
     let mut r = Reader::new(unityfs);

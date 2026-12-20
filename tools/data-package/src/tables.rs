@@ -64,12 +64,12 @@ pub(crate) const TABLE_NAMES: &[&str] = &[
     "zone_table",
 ];
 
-/// 归一化：TextAsset 名可能是「表名 + 6 位 hex」；命中白名单返回表名。
 pub(crate) fn canonical_table(name: &str) -> Option<&'static str> {
-    let base = if name.len() > 6 {
-        let tail = &name[name.len() - 6..];
-        if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_hexdigit()) {
-            &name[..name.len() - 6]
+    const HEX_SUFFIX_LEN: usize = 6;
+    let base = if name.len() > HEX_SUFFIX_LEN {
+        let (table, suffix) = name.split_at(name.len() - HEX_SUFFIX_LEN);
+        if suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            table
         } else {
             name
         }

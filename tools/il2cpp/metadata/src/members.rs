@@ -1,4 +1,3 @@
-//! 按镜像、声明类型和成员筛选离线表。分页前只保留原始记录的引用。
 use super::{contains_ignore_ascii_case, index_of, page_with_total};
 use anyhow::{bail, ensure, Context, Result};
 use il2cpp_metadata::{

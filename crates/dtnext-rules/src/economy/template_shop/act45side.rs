@@ -5,8 +5,7 @@ use crate::act45side::{COIN, ID};
 const START: i64 = 1_756_958_400;
 const REWARD_END: i64 = 1_758_743_999;
 
-// 2025 年首开货单取自 PRTS《无忧梦呓》oldid=438905，物品 ID 对照客户端表。
-// 商品编号按货单排列并与历史购买记录比对，分组和阶梯键沿用同类模板商店命名。
+// 首开货单见 PRTS「无忧梦呓」oldid=438905，分组和阶梯键沿用同类商店命名。
 const TOKEN_PRICES: [i64; 5] = [200, 240, 280, 320, 360];
 const TOKEN_GOODS: [(&str, &str, &str); 2] = [
     (

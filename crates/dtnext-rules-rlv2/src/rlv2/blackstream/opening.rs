@@ -1,5 +1,3 @@
-//! 黑流树海开局：冻结资格和选项，按客户端事件推进至第一层。
-
 use super::super::battle_reward::grant_reward_item;
 use super::super::*;
 

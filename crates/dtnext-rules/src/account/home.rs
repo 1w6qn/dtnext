@@ -1,4 +1,4 @@
-//! 主页外观、低电量模式与 NPC 图鉴语音。背景和主题须有解锁时间，仅有解锁条件不足以证明拥有。
+// 背景和主题须有解锁时间，仅满足解锁条件不足以证明拥有。
 
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -10,7 +10,6 @@ use crate::RuleError;
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
-/// 客户端认可的语音语种白名单（参考实现 `isVoiceLang`）。
 pub const VOICE_LANGS: &[&str] = &[
     "NONE",
     "JP",
@@ -39,8 +38,7 @@ pub(crate) fn starter_appearance(package: &Package) -> Option<(&str, &str)> {
     (background_known(package, bg) && theme_known(package, theme)).then_some((bg, theme))
 }
 
-/// A role materialized before its package was available still has the minimal
-/// seed's sentinels. Never replace a real selection or an existing unlock.
+// 内容包就绪前创建的角色可能留有占位值，只补缺失的选择和解锁记录。
 pub(crate) fn initialize_starter_appearance(
     state: &mut PlayerState,
     package: &Package,
@@ -65,7 +63,6 @@ pub(crate) fn initialize_starter_appearance(
     initialize_backgrounds(state, package, now)
 }
 
-/// 初始化常驻且无条件的基础场景，不改变所选背景或生效时间已有的记录。
 pub(crate) fn initialize_backgrounds(
     state: &mut PlayerState,
     package: &Package,
@@ -214,7 +211,6 @@ pub struct NpcAudioOutcome {
     pub result: i64,
 }
 
-/// NPC 图鉴音频独立于玩家 troop 实例；仅接受该 NPC 实际提供的语种。
 pub(crate) fn npc_audio_known(package: &Package, npc_id: &str) -> bool {
     package
         .record(HANDBOOK_TABLE, "NpcDict", npc_id)

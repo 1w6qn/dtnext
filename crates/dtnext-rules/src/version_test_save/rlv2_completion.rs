@@ -1,5 +1,3 @@
-//! Standard permanent Integrated Strategies progress for the new maxed seed.
-
 use dtnext_data::Package;
 use dtnext_rules_core::tables::RLV2_TABLE;
 use dtnext_state::PlayerState;
@@ -7,8 +5,7 @@ use serde_json::Value;
 
 use crate::{RuleError, rlv2};
 
-/// Start each available theme at its current sample ceiling and redeem the
-/// ordinary earned ladder. Do not purchase levels or make a run/ending record.
+// 样本上限只决定初始进度，不代表购买等级或完成过对局。
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
     let mut themes = package.keys(RLV2_TABLE, "Topics").unwrap_or_default();

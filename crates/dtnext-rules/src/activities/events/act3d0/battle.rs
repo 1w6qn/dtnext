@@ -54,7 +54,7 @@ struct ActivityItems {
     coin: &'static str,
 }
 
-/// 开战时固定费用与活动版本。战报和 WAL 重放均凭此选择关卡版本。
+// 费用和活动版本以开战时为准，跨期结算不能重选关卡。
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BattleEntry {
     pub edition: BattleEdition,

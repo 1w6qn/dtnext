@@ -1,4 +1,4 @@
-//! 干员升级、精英化与直升券。业务拒绝时仍返回 2xx 和空增量。
+// 客户端要求业务拒绝也返回 2xx 和空增量。
 use dtnext_data::Package;
 pub use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{
@@ -79,7 +79,6 @@ pub fn with_building_growth(
     Ok(outcome)
 }
 
-/// 升级曲线（按精英阶段分行）与精英化金币表。
 struct ConstMaps {
     exp: Vec<Vec<i64>>,
     gold: Vec<Vec<i64>>,
@@ -120,7 +119,6 @@ fn phase_max_level(package: &Package, char_id: &str, phase: i64) -> Option<i64> 
         .filter(|value| *value > 0)
 }
 
-/// 某阶段精英化所需金币（EvolveGoldCost[星级][目标阶段 - 1]；-1 表示该星级无此阶段）。
 fn evolve_gold(package: &Package, char_id: &str, dest_phase: i64) -> Option<i64> {
     if dest_phase < 1 {
         return None;
@@ -130,7 +128,6 @@ fn evolve_gold(package: &Package, char_id: &str, dest_phase: i64) -> Option<i64>
     row_value(&maps.evolve_gold, rarity, dest_phase - 1).filter(|value| *value >= 0)
 }
 
-/// 某阶段升到下一级所需经验（CharacterExpMap[phase][level - 1]；-1 表示不存在）。
 fn level_exp(maps: &ConstMaps, phase: i64, level: i64) -> Option<i64> {
     row_value(&maps.exp, phase, level - 1).filter(|value| *value >= 0)
 }
@@ -152,7 +149,6 @@ fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
     package.enum_name(ITEM_TYPE_ENUM, value).map(str::to_string)
 }
 
-/// 直升券校验：ItemType 必须是 family 前缀，且尾号 - 1 等于干员星级索引。
 fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) -> bool {
     let Some(ty) = item_type_name(package, item_id) else {
         return false;
@@ -167,7 +163,6 @@ fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) 
         .unwrap_or(false)
 }
 
-/// 按内容表顺序补齐技能并更新解锁状态，保留已有专精进度。
 pub(crate) fn reconcile_skills(
     state: &mut PlayerState,
     package: &Package,
@@ -338,7 +333,6 @@ pub(crate) fn reconcile_amiya_caster_profile(
     changed
 }
 
-/// 精二后自动选中首个已解锁模组。
 pub(crate) fn reconcile_equips(
     state: &mut PlayerState,
     char_inst_id: i64,
@@ -461,15 +455,12 @@ impl UpgradeGoldQuote {
         let Some(initial) = self.initial_paid else {
             return 0;
         };
-        // PC 2.8.01 CharacterLvlupViewModel._CalcTargetLevel (RVA 0x27738a0):
-        // subtract the starting partial from the final partial, add full-level
-        // integer costs, then apply the client epsilon and RoundToLong (+0.5, truncate).
+        // 与 PC 2.8.01 的 CharacterLvlupViewModel._CalcTargetLevel 保持相同的运算顺序和舍入误差。
         let quoted = (self.final_partial - initial) + self.complete as f64;
         (quoted + f64::from(0.000_01_f32) + 0.5).max(0.0) as i64
     }
 }
 
-/// /charBuild/upgradeChar：喂经验卡升级（经验/金币按阶段曲线结算）。
 pub fn upgrade_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -590,7 +581,6 @@ pub fn upgrade_char(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// /charBuild/evolveChar：精英化（满级 + 材料/金币校验后升阶）。
 pub fn evolve_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -678,7 +668,6 @@ pub fn evolve_char(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// 直升券的公共准备：实例、星级、道具家族、有效期和对应库存全部通过后才返回扣费计划。
 fn prepare_voucher(
     state: &mut PlayerState,
     package: &Package,
@@ -720,7 +709,6 @@ fn prepare_voucher(
     Some((char, char_id, inst_id))
 }
 
-/// /charBuild/evolveCharUseItem：精二直升券（VOUCHER_ELITE_II_*）。
 pub fn evolve_char_use_item(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -763,7 +751,6 @@ pub fn evolve_char_use_item(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// /charBuild/upgradeCharLevelMaxUseItem：满级直升券（VOUCHER_LEVELMAX_*）。
 pub fn upgrade_char_level_max_use_item(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -804,7 +791,6 @@ pub fn upgrade_char_level_max_use_item(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// /charBuild/upgradeSpecializedSkillUseItem：专精直升券（VOUCHER_SKILL_SPECIALLEVELMAX_*）。
 pub fn upgrade_specialized_skill_use_item(
     state: &mut PlayerState,
     package: Option<&Package>,

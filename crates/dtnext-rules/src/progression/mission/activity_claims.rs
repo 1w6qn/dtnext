@@ -1,5 +1,3 @@
-//! 活动任务领取分派与活动专属奖励结算。
-
 use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 
@@ -149,13 +147,9 @@ pub(super) fn activity_claim_ids<'a>(
     }
 }
 
-/// 枢纽活动（ARK_HUB）任务奖励的枢纽币 id：领取时同步累加枢纽币与对应商店币。
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 
-/// 活动任务的枢纽币同步（对齐参考实现 arkhubSyncMissionCoin）。
-///
-/// 领取奖励含 `act1arkhub_token_seal` 时，同步累加 `activity.ARK_HUB.act1arkhub.coin`
-/// 与 `tshop.shop_act1arkhub.coin`（仅当存档里已有该子树时才写，避免凭空造活动状态）。
+// 仅同步已有的枢纽活动币和商店余额，避免在领取时凭空创建活动状态。
 fn sync_arkhub_mission_coin(state: &mut PlayerState, rewards: &[RewardBundle]) -> Result<(), RuleError> {
     let Some(seal) = rewards
         .iter()
@@ -176,17 +170,7 @@ fn sync_arkhub_mission_coin(state: &mut PlayerState, rewards: &[RewardBundle]) -
     }
     Ok(())
 }
-/// 领取「不在 mission_table 里」的两类任务（对齐参考实现 confirmMission 的兜底分支）。
-///
-/// - 特勤干员任务（SpecialOperatorTable.NodeUnlockMissionData）：确认只把存档条目置为
-///   已领取（state=3），不发奖励——节点解锁由客户端 SpecialOperatorUnlockNode 驱动，
-///   任务本身没有 rewards 字段；
-/// - 活动任务（ActivityTable.MissionData，如 1arkhubActivity_* / 53sideActivity_*）：
-///   发 MissionData.Rewards 并置 state=3；已领取时静默返回（state=3 兼作防重复标记，
-///   与 mission_table 任务一致）。
-///
-/// 两者都必须有已接取的存档节点、非空满进度，并通过表中前置/关卡条件。
-/// 本模块不为缺少事件源的活动伪造进度，也不凭一个已知任务 id 创建已领取节点。
+// 特勤节点任务与活动任务不在 mission_table。前者只标记已领取，节点奖励由 SpecialOperatorUnlockNode 处理。
 pub(super) fn confirm_data_only_mission(
     state: &mut PlayerState,
     pkg: &Package,

@@ -1,4 +1,3 @@
-//! 探索者档案、深入调查及其局外报酬。
 use dtnext_data::record::key_values;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;

@@ -11,14 +11,13 @@ mod ap;
 pub mod consumable;
 pub use ap::{ap_regeneration_summary, current_ap, debit_ap, grant_ap, refresh_ap_clock, refund_ap};
 
-/// 每日购买理智次数（仅在旧版内容包 BuyApTimeNoLimitFlag=false 时生效；参考实现 dailyRefresh 常量）。
+/// 仅旧版内容包关闭 BuyApTimeNoLimitFlag 时限制每日购买次数。
 pub fn buy_ap_daily_limit(package: &Package) -> Option<i64> {
     let unlimited = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
         .bool("BuyApTimeNoLimitFlag")?;
     (!unlimited).then_some(10)
 }
 
-/// status 分区的余额字段（与旧实现 STATUS_TYPES 逐条对齐）。
 pub fn status_currency(item_type: &str) -> Option<dtnext_state::WalletCurrency> {
     use dtnext_state::WalletCurrency::*;
     Some(match item_type {
@@ -44,7 +43,6 @@ pub fn status_field(item_type: &str) -> Option<&'static str> {
     status_currency(item_type).map(dtnext_state::WalletCurrency::status_field)
 }
 
-/// 余额在 consumable[itemId][instId].count 的类型（旧实现 CONSUMABLE_TYPES）。
 pub fn is_consumable_type(item_type: &str) -> bool {
     matches!(
         item_type,
@@ -82,7 +80,6 @@ fn insufficient(name: &str) -> RuleError {
     RuleError::bad_request(format!("物品不足：{name}"))
 }
 
-/// 物品类型名 + 显示名（item_table.Items 缺失 → 400）。
 pub fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
     let rec = pkg
         .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
@@ -309,7 +306,6 @@ fn is_inventory_type(item_type: &str) -> bool {
     )
 }
 
-/// 礼包内容（item_table.ItemPackInfos[itemId].Content），份数已倍乘。
 pub fn pack_content(
     pkg: &Package,
     item_id: &str,
@@ -356,12 +352,10 @@ pub fn pack_content(
     Ok(out)
 }
 
-/// 展开礼包用于奖励预览，配置无效时返回空列表。
 pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem> {
     pack_content(pkg, item_id, uses).unwrap_or_default()
 }
 
-/// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
 pub fn grant(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -386,8 +380,7 @@ pub fn grant(
             if qty == 0 {
                 return Ok(());
             }
-            // This fallback has no expiry payload; dated grants use the
-            // existing source-specific entry points.
+            // 此路径不携带到期时间，限时物品由各来源单独发放。
             consumable::grant(state, item_id, qty, -1, consumable::GrantSource::General)
         }
         _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),

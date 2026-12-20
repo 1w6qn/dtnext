@@ -1,5 +1,3 @@
-//! 管理面跨模块共用的命令、回执和查询类型。
-
 pub mod backup;
 pub mod building;
 pub mod capture;

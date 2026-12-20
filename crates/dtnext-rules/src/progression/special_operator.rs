@@ -1,5 +1,3 @@
-//! 特勤干员培训：常驻干员等级、培训节点和特勤任务经验共用同一成长曲线。
-
 use dtnext_data::{Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::special_operator::{

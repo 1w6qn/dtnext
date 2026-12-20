@@ -1,15 +1,3 @@
-//! 响应体编码运行时：contract-gen 生成的 \`response\` 模块只声明字段与顺序，
-//! 具体的 JSON 拼装/转义规则在这里实现，避免每个端点手写一遍花括号与逗号。
-//!
-//! 字段种类（由 manifest 的 \`response.fields[].kind\` 决定）：
-//! - \`i64\`：十进制整数；
-//! - \`bool\`：\`true\`/\`false\`；
-//! - \`json\`：调用方给已经序列化好的 JSON 片段（数组/对象/空对象 \`{}\`），按原样嵌入；
-//! - \`optional-json\`：序列化好的 JSON 片段，\`None\` 时省略整个字段；
-//! - \`delta\`：调用方给 **去掉最外层大括号** 的增量（\`"modified":{...},"deleted":{...}\`），
-//!   编码为 \`"<name>":{<inner>}\`。空增量用 [\`EMPTY_DELTA\`]。
-
-/// 空增量内层：与旧实现逐字节一致（\`"playerDataDelta":{"modified":{},"deleted":{}}\`）。
 pub const EMPTY_DELTA: &[u8] = br#""modified":{},"deleted":{}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,10 +9,8 @@ pub enum Part<'a> {
     Delta(&'a [u8]),
 }
 
-/// 按声明顺序拼出 \`{"name":value,...}\`。
-///
-/// 字段名来自契约（生成期已校验为标识符/已知 JSON 名），不再做转义；
-/// 值由调用方保证是合法 JSON 片段。
+/// 字段名已在生成期校验，不做转义。调用方须提供合法的 JSON 片段。
+/// Delta 只接收对象内部的键值对，OptionalJson 为 None 时省略整个字段。
 pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(32 + parts.len() * 16);
     out.push(b'{');
@@ -54,10 +40,6 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
     out
 }
 
-/// 把模板里的 `{msg}` 替换为 JSON 转义后的文案（用于错误响应的动态 msg）。
-///
-/// 模板本身是合法 JSON（`{msg}` 位于字符串字面量内）；转义规则与 `serde_json` 一致：
-/// 引号/反斜杠/控制字符转义，非 ASCII 原样保留。
 pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
     let quoted = serde_json::to_string(msg).unwrap_or_else(|_| "\"\"".to_string());
     let inner = &quoted[1..quoted.len().saturating_sub(1)];

@@ -1,11 +1,4 @@
-//! AutoChess team service payloads for the installed client.
-//!
-//! Evidence is GameAssembly.dll SHA256
-//! CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF.
-//! TeamStatus.Read is RVA 0x294ee90, PlayerStatus.Read is 0x2950d20,
-//! StrategyDecisionBrief.Read is 0x2951a20, and STSceneInfo.Read is 0x20d5200.
-//! The 2.7.71 season layout follows AutoChessTeamStatus.Read (0x279a650)
-//! and MsgAutoChessPlayerStatus.Read (0x279b3a0).
+//! 队伍状态的字段顺序随客户端版本变化，2.7.71 赛季协议使用独立布局。
 
 use std::io;
 
@@ -278,7 +271,6 @@ pub struct BannedOption<'a> {
 }
 
 impl<'a> BannedOption<'a> {
-    /// BannedOption.Read, RVA 0x29501e0.
     pub fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
         Ok(Self {
             option_id: reader.read_i8()?,
@@ -350,7 +342,6 @@ pub struct StrategyChoice<'a> {
 }
 
 impl<'a> StrategyChoice<'a> {
-    /// MsgStrategyChoice.Read, RVA 0x2951370.
     pub fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
         Ok(Self {
             uid: reader.read_string2()?,
@@ -459,7 +450,6 @@ impl<'a> TeamRequest<'a> {
             message_id::ENEMY_ASSIGN_READY_UP => Self::EnemyAssignReady {
                 ready: reader.read_bool()?,
             },
-            // AutoChessTeamChooseStrategyUp.OnWrite, RVA 0x294be50.
             message_id::CHOOSE_STRATEGY_UP => Self::ChooseStrategy {
                 skip: reader.read_bool()?,
                 strategy: reader.read_string2()?,
@@ -483,7 +473,6 @@ impl<'a> TeamRequest<'a> {
             message_id::CHANGE_BOND_GROUP_UP => Self::ChangeBondGroup {
                 option_id: reader.read_i8()?,
             },
-            // AutoChessTeamDiyChooseReadyUp.OnWrite, RVA 0x294c050.
             message_id::DIY_CHOOSE_READY_UP => Self::DiyChooseReady {
                 selected_identifiers: reader.read_list2(|reader| reader.read_i16())?,
             },
@@ -620,7 +609,6 @@ impl<'a> TeamNotification<'a> {
                 reason: reader.read_i8()?,
             },
             message_id::STATUS_DN => Self::Status(TeamStatus::read(&mut reader)?),
-            // AutoChessTeamPlayerStateDn.OnRead, RVA 0x294c2f0.
             message_id::PLAYER_STATE_DN => Self::PlayerState {
                 state: reader.read_u8()?,
                 connection_state: reader.read_u8()?,

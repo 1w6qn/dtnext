@@ -1,5 +1,3 @@
-//! 任务定义、解锁条件、阶段目标与事件推进。领奖和关联业务由上层规则处理。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -238,7 +236,7 @@ impl MissionTarget {
     }
 }
 
-/// 写任务节点：state + 单条 progress（官方结构；历史存档里被复制成 29 条的脏数据也归一）。
+/// 历史存档可能重复保存同一条 progress，写回时归一。
 pub fn set_node(
     state: &mut PlayerState,
     meta: &MissionDef,
@@ -344,7 +342,6 @@ fn suffix_of(mission_id: &str) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-/// 独立日常链按模板共享一份累计值，不再逐节点累计同一事件。
 pub fn uses_independent_counter(meta: &MissionDef) -> bool {
     meta.mission_group == act3d0_daily::GROUP
 }
@@ -381,7 +378,6 @@ pub fn periodic_predecessor<'a>(
         .then_some(prior)
 }
 
-/// 只缓存内容定义。事件按模板定位，登录按玩家存档选取，周期刷新按组重建。
 pub struct MissionIndex {
     pub definitions: HashMap<String, Arc<MissionDef>>,
     by_template: HashMap<MissionTemplate, Vec<Arc<MissionDef>>>,
@@ -440,7 +436,6 @@ pub fn mission_index(pkg: &Package) -> Arc<MissionIndex> {
                 weekly.push(Arc::clone(meta));
                 weekly_by_group.entry(meta.mission_group.clone()).or_default().push(Arc::clone(meta));
             }
-            // 任务前置、关卡及组前置在这里选出候选；玩家条件仍在执行时核对。
             if !meta.pre_mission_ids.is_empty()
                 || !meta.unlock_condition.is_empty()
                 || meta.ty == "SUB"
@@ -467,7 +462,6 @@ impl MissionIndex {
         self.weekly_by_group.get(group).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// 有门槛的任务预先按存档桶建立索引；历史日常仍按真实存档键解析。
     pub fn unlock_candidates(
         &self,
         state: &mut PlayerState,
@@ -533,7 +527,6 @@ impl MissionIndex {
     }
 }
 
-/// 上一次周期刷新时间（官方字段 `status.lastRefreshTs`；0 = 从未刷新）。
 pub fn last_refresh_ts(state: &mut PlayerState) -> i64 {
     state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
 }
@@ -579,7 +572,6 @@ pub fn group_mission_rows<'a>(
     activity_mission_rows(pkg).filter(move |row| row.str("MissionGroup") == Some(group_id))
 }
 
-/// 活动任务桶名使用 ACTIVITY，进度刷新时跳过奖励解析。
 fn activity_definition(pkg: &Package, row: &Record<'_>, with_rewards: bool) -> Option<MissionDef> {
     let mut meta = meta_from_record(pkg, row.str("Id")?, row, Some(ACTIVITY_MISSION_TYPE));
     if with_rewards {
@@ -644,7 +636,6 @@ pub fn activity_missions(
     Some((group, missions))
 }
 
-/// 战斗任务结算所需的 battleStart 凭证与战报数据。
 #[derive(Debug, Clone, Default)]
 pub struct BattleMissionCtx {
     pub stage_id: String,
@@ -700,7 +691,6 @@ pub fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), Rule
     Ok(())
 }
 
-/// 更新自动领奖任务，返回本次是否首次达到领奖条件。
 pub fn advance_auto_activity_mission(
     state: &mut PlayerState,
     pkg: &Package,

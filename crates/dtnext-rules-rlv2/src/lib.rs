@@ -1,5 +1,3 @@
-//! 集成战略通过同步接口在同一候选玩家上处理跨域操作，提交权留给分片。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use dtnext_rules_core::{RuleError, ext, random, reward::{GrantOutcome, RewardBundle}};
@@ -7,7 +5,6 @@ use serde_json::Value;
 
 pub mod rlv2;
 
-/// 只读计算仅借用内容包。需要更新局外奖励或进度的路径还要传递跨域操作。
 pub struct Context<'a> {
     pub package: &'a Package,
     pub services: &'a Services,

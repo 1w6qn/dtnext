@@ -1,7 +1,4 @@
--- 好友最近登录：原灰色标签显示 yyyy-MM-dd，原时间胶囊显示 HH:mm:ss。
 -- lastOnlineTime 已由游戏反序列化为本地 DateTime，不再次转换时区。
--- 只改原生文本和 TwoStateToggle 状态，沿用字体、best-fit 与卡片布局。
-
 
 local M = { name = "friend-login-time", enabled = false, patched = 0, failed = 0 }
 local Item, Text, Resources, State, Object
@@ -93,7 +90,6 @@ local function patch(item)
   local day, time = date:ToString(options.dateFormat), date:ToString(options.showSeconds and 'HH:mm:ss' or 'HH:mm')
   if entry == nil then entry = remember(item) end
   if entry == nil then return end
-  -- 复用的卡片仍从当前 m_friendData 取时间；不缓存玩家或日期。
   entry.day, entry.time = day, time
   entry.ownedState = State.UNSELECT
   if entry.toggle.state ~= State.UNSELECT then entry.toggle.state = State.UNSELECT end

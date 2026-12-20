@@ -1,57 +1,20 @@
-//! `resources.arsc` (ResTable) reader and editor.
-//!
-//! Chunk layout: `RES_TABLE_TYPE` (0x0002, header_size 12: `packageCount u32`)
-//! followed by a global string pool (0x0001) and per-package `RES_TABLE_PACKAGE_TYPE`
-//! (0x0200, header_size 288: `id u32` at +8, `name` 128 UTF-16 code units at
-//! +12, `typeStrings u32` at +268, `keyStrings u32` at +276). Inside a package
-//! come `RES_TABLE_TYPE_SPEC_TYPE` (0x0202, `id u8`, `res0 u8`, `typesCount u16`,
-//! `entryCount u32`) and `RES_TABLE_TYPE_TYPE` (0x0201, `id u8`, `res0 u8`,
-//! `res1 u16`, `entryCount u32`, `entriesStart u32`, `config` at +20), then
-//! `RES_TABLE_ENTRY { u16 size; u16 flags; u32 key }` and a `Res_value`.
-//!
 //! Reference implementation: LocalArk `tools/packaging/append_raw_certificate.py`
-//! (GPL-3.0). It appends one string to the global pool (path) and one to the
-//! package key pool (key), extends the `raw` type spec/type entry counts and
-//! rewrites exactly one file entry whose value points at the old path.
-//!
-//! Traps:
+//! (GPL-3.0).
 //! * `FLAG_SPARSE` (0x01 in the type chunk's `flags` byte at +9) renumbers
 //!   entries; the reference asserts it is 0 (fail closed instead of guessing).
 //! * `FLAG_OFFSET16` (0x02) stores 16-bit entry offsets.
-//! * Only the default config entry must be rewritten; the reference asserts
-//!   exactly one non-empty (`not any(config bytes)`) config.
 //! * Existing resource ids must not shift: new ids are
 //!   `(package_id << 24) | (type_id << 16) | entry_index` where `entry_index`
 //!   is the previous `entryCount`.
-//! * Package chunks are laid out as `header(288) + typeStrings + keyStrings +
-//!   specs/types`; appending a key string shifts the `typeStrings` chunk? No:
-//!   typeStrings comes first and keeps its start; only offsets after the key
-//!   pool (`type_offset`/`key_offset` fields in the header) need no change, but
-//!   the package chunk size must be updated.
-//!
-//! Return values: [`add_file_resource`] returns the newly assigned id;
-//! [`redirect_file_resource`] returns the id of the rewritten entry (the id is
-//! unchanged, only its value/path moves), which is what a build report records
-//! as the network-security-config resource id.
-//!
-//! Everything is byte-oriented: inputs are borrowed and never mutated, failures
-//! return `Err` before any bytes are handed back, and all offsets are
-//! bounds-checked so corrupt input cannot panic.
 
 use anyhow::{bail, Context, Result};
 
-/// `RES_TABLE_TYPE`.
 pub const RES_TABLE_TYPE: u16 = 0x0002;
-/// `RES_STRING_POOL_TYPE`.
 pub const RES_STRING_POOL_TYPE: u16 = 0x0001;
-/// `RES_TABLE_PACKAGE_TYPE`.
 pub const RES_TABLE_PACKAGE_TYPE: u16 = 0x0200;
-/// `RES_TABLE_TYPE_SPEC_TYPE`.
 pub const RES_TABLE_TYPE_SPEC_TYPE: u16 = 0x0202;
-/// `RES_TABLE_TYPE_TYPE`.
 pub const RES_TABLE_TYPE_TYPE: u16 = 0x0201;
 
-/// `Res_value::TYPE_STRING`: the value is an index into the global string pool.
 const TYPE_STRING: u8 = 0x03;
 /// Sentinel entry offset (`NO_ENTRY`).
 const NO_ENTRY: u32 = 0xFFFF_FFFF;
@@ -66,11 +29,6 @@ const TYPE_FLAG_MASK: u8 = FLAG_SPARSE | FLAG_OFFSET16;
 /// supports (its type/key string offsets are at +268/+276).
 const PACKAGE_HEADER_SIZE: usize = 288;
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// List the package names declared by the table (usually one, `com.hypergryph.arknights`).
 pub fn package_names(raw: &[u8]) -> Result<Vec<String>> {
     let (_, chunks) = split_table(raw)?;
     let mut names = Vec::new();
@@ -82,7 +40,6 @@ pub fn package_names(raw: &[u8]) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Rewrite the package name field (128 UTF-16 code units, NUL padded).
 pub fn rename_package(raw: &[u8], old: &str, new: &str) -> Result<Vec<u8>> {
     let (header, mut chunks) = split_table(raw)?;
     if new.contains('\0') {
@@ -162,16 +119,10 @@ pub fn find_file_resource(raw: &[u8], path: &str) -> Result<Option<u32>> {
     Ok(None)
 }
 
-/// Append a new file resource under an existing file-typed resource type.
-///
-/// `path` is the zip member name (`res/raw/arklocal_ca.pem`); the type segment
-/// (`raw` / `xml`) selects the type spec to extend. Returns the new table and
-/// the resource id assigned to the new entry.
 pub fn add_file_resource(raw: &[u8], path: &str, key_name: &str) -> Result<(Vec<u8>, u32)> {
     let type_name = file_type_name(path)?;
     let (header, mut chunks) = split_table(raw)?;
 
-    // 1. Append the path to the single global string pool.
     let mut pool_index = None;
     for (index, (typ, _)) in chunks.iter().enumerate() {
         if *typ == RES_STRING_POOL_TYPE {
@@ -184,8 +135,6 @@ pub fn add_file_resource(raw: &[u8], path: &str, key_name: &str) -> Result<(Vec<
     let (new_pool, file_index) = append_pool_string(&chunks[pool_index].1, path)?;
     chunks[pool_index].1 = new_pool;
 
-    // 2. Extend every package with id 0x7f (the application package; the
-    //    reference implementation skips all other ids).
     let mut resource_id = None;
     for (typ, bytes) in &mut chunks {
         if *typ != RES_TABLE_PACKAGE_TYPE {
@@ -207,7 +156,6 @@ pub fn add_file_resource(raw: &[u8], path: &str, key_name: &str) -> Result<(Vec<
     Ok((join_table(header, &chunks)?, resource_id))
 }
 
-/// Point an existing file resource at a different path (adds the new path string).
 pub fn redirect_file_resource(
     raw: &[u8],
     old_path: &str,
@@ -215,8 +163,6 @@ pub fn redirect_file_resource(
 ) -> Result<(Vec<u8>, u32)> {
     let (header, mut chunks) = split_table(raw)?;
 
-    // 1. Append the new path to every top-level string pool and remember the
-    //    index of the old path there.
     let mut old_index = None;
     let mut new_index = None;
     for (typ, bytes) in &mut chunks {
@@ -242,7 +188,6 @@ pub fn redirect_file_resource(
     let old_index = old_index.context("resources.arsc has no global string pool")?;
     let new_index = new_index.context("resources.arsc has no global string pool")?;
 
-    // 2. Rewrite every file entry in every package that points at the old path.
     let mut changed = 0u32;
     let mut changed_id = None;
     for (typ, bytes) in &mut chunks {
@@ -283,7 +228,6 @@ pub fn redirect_file_resource(
     Ok((join_table(header, &chunks)?, changed_id))
 }
 
-/// Read back the file path of a `TYPE_STRING` file entry, for verification.
 pub fn file_resource_path(raw: &[u8], resource_id: u32) -> Result<Option<String>> {
     let package_wanted = resource_id >> 24;
     let type_wanted = ((resource_id >> 16) & 0xFF) as u8;
@@ -327,7 +271,6 @@ pub fn file_resource_path(raw: &[u8], resource_id: u32) -> Result<Option<String>
     Ok(None)
 }
 
-/// Count packages/chunks, used by the verifier for structural sanity.
 pub fn describe(raw: &[u8]) -> Result<TableSummary> {
     let (_, chunks) = split_table(raw)?;
     let mut summary = TableSummary::default();
@@ -353,7 +296,6 @@ pub fn describe(raw: &[u8]) -> Result<TableSummary> {
     Ok(summary)
 }
 
-/// Structural summary of a resource table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableSummary {
     pub packages: Vec<String>,
@@ -362,11 +304,6 @@ pub struct TableSummary {
     pub type_chunks: u32,
 }
 
-// ---------------------------------------------------------------------------
-// Table / chunk scaffolding
-// ---------------------------------------------------------------------------
-
-/// Split a resource table into its header bytes and owned top-level chunks.
 fn split_table(raw: &[u8]) -> Result<(Vec<u8>, Vec<(u16, Vec<u8>)>)> {
     if raw.len() < 12 {
         bail!("resources.arsc is too short: {} bytes", raw.len());
@@ -411,7 +348,6 @@ fn split_table(raw: &[u8]) -> Result<(Vec<u8>, Vec<(u16, Vec<u8>)>)> {
     Ok((raw[..header_size].to_vec(), chunks))
 }
 
-/// Reassemble a table, updating the table header's total-size field.
 fn join_table(mut header: Vec<u8>, chunks: &[(u16, Vec<u8>)]) -> Result<Vec<u8>> {
     let body: usize = chunks.iter().map(|(_, bytes)| bytes.len()).sum();
     let total = header
@@ -428,7 +364,6 @@ fn join_table(mut header: Vec<u8>, chunks: &[(u16, Vec<u8>)]) -> Result<Vec<u8>>
     Ok(out)
 }
 
-/// Positions/types/sizes of a package's sub-chunks.
 fn subchunks(package: &[u8]) -> Result<Vec<(usize, u16, usize)>> {
     if package.len() < 8 {
         bail!("package chunk is too short: {} bytes", package.len());
@@ -462,7 +397,6 @@ fn subchunks(package: &[u8]) -> Result<Vec<(usize, u16, usize)>> {
     Ok(out)
 }
 
-/// Package id (`ResTable_package::id`, u32 at +8).
 fn package_id(package: &[u8]) -> Result<u32> {
     if package.len() < 12 {
         bail!("package chunk is too short: {} bytes", package.len());
@@ -470,7 +404,6 @@ fn package_id(package: &[u8]) -> Result<u32> {
     u32_at(package, 8)
 }
 
-/// Package name (`ResTable_package::name`, 128 UTF-16 code units at +12).
 fn package_name(package: &[u8]) -> Result<String> {
     let field = package
         .get(12..12 + 256)
@@ -486,7 +419,6 @@ fn package_name(package: &[u8]) -> Result<String> {
     String::from_utf16(&units).context("package name is not valid UTF-16")
 }
 
-/// `ResTable_type::id` (u8 at +8).
 fn type_id(chunk: &[u8]) -> Result<u8> {
     chunk
         .get(8)
@@ -514,7 +446,6 @@ fn ensure_supported_type_chunk(chunk: &[u8], what: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validate that the dense 32-bit entry-offset table of a type chunk fits.
 fn check_offset_table(
     chunk: &[u8],
     header_size: usize,
@@ -593,11 +524,6 @@ fn file_type_name(path: &str) -> Result<&str> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// String pools
-// ---------------------------------------------------------------------------
-
-/// A parsed `ResStringPool` header (borrowing the chunk bytes).
 struct Pool<'a> {
     bytes: &'a [u8],
     count: u32,
@@ -838,10 +764,6 @@ fn append_pool_string(pool: &[u8], value: &str) -> Result<(Vec<u8>, u32)> {
     Ok((out, parsed.count))
 }
 
-// ---------------------------------------------------------------------------
-// Package extension (add_file_resource)
-// ---------------------------------------------------------------------------
-
 fn add_to_package(
     package: &[u8],
     type_name: &str,
@@ -900,13 +822,11 @@ fn add_to_package(
         .filter(|id| *id != 0)
         .context("resource type index does not fit in a type id")?;
 
-    // Copy every sub-chunk so the package can be rebuilt.
     let mut sub: Vec<(usize, u16, Vec<u8>)> = subchunks(package)?
         .into_iter()
         .map(|(pos, typ, size)| (pos, typ, package[pos..pos + size].to_vec()))
         .collect();
 
-    // Locate the single typeSpec for this type; its entryCount is the next id.
     let mut specs = 0usize;
     let mut count = None;
     for (_, typ, bytes) in &sub {
@@ -930,7 +850,6 @@ fn add_to_package(
     }
     let resource_id = (package_id << 24) | ((type_id as u32) << 16) | count;
 
-    // Append the key string to the package key pool (chunk starting at key_offset).
     let mut key_index = None;
     for (pos, _, bytes) in &mut sub {
         if *pos == key_offset {
@@ -943,7 +862,6 @@ fn add_to_package(
         format!("package header keyStrings offset {key_offset} does not point at a sub-chunk")
     })?;
 
-    // Extend the typeSpec and every type chunk of this type.
     let mut default_configs = 0u32;
     for (_, typ, bytes) in &mut sub {
         if *typ == RES_TABLE_TYPE_SPEC_TYPE && bytes.get(8) == Some(&type_id) {
@@ -1026,7 +944,6 @@ fn add_to_package(
         );
     }
 
-    // Rebuild the package body: header + typeStrings + keyStrings + sub-chunks.
     let body: Vec<u8> = sub
         .iter()
         .flat_map(|(_, _, bytes)| bytes.iter().copied())
@@ -1040,10 +957,6 @@ fn add_to_package(
     new_header.extend_from_slice(&body);
     Ok((new_header, resource_id))
 }
-
-// ---------------------------------------------------------------------------
-// Bounds-checked little-endian accessors
-// ---------------------------------------------------------------------------
 
 fn u16_at(buf: &[u8], offset: usize) -> Result<u16> {
     let bytes = buf

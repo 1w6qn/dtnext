@@ -1,4 +1,3 @@
-//! Project the native fixed-rift AVG into the server's data-only complete-path representation.
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};

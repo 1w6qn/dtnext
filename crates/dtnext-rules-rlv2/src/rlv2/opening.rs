@@ -1,5 +1,3 @@
-//! 建局投影：初始配置、主题局外默认值和开局事件。
-
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -15,7 +13,6 @@ use super::{
     training_effects, RLV2_DETAILS, RLV2_MODULES, RLV2_TABLE,
 };
 
-/// 把请求里的 mode 归一为内容包的 ModeId 枚举名。接受枚举名，也接受数字字符串。
 pub(super) fn normalize_mode_name(mode: &str) -> Option<&'static str> {
     match mode.trim().to_ascii_uppercase().as_str() {
         "EASY" | "1" => Some("EASY"),
@@ -26,11 +23,6 @@ pub(super) fn normalize_mode_name(mode: &str) -> Option<&'static str> {
     }
 }
 
-/// 按 (ModeId, ModeGrade, PredefinedId) 三元组选 Init 行。
-///
-/// - NORMAL/EASY：ModeGrade 精确匹配，null 是独立的一行（按 0 比较，与参考实现一致）；
-/// - MONTH_TEAM/CHALLENGE：ModeGrade 为 null，按 PredefinedId 匹配（month_team_N /
-///   rogue_N_challenge_NN）。
 pub(super) fn find_init_row<'a>(
     detail: &Record<'a>,
     mode: &str,
@@ -59,8 +51,6 @@ pub(super) fn find_init_row<'a>(
     None
 }
 
-/// 开局 property。hp.current/max 取 InitialHp/InitialMaxHp（MaxHp 为 null 时回退 Hp，
-/// rogue_1 全表如此）；level/exp 不重置（官方 create 沿用上一局）。
 pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Value {
     let hp = init.i64("InitialHp").unwrap_or(0);
     let max_hp = init.i64("InitialMaxHp").unwrap_or(hp);
@@ -90,8 +80,6 @@ pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Valu
     })
 }
 
-/// 等价难度：Difficulties 里 ModeDifficulty 与 Grade 都对得上的行的 EquivalentGrade，
-/// 缺失时退回请求难度（普通难度 grade 15 的官服抓包 equivalentGrade=15）。
 pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64) -> i64 {
     let Some(rows) = detail.list("Difficulties") else {
         return mode_grade;
@@ -110,10 +98,7 @@ pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64)
     mode_grade
 }
 
-/// 是否到达过第 3 层（决定 outer.support：官方 createGame 的归航信标支持开关）。
-///
-/// 参考实现按 stageCnt 键匹配 ro<N>_[ne]_[23]_ / ro<N>_(b|c)_[23]；这里手写同样的判断，
-/// 不引入正则依赖。
+/// 归航信标的支援资格从历史关卡编号推断。
 pub(super) fn has_reached_zone3(record: &Value) -> bool {
     let Some(stage_cnt) = record.get("stageCnt").and_then(Value::as_object) else {
         return false;
@@ -129,27 +114,22 @@ pub(super) fn has_reached_zone3(record: &Value) -> bool {
         let Some(kind) = parts.next() else {
             return false;
         };
-        let Some(num) = parts.next().and_then(|n| n.parse::<i64>().ok()) else {
+        let Some(zone_number) = parts.next().and_then(|n| n.parse::<i64>().ok()) else {
             return false;
         };
         match kind {
             // ro<N>_n_2_5 / ro<N>_e_3_1：层号之后还有节点号。
-            "n" | "e" => num >= 2 && parts.next().is_some(),
+            "n" | "e" => zone_number >= 2 && parts.next().is_some(),
             // ro<N>_b_3 / ro<N>_c_2：节点号就是层号。
-            "b" | "c" => num >= 2,
+            "b" | "c" => zone_number >= 2,
             _ => false,
         }
     })
 }
 
-/// 建立/补齐 outer.<theme> 的节。只补缺失键，已有值一律不动（真实档历史不能覆盖）。
-///
-/// 形状以 2.7.71 真实存档为准：collect 12 个字典、bank/bp/buff/mission 的 NONE 初值、
-/// record 的 last/stageCnt/bandCnt（rogue_3..6 另有 bandGrade）。monthTeam/challenge/
-/// activity 不预建（存档里 rogue_5/rogue_6 也没有 monthTeam）。
 pub fn ensure_outer_theme(
     state: &mut PlayerState,
-    pkg: &Package,
+    _pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     init: &Record<'_>,
@@ -184,8 +164,6 @@ pub fn ensure_outer_theme(
             collect.insert(key.to_string(), json!({}));
         }
     }
-    // collect.band：keys = InitialBandRelic ∪ BandRef.ItemId；基础分队 state=1，进阶分队 0。
-    // 已有 band 条目绝不重写（真实档 22 条全是已解锁 state=1）。
     let mut band = collect
         .get("band")
         .and_then(Value::as_object)
@@ -250,7 +228,6 @@ pub fn ensure_outer_theme(
         outer.insert("record".into(), Value::Object(record));
     }
 
-    let _ = pkg; // 目前的初值都来自 Init/BandRef，保留参数方便后续切片接 ModuleConsts。
     state.set_value(&["rlv2", "outer", theme], Value::Object(outer))?;
     Ok(())
 }
@@ -272,10 +249,6 @@ pub(super) fn resolve_initial_relic<'a>(
     matches.next().is_none().then_some((key.as_str(), item))
 }
 
-/// GAME_INIT_RELIC 的候选 items（键 "0".."n"，值 {id,count:1}）。
-///
-/// 每个升级组只展示本次开局候选中已解锁的最高阶。未解锁或当前模式
-/// 未列入的进阶分队不能挤掉玩家实际可选的基础分队。
 pub(super) fn init_relic_items(
     state: &mut PlayerState,
     pkg: &Package,
@@ -358,8 +331,6 @@ pub(super) fn init_relic_items(
     Value::Object(items)
 }
 
-/// GAME_INIT_GIFT：outer.record.legacy 里每个 legacy 藏品的 init_gift 效果合并成 items
-/// （按物品 id 聚合，保持首次出现顺序）。只有 veteran 账号（到达过第 3 层）才可能有 legacy。
 pub(super) fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> Vec<Value> {
     let mut order: Vec<String> = Vec::new();
     let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
@@ -393,10 +364,7 @@ pub(super) fn init_gift_items(pkg: &Package, theme: &str, legacy: &[String]) -> 
         .collect()
 }
 
-/// 深入调查（CHALLENGE）开局的探索工具选项字典。
-///
-/// 内容包 `ExploreTools` 的 key 顺序就是客户端展示与 `select` 使用的键序；
-/// 只有 CHALLENGE 且该主题确实登记了工具时才返回 Some。
+/// 客户端按 ExploreTools 的原始键序展示与选择探索工具。
 pub(super) fn challenge_explore_tool_items(detail: &Record<'_>, mode: &str) -> Option<Value> {
     if mode != "CHALLENGE" {
         return None;
@@ -420,8 +388,6 @@ pub(super) fn challenge_explore_tool_items(detail: &Record<'_>, mode: &str) -> O
     (!items.is_empty()).then_some(Value::Object(items))
 }
 
-/// band 变体：内容包里存在 "<id>_<数字>" 形式的藏品时，按确定性种子选一个
-/// （参考实现 pickBandGrant 对 rogue_5_band_23 这么做；其它 band 没有变体就原样返回）。
 pub(super) fn pick_band_grant(
     pkg: &Package,
     theme: &str,
@@ -466,11 +432,7 @@ pub(super) fn pick_band_grant(
         .unwrap_or_else(|| relic_id.to_string())
 }
 
-/// Modules.<theme> 的 current.module 初值。
-///
-/// 没有模块初值表：除 DicePredefines 外，所有模块字段在内容包里只有常量/候选池。
-/// 形状照参考实现 modules/*.ts 的 toJSON 抄；数值能读 ModuleConsts 的就读包
-/// （rogue_4 负重阈值 5/5、rogue_5 冻结费用档位数），读不到才用参考实现常量并注明。
+/// 除 DicePredefines 外，内容包只提供模块常量与候选池，未提供完整初值。
 pub(super) fn module_state(
     pkg: &Package,
     theme: &str,
@@ -581,7 +543,6 @@ pub(super) fn module_state(
     Value::Object(out)
 }
 
-/// Dice 初始个数：DicePredefines 里 (ModeId, ModeGrade, PredefinedId) 对得上的行，缺失为 1。
 fn dice_predefine_count(
     dice: &Record<'_>,
     mode: &str,
@@ -609,7 +570,6 @@ fn dice_predefine_count(
     1
 }
 
-/// outer.<theme>.buff.unlocked 里某外 buff 是否已解锁（值可能是 1 / true / 对象）。
 pub(super) fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {
     let Some(map) = unlocked.and_then(Value::as_object) else {
         return false;
@@ -622,10 +582,6 @@ pub(super) fn buff_unlocked(unlocked: Option<&Value>, buff_id: &str) -> bool {
     }
 }
 
-/// 已解锁外 buff 的 display_dice_point 总和（「命运认同」初始掷骰次数+1）。
-///
-/// 官方 createGame 2/2 与同账号快照：predefine 1 + outbuff_38/43 各 1 = 3。
-/// 只有 rogue_2 有 Dice 模块，其成长树在 CustomizeData.Rl02.Developments。
 fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) -> i64 {
     if theme != "rogue_2" {
         return 0;
@@ -686,16 +642,13 @@ pub(super) fn startbuff_scene(theme: &str) -> String {
     }
 }
 
-/// 开局支援的三个选项：从该主题 choice_*startbuff_* 里确定性取 3 个（rogue_6 只取 1..6，
-/// 与参考实现一致——它的基础支援选项就是 6 个）。
 pub(super) fn startbuff_choices(
-    pkg: &Package,
+    _pkg: &Package,
     theme: &str,
     detail: &Record<'_>,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Value {
-    let _ = pkg;
     let mut candidates: Vec<String> = Vec::new();
     if let Some(choices) = detail.list("Choices") {
         for i in 0..choices.len() {

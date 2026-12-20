@@ -1,4 +1,3 @@
-//! Login-time informational push. The release mark is build/distribution metadata, not a user identifier.
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use dtnext_store::ConfigStore;

@@ -1,4 +1,3 @@
-//! 结局战斗只消费实际关卡和战报中的单位事件。
 use super::*;
 
 fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {

@@ -8,8 +8,7 @@ fn terminal_new_premium_cash_floor(target: i64, base: i128, bonus: i128) -> Opti
     let needed = lacking.checked_add(bonus - 1)?.checked_div(bonus)?;
     i64::try_from(needed).ok()
 }
-/// A score tie might improve on a secondary key, so do not require
-/// exceeding the incumbent. All experience receives its optimistic bound.
+/// 主目标打平时仍可能靠次级指标胜出。
 fn cash_floor_for_primary_tie(
     incumbent: i128, experience_upper: i64, weights: (i128, i128),
 ) -> Option<i64> {
@@ -81,10 +80,7 @@ pub(super) struct CashBand {
     pub(super) lmd_upper: i64,
 }
 
-/// A feasible result is dominated by a pair in each *successful* relaxation.
-/// For an exact XP value x, use the largest LMD among pairs whose XP ceiling
-/// reaches x, then intersect the two LMD ceilings. This avoids assuming that
-/// earned XP is a multiple of a batch (opening claims may be overcredited).
+/// 开场收益可能破坏经验整批对齐。各松弛分别取经验上界达到 x 的最高龙门币，再取交集。
 fn cash_bands(
     work: &BTreeMap<i64, i64>,
     recipe: Option<&BTreeMap<i64, i64>>,
@@ -142,9 +138,7 @@ struct PairEvidence {
     recipe_masks: BTreeMap<usize, BTreeMap<i64, i64>>,
 }
 
-/// Largest admissible experience among all bands whose optimistic
-/// weighted score can still tie. Bands which cannot tie cannot be used
-/// to subsidize the required premium count on a different band.
+/// 只能用主目标仍能打平的区间估算经验上限，避免用无效区间抵扣溢价需求。
 fn highest_experience_for_primary(
     bands: &[CashBand], weights: (i128, i128), incumbent: i128, quantum: i64,
 ) -> Option<i64> {
@@ -163,7 +157,6 @@ fn highest_experience_for_primary(
 fn keep_best_cash(lane: &mut BTreeMap<i64, i64>, xp: i64, lmd: i64) {
     lane.entry(xp).and_modify(|v| *v = (*v).max(lmd)).or_insert(lmd);
 }
-
 
 /// Necessary disjunction for a uniquely located legacy premium.
 /// If earned late, it displaces at least one fresh terminal premium.
@@ -188,8 +181,7 @@ fn restrict_legacy_cases_to_station(cases: Vec<(i64, bool, bool)>, same_station:
     cases.into_iter().filter(|&(_, _, early)| !early || same_station).collect()
 }
 
-/// The same whole-plan legacy/carry disjunction used for opening footprints,
-/// now conditioned on the actual chosen station of the unique holder.
+/// 提前获得旧单溢价要求持有者在对应站工作。
 pub(super) fn legacy_cases_for_fixed_station(
     opening: &super::gold_requirement::OpeningPremium,
     long: &rules::trading::LongOrderBound,
@@ -214,7 +206,6 @@ fn period_whole_premiums_needed(
     if missing <= 0 { return None; }
     i64::try_from((missing + i128::from(bonus) - 1) / i128::from(bonus)).ok()
 }
-
 
 fn remaining_gold_stock_upper(whole: Option<i64>, spent: Option<i64>, terminal: i64) -> i64 {
     whole.zip(spent).filter(|&(all, used)| all >= 0 && used >= 0 && used <= all)
@@ -267,10 +258,7 @@ pub(super) struct Ceiling {
 }
 
 impl Envelope {
-    /// Net experience is measured from the imported inventory, not from
-    /// zero. Gold deliveries only spend Gold and pay LMD. With no drones,
-    /// Orundum or reserved manufacture material, the active recipes'
-    /// complete batches are the only experience-item movements.
+    /// 经验按相对初始库存的增量计算。无额外材料消耗时，只有整批生产能改变经验物品数量。
     pub(super) fn experience_quantum(&self, model: &Model<'_>) -> i64 {
         if model.exp_items.contains_key(GOLD_BAR) || model.exp_items.contains_key(LMD) {
             return model.experience_quantum();
@@ -503,8 +491,6 @@ impl Envelope {
         Some(bounds)
     }
 
-
-
     /// Exclude realizing every coupon without assuming anything about
     /// manufacturing or support assignments. Keep the raw per-period
     /// counts for phase/carry deductions and intersect only numeric budgets.
@@ -551,10 +537,7 @@ impl Envelope {
         self.role_free_root_premium_upper.set(cap);
     }
 
-    /// A hard cash target can require *new* premiums in each visit.
-    /// This does not assume that any manufacturing or control role was
-    /// forced. All imported and transition credits, and all admissible
-    /// later premiums, are granted before requiring work from the holder.
+    /// 在约束本班持有者前，先足额计入旧单、交接及其他班次的溢价。
     pub(super) fn independent_visit_premiums(
         &self, model: &Model<'_>, opening: &Node, shifts: &[Shift], pool: &[i64], maximum_gold: i64,
         deadline: Option<std::time::Instant>,
@@ -566,8 +549,7 @@ impl Envelope {
             return None;
         }
         let long = self.long_orders.as_ref()?;
-        // No near-due room or zero-time lock may mint a fresh premium
-        // before the full opening staffing change has taken effect.
+        // 排班未生效前即将完成的订单或零耗时锁单可能改变溢价归属。
         long.first_synchronized_ids?;
         let price = model.tick.trading.gold_rate;
         let bonus = self.long_bonus?;
@@ -663,10 +645,7 @@ impl Envelope {
             + i128::from(long.max_orders) * long_bonus;
         let shortfall = i128::from(model.options.min_lmd) - i128::from(opening.lmd) - premium;
         if shortfall <= 0 { return None; }
-        // With supported fixed gold orders, new ordinary orders pay the
-        // content-pack unit price. Imported surplus and long premiums are
-        // already charged above. self.price is the looser fallback price
-        // used when order classes cannot be separated.
+        // 旧单溢价与长单加成已另计。普通新单用内容包单价，避免重复计入兜底价中的加成。
         let price = i128::from(model.tick.trading.gold_rate);
         if price <= 0 { return None; }
         let spend = (shortfall + price - 1) / price;
@@ -700,16 +679,12 @@ impl Envelope {
             required.production_impossible = true;
             return Some(required);
         }
-        // Grant every gold bar and every possible premium of a source
-        // other than the first-visit holder crew. If that is not enough,
-        // that crew must itself produce the remaining new premiums.
-        // Already locked, imported, and transition locks stay charged.
+        // 其余来源的溢价和赤金按最大值计入后，缺口只能由首班持有者补足。
         let first_full = long.full_orders.first().copied().unwrap_or(0);
         let all_trade_auto = model.rooms.iter().filter(|r| r.kind == "TRADING")
             .all(|r| r.auto_assignment);
         let max_spend = (i128::from(opening.bars) + ready + i128::from(total_new_gold) - i128::from(keep)).max(0);
-        // Expose the independent aggregate-work diagnostic before trusting
-        // this relaxation to trim any real certificate.
+        // 这里只报告总工时估计，不参与剪枝。
         let paid_trade_work = (|| -> std::result::Result<_, &'static str> {
             if !all_trade_auto || model.options.orundum.is_some() || model.options.max_drones != 0
                 || model.options.drain_natural_drones || shifts.iter().any(|s| !s.can_plan() || !s.visit_at_end)
@@ -723,7 +698,6 @@ impl Envelope {
                 let current = state.get(&["building", "rooms", "TRADING", id]).ok_or("missing-room")?;
                 if current["strategy"].as_str() != Some("O_GOLD") { return Err("non-gold-trade"); }
                 for order in current["stock"].as_array().ok_or("missing-stock")? {
-                    // Model::gold_orders cannot sell old non-gold stock.
                     let Some(parsed) = gold_order(id, order) else { continue; };
                     old.push([parsed.cost, parsed.lmd, 0]);
                 }
@@ -731,8 +705,7 @@ impl Envelope {
                 if let Some(order) = pending {
                     let parsed = gold_order(id, &order).ok_or("unsupported-locked-trade")?;
                     if current["next"]["order"].as_i64() != Some(parsed.id) { return Err("unmatched-locked-trade"); }
-                    // Historical locks are once-only and paid inventory is
-                    // still required. This relaxed lane charges zero work.
+                    // 旧锁单免计工时，仍须扣除交付库存。
                     old.push([parsed.cost, parsed.lmd, 0]);
                 } else {
                     unlocked += 1;
@@ -770,14 +743,7 @@ impl Envelope {
             let synthetic = long.strongest_relaxed_holder_crew(pool.iter().copied().filter(|id| permits_trade(id)));
             let clock = long.crew_order_clock(&mut state, first.start, duration);
             let needed_premiums = i64::try_from(covers).ok()?;
-            // If every premium allowance is essential and the one legacy
-            // premium cannot coexist with all full terminal premiums, its
-            // holder must already work at that legacy station in visit one.
-            // This concerns the crew that earns the bonus, not when that
-            // order is paid: a first-generated order can be sold later.
-            // A legacy clock surviving until visit two prevents that room
-            // from increasing its stock before the boundary, as captured by
-            // legacy_premium_terminal_cap independently of the lineup.
+            // 旧单留到末班会挤占新单溢价。若一笔溢价也不能少，持有者必须首班在该站赚取旧单溢价，交单可延后。
             let anchored_legacy = model.options.max_drones == 0 && !model.options.drain_natural_drones
                 && model.options.orundum.is_none() && long.first_synchronized_ids.is_some()
                 && long.legacy_premium_terminal_cap.is_some();
@@ -817,9 +783,7 @@ impl Envelope {
                 });
                 if holder_can_trade && queues_fit && crew_fits && warmup_fits { stations.insert(room.id.clone()); }
             }
-            // Equality to the first period's maximum requires every
-            // individually allowed premium, including the transition carry.
-            // Same station then has to pay the entire work of the carry too.
+            // 首班溢价达到上限时必须取得交接单，留在原站还须承担该单的全部工时。
             let second = &shifts[1];
             let durations = [first.end - first.start, second.end - second.start];
             let cannot_keep_second = if covers == i128::from(first_full) {
@@ -843,9 +807,7 @@ impl Envelope {
         Some(required)
     }
 
-    /// Find the opening Trade footprints that still leave a joint
-    /// feasible Gold packing. Unlike checking a single fixed factory,
-    /// every room on both sides can be addressed simultaneously here.
+    /// 联合检查所有制造站与贸易站，避免两边同时占用同一干员。
     pub(super) fn joint_first_trade_factory_footprints(
         &self, model: &Model<'_>, node: &Node, shifts: &[Shift], pool: &[i64],
         gold: &super::gold_requirement::GoldRequirement,
@@ -941,7 +903,6 @@ impl Envelope {
         self.final_premium_stations_for_count(model, state, shift, pool, long, need, ban.as_deref(), floor.and_then(|f| f.outside_legacy_room))
     }
 
-
     pub(super) fn final_premiums_from_real_cash_and_gold(
         &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
         terminal_bars: i64, root_bars: Option<i64>, already_required: i64,
@@ -950,9 +911,7 @@ impl Envelope {
             return None;
         }
         let long = self.long_orders.as_ref()?;
-        // A delivery receipt says how many bars were actually spent, not
-        // the nominal price of a candidate order. Missing details merely
-        // leave the independent terminal production ceiling unchanged.
+        // 只按回执扣除实际消耗的赤金。缺少明细时退回末班独立产量上限。
         let gold = remaining_gold_stock_upper(root_bars, exact_paid_gold(node), terminal_bars);
         let floor = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, Some(gold))?;
         if floor.with_legacy <= 0 || (floor.with_legacy <= already_required
@@ -962,8 +921,7 @@ impl Envelope {
             floor.with_legacy.max(already_required), None, floor.outside_legacy_room)
     }
 
-    /// Applies to unconstrained optimization too, not just a hard cash
-    /// floor. This only adds a necessary condition that can preserve a tie.
+    /// 无硬性现金下限时也须保留主目标打平的方案。
     pub(super) fn final_premium_stations_for_score(
         &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
         ceiling: &Ceiling, incumbent: candidates::Rank,
@@ -1013,10 +971,7 @@ impl Envelope {
         Some((long.holder, need, stations))
     }
 
-    /// Subtract cash already earned, then give this last visit every
-    /// independently possible bar and every premium that need not be
-    /// minted by its assigned holder. This can demand new premiums even
-    /// when the global two-visit extremes did not require all of them.
+    /// 即使全局无须拿满溢价，扣除已赚现金及其他来源后，末班持有者仍可能需要赚取新溢价。
     fn terminal_cash_requires_new_premiums(
         &self, model: &Model<'_>, node: &Node, shift: Shift, target: i64, maximum_gold: Option<i64>,
     ) -> Option<TerminalPremiumFloor> {
@@ -1078,10 +1033,7 @@ impl Envelope {
         Some(TerminalPremiumFloor { with_legacy, outside_legacy_room })
     }
 
-    /// An independent limit on non-base payouts at the final visit.
-    /// Count current paid-order candidates by their actual amounts;
-    /// grant every unknown clock and every full new premium its full
-    /// allowance, without assuming a holder station or a projected speed.
+    /// 旧单按实计价，未知时钟和新单给足溢价额度，不依赖持有者站位。
     fn terminal_payout_bonus_upper(&self, model: &Model<'_>, state: &mut PlayerState, shift: Shift) -> Option<i128> {
         let long = self.long_orders.as_ref()?;
         let bonus = i128::from(self.long_bonus?);
@@ -1130,12 +1082,7 @@ impl Envelope {
         Some(decrease)
     }
 
-    /// A complete production prefix also fixes every TRADE destination.
-    /// A later support write can remove its workers but cannot add new
-    /// workers to it. Grant both the old and the selected full crew, the
-    /// raw stored speed, and arbitrary support. A moved holder can appear
-    /// in more than one optimistic roster, so take a maximum, not the
-    /// site which happened to appear last.
+    /// 辅助房操作只能调走贸易站成员。转岗中的持有者可能同时出现在多站的乐观阵容里，须取各站最大值。
     fn fixed_opening_trade_premiums(
         &self, model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &[Action],
     ) -> Option<i64> {
@@ -1185,9 +1132,7 @@ impl Envelope {
         let mut visible = (0_i64, 0_i128);
         let mut legacy = 0;
         let rate = model.tick.trading.gold_rate;
-        // At the last visit the sole premium skill can work in only one
-        // selected station. Before staffing is known allow *all* stations,
-        // but independently charge each station its own incoming order.
+        // 末班持有者只能在一站工作。站位未定时每站单独扣除其接手的订单。
         let mut complete_trade_layout = || {
             state.object_keys(&["building", "rooms", "TRADING"]).is_some_and(|actual| {
                 actual.iter().map(String::as_str).collect::<BTreeSet<_>>()
@@ -1502,17 +1447,11 @@ impl Envelope {
             gain.saturating_add(extra)
                 .min(lmd_limit)
         };
-        // Unconditioned nodes are evaluated once per frame and can cache
-        // these tighter recipe ranks. Do not repeat the costing per staff suffix.
+        // 每帧只缓存与排班后缀无关的配方排名。
         let pairs = (report || opening_actions.is_none()).then(|| RefCell::new(PairEvidence::default()));
-        // Every accepted transition uses checked integer inventory credits
-        // and their gcd. Round only upper allowances, never the recorded
-        // output of a concrete plan.
+        // 只对上界按经验单位取整，实际结算保留原值。
         let quantum = self.experience_quantum(model);
-        // The general work lane includes one optimistic Gold allowance for
-        // every admissible XP batch count. Retain the largest gross stock
-        // among pairs that can satisfy the hard floors. This separate cap
-        // does not change rank or cash-band construction.
+        // 满足硬性目标的最大总库存仅作独立上界，不参与排名或现金区间计算。
         let qualified_stock = Cell::new(None::<i64>);
         let value = |gold: i64, xp: i64, lane: work::PairLane| {
             let stock = top.bars.saturating_add(gold.min(bars));
@@ -1532,9 +1471,7 @@ impl Envelope {
                 };
                 keep_best_cash(bucket, xp, lmd);
             }
-            // To tie the relaxed LMD value, a plan needs at least this much
-            // gold spending. Existing-order premiums are allowed separately.
-            // Binary-search the monotone relaxed cash envelope, not real orders.
+            // 二分依赖松弛收益的单调性，实际交单不具备这一保证。
             let mut least = 0;
             let mut most = stock.saturating_sub(keep);
             while least < most {
@@ -1661,7 +1598,6 @@ impl Envelope {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1861,5 +1797,4 @@ mod tests {
         assert_eq!(super::exact_paid_gold(&node), None);
         assert_eq!(super::remaining_gold_stock_upper(Some(44), super::exact_paid_gold(&node), 42), 42);
     }
-
 }

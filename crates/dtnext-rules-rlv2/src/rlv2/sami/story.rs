@@ -1,4 +1,3 @@
-//! 萨米主线分支由局内事件及实际首领关卡推进。
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_3";

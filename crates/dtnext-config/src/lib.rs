@@ -1,5 +1,3 @@
-//! 进程配置、校验与业务时钟。
-
 pub mod clock;
 mod error;
 pub use error::{Error, Result};
@@ -46,17 +44,13 @@ pub struct Config {
     pub seed_save: Option<String>,
     /// 仅本机：按已验证资源发布 ID 隔离并首次创建满养测试账号。
     pub version_test_account_dir: Option<std::path::PathBuf>,
-    /// Opt in to a persistent maxed save shared by resource releases.
     pub version_test_account_shared: bool,
     pub server_uid: String,
     pub dev_secret: String,
     pub major_version: String,
     pub log_dir: Option<String>,
-    /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     pub package: Option<String>,
-    /// 可选的服务端自定义内容 JSON，相对进程工作目录。
     pub custom_content_path: Option<std::path::PathBuf>,
-    /// 可选的历史玩法数据目录。相对路径按服务工作目录解析。
     pub rule_data_dir: Option<std::path::PathBuf>,
     /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
     pub stage_drop_patterns_path: Option<String>,
@@ -64,11 +58,8 @@ pub struct Config {
     pub rlv2_map_path: Option<String>,
     /// 集成战略候选池权重配置（JSON）；相对进程工作目录，缺省所有候选等权。
     pub rlv2_pool_path: Option<String>,
-    /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
     pub resource_update: Option<ResourceUpdateConfig>,
-    /// Optional official resource distribution and a persisted version-selection profile.
     pub asset_distribution: Option<AssetDistributionConfig>,
-    /// Signed declarative client plug-in catalogue; disabled by default.
     pub plugin_delivery: Option<PluginDeliveryConfig>,
     /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
     pub max_players_per_shard: usize,
@@ -76,39 +67,28 @@ pub struct Config {
     pub max_hot_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
     pub snapshot_interval_ms: u64,
-    /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）
     pub specialization_time_zero: bool,
-    /// 社交关系（好友/申请/星标）状态库路径（redb）；缺省 `data/social.redb`
     pub social_path: Option<String>,
     /// 旧邮件库文件路径（`data/mails.json`）：启动时一次性导入分片状态库 aux，之后不再读写
     pub mail_path: Option<String>,
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
     pub mail_seed_file: Option<String>,
-    /// 本地运营配置的问卷 ID 到 HTTPS 链接；缺省不开放问卷。
     pub survey_urls: std::collections::BTreeMap<String, String>,
-    /// 仓库凭证表（干员兑换券池）；缺省 `data/depot/voucher.json`，文件缺失时干员凭证不可用
     pub voucher_path: Option<String>,
-    /// 商店静态售卖表目录（`data/shop/*.json`）；缺省 `data/shop`，目录缺失时列表退化空
     pub shop_path: Option<String>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
     pub shop_free_cash_purchase: bool,
     /// 按 UID 或 "*" 配置暂停销售的商品 ID 和寻访池 ID。
     pub purchase_restrictions: std::collections::BTreeMap<String, PurchaseRestrictions>,
-    /// 危机合约 V1 静态地图目录（`data/crisis/*.json`）；缺省 `data/crisis`
     pub crisis_v1_path: Option<String>,
-    /// 危机合约 V2 静态地图目录（`data/crisisV2/*.json`）；缺省 `data/crisisV2`
     pub crisis_v2_path: Option<String>,
-    /// 危机合约 V1 赛季文件名（缺省 cc1）
     pub crisis_v1_season: Option<String>,
-    /// 危机合约 V2 赛季文件名（缺省 cc1）
     pub crisis_v2_season: Option<String>,
     /// 危机合约 V2 归档赛季重开的 Unix 秒；缺省沿用原始赛期。
     pub crisis_v2_start_ts: Option<i64>,
     /// 初代危机合约归档日。第 1～14 日作战与商店开放，第 15～21 日仅开放商店。
     pub rune_archive_day: Option<u8>,
-    /// 寻访卡池详情表（`data/gacha/gacha_detail_table.json`）；缺省同路径
     pub gacha_detail_path: Option<String>,
-    /// 支付订单持久化文件（`data/pay/orders.json`）；缺省同路径。首次启动一次性导入分片状态库。
     pub pay_orders_path: Option<String>,
     /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
     pub external_pay: Option<ExternalPayConfig>,
@@ -121,7 +101,6 @@ pub struct Config {
     pub capture: CaptureConfig,
     pub system_content: SystemContentConfig,
     pub log: LogConfig,
-    /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
     pub manage: ManageConfig,
     /// 允许已连接本机私服的游戏客户端加载内置 Lua 诊断台。
     pub client_lua_console: bool,
@@ -136,7 +115,6 @@ pub enum ShardDatabase {
     Sqlite,
 }
 
-/// 分片数据库、页缓存与启动要求；应用 WAL 与快照策略独立。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StorageConfig {
@@ -274,15 +252,11 @@ pub struct AssetPatch {
     pub bundles: Vec<String>,
 }
 
-
-
 /// 启动前资源更新。相对路径均按进程工作目录解析。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResourceUpdateConfig {
-    /// 传给 `data-package update --config` 的更新器配置路径。
     pub config: String,
-    /// 已发布资源根目录；必须与更新器配置的输出根目录一致。
     pub root: String,
     /// 是否在启动时先调用更新器；false 仍会读取并校验现有 current。
     pub on_start: bool,
@@ -310,23 +284,16 @@ pub use dtnext_log::Config as LogConfig;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManageConfig {
-    /// 管理面监听地址；None = 不启用管理面。
     pub listen: Option<String>,
-    /// 只读模式：true 时所有写端点 403（缺省 true）。
     pub readonly: bool,
-    /// token 文件路径；相对路径按进程工作目录解析。
     pub token_file: Option<String>,
-    /// 浏览器会话 TTL（秒）。
     pub session_ttl_sec: u64,
     /// 允许的浏览器 Origin（逗号分隔）；空 = 只做同源/Host 校验。
     pub allowed_origins: String,
-    /// 是否提供内置控制台静态资源。
     pub enable_console: bool,
     /// 允许管理员为本机 Lua 控制台签发限定用途的临时授权码。
     pub lua_console_write: bool,
-    /// 请求体上限（字节）。
     pub max_body_bytes: usize,
-    /// 健康端点是否公开（无需 token）。
     pub health_public: bool,
 }
 
@@ -425,7 +392,6 @@ impl Config {
         self.admin_listen.as_ref().map(|_| "admin_listen 已弃用，优先于 [manage].listen；请迁移到后者").into_iter()
     }
 
-    /// 从 TOML 文本解析，缺省字段用默认值。
     pub fn from_toml(text: &str) -> crate::Result<Self> {
         let config: Self = toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))?;
         if !(1..=1024).contains(&config.storage.config_cache_mib)

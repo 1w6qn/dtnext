@@ -1,5 +1,3 @@
-//! 账号同步的活动刷新、WAL 提交顺序与一次性推送。
-
 use super::*;
 use crate::activities::side_story::act55side;
 use crate::player_ops::sync::AccountSync;

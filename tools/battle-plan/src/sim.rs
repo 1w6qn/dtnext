@@ -66,27 +66,30 @@ pub struct Observation {
     pub enemy_hp: BTreeMap<usize, i32>,
 }
 
+impl Correction {
+    fn changes_state(&self) -> bool {
+        self.dp.is_some() || !self.operator_hp.is_empty() || !self.enemy_hp.is_empty()
+    }
+}
+
 impl Observation {
-    /// True iff all state-changing corrections in the prior observation have
-    /// been promoted into the new history at their exact original ticks, with
-    /// no additional state changes. The current correction is applied later.
+    pub(crate) fn has_current_correction(&self) -> bool {
+        self.dp.is_some() || !self.operator_hp.is_empty() || !self.enemy_hp.is_empty()
+    }
+
+    // Passive samples still need validation, but rotating them out cannot invalidate a suffix.
+    fn state_corrections(&self) -> impl Iterator<Item = &Correction> {
+        self.history.iter().filter(|c| c.changes_state())
+    }
+
     pub(crate) fn corrections_follow(&self, before: &Self) -> bool {
-        let now = self;
-        let has_change =
-            before.dp.is_some() || !before.operator_hp.is_empty() || !before.enemy_hp.is_empty();
-        // An observer is allowed to send empty samples or rotate a window of
-        // them. They are retained (and validated) in the new observation, but
-        // they do not constitute a state correction or invalidate a suffix.
-        let changed = |c: &&crate::sim::Correction| {
-            c.dp.is_some() || !c.operator_hp.is_empty() || !c.enemy_hp.is_empty()
-        };
-        let mut history = now.history.iter().filter(changed);
-        for c in before.history.iter().filter(changed) {
+        let mut history = self.state_corrections();
+        for c in before.state_corrections() {
             if history.next() != Some(c) {
                 return false;
             }
         }
-        if has_change {
+        if before.has_current_correction() {
             let Some(c) = history.next() else {
                 return false;
             };
@@ -98,10 +101,7 @@ impl Observation {
                 return false;
             }
         }
-        if history.next().is_some() {
-            return false;
-        }
-        true
+        history.next().is_none()
     }
     fn validate(&self, s: &Stage) -> Result<()> {
         let o = self;
@@ -214,8 +214,7 @@ pub struct Outcome {
 impl Outcome {
     pub fn score(&self) -> i64 {
         let survival = i64::from(self.lives.max(0));
-        // Verdict class (perfect / clears / attempts) is compared before score.
-        // Within partial results prefer passing later gates and fewer losses.
+        // Scores are comparable only within one verdict class.
         self.kills as i64 * 1_000_000_000 + self.spawned as i64 * 1_000_000 + survival * 10_000_000
             - self.deaths as i64 * 100_000
             + i64::from(self.first_leak.map_or(self.tick, |i| i.tick))
@@ -274,7 +273,7 @@ impl Plan {
         if tick == next.tick {
             return Ok(next);
         }
-        if next.dp.is_some() || !next.operator_hp.is_empty() || !next.enemy_hp.is_empty() {
+        if next.has_current_correction() {
             next.history.push(Correction {
                 tick: next.tick,
                 dp: next.dp.take(),
@@ -299,9 +298,7 @@ impl Plan {
         let w = World::observe(s, &self.observation, b)?;
         self.check_suffix(s, w, b)
     }
-    /// Job::new has already strictly replayed the committed prefix before
-    /// accepting the immutable observation. Every new proposal still needs a
-    /// fresh timestamp-by-timestamp replay of the entire uncommitted suffix.
+    /// The job supplies a validated prefix. Its proposed suffix still needs strict replay.
     pub(crate) fn check_job(
         &self,
         s: &Stage,
@@ -376,7 +373,6 @@ impl Target {
     }
 }
 
-/// A tiny sparse trace for the workshop, disabled during candidate search.
 #[derive(Clone, Default)]
 pub(crate) struct Review {
     pub dp: BTreeMap<u32, Option<i32>>,
@@ -474,15 +470,7 @@ impl World {
             trace: 0xcbf2_9ce4_8422_2325,
         };
         let (mut actions, mut skills) = (&o.committed[..], &o.skills[..]);
-        for correction in &o.history {
-            // Passive samples carry no state change, but still passed the
-            // same monotonicity and size checks as a real correction.
-            if correction.dp.is_none()
-                && correction.operator_hp.is_empty()
-                && correction.enemy_hp.is_empty()
-            {
-                continue;
-            }
+        for correction in o.state_corrections() {
             let (prefix, tail) =
                 actions.split_at(actions.partition_point(|a| a.tick <= correction.tick));
             let (used, rest) =

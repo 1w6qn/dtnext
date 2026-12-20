@@ -1,5 +1,3 @@
-//! 每个分片线程的玩家优先事件循环与控制队列调度。
-
 use super::*;
 use crate::resources::{ShardResources, ShardSettings};
 use crate::router::ShardMessage;

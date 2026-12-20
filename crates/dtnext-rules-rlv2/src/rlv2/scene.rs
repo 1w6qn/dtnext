@@ -1,5 +1,3 @@
-//! 场景和选项投影：筛选候选、检查条件及预抽选项奖励。
-
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -23,7 +21,6 @@ pub(super) use super::event_kind::{
 };
 use super::event_kind::VISIBLE_PATH as EV_EVACUATE;
 
-/// 内容包 Choices 的一行（选场景子集/预 roll 奖励用）。
 #[derive(Clone)]
 pub(super) struct ChoiceRow {
     pub(super) id: String,
@@ -35,7 +32,6 @@ pub(super) struct ChoiceRow {
     pub(super) description: String,
 }
 
-/// 读内容包 Choices 全表（保持内容包顺序）。
 pub(super) fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
     let mut out = Vec::new();
     let Some(list) = detail.list("Choices") else {
@@ -344,7 +340,6 @@ pub(super) fn scene_choice_available_id(
         .is_some_and(|choice| scene_choice_available(current, player, detail, choice))
 }
 
-/// 主题序号（"rogue_3" -> 3）。
 pub(super) fn theme_number(theme: &str) -> i64 {
     theme
         .strip_prefix("rogue_")
@@ -352,7 +347,6 @@ pub(super) fn theme_number(theme: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// 内容包 Items 里按类别筛 id 池（保持内容包顺序）。
 pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Some(list) = detail.list("Items") else {
@@ -415,7 +409,6 @@ pub(super) fn item_pool_kind(kind: &str) -> PoolKind {
     }
 }
 
-/// 可进入的场景池：先按主题前缀过滤，再按节点类型挑事件族；未知类型用通用事件池。
 fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     if theme == "rogue_2" && node_type == EV_PORTAL {
         return vec!["scene_ro2_teleport_enter".into()];
@@ -578,11 +571,6 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     }
 }
 
-/// SCENE 事件内容：按节点类型挑场景族 → 随机场景 → choices 子集 → 预 roll 奖励。
-///
-/// 内容包没有 scene→choice 映射、
-/// 子集权重与节点→场景映射，这里按抓包规律拟合（1~4 项、剔除 LEAVE、locked 项可现 0、
-/// 随机奖励类预抽）。种子取自 (now, theme, event_index)。
 pub(super) fn build_scene_content(
     pkg: &Package,
     state: &mut PlayerState,
@@ -819,10 +807,7 @@ pub(super) fn relic_reward_count(description: &str) -> usize {
     }).unwrap_or(1).clamp(1, 10)
 }
 
-/// choice 的预 roll 奖励：随机奖励类（藏品/图腾）在生成 SCENE 时定格。
-///
-/// WEAK：内容包没有奖励池映射，按 DisplayData.FuncIconId 归类；ro2 task 场景的
-/// MISSION 奖励池（rogue_2_task_*）不在内容包 Items 里，暂不预 roll。
+/// 内容包缺少奖励池映射，暂按 FuncIconId 归类。水月的任务奖励池未收录，不提前抽取。
 fn roll_choice_rewards(
     state: &mut PlayerState,
     detail: &Record<'_>,

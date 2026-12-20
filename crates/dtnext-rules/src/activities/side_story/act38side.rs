@@ -1,5 +1,3 @@
-//! 委托的开放、烟花范围校验、提示与首通结算。
-
 mod battle;
 mod content;
 mod progress;

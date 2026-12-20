@@ -11,18 +11,12 @@ use crate::{mission, mission_progress, special_operator, RuleError};
 const TRAINING: &str = "SPECIAL_OPERATOR";
 const WEEKLY: &str = "SPECIAL_OPERATOR_WEEKLY";
 
-/// Reconcile the ordinary Special Operator board on the newly built template.
-/// A completed Roguelike run is a gameplay record, not a starting entitlement:
-/// no run, battles, AP debits or receiving operator are synthesized.
 pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let mut draft = state.fork();
     seed_paradox_progress(&mut draft, package, now)?;
     mission_progress::sync_special_training(&mut draft, package)?;
     mission_progress::sync_special_weekly(&mut draft, package, now)?;
 
-    // Just like the native confirmation endpoint, use the standard public
-    // task vector and owned/operator prerequisites. Only the fresh template
-    // receives a completed starting vector; no run aggregates are fabricated.
     loop {
         let mut advanced = false;
         for id in draft.object_keys(&["mission", "missions", TRAINING]).unwrap_or_default() {
@@ -44,8 +38,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
                     mission_node(MISSION_STATE_ACTIVE, target, target),
                 )?;
             }
-            // Native training confirmation grants no XP; it verifies the vector
-            // and conditions and records the actual state transition.
+            // 原生训练确认仅校验进度并记录状态，不发经验。
             let receipt = mission::confirm_mission(&mut claim, package, now, id)?;
             if receipt.changed && claim.get_i64(&phase) == Some(MISSION_STATE_CLAIMED) {
                 draft = claim;
@@ -91,8 +84,6 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     if let Some(completed) = initialize_weekly(&mut draft, package, now)? {
         draft = completed;
     } else {
-        // No seeded baseline on unknown cohorts or unsupported recipients.
-        // Any real pre-existing ready objective can still use its native claim.
         let ids = draft.object_keys(&["mission", "missions", WEEKLY]).unwrap_or_default();
         for id in ids {
             claim_weekly(&mut draft, package, now, id.as_ref())?;
@@ -103,10 +94,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     Ok(())
 }
 
-/// For the fresh template only: the weekly board consumes independent task
-/// progress, not Run records or receipts. Backsolve a legitimate pre-reward
-/// level in the same final phase and close the board through its ordinary
-/// claim API. If anything proves incompatible, leave all values untouched.
+// 周任务读取任务进度。按同一精英阶段倒推领奖前等级，无法匹配时保留原值。
 fn initialize_weekly(
     state: &mut PlayerState,
     package: &Package,
@@ -202,10 +190,7 @@ fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) 
     Ok(0)
 }
 
-/// The full template authors unlock/clear state, just like main story stages.
-/// Handbooks use a second native progress row. Keep both in sync so the
-/// published first-clear award is already accounted for in any later play.
-/// Neither row asserts battle counters, timestamps, a ticket or a replay.
+// 手册另存一份进度，须与关卡首通记录同步，避免游玩时重复发奖。
 fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
     use dtnext_rules_core::{
         stage::{paradox_meta, COMPLETE_STATE},

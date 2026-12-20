@@ -1,9 +1,6 @@
-//! 按事件选择本轮参与结算的勋章。
-
 use super::*;
 use activity_medals::ActivityScope;
 
-/// 同一事件内结算指定累计模板及其集齐章，只返回需要推送的勋章 id。
 pub fn settle_event_counter_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -39,7 +36,6 @@ pub fn settle_crisis_v2_medals(
     Ok(())
 }
 
-/// 购买事件只结算由官方 BasicInfo.TemplateShopId 精确指向当前商店的活动消费章。
 pub fn settle_activity_coin_medals(
     state: &mut PlayerState,
     pkg: &Package,

@@ -1,5 +1,3 @@
-//! 账号写入在同一候选态上触发的进度结算。
-
 use dtnext_data::Package;
 
 use crate::RuleError;

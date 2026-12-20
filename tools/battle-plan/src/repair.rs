@@ -1,7 +1,4 @@
-//! Counterexample-guided neighbourhood. The first enemy that got through
-//! supplies its path, estimated exposure windows, armor and arrival deadline.
-//! A patch changes a slot, not the entire squad; simulation is still the
-//! authority on the chronology, including skips caused by waiting for DP.
+//! Exposure windows at the first leak are estimates. Only simulation accounts for DP delays.
 use super::*;
 use crate::stage::{Timing, move_frames};
 

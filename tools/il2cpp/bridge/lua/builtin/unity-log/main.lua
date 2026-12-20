@@ -1,19 +1,4 @@
--- Lua 插件：unity-log
---
--- hook `UnityEngine.Application.CallLogCallback(string logString, string stackTrace,
--- UnityEngine.LogType type, bool invokedOnMainThread)`，把游戏日志实时转成桥事件
--- （叠加层会显示，`events --plugin unity-log` 也能读）。
---
--- 依赖桥提供的 `dtnext` API：
---   dtnext.trace_hook(ns, cls, method, argc, call_original, cb) -> code|nil
---       字符串参数在原生回调现场复制为 Lua 字符串；其他托管引用在消费前用 GCHandle 保活。
---       这里前两个参数为字符串，第三个为 LogType 枚举值。
---   dtnext.string(value) -> string|nil  接受已复制字符串或受保护的 Il2CppString 指针
---   dtnext.emit(plugin, kind, text)      发一条事件
---
--- 这个插件是「重写前 Rust 内置 unity-log」的 Lua 版本：hook 仍然装在原生入口上
--- （Application 没有 `__Hotfix0_*` 字段，不能用 xlua.hotfix），但解码/分级/上报
--- 全部由 Lua 完成，改行为不需要重新编译桥。
+-- 字符串在原生回调现场复制，其他托管引用在消费前用 GCHandle 保活。
 
 local M = {
   enabled = false,

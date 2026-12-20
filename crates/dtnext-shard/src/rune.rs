@@ -1,11 +1,8 @@
-//! 初代危机合约的分片提交。
 use serde_json::to_vec as encode;
 use crate::player_ops::activity::Act5D1Action;
 use super::*;
 use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};
-
-
 
 impl ShardWorker {
     pub(super) fn act5d1(&mut self, uid: &str, now: i64, action: Act5D1Action) -> ShardResult {

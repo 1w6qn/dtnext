@@ -1,5 +1,3 @@
-//! 桥的操作层：把 JSON 请求翻译成 [`Host`] 调用，再序列化成响应。
-
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -15,7 +13,6 @@ fn sampled_at_ms() -> Option<u64> {
         .and_then(|duration| u64::try_from(duration.as_millis()).ok())
 }
 
-/// 桥：一个宿主 + 一组操作。
 pub struct Bridge<H: Host> {
     host: H,
     started: Instant,
@@ -35,7 +32,6 @@ impl<H: Host> Bridge<H> {
         &self.host
     }
 
-    /// 处理一行请求，返回一行响应（永远返回合法 JSON，不 panic）。
     pub fn handle_line(&mut self, line: &str) -> String {
         let line = line.trim();
         if line.is_empty() {
@@ -220,7 +216,6 @@ impl<H: Host> Bridge<H> {
         }
     }
 
-    /// 查看 Lua 注入状态（hook 地址、LuaEnv、lua_State、执行统计）。
     fn lua_status(&self) -> Result<serde_json::Value> {
         #[cfg(any(windows, target_os = "android"))]
         {
@@ -245,7 +240,6 @@ impl<H: Host> Bridge<H> {
         }
     }
 
-    /// 卸载 Lua 注入 hook 并清空队列（不销毁游戏自己的 Lua 状态）。
     fn lua_uninstall(&self) -> Result<serde_json::Value> {
         #[cfg(any(windows, target_os = "android"))]
         {
@@ -258,7 +252,6 @@ impl<H: Host> Bridge<H> {
         }
     }
 
-    /// 游戏内叠加层（UGUI 日志 HUD）状态。
     fn overlay(&self) -> Result<serde_json::Value> {
         #[cfg(any(windows, target_os = "android"))]
         {

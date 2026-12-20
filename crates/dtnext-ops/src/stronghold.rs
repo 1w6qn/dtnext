@@ -1,4 +1,3 @@
-//! Narrow control-plane contract for cooperative Stronghold rooms.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_ROOMS: usize = 50;

@@ -1,5 +1,3 @@
-//! 非 Side Story 的编号活动、主题曲纪念活动和周年线索。
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;

@@ -56,7 +56,6 @@ fn timeline(package: &Package) -> Arc<Result<Timeline, RuleError>> {
     package.cached_projection(|| decode(effective_data(package).1))
 }
 
-/// 仅用于管理诊断：规则与开战从同一份已加载字节选择并校验。
 pub fn battle_policy_diagnostics(package: &Package) -> Value {
     let (source, bytes) = effective_data(package);
     json!({

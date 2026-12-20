@@ -1,5 +1,3 @@
-//! 候选态上的推送队列，按请求或场景取回消息。
-
 use dtnext_data::Package;
 pub(crate) use dtnext_rules_core::medal::push::{enqueue, enqueue_medals, enqueue_messages};
 use dtnext_rules_core::medal::push::PENDING;

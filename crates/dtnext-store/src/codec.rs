@@ -1,4 +1,3 @@
-//! Versioned internal save projections. HTTP partition JSON is only a boundary format.
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

@@ -1,5 +1,3 @@
-//! 集成战略的请求绑定与分片命令投递。
-
 use dtnext_contract::request;
 use dtnext_rules::rlv2::CopperCommand;
 use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2SarkazCommand};

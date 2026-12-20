@@ -1,7 +1,4 @@
-//! 七周年主线线索（`/mainlineClue/unlockClue`、`readClue`、`getRewards`）。
-//!
-//! `activity_table.Anniv7thData` 定义终端入口、线索条件和奖励档。达成条件的线索
-//! 先记为 LOCK，玩家在终端解锁后才计入奖励进度。阅读只确认已解锁的线索。
+// 达标线索先标为 LOCK，玩家在终端解锁后才计入奖励进度。
 
 use std::collections::BTreeSet;
 
@@ -65,7 +62,6 @@ fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {
         .ok()
 }
 
-/// 从通关记录恢复终端入口和已达成的线索，供作战结算与登录同步共用。
 pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
     let Some(data) = config(package) else {
         return Ok(());
@@ -195,7 +191,6 @@ fn record_battle_extra(
     refresh(state, package)
 }
 
-/// 主线作战胜利后累计战报统计，并刷新达到条件的线索。
 pub(crate) fn record_battle(
     state: &mut PlayerState,
     package: &Package,
@@ -333,8 +328,6 @@ pub fn claim_mainline_clue_rewards(
     Ok(items)
 }
 
-/// Settle only clues that the authored template has already earned, through
-/// the same unlock and reward commands available in the client.
 pub(crate) fn settle_authored_template(
     state: &mut PlayerState,
     package: &Package,
@@ -347,7 +340,6 @@ pub(crate) fn settle_authored_template(
     Ok(())
 }
 
-/// Claim only legitimately available clues through their ordinary commands.
 pub(crate) fn settle_eligible_clues(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(usize, usize), RuleError> {
@@ -380,7 +372,6 @@ pub(crate) fn settle_eligible_clues(
     Ok((unlocks, claims))
 }
 
-/// 当前已解锁线索数（供响应/调试复用）。
 pub fn unlocked_clue_count(state: &mut PlayerState) -> i64 {
     if !terminal_unlocked(state) {
         return 0;

@@ -71,7 +71,6 @@ impl Rules {
             ) {
                 Ok(rules) => rules,
                 Err(error) => {
-                    // Cached per exact Package: report once and never block unrelated NPCs.
                     tracing::warn!(%error, "disabled Sandbox fixed-rift revisit menu");
                     Self(BTreeMap::new())
                 }
@@ -159,7 +158,6 @@ pub(super) fn fixed_cleared(ctx: &Context<'_>) -> bool {
         })
 }
 
-/// Match the unique official market in the active main map, not a literal node ID.
 pub(super) fn market<'a>(ctx: &'a Context<'_>) -> Option<&'a str> {
     let map = ctx.data["gameConst"]["mainMapId"].as_str()?;
     if ctx.save["main"]["game"]["mapId"].as_str() != Some(map) {

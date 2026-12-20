@@ -1,10 +1,4 @@
-//! Multiplayer application service, independent of HTTP/TCP and player shards.
-//!
-//! Rooms, matchmaking, rejoin authority and report agreement belong here. The
-//! network layer only projects connections and lockstep frames. Completed
-//! outcomes use a durable, at-least-once per-player outbox; player shards own
-//! their authoritative idempotent receipts. This is not a cross-player commit.
-//! The authority checkpoints live state together with per-player acknowledgments.
+//! 每位玩家的结算至少投递一次，各分片用自己的收据去重，跨玩家没有原子提交。
 
 pub mod battle;
 pub mod lobby;

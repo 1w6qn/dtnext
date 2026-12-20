@@ -1,11 +1,3 @@
-//! Shared in-process IL2CPP host. Windows resolves GameAssembly.dll exports;
-//! Android resolves already-loaded libil2cpp.so exports through Bionic dlsym.
-//!
-//! 这里不注入任何代码——本模块假设「当前线程已经在游戏进程里」（由注入载体负责）。
-//! 指针语义：`Il2CppClass*` / `Il2CppField*` / `MethodInfo*` / 对象指针都按 `u64` 处理，
-//! Android uses public type/string/field APIs rather than PC layout offsets.
-//!
-//! 已知限制：
 //! * 值类型（`VALUETYPE`）字段的大小用 `il2cpp_class_from_type` + `il2cpp_class_value_size`
 //!   现算；结构体按整块字节读写，不认识内部布局。
 //! * `Il2CppType` 布局（v29 x64）里 `type` 在偏移 10，来自本仓对 `global-metadata.dat`
@@ -31,7 +23,6 @@ pub(crate) mod arm64_hook;
 #[path = "owned_thread.rs"]
 mod owned_thread;
 
-// 战斗内血量文本插件（hook `Torappu.Battle.UI.UIUnitHUD.Attach` 后补 UIKit 文本）。
 #[cfg(windows)]
 #[path = "windows/hgsdk.rs"]
 pub mod hgsdk;
@@ -50,8 +41,6 @@ pub(crate) mod tcp;
 
 /// Kept for existing PC consumers; new code should use `RuntimeHost`.
 pub type WinHost = RuntimeHost;
-
-// ---- kernel32 ------------------------------------------------------------
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -76,8 +65,6 @@ extern "system" {
     fn VirtualFree(address: *mut c_void, size: usize, free_type: u32) -> i32;
     fn FlushInstructionCache(process: *mut c_void, address: *const c_void, size: usize) -> i32;
 }
-
-// ---- il2cpp C API --------------------------------------------------------
 
 type Ptr = *mut c_void;
 
@@ -133,7 +120,6 @@ struct Api {
     class_get_name: FnClassGetName,
     class_get_namespace: FnClassGetNamespace,
     class_get_fields: FnClassGetFields,
-    // 供后续 Lua 侧按类拿 Il2CppType 的探针使用；当前内置插件不读它。
     #[allow(dead_code)]
     class_get_type: FnClassGetType,
     class_get_method_from_name: FnClassGetMethodFromName,
@@ -195,10 +181,8 @@ const MEM_RELEASE: u32 = 0x8000;
 static HOOK_TEXT: Mutex<String> = Mutex::new(String::new());
 #[cfg(windows)]
 static HOOK_STRING_NEW: AtomicUsize = AtomicUsize::new(0);
-/// hook 模式：0 = 直接返回固定文本；1 = 先调原方法，原方法返回非空就原样返回。
 #[cfg(windows)]
 static HOOK_MODE: AtomicUsize = AtomicUsize::new(0);
-/// 当前 hook 的跳板地址（0 表示没有跳板）。
 #[cfg(windows)]
 static HOOK_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 
@@ -228,7 +212,6 @@ fn scope_api(api: &Api) -> Result<owned_thread::Scope> {
 /// 回调和跳板地址在生成桩代码时就烧进去了，运行期的回调路径不查这张表；
 /// 表只在安装/卸载/查询时用，所以游戏线程上没有任何锁竞争。
 struct TraceHookEntry {
-    /// 被 hook 的方法入口（`MethodInfo->methodPointer`）。
     code: usize,
     /// `VirtualAlloc` 出来的 256 字节块：跳板在前 128 字节，桩在后 128 字节。
     #[cfg(windows)]
@@ -240,7 +223,6 @@ struct TraceHookEntry {
     trampoline: usize,
     /// 被入口补丁覆盖的原始字节，`unhook` 时原样写回。
     original: Vec<u8>,
-    /// 谁装的（`unity-log` / `enemy-hp` / `lua` / `capture-this`），用于诊断。
     label: &'static str,
     callback: usize,
     call_original: bool,
@@ -261,7 +243,6 @@ pub type TraceHook = unsafe extern "C" fn(a: usize, b: usize, c: usize, d: usize
 /// `CallLogCallback` 被调用时正在回调里：防止回调里再触发日志造成递归。
 static TRACE_IN_CALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// 一次 hook 的原始状态：被覆盖的字节（长度 = 补丁覆盖长度）与跳板地址。
 #[cfg(windows)]
 struct HookRecord {
     original: Vec<u8>,
@@ -326,14 +307,12 @@ fn new_hook_string() -> Ptr {
     }
 }
 
-/// 真实宿主。
 #[cfg(any(windows, target_os = "android"))]
 pub struct RuntimeHost {
     module: Ptr,
     api: Api,
     api_count: usize,
     attached: OnceLock<()>,
-    /// 已安装 hook 的代码地址 → 原始字节与跳板（用于恢复）。
     #[cfg(windows)]
     hooks: Mutex<HashMap<usize, HookRecord>>,
 }
@@ -577,7 +556,6 @@ impl RuntimeHost {
                 .ok()
                 .map(|p| unsafe { std::mem::transmute::<*mut c_void, FnFree>(p) }),
         };
-        // 插件层的 hook 安装器/日志回调没有 `RuntimeHost` 实例，把 API 表放进全局。
         #[cfg(target_os = "android")]
         if unsafe { (api.domain_get)() }.is_null() {
             bail!("IL2CPP domain 尚未初始化；请等待客户端自身初始化完成");
@@ -605,10 +583,6 @@ impl RuntimeHost {
         bail!("RuntimeHost 只在 Windows 上实现")
     }
 
-    /// 独立宿主：加载 `GameAssembly.dll` 并调用 `il2cpp_init`。
-    ///
-    /// 不经过游戏/Unity，也能得到完整的 IL2CPP 运行时（domain、程序集、类型、GC），
-    /// 用来在**没有注入、没有游戏账号**的环境里验证桥的读写/调用路径。
     /// 关键一步是 `il2cpp_set_data_dir`：单独加载时 GameAssembly 默认去
     /// `<cwd>\Data\Metadata\global-metadata.dat` 找元数据，不设置会 init 失败。
     ///
@@ -660,7 +634,6 @@ impl RuntimeHost {
         Ok(host)
     }
 
-    /// 非 Windows 平台没有独立宿主。
     #[cfg(not(any(windows, target_os = "android")))]
     pub fn load_and_init(_dll: &std::path::Path) -> Result<RuntimeHost> {
         bail!("RuntimeHost 只在 Windows 上实现")
@@ -680,7 +653,6 @@ impl RuntimeHost {
         Ok(())
     }
 
-    /// 非 Windows 平台没有 DLL 加载。
     #[cfg(not(any(windows, target_os = "android")))]
     pub fn load_bridge_dll(_dll: &std::path::Path) -> Result<()> {
         bail!("RuntimeHost 只在 Windows 上实现")
@@ -726,7 +698,6 @@ impl RuntimeHost {
                 }
             }
         }
-        // 兜底：让系统随便挑（之后重定位可能报错，不会踩坏进程）。
         let memory = unsafe {
             VirtualAlloc(
                 std::ptr::null_mut(),
@@ -930,7 +901,6 @@ impl RuntimeHost {
                     }
                 }
             }
-            // 也试一下直接按程序集名打开（有些实现名带/不带 .dll）。
             let trimmed = image_filter.trim_end_matches(".dll");
             let asm_name = cstr(trimmed).ok()?;
             let assembly = unsafe { (self.api.domain_assembly_open)(domain, asm_name.as_ptr()) };
@@ -1318,7 +1288,6 @@ impl Host for RuntimeHost {
                 &mut exception,
             )
         };
-        // 字符串/对象由 IL2CPP 的 GC 管理，这里不释放。
 
         if !exception.is_null() {
             let exception_class = unsafe { *(exception as *const Ptr) };
@@ -1625,7 +1594,6 @@ impl RuntimeHost {
     }
 }
 
-/// 非 Windows 平台的占位（编译期保留 API）。
 #[cfg(not(any(windows, target_os = "android")))]
 pub struct RuntimeHost {
     _private: (),
@@ -1679,8 +1647,6 @@ impl Host for RuntimeHost {
         Err(anyhow!("非 Windows 平台"))
     }
 }
-
-// ---- trace hook（拦截任意静态方法的前 4 个参数）----------------------------
 
 /// `attach()` 之后解析出的 API 表；没有 attach 过时为 `None`。
 #[cfg(any(windows, target_os = "android"))]
@@ -1787,15 +1753,10 @@ pub unsafe extern "C" fn unity_log_callback(a: usize, b: usize, c: usize, d: usi
     }
 }
 
-/// 安装「静态 4 参方法」trace hook（可以同时装多个：按方法入口地址登记）。
-///
 /// 桩的调用约定（x64）：第 1/3 个参数分别在 `rcx`/`r8`，桩把它们（按整数/指针）
 /// 传给 `callback`，然后恢复全部参数寄存器、跳到跳板执行被覆盖的原入口指令。
 /// 方法可以是静态或实例方法（实例方法的 `this` 在 `rcx`，即 `callback` 的第 1 参），
 /// 但入口前 12 字节必须能被 [`crate::hook::relocate_prologue`] 搬移。
-///
-/// 同一入口重复安装直接返回已有 hook（幂等，不会二次打补丁）；摘掉某个 hook 用
-/// [`unhook_trace_hook`]，全部摘掉用 [`unhook_all_trace_hooks`]。
 #[cfg(any(windows, target_os = "android"))]
 pub fn install_static4_trace_hook(
     class: Ptr,
@@ -2182,7 +2143,6 @@ pub fn unhook_all_trace_hooks() -> usize {
     restored
 }
 
-/// 已安装 trace hook 的快照（给 `trace_hooks` op / CLI 用）。
 pub struct TraceHookInfo {
     pub code: u64,
     pub label: &'static str,
@@ -2208,7 +2168,6 @@ pub fn trace_hooks() -> Vec<TraceHookInfo> {
         .collect()
 }
 
-/// 是否仍登记为已安装；恢复入口失败的 hook 也会保留活动登记，便于重试。
 pub fn trace_hook_is_installed(code: u64) -> bool {
     TRACE_HOOKS
         .lock()
@@ -2289,7 +2248,6 @@ pub fn hook_capture_this(
     Ok(code)
 }
 
-/// 最近一次捕获到的实例指针与命中次数。
 pub fn captured_this() -> (usize, u64) {
     (
         CAPTURED_THIS.load(Ordering::SeqCst),
@@ -2297,7 +2255,6 @@ pub fn captured_this() -> (usize, u64) {
     )
 }
 
-/// 清空捕获结果。
 pub fn clear_captured() {
     CAPTURED_THIS.store(0, Ordering::SeqCst);
     CAPTURED_HITS.store(0, Ordering::Relaxed);
@@ -2355,13 +2312,11 @@ pub fn hook_unity_log_callback(call_original: bool) -> Result<Option<u64>> {
     )
 }
 
-/// 非 Windows 平台没有 trace hook。
 #[cfg(not(any(windows, target_os = "android")))]
 pub fn hook_unity_log_callback(_call_original: bool) -> Result<Option<u64>> {
     bail!("trace hook 只在 Windows 上实现")
 }
 
-/// 非 Windows 平台没有 trace hook。
 #[cfg(not(any(windows, target_os = "android")))]
 pub fn hook_capture_this(
     _class: Ptr,

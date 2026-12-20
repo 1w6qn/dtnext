@@ -1,9 +1,4 @@
-//! Multiplay lobby, matching and team lifecycle.
-//!
-//! This runtime owns matchmaking, membership and squad/ready transitions. It
-//! emits typed effects; sockets, connection queues, wire frames and scene
-//! synchronization remain in the network adapter. The owner serializes calls
-//! with the application-service lock. Connections are never checkpointed.
+//! 由大厅锁串行化成员与匹配变更。连接由网络层持有，不能存入检查点。
 
 use std::collections::BTreeMap;
 use std::time::Duration;

@@ -1,5 +1,3 @@
-//! 活动事件影响的勋章范围与基线需求。
-
 use dtnext_rules_core::medal::{act44side, activity_template_shop};
 use super::*;
 

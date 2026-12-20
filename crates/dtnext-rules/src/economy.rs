@@ -1,5 +1,3 @@
-//! 物品、商店、支付、招募与寻访。
-
 pub mod credit_shop;
 pub mod depot;
 pub mod gacha;

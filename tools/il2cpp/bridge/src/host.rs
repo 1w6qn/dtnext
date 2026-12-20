@@ -1,25 +1,13 @@
-//! `Host` 抽象：把「读写 IL2CPP 运行时」压缩成桥需要的几个操作。
-//!
-//! 真实实现是 `runtime::RuntimeHost`（Windows GameAssembly / Android libil2cpp 的 C API）；
-//! 测试实现是内存里的假主机。所有指针都用 `u64` 传（跨 JSON、跨进程安全），
-//! 不得在 JSON 里暴露 Rust 指针语义。
-
 use anyhow::Result;
 
-/// 宿主信息。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct HostInfo {
-    /// `GameAssembly.dll` 的加载基址。
     pub game_assembly_base: u64,
-    /// 解析到的 il2cpp C API 个数。
     pub api_count: usize,
-    /// IL2CPP 当前域是否已挂接（`il2cpp_domain_get` 非空）。
     pub domain_ready: bool,
-    /// 运行时描述（实现自报，便于排查）。
     pub detail: String,
 }
 
-/// 字段的底层类型分类（决定读几个字节、怎么解码）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TypeKind {
@@ -44,7 +32,6 @@ pub enum TypeKind {
 }
 
 impl TypeKind {
-    /// 读/写该类型需要的字节数；`None` = 大小由运行时决定（值类型/泛型）。
     pub fn size(self) -> Option<usize> {
         Some(match self {
             TypeKind::Boolean | TypeKind::I1 | TypeKind::U1 => 1,
@@ -62,7 +49,6 @@ impl TypeKind {
     }
 }
 
-/// 一个字段。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FieldInfo {
     pub name: String,
@@ -74,7 +60,6 @@ pub struct FieldInfo {
     pub type_name: String,
 }
 
-/// 一次字段读取的结果。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FieldValue {
     /// 原始字节（大端无关，按小端存储；`hex` 由协议层转换）。
@@ -87,7 +72,6 @@ pub struct FieldValue {
     pub object: Option<u64>,
 }
 
-/// 一个方法。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MethodInfo {
     pub name: String,
@@ -111,7 +95,6 @@ pub enum Arg {
     Ptr(u64),
 }
 
-/// 方法调用结果。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InvokeResult {
     /// 返回对象指针（void 或有异常时为 `None`）。
@@ -128,16 +111,13 @@ pub struct InvokeResult {
 /// 所有指针是目标进程内的地址（`u64`）。实现方负责 `il2cpp_thread_attach`
 /// 之类的线程挂接（真实宿主在操作前调用一次）。
 pub trait Host: Send + Sync {
-    /// 宿主信息。
     fn info(&self) -> HostInfo;
 
     /// 按程序集名（可选）/命名空间/类型名查类，返回类指针。
     fn find_class(&self, image: Option<&str>, namespace: &str, name: &str) -> Result<Option<u64>>;
 
-    /// 枚举类的字段。
     fn list_fields(&self, class: u64) -> Result<Vec<FieldInfo>>;
 
-    /// 字段指针（按名字精确查找）。
     fn find_field(&self, class: u64, name: &str) -> Result<Option<(u64, FieldInfo)>>;
 
     /// 读字段：`object` 为 `None` 时读静态字段。
@@ -157,7 +137,6 @@ pub trait Host: Send + Sync {
         bytes: &[u8],
     ) -> Result<Option<usize>>;
 
-    /// 按名字和参数个数找方法。
     fn find_method(&self, class: u64, name: &str, argc: i32) -> Result<Option<MethodInfo>>;
 
     /// 调方法：`object` 为 `None` 时调静态方法。
@@ -170,13 +149,10 @@ pub trait Host: Send + Sync {
         args: &[Arg],
     ) -> Result<Option<InvokeResult>>;
 
-    /// 读 `System.String` 的文本。
     fn read_string(&self, object: u64) -> Result<String>;
 
-    /// 分配一个类的新对象（`il2cpp_object_new`）。返回对象指针。
     fn new_object(&self, class: u64) -> Result<u64>;
 
-    /// 新建一个 `System.String`（`il2cpp_string_new`）。返回字符串对象指针。
     fn new_string(&self, text: &str) -> Result<u64>;
 
     /// 把返回引用类型的方法入口替换成「返回固定字符串」的桩。
@@ -203,7 +179,6 @@ pub trait Host: Send + Sync {
         Ok(false)
     }
 
-    /// 是否静态字段（辅助：某些宿主需要先知道）。
     fn field_is_static(&self, class: u64, field: &str) -> Result<Option<bool>> {
         Ok(self
             .find_field(class, field)?

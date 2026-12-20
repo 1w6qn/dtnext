@@ -1,5 +1,3 @@
-//! 基建响应按设施职责组织，共用结算前的时间推进。
-
 mod construction;
 mod manufacture;
 mod social;
@@ -23,7 +21,6 @@ impl PlayerWorker {
         Ok(timed)
     }
 
-    /// /building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
     pub(crate) fn buy_labor_response(
         &mut self,
         now: i64,

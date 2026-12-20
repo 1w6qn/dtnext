@@ -99,7 +99,6 @@ pub fn execute(
     Ok(json!({}))
 }
 
-/// Resolve names only from the selected theme's actual configured voice set.
 fn theme_voice_id(package: &Package, skin_id: &str, name: &str) -> Option<i64> {
     const ENUM: &str = "enum__Torappu_VoiceLangType";
     if package.enum_name(ENUM, 0) == Some(name) {

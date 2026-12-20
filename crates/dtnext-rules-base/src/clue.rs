@@ -1,6 +1,4 @@
-//! 会客室线索按绝对时间 ts 过期（生成时间 + expiredDays × 86400）。
-//! 官服上板线索仍在库存中，以 inUse 标记。定时搜集可受技能倾向影响，每日线索均匀抽取。
-//! 信用奖励取自 clue_data。跨玩家赠送由外层协调双方提交与投递。
+//! 上板线索仍在库存中，以 inUse 标记。定时搜集受技能影响，每日线索均匀抽取。
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -22,7 +20,6 @@ pub use tendency::{
     scope_enabled as tendency_scope_enabled,
 };
 
-/// clue_data 表名与根记录类名。
 pub use dtnext_rules_core::tables::CLUE_TABLE;
 
 /// 缺表/缺字段时的官方缺省值（与 clue_data.json 实测一致）。
@@ -31,7 +28,6 @@ const DEFAULT_OUTPUT_BASIC_BONUS: i64 = 20;
 const DEFAULT_TRANSFER_BONUS: i64 = 20;
 const DEFAULT_RECYCLE_BONUS: i64 = 5;
 const DEFAULT_EXPIRED_DAYS: i64 = 10;
-/// 缺表时的阵营清单（clue_data.ClueTypes 实测 7 个）。
 const DEFAULT_FACTIONS: [&str; 7] = [
     "RHINE",
     "PENGUIN",
@@ -41,23 +37,15 @@ const DEFAULT_FACTIONS: [&str; 7] = [
     "KJERAG",
     "RHODES",
 ];
-/// 接收好友线索第 1/2/3 张的信用（receiveTimeBonus 实测 15/10/5）。
 const DEFAULT_RECEIVE_BONUS: [i64; 3] = [15, 10, 5];
 
-/// 会客室相关常数（从内容包读，逐项回退官方缺省值）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClueConstants {
-    /// 自有线索库上限（clue_data.InventoryLimit，实测 10）。
     pub inventory_limit: i64,
-    /// 每产出 1 张线索的信用（outputBasicBonus）。
     pub output_basic_bonus: i64,
-    /// 转赠 1 张线索的信用（transferBonus）。
     pub transfer_bonus: i64,
-    /// 回收 1 张自有线索的信用（recycleBonus）。
     pub recycle_bonus: i64,
-    /// 线索过期天数（expiredDays）。
     pub expired_days: i64,
-    /// 阵营清单（clue_data.ClueTypes 顺序）。
     pub factions: Vec<String>,
 }
 
@@ -75,7 +63,6 @@ impl Default for ClueConstants {
 }
 
 impl ClueConstants {
-    /// 线索过期秒数（expiredDays × 86400）。
     pub fn expiry_seconds(&self) -> i64 {
         self.expired_days.max(1) * 86_400
     }
@@ -89,7 +76,6 @@ impl ClueConstants {
     }
 }
 
-/// 从内容包读会客室常数（缺表/缺字段逐项回退官方缺省值）。
 pub fn load_clue_constants(package: &Package) -> ClueConstants {
     let mut out = ClueConstants::default();
     let Some(root) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS) else {
@@ -124,7 +110,6 @@ pub fn load_clue_constants(package: &Package) -> ClueConstants {
     out
 }
 
-/// 会客室库存字段（比较后只写真正变化的字段，delta 保持叶子级）。
 const ROOM_FIELDS: [&str; 11] = [
     "ownStock",
     "receiveStock",
@@ -139,7 +124,6 @@ const ROOM_FIELDS: [&str; 11] = [
     "lastUpdateTime",
 ];
 
-/// 读取会客室首个槽位：(slotId, room 对象克隆)。
 fn load_meeting(state: &mut PlayerState) -> Option<(String, Value)> {
     let rooms = state.get(&["building", "rooms", "MEETING"])?;
     let map = rooms.as_object()?;
@@ -147,7 +131,6 @@ fn load_meeting(state: &mut PlayerState) -> Option<(String, Value)> {
     Some((slot_id.clone(), room.clone()))
 }
 
-/// 写会客室槽位的单个字段（叶子路径，delta 只带这个字段）。
 fn store_room(
     state: &mut PlayerState,
     slot_id: &str,
@@ -158,7 +141,6 @@ fn store_room(
     Ok(())
 }
 
-/// 把改动过的会客室字段落库（只写与旧值不同的字段）。
 fn commit_room(
     state: &mut PlayerState,
     slot_id: &str,
@@ -185,7 +167,6 @@ fn commit_room(
     Ok(())
 }
 
-/// 会客室红点：存在未上板（inUse=0）线索时为 1，否则 0。
 fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> Result<(), RuleError> {
     let mut pending = false;
     for key in ["ownStock", "receiveStock"] {
@@ -208,7 +189,6 @@ fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> Result<(), RuleEr
     Ok(())
 }
 
-/// 加社交点（信用）。
 fn add_social_point(state: &mut PlayerState, amount: i64) -> Result<i64, RuleError> {
     if amount == 0 {
         return Ok(state.get_i64(&["status", "socialPoint"]).unwrap_or(0));
@@ -234,7 +214,6 @@ fn meeting_staffed(state: &mut PlayerState) -> bool {
     })
 }
 
-/// 使用 splitmix64 按玩家、时刻和库存派生线索。
 fn roll(uid: &str, now: i64, salt: u64) -> f64 {
     let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
     for byte in uid.as_bytes() {
@@ -248,7 +227,6 @@ fn roll(uid: &str, now: i64, salt: u64) -> f64 {
     crate::random::next_f64(&mut x)
 }
 
-/// 按阵营清单均匀抽一个派系（确定性）。
 fn pick_faction(constants: &ClueConstants, uid: &str, now: i64, salt: u64) -> String {
     let factions = &constants.factions;
     if factions.is_empty() {
@@ -264,9 +242,7 @@ fn pick_faction(constants: &ClueConstants, uid: &str, now: i64, salt: u64) -> St
 pub struct MeetingSpeed {
     /// 有效搜集速度（point/秒；100% 基准 = 100）。
     pub speed: i64,
-    /// 总倍率 = 设施等级基础效率 + 宿舍氛围档 + Σ在岗干员 + 后勤技能 + 交流加成。
     pub multiplier: f64,
-    /// 后勤技能（含线索交流）百分比加成合计。
     pub skill_bonus: f64,
 }
 
@@ -276,7 +252,6 @@ pub const CLUE_BASE_SECONDS: i64 = 72_000;
 /// 会客室等级基础效率（107% / 109% / 111%，PRTS 会客室页）。
 pub const MEETING_PHASE_EFFICIENCY: [f64; 3] = [1.07, 1.09, 1.11];
 
-/// 每日线索边界标记（dnExt.clue.day，UTC+8 本地日序号）。
 const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
 const GUARANTEE_ENABLED_AT: &[&str] = &["clue", "guaranteeEnabledAt"];
 const ELAPSED_IDLE: &[&str] = &["clue", "elapsedIdleSince"];
@@ -302,20 +277,14 @@ pub fn enable_elapsed_idle(state: &mut PlayerState, now: i64) -> Result<(), Rule
     Ok(())
 }
 
-/// 每日线索产出结果（供基建 tick 统计）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeetingAccrual {
-    /// 本轮真实入库的线索数。
     pub clues: usize,
-    /// 本轮发放的信用合计。
     pub social_point: i64,
-    /// 当前有效搜集速度。
     pub speed: i64,
-    /// 是否写入了状态（进度/线索/信用/日边界）。
     pub changed: bool,
 }
 
-/// UTC+8 本地日序号。
 fn local_day(now: i64) -> i64 {
     now.saturating_add(crate::reset::GAME_RESET_UTC_OFFSET_SECONDS)
         .div_euclid(86_400)
@@ -329,7 +298,6 @@ fn char_rarity_index(package: &Package, char_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// 宿舍总氛围 → 线索速度档（≥2000 +5%、≥3000 +10%、≥4000 +15%）。
 fn comfort_clue_bonus(total_comfort: i64) -> f64 {
     if total_comfort >= 4_000 {
         0.15
@@ -342,7 +310,6 @@ fn comfort_clue_bonus(total_comfort: i64) -> f64 {
     }
 }
 
-/// 单个在岗干员的线索速度加成（稀有度 2/4/5% + 精英阶段 8/16% + 非涣散 5%）。
 fn char_clue_bonus(rarity_index: i64, evolve_phase: i64, dispersed: bool) -> f64 {
     let mut bonus = if rarity_index >= 5 {
         0.05
@@ -364,7 +331,6 @@ fn char_clue_bonus(rarity_index: i64, evolve_phase: i64, dispersed: bool) -> f64
     bonus
 }
 
-/// 描述里的百分比数值（线索搜集速度提升<@cc.vup>25%</> → 0.25 列表）。
 fn percent_values(text: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut buffer = String::new();
@@ -383,7 +349,6 @@ fn percent_values(text: &str) -> Vec<f64> {
     out
 }
 
-/// 技能族键（去掉尾部的 [NNN] 档位后缀，同种效果取最高时按族分组）。
 fn buff_family(buff_id: &str) -> &str {
     match buff_id.find('[') {
         Some(index) => &buff_id[..index],
@@ -391,7 +356,6 @@ fn buff_family(buff_id: &str) -> &str {
     }
 }
 
-/// 具名同房速度条件：返回条件前的基础描述、同伴名字和追加比例。
 fn named_roommate_speed(description: &str) -> Option<(&str, &str, f64)> {
     let (base, tail) = description.split_once("当与")?;
     let (partner, effect) = tail.split_once("一起工作时")?;
@@ -416,7 +380,6 @@ fn named_roommate_speed(description: &str) -> Option<(&str, &str, f64)> {
     Some((base, name, percent_values(extra).into_iter().next()?))
 }
 
-/// 会客室速度中的具名控制中枢条件（当前包为「若 X 进驻控制中枢」）。
 fn named_control_room_condition(description: &str) -> Option<&str> {
     let tagged = description.split_once("若")?.1.strip_prefix("<@cc.kw>")?;
     let (name, suffix) = tagged.split_once("</>")?;
@@ -426,7 +389,6 @@ fn named_control_room_condition(description: &str) -> Option<&str> {
         .then_some(name)
 }
 
-/// 读取指定房间已进驻干员的 charId。
 fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
     let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
         return Vec::new();
@@ -456,12 +418,6 @@ fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
     char_ids
 }
 
-/// 会客室后勤技能的线索搜集速度加成（同族取最高后求和）。
-///
-/// - meet_spd&exchange 族：仅在「处于线索交流」（交流板有线索）时生效；
-/// - 描述含「只有自身处于工作状态」：房间只有 1 名干员时才生效；
-/// - 描述含「与其他干员进驻会客室一起工作时」：房间至少 2 名干员时才生效；
-/// - elapsed 接管后，「当与 X 一起工作时额外提升」仅按同房在岗干员叠加。
 fn skill_speed_bonus(
     buffs: &[ActiveBuff],
     condition_members: i64,
@@ -501,7 +457,7 @@ fn skill_speed_bonus(
         {
             continue;
         }
-        // 无 marker 时仍解析原文，保留历史 WAL 的原有取值（包括纯条件档）。
+        // 未启用时保留原描述的解析方式，包括纯条件档。
         let named = if warmup.is_some() {
             named_roommate_speed(description)
         } else {
@@ -629,10 +585,7 @@ fn meeting_special_speed(
     }
 }
 
-/// 人力办公室技能对会客室的全局线索速度加成。
-///
-/// `hire_spd&clue` 的「每个招募位 … +5% 会客室线索搜集速度」不作用于办公室本身，
-/// 而是全局影响会客室；这里扫描 HIRE 在岗干员并按技能族取最高。
+/// hire_spd&clue 的每招募位加成作用于会客室。
 fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slots: i64) -> f64 {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return 0.0;
@@ -703,7 +656,6 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
     best.values().sum()
 }
 
-/// 控制中枢 `buff.meeting.speedUp`：中枢干员对会客室线索速度的全局加成。
 fn control_meeting_speed_up(state: &mut PlayerState) -> f64 {
     let Some(slots) = state.object_keys(&["building", "rooms", "CONTROL"]) else {
         return 0.0;
@@ -724,13 +676,11 @@ fn control_meeting_speed_up(state: &mut PlayerState) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// 会客室等级基础效率（越界夹到 1..=3）。
 fn phase_efficiency(level: i64) -> f64 {
     let index = (level.clamp(1, 3) - 1) as usize;
     MEETING_PHASE_EFFICIENCY[index]
 }
 
-/// 会客室线索搜集速度（取首个 MEETING 槽位；无干员/无内容包返回 None）。
 pub fn meeting_speed(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -750,7 +700,6 @@ pub fn meeting_speed(
     meeting_speed_at(state, package, &slot_id, &room, None)
 }
 
-/// 会客室基础搜集速度（building_data.MeetingData.Phases[0].GatheringSpeed，缺省 100）。
 fn gathering_speed(package: &Package) -> i64 {
     package
         .root_record(
@@ -1046,7 +995,6 @@ pub(crate) fn next_clue_completion_at(
     Ok(next)
 }
 
-/// 每日线索边界：跨日时清掉上一日的 dailyReward（官方 4:00 重置），返回是否改动。
 fn refresh_daily_boundary(
     state: &mut PlayerState,
     room: &mut Value,
@@ -1067,8 +1015,7 @@ fn refresh_daily_boundary(
     Ok(had_reward)
 }
 
-/// For fast-forward, persist a per-account completion number independent of request boundaries.
-/// A full room remembers the same draw number until the already completed clue is released.
+/// 快进跨请求沿用账号的完成序号，满库滞留时保留该次抽取。
 fn fast_forward_clue_serial(
     state: &mut PlayerState, slot: &str, held: bool, full: bool,
 ) -> Result<Option<i64>, RuleError> {
@@ -1123,7 +1070,6 @@ fn make_clue(
     Ok((clue, clue_id))
 }
 
-/// 会客室按时间推进线索搜集（基建 tick 调用；官方 20 小时/份、满库滞留第 11 份）。
 pub fn accrue_meeting(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1218,7 +1164,7 @@ pub(crate) fn accrue_meeting_interval(
             let stable_serial = if fixed_calendar.is_some() {
                 fast_forward_clue_serial(state, &slot_id, held, full)?
             } else if held && !full {
-                // A clue completed by fast-forward may be released by a later natural tick.
+                // 快进完成的线索可能在后续自然结算时才入库。
                 fast_forward_clue_serial(state, &slot_id, true, false)?
             } else {
                 None
@@ -1233,7 +1179,6 @@ pub(crate) fn accrue_meeting_interval(
                 None
             };
             if full {
-                // 满库滞留：第 11 份完成后停工，进度停在阈值（腾出空位后自动入库）。
                 process = threshold;
                 break;
             }
@@ -1272,7 +1217,6 @@ pub(crate) fn accrue_meeting_interval(
     Ok(outcome)
 }
 
-/// 指定会客室槽位的搜集速度（accrue_meeting 内部复用，避免重复读房间）。
 fn meeting_speed_at(
     state: &mut PlayerState,
     package: &Package,
@@ -1289,7 +1233,6 @@ fn meeting_speed_at(
     }
     let clock = crate::accrue::building_clock(state);
     let elapsed_clock_active = clock.is_some();
-    // 仅在具名技能需要比对同伴时建索引，同一次速度计算内复用。
     let mut names = None;
     let in_exchange = match fixed_calendar.or(clock) {
         Some(cursor) => room["infoShare"]["ts"]
@@ -1458,7 +1401,6 @@ fn board_of(room: &Value) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-/// 清理留言板中指向指定线索 id 的条目（board = {[type]: clueId}）。
 fn clear_board_entry(room: &mut Value, clue_id: &str) -> bool {
     let mut board = board_of(room);
     let mut changed = false;
@@ -1479,20 +1421,14 @@ fn clear_board_entry(room: &mut Value, clue_id: &str) -> bool {
     changed
 }
 
-/// 每日线索结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DailyClueOutcome {
-    /// 是否真的发放了一张线索。
     pub granted: bool,
-    /// 抽中的阵营。
     pub faction: String,
-    /// 新线索 id。
     pub clue_id: String,
-    /// 发放后的社交点（日志用）。
     pub social_point: i64,
 }
 
-/// 获取每日线索（每日一条；空会客室/已领/满库时不发放）。
 pub fn get_daily_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1503,9 +1439,8 @@ pub fn get_daily_clue(
         return Ok(outcome);
     };
     let mut room = old.clone();
-    // 跨日：清掉上一日已领的 dailyReward（官方每日 4:00 重置），当日可再次领取。
     let boundary_changed = refresh_daily_boundary(state, &mut room, now)?;
-    // 当日已有 dailyReward（官方存档为对象；历史存档可能是 null）→ 已领
+    // 历史存档的 dailyReward 可能为 null。
     if room
         .get("dailyReward")
         .map(|value| !value.is_null())
@@ -1565,20 +1500,14 @@ pub fn get_daily_clue(
     Ok(outcome)
 }
 
-/// 发送线索结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SendClueOutcome {
-    /// 是否真的送出了一张线索。
     pub sent: bool,
-    /// 送出的线索 id（空 = 未发送）。
     pub clue_id: String,
-    /// 发送后的社交点（日志用）。
     pub social_point: i64,
 }
 
-/// 发送线索（ownStock → receiveStock，自环投给自己且身份字段保持自己）；成功后推进 `SendClue` 任务。
-///
-/// 仅手动发送计入任务。
+/// 仅手动发送计入 SendClue 任务。
 pub fn send_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1596,7 +1525,6 @@ pub fn send_clue(
     Ok(outcome)
 }
 
-/// 发送线索的实际状态写入（自动发送复用，不推进任务）。
 fn send_clue_inner(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1620,7 +1548,7 @@ fn send_clue_inner(
     if friend_id.is_empty() {
         return Ok(outcome);
     }
-    // 单账号自环：线索投给本玩家，uid/name/nickNum 保持原样（不再改写成 friendId）。
+    // 单账号自环投递保留原身份字段。
     clue["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
     let mut receive = array_of(&room, "receiveStock");
     receive.push(clue);
@@ -1635,7 +1563,6 @@ fn send_clue_inner(
     Ok(outcome)
 }
 
-/// 自动发送线索（送出库存里的第一张）。
 pub fn send_clue_auto(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1654,7 +1581,6 @@ pub fn send_clue_auto(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    // 自动发送只取线索自身 uid 做空判（单账号自环不改写身份）。
     let friend_id = first
         .get("uid")
         .and_then(Value::as_str)
@@ -1664,7 +1590,6 @@ pub fn send_clue_auto(
     Ok(outcome)
 }
 
-/// 可赠送的库存线索：必须尚未过期、未上板，且有可定位的真实 id。
 fn giftable_clue(clue: &Value, now: i64) -> bool {
     clue.get("id")
         .and_then(Value::as_str)
@@ -1751,7 +1676,6 @@ fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) 
         && ext_get_i64(state, &["socialReceipts", id]).is_some_and(|sent| sent > 0)
 }
 
-/// 自动派发选择库存顺序中的第一张可转赠自有线索，不重置有效期或改库存。
 pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<String> {
     let uid = state.get(&["status", "uid"]).as_ref().and_then(clue_uid)?;
     let (_, room) = load_meeting(state)?;
@@ -1764,10 +1688,7 @@ pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<Strin
         .map(str::to_string)
 }
 
-/// 从源玩家准备跨玩家礼物；目标存在性／好友关系由调用方校验。
-///
-/// 保留线索原有来源与 id，只重置赠送后的有效期。源扣除、奖金与手动任务推进
-/// 应在调用方的候选状态上执行；跨玩家 WAL 提交失败时由外层丢弃候选状态。
+/// 调用方负责校验好友关系，跨玩家提交失败时须丢弃源玩家候选态。
 pub fn prepare_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1811,10 +1732,7 @@ pub fn prepare_clue_gift(
     Ok(gift)
 }
 
-/// 接收真实跨玩家礼物到线索盒；事件幂等由外层 WAL／投递事件 id 负责。
-///
-/// 不按裸 clue id 去重，不发源玩家奖金／任务进度，也不自动领取入 ownStock。
-/// InventoryLimit 仅有自有库存依据，不能据此限制待领取 receiveStock。
+/// 由外层按投递事件 ID 去重。InventoryLimit 只适用于自有库存，待领箱上限未确认。
 pub fn accept_clue_gift(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1843,19 +1761,13 @@ pub fn accept_clue_gift(
     refresh_clue_flag(state, &room)
 }
 
-/// 接收线索结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReceiveClueOutcome {
-    /// 实际接收的线索数。
     pub received: i64,
-    /// 本次发放的信用合计。
     pub social_point: i64,
 }
 
-/// 以国服 04:00 为界，维护原生信用预览使用的会客室 received。
-///
-/// 旧版仅保留无日期的私有计数。首次见到该槽位时保守沿用已知较大值，
-/// 不重新发放过去的奖励；之后只在明确更晚的游戏日清零。
+/// 旧档计数没有日期，首次同步取较大值以免重复奖励，之后按国服 04:00 重置。
 pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     let Some(slot) = state
         .object_keys(&["building", "rooms", "MEETING"])
@@ -1885,7 +1797,6 @@ pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> Result<()
     Ok(())
 }
 
-/// 旧的无时间轴接口保留原结算行为。
 pub fn receive_clue_to_stock(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1894,7 +1805,6 @@ pub fn receive_clue_to_stock(
     receive_clue_to_stock_inner(state, constants, clue_ids, None)
 }
 
-/// 现行客户端领取：只对实际领取的线索递增原生计数，未领取不改变信用。
 pub fn receive_clue_to_stock_at(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -1933,8 +1843,7 @@ fn receive_clue_to_stock_inner(
         let Some(index) = find_clue(&receive, id) else {
             continue;
         };
-        // 与待领箱同一有效区间：有明确到期时间的线索只在截止前可领取。
-        // 旧档缺少时间的记录仍按原方式领取，这里不清理库存或补造时间。
+        // 缺失到期时间的旧线索仍可领取。
         if now.is_some_and(|now| {
             receive[index]
                 .get("ts")
@@ -1971,16 +1880,12 @@ fn receive_clue_to_stock_inner(
     Ok(outcome)
 }
 
-/// 留言板操作结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BoardOutcome {
-    /// 是否有线索因此上板/取下。
     pub changed: bool,
-    /// 本次上板的线索数（取回时恒 0）。
     pub count: usize,
 }
 
-/// 放置线索到留言板（board[阵营] = clueId，库存里 inUse=1）。
 pub fn put_clue_to_the_board(
     state: &mut PlayerState,
     clue_id: &str,
@@ -2057,7 +1962,6 @@ pub fn put_clue_to_the_board_auto(
     Ok(outcome)
 }
 
-/// 从留言板取回线索（board 删除条目，库存里 inUse=0）。
 pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> Result<BoardOutcome, RuleError> {
     let mut outcome = BoardOutcome::default();
     if ty.is_empty() {
@@ -2092,16 +1996,12 @@ pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> Result<BoardOu
     Ok(outcome)
 }
 
-/// 删除线索结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DeleteClueOutcome {
-    /// 是否真的删掉了一条线索。
     pub deleted: bool,
-    /// 删除后的社交点（日志用）。
     pub social_point: i64,
 }
 
-/// 删除自己持有的线索（回收信用 + 清理留言板孤儿条目）。
 pub fn delete_own_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -2133,7 +2033,6 @@ pub fn delete_own_clue(
     Ok(outcome)
 }
 
-/// 删除接收到的线索（清理留言板孤儿条目）。
 pub fn delete_receive_clue(
     state: &mut PlayerState,
     clue_id: &str,
@@ -2162,11 +2061,7 @@ pub fn delete_receive_clue(
     Ok(outcome)
 }
 
-/// 清理会客室库存里的过期线索（返回移除数量）。
-///
-/// - 无 ts 的历史线索补写 ts = now + expiry（进入过期机制）；
-/// - 已过期线索移除，上板线索同步清理留言板条目；
-/// - 最后清掉留言板里指向不存在线索的孤儿条目。
+/// 旧线索缺失 ts 时从首次清理起计算有效期。
 fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize {
     let mut removed = 0usize;
     let expiry = constants.expiry_seconds();
@@ -2197,7 +2092,6 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
         }
         room[key] = Value::Array(kept);
     }
-    // 防御：清掉留言板上指向已不存在线索的孤儿条目
     let alive: Vec<String> = ["ownStock", "receiveStock"]
         .iter()
         .flat_map(|key| array_of(room, key))
@@ -2226,16 +2120,12 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
     removed
 }
 
-/// 线索盒结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClueBoxOutcome {
-    /// 供接收页使用的候领取线索（响应 box 字段）。
     pub boxed: Vec<Value>,
-    /// 本次清理掉的过期线索数。
     pub purged: usize,
 }
 
-/// 获取待领取线索盒；保留既有的过期清理，不搬移任何库存。
 pub fn get_clue_box(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -2271,14 +2161,11 @@ pub fn get_clue_box(
     Ok(outcome)
 }
 
-/// 会客室奖励结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeetingRewardOutcome {
-    /// 本次发放的信用合计（0 = 无可领）。
     pub granted: i64,
 }
 
-/// 获取会客室奖励（socialReward.daily + search 一次性发放并清零）。
 pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOutcome, RuleError> {
     let mut outcome = MeetingRewardOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {

@@ -1,21 +1,5 @@
-//! 动态注入 Lua：把 Lua 源码送进游戏自己的 xLua 状态里执行。
-//!
-//! 客户端用 xLua（`Arknights_Data/Plugins/x86_64/xlua.dll`），`XLua.LuaEnv` 内部
-//! 持有 `lua_State*`（私有字段 `rawL`，类型 `IntPtr`）。这里不调
-//! `XLua.LuaEnv.DoString`（它有 `string` / `byte[]` 两个 3 参重载，按名字取
-//! MethodInfo 分不清），而是直接走 Lua C API：
-//!
-//! 1. hook `XLua.LuaEnv.Tick()`：由 `Torappu.Lua.LuaManager.Update` 调用，
-//!    实例方法入口 `rcx` 就是 `LuaEnv`，从 `rawL` 读出 `lua_State*`；
-//! 2. 在**游戏主线程**里执行队列中的源码：`xLua.dll` 导出的
-//!    `luaL_loadbufferx` + `lua_pcallk`。内置模块以本代运行时为环境，共享游戏提供的 `CS` 等接口；
-//! 3. 结果或错误经插件事件环回报（`events --plugin lua`）。
-//!
 //! `eval_now`（CLI `lua-eval --now`）在**调用线程**直接执行，只给独立宿主
 //! 调试用；游戏里跨线程碰 Lua 状态会崩，不要用。
-//!
-//! 本文件负责 Lua ABI、宿主 API 与启动入口。环境、任务队列、帧调度、诊断及卸载
-//! 分别由 src/lua 下的模块维护，Windows 与 Android 共用。
 
 #![cfg(any(windows, target_os = "android"))]
 
@@ -53,7 +37,6 @@ pub fn status() -> Status {
 
 const ENV_NAMESPACE: &str = "XLua";
 const ENV_CLASS: &str = "LuaEnv";
-/// `XLua.LuaEnv` 里放 `lua_State*` 的字段（`IntPtr`）。
 const ENV_STATE_FIELD: &str = "rawL";
 /// 每帧被调用、`this` 就是 `LuaEnv` 的方法。
 const HOOK_METHOD: &str = "Tick";
@@ -63,7 +46,6 @@ const MAX_RESULTS: c_int = 32;
 
 type LuaState = *mut c_void;
 
-/// xLua.dll 里用到的 Lua C API。函数指针只在同一个进程内有效。
 #[derive(Clone, Copy)]
 struct LuaFfi {
     load_buffer:
@@ -380,7 +362,6 @@ fn proc(module: Ptr, name: &str) -> Result<Ptr> {
     Ok(address)
 }
 
-/// 取 xlua.dll 的函数表；已解析过就直接复用。
 fn resolve_ffi() -> Result<LuaFfi> {
     if let Some(ffi) = *FFI.lock().unwrap_or_else(|poison| poison.into_inner()) {
         return Ok(ffi);
@@ -480,7 +461,6 @@ pub(super) fn find_field(class: Ptr, name: &str) -> Result<Option<Ptr>> {
     }
 }
 
-/// 解析 `LuaEnv.rawL` 偏移并缓存；返回失败时不会留下半初始化状态。
 fn ensure_layout() -> Result<usize> {
     let cached = STATE_OFFSET.load(Ordering::SeqCst);
     if cached != 0 {
@@ -499,7 +479,6 @@ fn ensure_layout() -> Result<usize> {
     Ok(offset as usize)
 }
 
-/// 从 `LuaEnv` 对象上读 `lua_State*`。
 fn state_of(env: Ptr, offset: usize) -> LuaState {
     if env.is_null() || offset == 0 {
         return std::ptr::null_mut();
@@ -580,7 +559,6 @@ pub fn install(call_original: bool) -> Result<Option<u64>> {
     }
 }
 
-/// 立即在调用线程执行（独立宿主调试用；游戏里请用排队模式）。
 pub fn eval_now(env: Ptr, code: &str, chunk: &str) -> Result<Vec<String>> {
     if cfg!(target_os = "android") {
         bail!("Android 游戏中禁止跨线程立即执行 Lua；请使用排队模式");
@@ -679,7 +657,6 @@ fn call_automation(
     }
 }
 
-/// 在给定 Lua 状态上执行一段源码，返回字符串化后的返回值。
 fn exec_on_state(state: LuaState, code: &str, chunk: &str) -> Result<Vec<String>> {
     let ffi = resolve_ffi()?;
     let code_c = CString::new(code).context("Lua 源码里不能包含 NUL 字节")?;
@@ -791,7 +768,6 @@ fn exec_callback(
     Ok(Vec::new())
 }
 
-/// 读栈顶错误信息并恢复栈。
 unsafe fn take_error(state: LuaState, top: c_int, ffi: &LuaFfi) -> String {
     let mut len = 0usize;
     let ptr = (ffi.tolstring)(state, -1, &mut len);
@@ -805,17 +781,6 @@ unsafe fn take_error(state: LuaState, top: c_int, ffi: &LuaFfi) -> String {
     message
 }
 
-// ===== Lua 插件 API =====
-//
-// 注册给 Lua 的全局表 `dtnext`：
-//   dtnext.trace_hook(ns, cls, method, argc, call_original, cb) -> code|nil
-//       在 managed 方法入口装 trace hook；回调（在游戏主线程、下一次 Tick 时）
-//       调用 cb(a,b,c,d)：字符串现场复制，其他托管对象 GCHandle 保活；数值原样传递。
-//   dtnext.string(obj) -> string|nil    接受已复制字符串或回调期间有效的对象指针
-//   dtnext.emit(plugin, kind, text)     往事件环发一条事件（会显示在叠加层）
-//   dtnext.find_class(ns, cls) -> ptr|nil
-//   DTNEXT_CONFIG = { skipOriginal = bool }
-//
 // 32 个固定 dispatcher 分配给不同方法入口，发布后保留签名，同目标重载复用原槽。
 // 第七参 true 使用 xLua 托管对象；第五个回调参数是原生入口的 UTC 毫秒时间。
 // 字符串副本/托管句柄作为有界队列的所有权数据，不再把裸地址拼成待执行源码。

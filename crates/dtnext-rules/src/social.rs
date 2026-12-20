@@ -4,7 +4,6 @@ use dtnext_data::{Kind, Package};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// 星标好友数量上限（官方 gamedata_const.maxStarFriendNum 实测 5）。
 pub const MAX_STAR_FRIENDS: usize = 5;
 /// 旧包没有该字段时，保留既有的每日不同申请对象上限。
 const LEGACY_FRIEND_ADD_UID_LIMIT: usize = 100;
@@ -84,7 +83,6 @@ pub fn friend_add_uid_limit(package: Option<&Package>) -> usize {
         .and_then(|value| usize::try_from(value).ok())
         .unwrap_or(0)
 }
-/// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
 pub const REQUEST_SAME_FRIEND_CD: i64 = 14_400;
 
 pub use crate::reset::latest_game_day_start as daily_start;
@@ -117,13 +115,10 @@ pub struct RequestLog {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerSocial {
-    /// 好友行（按成为好友的时间升序）。
     #[serde(default)]
     pub friends: Vec<Friend>,
-    /// 收到的好友申请（收件箱）。
     #[serde(default)]
     pub requests: Vec<FriendRequest>,
-    /// 对他人发起申请的冷却记录。
     #[serde(default)]
     pub request_log: Vec<RequestLog>,
 }
@@ -140,14 +135,11 @@ pub enum SocialReject {
     Cooldown { left_secs: i64 },
     FriendLimit,
     DailyAddLimit,
-    /// 处理申请的 action 不属于客户端 FriendDealEnum。
     InvalidAction,
-    /// 收件箱中没有这条待处理申请。
     RequestNotFound,
 }
 
 impl SocialReject {
-    /// 展示文案（写入 400 响应体的 msg）。
     pub fn message(&self) -> String {
         match self {
             SocialReject::MissingTarget => "缺少好友 uid".to_string(),
@@ -194,7 +186,6 @@ impl SocialState {
             .unwrap_or(0)
     }
 
-    /// 今日已发起申请的不同账号数（request_log 每个目标只保留一行，按游戏日 04:00 切日）。
     pub fn today_added_uids(&self, uid: &str, now: i64) -> usize {
         let start = daily_start(now);
         self.players
@@ -209,7 +200,6 @@ impl SocialState {
             .unwrap_or(0)
     }
 
-    /// 好友 uid 列表（顺序同 friends）。
     pub fn friend_ids(&self, uid: &str) -> Vec<String> {
         self.friends(uid)
             .into_iter()
@@ -224,7 +214,6 @@ impl SocialState {
             .unwrap_or(false)
     }
 
-    /// to 的收件箱里是否有来自 from 的未处理申请。
     pub fn has_request(&self, to: &str, from: &str) -> bool {
         self.players
             .get(to)
@@ -232,7 +221,6 @@ impl SocialState {
             .unwrap_or(false)
     }
 
-    /// 收到的申请（发件人 uid 列表，按时间升序）。
     pub fn requests(&self, uid: &str) -> Vec<String> {
         self.players
             .get(uid)
@@ -246,7 +234,6 @@ impl SocialState {
             .unwrap_or_default()
     }
 
-    /// 我发出的、尚未被处理的申请目标（按申请时间升序；已处理/已是好友的不再出现）。
     pub fn sent_request_targets(&self, uid: &str) -> Vec<String> {
         let Some(player) = self.players.get(uid) else {
             return Vec::new();
@@ -266,7 +253,6 @@ impl SocialState {
         out
     }
 
-    /// 星标好友（按好友顺序）。
     pub fn stars(&self, uid: &str) -> Vec<String> {
         self.friends(uid)
             .into_iter()
@@ -275,7 +261,6 @@ impl SocialState {
             .collect()
     }
 
-    /// 对某账号的最近一次申请时间（0 = 无记录）。
     pub fn last_request_ts(&self, from: &str, to: &str) -> i64 {
         self.players
             .get(from)
@@ -333,8 +318,7 @@ impl SocialState {
         Ok(())
     }
 
-    /// action 为 0 拒绝、1 双向加好友。任一方满员则保留申请，腾出空位后可重试。
-    /// 返回好友数供内部使用，原生响应使用 result。
+    // 任一方满员时保留申请，腾出空位后可以重试。
     pub fn process_request(
         &mut self,
         uid: &str,
@@ -372,7 +356,6 @@ impl SocialState {
         Ok(self.friend_count(uid))
     }
 
-    /// 删除好友（双向；同时清掉双方的星标位）。返回是否真的删掉了关系。
     pub fn delete_friend(&mut self, uid: &str, friend_uid: &str) -> bool {
         let mut removed = false;
         if let Some(player) = self.players.get_mut(uid) {
@@ -399,7 +382,6 @@ impl SocialState {
         true
     }
 
-    /// 返回覆盖后实际生效的星标列表，供客户端渲染。
     pub fn set_star(&mut self, uid: &str, id_list: &[String], max_star: usize) -> Vec<String> {
         let player = self.player_mut(uid);
         let mut applied: Vec<String> = Vec::new();

@@ -1,5 +1,3 @@
-//! GET 查询参数的契约类型和解码规则。
-
 use std::borrow::Cow;
 
 pub use crate::generated::query::*;
