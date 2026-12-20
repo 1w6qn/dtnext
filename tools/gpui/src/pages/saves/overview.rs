@@ -1251,7 +1251,9 @@ impl Desktop {
         let render_started = trace.and_then(timing::ReadTrace::start_render);
         let mut short_name: String = active.name.chars().take(14).collect();
         if active.name.chars().count() > 14 { short_name.push('…'); }
-        let chooser = self.profile_picker(button("save-slot-menu", short_name, false, true).outline(), cx);
+        let chooser = self.profile_picker(
+            button("save-slot-menu", short_name, false, true).outline().tooltip(active.named_summary()), cx,
+        );
         let mut actions = vec![
             (Some(Edit::Add), "新建存档".into(), can_edit),
             (Some(Edit::Rename), "重命名".into(), can_edit),
@@ -1296,30 +1298,44 @@ impl Desktop {
                         (*key, (*label).to_owned(), true)).collect(), selected, cx,
                     |ui, tab, _, cx| ui.open_save_section(tab, cx))
             }));
-        let mut toolbar = div().flex().flex_wrap().items_center().gap_2().flex_none()
-            .rounded(px(22.)).p_2().bg(p.panel)
-            .child(chooser).child(management)
-            .child(button("save-catalog-refresh", if lib.reader.active() { "停止读取" } else { "刷新" },
-                false, lib.reader.active() || (!stopping && (!busy || self.tasks.can_cancel()))).ghost()
-                .on_click(cx.listener(|ui, _, _, cx| {
-                    if ui.saves.library.reader.active() { ui.saves.library.reader.cancel(); }
-                    else { ui.read_save_overview(true, cx); }
-                })));
-        if lib.edit == Edit::None {
-            toolbar = toolbar
-                .when(self.workspace.content_width() >= 960., |row| row.child(div().flex_1()))
-                .child(nav);
-        }
+        let browsing = lib.edit == Edit::None;
+        let status = if stopping {
+            Some("正在保存并停服…")
+        } else if self.service.is_some() {
+            Some("停服后可切换或整理")
+        } else {
+            let kind = active.display_kind();
+            (!active.name.contains(kind)).then_some(kind)
+        };
+        let toolbar = div().flex().flex_wrap().items_center().justify_between().gap_2().flex_none()
+            .child(div().flex().flex_wrap().items_center().gap_2().min_w_0()
+                .child(chooser).child(management)
+                .when_some(status, |row, label| row.child(div().text_sm().text_color(p.muted).child(label.to_owned()))))
+            .when(browsing, |row| row.child(
+                div().flex().flex_wrap().items_center().gap_1().min_w_0()
+                    .when_some(lib.refresh_label(), |group, label| {
+                        group.child(div().text_sm().text_color(p.muted).child(label))
+                    })
+                    .child(button("save-catalog-refresh", if lib.reader.active() { "停止读取" } else { "刷新" },
+                        false, lib.reader.active() || (!stopping && (!busy || self.tasks.can_cancel()))).ghost()
+                        .when_some(lib.overview.as_ref().filter(|v| v.source != "template")
+                            .and_then(|v| v.read_at.as_ref()), |button, stamp| {
+                                button.tooltip(format!("上次读取 {}", stamp.format("%Y-%m-%d %H:%M:%S")))
+                            })
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            if ui.saves.library.reader.active() { ui.saves.library.reader.cancel(); }
+                            else { ui.read_save_overview(true, cx); }
+                        })))
+                    .when(!lib.reader.trace_open, |group| group.children(self.render_overview_timing(cx))),
+            ));
         let detail = if lib.edit == Edit::None { self.render_save_detail(cx) }
             else { self.render_library_editor(can_edit, cx) };
         if let Some(trace) = trace { trace.finish_render(render_started); }
         div().flex().flex_col().w_full().min_w_0().gap_3()
             .when(self.inventory_workspace(), |view| view.flex_1().min_h_0())
             .child(toolbar)
-            .when(lib.edit == Edit::None && lib.tab == Tab::Status, |d|
-                d.child(div().flex().items_center().gap_2().px_2().text_sm().text_color(p.muted)
-                    .child(glyph(Page::SaveLibrary.icon(), p.accent, 20.))
-                    .child(active.summary())))
+            .when(browsing && lib.reader.trace_open, |d| d.children(self.render_overview_timing(cx)))
+            .when(browsing, |d| d.child(nav.w_full().rounded(px(22.)).p_1().bg(p.panel)))
             .when_some(active.trial.as_ref(), |d, trial| {
                 let available=lib.edit==Edit::None && lib.tab==Tab::Status && self.current_save_source()
                     && lib.overview.as_ref().is_some_and(|view|view.found && view.source=="snapshot" && view.uid.as_deref()==Some("1"))
@@ -1344,14 +1360,10 @@ impl Desktop {
                     .when(trial.viewed,|d|d.child(button("save-trial-back","切回原档…",false,can_edit)
                         .on_click(cx.listener(move |ui,_,_,cx|ui.preview_slot_switch(source.clone(),cx))))))
             })
-            .when_some(lib.refresh_label(), |d, label| {
-                d.child(div().text_sm().text_color(p.muted).child(label))
-            })
-            .when_some(self.render_overview_timing(cx), |d, timing| d.child(timing))
-            .when_some(lib.reader.error.as_ref(), |d, error| {
+            .when_some(lib.reader.error.as_ref().filter(|_| browsing), |d, error| {
                 d.child(div().text_sm().text_color(p.danger).child(format!("{} · 点刷新重试", error)))
             })
-            .when_some(active.official_origin("1"), |page, uid| {
+            .when_some(active.official_origin("1").filter(|_| browsing && lib.tab == Tab::Status), |page, uid| {
                 page.child(div().flex().flex_wrap().gap_2().items_center().px_4().py_2()
                     .rounded(px(16.)).bg(p.secondary_container)
                     .child(div().text_sm().text_color(p.on_secondary_container).child(format!(
@@ -1359,13 +1371,6 @@ impl Desktop {
                     .when(!self.management_only, |row| row.child(
                         button("save-official-source", "前往官服账号", false, true)
                             .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Official, cx))))))
-            })
-            .when(self.service.is_some(), |d| {
-                d.child(div().text_sm().text_color(p.muted).child(if stopping {
-                    "正在保存进度并停服…"
-                } else {
-                    "本机服务正在使用此档。停服后才能切换或整理。"
-                }))
             })
             .when_some(lib.notice.as_ref(), |d, msg| {
                 d.child(div().text_sm().text_color(p.danger).child(msg.clone()))

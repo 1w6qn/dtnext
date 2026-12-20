@@ -40,6 +40,7 @@ pub(crate) struct Ui {
     pub(crate) tab: Tab,
     pub(crate) player: super::replay_report::player::Player,
     budget: Option<u32>,
+    options_open: bool,
     roster: Pool,
     rogue: bool,
     pending: Option<Request>,
@@ -166,56 +167,36 @@ impl Desktop {
         let options = [(None, "静态搜索"), (Some(16), "16 ms"), (Some(100), "100 ms"),
             (Some(1000), "1 秒"), (Some(5000), "5 秒")];
         let budget = options.iter().find(|v| v.0 == ui.budget).map_or("静态搜索", |v| v.1);
-        let source = available.map(|r| format!("PC {}  ·  {}", r.client, r.assets))
-            .unwrap_or_else(|| "需要选择含关卡数据的资源发布".into());
-        let note = if ui.budget.is_some() {
-            "预算从关卡准备算起，不含加载资源和启动进程。只返回本轮通过模型校验的方案。"
-        } else {
-            "先交第一份模型通过的方案，最多尝试 4096 次。继续搜索会保留主解并比较新候选。"
-        };
-        let mut pane = card(cx, "战斗规划", "使用本机资源离线推演，不启动游戏，也不写入存档。")
-            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
-                .rounded(px(18.)).px_4().py_3()
-                .bg(if available.is_some() { p.secondary_container } else { p.tertiary_container })
-                .child(div().text_sm().text_color(if available.is_some() {
-                    p.on_secondary_container
-                } else {
-                    p.on_tertiary_container
-                }).child(source))
-                .child(button("plan-resource", if available.is_some() { "切换资源" } else { "选择资源" }, false, ready)
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
-                        ui.navigate(Page::Releases, cx);
-                    }))))
-            .child(self.row("关卡", Field::Stage, None, cx))
+        let stage = self.value(Field::Stage, cx);
+        let unsupported = stage.eq_ignore_ascii_case("H8-4");
+        let example = button("plan-example", "试试 1-7", false, ready).small().ghost()
+            .on_click(cx.listener(|ui, _, window, cx| {
+                ui.search_select.close();
+                ui.field(Field::Stage).clone().update(cx, |input, cx| input.set_value("1-7", window, cx));
+                cx.notify();
+            }));
+        let resource = div().flex().flex_wrap().items_center().gap_2()
+            .child(div().text_sm().text_color(if available.is_some() { p.muted } else { p.warning })
+                .child(available.map(|r| format!("PC {} · {}", r.client, r.assets))
+                    .unwrap_or_else(|| "请先选择含关卡数据的资源。".into())))
+            .child(button("plan-resource", if available.is_some() { "切换资源" } else { "选择资源" }, false, ready)
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
+                    ui.navigate(Page::Releases, cx);
+                })));
+        let mut pane = card(cx, "关卡与阵容", "离线推演不写入存档。模型通过不代表实机通关。")
+            .child(self.row("关卡", Field::Stage, None, cx));
+        if unsupported {
+            pane = pane.child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().text_sm().text_color(p.warning)
+                    .child("H8-4 需要保护单位，当前模型只能查看地形。"))
+                .child(example));
+        } else if ui.options_open {
+            pane = pane.child(example);
+        }
+        pane = pane.child(div().flex().flex_col().gap_2().min_w_0()
+            .rounded(px(18.)).bg(p.surface).p_3()
             .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(button("plan-example", "选示例 1-7", false, ready).small().ghost()
-                    .on_click(cx.listener(|ui, _, window, cx| {
-                        ui.search_select.close();
-                        ui.field(Field::Stage).clone().update(cx, |input, cx| input.set_value("1-7", window, cx));
-                        cx.notify();
-                    })))
-                .child(div().text_xs().text_color(p.muted).child(if self.value(Field::Stage, cx).eq_ignore_ascii_case("H8-4") {
-                    "H8-4 含需保护的单位，模型无法判生存。可看地形，或主动换示例。"
-                } else { "不会自动改关。示例也需匹配资源和阵容。" })))
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(div().text_sm().text_color(p.muted).child("时间预算"))
-                .child(secondary_menu("planner-time", budget,
-                    options.into_iter().map(|(ms, label)| (ms, label.into(), ready)).collect(),
-                    Some(ui.budget), cx, |ui, budget, _, cx| {
-                        ui.battle.budget = budget;
-                        cx.notify();
-                    }))
-                .child(crate::window::choice(
-                    button("plan-rogue", if ui.rogue { "集成战略：开" } else { "集成战略：关" }, false, ready),
-                    ui.rogue, cx)
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        ui.battle.rogue = !ui.battle.rogue;
-                        cx.notify();
-                    }))))
-            .child(div().text_sm().text_color(p.muted).child(note))
-            .child(div().flex().flex_wrap().items_center().gap_3()
-                .rounded(px(18.)).bg(p.surface).p_3()
                 .child(div().text_sm().text_color(p.muted).child("阵容"))
                 .child(page_tabs([(Pool::Save, "plan-save", "所选存档"), (Pool::Imported, "plan-roster", "导入名单"),
                     (Pool::Max, "plan-pool", "满配试算")],
@@ -229,23 +210,57 @@ impl Desktop {
                         cx.notify();
                     })))
             .when(ui.roster == Pool::Save, |d| d.child(div().flex().items_center().flex_wrap().gap_2()
-                .child(div().text_xs().text_color(p.muted).child("按已刷新的档内干员与当前技能规划；缺档时不会改成满级。"))
-                .child(button("plan-open-save", "打开存档", false, ready).small().ghost()
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::SaveLibrary, cx))))))
-            .when(ui.roster == Pool::Max, |d| d.child(div().text_xs().text_color(p.warning)
-                .child("试算不写档：满级、满潜、满信赖，满级一技能及排序最前的满级常规模组。只计已支持的效果。")))
-            .when(ui.rogue, |d| d.child(div().text_sm().text_color(p.warning)
-                .child("只读主题静态地图，不包含本局藏品和难度加成；含随机组的关卡需要显式选择分支。")));
+                .child(div().text_sm().text_color(p.muted)
+                    .child(format!("{} · 使用上次刷新的干员和技能", self.profiles.active().name)))
+                .child(button("plan-open-save", "查看存档", false, ready).small().ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))))))
+            .when(ui.roster == Pool::Max, |d| d.child(div().text_sm().text_color(p.warning)
+                .child("满级、满潜、满信赖，使用满级一技能和首个满级常规模组。只计已支持的效果。")))
+            .when(!roster_available, |d| d.child(div().text_sm().text_color(p.warning)
+                .child("请先在「导入干员」中读取名单。"))));
+        if ui.rogue {
+            pane = pane.child(div().text_sm().text_color(p.warning)
+                .child("集成战略仅推演静态地图，不含藏品和难度加成。随机关卡需指定分支。"));
+        }
+        if available.is_none() || ui.options_open {
+            pane = pane.child(resource);
+        }
         if let Some(message) = &ui.issue {
             pane = pane.child(div().text_sm().text_color(p.warning).child(message.clone()));
         }
         pane.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(button("plan-go", if self.tasks.busy() && self.tasks.origin == Some(Page::Solve) { "处理中…" } else { "生成部署图" },
+            .child(button("plan-go", if self.tasks.busy() && self.tasks.origin == Some(Page::Solve) {
+                "处理中…"
+            } else if unsupported { "查看地形" } else { "生成部署图" },
                 true, ready && available.is_some() && roster_available)
                 .on_click(cx.listener(|ui, _, _, cx| ui.start_battle_plan(false, cx))))
-            .when(ui.last.is_some(), |d| d.child(button("plan-recheck", "复验上次方案", false, ready)
-                .on_click(cx.listener(|ui, _, _, cx| ui.start_battle_plan(true, cx)))))
-            .child(div().text_xs().text_color(p.muted).child("模型通过不代表实机通关")))
+            .child(button("plan-options", if ui.options_open { "收起设置" } else { "规划设置" }, false, ready)
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    ui.battle.options_open = !ui.battle.options_open;
+                    cx.notify();
+                })))
+            .when(!ui.options_open && ui.budget.is_some(), |row| row
+                .child(div().text_sm().text_color(p.muted).child(format!("搜索预算 {budget}")))))
+            .when(ui.options_open, |page| page.child(
+                div().flex().flex_col().gap_2().min_w_0().rounded(px(18.)).p_3().bg(p.surface)
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().text_sm().text_color(p.muted).child("搜索预算"))
+                        .child(secondary_menu("planner-time", budget,
+                            options.into_iter().map(|(ms, label)| (ms, label.into(), ready)).collect(),
+                            Some(ui.budget), cx, |ui, budget, _, _| ui.battle.budget = budget))
+                        .child(crate::window::choice(
+                            button("plan-rogue", if ui.rogue { "集成战略已开启" } else { "启用集成战略" }, false, ready),
+                            ui.rogue, cx)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.battle.rogue = !ui.battle.rogue;
+                                cx.notify();
+                            }))))
+                    .child(div().text_sm().text_color(p.muted).child(if ui.budget.is_some() {
+                        "从准备关卡起计时，不含资源加载和进程启动。"
+                    } else {
+                        "最多尝试 4096 次，找到首个通过校验的方案即停止。"
+                    }))
+            ))
             .child(self.plan_workshop(cx))
     }
 

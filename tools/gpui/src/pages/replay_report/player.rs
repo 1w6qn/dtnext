@@ -5,7 +5,7 @@ use super::{
 use crate::{
     Desktop, Field, Page, backend,
     pages::battle_plan,
-    window::{button, card},
+    window::{button, card, secondary_menu},
 };
 use anyhow::{Result, ensure};
 use gpui::{
@@ -32,6 +32,8 @@ pub(crate) struct Player {
     frame: Option<usize>,
     decoding: bool,
     exporting: bool,
+    pub(in crate::pages) choosing_file: bool,
+    clipping: bool,
     event_size: u64,
     playing: bool,
     cursor: u64,
@@ -357,7 +359,7 @@ impl Desktop {
                 cx,
                 "录屏播放器",
                 format!(
-                    "内置 AVI · {}×{} · 15 帧/秒 · 无音轨 · 不含事件日志",
+                    "AVI · {}×{} · 15 帧/秒 · 无声",
                     video.width, video.height
                 ),
             );
@@ -375,11 +377,11 @@ impl Desktop {
             let mut body = card(
                 cx,
                 format!("{} · 事件回放", log.stage),
-                format!(
-                    "已知 {} 条 · {} 条无有效时间或超限 · 无音轨、无录屏，不套用当前地图",
-                    log.events.len(),
-                    log.omitted
-                ),
+                if log.omitted == 0 {
+                    format!("{} 条事件", log.events.len())
+                } else {
+                    format!("{} 条事件 · {} 条时间无效或超限", log.events.len(), log.omitted)
+                },
             );
             if let Some(i) = p.item {
                 let start = i.saturating_sub(1);
@@ -400,22 +402,7 @@ impl Desktop {
                     },
                 ));
             }
-            let mut jumps = div().flex().gap_2().flex_wrap();
-            for (id, kind) in [
-                ("jump-deploy", Kind::Deploy),
-                ("jump-skill", Kind::Skill),
-                ("jump-death", Kind::Death),
-                ("jump-leak", Kind::Leak),
-            ] {
-                let at = p.jump(kind);
-                jumps = jumps.child(
-                    button(id, format!("下次{}", kind.title()), false, at.is_some())
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(move |ui, _, _, cx| ui.seek_player(0, at, cx))),
-                );
-            }
-            body.child(jumps)
+            body
         } else {
             div().flex().flex_col()
         };
@@ -503,56 +490,24 @@ impl Desktop {
                             ),
                     );
             }
+            if p.events.is_some() {
+                let jumps = [Kind::Deploy, Kind::Skill, Kind::Death, Kind::Leak]
+                    .into_iter()
+                    .filter_map(|kind| p.jump(kind).map(|at| (at, format!("下次{}", kind.title()), true)))
+                    .collect::<Vec<_>>();
+                if !jumps.is_empty() {
+                    controls = controls.child(secondary_menu(
+                        "replay-jump", "跳到事件", jumps, None, cx,
+                        |ui, at, _, cx| ui.seek_player(0, Some(at), cx),
+                    ));
+                }
+            }
             pane = pane.child(div().flex().flex_col().gap_2().p_4().rounded(px(20.))
                 .bg(colors.surface).child(track).child(controls));
             let mut actions = div().flex().items_center().flex_wrap().gap_2();
             if let Some(v) = &p.video {
                 let n = v.frame(p.cursor);
                 actions = actions
-                    .child(
-                        button(
-                            "picture-a",
-                            format!("起点 {}", clock(Recording::time(p.first))),
-                            false,
-                            !p.exporting,
-                        )
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            let p = &mut ui.battle.player;
-                            p.first = n;
-                            p.last = p.last.max(n);
-                            p.pause();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        button(
-                            "picture-b",
-                            format!("终点 {}", clock(Recording::time(p.last))),
-                            false,
-                            !p.exporting,
-                        )
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            let p = &mut ui.battle.player;
-                            p.last = n;
-                            p.first = p.first.min(n);
-                            p.pause();
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        button(
-                            "export-clip",
-                            format!("导出片段 {}", size(v.size(p.first, p.last))),
-                            false,
-                            !p.exporting,
-                        )
-                        .small()
-                        .on_click(cx.listener(|ui, _, _, cx| ui.export_replay(true, cx))),
-                    )
                     .child(
                         button(
                             "export-video",
@@ -562,7 +517,63 @@ impl Desktop {
                         )
                         .small()
                         .on_click(cx.listener(|ui, _, _, cx| ui.export_replay(false, cx))),
+                    )
+                    .child(
+                        button("replay-clip", if p.clipping { "收起剪辑" } else { "剪辑片段" }, false, !p.exporting)
+                            .small()
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.battle.player.clipping = !ui.battle.player.clipping;
+                                cx.notify();
+                            })),
                     );
+                if p.clipping {
+                    actions = actions.child(div().flex().w_full().items_center().flex_wrap().gap_2()
+                        .child(
+                            button(
+                                "picture-a",
+                                format!("设为起点 · {}", clock(Recording::time(p.first))),
+                                false,
+                                !p.exporting,
+                            )
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                let p = &mut ui.battle.player;
+                                p.first = n;
+                                p.last = p.last.max(n);
+                                p.pause();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            button(
+                                "picture-b",
+                                format!("设为终点 · {}", clock(Recording::time(p.last))),
+                                false,
+                                !p.exporting,
+                            )
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                let p = &mut ui.battle.player;
+                                p.last = n;
+                                p.first = p.first.min(n);
+                                p.pause();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            button(
+                                "export-clip",
+                                format!("导出片段 {}", size(v.size(p.first, p.last))),
+                                false,
+                                !p.exporting,
+                            )
+                            .small()
+                            .on_click(cx.listener(|ui, _, _, cx| ui.export_replay(true, cx))),
+                        )
+                    );
+                }
             } else if let Some(log) = &p.events {
                 actions = actions.child(
                     button(

@@ -59,6 +59,7 @@ struct Component {
 #[derive(Default)]
 pub(crate) struct VersionsPage {
     items: Option<Vec<Component>>,
+    expanded: Option<String>,
     pending: Option<Change>,
     desktop: Option<DesktopUpdate>,
     archive: Option<std::path::PathBuf>,
@@ -221,31 +222,39 @@ impl Desktop {
     pub(crate) fn render_versions(&self, cx: &mut Context<Self>) -> Div {
         let idle = !self.tasks.busy();
         let editable = idle && self.service.is_none();
-        let mut body = card(cx, "服务器与工具版本",
-            "显示本机实际可用的构建。构建版本不是游戏资源版本。切换只影响下次启动，不修改存档。",
-        ).child(button("refresh-tool-versions", "刷新版本清单", true, idle)
-            .on_click(cx.listener(|ui, _, _, cx| ui.load_versions(cx))));
-        if self.repo.join(crate::tool_catalog::LAUNCHER).is_file() {
-            body = body.child(self.desktop_switch_card(editable, cx));
-        }
-        if !editable && idle {
-            body = body.child("切换前请正常停止本机服务。");
-        }
+        let p = self.appearance.palette();
+        let mut body = card(cx, "服务器与工具", "切换从下次启动生效，存档保持不变。")
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(button("refresh-tool-versions", "刷新清单", false, idle)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.load_versions(cx))))
+                .when(self.service.is_some(), |row| row.child(
+                    div().text_sm().text_color(p.warning).child("切换前请先停服。"))));
         if let Some(items) = &self.versions.items {
             for (i, item) in items.iter().enumerate() {
-                let current = item.active.as_ref();
-                let mut panel = card(cx, item.label.clone(),
-                    current.map(|b| b.label(&item.id)).unwrap_or_else(|| "未安装".into()),
-                );
-                if let Some(issue) = &item.issue {
-                    panel = panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(issue.clone()));
-                }
-                if item.managed {
+                let open = self.versions.expanded.as_ref() == Some(&item.id);
+                let target = item.id.clone();
+                let mut panel = div().flex().flex_col().gap_2().border_t_1().border_color(p.border.opacity(0.35)).pt_3()
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(item.label.clone()))
+                            .child(div().text_sm().text_color(p.muted).child(
+                                item.active.as_ref().map(|b| b.label(&item.id)).unwrap_or_else(|| "未安装".into()))))
+                        .when(item.managed && (item.installed.is_some() || !item.archives.is_empty()) && item.selection_id.as_deref().is_some_and(|id| id == "none" || fingerprint(id)),
+                            |row| row.child(Button::new(("manage-build", i)).small().rounded_full()
+                                .label(if open { "收起" } else { "管理版本" })
+                                .on_click(cx.listener(move |ui, _, _, cx| {
+                                    ui.versions.pending = None;
+                                    ui.versions.expanded = (!open).then(|| target.clone());
+                                    cx.notify();
+                                })))))
+                    .when_some(item.issue.as_ref(), |d, issue| d.child(
+                        div().text_sm().text_color(p.warning).child(issue.clone())));
+                if item.managed && open {
                     if let Some(expected_id) = item.selection_id.as_ref().filter(|id| *id == "none" || fingerprint(id)) {
                         let effective = expected_id.clone();
                         let id = item.id.clone();
                         let stock_id = item.installed.as_ref().map(|build| build.build_id.clone());
-                        panel = panel.child(
+                        panel = panel.child(div().flex().child(
                             Button::new(("archive-tool-version", i))
                                 .small().label("归档默认构建").disabled(!editable || item.installed.is_none())
                                 .on_click(cx.listener(move |ui, _, _, cx| {
@@ -253,7 +262,7 @@ impl Desktop {
                                         ui.version_job("archive", Some(&id), Some(stock_id), None, cx);
                                     }
                                 })),
-                        );
+                        ));
                         if item.selected && item.installed.is_some() {
                             let id = item.id.clone();
                             let expected = effective.clone();
@@ -292,32 +301,38 @@ impl Desktop {
                             );
                         }
                     }
-                } else {
-                    panel = panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(
-                        if item.id == "data-package" { "随服务器成对切换。" } else { "仅显示，使用对应安装或构建入口升级。" },
+                    if let Some(change) = self.versions.pending.as_ref().filter(|c| c.component == item.id) {
+                        panel = panel.child(div().flex().flex_col().gap_2().p_3().bg(p.surface).rounded(gpui::px(16.))
+                            .child(format!("确认更换{}？", item.label))
+                            .child(div().text_sm().child(format!("当前指纹 {} → {}。下次运行时生效。",
+                                short(&change.expected),
+                                change.build_id.as_deref().map(short).unwrap_or_else(|| "默认构建".into()))))
+                            .child(div().flex().flex_wrap().gap_2()
+                                .child(button("confirm-tool-version", "确认切换", true, editable)
+                                    .on_click(cx.listener(|ui, _, _, cx| {
+                                        if let Some(change) = ui.versions.pending.take() {
+                                            let action = if change.build_id.is_some() { "activate" } else { "default" };
+                                            ui.version_job(action, Some(&change.component), change.build_id.as_deref(),
+                                                Some(&change.expected), cx);
+                                        }
+                                    })))
+                                .child(button("cancel-tool-version", "取消", false, idle)
+                                    .on_click(cx.listener(|ui, _, _, cx| { ui.versions.pending = None; cx.notify(); })))));
+                    }
+                } else if !item.managed {
+                    panel = panel.child(div().text_sm().text_color(p.muted).child(
+                        if item.id == "data-package" { "随服务器成对切换。" } else { "请从对应安装或构建入口升级。" },
                     ));
                 }
                 body = body.child(panel);
             }
         } else {
-            body = body.child("尚未读取清单。");
+            body = body.child(if idle { "尚未读取清单。" } else { "正在读取清单…" });
         }
-        body.when_some(self.versions.pending.as_ref(), |d, change| {
-            d.child(
-                card(cx, "确认更换构建",
-                    format!("当前指纹 {} → {}。只有下次运行时才使用新构建。",
-                        short(&change.expected), change.build_id.as_deref().map(short).unwrap_or_else(|| "默认构建".into())),
-                ).child(button("confirm-tool-version", "确认切换", true, editable)
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        if let Some(change) = ui.versions.pending.take() {
-                            let action = if change.build_id.is_some() { "activate" } else { "default" };
-                            ui.version_job(action, Some(&change.component), change.build_id.as_deref(),
-                                Some(&change.expected), cx);
-                        }
-                    })))
-                .child(button("cancel-tool-version", "取消", false, idle)
-                    .on_click(cx.listener(|ui, _, _, cx| {ui.abandon_version_change(); cx.notify();}))),
-            )
-        })
+        div().flex().flex_col().gap_3()
+            .when(self.repo.join(crate::tool_catalog::LAUNCHER).is_file(), |view| {
+                view.child(self.desktop_switch_card(editable, cx))
+            })
+            .child(body)
     }
 }

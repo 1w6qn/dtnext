@@ -360,25 +360,25 @@ impl Desktop {
                 )
             },
         )
-        .child(
-            div().flex().flex_wrap().gap_2().children(
-                [
-                    ("plan-locks", "锁人 / 房间 / 配方", 1, true),
-                    ("plan-timeline", "库存曲线", 2, true),
-                    ("plan-resume", "这次没按计划换", 3, i + 1 < visits.len()),
-                    ("plan-jade", "搓玉成本", 4, report["continuation"].is_null()),
-                ]
-                .into_iter()
-                .map(|(id, title, page, available)| {
-                    button(id, title, false, done && available).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.planner.panel = page;
-                            cx.notify();
-                        },
-                    ))
-                }),
-            ),
-        )
+        .child(div().flex().flex_wrap().items_center().gap_2()
+            .when(i + 1 < visits.len(), |bar| bar.child(
+                button("plan-resume", "按实际换班续排", false, done)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.planner.panel = 3;
+                        cx.notify();
+                    })),
+            ))
+            .child(menu_with_trigger(
+                button("plan-tools", "方案工具", false, done),
+                vec![
+                    (1, "锁定干员、房间或配方".into(), done),
+                    (2, "查看库存曲线".into(), done),
+                    (4, "计算搓玉成本".into(), done && report["continuation"].is_null()),
+                ],
+                None,
+                cx,
+                |this, panel, _, _| this.planner.panel = panel,
+            )))
         .when_some(visits.get(i), |page, (at, _)| {
             page.child(
                 div()

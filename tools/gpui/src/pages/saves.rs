@@ -545,7 +545,8 @@ impl Desktop {
                     }
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } if ui.page == Page::Backups => {
+                InputEvent::PressEnter { .. }
+                    if ui.page == Page::Backups && ui.saves.tab == SaveTab::Backups => {
                     ui.save_action(Action::List, cx)
                 }
                 _ => {}
@@ -748,308 +749,250 @@ fn token(result: &Value, key: &str) -> Result<String> {
 
 impl Desktop {
     pub(crate) fn render_saves(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let tab = self.saves.tab;
+        let busy = self.tasks.busy();
         let service = self.service.as_ref().filter(|s| !s.stopping);
-        let ready = service.is_some() && !self.tasks.busy();
         let write_mode = service.is_some_and(|s| s.writable);
+        let state = match self.service.as_ref() {
+            None if self.external_server.is_some() => "已有服务 · 只读接入",
+            None => "本窗口未托管",
+            Some(s) if s.stopping => "正在停服",
+            Some(s) if s.writable => "本机服务可写",
+            Some(_) => "本机服务只读",
+        };
+        let tabs = page_tabs(
+            [
+                (SaveTab::Backups, "save-backups-tab", "备份与恢复"),
+                (SaveTab::Import, "save-import-tab", "导入存档"),
+            ],
+            tab, !busy, cx, |ui, item, cx| {
+                if ui.saves.tab != item {
+                    ui.saves.tab = item;
+                    ui.saves.plan = None;
+                    cx.notify();
+                }
+            },
+        );
+        let mut page = div().flex().flex_col().w_full().min_w_0().gap_3()
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(tabs)
+                .child(div().text_sm().rounded_full().px_3().py_1()
+                    .bg(if write_mode { p.secondary_container } else { p.surface })
+                    .text_color(if write_mode { p.on_secondary_container } else { p.muted })
+                    .child(format!("{} · {state}", self.profiles.active().name))))
+            .when_some(self.saves.receipt.as_ref(), |page, receipt| {
+                page.child(div().px_4().py_3().rounded(px(16.)).bg(p.selected)
+                    .text_color(p.text).text_sm().child(format!("上次操作：{receipt}")))
+            });
+
+        let offline = tab == SaveTab::Backups && service.is_none();
+        if offline && self.service.is_none() {
+            page = page.child(self.render_recovery(cx));
+        }
+        if !write_mode {
+            let reason = match self.service.as_ref() {
+                Some(s) if s.stopping => "正在保存进度，停服后可备份快照。",
+                Some(_) => "写入前请正常停服，将「存档管理」设为可写后重启。",
+                None if self.external_server.is_some() => "如需写入，请先在服务端核对已有实例和存档。",
+                None if offline => "管理其他玩家或替换原档，请启动可写的本机服务。",
+                None => "导入前请将「存档管理」设为可写，再启动本机服务。",
+            };
+            page = page.child(div().flex().items_center().flex_wrap().gap_2().px_3().py_2()
+                .rounded(px(18.)).bg(p.surface)
+                .child(div().flex_1().min_w(px(200.)).text_sm().text_color(p.muted).child(reason))
+                .child(button("save-open-settings", if self.external_server.is_some() { "查看已有服务" } else { "本机服务设置" }, false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        if ui.external_server.is_some() { ui.open_server_overview(cx); }
+                        else { ui.open_server_settings(cx); }
+                    }))));
+        }
+        if offline {
+            return page;
+        }
+
+        let ready = service.is_some() && !busy;
         let writable = write_mode && ready;
         let uid = self.value(Field::PlayerUid, cx);
         let target_ok = uid.len() <= 64 && history_key(&uid);
         let selected = self.save_target().filter(|target| target.uid == uid);
         let backups = selected.and(self.saves.backups.as_ref());
         let plan = selected.and(self.saves.plan.as_ref());
-        let players = self
-            .saves
-            .players
-            .as_ref()
-            .filter(|_| self.save_owner() == self.saves.players_owner);
-        let tab = self.saves.tab;
-        let p = self.appearance.palette();
+        let reviewing = plan.is_some_and(|p| p.review.is_some());
+        let players = self.saves.players.as_ref()
+            .filter(|_| service.is_some() && self.save_owner() == self.saves.players_owner);
         let controls = div().flex().flex_col().gap_3().p_4().rounded(px(24.)).bg(p.panel)
-        .when(!write_mode, |d| {
-            let reason = if service.is_some() {
-                "当前服务为只读。要写入存档，请在本机服务设置中正常停服，启用存档写入后重新启动。"
-            } else {
-                "启动本机服务后即可读取玩家。需要写入时，在启动前启用存档管理。"
-            };
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(div().flex_1().min_w(px(230.)).text_sm().text_color(p.muted).child(reason))
-                    .child(
-                        button("save-open-settings", "本机服务设置", false, true).on_click(
-                            cx.listener(|ui, _, _, cx| {
-                                ui.open_server_settings(cx);
-                            }),
-                        ),
-                    ),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .items_center()
-                .child(div().flex_1().min_w(px(240.)).child(self.row("玩家 UID", Field::PlayerUid, None, cx)))
-                .child(
+            .child(div().flex().flex_wrap().gap_2().items_end()
+                .child(div().flex_1().min_w(px(240.)).child(self.row("目标玩家 UID", Field::PlayerUid, None, cx)))
+                .when(service.is_some(), |row| row.child(
                     button("save-players", "选择已有玩家", false, ready)
                         .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Players, cx))),
+                )))
+            .when_some(self.profiles.active().official_origin(&uid), |d, origin| {
+                d.child(div().text_sm().text_color(p.accent)
+                    .child(format!("官服导入 · 独立副本 · 来源 UID {}", super::official::masked_uid(origin))))
+            })
+            .when_some(players, |d, players| {
+                if players.is_empty() {
+                    return d.child(div().text_sm().child("当前服务暂无玩家。"));
+                }
+                d.child(
+                    div()
+                        .id("save-player-picker")
+                        .max_h(px(76.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(players.iter().enumerate().map(|(i, id)| {
+                            let id = id.clone();
+                            crate::window::choice(Button::new(("save-player", i)).small().label(id.clone()), id == uid, cx)
+                                .disabled(!ready)
+                                .on_click(cx.listener(move |ui, _, win, cx| {
+                                    if ui.tasks.busy() {
+                                        return;
+                                    }
+                                    ui.player_uid
+                                        .update(cx, |input, cx| input.set_value(id.clone(), win, cx));
+                                    cx.notify();
+                                }))
+                        })),
+                )
+            });
+
+        if tab == SaveTab::Import {
+            let has_file = !self.value(Field::ImportFile, cx).is_empty();
+            return page.child(controls
+                .child(self.row("官服存档 JSON", Field::ImportFile, Some(("pick-import", false)), cx))
+                .child(div().flex().flex_wrap().gap_2().items_center()
+                    .child(button("save-import", "预览导入", !reviewing, writable && target_ok && has_file)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Import, cx))))
+                    .child(div().text_sm().text_color(p.muted).child("请先退出游戏，预览后核对来源账号和目标玩家。")))
+                .children(plan.filter(|p| matches!(p.operation, Operation::Import(_)))
+                    .and_then(|p| self.render_save_review(&uid, p, writable, cx))));
+        }
+
+        page = page.child(controls
+            .child(div().flex().flex_wrap().gap_2()
+                .child(button("save-list", if backups.is_some() { "刷新备份" } else { "查看备份" },
+                    !reviewing && (backups.is_none() || !write_mode), ready && target_ok)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::List, cx))))
+                .child(button("save-create", "创建备份…", !reviewing && backups.is_some() && write_mode, writable && target_ok)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Create, cx)))))
+            .children(plan.filter(|p| matches!(p.operation, Operation::Create(_)))
+                .and_then(|p| self.render_save_review(&uid, p, writable, cx))));
+        let Some(backups) = backups else { return page; };
+        let mut list = div().flex().flex_col().gap_2().child(crate::visual::progress(
+            p,
+            "备份位已使用",
+            backups.entries.len(),
+            backups.limit,
+        ));
+        let selected_row = self
+            .saves
+            .selected_backup
+            .as_deref()
+            .and_then(|id| backups.find(id))
+            .or_else(|| backups.entries.first());
+        if let Some(row) = selected_row {
+            let restore_id = row.id.clone();
+            let delete_id = row.id.clone();
+            let mut rows = div()
+                .id("save-backup-list")
+                .max_h(px(228.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1();
+            for (i, entry) in backups.entries.iter().enumerate() {
+                let id = entry.id.clone();
+                let active = row.id == id;
+                let matched = entry.matches_package(backups, self.recovery_package());
+                rows = rows.child(
+                    Button::new(("save-select-backup", i))
+                        .ghost().w_full().h_auto().px_3().py_2().justify_start()
+                        .rounded(px(14.)).bg(if active { p.selected } else { p.panel })
+                        .disabled(self.tasks.busy())
+                        .child(div().flex().items_center().justify_center().size(px(36.)).rounded_full()
+                            .bg(if active { p.primary } else { p.surface })
+                            .child(crate::game_ui::glyph(
+                                if active { "icons/check.svg" } else { "game-ui/backup.svg" },
+                                if active { p.on_primary } else { p.accent }, 20.,
+                            )))
+                        .child(div().flex().flex_col().items_start().min_w_0().gap_1()
+                            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(p.text).child(entry.title()))
+                            .child(div().flex().items_center().gap_2().text_xs()
+                                .child(div().text_color(if matched { p.good } else { p.warning })
+                                    .child(if matched { "内容包匹配" } else { "内容包未匹配" }))
+                                .child(div().text_color(p.muted).child(format!("{} KiB", entry.size.div_ceil(1024))))))
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if !ui.tasks.busy() {
+                                ui.saves.selected_backup = Some(id.clone());
+                                ui.saves.plan = None;
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
+            let compatible = row.matches_package(backups, self.recovery_package());
+            let pack = row.package_hash.as_deref().unwrap_or("无内容包");
+            let reviewed = uid != "1" || self.profiles.reviewed(&row.id, &row.checksum, pack);
+            let hint = if compatible && !reviewed {
+                "请先停服，点「查看可恢复备份」并恢复到新副本。核对副本概览后，切回原档再预览替换。".to_owned()
+            } else if compatible {
+                "替换前请先退出游戏。".to_owned()
+            } else if row.package_hash.is_none() {
+                "该备份缺少内容包指纹，不能在这里替换原档。请保留备份，核对来源版本。".to_owned()
+            } else if let Some(release) = self.releases.iter().find(|r| {
+                r.package.file_name().and_then(|name| name.to_str()) == Some(pack)
+            }) {
+                format!("请停服，在资源库切回 {} · {} 后重新启动。", release.client, release.assets)
+            } else {
+                "本地资源库未找到原包，请先导入匹配的资源发布。".to_owned()
+            };
+            list = list.child(rows).child(
+                card(
+                    cx,
+                    row.title(),
+                    hint,
                 )
                 .child(
-                    button("save-list", "查看备份", true, ready && target_ok)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::List, cx))),
-                ),
-        )
-        .when_some(self.profiles.active().official_origin(&uid), |d, origin| {
-            d.child(div().text_sm().text_color(p.accent)
-                .child(format!("官服导入 · 独立副本 · 来源 UID {}", super::official::masked_uid(origin))))
-        })
-        .when_some(players, |d, players| {
-            if players.is_empty() {
-                return d.child(div().text_sm().child("当前服务暂无玩家。"));
-            }
-            d.child(
-                div()
-                    .id("save-player-picker")
-                    .max_h(px(76.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(players.iter().enumerate().map(|(i, id)| {
-                        let id = id.clone();
-                        crate::window::choice(Button::new(("save-player", i)).small().label(id.clone()), id == uid, cx)
-                            .disabled(!ready)
-                            .on_click(cx.listener(move |ui, _, win, cx| {
-                                if ui.tasks.busy() {
-                                    return;
-                                }
-                                ui.player_uid
-                                    .update(cx, |input, cx| input.set_value(id.clone(), win, cx));
-                                ui.save_action(Action::List, cx);
-                            }))
-                    })),
-            )
-        });
-
-        let mut list = div().flex().flex_col().gap_2();
-        if let Some(backups) = backups {
-            list = list.child(crate::visual::progress(
-                p,
-                "备份位已使用",
-                backups.entries.len(),
-                backups.limit,
-            ));
-            let selected_row = self
-                .saves
-                .selected_backup
-                .as_deref()
-                .and_then(|id| backups.find(id))
-                .or_else(|| backups.entries.first());
-            if let Some(row) = selected_row {
-                let restore_id = row.id.clone();
-                let delete_id = row.id.clone();
-                let mut rows = div()
-                    .id("save-backup-list")
-                    .max_h(px(228.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1();
-                for (i, entry) in backups.entries.iter().enumerate() {
-                    let id = entry.id.clone();
-                    let active = row.id == id;
-                    let matched = entry.matches_package(backups, self.recovery_package());
-                    rows = rows.child(
-                        Button::new(("save-select-backup", i))
-                            .ghost().w_full().h_auto().px_3().py_2().justify_start()
-                            .rounded(px(14.)).bg(if active { p.selected } else { p.panel })
-                            .disabled(self.tasks.busy())
-                            .child(div().flex().items_center().justify_center().size(px(36.)).rounded_full()
-                                .bg(if active { p.primary } else { p.surface })
-                                .child(crate::game_ui::glyph(
-                                    if active { "icons/check.svg" } else { "game-ui/backup.svg" },
-                                    if active { p.on_primary } else { p.accent }, 20.,
-                                )))
-                            .child(div().flex().flex_col().items_start().min_w_0().gap_1()
-                                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(p.text).child(entry.title()))
-                                .child(div().flex().items_center().gap_2().text_xs()
-                                    .child(div().text_color(if matched { p.good } else { p.warning })
-                                        .child(if matched { "内容包匹配" } else { "内容包未匹配" }))
-                                    .child(div().text_color(p.muted).child(format!("{} KiB", entry.size.div_ceil(1024))))))
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                if !ui.tasks.busy() {
-                                    ui.saves.selected_backup = Some(id.clone());
-                                    ui.saves.plan = None;
-                                    cx.notify();
-                                }
-                            })),
-                    );
-                }
-                let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
-                let compatible = row.matches_package(backups, self.recovery_package());
-                let pack = row.package_hash.as_deref().unwrap_or("无内容包");
-                let reviewed=uid!="1" || self.profiles.reviewed(&row.id,&row.checksum,pack);
-                let hint = if compatible && !reviewed {
-                    "先正常停服，在这里选「查看可恢复备份」→「恢复到新副本」。查看副本概览后，可切回原档再决定是否替换。".to_owned()
-                } else if compatible {
-                    "内容包匹配，可预览恢复。".to_owned()
-                } else if row.package_hash.is_none() {
-                    "该备份缺少内容包指纹，不能在这里替换原档。请保留备份，核对来源版本。".to_owned()
-                } else if let Some(release) = self.releases.iter().find(|r| {
-                    r.package.file_name().and_then(|name| name.to_str()) == Some(pack)
-                }) {
-                    format!("请停服，在资源库切回 {} · {} 后重新启动。", release.client, release.assets)
-                } else {
-                    "本地资源库未找到原包，请先导入匹配的资源发布。".to_owned()
-                };
-                list = list.child(rows).child(
-                    card(
-                        cx,
-                        row.title(),
-                        hint,
-                    )
-                    .child(div().text_xs().text_color(p.muted)
-                        .child(format!("备份 ID · {} · {} KiB\n内容包 · {pack}", row.id, row.size.div_ceil(1024))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                button("save-restore-selected", "预览替换原档", false, writable && compatible && reviewed)
-                                    .on_click(cx.listener(move |ui, _, _, cx| {
-                                        ui.save_action(Action::Restore(restore_id.clone()), cx)
-                                    })),
-                            )
-                            .child(
-                                button("save-delete-selected", "删除…", false, writable).ghost().text_color(p.danger).on_click(
-                                    cx.listener(move |ui, _, _, cx| {
-                                        ui.save_action(Action::Delete(delete_id.clone()), cx)
-                                    }),
-                                ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .when(compatible && !reviewed, |actions| actions.child(
+                            button("save-restore-service", "前往服务端", false, !busy)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx)))))
+                        .when(!compatible && row.package_hash.is_some(), |actions| actions.child(
+                            button("save-restore-release", "去资源库", false, !busy)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))))
+                        .child(
+                            button("save-restore-selected", "预览替换原档", false, writable && compatible && reviewed)
+                                .on_click(cx.listener(move |ui, _, _, cx| {
+                                    ui.save_action(Action::Restore(restore_id.clone()), cx)
+                                })),
+                        )
+                        .child(
+                            button("save-delete-selected", "删除…", false, writable).ghost().text_color(p.danger).on_click(
+                                cx.listener(move |ui, _, _, cx| {
+                                    ui.save_action(Action::Delete(delete_id.clone()), cx)
+                                }),
                             ),
-                    )
-                    .children(
-                        matching.and_then(|p| self.render_save_review(&uid, p, writable, cx)),
-                    ),
-                );
-            } else {
-                list = list.child(div().text_sm().child("该玩家还没有备份。"));
-            }
+                        ),
+                )
+                .children(
+                    matching.and_then(|p| self.render_save_review(&uid, p, writable, cx)),
+                )
+                .child(div().text_xs().text_color(p.muted)
+                    .child(format!("备份 ID · {}\n内容包 · {pack}", row.id))),
+            );
         } else {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child(if service.is_some() {
-                        "选择玩家后可查看备份。"
-                    } else {
-                        "尚未连接本机服务。"
-                    }),
-            );
+            list = list.child(div().text_sm().child("该玩家还没有备份。"));
         }
-        let list = list
-            .child(
-                div().flex().child(
-                    button("save-create", "创建备份…", false, writable && target_ok)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Create, cx))),
-                ),
-            )
-            .children(
-                plan.filter(|p| matches!(p.operation, Operation::Create(_)))
-                    .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
-            );
-        let import = card(
-            cx,
-            "导入存档",
-            "选择官服存档 JSON，预览来源账号和目标 UID 后确认。",
-        )
-        .child(self.row(
-            "源文件",
-            Field::ImportFile,
-            Some(("pick-import", false)),
-            cx,
-        ))
-        .child(
-            button(
-                "save-import",
-                "预览导入",
-                false,
-                writable && target_ok && !self.value(Field::ImportFile, cx).is_empty(),
-            )
-            .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Import, cx))),
-        )
-        .children(
-            plan.filter(|p| matches!(p.operation, Operation::Import(_)))
-                .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w(px(0.))
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(crate::window::page_title("备份与导入"))
-                    .child(div().text_sm().rounded_full().px_3().py_1()
-                        .bg(if write_mode { p.secondary_container } else { p.surface })
-                        .text_color(if write_mode { p.on_secondary_container } else { p.muted }).child(
-                        match (service.is_some(), write_mode) {
-                            (true, true) => "本机服务 · 可写",
-                            (true, false) => "本机服务 · 只读",
-                            _ => "本机服务 · 未启动",
-                        },
-                    )),
-            )
-            .child(page_tabs(
-                [
-                    (SaveTab::Backups, "save-backups-tab", "玩家与备份"),
-                    (SaveTab::Import, "save-import-tab", "导入存档"),
-                ],
-                tab, !self.tasks.busy(), cx, |ui, item, cx| {
-                    if ui.saves.tab != item {
-                        ui.saves.tab = item;
-                        ui.saves.plan = None;
-                        cx.notify();
-                    }
-                },
-            ))
-            .child(
-                div()
-                    .id(("saves-panel", tab as usize))
-                    .w_full()
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .when(tab==SaveTab::Backups && service.is_none(),|d|d.child(self.render_recovery(cx)))
-                            .child(controls)
-                            .children(
-                                self.saves.receipt.as_ref()
-                                    .map(|m| div().px_4().py_3().rounded(px(16.))
-                                        .bg(p.selected).text_color(p.text).text_sm().child(format!("上次操作：{m}"))),
-                            )
-                            .child(if tab == SaveTab::Backups {
-                                list
-                            } else {
-                                import
-                            }),
-                    ),
-            )
+        page.child(list)
     }
 
     fn render_save_review(

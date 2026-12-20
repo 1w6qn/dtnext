@@ -12,74 +12,49 @@ impl Desktop {
                 cx.notify();
             },
         );
-        div().flex().flex_col().gap_3().child(nav)
-            .child(if self.replay_import { self.official_import_card(false, cx) } else { self.render_local_replay(cx) })
-            .when(!self.replay_import, |view| view.child(self.event_player(cx)))
-    }
-
-    fn render_local_replay(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
-        card(cx, "本机回放",
-            "播放 DTNext 无声录屏，或按事件浏览已保存的作战记录。无需启动游戏，不提交结算。",
-        )
-        .child(self.row("JSON / AVI", Field::Replay, Some(("pick-replay", false)), cx))
-        .child(
-            button("replay", "打开回放", true, !busy)
-                .on_click(cx.listener(|this, _, _, cx| this.replay(cx))),
-        )
+        let loaded = self.battle.has_journal() && !self.replay_import;
+        let choosing = self.battle.player.choosing_file;
+        let mut page = div().flex().flex_col().min_w_0().gap_3()
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(nav)
+                .when(loaded, |bar| bar.child(
+                    button("replay-change", if choosing { "收起文件选择" } else { "更换文件" }, false, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            ui.search_select.close();
+                            ui.battle.player.choosing_file = !ui.battle.player.choosing_file;
+                            cx.notify();
+                        })),
+                )));
+        if self.replay_import {
+            return page.child(self.official_import_card(false, cx));
+        }
+        if !loaded || choosing {
+            page = page.child(card(cx, "选择本机录像", "支持作战记录 JSON 和 DTNext 无声录屏 AVI。")
+                .child(self.row("回放文件", Field::Replay, Some(("pick-replay", false)), cx))
+                .child(button("replay", "打开回放", true, !self.tasks.busy())
+                    .on_click(cx.listener(|this, _, _, cx| this.replay(cx)))));
+        }
+        page.child(self.event_player(cx))
     }
 
     pub(crate) fn render_maintenance(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
         let source = self.repo.join("Cargo.toml").is_file();
-        card(cx, "项目维护",
-            if source {
-                "只从本地缓存构建，不启动或部署服务。日志保存在本次报告目录。"
-            } else {
-                "独立发行包已包含编译好的组件。更新前请停服并备份实例，使用同一版本的完整发行包。"
-            },
-        )
-        .when(source, |panel| panel.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button(
-                        "build-tools",
-                        "构建服务与工具",
-                        true,
-                        !busy && self.service.is_none(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildTools, cx))),
-                )
-                .child(
-                    button(
-                        "build-client-bridge",
-                        "构建客户端桥",
-                        false,
-                        !busy && self.service.is_none(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildClientBridge, cx))),
-                )
-                .child(button("reveal-lua", "插件源码目录", false, true).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        cx.reveal_path(&this.repo.join("tools/il2cpp/bridge/lua"))
-                    }),
-                )),
-        ))
-        .child(self.render_game_source(cx))
-        .child(
-            button("reveal-game", "打开游戏目录", false, self.game_directory(cx).is_some()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    match this.require_game_directory(cx) {
-                        Ok(path) => cx.reveal_path(&path),
-                        Err(error) => this.tasks.status = format!("{error:#}"),
-                    }
-                    cx.notify();
-                },
-            )),
-        )
+        let available = !self.tasks.busy() && self.service.is_none();
+        if !source {
+            return card(cx, "项目维护", "已安装发行包。更新前请停服并备份实例，再使用同一版本的完整发行包。");
+        }
+        card(cx, "构建组件", "仅使用本地缓存。构建后不会自动部署或启动服务。")
+            .when(self.service.is_some(), |view| view.child(
+                div().text_sm().text_color(self.appearance.palette().warning).child("构建前请先停止本机服务。")))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(button("build-tools", "构建服务与工具", true, available)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.run(Tool::BuildTools, cx))))
+                .child(button("build-client-bridge", "构建客户端桥", false, available)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.run(Tool::BuildClientBridge, cx))))
+                .child(button("reveal-lua", "打开插件源码", false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        cx.reveal_path(&ui.repo.join("tools/il2cpp/bridge/lua"))
+                    }))))
     }
 
     fn begin_official_import(&mut self, kind: &'static str, cx: &mut Context<Self>) {

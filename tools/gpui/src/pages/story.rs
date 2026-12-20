@@ -77,7 +77,7 @@ impl Stories {
     }
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
-        let query = input(window, cx, "搜索剧情名称或 ID", String::new());
+        let query = input(window, cx, "搜索章节、关卡、篇名或 ID", String::new());
         cx.subscribe(&query, |ui, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 ui.stories.page = 0;
@@ -229,7 +229,7 @@ impl Desktop {
     pub(crate) fn render_story(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.stories;
         let p = self.appearance.palette();
-        let status = div()
+        let status = div().flex().flex_col().gap_2()
             .when_some(state.activity.as_ref(), |line, (_, name)| line.child(
                 div().flex().flex_wrap().items_center().gap_2()
                     .child(button("story-history-back", "返回活动", false, !state.busy)
@@ -237,7 +237,7 @@ impl Desktop {
                             ui.stories.activity = None;
                             ui.navigate(crate::Page::History, cx);
                         })))
-                    .child(div().text_sm().text_color(p.muted).child(format!("{} · 本机剧情，不会开战", name)))
+                    .child(div().text_sm().text_color(p.muted).child(format!("{name} · 只读本机剧情，不会开战")))
                     .child(button("story-history-clear", "全部剧情", false, !state.busy)
                         .on_click(cx.listener(|ui, _, window, cx| {
                             ui.stories.activity = None;
@@ -261,23 +261,28 @@ impl Desktop {
                     cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page.saturating_sub(1); cx.notify(); })))
                 .child(button("story-lines-next", "下一页", false, page + 1 < pages).on_click(
                     cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page + 1; cx.notify(); })));
-            return div().flex().flex_col().gap_2().child(status)
+            let title = if chapter.title.is_empty() { &chapter.id } else { &chapter.title };
+            return div().flex().flex_col().gap_2()
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(button("story-back", "返回目录", false, true).on_click(cx.listener(|ui, _, _, cx| {
                         ui.stories.chapter = None;
                         cx.notify();
                     })))
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(chapter.title.clone())))
-                .when(chapter.title != chapter.id, |panel| panel.child(div().text_sm().text_color(p.muted).child(chapter.id.clone())))
+                    .child(div().min_w_0().text_xl().font_weight(FontWeight::SEMIBOLD).child(title.clone())))
                 .child(bounded_results(("story-chapter", page), lines))
-                .child(footer);
+                .when(pages > 1, |panel| panel.child(footer))
+                .when(title != &chapter.id, |panel| panel.child(div().text_xs().text_color(p.muted).child(chapter.id.clone())));
         }
-        let scan = button("story-scan", if state.loaded { "刷新" } else { "读取剧情目录" },
-            !state.loaded, !state.busy && self.game_directory(cx).is_some())
+        let has_status = state.activity.is_some() || state.busy || state.error.is_some();
+        let installed = self.game_directory(cx).is_some();
+        let scan = button("story-scan", if state.loaded { "刷新目录" } else { "读取剧情目录" },
+            !state.loaded, !state.busy && installed)
             .on_click(cx.listener(|ui, _, _, cx| ui.story_request(None, cx)));
         if !state.loaded {
-            return card(cx, "剧情阅读", "从本机游戏目录读取剧情，不登录也不修改游戏。")
-                .child(self.render_game_source(cx)).child(status).child(scan);
+            return card(cx, "本机剧情", "从游戏目录读取，无需登录，不修改游戏。")
+                .when(has_status, |panel| panel.child(status))
+                .when(installed, |panel| panel.child(div().flex().child(scan)))
+                .child(self.render_game_source(cx));
         }
         let query = state.query.read(cx).value().trim().to_lowercase();
         let activity = state.activity.as_ref().filter(|(_, name)| name.trim().to_lowercase() == query);
@@ -295,8 +300,8 @@ impl Desktop {
         const PAGE: usize = 24;
         let pages = matches.len().div_ceil(PAGE).max(1);
         let page = state.page.min(pages - 1);
-        let count = if query.trim().is_empty() { format!("共 {} 篇", state.entries.len()) }
-            else { format!("筛选出 {} 篇", matches.len()) };
+        let count = if pages > 1 { format!("{} 篇 · 第 {} / {pages} 页", matches.len(), page + 1) }
+            else { format!("{} 篇", matches.len()) };
         let list = div().flex().flex_col().gap_1()
             .children(matches.is_empty().then(|| div().text_sm().child(if state.entries.is_empty() {
                 "本机未找到可读取的剧情，请检查游戏安装或更新资源后刷新。"
@@ -316,19 +321,21 @@ impl Desktop {
                     }))
             }));
         div().flex().flex_col().gap_3()
-            .child(crate::window::page_title("剧情目录")).child(status)
+            .when(has_status, |panel| panel.child(status))
             .when_some(state.notice.as_ref(), |panel, msg| panel.child(div().text_sm().text_color(p.warning).child(msg.clone())))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_1().min_w(px(150.)).child(Input::new(&state.query).w_full()
                     .rounded_full().h(px(44.)).px_4().prefix(glyph("icons/search.svg", p.accent, 20.))))
-                .child(scan).child(button("story-source", "游戏安装", false, true)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx)))))
+                .child(scan))
             .child(bounded_results(("story-results", page), list))
             .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(div().flex_1().text_sm().text_color(p.muted).child(format!("{count} · 第 {} / {pages} 页", page + 1)))
+                .child(div().flex_grow().text_sm().text_color(p.muted).child(count))
+                .child(button("story-source", "游戏安装", false, true).ghost()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
+                .when(pages > 1, |bar| bar
                 .child(button("story-prev", "上一页", false, page > 0).on_click(
                     cx.listener(move |ui, _, _, cx| { ui.stories.page = page.saturating_sub(1); cx.notify(); })))
                 .child(button("story-next", "下一页", false, page + 1 < pages).on_click(
-                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page + 1; cx.notify(); }))))
+                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page + 1; cx.notify(); })))))
     }
 }

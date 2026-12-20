@@ -280,64 +280,72 @@ impl Desktop {
         let input = self.value(Field::GameDir, cx);
         let busy = self.tasks.busy();
         let snapshot = state.snapshot.as_ref().filter(|_| state.source.as_deref() == Some(input.as_str()));
-        let mut panel = card(cx, if logs { "客户端日志" } else { "客户端状态" },
-            "只读快照。读取不会重启游戏、启用插件或发出游戏业务请求。")
-            .child(button("refresh-client-live", "读取状态与日志", true, !busy)
+        let title = if logs { "客户端日志" } else { "客户端状态" };
+        let action = match (logs, snapshot.is_some()) {
+            (_, true) => "刷新",
+            (true, _) => "读取日志",
+            _ => "读取状态",
+        };
+        let mut panel = card(cx, title, if snapshot.is_some() { "" } else if logs {
+            "只读取本机的脱敏日志。"
+        } else { "查看当前游戏进程、场景和连接状态。" });
+        let mut controls = div().flex().flex_wrap().items_center().gap_2()
+            .child(button("refresh-client-live", action, true, !busy)
                 .on_click(cx.listener(|ui, _, _, cx| ui.refresh_client_live(cx))));
         let Some(snap) = snapshot else {
-            return panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(
-                if busy && self.tasks.origin == Some(Page::Client) { "正在读取…" } else { "点击读取可查看当前进程、场景以及日志。" },
-            ));
+            return panel.child(controls)
+                .when(busy && self.tasks.origin == Some(Page::Client), |d| d.child("正在读取…"));
         };
         if !logs {
-        let process = if snap.running {
-            format!("游戏进程运行中 · PID {}", snap.pid.unwrap_or(0))
-        } else { "未确认有正在运行的客户端".into() };
-        panel = panel.child(format!("{process} · PC {} · 采样 {}", snap.version.as_deref().unwrap_or("未知"), snap.sampled_at));
-        if snap.runtime.state == "ready" {
-            panel = panel.child(format!("场景　{}", snap.runtime.scene.as_deref().filter(|s| !s.is_empty()).unwrap_or("未知")));
-            if let Some(c) = &snap.runtime.connection {
-                let mode = if c.remote == Some(true) { "第三方服" } else if c.enabled == Some(true) { "本机私服" } else { "私服桥接未启用" };
-                let status = if c.synced == Some(true) { "已同步" } else if c.ready == Some(true) { "已就绪，未同步" } else { "未就绪" };
-                panel = panel.child(format!("连接　{mode} · {} · {}", if c.enabled == Some(true) { status } else { "不是官服登录状态" },
-                    c.phase.as_deref().unwrap_or("阶段未知")));
-                if c.enabled == Some(true) {
-                    if let Some(endpoint) = &c.endpoint { panel = panel.child(endpoint.clone()); }
-                    if let Some(err) = c.error.as_ref().filter(|s| !s.is_empty()) { panel = panel.child(format!("连接错误　{err}")); }
+            panel = panel.child(controls);
+            let process = if snap.running {
+                format!("游戏进程运行中 · PID {}", snap.pid.unwrap_or(0))
+            } else { "未确认有正在运行的客户端".into() };
+            panel = panel.child(format!("{process} · PC {} · 采样 {}", snap.version.as_deref().unwrap_or("未知"), snap.sampled_at));
+            if snap.runtime.state == "ready" {
+                panel = panel.child(format!("场景　{}", snap.runtime.scene.as_deref().filter(|s| !s.is_empty()).unwrap_or("未知")));
+                if let Some(c) = &snap.runtime.connection {
+                    let mode = if c.remote == Some(true) { "第三方服" } else if c.enabled == Some(true) { "本机私服" } else { "私服桥接未启用" };
+                    let status = if c.synced == Some(true) { "已同步" } else if c.ready == Some(true) { "已就绪，未同步" } else { "未就绪" };
+                    panel = panel.child(format!("连接　{mode} · {} · {}", if c.enabled == Some(true) { status } else { "不是官服登录状态" },
+                        c.phase.as_deref().unwrap_or("阶段未知")));
+                    if c.enabled == Some(true) {
+                        if let Some(endpoint) = &c.endpoint { panel = panel.child(endpoint.clone()); }
+                        if let Some(err) = c.error.as_ref().filter(|s| !s.is_empty()) { panel = panel.child(format!("连接错误　{err}")); }
+                    }
                 }
+                if let Some(b) = &snap.runtime.battle {
+                    let phase = if b.finished == Some(true) { "已结束" } else if b.paused == Some(true) { "已暂停" } else { "局内" };
+                    let seconds = b.seconds.map(|n| format!("{n:.1} 秒")).unwrap_or_else(|| "时间未知".into());
+                    panel = panel.child(format!("战斗　{phase} · {seconds} · 帧 {}", b.frame.map(|n| n.to_string()).unwrap_or_else(|| "未知".into())));
+                }
+            } else if let Some(reason) = &snap.runtime.reason {
+                panel = panel.child(reason.clone());
             }
-            if let Some(b) = &snap.runtime.battle {
-                let phase = if b.finished == Some(true) { "已结束" } else if b.paused == Some(true) { "已暂停" } else { "局内" };
-                let seconds = b.seconds.map(|n| format!("{n:.1} 秒")).unwrap_or_else(|| "时间未知".into());
-                panel = panel.child(format!("战斗　{phase} · {seconds} · 帧 {}", b.frame.map(|n| n.to_string()).unwrap_or_else(|| "未知".into())));
-            }
-        } else if let Some(reason) = &snap.runtime.reason {
-            panel = panel.child(reason.clone());
+            return panel;
         }
-        return panel;
-        }
-        panel = panel.child(button("client-log-problems",
-            if state.problems_only { "仅警告/错误 · 开" } else { "仅警告/错误 · 关" }, false, true)
-            .on_click(cx.listener(|ui, _, _, cx| { ui.client_live.problems_only = !ui.client_live.problems_only; cx.notify(); })));
         let chosen = snap.logs.iter().find(|log| log.id == self.client_log_source).or(snap.logs.first());
-        if let Some(log) = chosen {
-            panel = panel.child(secondary_menu("client-log-source-menu", format!("{} ▾", log.label),
+        let Some(log) = chosen else { return panel.child(controls).child("暂无日志。"); };
+        controls = controls
+            .child(secondary_menu("client-log-source-menu", log.label.clone(),
                 snap.logs.iter().map(|log| (log.id.clone(), log.label.clone(), true)).collect(),
                 Some(log.id.clone()), cx,
-                |ui, id, _, _| { ui.client_log_source = id; }));
-        }
-        panel.when_some(chosen, |view, log| {
+                |ui, id, _, _| { ui.client_log_source = id; }))
+            .child(button("client-log-problems", if state.problems_only { "显示全部" } else { "只看警告和错误" }, false, true)
+                .on_click(cx.listener(|ui, _, _, cx| { ui.client_live.problems_only = !ui.client_live.problems_only; cx.notify(); })));
+        {
             let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || crate::log_view::is_problem(line)).collect();
             let copy = lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n");
-            view.child(div().text_sm().text_color(self.appearance.palette().muted).child(format!("{}{}", log.info,
-                log.updated.as_ref().map(|t| format!(" · 更新 {t}")).unwrap_or_default())))
-                .when(!copy.is_empty(), |view| view.child(button("copy-client-log", "复制当前脱敏日志", false, true)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))))
+            panel.child(controls.when(!copy.is_empty(), |row| row.child(
+                button("copy-client-log", "复制脱敏日志", false, true)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))))))
+                .child(div().text_sm().text_color(self.appearance.palette().muted).child(format!("{}{}", log.info,
+                    log.updated.as_ref().map(|t| format!(" · 更新 {t}")).unwrap_or_default())))
                 .when(log.available, |view| {
                     view.child(div().id("client-log-content").max_h(px(350.)).overflow_y_scroll().bg(self.appearance.palette().surface).rounded_md().p_3().flex().flex_col().gap_1()
                         .when(lines.is_empty(), |d| d.child(if state.problems_only { "此快照未匹配到警告或错误。" } else { "这份日志没有可显示的内容。" }))
                         .children(lines.into_iter().map(|line| crate::log_view::row(line.clone(), self.appearance.palette()))))
                 })
-        })
+        }
     }
 }

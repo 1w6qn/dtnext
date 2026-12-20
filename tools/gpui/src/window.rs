@@ -227,6 +227,53 @@ impl Desktop {
     }
 
     pub(crate) fn appearance_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::appearance::Appearance;
+        let p = self.appearance.palette();
+        let custom = matches!(self.appearance, Appearance::Custom(_));
+        card(cx, "界面主题", "")
+            .child(
+                div().flex().flex_wrap().gap_2().children(
+                    Appearance::OPTIONS
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (label, theme))| {
+                            let active = self.appearance == theme;
+                            let sample = theme.palette();
+                            Button::new(("appearance", i))
+                                .ghost().h(px(64.)).px_4().rounded(px(20.)).bg(sample.surface)
+                                .when(active, |b| b.border_2().border_color(p.accent))
+                                .child(div().flex().items_center().gap_1()
+                                    .children([sample.primary, sample.secondary_container, sample.tertiary_container]
+                                        .map(|color| div().size(px(16.)).rounded_full().bg(color))))
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(sample.text).child(label))
+                                .when(active, |b| b.child(crate::game_ui::glyph("icons/check.svg", sample.accent, 18.)))
+                                .on_click(cx.listener(move |ui, _, window, cx| {
+                                    ui.theme_feedback = None;
+                                    ui.theme_editor = false;
+                                    ui.apply_appearance(theme, window, cx);
+                                }))
+                        }),
+                ),
+            )
+            .child(div().flex().flex_wrap().gap_2().items_center()
+                .child(button("edit-theme", if self.theme_editor { "收起配色" } else { "自定义配色" }, false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        ui.theme_editor = !ui.theme_editor;
+                        cx.notify();
+                    })))
+                .when(custom, |row| row.child(div().text_sm().text_color(p.accent).child("正在使用自定义配色"))))
+            .when(self.theme_editor, |d| d.child(self.theme_controls(cx)))
+            .when(self.appearance_error, |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.warning)
+                        .child("主题已切换，但未能保存当前选择。"),
+                )
+            })
+    }
+
+    fn theme_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::appearance::{self, Appearance, CustomColors};
         let p = self.appearance.palette();
         let fields = [
@@ -248,42 +295,7 @@ impl Desktop {
             }
             _ => None,
         };
-        card(cx, "界面主题", "可使用预设，也可保存一套自定义颜色。")
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    Appearance::OPTIONS
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (label, theme))| {
-                            let active = self.appearance == theme;
-                            let sample = theme.palette();
-                            Button::new(("appearance", i))
-                                .ghost().h(px(64.)).px_4().rounded(px(20.)).bg(sample.surface)
-                                .when(active, |b| b.border_2().border_color(p.accent))
-                                .child(div().flex().items_center().gap_1()
-                                    .children([sample.primary, sample.secondary_container, sample.tertiary_container]
-                                        .map(|color| div().size(px(16.)).rounded_full().bg(color))))
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(sample.text).child(label))
-                                .when(active, |b| b.child(crate::game_ui::glyph("icons/check.svg", sample.accent, 18.)))
-                                .on_click(cx.listener(move |ui, _, window, cx| {
-                                    ui.theme_feedback = None;
-                                    ui.apply_appearance(theme, window, cx);
-                                }))
-                        }),
-                ),
-            )
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(p.border)
-                    .pt_3()
-                    .text_sm()
-                    .child(if matches!(self.appearance, Appearance::Custom(_)) {
-                        "自定义 · 当前使用"
-                    } else {
-                        "自定义"
-                    }),
-            )
+        div().flex().flex_col().gap_3().border_t_1().border_color(p.border).pt_3()
             .child(
                 div()
                     .flex()
@@ -360,14 +372,6 @@ impl Desktop {
             ))
             .when_some(self.theme_feedback.as_ref(), |d, text| {
                 d.child(div().text_sm().text_color(p.warning).child(text.clone()))
-            })
-            .when(self.appearance_error, |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.warning)
-                        .child("主题已切换，但未能保存当前选择。"),
-                )
             })
     }
 

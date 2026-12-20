@@ -55,6 +55,7 @@ pub(crate) struct OfficialPage {
     replay: Option<Value>,
     feedback: Option<String>,
     auto_sync: AutoSync,
+    account_options: bool,
     show_legacy: bool,
     pending_read: bool,
     copy_issue: Option<(String, &'static str)>,
@@ -94,6 +95,7 @@ impl OfficialPage {
             replay: None,
             feedback: None,
             auto_sync: AutoSync::default(),
+            account_options: false,
             show_legacy: false,
             pending_read: false,
             copy_issue: None,
@@ -257,6 +259,7 @@ impl Desktop {
                 self.official.auto_sync.stop();
                 self.official.auto_sync.last_success = None;
                 self.official.session = None;
+                self.official.account_options = false;
                 self.official.account = None;
                 self.official.pools = None;
                 self.official.replay = None;
@@ -457,6 +460,7 @@ impl Desktop {
         self.official.pending_read = false;
         self.official.hide_legacy();
         if account_changed || value["kind"] == "login" {
+            self.official.account_options = false;
             self.official.pools = None;
             self.official.replay = None;
             self.official.clear_password = true;
@@ -618,91 +622,101 @@ impl Desktop {
             },
         );
         let view = div().flex().flex_col().gap_3().child(nav);
-        let view = view.when(matches!(tab, OfficialTab::Account | OfficialTab::Save), |v|
-            v.child(self.render_snapshot_sources(cx)));
-        if tab == OfficialTab::Account {
-            let mut login = card(cx, "先用原客户端", "扫码或短信登录请在官方客户端内完成。当前没有受支持的登录结果传回接口，桌面端不读取客户端凭据。")
-                .child(div().flex().flex_wrap().gap_2()
-                    .when(!self.management_only, |row| row.child(
-                        button("official-go-launch", "切到官服启动页", !signed_in, !busy)
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                if ui.tasks.busy() || ui.block_squad_exit("切换到官服", cx) { return; }
-                                ui.select_launch_target(crate::pages::remote_launch::LaunchTarget::Official, cx);
-                                ui.navigate(Page::Launch, cx);
-                            }))))
-                    .child(button("official-pick-file", "已有存档 JSON，去预览", false, !busy)
-                        .on_click(cx.listener(|ui, _, window, cx| {
-                            if ui.tasks.busy() || ui.block_squad_exit("进入备份与导入", cx) { return; }
-                            ui.saves.invalidate_backup_preview();
-                            ui.saves.import_file.update(cx, |field,cx| field.set_value(String::new(), window, cx));
-                            ui.saves.preset_import();
-                            ui.navigate(Page::Backups, cx);
-                        })))
-                    .when(signed_in, |row| row.child(
-                        button("official-refresh", "刷新只读快照", true, !busy)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.official_refresh(cx))))
-                        .child(button("official-sign-out", "退出并移除本机快照", false, !busy)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.official_sign_out(cx)))))
-                    .child(button("official-more", if self.official.show_legacy { "收起兼容入口" } else { "其他读取方式" }, false, !busy)
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            if ui.official.show_legacy { ui.official.hide_legacy(); }
-                            else { ui.official.show_legacy = true; }
-                            cx.notify();
-                        }))));
-            if self.official.show_legacy {
-                let ready = !self.value(Field::OfficialPhone, cx).is_empty()
-                    && !self
-                        .field(Field::OfficialPassword)
-                        .read(cx)
-                        .value()
-                        .is_empty();
-
-                login = login.child(div().text_sm().text_color(p.muted)
-                    .child("旧版兼容读取器 · 与官方客户端登录相互独立，仅在你主动使用时读取。"))
-                    .child(self.row("手机号", Field::OfficialPhone, None, cx))
-                    .child(self.row("密码", Field::OfficialPassword, None, cx))
-                    .child(button("official-login", "登录并只读获取快照", false, !busy && ready)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.official_login(cx))));
-            }
-            login = login.child(match &self.official.session {
-                Some(session) => div().text_sm().child(format!(
-                    "本机登录记录 {} · 客户端 {} · 资源 {} · 上次登录 {}",
-                    masked_uid(&session.uid),
-                    session.client,
-                    session.assets,
-                    time_label(session.logged_in_at)
-                )),
-                None => div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("桌面未关联账号。查看官网寻访记录或预览已有存档不需要在这里登录。"),
-            });
-            if let Some(feedback) = &self.official.feedback {
-                login = login.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.warning)
-                        .child(feedback.clone()),
-                );
-            }
-
-            return view.child(login);
-        }
-
-        let blocked = || card(cx, "需要账号数据", if signed_in {
-            "检测到本机登录记录，请到「账号」刷新快照以核对有效性。"
-        } else { "这里需要官服只读快照。已有存档文件可直接去预览。" })
-            .child(button("official-back-account","前往账号",true,true)
-                .on_click(cx.listener(|ui, _, _, cx| { ui.official.tab=OfficialTab::Account; cx.notify(); })));
         let view = view.when_some(self.official.feedback.as_ref(), |d, feedback|
             d.child(div().text_sm().text_color(p.warning).child(feedback.clone())));
+        let file = button("official-pick-file", "预览已有存档 JSON", false, !busy)
+            .on_click(cx.listener(|ui, _, window, cx| {
+                if ui.tasks.busy() || ui.block_squad_exit("进入备份与导入", cx) { return; }
+                ui.saves.invalidate_backup_preview();
+                ui.saves.import_file.update(cx, |field, cx| field.set_value(String::new(), window, cx));
+                ui.saves.preset_import();
+                ui.navigate(Page::Backups, cx);
+            }));
+        if tab == OfficialTab::Account {
+            let mut panel = if let Some(session) = &self.official.session {
+                let sync = &self.official.auto_sync;
+                let last = sync.last_success.map(|time| format!("最近读取 {}", time_label(time)))
+                    .unwrap_or_else(|| "本次打开后尚未读取，请刷新快照。".into());
+                card(cx, format!("官服 · {}", masked_uid(&session.uid)), last)
+                    .when_some(sync.notice.as_ref(), |panel, notice| {
+                        panel.child(div().text_sm().text_color(p.warning).child(notice.clone()))
+                    })
+                    .child(div().flex().flex_wrap().gap_2()
+                        .child(button("official-refresh", "刷新只读快照", true, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.official_refresh(cx))))
+                        .child(button("official-options", if self.official.account_options {
+                            "收起账号管理"
+                        } else { "账号管理" }, false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.official.account_options = !ui.official.account_options;
+                                if !ui.official.account_options { ui.official.hide_legacy(); }
+                                cx.notify();
+                            }))))
+                    .child(div().text_sm().text_color(p.muted)
+                        .child("刷新仅更新官服快照，不会覆盖私服存档。"))
+            } else {
+                card(cx, "官服登录", "扫码或短信登录请使用官方客户端。桌面端不会读取客户端凭据，也无法接收登录结果。")
+            };
+            if signed_in && !self.official.account_options {
+                return view.child(panel);
+            }
+            let more = button("official-more", if self.official.show_legacy {
+                "收起兼容登录"
+            } else { "兼容登录" }, false, !busy).on_click(cx.listener(|ui, _, _, cx| {
+                if ui.official.show_legacy { ui.official.hide_legacy(); }
+                else { ui.official.show_legacy = true; }
+                cx.notify();
+            }));
+            panel = panel.child(div().flex().flex_wrap().gap_2()
+                .when(!self.management_only, |row| row.child(
+                    button("official-go-launch", "打开官服启动页", !signed_in, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            if ui.tasks.busy() || ui.block_squad_exit("切换到官服", cx) { return; }
+                            ui.select_launch_target(crate::pages::remote_launch::LaunchTarget::Official, cx);
+                            ui.navigate(Page::Launch, cx);
+                        }))))
+                .child(file)
+                .child(more));
+            if self.official.show_legacy {
+                let ready = !self.value(Field::OfficialPhone, cx).is_empty()
+                    && !self.field(Field::OfficialPassword).read(cx).value().is_empty();
+                panel = panel.child(div().flex().flex_col().gap_2().max_w(px(560.))
+                    .child(div().text_sm().text_color(p.muted)
+                        .child("兼容读取器独立于官方客户端。仅在主动登录时读取，密码只用于本次登录。"))
+                    .child(self.row("手机号", Field::OfficialPhone, None, cx))
+                    .child(self.row("密码", Field::OfficialPassword, None, cx))
+                    .child(div().flex().child(button("official-login", "登录并读取快照", true, !busy && ready)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.official_login(cx))))));
+            }
+            return view.child(panel.when_some(self.official.session.as_ref(), |panel, session| {
+                panel.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().flex_grow().text_xs().text_color(p.muted).child(format!(
+                        "上次登录 {} · 客户端 {} · 资源 {}",
+                        time_label(session.logged_in_at), session.client, session.assets
+                    )))
+                    .child(button("official-sign-out", "退出并移除本机快照", false, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.official_sign_out(cx)))))
+            }));
+        }
+
+        let blocked = || card(cx, "需要官服快照", if signed_in {
+            "已有本机登录记录，请刷新快照以核对有效性。"
+        } else { "请先到「账号」使用兼容登录读取快照。" })
+            .child(div().flex().flex_wrap().gap_2()
+                .child(button("official-back-account", if signed_in { "刷新只读快照" } else { "前往账号" },
+                    true, !signed_in || !busy)
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        if signed_in { ui.official_refresh(cx); }
+                        else { ui.official.tab = OfficialTab::Account; cx.notify(); }
+                    })))
+                .when(tab == OfficialTab::Save, |row| row.child(file)));
         if tab == OfficialTab::Sync {
             return view.child(if signed_in { self.render_official_auto_sync(cx) } else { blocked() });
         }
         let view = view.when(tab == OfficialTab::Gacha, |v| v.child(card(
             cx,
-            "外部查询 · 官服网页",
-            "近 90 天是查询窗口，不是完整历史。更早记录未知，最近 30 分钟可能延迟。网页结果不会并入本机或导入记录。",
+            "官服寻访记录",
+            "官网仅可查询近 90 天记录，最近 30 分钟可能延迟。查询结果不会并入本机或导入记录。",
         )
         .child(
             button("official-gacha-history", "查询官服寻访记录 ↗", true, true)
@@ -714,6 +728,7 @@ impl Desktop {
         };
 
         if tab == OfficialTab::Save {
+            let view = view.child(self.render_snapshot_sources(cx));
             let stats = account
                 .get("account")
                 .cloned()
@@ -721,7 +736,7 @@ impl Desktop {
             let save = card(
                 cx,
                 "官服存档",
-                "整档写入本机私服的一个 UID。导入前先退出游戏，覆盖时会自动备份；预览与确认沿用「备份与导入」页。",
+                "导入前请退出游戏。在「备份与导入」预览并确认后，整档写入本机私服的一个 UID，覆盖前会自动备份。",
             )
             .child(
                 div()
@@ -782,7 +797,7 @@ impl Desktop {
         if tab == OfficialTab::Gacha {
             let pools = card(
                 cx,
-                "官服同步 · 卡池计数快照",
+                "卡池计数快照",
                 "仅列本次同步的前 6 个卡池，保障计数只适用对应池的规则，不是逐抽记录，也不预测下次六星。",
             );
             let pools = match account["gacha"].as_array() {
@@ -826,6 +841,7 @@ impl Desktop {
             let pools = pools.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         button("official-pools", "导出当前卡池详情", true, !busy)
@@ -861,6 +877,7 @@ impl Desktop {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap_2()
                 .child(button("official-replay", "导出录像", true, !busy).on_click(
                     cx.listener(|this, _, _, cx| this.official_replay(cx)),

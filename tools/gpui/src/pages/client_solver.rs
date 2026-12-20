@@ -2,10 +2,10 @@ mod practice;
 use std::{io::Write, path::{Path, PathBuf}, process::Stdio, time::{Duration, SystemTime}};
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, ParentElement, Styled, div};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
 use serde::Deserialize;
 
-use crate::{Desktop, Field, Page, backend, window::{button, card}};
+use crate::{Desktop, Field, Page, backend, window::{button, card, choice, menu_with_trigger}};
 
 #[derive(Default)]
 pub(crate) struct Ui {
@@ -261,43 +261,52 @@ impl Desktop {
             "已识别游戏客户端 · 尚未发起任务".into()
         };
         let selected_speed = ui.speed.unwrap_or(4);
-        let mut speeds = div().flex().flex_wrap().gap_2().items_center().child("倍速");
-        for (speed, id) in [(2, "client-speed-2"), (4, "client-speed-4"), (8, "client-speed-8"),
-            (16, "client-speed-16"), (32, "client-speed-32")] {
-            let label = if speed == selected_speed { format!("✓ {speed}×") } else { format!("{speed}×") };
-            speeds = speeds.child(button(id, label, speed == selected_speed,
-                !active && !ui.busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.client_solver.speed = Some(speed);
-                    cx.notify();
-                })));
+        let colors = self.appearance.palette();
+        let mut out = card(cx, "客户端演习 · 测试版",
+            "开始等待后，请在游戏中手动进入对应演习。复验沿用本局倍速。")
+            .child(div().flex().flex_wrap().gap_2().items_center()
+                .rounded(px(18.)).px_4().py_3().bg(colors.secondary_container)
+                .child(div().text_sm().text_color(colors.on_secondary_container).child(detail))
+                .when(!connected, |bar| bar.child(
+                    button("client-solve-launch", "前往启动游戏", false, !ui.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Launch, cx)))))
+                .when(connected, |bar| bar.child(
+                    button("client-solve-check", "刷新进度", false, !ui.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Status, cx)))))
+                .when(connected && (active || ui.error.is_some()), |bar| bar.child(
+                    button("client-solve-stop", "停止", false, !ui.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Stop, cx))))));
+        if !active {
+            let stage = self.row("关卡", Field::Stage, None, cx);
+            let speeds = menu_with_trigger(
+                button("client-speed", format!("倍速 {selected_speed}×"), false, !ui.busy),
+                [2, 4, 8, 16, 32].into_iter().map(|speed| (speed, format!("{speed}×"), !ui.busy)).collect(),
+                Some(selected_speed),
+                cx,
+                |this, speed, _, _| this.client_solver.speed = Some(speed),
+            );
+            out = out.child(stage)
+                .child(div().flex().flex_wrap().gap_2().items_center()
+                    .child(speeds)
+                    .child(choice(button("client-solve-difficulty",
+                        if ui.hard { "突袭" } else { "普通" }, false, !ui.busy), ui.hard, cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.client_solver.hard = !this.client_solver.hard;
+                            cx.notify();
+                        })))
+                    .child(choice(button("client-solve-skip",
+                        if ui.skip_story { "已开启跳过剧情" } else { "跳过可跳剧情" }, false, !ui.busy), ui.skip_story, cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.client_solver.skip_story = !this.client_solver.skip_story;
+                            cx.notify();
+                        }))))
+                .when(selected_speed > 4, |page| page.child(div().text_sm().text_color(colors.warning)
+                    .child("高倍速可能错过操作时机，遇到问题请降低倍速。")))
+                .child(div().text_sm().text_color(colors.muted)
+                    .child("请启用「战斗」插件，停用 MAA、战斗时间线、训练及随机序列编辑。"))
+                .child(button("client-solve-start", "开始等待演习", true, connected && !ui.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Start, cx))));
         }
-        let mut out = card(cx, "客户端演习求解 · 测试版",
-           "选择关卡并开始等待，再在游戏里进入该关演习。不会自动开战；复验沿用本局倍速。")
-        .child("演习前启用「战斗」插件，停用 MAA、战斗时间线、训练及随机序列编辑。")
-        .child(self.row("关卡", Field::Stage, None, cx))
-        .child(speeds)
-        .child("高倍速可能错过操作时机；遇到问题可改用较低倍速重新演习。")
-        .child(div().flex().flex_wrap().gap_2()
-            .child(button("client-solve-difficulty", if ui.hard { "突袭" } else { "普通" }, false, !active && !ui.busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.client_solver.hard = !this.client_solver.hard;
-                    cx.notify();
-                })))
-            .child(button("client-solve-skip", if ui.skip_story { "跳过可跳剧情：开" } else { "跳过可跳剧情：关" },
-                false, !active && !ui.busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.client_solver.skip_story = !this.client_solver.skip_story;
-                    cx.notify();
-                }))))
-        .child(div().flex().flex_wrap().gap_2()
-            .child(button("client-solve-start", "开始等待演习", true, connected && !active && !ui.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Start, cx))))
-            .child(button("client-solve-check", "刷新进度", false, connected && !ui.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Status, cx))))
-            .child(button("client-solve-stop", "停止", false, connected && !ui.busy && (active || ui.error.is_some()))
-                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Stop, cx)))))
-        .child(detail);
         if state.is_some_and(|s| s.can_verify == Some(true)) {
             out = out.child(div().flex().flex_wrap().gap_2()
                 .child(button("client-solve-verify", format!("{}× 复验", state.and_then(|s| s.requested_speed).unwrap_or(2)), false, connected && !ui.busy)

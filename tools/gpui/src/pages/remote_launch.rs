@@ -342,12 +342,12 @@ impl Desktop {
                         )
                 }),
             );
-        let mut view = card(
-            cx,
-            "服务器配置",
-            "选好服务器后，回到「游戏」启动客户端。",
-        )
-        .child(list);
+        let mut view = match model.editing {
+            Some(Editor::New) => card(cx, "添加第三方服", ""),
+            Some(Editor::Edit(_)) => card(cx, "编辑服务器", ""),
+            None => card(cx, "服务器列表", "选中后，在启动页进入该服务器。")
+                .child(list),
+        };
         if model.editing.is_some() {
             view = view
                 .child(self.row("显示名称", Field::RemoteName, None, cx))
@@ -420,7 +420,7 @@ impl Desktop {
                     button(
                         "profile-add",
                         "添加第三方服",
-                        false,
+                        true,
                         idle && model.custom.len() < LIMIT,
                     )
                     .on_click(cx.listener(|ui, _, w, cx| ui.edit_connection(Editor::New, w, cx))),

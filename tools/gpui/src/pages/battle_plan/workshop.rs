@@ -470,7 +470,12 @@ impl Desktop {
                     .outline()
                     .on_click(cx.listener(|ui, _, _, cx| ui.run_again(None, None, cx))),
             )
-            .child(secondary_menu(
+            .child(
+                button("plan-recheck", if comparing { "复验改稿" } else { "复验主解" }, false, ready)
+                    .small()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.start_battle_plan(true, cx))),
+            )
+            .when(comparing, |tools| tools.child(secondary_menu(
                 "workshop-sort",
                 ui.comparison.label(),
                 [Criterion::Manual, Criterion::Operators, Criterion::Training]
@@ -480,7 +485,7 @@ impl Desktop {
                 Some(ui.comparison),
                 cx,
                 |ui, criterion, _, cx| ui.change_criterion(criterion, cx),
-            ));
+            )));
         if comparing {
             tools = tools
                 .child(
@@ -502,7 +507,7 @@ impl Desktop {
             if comparing {
                 "改稿待选"
             } else {
-                "只留一份主解"
+                "当前主解"
             }
         )))
         .child(tools)

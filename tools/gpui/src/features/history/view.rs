@@ -72,8 +72,9 @@ impl Desktop {
                             .child(div().w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(row.name().to_owned()))
                             .child(div().w_full().truncate().text_xs().text_color(p.muted)
                                 .child(format!("{dates} · {}", row.kind_label())))
-                            .child(div().rounded_full().px_2().py_1().text_xs()
-                                .bg(bg).text_color(text).child(state.label())),
+                            .when(!matches!(state, Readiness::Unknown), |d| d.child(
+                                div().rounded_full().px_2().py_1().text_xs()
+                                    .bg(bg).text_color(text).child(state.label()))),
                     ),
             )
             .on_click(cx.listener(move |ui, _, _, cx| {
@@ -227,7 +228,7 @@ impl Desktop {
             } else {
                 ("尚未取得活动目录。", "读取目录")
             };
-            let action = button("history-load", label, false, true)
+            let action = button("history-load", label, true, true)
                 .on_click(cx.listener(|ui, _, _, cx| ui.load_history_catalog(cx)));
             return card(cx, "历史活动", message.to_owned()).child(div().flex().child(action));
         };
@@ -277,7 +278,20 @@ impl Desktop {
                 Some(cache_filter), cx, |ui, value, _, _| {
                     ui.history.cache.filter = value;
                     ui.history.page = 0;
-                }))
+                }));
+        let active = [
+            category.map(|kind| kind.label().to_owned()),
+            edition.map(|_| edition_title.to_owned()),
+            year.map(|y| format!("{y} 年")),
+            cache_filter.map(|state| state.label().to_owned()),
+        ].into_iter().flatten().collect::<Vec<_>>();
+        let toolbar = div().flex().flex_wrap().items_center().gap_2()
+            .child(button("history-filter-toggle", if self.history.show_filters {
+                "收起筛选"
+            } else { "筛选" }, false, true).on_click(cx.listener(|ui, _, _, cx| {
+                ui.history.show_filters = !ui.history.show_filters;
+                cx.notify();
+            })))
             .when(filtered, |bar| bar.child(button("history-clear-filters", "清除筛选", false, true)
                 .on_click(cx.listener(|ui, _, window, cx| {
                     ui.history.category = None;
@@ -296,24 +310,27 @@ impl Desktop {
         let ids = matches.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE)
             .map(|row| row.id.clone()).collect::<Vec<_>>();
         let cache = &self.history.cache;
-        let filters = filters.child(button("history-card-check",
+        let check = button("history-card-check",
             if cache.checking { "正在检查本页…" } else { "检查本页缓存" },
             false, !cache.checking && !ids.is_empty() && !self.tasks.busy())
-            .on_click(cx.listener(move |ui, _, _, cx| ui.check_history_cards(&ids, cx))));
+            .on_click(cx.listener(move |ui, _, _, cx| ui.check_history_cards(&ids, cx)));
         let count = if filtered {
             format!("匹配 {} / {} 个期次", matches.len(), rows.len())
         } else {
             format!("共 {} 个期次", rows.len())
         };
         let view = div().w_full().min_w_0().flex().flex_col().gap_3()
-            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
-                .child(page_title("历史活动"))
-                .child(div().text_sm().px_3().py_1().rounded_full().bg(p.selected).text_color(p.text).child(count)))
-            .child(div().flex().flex_col().gap_3().p_4().rounded(px(20.)).bg(p.panel)
-                .child(self.row("搜索活动", Field::HistorySearch, None, cx))
-                .child(filters)
-                .child(div().text_xs().text_color(p.muted).child(
-                    "按当前槽的预检结果排序。已就绪仅指活动期清单通过、文件尺寸相符，不代表客户端验收或已解锁。"))
+            .child(div().flex().flex_col().gap_2().p_3().rounded(px(20.)).bg(p.panel)
+                .child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().flex_1().min_w(px(220.)).child(self.row("搜索活动", Field::HistorySearch, None, cx)))
+                    .child(toolbar))
+                .when(self.history.show_filters, |panel| panel.child(filters))
+                .when(!self.history.show_filters && !active.is_empty(), |panel| {
+                    panel.child(div().text_sm().text_color(p.muted).child(active.join(" · ")))
+                })
+                .when(!cache.entries.is_empty() || cache_filter.is_some(), |panel| panel.child(
+                    div().text_xs().text_color(p.muted).child(
+                        "按当前槽预检结果排序。已就绪仅表示清单通过、文件尺寸相符，不保证可玩或已解锁。")))
                 .when(cache.failed > 0, |bar| bar.child(div().text_sm().text_color(p.warning)
                     .child(format!("{} 个期次无法完成预检，请进入详情检查。", cache.failed)))));
         if matches.is_empty() {
@@ -330,8 +347,11 @@ impl Desktop {
                 matches.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate()
                     .map(|(i, row)| self.activity_button(("history-result", i), row, row.battle_dates(), cx)),
             ));
-        view.child(results).when(pages > 1, |view| view.child(
-            div().flex().items_center().justify_end().gap_3()
+        view.child(results).child(
+            div().flex().flex_wrap().items_center().gap_2()
+                .child(div().flex_grow().text_sm().text_color(p.muted).child(count))
+                .child(check)
+                .when(pages > 1, |bar| bar
                 .child(button("history-prev", "上一页", false, page > 0)
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         ui.history.page = page.saturating_sub(1);
@@ -342,8 +362,8 @@ impl Desktop {
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         ui.history.page = (page + 1).min(pages - 1);
                         cx.notify();
-                    }))),
-        ))
+                    })))),
+        )
     }
 
     fn history_detail(&self, row: &Activity, cx: &mut Context<Self>) -> Div {
@@ -368,10 +388,6 @@ impl Desktop {
             .when(has_rewards, |d| d.child(div().text_sm().child(format!(
                 "领奖截止　{}（北京时间）", date(row.reward_end, "%Y-%m-%d %H:%M")
             ))));
-        let mut view = div().w_full().max_w(px(680.)).min_w_0().flex().flex_col().gap_3()
-            .child(div().min_w_0().flex().items_center().gap_4().p_5()
-                .bg(p.tertiary_container).text_color(p.on_tertiary_container)
-                .rounded(px(24.)).child(cover).child(heading));
         let choice = |id: &'static str, label: &'static str, selected, enabled| {
             button(id, label, false, enabled).ghost()
                 .selected(selected)
@@ -379,24 +395,28 @@ impl Desktop {
         };
         let id = row.id.clone();
         let title = row.name().to_owned();
-        view = view.child(div().flex().flex_wrap().gap_2().items_center()
-            .child(button("history-read-story", "只看剧情", false, !busy && !self.story_busy())
-                .on_click(cx.listener(move |ui, _, window, cx| {
-                    ui.open_activity_story(&id, &title, window, cx);
-                })))
-            .child(div().text_sm().text_color(p.muted).child("从本机读取，不开副本、不改存档。")));
+        let story = button("history-read-story", "只看剧情", false, !busy && !self.story_busy())
+            .tooltip("从本机读取，不开副本、不改存档。")
+            .on_click(cx.listener(move |ui, _, window, cx| {
+                ui.open_activity_story(&id, &title, window, cx);
+            }));
+        let mut view = div().w_full().max_w(px(680.)).min_w_0().flex().flex_col().gap_3()
+            .child(div().min_w_0().flex().flex_wrap().items_center().gap_3().p_4()
+                .bg(p.tertiary_container).text_color(p.on_tertiary_container)
+                .rounded(px(24.)).child(cover).child(heading.min_w(px(168.))).child(story));
         let mut phases = div().flex().flex_wrap().gap_2();
         for (id, title, phase) in [
             ("history-resume", "自动续接", Phase::Resume),
             ("history-day", "指定作战日", Phase::Day),
-            ("history-rewards", if has_rewards { "领奖期" } else { "无独立领奖期" }, Phase::Rewards),
+            ("history-rewards", "领奖期", Phase::Rewards),
         ] {
+            if phase == Phase::Rewards && !has_rewards { continue; }
             phases = phases.child(
                 choice(
                     id,
                     title,
                     self.history.phase == phase,
-                    !busy && (phase != Phase::Rewards || has_rewards),
+                    !busy,
                 )
                 .on_click(cx.listener(move |this, _, win, cx| {
                     if phase == Phase::Day && this.history.phase != phase {

@@ -224,31 +224,40 @@ impl Desktop {
     }
 
     pub(super) fn render_recovery(&self, cx: &mut Context<Self>) -> Div {
-        let slot = self.profiles.active();
+        if let Some(error) = &self.profile_error {
+            return card(cx, "无法打开存档库", error.clone());
+        }
+        let Some(slot) = self.profiles.active_slot() else {
+            return card(cx, "未选择存档", "请先在「我的存档」新建或选择存档。")
+                .child(div().flex().child(button("recovery-open-saves", "我的存档", true, !self.tasks.busy())
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx)))));
+        };
         let selected = self.saves.recovery.slot == slot.id;
         let entries = &self.saves.recovery.entries;
         let read = selected
             .then(|| entries.get(self.saves.recovery.selected))
             .flatten();
-        let available = !self.tasks.busy()
-            && self.profile_error.is_none()
-            && self.service.is_none()
-            && self.connections.target == LaunchTarget::Local;
+        let local = self.connections.target == LaunchTarget::Local;
+        let available = !self.tasks.busy() && self.service.is_none() && local;
         let mut panel = card(
             cx,
-            "停服备份与测试恢复",
-            format!(
-                "{} · 只处理本机玩家 1。停服快照不含未提交日志；测试恢复不覆盖原档。",
-                slot.name
-            ),
+            "本机存档快照",
+            "仅备份本机玩家 1 已提交的进度。恢复会创建新副本，保留原档。",
         )
+        .when(!local, |panel| {
+            panel.child(div().flex().flex_wrap().items_center().gap_2()
+                .child("请先切回本机私服。")
+                .when(!self.management_only, |row| row.child(
+                    button("recovery-launch", "前往启动页", false, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))))))
+        })
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    button("backup-committed", "备份已提交快照", true, available)
+                    button("backup-committed", "创建备份", read.is_none(), available)
                         .on_click(cx.listener(|ui, _, _, cx| ui.recover("create", cx))),
                 )
                 .child(
@@ -260,7 +269,7 @@ impl Desktop {
             let package = entry.package_hash.as_deref();
             let matches = package.is_some() && self.recovery_package() == package;
             let hint = match package {
-                None => "该历史快照没有可验证的原包指纹。仅保留备份，不猜测资源。".to_owned(),
+                None => "快照缺少原包指纹，无法恢复。".to_owned(),
                 Some(hash) if !matches => format!("待切回内容包 {hash}"),
                 Some(hash) => format!(
                     "内容包已匹配 · {}{}",
@@ -298,7 +307,7 @@ impl Desktop {
                             button(
                                 "stage-backup-copy",
                                 "恢复到新副本",
-                                false,
+                                matches && self.saves.recovery.trial.is_none(),
                                 available && matches,
                             )
                             .on_click(cx.listener(|ui, _, _, cx| ui.recover("stage", cx))),

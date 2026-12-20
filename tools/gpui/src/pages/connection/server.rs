@@ -305,9 +305,10 @@ impl Desktop {
                     let name = self.profiles.slots.iter().find(|s| &s.id == slot)
                         .map_or("未收录", |s| s.name.as_str());
                     let matching = self.profiles.active().id == *slot && self.release().is_ok_and(|r| r.id == *release);
-                    body = body.child(div().text_sm().child(format!("只读查看 · {name} · {slot} · 版本 {}", release.chars().take(12).collect::<String>())))
+                    body = body.child(div().text_sm().child(format!("存档 · {name}　版本 · {}", release.chars().take(12).collect::<String>())))
                         .child(div().flex().flex_wrap().gap_2()
-                            .child(button("reconnect-host", "接回此档服务", false, matching && !self.tasks.busy())
+                            .child(button("reconnect-host", "接回此档服务", true, matching && !self.tasks.busy())
+                                .tooltip(format!("存档 ID · {slot}"))
                                 .on_click(cx.listener(|ui, _, _, cx| ui.reconnect_hosted_server(cx))))
                             .when(!matching, |row| row.child(div().text_sm().text_color(p.warning)
                                 .child("请先选择此档和对应资源，不会自动切换。"))));
@@ -320,9 +321,6 @@ impl Desktop {
     }
 
     pub(crate) fn render_server(&self, cx: &mut Context<Self>) -> Div {
-        let p = self.appearance.palette();
-        let service = self.service.as_ref();
-        let busy = self.tasks.busy();
         let tab = self.server_page.tab;
         let panel = match tab {
             ServerTab::Overview => self.render_server_overview(cx),
@@ -330,148 +328,53 @@ impl Desktop {
             ServerTab::Logs => self.render_server_logs(cx),
             ServerTab::Diagnostics => self.render_server_diagnostics(cx),
         };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w(px(0.))
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w(px(125.)).text_xl().child("服务端"))
-                    .child(
-                        button(
-                            "service",
-                            if service.is_some() {
-                                "停服前核对"
-                            } else {
-                                "启动本机服务"
-                            },
-                            true,
-                            !busy
-                                && service.is_none_or(|s| !s.stopping)
-                                && (service.is_some()
-                                    || (self.external_server.is_none()
-                                        && self.server_watch.discovery != Discovery::Searching
-                                        && self.releases.get(self.selected).is_some())),
-                        )
-                        .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))),
-                    )
-                    .child(
-                        button(
-                            "server-health",
-                            "检查健康",
-                            false,
-                            !busy && service.is_some_and(|s| !s.stopping),
-                        )
-                        .on_click(
-                            cx.listener(|ui, _, _, cx| ui.inspect_server("overview", None, cx)),
-                        ),
-                    )
-                    .when(service.is_none(), |row| row.child(
-                        button("server-refresh", "重新查找", false, self.server_watch.discovery != Discovery::Searching)
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                            ui.server_watch.selected = None;
-                            ui.find_existing_server(cx);
-                        })),
-                    )),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child(if self.server_watch.discovery == Discovery::Searching {
-                        "正在查找本机服务…".into()
-                    } else if self.external_server.is_some() && self.service.is_none() {
-                        self.service_status.clone()
-                    } else { self.service_status.clone() }),
-            )
-            .child(self.instance_options(cx))
+        div().flex().flex_col().min_w_0().gap_3()
             .child(page_tabs(ServerTab::ALL, tab, true, cx, Self::select_server_tab))
-            .child(
-                div()
-                    .id(("server-panel", tab as usize))
-                    .w_full()
-                    .min_w(px(0.))
-                    .child(panel),
-            )
+            .child(div().id(("server-panel", tab as usize)).w_full().min_w_0().child(panel))
     }
 
     fn render_server_overview(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
-        let idle = service.is_none() && !self.tasks.busy();
-        let profile = &self.profiles.active().name;
-        let summary = div().flex().flex_wrap().gap_2();
-        let summary = if let Some(s) = service {
-            summary
-                .child(crate::visual::badge(
-                    p,
-                    "服务进程",
-                    s.id().to_string(),
-                    p.text,
-                ))
-                .child(crate::visual::badge(
-                    p,
-                    "游戏端口",
-                    s.game_port.to_string(),
-                    p.text,
-                ))
-                .child(crate::visual::badge(
-                    p,
-                    "管理端口",
-                    s.manage_port.to_string(),
-                    p.text,
-                ))
-        } else if self.server_watch.discovery == Discovery::Searching {
-            summary
-        } else if let Some((external, _)) = &self.external_server {
-            summary
-                .child(crate::visual::badge(p, "服务进程", external.pid.to_string(), p.text))
-                .child(crate::visual::badge(p, "本窗口权限", "只读接入", p.muted))
-        } else {
-            summary
-                .child(crate::visual::badge(p, "下次启动档位", profile, p.accent))
-                .child(crate::visual::badge(
-                    p,
-                    "存档管理",
-                    if self.allow_save_writes {
-                        "可写"
-                    } else {
-                        "只读"
-                    },
-                    p.text,
-                ))
-        };
-        card(cx, "本机服务", "关闭桌面端不会停止本机服务。接回同档同版本的实例后，可单独确认停服。")
-            .child(self.render_local_status_details())
+        let busy = self.tasks.busy();
+        let idle = service.is_none() && !busy;
+        let searching = self.server_watch.discovery == Discovery::Searching;
+        let external = self.external_server.is_some() && service.is_none();
+        let checking_stop = self.server_page.stop_preview.as_ref().is_some_and(|request|
+            service.is_some_and(|s| !s.stopping && s.id() == request.pid));
+        let (state, color) = self.local_status_label();
+        let can_start = idle && !searching && !external && self.releases.get(self.selected).is_some();
+        let can_stop = !busy && service.is_some_and(|s| !s.stopping);
+        let summary = div().flex().flex_wrap().items_center().gap_2()
+            .child(crate::visual::badge(p, "状态", state, color))
+            .when(!external && !searching, |row| row.child(crate::visual::badge(
+                p, if service.is_some() { "存档" } else { "下次启动" }, &self.profiles.active().name, p.accent,
+            )))
+            .when(external, |row| row.child(crate::visual::badge(p, "本窗口权限", "只读接入", p.muted)))
+            .when(!external && !searching && service.is_none(), |row| row.child(crate::visual::badge(
+                p, "存档管理", if self.allow_save_writes { "可写" } else { "只读" }, p.text,
+            )));
+        let controls = div().flex().flex_wrap().items_center().gap_2()
+            .child(button("service", if service.is_some() { "停服前核对" } else { "启动本机服务" },
+                true, can_start || can_stop)
+                .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))))
+            .when(service.is_some(), |row| row.child(
+                button("server-health", "检查健康", false, can_stop)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.inspect_server("overview", None, cx)))));
+        card(cx, "本机服务", if service.is_some() { "关闭桌面端后，服务仍会运行。" } else { "" })
             .child(summary)
-            .when_some(service, |d, s| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child(path_text(&s.work)),
-                )
-            })
-            .when(service.is_none() && self.external_server.is_none(), |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .child(self.releases.get(self.selected).map_or_else(
-                            || "尚未准备本机资源。".to_owned(),
-                            |r| format!("下次启动资源 · PC {} / {}", r.client, r.assets),
-                        )),
-                )
-            })
-            .child(
-                div()
+            .when(!external && !searching && service.is_none(), |d| d.child(
+                div().text_sm().child(self.releases.get(self.selected).map_or_else(
+                    || "请先准备本机资源。".to_owned(),
+                    |r| format!("下次启动资源 · PC {} / {}", r.client, r.assets),
+                ))))
+            .when(!searching && !self.service_status.is_empty(), |d| d.child(
+                div().text_sm().text_color(p.muted).child(self.service_status.clone())))
+            .when(!checking_stop && !external, |d| d.child(controls))
+            .when(checking_stop || service.is_none() && !searching
+                && (external || !self.server_watch.choices.is_empty()), |d| d.child(self.instance_options(cx)))
+            .when(!checking_stop, |d| d.child(
+                div().border_t_1().border_color(p.border.opacity(0.35)).pt_3()
                     .flex()
                     .flex_wrap()
                     .gap_2()
@@ -497,11 +400,17 @@ impl Desktop {
                                 })),
                         )
                     })
-                    .child(
+                    .when(service.is_none(), |row| row.child(
+                        button("server-rescan", "重新查找", false, !searching)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.server_watch.selected = None;
+                                ui.find_existing_server(cx);
+                            }))))
+                    .when(idle, |row| row.child(
                         button("server-resources", "管理本机资源", false, idle)
                             .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))),
-                    ),
-            )
+                    )),
+            ))
     }
 
     fn render_server_logs(&self, cx: &mut Context<Self>) -> Div {
@@ -580,6 +489,14 @@ impl Desktop {
             .flex()
             .flex_col()
             .gap_2()
+            .child(card(cx, "运行信息", "")
+                .child(self.render_local_status_details())
+                .when_some(self.service.as_ref(), |d, s| d.child(
+                    div().text_sm().text_color(self.appearance.palette().muted)
+                        .child(format!("进程 {} · {}", s.id(), path_text(&s.work)))))
+                .when_some(self.external_server.as_ref().filter(|_| self.service.is_none()), |d, (server, _)| {
+                    d.child(div().text_sm().child(format!("进程 {} · 只读接入", server.pid)))
+                }))
             .child(self.render_inspection(cx))
             .when(
                 self.service.as_ref().is_some_and(|s| !s.stopping)

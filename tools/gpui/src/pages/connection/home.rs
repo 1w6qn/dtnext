@@ -217,11 +217,6 @@ impl Desktop {
                         .when(actionable, |d| d.text_color(p.on_primary)).child(action))
                     .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
             )
-            .when(local && self.profile_error.is_none() && self.profiles.active_slot().is_some(), |row| row.child(
-                button("launch-save-overview", "存档详情", false, true).ghost().h(px(42.)).text_color(p.accent)
-                    .tooltip(self.profiles.active().summary())
-                    .child(glyph("game-ui/forward.svg", p.accent, 16.))
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Status, cx)))))
             .when(bridge_install, |row| row.child(
                 button("launch-install-bridge", "安装客户端桥", false, actionable)
                     .on_click(cx.listener(|ui, _, _, cx| ui.bridge_action("install", cx))),
@@ -255,14 +250,6 @@ impl Desktop {
                 .child(buttons)
                 .child(div().flex().flex_col().min_w_0().gap_1()
                     .child(feedback)
-                    .child(div().flex().child(
-                        button("launch-checks", if self.launch.checks_open { "收起启动检查" } else { "查看启动检查" }, false, true)
-                            .small().ghost().px_0().text_color(p.accent)
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.launch.checks_open = !ui.launch.checks_open;
-                                cx.notify();
-                            })),
-                    ))
                     .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
                         d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
                             .child(self.launch.status.clone()))
@@ -278,7 +265,20 @@ impl Desktop {
                 })
                 .when_some(self.launch_preview_error(), |d, error| {
                     d.child(div().text_sm().text_color(p.danger).child(error))
-                }));
+                })
+                .child(div().flex().flex_wrap().items_center().gap_4()
+                    .when(local && self.profile_error.is_none() && self.profiles.active_slot().is_some(), |row| row.child(
+                        button("launch-save-overview", "存档详情", false, true).small().ghost().px_0().text_color(p.accent)
+                            .tooltip(self.profiles.active().summary())
+                            .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Status, cx)))))
+                    .child(
+                        button("launch-checks", if self.launch.checks_open { "收起启动检查" } else { "查看启动检查" }, false, true)
+                            .small().ghost().px_0().text_color(p.accent)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.launch.checks_open = !ui.launch.checks_open;
+                                cx.notify();
+                            })),
+                    )));
         let play = div().flex().flex_col().min_w_0().gap_3()
             .child(hero)
             .when(self.launch.checks_open, |d| d.child(self.launch_checks(client, local, next, cx)));

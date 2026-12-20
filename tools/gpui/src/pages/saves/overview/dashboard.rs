@@ -24,10 +24,7 @@ impl Desktop {
                 .child(glyph("game-ui/story.svg", p.accent, 20.))
                 .child(format!("主线  {stage}")))
             .child(stamina)
-            .child(div().flex().flex_wrap().gap_2().text_xs().text_color(p.muted)
-                .child(source)
-                .when_some(v.read_at.as_ref().filter(|_| v.source != "template"), |row, stamp|
-                    row.child(format!("读取于 {}", stamp.format("%H:%M:%S")))));
+            .child(div().text_xs().text_color(p.muted).child(source));
         let wallet = div().grid().grid_cols(self.workspace.columns(144., 2)).gap_1()
             .rounded(px(20.)).overflow_hidden().children([
                 ("龙门币", v.gold, p.secondary_container, p.on_secondary_container),
@@ -40,9 +37,9 @@ impl Desktop {
                     .child(div().text_sm().child(title))
                     .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(number(amount)))
             }));
-        let status = div().rounded(px(24.)).bg(p.panel).p_5()
-            .grid().grid_cols(self.workspace.columns(328., 2)).gap_5()
-            .child(player).child(wallet);
+        let status = div().flex().flex_col().gap_3().rounded(px(24.)).bg(p.panel).p_4()
+            .child(div().grid().grid_cols(self.workspace.columns(328., 2)).gap_4()
+                .child(player).child(wallet));
         let stat = |value: Option<usize>, unit: &str| value.map_or_else(|| "未读取".into(), |n| format!("{n} {unit}"));
         let stats = [
             ("overview-operators", Tab::Operators, "干员", "game-ui/operator.svg", stat(v.operator_count, "名")),
@@ -50,18 +47,18 @@ impl Desktop {
             ("overview-squads", Tab::Squads, "编队", "game-ui/friends.svg", stat(v.squads.as_ref().map(Vec::len), "支队伍")),
             ("overview-recordings", Tab::Replays, "录像", "game-ui/replay.svg", stat(v.replays.as_ref().map(Vec::len), "条记录")),
         ];
-        let columns = if self.workspace.columns(180., 4) >= 4 { 4 } else { self.workspace.columns(140., 2) };
-        let mut rows = div().flex().flex_col().min_w_0().gap_4().child(status)
-            .child(div().grid().grid_cols(columns).gap_2().children(stats.map(|(id, tab, title, icon, count)| {
-                Button::new(id).ghost().compact().w_full().min_w_0().h_auto().py_3().px_3()
-                    .rounded(px(20.)).bg(p.panel).justify_start()
-                    .child(div().flex().items_center().justify_center().size(px(40.))
-                        .rounded_full().bg(p.selected).child(glyph(icon, p.accent, 22.)))
-                    .child(div().flex().flex_col().items_start()
-                        .child(div().text_base().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_sm().text_color(p.muted).child(count)))
+        let columns = if self.workspace.columns(188., 4) == 4 { 4 } else { self.workspace.columns(174., 2) };
+        let totals = div().grid().grid_cols(columns).gap_1()
+            .children(stats.map(|(id, tab, title, icon, count)| {
+                Button::new(id).ghost().compact().w_full().min_w_0().h_auto().py_2().px_2()
+                    .rounded(px(16.)).justify_start()
+                    .child(glyph(icon, p.accent, 20.))
+                    .child(div().flex().flex_wrap().items_center().min_w_0().gap_1().text_sm()
+                        .child(div().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_color(p.muted).child(count)))
                     .on_click(cx.listener(move |ui, _, _, cx| ui.open_save_section(tab, cx)))
-            })));
+            }));
+        let mut rows = div().flex().flex_col().min_w_0().gap_4().child(status.child(totals));
         let revision = lib.display_revision();
         let cap = self.workspace.columns(110., 8);
         if !v.operators.is_empty() {

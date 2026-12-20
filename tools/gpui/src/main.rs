@@ -106,6 +106,7 @@ struct Desktop {
     appearance_error: bool,
     custom_theme_inputs: [Entity<InputState>; 4],
     theme_feedback: Option<String>,
+    theme_editor: bool,
     repo: PathBuf,
     management_only: bool,
     page: Page,
@@ -213,6 +214,7 @@ impl Desktop {
             custom_theme_inputs: [custom.background, custom.panel, custom.text, custom.accent]
                 .map(|color| input(window, cx, "#RRGGBB", format!("#{color:06X}"))),
             theme_feedback: None,
+            theme_editor: false,
             connections: pages::remote_launch::Connections::load(&repo),
             official: pages::official::OfficialPage::new(&repo, window, cx),
             stories: pages::story::Stories::new(window, cx),

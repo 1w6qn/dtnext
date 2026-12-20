@@ -136,7 +136,7 @@ impl Desktop {
         card(
             cx,
             "自动同步官服快照",
-            "仅在桌面应用开启时运行，只更新官服只读快照；不会覆盖任何私服存档。",
+            "仅在桌面端运行期间更新官服快照，不覆盖私服存档。同步失败会暂停。",
         )
         .child(
             div()
@@ -144,18 +144,19 @@ impl Desktop {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .children(INTERVALS.iter().enumerate().map(|(i, minutes)| {
+                .when(running, |row| row.child(format!("每 {} 分钟同步一次", INTERVALS[sync.index])))
+                .when(!running, |row| row.children(INTERVALS.iter().enumerate().map(|(i, minutes)| {
                     let item =
                         Button::new(("official-sync-interval", i)).label(format!("{minutes} 分钟"));
                     let item = crate::window::choice(item, sync.index == i, cx);
                     use gpui_component::Disableable;
-                    item.disabled(running || sync.reading).on_click(cx.listener(
+                    item.disabled(sync.reading).on_click(cx.listener(
                         move |ui, _, _, cx| {
                             ui.official.auto_sync.index = i;
                             cx.notify();
                         },
                     ))
-                }))
+                })))
                 .child(
                     button(
                         "toggle-official-sync",
@@ -179,7 +180,7 @@ impl Desktop {
                 } else if sync.reading {
                     "已停止后续同步，本次读取正在结束…"
                 } else if running {
-                    "运行中；有其他任务时等待。"
+                    "有其他任务时将等待。"
                 } else {
                     "自动同步已关闭。"
                 }),

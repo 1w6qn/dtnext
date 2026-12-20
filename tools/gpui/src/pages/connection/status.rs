@@ -68,7 +68,7 @@ impl Desktop {
                 match discovered {
                     Ok((server, probe, sample)) if probe.alive() => {
                         ui.local_status = Status::new(State::Stopped);
-                        ui.service_status = "发现已有实例 · 只读查看".into();
+                        ui.service_status.clear();
                         ui.server_watch.discovery = Discovery::Idle;
                         ui.external_server = Some((server, sample));
                         Some(probe)
@@ -122,7 +122,7 @@ impl Desktop {
             .filter(|s| s.checked.elapsed().as_secs() < 10)
     }
 
-    fn local_status_label(&self) -> (&'static str, gpui::Hsla) {
+    pub(super) fn local_status_label(&self) -> (&'static str, gpui::Hsla) {
         let p = self.appearance.palette();
         if self.service.is_none() {
             if let Some(notice) = self.server_watch.discovery.notice() {
