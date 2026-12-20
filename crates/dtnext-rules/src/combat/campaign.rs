@@ -658,37 +658,6 @@ pub fn accrue_campaign_result(
     Ok(fee)
 }
 
-pub fn accrue_kills_with_sweep(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-    kills: i64,
-    eligible_for_sweep: bool,
-) -> Result<i64, RuleError> {
-    let kind = validate_campaign_stage(state, package, now, stage_id)?;
-    accrue_campaign_result(
-        state,
-        package,
-        now,
-        stage_id,
-        kind,
-        kills,
-        eligible_for_sweep,
-    )
-}
-
-/// 无本次助战/代理信息的调用保守地只更新突破纪录，不开放扫荡纪录。
-pub fn accrue_kills(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-    kills: i64,
-) -> Result<i64, RuleError> {
-    accrue_kills_with_sweep(state, package, now, stage_id, kills, false)
-}
-
 pub fn break_reward(
     state: &mut PlayerState,
     package: &Package,

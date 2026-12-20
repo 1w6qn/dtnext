@@ -102,7 +102,7 @@ impl ShardWorker {
             let items =
                 dtnext_rules::claim_mainline_clue_rewards(&mut player.player, package, now, ids)
                     .map_err(ShardError::from)?;
-            let items = PlayerWorker::granted_items_json(&items)?;
+            let items = serde_json::to_vec(&items)?;
             let part = player.take_delta_part();
             Ok(ShardReply::plain(response::mainline_clue_rewards_body(
                 &items,
@@ -253,7 +253,7 @@ impl ShardWorker {
                     activity_id,
                 )
                 .map_err(ShardError::from)?;
-                let items = PlayerWorker::granted_items_json(&items)?;
+                let items = serde_json::to_vec(&items)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply::plain(response::retro_pass_reward_body(&items, part.as_bytes())))
             },

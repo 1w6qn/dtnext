@@ -129,6 +129,14 @@ pub fn decrypt_is_cheat(is_cheat: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+pub fn empty_battle_finish() -> Value {
+    json!({
+        "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
+        "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
+        "diamondMaterialRewards": [], "furnitureRewards": [],
+    })
+}
+
 pub fn report_fields(report: &Value) -> (String, i64, i64) {
     let battle_id = report
         .get("battleId")

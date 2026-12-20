@@ -1,12 +1,9 @@
 //! `[总长度 u32 BE][MainID u32 BE][SubID u64 BE][载荷]`。总长度包含帧头。
 //! 载荷由调用方按消息解释。心跳时间戳和部分玩法消息的序号前缀属于载荷。
 
-use std::future::poll_fn;
 use std::io;
-use std::pin::Pin;
-use std::task::Poll;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const HEADER_LEN: usize = 16;
 /// 含帧头的双向帧长上限，沿用 DoctorateTs `session/server.ts` 的接收上限。
@@ -25,11 +22,9 @@ pub struct Frame {
 pub async fn read_frame<R: AsyncRead + Unpin + ?Sized>(
     reader: &mut R,
 ) -> io::Result<Option<Frame>> {
-    let mut length = [0; 4];
-    if !read_exact(reader, &mut length, true).await? {
+    let Some(length) = crate::frame::read_length(reader).await? else {
         return Ok(None);
-    }
-    let length = u32::from_be_bytes(length) as usize;
+    };
     if !(HEADER_LEN..=MAX_FRAME_LEN).contains(&length) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -38,10 +33,10 @@ pub async fn read_frame<R: AsyncRead + Unpin + ?Sized>(
     }
 
     let mut ids = [0; HEADER_LEN - 4];
-    read_exact(reader, &mut ids, false).await?;
+    reader.read_exact(&mut ids).await?;
     let (main_id, sub_id) = ids.split_at(4);
     let mut body = vec![0; length - HEADER_LEN];
-    read_exact(reader, &mut body, false).await?;
+    reader.read_exact(&mut body).await?;
     Ok(Some(Frame {
         main_id: u32::from_be_bytes(main_id.try_into().unwrap()),
         sub_id: u64::from_be_bytes(sub_id.try_into().unwrap()),
@@ -69,54 +64,8 @@ pub async fn write_frame<W: AsyncWrite + Unpin + ?Sized>(
     header[..4].copy_from_slice(&length.to_be_bytes());
     header[4..8].copy_from_slice(&main_id.to_be_bytes());
     header[8..].copy_from_slice(&sub_id.to_be_bytes());
-    write_all(writer, &header).await?;
-    write_all(writer, body).await
-}
-
-// 直接使用 Tokio 的 I/O trait，沿用工作区现有 feature。
-async fn read_exact<R: AsyncRead + Unpin + ?Sized>(
-    reader: &mut R,
-    mut remaining: &mut [u8],
-    mut allow_eof: bool,
-) -> io::Result<bool> {
-    while !remaining.is_empty() {
-        let read = poll_fn(|cx| {
-            let mut buf = ReadBuf::new(remaining);
-            std::task::ready!(Pin::new(&mut *reader).poll_read(cx, &mut buf))?;
-            Poll::Ready(Ok::<_, io::Error>(buf.filled().len()))
-        })
-        .await?;
-        if read == 0 {
-            return if allow_eof {
-                Ok(false)
-            } else {
-                Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "truncated ArkHub frame",
-                ))
-            };
-        }
-        remaining = &mut remaining[read..];
-        allow_eof = false;
-    }
-    Ok(true)
-}
-
-async fn write_all<W: AsyncWrite + Unpin + ?Sized>(
-    writer: &mut W,
-    mut remaining: &[u8],
-) -> io::Result<()> {
-    while !remaining.is_empty() {
-        let written = poll_fn(|cx| Pin::new(&mut *writer).poll_write(cx, remaining)).await?;
-        if written == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "failed to write ArkHub frame",
-            ));
-        }
-        remaining = &remaining[written..];
-    }
-    Ok(())
+    writer.write_all(&header).await?;
+    writer.write_all(body).await
 }
 
 const MAX_FIELD_NUMBER: u32 = (1 << 29) - 1;

@@ -1,21 +1,15 @@
 use anyhow::{Context, Result, ensure};
-use chrono::Utc;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use tempfile::NamedTempFile;
 
-pub(crate) fn digest(path: &Path) -> Result<(u64, String)> {
-    let mut hasher = Sha256::new();
-    let size = io::copy(&mut File::open(path)?, &mut hasher)?;
-    Ok((size, format!("{:x}", hasher.finalize())))
-}
+pub(crate) use crate::version_stamp::digest;
 
 fn source() -> (Option<String>, bool) {
     let git = |args: &[&str]| -> Option<String> {
@@ -45,16 +39,10 @@ fn source() -> (Option<String>, bool) {
 }
 
 fn stamp(id: &str, path: &Path, version: &str, commit: Option<&str>, dirty: bool) -> Result<()> {
-    let (size, sha256) = digest(path)?;
-    let data = json!({
-        "schema":1,"id":id,"sha256":sha256,"size":size,"version":version,
-        "commit":commit,"dirty":dirty,"builtAt":Utc::now().to_rfc3339()
-    });
-    let store = Path::new("run/native-gpui/tool-versions/stamps").join(id);
-    fs::create_dir_all(&store)?;
-    let mut sidecar = path.as_os_str().to_owned();
-    sidecar.push(".version.json");
-    for dest in [store.join(format!("{sha256}.json")), PathBuf::from(sidecar)] {
+    let (data, [stamp, sidecar]) =
+        crate::version_stamp::local(Path::new("."), id, path, version, commit, dirty)?;
+    fs::create_dir_all(stamp.parent().context("缺少版本目录")?)?;
+    for dest in [stamp, sidecar] {
         let mut file = NamedTempFile::new_in(dest.parent().context("缺少产物目录")?)?;
         writeln!(file, "{data}")?;
         file.persist(dest)?;

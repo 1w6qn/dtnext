@@ -2,7 +2,7 @@ pub mod auth;
 pub mod backend;
 pub mod client;
 mod catalog;
-pub mod http;
+mod http;
 pub mod session;
 pub mod token;
 
@@ -12,6 +12,7 @@ pub use backend::{
     ShardStat,
 };
 pub use catalog::{Catalog, CatalogEntry};
+pub use http::serve;
 pub use session::{Role, Sessions};
 pub use token::TokenFile;
 
@@ -23,9 +24,7 @@ pub struct ManageContext<B: Backend> {
     pub token: TokenFile,
     pub started: Instant,
     pub sessions: Sessions,
-    pub readonly: bool,
     pub version: String,
-    pub console: bool,
     pub catalog: Catalog,
     /// 摘要由服务启动时装配，仅在已鉴权的概览返回。
     pub runtime_resources: Option<serde_json::Value>,
@@ -42,17 +41,13 @@ impl<B: Backend> ManageContext<B> {
         token: TokenFile,
         version: String,
     ) -> Self {
-        let readonly = cfg.readonly;
-        let console = cfg.enable_console;
         Self {
             cfg,
             backend,
             token,
             started: Instant::now(),
             sessions: Sessions::default(),
-            readonly,
             version,
-            console,
             catalog: Catalog::default(),
             runtime_resources: None,
             runtime_ap_regeneration: serde_json::Value::Null,
@@ -64,12 +59,4 @@ impl<B: Backend> ManageContext<B> {
     pub fn uptime_secs(&self) -> u64 {
         self.started.elapsed().as_secs()
     }
-}
-
-pub async fn serve<B: Backend + 'static>(
-    addr: String,
-    ctx: ManageContext<B>,
-    shutdown: tokio::sync::oneshot::Receiver<()>,
-) -> std::io::Result<()> {
-    http::serve(addr, ctx, shutdown).await
 }

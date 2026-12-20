@@ -88,7 +88,7 @@ impl ShardWorker {
                 changed = outcome.changed,
                 "recalRune gainSeasonReward"
             );
-            let items = Self::granted_items_json(&outcome.items)?;
+            let items = serde_json::to_vec(&outcome.items)?;
             Ok(ShardReply::plain(response::recal_rune_gain_season_reward_body(
                 &items,
                 part.as_bytes(),

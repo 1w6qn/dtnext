@@ -43,7 +43,7 @@ pub(super) fn prepare(
         "测试时钟不能连接正式账号或支付服务");
     ensure!(loopback(listen) && [
         &cfg.arkhub_listen, &cfg.autochess_listen, &cfg.enemy_duel_listen,
-        &cfg.multiplay_listen, &cfg.multiplay_v3_listen, &cfg.admin_listen, &cfg.manage.listen,
+        &cfg.multiplay_listen, &cfg.multiplay_v3_listen, &cfg.manage.listen,
     ].into_iter().flatten().all(|addr| loopback(addr)),
         "测试时钟仅允许独立本机回环实例，不能监听外部地址");
     ensure!(std::env::var_os("DTNEXT_LOG_FILE").is_none(),
@@ -80,8 +80,6 @@ pub(super) fn prepare(
     cfg.log_dir = Some(path("players"));
     cfg.config_path = Some(path("config.redb"));
     cfg.social_path = Some(path("social.redb"));
-    cfg.pay_orders_path = Some(path("orders.json"));
-    cfg.mail_path = Some(path("mails.json"));
     // Never open a normal management token or launch a content updater from an isolated test.
     cfg.manage.token_file = Some(path("admin-token"));
     cfg.manage.lua_console_write = false;

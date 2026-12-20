@@ -10,6 +10,14 @@ pub use outbox::{Delivery, Preparation, Work};
 
 use std::path::Path;
 
+use rand::{rngs::OsRng, RngCore};
+
+pub fn random_token() -> String {
+    let mut bytes = [0_u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    format!("{:032x}", u128::from_be_bytes(bytes))
+}
+
 #[derive(Default)]
 pub struct Service {
     pub lobby: lobby::Lobby,

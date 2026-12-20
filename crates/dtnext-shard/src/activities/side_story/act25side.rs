@@ -26,8 +26,8 @@ impl ShardWorker {
                     },
                     Command::Harvest => |out, delta| {
                         Ok(response::act25side_harvest_body(
-                            &Self::granted_items_json(&out.items)?,
-                            &Self::granted_items_json(&out.additional_items)?,
+                            &serde_json::to_vec(&out.items)?,
+                            &serde_json::to_vec(&out.additional_items)?,
                             delta,
                         ))
                     },
@@ -36,7 +36,7 @@ impl ShardWorker {
                     }
                     Command::FinishInvestigation(_) => |out, delta| {
                         Ok(response::act25side_finish_investigation_body(
-                            &Self::granted_items_json(&out.items)?,
+                            &serde_json::to_vec(&out.items)?,
                             delta,
                         ))
                     },

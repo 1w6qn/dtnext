@@ -41,8 +41,21 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
     }
 }
 
-fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> Result<(), RuleError> {
-    state.set_value(&["checkIn"], Value::Object(map.clone()))?;
+const REFRESH_DAY: &[&str] = &["checkIn", "refreshDay"];
+
+pub(crate) fn refresh_day(state: &mut PlayerState) -> Option<i64> {
+    ext_get_i64(state, REFRESH_DAY)
+}
+
+fn commit_day(
+    state: &mut PlayerState,
+    mut prepared: PlayerState,
+    map: Map<String, Value>,
+    day: i64,
+) -> Result<(), RuleError> {
+    prepared.set_value(&["checkIn"], Value::Object(map))?;
+    ext_set_i64(&mut prepared, REFRESH_DAY, day)?;
+    *state = prepared;
     Ok(())
 }
 
@@ -118,20 +131,18 @@ fn prepare_day(
     group_id: &str,
 ) -> Result<(Map<String, Value>, i64, bool), RuleError> {
     let mut map = read_partition(state);
-    let legacy_marker = map.remove("checkInRefreshDay");
-    let legacy_day = legacy_marker.as_ref().and_then(Value::as_i64);
-    let stored_day = ext_get_i64(state, &["checkIn", "refreshDay"]).or(legacy_day);
+    let stored_day = refresh_day(state);
     let day = crate::reset::game_day_key(now);
     if stored_day.is_some_and(|stored| stored > day) {
         return Err(RuleError::bad_request("签到时间早于已记录的游戏日"));
     }
-    let mut changed = legacy_marker.is_some() || stored_day != Some(day);
+    let mut changed = stored_day != Some(day);
     let stored_group = map
         .get("checkInGroupId")
         .and_then(Value::as_str)
         .unwrap_or("");
     if stored_group != group_id {
-        // 旧档可能尚无本服刷新锚；也不能让未来签到组在时钟回拨后重新领取旧月。
+        // 防止时钟回拨后重复领取上个月的奖励。
         if package
             .record(CHECKIN_TABLE, CHECKIN_GROUPS, stored_group)
             .and_then(|record| record.i64("SignStartTime"))
@@ -167,10 +178,8 @@ pub fn refresh_daily(
         return Ok(());
     };
     if changed {
-        let mut prepared = state.fork();
-        write_partition(&mut prepared, &map)?;
-        ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
-        *state = prepared;
+        let prepared = state.fork();
+        commit_day(state, prepared, map, day)?;
     }
     Ok(())
 }
@@ -186,10 +195,8 @@ pub fn check_in(
 
     if int_of(&map, "canCheckIn") != 1 {
         if changed {
-            let mut prepared = state.fork();
-            write_partition(&mut prepared, &map)?;
-            ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
-            *state = prepared;
+            let prepared = state.fork();
+            commit_day(state, prepared, map, day)?;
         }
         return Ok(CheckInOutcome {
             changed,
@@ -197,8 +204,7 @@ pub fn check_in(
         });
     }
 
-    // 修复旧版月切遗留的 -1，但不把越界进度钳到最后一档重复发奖。
-    let index = int_of(&map, "checkInRewardIndex").max(0);
+    let index = int_of(&map, "checkInRewardIndex");
     let item = usize::try_from(index)
         .ok()
         .and_then(|index| group.list("Items")?.table(index))
@@ -232,9 +238,7 @@ pub fn check_in(
     }
     let subscription_items = prepared.grant_rewards(package, now, &subscription)?;
     prepared.checkin_claimed(package, now)?;
-    write_partition(&mut prepared, &map)?;
-    ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
-    *state = prepared;
+    commit_day(state, prepared, map, day)?;
     Ok(CheckInOutcome {
         sign_in,
         subscription: subscription_items,
@@ -321,7 +325,7 @@ pub fn long_term_check_in_reward(
             .as_object_mut()
             .expect("ensured object")
             .insert(group_id.to_string(), Value::from(1));
-        write_partition(&mut prepared, &map)?;
+        prepared.set_value(&["checkIn"], Value::Object(map))?;
         *state = prepared;
         return Ok(items);
     }

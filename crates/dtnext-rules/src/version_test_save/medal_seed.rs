@@ -123,9 +123,9 @@ fn run_ordinary_recruitments(
 
     for completed in first_count..target {
         let nonce = SEED.wrapping_add(((completed as u64) + 1) << 1);
-        crate::normal_gacha(state, package, now, slot, &[], duration, nonce, None)?;
+        crate::normal_gacha(state, package, now, slot, &[], duration, nonce)?;
         crate::boost_normal_gacha(state, Some(package), now, slot)?;
-        crate::finish_normal_gacha(state, package, now, slot, nonce.rotate_left(11), None)?;
+        crate::finish_normal_gacha(state, package, now, slot, nonce.rotate_left(11))?;
     }
     Ok(())
 }

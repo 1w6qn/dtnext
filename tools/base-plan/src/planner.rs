@@ -708,27 +708,6 @@ impl Model<'_> {
         result
     }
 
-    fn deliver_order(
-        &self,
-        state: &mut PlayerState,
-        now: i64,
-        slot: &String,
-        id: i64,
-    ) -> Result<Option<rules::trading::DeliveredOrder>> {
-        let mut outcome = rules::delivery_order(state, self.tick.package, now, slot, Some(id))?;
-        let receipt = outcome.rooms.get_mut(slot).and_then(Vec::pop);
-        if receipt.is_some() {
-            rules::recompute_char_scales_at(state, self.tick.package, now)?;
-            rules::refresh_trading_timeline(
-                state,
-                self.tick.trading,
-                std::slice::from_ref(slot),
-                now,
-            )?;
-        }
-        Ok(receipt)
-    }
-
     fn deliver(&self, state: &mut PlayerState, end: i64) -> Result<Vec<Value>> {
         let available = state.inventory_count(GOLD_BAR).saturating_sub(self.delivery_floor);
         let orders = self.gold_orders(state);

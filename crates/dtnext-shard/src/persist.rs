@@ -313,7 +313,6 @@ pub const OP_RETRO_REFRESH: u16 = 266;
 pub const OP_SOCIAL_COMMIT: u16 = 267;
 pub const OP_RETRO_PASS_REWARD: u16 = 268;
 
-/// 明确以 Minimal 创建的新账号的寻访来源见证；导入与旧日志不推定新账号。
 pub const OP_GACHA_FRESH_ORIGIN: u16 = 269;
 
 pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;

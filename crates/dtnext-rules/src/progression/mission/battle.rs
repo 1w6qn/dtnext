@@ -1,15 +1,6 @@
 use super::*;
 use dtnext_rules_core::mission::{act3d0_daily::advance, collection};
 
-pub fn on_stage_cleared(
-    state: &mut PlayerState,
-    pkg: &Package,
-    stage_id: &str,
-    _complete_times: i64,
-) -> Result<usize, RuleError> {
-    common::advance_stage(state, pkg, stage_id, &RULES)
-}
-
 // 官服存档允许进度超过目标，事件累加不能在目标值截断。
 pub fn on_battle_finish(
     state: &mut PlayerState,

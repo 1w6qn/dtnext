@@ -13,7 +13,7 @@ use crate::autochess::codec::{Frame, Writer};
 use dtnext_rules::multiplay_verify2;
 
 use super::wire::{self, Choice, Message};
-use super::{seat_token, ticket, IDLE_TIMEOUT, MATCH_TIMEOUT};
+use super::{seat_token, IDLE_TIMEOUT, MATCH_TIMEOUT};
 pub(super) use battle::Scene;
 
 pub(super) const PREPARE: i8 = 1;
@@ -416,7 +416,7 @@ impl Room {
         members.insert(uid.to_owned(), Member::new(profile, 1, &mode, activity == multiplay_verify2::ID));
         let now = Instant::now();
         Self {
-            id: ticket()[..14].to_owned(),
+            id: dtnext_match::random_token()[..14].to_owned(),
             activity: activity.to_owned(),
             address,
             owner: uid.to_owned(),

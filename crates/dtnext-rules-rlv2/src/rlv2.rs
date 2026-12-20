@@ -280,7 +280,6 @@ pub enum GiveUpOutcome {
 
 pub use training::owned_at_start;
 pub use development::{theme_developments, unlock_difficulty_links};
-pub use jiyuan::mechanics::record_ending as record_jiyuan_ending;
 pub use blackstream::progress::{CheckedBlackstream, sync_cached as sync_blackstream, ending_clears as blackstream_ending_clears};
 pub use sarkaz::progress::{CheckedSarkaz, sync as sync_sarkaz, run_count as sarkaz_run_count, best_normal_grade as sarkaz_best_normal_grade};
 pub use sami::progress::sync as sync_sami;

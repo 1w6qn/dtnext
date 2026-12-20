@@ -26,7 +26,7 @@ use super::{
     },
     native_capture::Capture,
     projection::{self, number, string, BattleProjection},
-    team_protocol::{connection_state, TeamNotification, TeamRequest},
+    team_protocol::{self as team, connection_state, TeamRequest},
 };
 
 const MAX_CONNECTIONS: usize = 512;
@@ -506,7 +506,7 @@ async fn connection(
                             let mut updated = match ticket.command(state, clock, "tick", json!({"observer":snapshot["observer"]})).await {
                                 Ok(updated) if updated["left"] != true => updated,
                                 Ok(updated) => {
-                                    if ticket.team { send(&mut writer, departure(&updated)?).await?; }
+                                    if ticket.team { send(&mut writer, departure(&updated)).await?; }
                                     return Ok(());
                                 }
                                 Err(error) => return Err(error),
@@ -554,11 +554,7 @@ async fn connection(
                     .or_else(|| (uid == ticket.join.uid).then_some(&snapshot));
                 let card =
                     member.map_or_else(|| "{}".to_owned(), |seat| seat["profile"].to_string());
-                let notification = TeamNotification::NameCard {
-                    request_id,
-                    json: &card,
-                };
-                send(&mut writer, team_frame(notification)?).await?;
+                send(&mut writer, team::name_card(request_id, &card)?).await?;
                 continue;
             }
             let Some((command, args)) = team_command(request) else {
@@ -566,7 +562,7 @@ async fn connection(
             };
             match ticket.command(state, clock, command, args).await {
                 Ok(updated) if updated["left"] == true => {
-                    send(&mut writer, departure(&updated)?).await?;
+                    send(&mut writer, departure(&updated)).await?;
                     return Ok(());
                 }
                 Ok(mut updated) => {
@@ -1109,17 +1105,9 @@ async fn send_chat(
     let uid = string(chat, "uid");
     let emoji_group = string(chat, "group");
     let emoji_id = string(chat, "emoji");
-    let frame = if ticket.team {
-        team_frame(TeamNotification::Chat {
-            uid,
-            emoji_group,
-            emoji_id,
-        })?
-    } else {
-        Frame {
-            message_id: wire::BATTLE_CHAT_DN,
-            body: battle_protocol::encode_battle_chat(uid, emoji_group, emoji_id)?,
-        }
+    let frame = Frame {
+        message_id: if ticket.team { team::message_id::CHAT_DN } else { wire::BATTLE_CHAT_DN },
+        body: codec::encode_chat(uid, emoji_group, emoji_id)?,
     };
     send(writer, frame).await
 }
@@ -1156,18 +1144,8 @@ fn boss_step(snapshot: &Value, sequence: i32) -> io::Result<Frame> {
     })
 }
 
-fn departure(view: &Value) -> io::Result<Frame> {
-    match view["kickReason"].as_i64().and_then(|value| i8::try_from(value).ok()) {
-        Some(reason) => team_frame(TeamNotification::Kick { reason }),
-        None => team_frame(TeamNotification::Leave),
-    }
-}
-
-fn team_frame(notification: TeamNotification<'_>) -> io::Result<Frame> {
-    Ok(Frame {
-        message_id: notification.message_id(),
-        body: notification.encode()?,
-    })
+fn departure(view: &Value) -> Frame {
+    team::departure(view["kickReason"].as_i64().and_then(|value| i8::try_from(value).ok()))
 }
 
 fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {

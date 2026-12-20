@@ -7,7 +7,6 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_state::PlayerState;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
@@ -764,28 +763,6 @@ impl GachaTables {
                     .flatten()
             })
     }
-
-    pub fn up_list(
-        &self,
-        state: &mut PlayerState,
-        rule_type: &str,
-        pool_id: &str,
-        rank: i64,
-    ) -> Vec<String> {
-        let mut list: Vec<String> = Vec::new();
-        if let Some(detail) = self.detail(pool_id) {
-            if let Some(entry) = per_char_entry(detail, rank) {
-                list = string_list(entry.get("charIdList"));
-            }
-        }
-        if let Some(up) = player_up(state, rule_type, pool_id) {
-            let chosen = up_for_rank(&up, rank);
-            if !chosen.is_empty() {
-                list = chosen;
-            }
-        }
-        list
-    }
 }
 
 fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<SelectionRank>>) -> bool {
@@ -1217,21 +1194,15 @@ struct PityState {
 }
 
 /// 抽前保底来源由服务端确定，None 表示历史未知。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GachaPityRecord {
-    pub scope: String,
-    pub non_hit_before: Option<i64>,
-    pub source: String,
-    pub source_ts: i64,
-    /// 服务端新账号创建边界的持久见证；不随某一池出六星而丢失。
-    #[serde(default)]
-    pub fresh_origin: bool,
+struct GachaPityRecord {
+    scope: String,
+    non_hit_before: Option<i64>,
+    source: String,
+    source_ts: i64,
 }
 
 pub struct GachaV3Outcome {
     pub chars: Vec<CharGetOutcome>,
-    pub pity: GachaPityRecord,
 }
 
 // 同一规则枚举可能同时包含标准和限定池。只有明确的跨池延续文案才能证明共享关系。
@@ -1329,30 +1300,17 @@ impl crate::backflow::ReturnPity for PlayerState {
         self.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
         self.remove_value_with_delta(&["gacha", "normal", pool_id])?;
         crate::ext::ext_remove(self, &["gacha", "normal", pool_id])?;
-        let fresh_origin = fresh_origin_v3(self)?;
+        fresh_origin_v3(self)?;
         store_pity_record(self, &GachaPityRecord {
             scope: format!("pool:{pool_id}"),
             non_hit_before: Some(0),
             source: "wal".into(),
             source_ts: now,
-            fresh_origin,
         })
     }
 }
 
 fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {
-    let origin = fresh_origin_v3(state)?;
-    if origin && !record.fresh_origin {
-        return Err(RuleError::internal("v3 寻访新档来源见证冲突"));
-    }
-    if record.fresh_origin && !origin {
-        if no_pity_v3_ledger(state) {
-            // 首次恢复还需初始化其他共享组。先写创建标记，避免递归初始化。
-            initialize_fresh_gacha_pity(state)?;
-        } else {
-            ext_set_i64(state, &["gacha", "freshOriginV3"], 1)?;
-        }
-    }
     let path = ["gacha", "pityV3", record.scope.as_str()];
     ext_set_i64(state, &[path[0], path[1], path[2], "version"], 3)?;
     crate::ext::ext_set(
@@ -1373,12 +1331,12 @@ fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Resul
     Ok(())
 }
 
-// 只有分片确认无导入、存档及待重放日志时才能初始化。gacha 为空不能证明是新账号。
+// 仅新建账号可初始化共享保底，空寻访表不足以证明是新账号。
 pub fn initialize_fresh_gacha_pity(state: &mut PlayerState) -> Result<(), RuleError> {
     if no_pity_v3_ledger(state) {
         ext_set_i64(state, &["gacha", "freshOriginV3"], 1)?;
     }
-    let fresh_origin = fresh_origin_v3(state)?;
+    fresh_origin_v3(state)?;
     for scope in ["standard", "classic"] {
         if !state.contains(&["dnExt", "gacha", "pityV3", scope]) {
             store_pity_record(
@@ -1388,7 +1346,6 @@ pub fn initialize_fresh_gacha_pity(state: &mut PlayerState) -> Result<(), RuleEr
                     non_hit_before: Some(0),
                     source: "fresh".to_string(),
                     source_ts: 0,
-                    fresh_origin,
                 },
             )?;
         }
@@ -1428,6 +1385,7 @@ fn read_pity_record_v3(
     {
         return Err(RuleError::internal("v3 寻访保底计数类型无效"));
     }
+    fresh_origin_v3(state)?;
     let record = GachaPityRecord {
         non_hit_before: count.and_then(|value| value.as_i64()),
         source: state
@@ -1436,7 +1394,6 @@ fn read_pity_record_v3(
         source_ts: ext_get_i64(state, &["gacha", "pityV3", &scope, "sourceTs"])
             .ok_or_else(|| RuleError::internal("v3 寻访保底来源时间缺失"))?,
         scope,
-        fresh_origin: fresh_origin_v3(state)?,
     };
     if ext_get_i64(state, &["gacha", "pityV3", &record.scope, "version"]) != Some(3) {
         return Err(RuleError::internal("v3 寻访保底账本版本无效"));
@@ -1445,45 +1402,14 @@ fn read_pity_record_v3(
     Ok(Some(record))
 }
 
-fn read_live_pity_record_v3(
-    state: &mut PlayerState, scope: String, pool_id: &str,
-) -> Result<Option<GachaPityRecord>, RuleError> {
-    let shared = read_pity_record_v3(state, scope.clone(), pool_id)?;
-    const SPLIT_POOL: &str = "FESCLASSIC_79_0_1";
-    if shared.is_some() || scope != "classic" {
-        return Ok(shared);
-    }
-    // 仅在缺少中坚共享账本且已见证六星重置时沿用独立计数，不能累加两份账本。
-    let legacy = read_pity_record_v3(state, format!("pool:{SPLIT_POOL}"), SPLIT_POOL)?;
-    Ok(legacy
-        .filter(|record| record.source == "six_star")
-        .map(|record| GachaPityRecord { scope, ..record }))
-}
-
 fn prepare_pity_v3(
     state: &mut PlayerState,
     tables: &GachaTables,
     pool_id: &str,
     now: i64,
-    recorded: bool,
-    record: Option<&GachaPityRecord>,
 ) -> Result<GachaPityRecord, RuleError> {
-    if let Some(record) = record {
-        validate_pity_record(record, pool_id)?;
-        if fresh_origin_v3(state)? && !record.fresh_origin {
-            return Err(RuleError::internal("v3 寻访新档来源见证冲突"));
-        }
-        // 已接受 WAL 的 scope 就是事实；live 的显式初始化只能用于该池当前已证作用域。
-        if !recorded && record.scope != live_gacha_pity_scope(tables, state, pool_id)? {
-            return Err(RuleError::internal("v3 寻访保底初始化作用域不匹配"));
-        }
-        return Ok(record.clone());
-    }
-    if recorded {
-        return Err(RuleError::internal("v3 寻访回放缺少保底来源记录"));
-    }
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
-    if let Some(record) = read_live_pity_record_v3(state, scope.clone(), pool_id)? {
+    if let Some(record) = read_pity_record_v3(state, scope.clone(), pool_id)? {
         return Ok(record);
     }
     let fresh_origin = fresh_origin_v3(state)?;
@@ -1492,7 +1418,6 @@ fn prepare_pity_v3(
         non_hit_before: fresh_origin.then_some(0),
         source: if fresh_origin { "fresh" } else { "unknown" }.to_string(),
         source_ts: if fresh_origin { 0 } else { now },
-        fresh_origin,
     };
     validate_pity_record(&record, pool_id)?;
     Ok(record)
@@ -1857,7 +1782,7 @@ pub fn pool_has_rate_up(
         .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let known =
-        read_live_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
+        read_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
     let count = known.unwrap_or_else(|| read_pity(state, pool_id).non_hit);
     Ok(six_star_rate(detail, count) > base_six_rate(detail))
 }
@@ -2400,13 +2325,9 @@ fn validate_draw(
     state: &mut PlayerState,
     pool: &PoolInfo,
     now: i64,
-    is_replay: bool,
 ) -> Result<(), RuleError> {
     validate_pool_window(state, pool, now)?;
-    // 后续内容包缺少候选时，已完成的交易仍然有效。
-    if !is_replay {
-        validate_live_pool_detail(tables, pool)?;
-    }
+    validate_live_pool_detail(tables, pool)?;
     if matches!(
         pool.rule_type.as_str(),
         "SPECIAL" | "BACKFLOW" | "FESCLASSIC"
@@ -2512,7 +2433,6 @@ fn pull_one_v3(
     now: i64,
     pool_id: &str,
     rng: &mut Rng,
-    recorded: Option<&str>,
     shared: &mut GachaPityRecord,
 ) -> Result<CharGetOutcome, RuleError> {
     let pool = tables
@@ -2528,51 +2448,34 @@ fn pull_one_v3(
         .cnt
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
-    // 已记录的结果不创建新的中坚账本。
-    let kernel_draw = if recorded.is_none() {
-        kernel_target::before(state, tables, pool, pity.cnt)?
+    let kernel_draw = kernel_target::before(state, tables, pool, pity.cnt)?;
+    let detail = tables.effective_detail(pool_id)
+        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
+    let linkage_target = linkage_force_target(package, tables, state, pool, ordinal);
+    let rank = if force_six || linkage_target.is_some() {
+        SIX_STAR
     } else {
-        None
-    };
-    let (rank, char_id) = match recorded {
-        Some(char_id) => {
-            let rank = char_rarity(package, char_id)
-                .ok_or_else(|| RuleError::bad_request(format!("未知干员：{char_id}")))?;
-            // 候选函数也负责保证账本的抽前初始化；回放不能绕过这个步骤。
-            let _ = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
-            (rank, char_id.to_string())
+        let mut rolling = pity;
+        if let Some(count) = shared.non_hit_before {
+            rolling.non_hit = count;
         }
-        None => {
-            let detail = tables.effective_detail(pool_id)
-                .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
-            let linkage_target = linkage_force_target(package, tables, state, pool, ordinal);
-            let rank = if force_six || linkage_target.is_some() {
-                SIX_STAR
-            } else {
-                let mut rolling = pity;
-                if let Some(count) = shared.non_hit_before {
-                    rolling.non_hit = count;
-                }
-                roll_rank(rng, detail, &rolling)
-            };
-            let guaranteed = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
-            let char_id = if let Some(char_id) = linkage_target {
-                char_id
-            } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
-                char_id
-            } else if let Some(candidates) = guaranteed {
-                rng.pick(&candidates)
-                    .cloned()
-                    .ok_or_else(|| RuleError::internal("寻访保证候选为空"))?
-            } else {
-                choose_char(rng, tables, state, pool, rank, None)?
-            };
-            if char_rarity(package, &char_id) != Some(rank) {
-                return Err(RuleError::internal("寻访保证候选的稀有度不匹配"));
-            }
-            (rank, char_id)
-        }
+        roll_rank(rng, detail, &rolling)
     };
+    let guaranteed = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
+    let char_id = if let Some(char_id) = linkage_target {
+        char_id
+    } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
+        char_id
+    } else if let Some(candidates) = guaranteed {
+        rng.pick(&candidates)
+            .cloned()
+            .ok_or_else(|| RuleError::internal("寻访保证候选为空"))?
+    } else {
+        choose_char(rng, tables, state, pool, rank, None)?
+    };
+    if char_rarity(package, &char_id) != Some(rank) {
+        return Err(RuleError::internal("寻访保证候选的稀有度不匹配"));
+    }
     pity.cnt = ordinal;
     pity.non_hit = if rank == SIX_STAR {
         0
@@ -2585,7 +2488,7 @@ fn pull_one_v3(
         pity.avail = false;
     }
     write_pity(state, pool_id, &pity)?;
-    // ATTAIN 的持有判断必须看发放前状态；recorded 回放也推进相同保证账本。
+    // ATTAIN 的持有判断必须在发放前完成。
     guarantee::finish(state, package, tables, pool, &char_id, now, &shared.scope)?;
     if let Some(draw) = kernel_draw {
         draw.finish(state, pool, ordinal, rank, &char_id)?;
@@ -2616,8 +2519,6 @@ pub fn advanced_gacha_v3(
     pool_id: &str,
     use_tkt: i64,
     item_id: Option<&str>,
-    recorded: Option<&[String]>,
-    pity_record: Option<&GachaPityRecord>,
     seed: u64,
 ) -> Result<GachaV3Outcome, RuleError> {
     gacha_v3(
@@ -2630,8 +2531,6 @@ pub fn advanced_gacha_v3(
         item_id,
         &[],
         false,
-        recorded,
-        pity_record,
         seed,
     )
 }
@@ -2644,8 +2543,6 @@ pub fn ten_advanced_gacha_v3(
     pool_id: &str,
     use_tkt: i64,
     item_list: &[(String, i64)],
-    recorded: Option<&[String]>,
-    pity_record: Option<&GachaPityRecord>,
     seed: u64,
 ) -> Result<GachaV3Outcome, RuleError> {
     gacha_v3(
@@ -2658,8 +2555,6 @@ pub fn ten_advanced_gacha_v3(
         None,
         item_list,
         true,
-        recorded,
-        pity_record,
         seed,
     )
 }
@@ -2674,8 +2569,6 @@ fn gacha_v3(
     item_id: Option<&str>,
     item_list: &[(String, i64)],
     ten: bool,
-    recorded: Option<&[String]>,
-    pity_record: Option<&GachaPityRecord>,
     seed: u64,
 ) -> Result<GachaV3Outcome, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
@@ -2683,14 +2576,9 @@ fn gacha_v3(
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let count = if ten { 10 } else { 1 };
-    if let Some(ids) = recorded {
-        if ids.len() != count {
-            return Err(RuleError::internal("回放数据与抽卡次数不匹配"));
-        }
-    }
-    let before = prepare_pity_v3(state, tables, pool_id, now, recorded.is_some(), pity_record)?;
+    let mut cursor = prepare_pity_v3(state, tables, pool_id, now)?;
     assert_newbee_quota(state, pool, count as i64)?;
-    validate_draw(tables, state, pool, now, recorded.is_some())?;
+    validate_draw(tables, state, pool, now)?;
     refresh_limit_free(state, tables, pool_id, now)?;
     let costs = resolve_cost_v3(
         package, tables, state, pool, now, use_tkt, item_id, item_list, ten,
@@ -2698,12 +2586,11 @@ fn gacha_v3(
     validate_payment_v3(tables, pool, now, use_tkt, &costs, ten)?;
     let plan = check_costs_v3(state, &costs, pool_id, now)?;
     deduct_costs_v3(state, package, now, &costs, pool_id, &plan)?;
-    // 先固定抽前来源，确保 candidates 的初始化读取在实时执行与回放时一致。
-    store_pity_record(state, &before)?;
-    let mut cursor = before.clone();
+    // 初始化目标保障时需要读取抽前的共享保底。
+    store_pity_record(state, &cursor)?;
     let mut rng = Rng::from_seed(seed);
     let mut chars = Vec::with_capacity(count);
-    for index in 0..count {
+    for _ in 0..count {
         chars.push(pull_one_v3(
             state,
             package,
@@ -2711,15 +2598,11 @@ fn gacha_v3(
             now,
             pool_id,
             &mut rng,
-            recorded.map(|ids| ids[index].as_str()),
             &mut cursor,
         )?);
     }
     store_pity_record(state, &cursor)?;
-    Ok(GachaV3Outcome {
-        chars,
-        pity: before,
-    })
+    Ok(GachaV3Outcome { chars })
 }
 
 fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
@@ -2961,36 +2844,6 @@ pub fn choose_pool_up(
     {
         return Ok(false);
     }
-    apply_pool_up(tables, package, state, pool, choose_char)
-}
-
-/// 已接受的选择不能因后来内容包缺少详情被跳过。
-pub fn replay_pool_up(
-    tables: Option<&GachaTables>,
-    package: &Package,
-    state: &mut PlayerState,
-    pool_id: &str,
-    choose_char: &Value,
-    now: i64,
-) -> Result<bool, RuleError> {
-    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
-    let Some(pool) = tables.pool(pool_id) else {
-        return Ok(false);
-    };
-    if pool.rule_type == "BACKFLOW" && !dtnext_rules_core::backflow::gacha_available(state, pool_id, now) {
-        return Ok(false);
-    }
-    apply_pool_up(tables, package, state, pool, choose_char)
-}
-
-fn apply_pool_up(
-    tables: &GachaTables,
-    package: &Package,
-    state: &mut PlayerState,
-    pool: &PoolInfo,
-    choose_char: &Value,
-) -> Result<bool, RuleError> {
-    let pool_id = pool.pool_id.as_str();
     let Some(ranks) = tables.selections.get(pool_id) else {
         return Ok(false);
     };
@@ -3048,10 +2901,4 @@ pub fn claim_free_char_v4(
         json!(true),
     )?;
     grant_char(state, package, now, &pool.limited_char_id, "LIMITED").map(Some)
-}
-
-pub fn pool_rule_type(tables: Option<&GachaTables>, pool_id: &str) -> Option<String> {
-    tables
-        .and_then(|tables| tables.pool(pool_id))
-        .map(|pool| pool.rule_type.clone())
 }

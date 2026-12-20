@@ -104,8 +104,6 @@ max_players_per_shard = $MaxPlayersPerShard
 log_dir = $(Toml-Path $playerDir)
 config_path = $(Toml-Path (Join-Path $LogDir 'config.redb'))
 social_path = $(Toml-Path (Join-Path $LogDir 'social.redb'))
-pay_orders_path = $(Toml-Path (Join-Path $LogDir 'orders.json'))
-mail_path = $(Toml-Path (Join-Path $LogDir 'mails.json'))
 seed_save = $(Toml-Path $SeedSave)
 snapshot_interval_ms = 0
 [capture]

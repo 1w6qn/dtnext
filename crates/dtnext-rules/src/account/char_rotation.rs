@@ -8,8 +8,6 @@ use crate::RuleError;
 pub const DEFAULT_PRESET_NAME: &str = "未命名界面配置";
 pub const DEFAULT_BACKGROUND: &str = "bg_rhodes_day";
 pub const DEFAULT_THEME: &str = "tm_rhodes_day";
-pub const DEFAULT_PROFILE: &str = "char_002_amiya#1";
-pub const DEFAULT_PROFILE_INST: i64 = 1;
 
 const PRESET_NAME: i64 = 1;
 const HOME_BACKGROUND: i64 = 2;

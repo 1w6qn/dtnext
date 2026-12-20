@@ -1,7 +1,7 @@
 #Requires -Version 7.5
 <#
 .SYNOPSIS
-手工验收用四种小档。只读项目模板、本地发布元数据和排班工具生成的合成名单。
+手工验收用三种小档。只读项目模板、本地发布元数据和排班工具生成的合成名单。
 不启动程序或服务，不连接游戏，不接收玩家导出，不向运行目录写数据。
 #>
 [CmdletBinding()]
@@ -70,48 +70,7 @@ $source = (Read-SmallFile $stateSource 1MB).Replace([string][char]13, '')
 $current = [regex]::Match($source, '(?s)const MINIMAL_SAVE: &str = r#"(.*?)"#;').Groups[1].Value
 if (!$current) { throw '找不到现行建档模板。' }
 
-# 旧版建档模板原文，来自 99860a60 的 dtnext-state/src/lib.rs。保留原始空编队字段；
-# 不依赖本机 Git 历史，按 LF、UTF-8、无结尾换行的字面值核对，不以新版删字段模拟旧版。
-$legacy = @"
-{
-  "status": {
-    "nickName": "Doctor",
-    "nickNumber": "0001",
-    "level": 1,
-    "exp": 0,
-    "socialPoint": 0,
-    "gachaTicket": 0,
-    "tenGachaTicket": 0,
-    "instantFinishTicket": 0,
-    "hggShard": 0,
-    "lggShard": 0,
-    "registerTs": 1700000000,
-    "lastApAddTime": 1700000000,
-    "ap": 0,
-    "maxAp": 135,
-    "mainStageProgress": "main_00-01",
-    "secretary": "char_002_amiya",
-    "secretarySkinId": "char_002_amiya#1",
-    "buyApRemainTimes": 0,
-    "androidDiamond": 0,
-    "iosDiamond": 0,
-    "currentTs": 1700000000,
-    "flags": {}
-  },
-  "inventory": { "2001": 10, "30011": 5 },
-  "troop": { "curCharInstId": 1, "curSquadCount": 1, "squads": {}, "chars": {} },
-  "building": { "status": {}, "chars": {}, "roomSlots": {}, "rooms": {}, "furniture": {} },
-  "pushFlags": { "hasGifts": 0, "hasFriendRequest": 0, "hasClues": 0, "hasFreeLevelGP": 0, "status": 0 },
-  "homeTheme": { "selected": "default", "themes": {} },
-  "background": { "selected": "bg_black", "bgs": {} }
-}
-"@
-$legacy = $legacy.Replace([string][char]13, '')
-$oldSha = Get-TextSha $legacy
-if ($oldSha -cne 'e2c12db5abdb3d370181ef196211ae944da181296a550c35f2b98010b2d1bb12') { throw '旧版模板与已核对的来源不同。' }
-
 $normal = New-Import $current
-$prior = New-Import $legacy
 $missing = New-Import $current
 $missing.status.nickName = 'QA-缺包'
 $mid = New-Import $current
@@ -147,7 +106,6 @@ $mid.status.secretarySkinId = $mid.status.secretary + '#1'
 $files = [ordered]@{
     'normal.json' = Convert-JsonLine $normal
     'midgame.json' = Convert-JsonLine $mid
-    'legacy.json' = Convert-JsonLine $prior
     'missing-resource.json' = Convert-JsonLine $missing
     'missing-resources/current.json' = Convert-JsonLine ([ordered]@{release=$releaseId})
 }
@@ -159,7 +117,6 @@ $meta = [ordered]@{
     schema=1; kind='manual-save-fixtures'
     generatorSha256=Get-TextSha ((Read-SmallFile $PSCommandPath 1MB).Replace([string][char]13, ''))
     currentSeedSha256=Get-TextSha $current
-    legacyCommit='99860a60befb2683f5789f2a6fbc8861af336cbf'; legacySeedSha256=$oldSha
     importAdaptation=@('status.uid','dungeon.stages')
     sampleArgs=@('--sample-all-operators','--sample-phase-cap','1'); sampleSha256=Get-TextSha $rosterText.Trim()
     release=$releaseId; resVersion=$release.res_version; clientVersion=$release.client_version
@@ -182,6 +139,6 @@ if ([IO.Path]::Exists((Get-LocalPath (Join-Path $root $meta.absentRelease)))) {
     throw '缺包演示目录已装入目标发布，不能当成缺资源初态。'
 }
 [pscustomobject]@{
-    mode=($Verify ? 'verified' : 'created'); root=$root; saves=4
+    mode=($Verify ? 'verified' : 'created'); root=$root; saves=3
     manifestSha256=Get-TextSha $files['manifest.json']; files=$entries
 }

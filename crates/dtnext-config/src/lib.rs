@@ -35,8 +35,6 @@ pub struct Config {
     /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
     pub multiplay_v3_host: Option<String>,
     pub autochess_hidden_boss: Option<serde_json::Value>,
-    /// 旧启动配置兼容字段；新配置请使用 [manage].listen。
-    pub admin_listen: Option<String>,
     pub shards: usize,
     pub frozen_time: Option<i64>,
     pub auth_mode: String,
@@ -69,8 +67,6 @@ pub struct Config {
     pub snapshot_interval_ms: u64,
     pub specialization_time_zero: bool,
     pub social_path: Option<String>,
-    /// 旧邮件库文件路径（`data/mails.json`）：启动时一次性导入分片状态库 aux，之后不再读写
-    pub mail_path: Option<String>,
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
     pub mail_seed_file: Option<String>,
     pub survey_urls: std::collections::BTreeMap<String, String>,
@@ -89,7 +85,6 @@ pub struct Config {
     /// 初代危机合约归档日。第 1～14 日作战与商店开放，第 15～21 日仅开放商店。
     pub rune_archive_day: Option<u8>,
     pub gacha_detail_path: Option<String>,
-    pub pay_orders_path: Option<String>,
     /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
     pub external_pay: Option<ExternalPayConfig>,
     /// 基建客户端表情 ID 映射到解锁物品；空列表代表基础表情。
@@ -333,7 +328,6 @@ impl Default for Config {
             multiplay_v3_listen: None,
             multiplay_v3_host: None,
             autochess_hidden_boss: None,
-            admin_listen: None,
             shards: default_shards(),
             frozen_time: None,
             auth_mode: default_auth_mode(),
@@ -359,7 +353,6 @@ impl Default for Config {
             snapshot_interval_ms: default_snapshot_interval_ms(),
             specialization_time_zero: false,
             social_path: None,
-            mail_path: None,
             mail_seed_file: None,
             survey_urls: Default::default(),
             voucher_path: None,
@@ -371,7 +364,6 @@ impl Default for Config {
             crisis_v2_start_ts: None,
             rune_archive_day: None,
             gacha_detail_path: None,
-            pay_orders_path: None,
             external_pay: None,
             building_emoji_catalog: Default::default(),
             config_path: None,
@@ -388,10 +380,6 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn warnings(&self) -> impl Iterator<Item = &'static str> {
-        self.admin_listen.as_ref().map(|_| "admin_listen 已弃用，优先于 [manage].listen；请迁移到后者").into_iter()
-    }
-
     pub fn from_toml(text: &str) -> crate::Result<Self> {
         let config: Self = toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))?;
         if !(1..=1024).contains(&config.storage.config_cache_mib)

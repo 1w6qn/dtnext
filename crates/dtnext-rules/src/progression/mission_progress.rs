@@ -28,12 +28,12 @@ use dtnext_rules_core::mission::{
     meta_from_record, meta_of, mission_index, param_at,
     period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
-    MissionEvent, MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, counter_or_stage_progress, tracking,
+    MissionEvent, MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, tracking,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
 pub use battle::on_cost_ap;
 use dtnext_rules_core::mission::{BattleMissionCtx, ensure_group_marker};
-pub(crate) use battle::{advance_battle, advance_stage};
+pub(crate) use battle::advance_battle;
 pub(crate) use claims::{claim_reward, confirm_group, confirm_standard, exchange_rewards, ClaimReward, PeriodClaim};
 pub use dtnext_rules_core::mission::on_diy_comfort;
 pub(crate) use evaluation::evaluate_value;

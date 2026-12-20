@@ -253,15 +253,7 @@ fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
                 continue;
             };
             let grade = row.i64("Grade").unwrap_or(0);
-            let opened = row
-                .str("EnrollId")
-                .filter(|id| !id.is_empty())
-                .is_none_or(|id| {
-                    scrap::row(detail, "Enrolls", id)
-                        .and_then(|row| row.i64("EnrollTime"))
-                        .is_some_and(|time| time <= now)
-                });
-            if opened {
+            if common::enrollment_open(detail, row.str("EnrollId"), now) {
                 let progress = if grade == 0 {
                     Value::Null
                 } else {

@@ -3,7 +3,7 @@ mod operator;
 use crate::player_ops::mail::MailGrantItem;
 use super::*;
 use std::collections::{BTreeMap, HashSet};
-use dtnext_rules::mail::{MailItem, MailState};
+use dtnext_rules::mail::{self, MailItem};
 
 const MAIL_ROW_PREFIX: &str = "mail:";
 const MAIL_RECEIPTS_PREFIX: &str = "mail-claims:";
@@ -15,8 +15,6 @@ struct ReceiptInbox<T> {
 }
 /// 邮件 id 计数器（跨账号单调，起始 1000000）。
 const MAIL_SEQ_KEY: &str = "mail:seq";
-/// 旧邮件库导入标记（每个分片库一次）。
-const MAIL_IMPORTED_KEY: &str = "mail:imported";
 
 pub(super) struct CachedMailMeta {
     from: i64,
@@ -39,15 +37,19 @@ fn encode_mail<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Shard
     serde_json::to_vec(value).map_err(|err| ShardError::internal(format!("encode mail state: {err}")))
 }
 
-fn legacy_inbox_rows(uid: &str, body: Vec<u8>) -> Vec<(String, Vec<u8>)> {
-    vec![
-        (format!("{MAIL_ROW_PREFIX}{uid}"), body),
-        (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"null".to_vec()),
-    ]
+fn inbox_rows(uid: &str, inbox: &[MailItem]) -> Result<Vec<(String, Vec<u8>)>, ShardError> {
+    let mut ids = HashSet::with_capacity(inbox.len());
+    if inbox.iter().any(|mail| !ids.insert(mail.mail_id)) {
+        return Err(ShardError::internal("duplicate mail id in inbox"));
+    }
+    Ok(vec![
+        (format!("{MAIL_ROW_PREFIX}{uid}"), encode_mail(&ReceiptInbox { version: 1, inbox })?),
+        (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"{}".to_vec()),
+    ])
 }
 
 /// System senders are resource IDs in the native client, not display text.
-/// Legacy/template mail can contain labels; normalize only the outgoing view.
+/// Only normalize template labels in the outgoing view.
 pub(super) fn system_sender<'a>(package: Option<&'a dtnext_data::Package>, sender: &'a str) -> &'a str {
     use dtnext_rules::mail::RHODES_ISLAND_SENDER_ID;
     if sender == "罗德岛" {
@@ -125,10 +127,7 @@ impl ShardWorker {
             }
             return Ok(Some(inbox));
         }
-        match dtnext_json::from_slice::<Vec<MailItem>>(&bytes) {
-            Ok(list) => Ok(Some(list)),
-            Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
-        }
+        decode_mail(&bytes).map(Some)
     }
 
     fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
@@ -185,13 +184,9 @@ impl ShardWorker {
         sequence: Option<i64>,
         extra_rows: impl IntoIterator<Item = (String, Vec<u8>)>,
     ) -> Result<(), ShardError> {
-        let row = serde_json::to_vec(list)
-            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
-        let mut rows = legacy_inbox_rows(uid, row);
+        let mut rows = inbox_rows(uid, list)?;
         if let Some(sequence) = sequence {
-            let counter = serde_json::to_vec(&sequence)
-                .map_err(|err| ShardError::internal(format!("encode mail sequence: {err}")))?;
-            rows.push((MAIL_SEQ_KEY.to_owned(), counter));
+            rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&sequence)?));
         }
         rows.extend(extra_rows);
         self.store.as_ref()
@@ -235,90 +230,14 @@ impl ShardWorker {
             list.push(MailItem::from_template(uid, id, &template, refund.created_at));
         }
 
-        let row = serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;
-        let sequence = serde_json::to_vec(&next).map_err(|err| ShardError::internal(err.to_string()))?;
+        let mut rows = inbox_rows(uid, &list)?;
+        rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&next)?));
         let store = self.store.as_mut()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
-        // 先保留邮件编号。需要重试时可以跳号，待发记录和邮箱仍在同一事务结清。
-        store.aux_set(MAIL_SEQ_KEY, &sequence).map_err(anyhow_to_shard)?;
-        store.save_player_and_aux_rows(uid, &mut prepared, &legacy_inbox_rows(uid, row))
-            .map_err(anyhow_to_shard)?;
+        store.save_player_and_aux_rows(uid, &mut prepared, &rows).map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         self.players.get_mut(uid).expect("player was prepared").publish_state(prepared);
         Ok(list)
-    }
-
-    pub(super) fn import_legacy_mail(&mut self, path: Option<&std::path::Path>) {
-        let Some(path) = path else {
-            return;
-        };
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        match store.aux_get(MAIL_IMPORTED_KEY) {
-            Ok(Some(_)) => return,
-            Ok(None) => {}
-            Err(err) => {
-                tracing::warn!(error = %err, "read mail import marker failed; skipping import");
-                return;
-            }
-        }
-        if !path.exists() {
-            if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
-                tracing::warn!(error = %err, "write mail import marker failed");
-            }
-            return;
-        }
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::warn!(path = %path.display(), error = %err, "read legacy mail store failed");
-                return;
-            }
-        };
-        let state: MailState = match dtnext_json::from_slice(&bytes) {
-            Ok(state) => state,
-            Err(err) => {
-                tracing::warn!(path = %path.display(), error = %err, "parse legacy mail store failed; leaving file");
-                return;
-            }
-        };
-        let mut imported = 0usize;
-        let mut max_id = 0i64;
-        for (uid, list) in &state.user {
-            let row = match serde_json::to_vec(list) {
-                Ok(row) => row,
-                Err(err) => {
-                    tracing::warn!(uid = %uid, error = %err, "encode legacy mail row failed");
-                    continue;
-                }
-            };
-            match store.aux_apply_durable(&legacy_inbox_rows(uid, row)) {
-                Ok(()) => imported += 1,
-                Err(err) => {
-                    tracing::warn!(uid = %uid, error = %err, "import legacy mail row failed");
-                    continue;
-                }
-            }
-            if let Some(id) = list.iter().map(|mail| mail.mail_id).max() {
-                max_id = max_id.max(id);
-            }
-        }
-        if max_id > 0 {
-            if let Ok(bytes) = serde_json::to_vec(&max_id) {
-                if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
-                    tracing::warn!(error = %err, "import mail id counter failed");
-                }
-            }
-        }
-        if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
-            tracing::warn!(error = %err, "write mail import marker failed");
-        }
-        tracing::info!(
-            path = %path.display(),
-            users = imported,
-            "imported legacy mail store into state database"
-        );
     }
 
     pub(super) fn mail_meta(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -336,7 +255,7 @@ impl ShardWorker {
         } else {
             self.mail_ensure_row(uid, now)?
         };
-        let (meta, from, until) = MailState::meta_window(&list, now, self.resources.package.as_deref());
+        let (meta, from, until) = mail::meta_window(&list, now, self.resources.package.as_deref());
         let payload = serde_json::json!({ "result": meta });
         let bytes = serde_json::to_vec(&payload)
             .map_err(|err| ShardError::internal(format!("encode mail meta: {err}")))?;
@@ -359,9 +278,7 @@ impl ShardWorker {
         survey_mail_ids: &[String],
     ) -> ShardResult {
         let list = self.mail_ensure_row(uid, now)?;
-        let mut state = MailState::default();
-        state.user.insert(uid.to_string(), list);
-        let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
+        let out = mail::mailbox(list, mail_ids, sys_mail_ids, survey_mail_ids);
         let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
         let package = self.resources.package.as_deref();
         let normal: Vec<_> = out.into_iter().filter(|mail| !mail.is_survey()).map(|mut mail| {
@@ -388,17 +305,14 @@ impl ShardWorker {
         mail_id: i64,
         request_type: Option<&str>,
     ) -> ShardResult {
-        let list = self.mail_ensure_row(uid, now)?;
+        let mut list = self.mail_ensure_row(uid, now)?;
         let previous = Self::mail_collection_history(
             &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player, &list,
         );
-        let mut state = MailState::default();
-        state.user.insert(uid.to_string(), list);
-        let claim = state.receive(uid, mail_id, request_type, now);
+        let claim = mail::receive(&mut list, mail_id, request_type, now);
         if claim.claims.is_empty() {
             return Ok(ShardReply::plain(response::receive_mail_body(0, b"[]", EMPTY_DELTA)));
         }
-        let list = state.user.remove(uid).unwrap_or_default();
         self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Single)
     }
 
@@ -410,19 +324,16 @@ impl ShardWorker {
         sys_mail_ids: &[i64],
         survey_mail_ids: &[String],
     ) -> ShardResult {
-        let list = self.mail_ensure_row(uid, now)?;
+        let mut list = self.mail_ensure_row(uid, now)?;
         let previous = Self::mail_collection_history(
             &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player, &list,
         );
-        let mut state = MailState::default();
-        state.user.insert(uid.to_string(), list);
-        let claim = state.receive_all(
-            uid, mail_ids, sys_mail_ids, survey_mail_ids, now, self.resources.package.as_deref(),
+        let claim = mail::receive_all(
+            &mut list, mail_ids, sys_mail_ids, survey_mail_ids, now, self.resources.package.as_deref(),
         );
         if claim.claims.is_empty() {
             return Ok(ShardReply::plain(response::receive_all_mail_body(b"[]", EMPTY_DELTA)));
         }
-        let list = state.user.remove(uid).unwrap_or_default();
         self.mail_commit(uid, now, &list, &list, Some(&previous), &claim, MailReplyKind::Batch)
     }
 
@@ -435,11 +346,8 @@ impl ShardWorker {
         survey_mail_ids: &[String],
     ) -> ShardResult {
         let list = self.mail_ensure_row(uid, now)?;
-        let mut state = MailState::default();
-        state.user.insert(uid.to_string(), list.clone());
-        let removed = state.remove_all_received(uid, mail_ids, sys_mail_ids, survey_mail_ids);
-        if removed > 0 {
-            let remaining = state.user.remove(uid).unwrap_or_default();
+        let mut remaining = list.clone();
+        if mail::remove_all_received(&mut remaining, mail_ids, sys_mail_ids, survey_mail_ids) > 0 {
             return self.mail_commit(
                 uid,
                 now,
@@ -450,11 +358,10 @@ impl ShardWorker {
                 MailReplyKind::Remove,
             );
         }
-        tracing::info!(removed, "removeAllReceivedMail");
         Ok(ShardReply::plain(response::remove_all_received_mail_body(EMPTY_DELTA)))
     }
 
-    /// 保守兼容旧邮箱：仅成功读过/领过的普通邮件可回填，绝不从展示目录造历史。
+    /// 只认已读或已领取的普通邮件，不从展示目录推断收藏。
     fn mail_collection_history(player: &mut PlayerState, list: &[MailItem]) -> BTreeSet<String> {
         let mut ids: BTreeSet<String> = player
             .get(&["dnExt", "mailCollection", "collections"])
@@ -517,7 +424,6 @@ impl ShardWorker {
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        // 旧邮箱允许不同类型的邮件共用编号，按领取前的收藏集合判重。
         let history = Self::mail_collection_history(&mut prepared, archive_source);
         let newly_unlocked = history.difference(previous.unwrap_or(&history));
         let rewards: Vec<_> = claim.items.iter()
@@ -592,19 +498,12 @@ impl ShardWorker {
             crate::response_push::attach(&encoded, messages, true)?
         };
         let rows = if matches!(kind, MailReplyKind::Remove) {
-            legacy_inbox_rows(uid, encode_mail(inbox)?)
+            inbox_rows(uid, inbox)?
         } else if let Some(mut receipts) = self.mail_claim_receipts(uid)? {
             receipts.extend(claim.claims.iter().copied());
             vec![(format!("{MAIL_RECEIPTS_PREFIX}{uid}"), encode_mail(&receipts)?)]
-        } else if inbox.iter().map(|mail| mail.mail_id).collect::<HashSet<_>>().len() == inbox.len() {
-            // The object envelope makes old servers reject the migrated inbox
-            // rather than read stale attachment flags and grant again.
-            vec![
-                (format!("{MAIL_ROW_PREFIX}{uid}"), encode_mail(&ReceiptInbox { version: 1, inbox })?),
-                (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"{}".to_vec()),
-            ]
         } else {
-            legacy_inbox_rows(uid, encode_mail(inbox)?)
+            inbox_rows(uid, inbox)?
         };
         let store = self
             .store
@@ -668,7 +567,7 @@ impl PlayerWorker {
             dtnext_rules::grant_rewards(&mut prepared, self.package.as_deref(), now, items)
                 .map_err(ShardError::from)?;
         tracing::info!(items = granted.len(), all, "mailGrantItems");
-        let items = Self::granted_items_json(&granted)?;
+        let items = serde_json::to_vec(&granted)?;
         self.player = prepared;
         let part = self.take_delta_part();
         let bytes = if all {

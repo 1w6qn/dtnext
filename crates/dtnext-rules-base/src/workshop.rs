@@ -241,11 +241,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     }
 }
 
-pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
-    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false, false, json!({}))
-}
-
-fn workshop_buff_for_with_slot_selection(
+fn workshop_buff_for(
     package: &Package,
     char_id: &str,
     level: i64,
@@ -418,7 +414,7 @@ pub fn apply_workshop_projection(
                         any_charge_skill |= active_bonus
                             .as_object()
                             .is_some_and(|value| !value.is_empty());
-                        workshop_buff_for_with_slot_selection(
+                        workshop_buff_for(
                             package,
                             &char_id,
                             level,

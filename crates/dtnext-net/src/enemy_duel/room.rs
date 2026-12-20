@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use dtnext_match::random_token;
 use dtnext_rules::enemy_duel::live::{Standing, Wager};
 use dtnext_rules::enemy_duel::{Mode, ModeKind};
 use rand::{rngs::OsRng, RngCore};
@@ -12,7 +13,6 @@ use super::codec::{
     Bet, ClientMessage, ClientState, Entry, Join, Leader, SceneInfo, ScenePlayer, ServerMessage,
     Step, TeamPlayer, TeamStatus,
 };
-use super::random_token;
 
 type Sender = mpsc::Sender<ServerMessage>;
 

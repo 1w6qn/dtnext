@@ -892,7 +892,7 @@ impl Envelope {
     pub(super) fn required_final_premium_stations(
         &self, model: &Model<'_>, opening: &super::gold_requirement::OpeningPremium,
         node: &mut Node, shift: Shift, pool: &[i64],
-    ) -> Option<(i64, i64, BTreeSet<String>)> {
+    ) -> Option<FinalPremium> {
         let long = self.long_orders.as_ref()?;
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let floor = self.terminal_cash_requires_new_premiums(model, node, shift, model.options.min_lmd, None);
@@ -906,7 +906,7 @@ impl Envelope {
     pub(super) fn final_premiums_from_real_cash_and_gold(
         &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
         terminal_bars: i64, root_bars: Option<i64>, already_required: i64,
-    ) -> Option<(i64, i64, BTreeSet<String>)> {
+    ) -> Option<FinalPremium> {
         if model.options.min_lmd <= 0 || !Self::enumerates_terminal_traders(model, node, shift) {
             return None;
         }
@@ -925,7 +925,7 @@ impl Envelope {
     pub(super) fn final_premium_stations_for_score(
         &self, model: &Model<'_>, node: &mut Node, shift: Shift, pool: &[i64],
         ceiling: &Ceiling, incumbent: candidates::Rank,
-    ) -> Option<(i64, i64, BTreeSet<String>)> {
+    ) -> Option<FinalPremium> {
         if !Self::enumerates_terminal_traders(model, node, shift) { return None; }
         let long = self.long_orders.as_ref()?;
         let experience_upper = ceiling.cash_bands.as_deref().and_then(|bands| {
@@ -943,7 +943,7 @@ impl Envelope {
         &self, model: &Model<'_>, state: &mut PlayerState, shift: Shift, pool: &[i64],
         long: &rules::trading::LongOrderBound, need: i64, excluded_station: Option<&str>,
         outside_legacy: Option<(String, i64)>,
-    ) -> Option<(i64, i64, BTreeSet<String>)> {
+    ) -> Option<FinalPremium> {
         let duration = shift.end.checked_sub(shift.start)?;
         let site_need = |slot: &str| outside_legacy.as_ref().filter(|(owner, _)| owner != slot)
             .map_or(need, |(_, outside)| need.max(*outside));

@@ -1,30 +1,17 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod appearance;
+mod backend;
 mod native;
 #[path = "../../xtask/src/shared/catalog.rs"]
 pub mod tool_catalog;
 #[path = "../../xtask/src/shared/toolchain.rs"]
 mod toolchain;
+#[path = "../../xtask/src/shared/version_stamp.rs"]
+mod version_stamp;
 mod window;
 #[cfg(windows)]
 mod window_motion;
-
-// 后台工具仍由发行版启动器和 xtask 调用。窗口不再初始化资源、存档或服务。
-#[allow(dead_code)]
-mod assets;
-#[allow(dead_code)]
-mod backend;
-#[allow(dead_code)]
-mod catalog;
-#[allow(dead_code)]
-mod flows;
-#[allow(dead_code)]
-mod save_profiles;
-#[allow(dead_code)]
-mod service;
-#[allow(dead_code)]
-mod service_status;
 
 use std::path::{Path, PathBuf};
 

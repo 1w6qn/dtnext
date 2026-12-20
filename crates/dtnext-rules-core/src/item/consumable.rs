@@ -59,7 +59,6 @@ fn instance_ids(
     state: &mut PlayerState,
     item: &str,
     source: GrantSource,
-    ignore_legacy_key: bool,
 ) -> Result<BTreeMap<i32, String>, RuleError> {
     let path = ["consumable", item];
     let mut ids = BTreeMap::new();
@@ -71,10 +70,6 @@ fn instance_ids(
         };
     };
     for key in keys {
-        // 无期限的历史空键不参与发放或占号，保留原资产；商店支付仍严格核验实例。
-        if ignore_legacy_key && key.is_empty() {
-            continue;
-        }
         let id = match key.parse::<i32>() {
             Ok(id) if source != GrantSource::Shop || id > 0 => id,
             Err(_) if matches!(source, GrantSource::Activity | GrantSource::Crisis) => continue,
@@ -106,7 +101,7 @@ pub fn shop_payment_instances(
     state: &mut PlayerState,
     item: &str,
 ) -> Result<Vec<Instance>, RuleError> {
-    instance_ids(state, item, GrantSource::Shop, false)?
+    instance_ids(state, item, GrantSource::Shop)?
         .into_iter()
         .map(|(id, key)| {
             let (count, ts) = shop_instance_values(state, item, &key)?;
@@ -120,7 +115,7 @@ fn grant_ids(
     item: &str,
     source: GrantSource,
 ) -> Result<BTreeMap<i32, String>, RuleError> {
-    let ids = instance_ids(state, item, source, true)?;
+    let ids = instance_ids(state, item, source)?;
     if source == GrantSource::Shop {
         for key in ids.values() {
             shop_instance_values(state, item, key)?;
@@ -157,50 +152,6 @@ fn next_instance_id(
     }
     maximum.checked_add(1)
         .ok_or_else(|| RuleError::internal("Consumable Int32 instance IDs exhausted"))
-}
-
-/// 旧档空实例键迁移时须保留整条记录，包括到期时间。
-pub fn repair_legacy_empty_instances(
-    state: &mut PlayerState,
-    is_verified_permanent: impl Fn(&str) -> bool,
-) -> Result<usize, RuleError> {
-    let mut legacy: Vec<_> = state.object_keys(&["consumable"]).unwrap_or_default()
-        .into_iter().filter(|id| state.contains(&["consumable", id, ""])).collect();
-    if legacy.is_empty() {
-        return Ok(0);
-    }
-    legacy.sort_unstable();
-    let mut next = state.fork();
-    let source = GrantSource::General;
-    for item in &legacy {
-        let mut row = next.get(&["consumable", item, ""])
-            .and_then(|row| row.as_object().cloned())
-            .ok_or_else(|| RuleError::internal("Invalid legacy consumable instance"))?;
-        if !row.get("count").and_then(serde_json::Value::as_i64)
-            .is_some_and(|count| (0..=i64::from(i32::MAX)).contains(&count))
-        {
-            return Err(RuleError::internal("Invalid legacy consumable count"));
-        }
-        if !row.get("ts").is_some_and(serde_json::Value::is_i64) {
-            if row.contains_key("ts") {
-                return Err(RuleError::internal("Invalid legacy consumable expiry"));
-            }
-            if row.len() != 1 || !is_verified_permanent(item) {
-                return Err(RuleError::internal(format!(
-                    "No verified lifetime for legacy consumable {item}"
-                )));
-            }
-            row.insert("ts".into(), json!(-1));
-        }
-        let ids = grant_ids(&mut next, item, source)?;
-        let maximum = ids.last_key_value().map_or(0, |(&id, _)| id).max(0);
-        let id = next_instance_id(&mut next, item, source, maximum)?;
-        next.set_value(&["consumable", item, &id.to_string()], serde_json::Value::Object(row))?;
-        next.remove_value(&["consumable", item, ""])?;
-        crate::ext::ext_set_i64(&mut next, source.cursor(), i64::from(id))?;
-    }
-    *state = next;
-    Ok(legacy.len())
 }
 
 /// 只指定物品而未指定实例的请求只能消耗永久实例。
@@ -314,39 +265,5 @@ mod tests {
         assert_eq!(state.get(&["consumable", "itempack_mod_6", "9"]),
             Some(json!({"ts":-1,"count":7})));
         assert!(!state.contains(&["consumable", "itempack_mod_6", ""]));
-        assert_eq!(repair_legacy_empty_instances(&mut state, |id| id == "itempack_mod_6").unwrap(), 0);
-    }
-
-    #[test]
-    fn legacy_repair_keeps_inventory_and_is_idempotent() {
-        let original = br#"{"consumable":{
-            "itempack_mod_6":{"":{"count":2},"9":{"ts":42,"count":1}},
-            "ticket":{"":{"ts":76,"count":3}}
-        }}"#;
-        let mut state = PlayerState::from_save_json(original).unwrap();
-        assert_eq!(repair_legacy_empty_instances(&mut state, |id| id == "itempack_mod_6").unwrap(), 2);
-        assert_eq!(state.get(&["consumable","itempack_mod_6","10"]), Some(json!({"count":2,"ts":-1})));
-        assert_eq!(state.get(&["consumable","ticket","11"]), Some(json!({"count":3,"ts":76})));
-        assert_eq!(state.get(&["consumable","itempack_mod_6","9"]), Some(json!({"count":1,"ts":42})));
-        assert!(!state.contains(&["consumable","itempack_mod_6",""]));
-        let bytes = state.storage_bytes();
-        assert_eq!(repair_legacy_empty_instances(&mut state, |id| id == "itempack_mod_6").unwrap(), 0);
-        assert_eq!(state.storage_bytes(), bytes);
-        assert_eq!(permanent_count(&mut state, "itempack_mod_6"), 2);
-        assert!(debit_permanent(&mut state, "itempack_mod_6", 3).is_err());
-        assert_eq!(state.storage_bytes(), bytes);
-        debit_permanent(&mut state, "itempack_mod_6", 2).unwrap();
-        assert_eq!(state.get_i64(&["consumable","itempack_mod_6","9","count"]), Some(1));
-    }
-
-    #[test]
-    fn failed_migration_does_not_partially_rename_earlier_items() {
-        let mut state = PlayerState::from_save_json(br#"{"consumable":{
-            "a":{"":{"count":2}},
-            "z":{"":{"count":"bad"}}
-        }}"#).unwrap();
-        let bytes = state.storage_bytes();
-        assert!(repair_legacy_empty_instances(&mut state, |id| id == "a").is_err());
-        assert_eq!(state.storage_bytes(), bytes);
     }
 }

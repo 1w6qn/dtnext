@@ -63,7 +63,7 @@ use activity_claims::{
 };
 pub use activity_claims::confirm_activity_missions;
 pub(crate) use battle::{on_act3d0_battle, on_act3d0_enemy_kills, on_collection_battle, CollectionBattle};
-pub use battle::{on_battle_finish, on_battle_finish_with_enemy_stats, on_stage_cleared};
+pub use battle::{on_battle_finish, on_battle_finish_with_enemy_stats};
 use claims::grant_mission_rewards;
 pub use claims::{
     auto_confirm_missions, confirm_mission, confirm_mission_group, confirm_mission_list,

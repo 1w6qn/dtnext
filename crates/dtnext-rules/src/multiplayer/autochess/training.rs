@@ -42,14 +42,6 @@ pub fn start(
     Ok(json!({"result": 0, "battleId": battle_id}))
 }
 
-fn finish_response() -> Value {
-    json!({
-        "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
-        "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
-        "diamondMaterialRewards": [], "furnitureRewards": [],
-    })
-}
-
 pub fn finish(
     state: &mut PlayerState, data: &AutoChessData, now: i64, activity_id: &str, args: &Value,
 ) -> Result<Value, RuleError> {
@@ -85,7 +77,7 @@ pub fn finish(
         if pending.get("completeState").and_then(Value::as_i64) != Some(complete) {
             return Err(RuleError::bad_request("重复教程战报不一致"));
         }
-        return Ok(finish_response());
+        return Ok(dtnext_rules_core::report::empty_battle_finish());
     }
     if now < pending.get("startTs").and_then(Value::as_i64).unwrap_or(now) {
         return Err(RuleError::bad_request("教程业务时间非法"));
@@ -108,7 +100,7 @@ pub fn finish(
     receipt["finishTs"] = json!(now);
     state.set_value(&["dnExt", "autochess", "training", "receipt"], receipt)?;
     state.remove_value(&["dnExt", "autochess", "training", "pending"])?;
-    Ok(finish_response())
+    Ok(dtnext_rules_core::report::empty_battle_finish())
 }
 
 /// Preserve legacy empty sentinels. Native clients can also send the standard

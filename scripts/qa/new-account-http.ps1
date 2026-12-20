@@ -84,8 +84,6 @@ package = $(Toml $package)
 log_dir = $(Toml $state)
 config_path = $(Toml (Join-Path $lab 'config.redb'))
 social_path = $(Toml (Join-Path $lab 'social.redb'))
-mail_path = $(Toml (Join-Path $lab 'mails.json'))
-pay_orders_path = $(Toml (Join-Path $lab 'orders.json'))
 snapshot_interval_ms = 0
 client_lua_console = false
 [capture]

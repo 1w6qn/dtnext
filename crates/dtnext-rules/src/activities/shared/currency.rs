@@ -16,12 +16,8 @@ impl<'a, const N: usize> ShopCoin<'a, N> {
         }
     }
 
-    pub fn stored_balance(&self, state: &mut PlayerState) -> Option<i64> {
-        state.get_i64(&self.coin).or_else(|| state.get_i64(&self.mirror))
-    }
-
     pub fn balance(&self, state: &mut PlayerState) -> i64 {
-        self.stored_balance(state).unwrap_or_default()
+        state.get_i64(&self.coin).or_else(|| state.get_i64(&self.mirror)).unwrap_or_default()
     }
 
     /// 仅写余额，避免在首次发币时提前创建商店购买记录。

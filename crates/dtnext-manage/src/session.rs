@@ -1,8 +1,10 @@
-//! 浏览器会话（内存表，不落盘）：sid → {role, csrf, created, last_seen}。
+//! 浏览器会话只保存在内存中。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use crate::token::rand_hex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -14,8 +16,7 @@ pub enum Role {
 pub struct Session {
     pub role: Role,
     pub csrf: String,
-    pub created: Instant,
-    pub last_seen: Instant,
+    last_seen: Instant,
 }
 
 #[derive(Default)]
@@ -25,8 +26,8 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn insert(&self, role: Role, ttl: Duration) -> (String, String) {
-        let sid = rand_hex(24);
-        let csrf = rand_hex(16);
+        let sid = rand_hex::<24>();
+        let csrf = rand_hex::<16>();
         let now = Instant::now();
         let mut map = self.inner.lock().expect("sessions poisoned");
         map.retain(|_, s| now.duration_since(s.last_seen) <= ttl);
@@ -35,7 +36,6 @@ impl Sessions {
             Session {
                 role,
                 csrf: csrf.clone(),
-                created: now,
                 last_seen: now,
             },
         );
@@ -54,27 +54,12 @@ impl Sessions {
         Some(session.clone())
     }
 
-    pub fn remove(&self, sid: &str) -> bool {
-        self.inner
-            .lock()
-            .expect("sessions poisoned")
-            .remove(sid)
-            .is_some()
-    }
-
-    pub fn clear(&self) {
-        self.inner.lock().expect("sessions poisoned").clear();
+    pub fn remove(&self, sid: &str) {
+        self.inner.lock().expect("sessions poisoned").remove(sid);
     }
 
     /// 当前会话数（含尚未被访问过期清理的条目，用于概览展示）。
     pub fn len(&self) -> usize {
         self.inner.lock().expect("sessions poisoned").len()
     }
-}
-
-pub fn rand_hex(bytes: usize) -> String {
-    use rand::RngCore;
-    let mut buf = vec![0u8; bytes];
-    rand::rngs::OsRng.fill_bytes(&mut buf);
-    hex::encode(buf)
 }

@@ -8,7 +8,7 @@ use dtnext_state::PlayerState;
 use super::skill_text::{character_name, room_has_name, term_member_names};
 use crate::RuleError;
 pub use crate::building_skills::{
-    active_buffs, buff_group_key, normalize_room_type, room_flag_of, ActiveBuff,
+    active_buffs, buff_group_key, room_flag_of, ActiveBuff,
 };
 pub use crate::building_skills::active_buffs_with_slot_selection;
 use crate::building_skills::{BUFFS_CONTAINER, BUILDING_TABLE};
@@ -30,7 +30,7 @@ pub use control::{
     control_training_scope_enabled, ControlProjection, enable_control_expansion,
     enable_control_faction_mood, enable_control_faction_roster,
     enable_control_static_skill_scope, enable_control_trade_threshold,
-    enable_control_training_scope, parse_percent_values, recompute_control_projection,
+    enable_control_training_scope, parse_percent_values,
 };
 pub use control::matches_described_faction;
 pub(super) use control::control_trade_limit;
@@ -39,12 +39,11 @@ pub use dorm::{
     dorm_measure_scope_enabled, dorm_self_count_fix_enabled, dorm_skill_scope_fix_enabled,
     DormBuffEntry, DormBuffSplit, DormConditional, DormConditionKind, DormScope,
     enable_dorm_lock, enable_dorm_measure_scope, enable_dorm_self_count_fix,
-    enable_dorm_skill_scope_fix, split_dorm_buffs, sub_profession_keyword, sum_by_group_max,
+    enable_dorm_skill_scope_fix, sub_profession_keyword, sum_by_group_max,
 };
 use dorm::{dorm_bonuses, dorm_census, dorm_control, dorm_scale, keyword_text, write_dorm_projection};
 pub use dorm::exchange_dorm_pair;
 use room_cost::{allows_long_order_cost, is_cost_room, write_room_ap_cost};
-pub use room_cost::apply_room_ap_cost_projection;
 
 mod control_ceiling;
 pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling, trade_control_ceiling_with_mandatory};

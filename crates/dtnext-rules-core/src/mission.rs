@@ -63,11 +63,7 @@ pub fn state_of(state: &mut PlayerState, bucket: &str, mission_id: &str) -> i64 
         .unwrap_or(0)
 }
 
-pub fn stage_state(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
-}
+pub use crate::activity::stage_state;
 
 pub fn stage_complete_times(state: &mut PlayerState, stage_id: &str) -> i64 {
     state

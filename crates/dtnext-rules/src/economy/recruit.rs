@@ -39,7 +39,6 @@ struct RecruitChar {
 }
 
 struct RecruitData {
-    tag_name: BTreeMap<i64, String>,
     chars: Vec<RecruitChar>,
     by_rarity: Vec<Vec<usize>>,
     rarity_table: BTreeMap<i64, (i64, i64)>,
@@ -105,7 +104,7 @@ fn profession_tag(mask: i64) -> Option<i64> {
 }
 
 fn load(package: &Package) -> Result<RecruitData, RuleError> {
-    let mut tag_name = BTreeMap::new();
+    let mut tag_ids = BTreeSet::new();
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
@@ -128,7 +127,7 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
             let Some(name) = tag.str("TagName") else {
                 continue;
             };
-            tag_name.insert(id, name.to_string());
+            tag_ids.insert(id);
             name2tag.insert(name.to_string(), id);
         }
     }
@@ -243,7 +242,7 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         .iter()
         .flat_map(|character| character.tags.iter().copied())
         .collect();
-    if tag_name.len() < TAG_COUNT
+    if tag_ids.len() < TAG_COUNT
         || chars.is_empty()
         || rarity_table.is_empty()
         || special_table.is_empty()
@@ -251,7 +250,6 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         return Err(RuleError::bad_request("公开招募候选数据不完整"));
     }
     Ok(RecruitData {
-        tag_name,
         chars,
         by_rarity,
         rarity_table,
@@ -495,25 +493,11 @@ fn read_select_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
         .collect()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecruitSelection {
-    pub char_id: String,
-    pub filter_tags: Vec<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RecruitStartRecord {
-    pub tags: Vec<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selection: Option<RecruitSelection>,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedSelection {
-    #[serde(flatten)]
-    selection: RecruitSelection,
+    char_id: String,
+    filter_tags: Vec<i64>,
     // 旧槽在开招时已推进日周常任务，升级后不能重复入账。
     #[serde(default)]
     periodic_mission_pending: bool,
@@ -525,7 +509,7 @@ fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Option<SavedSelec
 }
 
 fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
-    let Some(SavedSelection { selection, .. }) = planned_selection(state, slot_id) else {
+    let Some(selection) = planned_selection(state, slot_id) else {
         return Ok(false);
     };
     let tags: Vec<_> = read_select_tags(state, slot_id)
@@ -555,17 +539,6 @@ fn write_empty_slot(
     changed |= write_slot_value(state, slot_id, "selectTags", json!([]))?;
     changed |= write_slot_value(state, slot_id, "tags", json!(tags))?;
     Ok(changed)
-}
-
-fn tags_from_record_or_draw(
-    recorded: Option<&[i64]>,
-    data: &RecruitData,
-    rng: &mut Rng,
-) -> Result<Vec<i64>, RuleError> {
-    match recorded {
-        Some(tags) => Ok(tags.to_vec()),
-        None => refresh_tags(data, rng),
-    }
 }
 
 pub fn sync_normal_gacha(
@@ -616,7 +589,6 @@ pub fn cancel_normal_gacha(
     now: i64,
     slot_id: i64,
     seed: u64,
-    recorded_tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
@@ -631,11 +603,7 @@ pub fn cancel_normal_gacha(
         complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
     }
-    let data = load(package)?;
-    let mut rng = Rng::new(seed);
-    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
-    write_empty_slot(state, slot_id, &tags)?;
-    Ok(tags)
+    draw_empty_slot(state, package, slot_id, seed)
 }
 
 fn completed_hire_slot_level(slot: &Value) -> i64 {
@@ -662,7 +630,6 @@ pub fn buy_recruit_slot(
     package: &Package,
     slot_id: i64,
     seed: u64,
-    recorded_tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
     if slot_exists(state, slot_id) {
         check_slot_state(state, slot_id, &[0, 1])?;
@@ -682,9 +649,16 @@ pub fn buy_recruit_slot(
     if slot_id < 0 || slot_id > existing {
         return Err(RuleError::bad_request(format!("未知招募位: {slot_id}")));
     }
-    let data = load(package)?;
-    let mut rng = Rng::new(seed);
-    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
+    draw_empty_slot(state, package, slot_id, seed)
+}
+
+fn draw_empty_slot(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: i64,
+    seed: u64,
+) -> Result<Vec<i64>, RuleError> {
+    let tags = refresh_tags(&load(package)?, &mut Rng::new(seed))?;
     write_empty_slot(state, slot_id, &tags)?;
     Ok(tags)
 }
@@ -793,8 +767,7 @@ pub fn normal_gacha(
     tag_list: &[i64],
     duration: i64,
     seed: u64,
-    recorded: Option<&RecruitStartRecord>,
-) -> Result<RecruitStartRecord, RuleError> {
+) -> Result<Vec<i64>, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     if tag_list.len() > MAX_SELECTED_TAGS
         || tag_list.iter().copied().collect::<BTreeSet<_>>().len() != tag_list.len()
@@ -813,18 +786,12 @@ pub fn normal_gacha(
     check_recruit_balance(state, "gold", gold, "龙门币")?;
     let data = load(package)?;
     let mut rng = Rng::new(seed);
-    let record = match recorded {
-        Some(record) => record.clone(),
-        None => {
-            let tags = refresh_tags(&data, &mut rng)?;
-            let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, tag_list)?;
-            RecruitStartRecord { tags, selection: Some(RecruitSelection { char_id, filter_tags }) }
-        }
-    };
+    let tags = refresh_tags(&data, &mut rng)?;
+    let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, tag_list)?;
     dtnext_rules_core::item::debit_gold(state, package, now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
-        .map(|tag| json!({ "tagId": tag, "pick": i64::from(record.selection.is_none()) }))
+        .map(|tag| json!({ "tagId": tag, "pick": 0 }))
         .collect();
     write_slot_i64(state, slot_id, "state", 2)?;
     write_slot_i64(state, slot_id, "startTs", now)?;
@@ -832,20 +799,19 @@ pub fn normal_gacha(
     write_slot_i64(state, slot_id, "realFinishTs", now.saturating_add(duration))?;
     write_slot_i64(state, slot_id, "durationInSec", duration)?;
     write_slot_value(state, slot_id, "selectTags", Value::Array(select))?;
-    write_slot_value(state, slot_id, "tags", json!(record.tags))?;
-    if let Some(selection) = &record.selection {
-        crate::ext::ext_write(
-            state,
-            &["recruit", "normalSelections", &slot_id.to_string()],
-            &SavedSelection {
-                selection: selection.clone(),
-                periodic_mission_pending: true,
-            },
-        )?;
-    }
+    write_slot_value(state, slot_id, "tags", json!(tags))?;
+    crate::ext::ext_write(
+        state,
+        &["recruit", "normalSelections", &slot_id.to_string()],
+        &SavedSelection {
+            char_id,
+            filter_tags,
+            periodic_mission_pending: true,
+        },
+    )?;
     Resource::of("TKT_RECRUIT", RECRUIT_LICENSE_ID, None).debit(state, Some((package, now)), "招聘许可", 1)?;
     dtnext_rules_core::mission::on_recruit_start(state, package)?;
-    Ok(record)
+    Ok(tags)
 }
 
 pub fn boost_normal_gacha(
@@ -875,17 +841,9 @@ pub fn boost_normal_gacha(
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FinishRecord {
-    pub char_id: String,
-    pub filter_tags: Vec<i64>,
-    pub tags: Vec<i64>,
-}
-
 #[derive(Debug, Clone)]
 pub struct FinishOutcome {
     pub char_get: CharGetOutcome,
-    pub record: FinishRecord,
     pub finished_medals: Vec<String>,
 }
 
@@ -895,7 +853,6 @@ pub fn finish_normal_gacha(
     now: i64,
     slot_id: i64,
     seed: u64,
-    recorded: Option<&FinishRecord>,
 ) -> Result<FinishOutcome, RuleError> {
     check_slot_state(state, slot_id, &[2, 3])?;
     if !slot_exists(state, slot_id) {
@@ -914,41 +871,29 @@ pub fn finish_normal_gacha(
     }
     let planned = planned_selection(state, slot_id);
     let periodic_pending = planned.as_ref().is_some_and(|saved| saved.periodic_mission_pending);
-    let record = match recorded {
-        Some(record) => record.clone(),
-        None => {
-            let data = load(package)?;
-            let mut rng = Rng::new(seed);
-            let (char_id, filter_tags) = match planned.map(|saved| saved.selection) {
-                // 合法干员不随换包重抽；旧版误选同名陷阱的槽在聘用时按原条件补选。
-                Some(selection) if selection.char_id.starts_with("char_") => {
-                    (selection.char_id, selection.filter_tags)
-                }
-                _ => generate_valid_tags(&data, &mut rng, duration, &read_select_tags(state, slot_id))?,
-            };
-            let tags = refresh_tags(&data, &mut rng)?;
-            FinishRecord { char_id, filter_tags, tags }
-        }
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let char_id = match planned {
+        // 已确定的干员不随换包重抽，缺少有效结果时才根据所选标签补选。
+        Some(selection) if selection.char_id.starts_with("char_") => selection.char_id,
+        _ => generate_valid_tags(&data, &mut rng, duration, &read_select_tags(state, slot_id))?.0,
     };
-    write_empty_slot(state, slot_id, &record.tags)?;
-    let char_get = grant_public_recruit(state, package, now, &record.char_id)?;
+    let tags = refresh_tags(&data, &mut rng)?;
+    write_empty_slot(state, slot_id, &tags)?;
+    let char_get = grant_public_recruit(state, package, now, &char_id)?;
     dtnext_rules_core::mission::MissionEvent::RecruitmentFinished { now, periodic_pending }
         .dispatch(state, package)?;
     let finished_medals = state.record_recruit_medals(package, now)?;
     Ok(FinishOutcome {
         char_get,
-        record,
         finished_medals,
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefreshOutcome {
-    pub tags: Vec<i64>,
     /// Some(扣减后的剩余次数) 表示确实消耗了一次人脉；None 表示未刷新。
     pub stock: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     recruit_only: Option<recruit_only::GuaranteeUse>,
 }
 
@@ -966,7 +911,6 @@ pub fn refresh_normal_tags_at(
     slot_id: i64,
     now: i64,
     seed: u64,
-    recorded: Option<&RefreshOutcome>,
 ) -> Result<RefreshOutcome, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     let clock = crate::accrue::building_clock(state);
@@ -974,7 +918,7 @@ pub fn refresh_normal_tags_at(
     if clock.is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), elapsed_at)?;
     }
-    let outcome = refresh_normal_tags_impl(state, package, slot_id, now, seed, recorded)?;
+    let outcome = refresh_normal_tags_impl(state, package, slot_id, now, seed)?;
     if clock.is_some() && outcome.stock.is_some() && crate::accrue::hire_idle_mood_enabled(state) {
         crate::recompute_char_scales_at(state, Some(package), elapsed_at)?;
     } else if clock.is_some() {
@@ -989,15 +933,10 @@ fn refresh_normal_tags_impl(
     slot_id: i64,
     now: i64,
     seed: u64,
-    recorded: Option<&RefreshOutcome>,
 ) -> Result<RefreshOutcome, RuleError> {
-    let unchanged = |state: &mut PlayerState| RefreshOutcome {
-        tags: read_slot_tags(state, slot_id),
-        stock: None,
-        recruit_only: None,
-    };
+    let unchanged = RefreshOutcome { stock: None, recruit_only: None };
     let Some(mut rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
-        return Ok(unchanged(state));
+        return Ok(unchanged);
     };
     rooms.sort();
     let mut staffed_room = None;
@@ -1019,44 +958,21 @@ fn refresh_normal_tags_impl(
     }
     // 旧导入可能有多间 HIRE：原驻员房仍优先，空房只提供已赚库存的后备入口。
     let Some(room) = staffed_room.or(completed_room) else {
-        return Ok(unchanged(state));
+        return Ok(unchanged);
     };
     let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
-    let outcome = match recorded {
-        Some(recorded) => recorded.clone(),
-        None => {
-            let current = state.get_i64(&stock_path).unwrap_or(0);
-            if current <= 0 {
-                return Ok(unchanged(state));
-            }
-            let data = load(package)?;
-            let mut rng = Rng::new(seed);
-            let mut tags = refresh_tags(&data, &mut rng)?;
-            let recruit_only =
-                recruit_only::guarantee(state, package, now, &data, &mut rng, &mut tags);
-            RefreshOutcome {
-                tags,
-                stock: Some(current - 1),
-                recruit_only,
-            }
-        }
-    };
-    let Some(next_stock) = outcome.stock else {
-        return Ok(unchanged(state));
-    };
-    state.set_i64(&stock_path, next_stock)?;
-    write_slot_value(state, slot_id, "tags", json!(outcome.tags))?;
-    if let Some(used) = &outcome.recruit_only {
+    let current = state.get_i64(&stock_path).unwrap_or(0);
+    if current <= 0 {
+        return Ok(unchanged);
+    }
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let mut tags = refresh_tags(&data, &mut rng)?;
+    let recruit_only = recruit_only::guarantee(state, package, now, &data, &mut rng, &mut tags);
+    state.set_i64(&stock_path, current - 1)?;
+    write_slot_value(state, slot_id, "tags", json!(tags))?;
+    if let Some(used) = &recruit_only {
         used.apply(state)?;
     }
-    Ok(outcome)
-}
-
-pub fn tag_names(package: &Package, tags: &[i64]) -> Vec<String> {
-    let Ok(data) = load(package) else {
-        return vec![String::new(); tags.len()];
-    };
-    tags.iter()
-        .map(|tag| data.tag_name.get(tag).cloned().unwrap_or_default())
-        .collect()
+    Ok(RefreshOutcome { stock: Some(current - 1), recruit_only })
 }

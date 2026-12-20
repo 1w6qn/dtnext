@@ -4,6 +4,7 @@ mod squad;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
@@ -117,12 +118,6 @@ pub(crate) fn stage_belongs(package: &Package, stage: &str) -> bool {
     };
     (id == "act1vecb" || id.ends_with("break"))
         && find_season(package, id).is_some_and(|season| season.kind(stage).is_some())
-}
-
-fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
 }
 
 fn read_season(state: &mut PlayerState, season: &Season<'_>) -> Value {

@@ -115,7 +115,7 @@ impl ShardWorker {
             let outcome = dtnext_rules::decompose_potential_item(
                 &mut player.player, package, now, classic, char_inst_ids,
             )?.require_accepted()?;
-            let items = Self::granted_items_json(&outcome.items)?;
+            let items = serde_json::to_vec(&outcome.items)?;
             let part = player.take_delta_part();
             let body = if classic {
                 response::shop_decompose_classic_potential_item_body(&items, part.as_bytes())

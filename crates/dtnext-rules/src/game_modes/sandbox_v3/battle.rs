@@ -90,14 +90,6 @@ fn start_response(pending: &Value) -> Value {
     json!({"result": 0, "battleId": pending["id"], "battleShopId": pending["shopId"]})
 }
 
-fn finish_response() -> Value {
-    json!({
-        "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
-        "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
-        "diamondMaterialRewards": [], "furnitureRewards": [],
-    })
-}
-
 pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let encoded = string(request, "data")?;
     let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
@@ -105,7 +97,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let pending = &ctx.private["battle"];
     let battle_id = step(report_id(encoded, pending, previous, login_time), "report_id")?;
     if previous["id"] == battle_id {
-        return Ok(finish_response());
+        return Ok(dtnext_rules_core::report::empty_battle_finish());
     }
     let current = &ctx.save["current"];
     ensure!(
@@ -200,7 +192,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     current["bag"] = bag;
     current["dailyReport"] = daily_report;
     step(super::world::record_battle_statistics(ctx, &output["statis"]), "statistics")?;
-    Ok(finish_response())
+    Ok(dtnext_rules_core::report::empty_battle_finish())
 }
 
 fn report_id(encoded: &str, pending: &Value, previous: &Value, login_time: i64) -> Result<String> {

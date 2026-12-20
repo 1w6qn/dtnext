@@ -12,14 +12,6 @@ fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<
     })
 }
 
-fn open(detail: &Record<'_>, difficulty: &Record<'_>, now: i64) -> bool {
-    difficulty.str("EnrollId").filter(|id| !id.is_empty()).is_none_or(|id| {
-        scrap::row(detail, "Enrolls", id)
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|start| start <= now)
-    })
-}
-
 fn highest_clear(outer: &Value) -> Option<i64> {
     let medals = outer["record"]["bandGrade"].as_object().into_iter().flat_map(|bands| {
         bands.values().filter_map(Value::as_object).flat_map(|grades| {
@@ -68,7 +60,7 @@ pub(in crate::rlv2) fn check_entry(
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
     let row = difficulty(detail, mode, args.mode_grade)
-        .filter(|row| open(detail, row, now))
+        .filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now))
         .ok_or_else(|| RuleError::bad_request("该界园行动模式或难度尚未开放"))?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("岁的界园志异仍在打扫园林冷却中"));
@@ -130,11 +122,6 @@ pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'stati
         ("CHALLENGE", "rogue_5_challenge_10") => &["rogue_5_relic_speg_2"],
         _ => &[],
     }
-}
-
-pub(in crate::rlv2) fn opening_team(character: &Value, id: &str) -> Value {
-    json!({"team":id,"chars":[{"charId":character["charId"],"tmplId":null,
-        "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]})
 }
 
 pub(in crate::rlv2) fn monthly_tickets(
@@ -385,7 +372,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), Rule
 fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let cleared = highest_clear(outer);
     if let Some(difficulties) = detail.list("Difficulties") {
-        for row in difficulties.records().filter(|row| open(detail, row, now)) {
+        for row in difficulties.records().filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now)) {
             let grade = row.i64("Grade").unwrap_or(0);
             match row.i64("ModeDifficulty") {
                 Some(2) => {

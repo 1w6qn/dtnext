@@ -432,7 +432,7 @@ fn run_needed_public_recruitments(
         for _ in 0..batch {
             let mut recruit = state.fork();
             let nonce = TEMPLATE_SEED.wrapping_add((count as u64 + 1) << 1);
-            crate::normal_gacha(&mut recruit, package, now, slot, &[], duration, nonce, None)?;
+            crate::normal_gacha(&mut recruit, package, now, slot, &[], duration, nonce)?;
             crate::boost_normal_gacha(&mut recruit, Some(package), now, slot)?;
             crate::finish_normal_gacha(
                 &mut recruit,
@@ -440,7 +440,6 @@ fn run_needed_public_recruitments(
                 now,
                 slot,
                 nonce.rotate_left(11),
-                None,
             )?;
             *state = recruit;
             count += 1;

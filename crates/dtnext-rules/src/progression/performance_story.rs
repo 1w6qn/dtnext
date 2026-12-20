@@ -69,19 +69,6 @@ pub fn start_story(
     {
         return Ok(false);
     }
-    write_unlock(state, id)
-}
-
-/// op=128 只记录已成功解锁的请求；按接受时的事实恢复，不受后续内容包增删影响。
-pub fn replay_start_story(state: &mut PlayerState, story_id: &str) -> Result<bool, RuleError> {
-    let id = story_id.trim();
-    if id.is_empty() {
-        return Err(RuleError::bad_request("未知演出剧情：(空)"));
-    }
-    write_unlock(state, id)
-}
-
-fn write_unlock(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
     let root = state.get(&["performanceStory"]);
     let changed = match root {
         Some(root) if root.is_object() => {

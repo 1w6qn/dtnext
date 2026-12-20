@@ -5,9 +5,9 @@ use std::sync::LazyLock;
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::{GrantOutcome, GrantedItem, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::{GrantOutcome, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::item::{
-    is_consumable_type, item_type_name, status_field, Resource, ARKODC_SUPPLY_PACK,
+    full_potential_target, is_consumable_type, item_type_name, status_field, Resource, ARKODC_SUPPLY_PACK,
 };
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -21,8 +21,6 @@ mod char_voucher_rules;
 mod material_vouchers;
 
 pub use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER};
-pub use dtnext_rules_core::tables::FULL_POTENTIAL_CONTAINER;
-pub use dtnext_rules_core::item::{full_potential_target, FULL_POTENTIAL_TYPE};
 
 const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
@@ -351,10 +349,7 @@ fn stock_instance(
     }
 }
 
-pub fn material_pool(package: Option<&Package>, voucher_id: &str) -> Vec<VoucherItem> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
+fn material_pool(package: &Package, voucher_id: &str) -> Vec<VoucherItem> {
     package
         .cached_projection(|| material_vouchers::MaterialVoucherPools::compile(package))
         .items(voucher_id)
@@ -375,7 +370,7 @@ pub fn voucher_info(
     ) {
         return None;
     }
-    let pool = material_pool(Some(package), id);
+    let pool = material_pool(package, id);
     if !pool.is_empty() {
         return Some(VoucherInfo {
             voucher_type: "MATERIAL_VOUCHER".into(),
@@ -498,10 +493,6 @@ pub fn material_info_json_with_table(
         }
     }
     Some(info)
-}
-
-pub fn material_info_json(package: Option<&Package>, id: &str) -> Value {
-    material_info_json_with_table(package, None, id).unwrap_or(Value::Null)
 }
 
 fn expand_reward(
@@ -702,21 +693,6 @@ pub fn voucher_gacha_with_items(
     Ok(Some(out))
 }
 
-pub fn voucher_gacha(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    table: Option<&VoucherTable>,
-    now: i64,
-    item_id: &str,
-    inst_id: Option<&str>,
-    char_id: &str,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
-    Ok(
-        voucher_gacha_with_items(state, package, table, now, item_id, inst_id, char_id)?
-            .map(|out| out.items),
-    )
-}
-
 struct WeightedPool {
     items: Vec<(VoucherItem, u64)>,
     total: u64,
@@ -835,18 +811,6 @@ pub fn prepare_material_voucher_with_table(
     ))
 }
 
-pub fn prepare_material_voucher(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    count: i64,
-    rng: &mut VoucherRng,
-) -> Result<Option<Vec<VoucherItem>>, RuleError> {
-    prepare_material_voucher_with_table(state, package, None, now, id, inst, count, rng)
-}
-
 pub fn apply_material_voucher_with_table(
     state: &mut PlayerState,
     package: &Package,
@@ -859,7 +823,7 @@ pub fn apply_material_voucher_with_table(
     if picks.is_empty() || picks.len() > MAX_VOUCHER_BATCH as usize {
         return Ok(None);
     }
-    let Some((ty, _name)) = item_meta(package, id) else {
+    let Some((ty, name)) = item_meta(package, id) else {
         return Ok(None);
     };
     if ty != "VOUCHER_MGACHA" {
@@ -877,27 +841,6 @@ pub fn apply_material_voucher_with_table(
     {
         return Ok(None);
     }
-    replay_material_voucher(state, package, now, id, inst, picks)
-}
-
-// 已保存的 v2 抽取结果不受运营换池影响，客户端不能指定计划。
-pub fn replay_material_voucher(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picks: &[VoucherItem],
-) -> Result<Option<GrantOutcome>, RuleError> {
-    if picks.is_empty() || picks.len() > MAX_VOUCHER_BATCH as usize {
-        return Ok(None);
-    }
-    let Some((ty, name)) = item_meta(package, id) else {
-        return Ok(None);
-    };
-    if ty != "VOUCHER_MGACHA" {
-        return Ok(None);
-    }
     let count = picks.len() as i64;
     let Some(inst) = stock_instance(state, &ty, id, inst, now, count) else {
         return Ok(None);
@@ -907,31 +850,6 @@ pub fn replay_material_voucher(
     let out = grant_voucher_rewards(&mut next, package, now, picks)?;
     *state = next;
     Ok(Some(out))
-}
-
-pub fn apply_material_voucher_with_items(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picks: &[VoucherItem],
-) -> Result<Option<GrantOutcome>, RuleError> {
-    apply_material_voucher_with_table(state, package, None, now, id, inst, picks)
-}
-
-pub fn apply_material_voucher(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picks: &[VoucherItem],
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
-    Ok(
-        apply_material_voucher_with_items(state, package, now, id, inst, picks)?
-            .map(|out| out.items),
-    )
 }
 
 pub fn plan_char_voucher(
@@ -970,10 +888,10 @@ pub fn apply_char_voucher_with_table(
     inst: Option<&str>,
     picked: &VoucherItem,
 ) -> Result<Option<CharGetOutcome>, RuleError> {
-    if picked.ty != "CHAR" || picked.count != 1 {
+    if picked.ty != "CHAR" || picked.count != 1 || real_type(package, &picked.id).as_deref() != Some("CHAR") {
         return Ok(None);
     }
-    let Some((ty, _name)) = item_meta(package, id) else {
+    let Some((ty, name)) = item_meta(package, id) else {
         return Ok(None);
     };
     if ty != "VOUCHER_CGACHA" {
@@ -988,30 +906,6 @@ pub fn apply_char_voucher_with_table(
     if !pool.items.iter().any(|(allowed, _)| allowed == picked) {
         return Ok(None);
     }
-    replay_char_voucher(state, package, now, id, inst, picked)
-}
-
-/// 只用于 v2 WAL 中已保存的干员抽取结果，跳过可变运营池配置。
-pub fn replay_char_voucher(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picked: &VoucherItem,
-) -> Result<Option<CharGetOutcome>, RuleError> {
-    if picked.ty != "CHAR"
-        || picked.count != 1
-        || real_type(package, &picked.id).as_deref() != Some("CHAR")
-    {
-        return Ok(None);
-    }
-    let Some((ty, name)) = item_meta(package, id) else {
-        return Ok(None);
-    };
-    if ty != "VOUCHER_CGACHA" {
-        return Ok(None);
-    }
     let Some(inst) = stock_instance(state, &ty, id, inst, now, 1) else {
         return Ok(None);
     };
@@ -1020,17 +914,6 @@ pub fn replay_char_voucher(
     let out = grant_char(&mut next, package, now, &picked.id, "NORMAL")?;
     *state = next;
     Ok(Some(out))
-}
-
-pub fn apply_char_voucher(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picked: &VoucherItem,
-) -> Result<Option<CharGetOutcome>, RuleError> {
-    apply_char_voucher_with_table(state, package, None, now, id, inst, picked)
 }
 
 fn parse_choices(choices: &Value) -> Option<BTreeMap<String, i64>> {
@@ -1137,36 +1020,6 @@ pub fn use_option_voucher_with_items(
     Ok(Some(out))
 }
 
-pub fn use_option_voucher(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    table: Option<&VoucherTable>,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    voucher_count: Option<i64>,
-    choices: &Value,
-) -> Result<Option<Vec<(String, i64)>>, RuleError> {
-    Ok(
-        use_option_voucher_with_items(
-            state,
-            package,
-            table,
-            now,
-            id,
-            inst,
-            voucher_count,
-            choices,
-        )?
-        .map(|out| {
-            out.items
-                .into_iter()
-                .map(|item| (item.id, item.count))
-                .collect()
-        }),
-    )
-}
-
 pub fn use_full_potential(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1196,11 +1049,4 @@ pub fn use_full_potential(
     let max = crate::char_ops::max_potential_rank(&record);
     let out = crate::char_ops::boost_potential(state, Some(package), now, inst, item_id, max)?;
     Ok(out.changed)
-}
-
-pub fn full_potential_count(package: Option<&Package>) -> usize {
-    package
-        .and_then(|package| package.keys(ITEM_TABLE, FULL_POTENTIAL_CONTAINER))
-        .map(|keys| keys.len())
-        .unwrap_or(0)
 }

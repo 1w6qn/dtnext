@@ -108,13 +108,7 @@ pub(crate) fn grant_currency(
         RERUN_COIN => (RERUN, "shop_act5sre"),
         _ => return Ok(false),
     };
-    let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
-    let legacy_coin = ["activity", TYPE, edition, "actCoin"];
-    let balance = wallet.stored_balance(state)
-        .or_else(|| state.get_i64(&legacy_coin))
-        .unwrap_or_default();
-    wallet.write_mirrors(state, balance.saturating_add(reward.count))?;
-    state.remove_value_with_delta(&legacy_coin)?;
+    ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]).credit_mirrors(state, reward.count)?;
     Ok(true)
 }
 

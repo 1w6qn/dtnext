@@ -116,6 +116,20 @@ fn recipe_trajectory_blocked(
     })
 }
 
+type FinalPremium = (i64, i64, BTreeSet<String>);
+
+fn merge_final_premium(current: &mut Option<FinalPremium>, candidate: Option<FinalPremium>) -> bool {
+    let Some((holder, need, stations)) = candidate else { return false; };
+    if let Some((previous, required, eligible)) = current {
+        if *previous != holder { return false; }
+        *required = (*required).max(need);
+        eligible.retain(|site| stations.contains(site));
+    } else {
+        *current = Some((holder, need, stations));
+    }
+    true
+}
+
 struct Frame {
     node: Node,
     opening_action_prefix: RefCell<Option<OpeningPrefix>>,
@@ -137,7 +151,7 @@ struct Frame {
     trade_order_team_cap: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     trade_clock_cut_by_teams: BTreeMap<(Vec<(String, Vec<i64>)>, i64, bool), bool>,
     no_repeat_premium: Option<(i64, String)>,
-    final_premium: Option<(i64, i64, BTreeSet<String>)>,
+    final_premium: Option<FinalPremium>,
     requires_fresh_boundary_lock: bool,
     repeat_premium_prunes: usize,
     gold_recipes: Option<GoldRecipeFilter>,
@@ -1713,31 +1727,15 @@ pub(super) fn run(
             } else { None };
             if i == 1 && shifts.len() == 2 {
                 let already = final_premium.as_ref().map_or(0, |p| p.1);
-                if let Some((holder, need, stations)) = env.final_premiums_from_real_cash_and_gold(
+                let cash = env.final_premiums_from_real_cash_and_gold(
                     model, &mut state, shifts[i], &pool, cap.qualified_gold_upper,
                     ceiling.as_ref().map(|root| root.qualified_gold_upper), already,
-                ) {
-                    if let Some((old, old_need, prior)) = final_premium.as_mut() {
-                        if *old == holder {
-                            *old_need = (*old_need).max(need);
-                            prior.retain(|site| stations.contains(site));
-                        }
-                    } else {
-                        final_premium = Some((holder, need, stations));
-                    }
-                }
-                if let Some((holder, need, stations)) = env.final_premium_stations_for_score(
+                );
+                merge_final_premium(&mut final_premium, cash);
+                let score = env.final_premium_stations_for_score(
                     model, &mut state, shifts[i], &pool, &cap, rank,
-                ) {
-                    if let Some((old, old_need, prior)) = final_premium.as_mut() {
-                        if *old == holder {
-                            *old_need = (*old_need).max(need);
-                            prior.retain(|site| stations.contains(site));
-                        }
-                    } else {
-                        final_premium = Some((holder, need, stations));
-                    }
-                }
+                );
+                merge_final_premium(&mut final_premium, score);
             }
             let premium = if i == 0 {
                 opening_premium.filter(|p| p.first_new_required > 0)
@@ -2111,35 +2109,19 @@ pub(super) fn run(
                         .any(|(_, goal, got)| got < goal);
                 if newly_checked_second && shifts.len() == 2 && !frame.done && !expired(deadline) {
                     let already = frame.final_premium.as_ref().map_or(0, |p| p.1);
-                    if let Some((holder, need, stations)) = bound.final_premiums_from_real_cash_and_gold(
+                    let cash = bound.final_premiums_from_real_cash_and_gold(
                         model, &mut frame.node, shifts[depth], &pool, top.qualified_gold_upper,
                         ceiling.as_ref().map(|root| root.qualified_gold_upper), already,
-                    ) {
-                        if let Some((old, prior_need, prior_sites)) = frame.final_premium.as_mut() {
-                            if *old == holder {
-                                *prior_need = (*prior_need).max(need);
-                                prior_sites.retain(|site| stations.contains(site));
-                                first_boundary.second_frames_with_actual_trade_floors += 1;
-                            }
-                        } else {
-                            frame.final_premium = Some((holder, need, stations));
-                            first_boundary.second_frames_with_actual_trade_floors += 1;
-                        }
+                    );
+                    if merge_final_premium(&mut frame.final_premium, cash) {
+                        first_boundary.second_frames_with_actual_trade_floors += 1;
                     }
                     if let Some(rank) = incumbent.best.as_ref().map(|old| model.rank(old, true)) {
                         if top.rank > rank {
-                            if let Some((holder, need, stations)) = bound.final_premium_stations_for_score(
+                            let score = bound.final_premium_stations_for_score(
                                 model, &mut frame.node, shifts[depth], &pool, &top, rank,
-                            ) {
-                                if let Some((old, old_need, prior)) = frame.final_premium.as_mut() {
-                                    if *old == holder {
-                                        *old_need = (*old_need).max(need);
-                                        prior.retain(|site| stations.contains(site));
-                                    }
-                                } else {
-                                    frame.final_premium = Some((holder, need, stations));
-                                }
-                            }
+                            );
+                            merge_final_premium(&mut frame.final_premium, score);
                         }
                     }
                 }

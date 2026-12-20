@@ -56,16 +56,6 @@ fn medal_completed(entry: &Map<String, Value>) -> bool {
     }
 }
 
-pub fn reward_medal(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    medal_id: &str,
-    group: &str,
-) -> Result<MedalRewardOutcome, RuleError> {
-    reward_medal_inner(state, package, now, medal_id, group, false)
-}
-
 /// 选择券使用客户端可读取的数字实例键。
 pub fn reward_medal_v2(
     state: &mut PlayerState,
@@ -75,7 +65,7 @@ pub fn reward_medal_v2(
     group: &str,
 ) -> Result<MedalRewardOutcome, RuleError> {
     let mut staged = state.fork();
-    let outcome = reward_medal_inner(&mut staged, package, now, medal_id, group, true)?;
+    let outcome = reward_medal_inner(&mut staged, package, now, medal_id, group)?;
     if outcome.finished {
         *state = staged;
     }
@@ -88,7 +78,6 @@ fn reward_medal_inner(
     now: i64,
     medal_id: &str,
     group: &str,
-    v2: bool,
 ) -> Result<MedalRewardOutcome, RuleError> {
     let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
         return Ok(MedalRewardOutcome::default());
@@ -126,11 +115,7 @@ fn reward_medal_inner(
     if rewards.is_empty() {
         return Ok(MedalRewardOutcome::default());
     }
-    let items = if v2 {
-        grant_medal_rewards_v2(state, package, now, &rewards)?
-    } else {
-        grant_rewards(state, Some(package), now, &rewards)?
-    };
+    let items = grant_medal_rewards(state, package, now, &rewards)?;
     state.set_i64(&["medal", "medals", medal_id, "rts"], now)?;
     // PlayerPerMedal.reward 记录已选择的奖励组；官服已领奖的公招章同时保留 rts 与 reward。
     state.set_value(&["medal", "medals", medal_id, "reward"], json!(group))?;
@@ -140,7 +125,7 @@ fn reward_medal_inner(
     })
 }
 
-fn grant_medal_rewards_v2(
+fn grant_medal_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
@@ -149,7 +134,7 @@ fn grant_medal_rewards_v2(
     let mut items = Vec::new();
     for reward in rewards {
         if reward.item_type == "VOUCHER_PICK" {
-            grant_permanent_voucher_v2(state, package, reward)?;
+            grant_permanent_voucher(state, package, reward)?;
             dtnext_rules_core::reward::merge_item(
                 &mut items,
                 GrantedItem {
@@ -172,7 +157,7 @@ fn grant_medal_rewards_v2(
 }
 
 // 导入档只证实该券的实例期限为 -1，不能从时限表缺项推断其他选择券永久有效。
-fn grant_permanent_voucher_v2(
+fn grant_permanent_voucher(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
@@ -197,21 +182,13 @@ fn grant_permanent_voucher_v2(
     )
 }
 
-pub fn normalize_custom_layout(raw: &Value) -> Value {
-    normalize_custom_layout_inner(raw, false)
-}
-
-pub fn normalize_custom_layout_v2(raw: &Value) -> Value {
-    normalize_custom_layout_inner(raw, true)
-}
-
-fn normalize_custom_layout_inner(raw: &Value, v2: bool) -> Value {
-    if let Some(layout) = shaped_layout(raw, v2) {
+fn normalize_custom_layout(raw: &Value) -> Value {
+    if let Some(layout) = shaped_layout(raw) {
         return layout;
     }
     if let Value::String(text) = raw {
         if let Ok(parsed) = dtnext_json::from_str::<Value>(text) {
-            if let Some(layout) = shaped_layout(&parsed, v2) {
+            if let Some(layout) = shaped_layout(&parsed) {
                 return layout;
             }
         }
@@ -219,10 +196,10 @@ fn normalize_custom_layout_inner(raw: &Value, v2: bool) -> Value {
     json!({ "layout": [] })
 }
 
-fn shaped_layout(value: &Value, v2: bool) -> Option<Value> {
+fn shaped_layout(value: &Value) -> Option<Value> {
     let object = value.as_object()?;
     let layout = object.get("layout")?.as_array()?;
-    if v2 && layout.len() > MAX_CUSTOM_MEDALS {
+    if layout.len() > MAX_CUSTOM_MEDALS {
         return None;
     }
     // 客户端的布局模型是 Dictionary<string, HexPoint>，一枚章只占一个位置。
@@ -234,14 +211,14 @@ fn shaped_layout(value: &Value, v2: bool) -> Option<Value> {
         let Some(id) = entry.get("id").and_then(Value::as_str) else {
             return false;
         };
-        if id.is_empty() || (v2 && !ids.insert(id)) {
+        if id.is_empty() || !ids.insert(id) {
             return false;
         }
         match entry.get("pos") {
             // 请求/存档虽声明 int[]，LoadDIYInfo 会直接读取 HexPoint 的双轴坐标。
             // 缺坐标会使客户端越界，浮点数和超出 Int32 的值也不可透传。
             Some(Value::Array(pos)) => {
-                (!v2 || pos.len() == 2)
+                pos.len() == 2
                     && pos.iter().all(|coordinate| {
                         coordinate
                             .as_i64()
@@ -257,27 +234,10 @@ fn shaped_layout(value: &Value, v2: bool) -> Option<Value> {
     Some(json!({ "layout": layout.clone() }))
 }
 
-pub fn set_custom_data(
-    state: &mut PlayerState,
-    index: Option<&str>,
-    data: &Value,
-) -> Result<bool, RuleError> {
-    set_custom_data_inner(state, index, data, false)
-}
-
 pub fn set_custom_data_v2(
     state: &mut PlayerState,
     index: Option<&str>,
     data: &Value,
-) -> Result<bool, RuleError> {
-    set_custom_data_inner(state, index, data, true)
-}
-
-fn set_custom_data_inner(
-    state: &mut PlayerState,
-    index: Option<&str>,
-    data: &Value,
-    v2: bool,
 ) -> Result<bool, RuleError> {
     let index = index.unwrap_or(DEFAULT_CUSTOM_INDEX);
     if index.is_empty()
@@ -298,7 +258,7 @@ fn set_custom_data_inner(
         *customs = Value::Object(Map::new());
     }
     let customs = customs.as_object_mut().expect("ensured object");
-    customs.insert(index.to_string(), normalize_custom_layout_inner(data, v2));
+    customs.insert(index.to_string(), normalize_custom_layout(data));
     custom.insert("currentIndex".to_string(), json!(index));
     let changed = state.set_value(&["medal", "custom"], Value::Object(custom))?;
     Ok(changed)

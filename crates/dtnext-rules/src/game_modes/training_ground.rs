@@ -223,22 +223,6 @@ fn grant_first_clear_reward(
     grant_rewards(draft, None, now, std::slice::from_ref(reward))
 }
 
-fn write_pending(
-    state: &mut PlayerState,
-    now: i64,
-    stage_id: &str,
-    battle_id: &str,
-    login_time: Option<i64>,
-) -> Result<i64, RuleError> {
-    let login_time = login_time.unwrap_or_else(|| dtnext_rules_core::report::login_time_of(state));
-    ext_set(
-        state,
-        &["trainingGround", PENDING_BATTLE],
-        json!({ "stageId": stage_id, "battleId": battle_id, "loginTime": login_time, "ts": now }),
-    )?;
-    Ok(login_time)
-}
-
 pub fn battle_start(
     state: &mut PlayerState,
     tables: &TrainingGroundTables,
@@ -258,23 +242,17 @@ pub fn battle_start(
             login_time: 0,
         });
     }
-    let login_time = write_pending(state, now, requested, battle_id, None)?;
+    let login_time = dtnext_rules_core::report::login_time_of(state);
+    ext_set(
+        state,
+        &["trainingGround", PENDING_BATTLE],
+        json!({ "stageId": requested, "battleId": battle_id, "loginTime": login_time, "ts": now }),
+    )?;
     Ok(TrainingGroundStart {
         result: 0,
         battle_id: battle_id.to_string(),
         login_time,
     })
-}
-
-pub fn battle_start_replay(
-    state: &mut PlayerState,
-    now: i64,
-    stage_id: &str,
-    battle_id: &str,
-    login_time: Option<i64>,
-) -> Result<(), RuleError> {
-    write_pending(state, now, stage_id, battle_id, login_time)?;
-    Ok(())
 }
 
 pub fn battle_finish(
@@ -349,34 +327,6 @@ pub fn battle_finish(
         first,
         items,
     })
-}
-
-pub fn battle_finish_replay(
-    state: &mut PlayerState,
-    now: i64,
-    stage_id: &str,
-    first: bool,
-    items: &[RewardBundle],
-) -> Result<(), RuleError> {
-    // 旧 op193 的 first/items 是当时已提交结果，不能用新胜负规则重判历史奖励。
-    let mut draft = state.fork();
-    let mut root = partition(&mut draft);
-    ext_remove(&mut draft, &["trainingGround", PENDING_BATTLE])?;
-    if first {
-        let stages = ensure_object_child(&mut root, "stages");
-        if let Some(map) = stages.as_object_mut() {
-            map.insert(
-                stage_id.to_string(),
-                json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
-            );
-        }
-        store(&mut draft, root)?;
-    }
-    if first && !items.is_empty() {
-        grant_rewards(&mut draft, None, now, items)?;
-    }
-    *state = draft;
-    Ok(())
 }
 
 #[cfg(test)]

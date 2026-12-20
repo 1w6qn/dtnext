@@ -25,11 +25,6 @@ fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
     detail.records("Challenges").filter_map(|row| row.table("Value"))
 }
 
-fn completed(outer: &Value, id: &str) -> bool {
-    outer["challenge"]["grade"][id].as_i64() == Some(2)
-        || outer["challenge"]["reward"][id].as_i64() == Some(1)
-}
-
 pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return;
@@ -53,14 +48,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
         && detail.list("Difficulties").is_some_and(|rows| {
             rows.records().any(|row| {
                 row.i64("ModeDifficulty") == Some(mode_id(CHALLENGE))
-                    && row
-                        .str("EnrollId")
-                        .filter(|id| !id.is_empty())
-                        .is_none_or(|id| {
-                            scrap::row(&detail, "Enrolls", id)
-                                .and_then(|enroll| enroll.i64("EnrollTime"))
-                                .is_some_and(|start| now >= start)
-                        })
+                    && common::enrollment_open(&detail, row.str("EnrollId"), now)
             })
         });
     for (mode, open) in [(MONTH_TEAM, normal_run), (CHALLENGE, challenge_open)] {
@@ -100,7 +88,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
                 continue;
             };
             let group = row.i64("ChallengeGroup");
-            let done = completed(outer, id);
+            let done = common::challenge_completed(outer, id);
             let open = group != previous_group || previous_complete;
             let existing = outer["challenge"]["grade"][id].as_i64().unwrap_or(0);
             outer["challenge"]["grade"][id] = json!(if done {
@@ -229,11 +217,6 @@ pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'stati
         ],
         _ => &[],
     }
-}
-
-pub(in crate::rlv2) fn opening_team(character: &Value, id: &str) -> Value {
-    json!({"team":id,"chars":[{"charId":character["charId"],"tmplId":null,
-        "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]})
 }
 
 pub(in crate::rlv2) fn finish_opening_event(
@@ -611,7 +594,7 @@ pub(crate) fn settle_challenge(
     let Some(challenge) = scrap::row(&detail, "Challenges", id) else {
         return Ok(None);
     };
-    let before = completed(outer, id);
+    let before = common::challenge_completed(outer, id);
     let progress = brief["innerMissionProcess"].clone();
     let complete = !before
         && progress[0]

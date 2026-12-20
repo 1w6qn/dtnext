@@ -17,10 +17,6 @@ pub struct ChangeBgmOutcome {
     pub reject: Option<ChangeBgmReject>,
 }
 
-pub fn music_known(package: &Package, music_id: &str) -> bool {
-    music_record(package, music_id).is_some()
-}
-
 fn music_record<'a>(package: &'a Package, music_id: &str) -> Option<Record<'a>> {
     let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
         return None;

@@ -252,13 +252,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-fn random_token() -> String {
-    format!(
-        "{:032x}",
-        (u128::from(OsRng.next_u64()) << 64) | u128::from(OsRng.next_u64())
-    )
-}
-
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "EnemyDuel TCP listening");
     let clients = Arc::new(Semaphore::new(512));

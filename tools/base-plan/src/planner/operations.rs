@@ -62,6 +62,27 @@ impl Model<'_> {
         Ok(result)
     }
 
+    fn refresh_trade(&self, state: &mut PlayerState, slot: &String, now: i64) -> Result<()> {
+        rules::recompute_char_scales_at(state, self.tick.package, now)?;
+        rules::refresh_trading_timeline(state, self.tick.trading, std::slice::from_ref(slot), now)?;
+        Ok(())
+    }
+
+    pub(super) fn deliver_order(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+        slot: &String,
+        id: i64,
+    ) -> Result<Option<rules::trading::DeliveredOrder>> {
+        let mut outcome = rules::delivery_order(state, self.tick.package, now, slot, Some(id))?;
+        let receipt = outcome.rooms.get_mut(slot).and_then(Vec::pop);
+        if receipt.is_some() {
+            self.refresh_trade(state, slot, now)?;
+        }
+        Ok(receipt)
+    }
+
     pub(super) fn accelerate_trade(
         &self,
         state: &mut PlayerState,
@@ -80,13 +101,7 @@ impl Model<'_> {
             self.tick.package,
         )?;
         if result.applied {
-            rules::recompute_char_scales_at(state, self.tick.package, now)?;
-            rules::refresh_trading_timeline(
-                state,
-                self.tick.trading,
-                std::slice::from_ref(slot),
-                now,
-            )?;
+            self.refresh_trade(state, slot, now)?;
         }
         Ok(result)
     }

@@ -1,4 +1,4 @@
-use super::super::{buff_unlocked, development, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
+use super::super::{buff_unlocked, common, development, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use dtnext_rules_core::{character::{CHARACTER_TABLE, CHARS_CONTAINER}, RuleError};
 use dtnext_data::{Package, Record};
@@ -150,14 +150,6 @@ pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, pkg: &Package, curren
     }
 }
 
-fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
-    enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
-        scrap::row(detail, "Enrolls", id)
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|time| now >= time)
-    })
-}
-
 fn grade_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
     detail.records("Difficulties")
 }
@@ -207,7 +199,7 @@ pub(in crate::rlv2) fn check_entry(
     if !grade_rows(detail).any(|row| {
         row.i64("ModeDifficulty") == Some(mode_id(mode))
             && row.i64("Grade").unwrap_or(0) == grade
-            && opened(detail, row.str("EnrollId"), now)
+            && common::enrollment_open(detail, row.str("EnrollId"), now)
     }) {
         return Err(RuleError::bad_request("该行动难度尚未开放"));
     }
@@ -250,7 +242,7 @@ fn project_grades(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_
     let played = normal_played(state, outer);
     for (mode, name) in [("NORMAL", 2), ("MONTH_TEAM", 5), ("CHALLENGE", 6)] {
         for row in grade_rows(detail).filter(|row| {
-            row.i64("ModeDifficulty") == Some(name) && opened(detail, row.str("EnrollId"), now)
+            row.i64("ModeDifficulty") == Some(name) && common::enrollment_open(detail, row.str("EnrollId"), now)
         }) {
             let grade = row.i64("Grade").unwrap_or(0);
             let known = if mode == "NORMAL" {
@@ -433,7 +425,7 @@ fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64
         .clamp(0, 5);
     if let Some(items) = book.list("ClientEndbookItemDatas") {
         for item in items.records() {
-            if item.i64("SortId") != Some(3) || !opened(detail, item.str("EnrollId"), now) {
+            if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {
                 continue;
             }
             let Some(id) = item.str("EndBookId") else {
@@ -588,7 +580,7 @@ pub(in crate::rlv2) fn mark_collected(
         else {
             return Ok(());
         };
-        if !opened(&detail, row.str("EnrollId"), now) {
+        if !common::enrollment_open(&detail, row.str("EnrollId"), now) {
             return Ok(());
         }
         vec!["rlv2", "outer", THEME, "collect", "chaos", id]
@@ -599,7 +591,7 @@ pub(in crate::rlv2) fn mark_collected(
         else {
             return Ok(());
         };
-        if !opened(&detail, row.str("EnrollConditionId"), now) {
+        if !common::enrollment_open(&detail, row.str("EnrollConditionId"), now) {
             return Ok(());
         }
         vec!["rlv2", "outer", THEME, "collect", "totem", kind, id]

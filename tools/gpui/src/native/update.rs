@@ -1,5 +1,5 @@
 //! 桌面升级只替换发行清单中的程序文件。配置、资源和玩家数据始终留在原目录。
-use super::{Args, atomic, os, profiles::no_links};
+use super::{Args, atomic, os, os::no_links};
 use crate::backend::{self, hex64, read_json, read_limit};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};

@@ -293,11 +293,6 @@ impl ServerState {
         self.auth_mode
     }
 
-    /// single 模式接受任意 token（包括空值），dev 模式要求合法的开发账号 UID。
-    pub fn login_body(&self, token: &str) -> Vec<u8> {
-        self.login_with_build(token, None, None)
-    }
-
     pub(crate) fn observed_build(&self, uid: &str) -> Option<ReleaseHint> {
         let builds = self.observed_builds.lock().ok()?;
         let (at, build) = builds.get(uid)?;
@@ -385,10 +380,6 @@ impl ServerState {
                 }
             }
         }
-    }
-
-    pub fn check_auth(&self, uid: Option<&str>, secret: Option<&str>) -> bool {
-        self.authenticate(uid, secret).is_some()
     }
 
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {

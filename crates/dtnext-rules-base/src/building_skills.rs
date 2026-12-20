@@ -201,24 +201,6 @@ pub fn room_flag_of(room_type: &str) -> Option<i64> {
         .map(|(flag, _)| *flag)
 }
 
-pub fn normalize_room_type(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if let Ok(flag) = trimmed.parse::<i64>() {
-        return room_type_of_flag(flag).unwrap_or_default().to_owned();
-    }
-    trimmed.to_ascii_uppercase()
-}
-
-fn room_type_of_flag(flag: i64) -> Option<&'static str> {
-    ROOM_TYPES
-        .iter()
-        .find(|(value, _)| *value == flag)
-        .map(|(_, name)| *name)
-}
-
 pub fn buff_group_key(buff_id: &str) -> &str {
     SkillFamily::of(buff_id).as_str()
 }

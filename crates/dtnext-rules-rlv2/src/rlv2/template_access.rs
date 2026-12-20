@@ -2,14 +2,6 @@
 
 use super::*;
 
-fn enrolled(detail: &Record<'_>, row: &Record<'_>, now: i64) -> bool {
-    row.str("EnrollId").filter(|id| !id.is_empty()).is_none_or(|id| {
-        scrap::row(detail, "Enrolls", id)
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|start| now >= start)
-    })
-}
-
 fn native_entry(
     state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>,
     args: &CreateGameArgs, now: i64,
@@ -42,14 +34,14 @@ pub fn seed_template_mode_access(
         if !common::topic_open(state, pkg, &theme, now) { continue; }
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else { continue; };
         let any_normal = detail.records("Difficulties").any(|row| {
-            row.i64("ModeDifficulty") == Some(mode_id("NORMAL")) && enrolled(&detail, &row, now)
+            row.i64("ModeDifficulty") == Some(mode_id("NORMAL")) && common::enrollment_open(&detail, row.str("EnrollId"), now)
         });
         if any_normal {
             development::seed_template_growth(state, pkg, &theme, now)?;
         }
         for mode in ["EASY", "NORMAL", "HARD", "MONTH_TEAM", "CHALLENGE"] {
             let mut grades: Vec<_> = detail.records("Difficulties").filter(|row| {
-                row.i64("ModeDifficulty") == Some(mode_id(mode)) && enrolled(&detail, row, now)
+                row.i64("ModeDifficulty") == Some(mode_id(mode)) && common::enrollment_open(&detail, row.str("EnrollId"), now)
             }).map(|row| row.i64("Grade").unwrap_or(0)).filter(|grade| *grade >= 0).collect();
             grades.sort_unstable();
             grades.dedup();

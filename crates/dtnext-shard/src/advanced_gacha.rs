@@ -102,8 +102,6 @@ impl Tickets {
                 pool_id,
                 use_tkt,
                 item_id.as_deref(),
-                None,
-                None,
                 seed,
             ),
             Self::Ten(item_list) => dtnext_rules::gacha::ten_advanced_gacha_v3(
@@ -114,8 +112,6 @@ impl Tickets {
                 pool_id,
                 use_tkt,
                 &item_pairs(item_list),
-                None,
-                None,
                 seed,
             ),
         }

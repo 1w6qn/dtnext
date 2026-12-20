@@ -15,14 +15,6 @@ pub(super) fn saved_records(state: &mut PlayerState) -> Value {
     outer
 }
 
-fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
-    enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
-        scrap::row(detail, "Enrolls", id)
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|start| now >= start)
-    })
-}
-
 fn normal_grades<'a>(detail: &Record<'a>) -> impl Iterator<Item = (i64, Record<'a>)> {
     detail.list("Difficulties").into_iter().flat_map(|list| {
         (0..list.len()).filter_map(move |i| {
@@ -66,7 +58,7 @@ pub(in crate::rlv2) fn check_entry(
         || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
     if !normal_grades(detail)
-        .any(|(id, row)| id == grade && opened(detail, row.str("EnrollId"), now))
+        .any(|(id, row)| id == grade && common::enrollment_open(detail, row.str("EnrollId"), now))
     {
         return Err(RuleError::bad_request("该保密等级尚未开放"));
     }
@@ -81,7 +73,7 @@ fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let mode = &mut outer["collect"]["modeGrade"]["NORMAL"];
     for (grade, row) in normal_grades(detail) {
         let entry = &mut mode[grade.to_string()];
-        if !opened(detail, row.str("EnrollId"), now) {
+        if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
         let before = entry["state"].as_i64().unwrap_or(0);
@@ -511,7 +503,7 @@ fn project_ending_archive(
     };
     for item in items.records() {
         // 只有明确为重复见证结局的条目能从结算计数推进。
-        if item.i64("SortId") != Some(3) || !opened(detail, item.str("EnrollId"), now) {
+        if item.i64("SortId") != Some(3) || !common::enrollment_open(detail, item.str("EnrollId"), now) {
             continue;
         }
         if let Some(id) = item.str("EndBookId") {

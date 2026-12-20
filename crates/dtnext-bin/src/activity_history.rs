@@ -174,8 +174,6 @@ impl<'a> History<'a> {
         cfg.config_path = Some(under("config.redb"));
         cfg.social_path = Some(under("social.redb"));
         // 缺席时视为无旧数据；绝不从常规服务的可变文件导入。
-        cfg.mail_path = Some(under("mails.json"));
-        cfg.pay_orders_path = Some(under("orders.json"));
         let ephemeral = SocketAddr::new(address.ip(), 0).to_string();
         for tcp in [
             &mut cfg.arkhub_listen,

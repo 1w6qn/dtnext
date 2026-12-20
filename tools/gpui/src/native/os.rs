@@ -26,6 +26,20 @@ pub(crate) fn plain(path: &Path) -> bool {
     })
 }
 
+pub(super) fn no_links(path: &Path) -> Result<()> {
+    for parent in path.ancestors() {
+        match parent.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                ensure!(plain(parent), "路径经过重解析点：{}", path.display());
+                return Ok(());
+            }
+        }
+    }
+    anyhow::bail!("找不到本机目录：{}", path.display())
+}
+
 pub(crate) fn processes(name: &str) -> Vec<u32> {
     let name = format!("{name}.exe");
     let mut system = System::new();

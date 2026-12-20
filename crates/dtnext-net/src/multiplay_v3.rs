@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use dtnext_config::clock::Clock;
+use dtnext_match::{lobby::team_reply, random_token};
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_rules::multiplay_verify2;
 use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
@@ -371,18 +372,8 @@ impl Gateway {
     }
 }
 
-fn team_reply(result: i32, team: Value) -> Value {
-    json!({"result":result,"team":team})
-}
-
-fn ticket() -> String {
-    let mut bytes = [0_u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    format!("{:032x}", u128::from_be_bytes(bytes))
-}
-
 fn seat_token(verify2: bool) -> String {
-    let token = ticket();
+    let token = random_token();
     if verify2 { format!("{VERIFY2_TOKEN_PREFIX}{token}") } else { token }
 }
 

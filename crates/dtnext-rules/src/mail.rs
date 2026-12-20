@@ -3,7 +3,6 @@
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 pub const TYPE_FROM_PERSON: &str = "FROM_PERSON";
 pub const TYPE_FROM_SYSTEM: &str = "FROM_SYSTEM";
@@ -93,7 +92,7 @@ fn mail_route_name(code: i64) -> &'static str {
     }
 }
 
-/// 线上枚举可能是序号也可能是名字（种子/旧档用名字），两种都必须能读。
+/// 线上使用序号，种子模板也可填写枚举名。
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WireEnum {
@@ -101,32 +100,32 @@ enum WireEnum {
     Name(String),
 }
 
-fn ser_mail_type<S: serde::Serializer>(value: &String, ser: S) -> Result<S::Ok, S::Error> {
+impl WireEnum {
+    fn resolve(self, name: fn(i64) -> &'static str) -> String {
+        match self {
+            Self::Code(code) => name(code).to_owned(),
+            Self::Name(raw) => match raw.trim().parse() {
+                Ok(code) => name(code).to_owned(),
+                Err(_) => raw,
+            },
+        }
+    }
+}
+
+fn ser_mail_type<S: serde::Serializer>(value: &str, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_i64(mail_type_ordinal(value))
 }
 
 fn de_mail_type<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
-    Ok(match WireEnum::deserialize(de)? {
-        WireEnum::Code(code) => mail_type_name(code).to_string(),
-        WireEnum::Name(name) => match name.trim().parse::<i64>() {
-            Ok(code) => mail_type_name(code).to_string(),
-            Err(_) => name,
-        },
-    })
+    Ok(WireEnum::deserialize(de)?.resolve(mail_type_name))
 }
 
-fn ser_mail_route<S: serde::Serializer>(value: &String, ser: S) -> Result<S::Ok, S::Error> {
+fn ser_mail_route<S: serde::Serializer>(value: &str, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_i64(mail_route_ordinal(value))
 }
 
 fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
-    Ok(match WireEnum::deserialize(de)? {
-        WireEnum::Code(code) => mail_route_name(code).to_string(),
-        WireEnum::Name(name) => match name.trim().parse::<i64>() {
-            Ok(code) => mail_route_name(code).to_string(),
-            Err(_) => name,
-        },
-    })
+    Ok(WireEnum::deserialize(de)?.resolve(mail_route_name))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,7 +156,7 @@ impl MailArchiveItem {
 #[serde(rename_all = "camelCase")]
 pub struct MailItem {
     pub mail_id: i64,
-    /// 问卷使用独立字符串 id；旧数据缺键时读取端兼容数字 mailId。
+    /// 问卷可使用独立字符串 id，未指定时取邮件编号。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub survey_mail_id: String,
     #[serde(default)]
@@ -343,16 +342,9 @@ pub struct MailSeed {
     pub mails: Vec<MailTemplate>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct MailState {
-    #[serde(default)]
-    pub user: BTreeMap<String, Vec<MailItem>>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct MailClaim {
     pub claims: Vec<(i64, i64)>,
-    /// Type is part of the identity on legacy inboxes. Include only requested ordinary mail.
     pub batch_rows: Vec<(String, i64, &'static str)>,
     pub items: Vec<MailReward>,
 }
@@ -480,166 +472,123 @@ pub fn grant_claim_rewards(
     Ok(out)
 }
 
-impl MailState {
-    /// 邮件 ID 在所有邮箱间共享。
-    pub fn next_mail_id(&self) -> i64 {
-        let max = self
-            .user
-            .values()
-            .flat_map(|list| list.iter())
-            .map(|mail| mail.mail_id)
-            .max()
-            .unwrap_or(0);
-        (max + 1).max(1_000_000)
-    }
-
-    /// 保留历史元信息；原生元信息没有 expireAt，不把过期附件标为可领。
-    pub fn meta_list(&self, uid: &str, now: i64) -> Vec<MailMetaInfo> {
-        self.user.get(uid).map_or_else(Vec::new, |list| Self::meta_for(list, now))
-    }
-
-    pub fn meta_for(list: &[MailItem], now: i64) -> Vec<MailMetaInfo> {
-        Self::meta_window(list, now, None).0
-    }
-
-    /// 元信息与缓存复用区间来自同一批期限，业务时间回拨时也要重新判断。
-    pub fn meta_window(
-        list: &[MailItem],
-        now: i64,
-        package: Option<&dtnext_data::Package>,
-    ) -> (Vec<MailMetaInfo>, i64, Option<i64>) {
-        let mut from = i64::MIN;
-        let mut until: Option<i64> = None;
-        let mut meta = Vec::with_capacity(list.len());
-        for mail in list {
-            let has_item = mail.has_attachment() && match mail.claim_deadline(package) {
-                Err(_) => false,
-                Ok(None) => true,
-                Ok(Some(end)) if end <= now => {
-                    from = from.max(end);
-                    false
-                }
-                Ok(Some(end)) => {
-                    until = Some(until.map_or(end, |next| next.min(end)));
-                    true
-                }
-            };
-            meta.push(MailMetaInfo {
-                mail_id: mail.mail_id,
-                survey_mail_id: if mail.is_survey() { mail.survey_id() } else { String::new() },
-                state: mail.state,
-                create_time: mail.create_at,
-                has_item: i64::from(has_item),
-                ty: mail.ty.clone(),
-            });
-        }
-        (meta, from, until)
-    }
-
-    pub fn mailbox(
-        &self,
-        uid: &str,
-        mail_ids: &[i64],
-        sys_mail_ids: &[i64],
-        survey_mail_ids: &[String],
-    ) -> Vec<MailItem> {
-        self.user
-            .get(uid)
-            .map(|list| {
-                list.iter()
-                    .filter(|mail| matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn receive(
-        &mut self,
-        uid: &str,
-        mail_id: i64,
-        request_type: Option<&str>,
-        now: i64,
-    ) -> MailClaim {
-        let Some(list) = self.user.get_mut(uid) else {
-            return MailClaim::default();
-        };
-        let Some(mail) = list.iter_mut().find(|mail| {
-            !mail.is_survey() && mail.mail_id == mail_id && type_matches(&mail.ty, request_type)
-        }) else {
-            return MailClaim::default();
-        };
-        if mail.receive_at != -1 || mail.expired(now) {
-            return MailClaim::default();
-        }
-        mail.receive_at = now;
-        mail.state = 1;
-        MailClaim {
-            claims: vec![(mail.mail_id, now)],
-            batch_rows: Vec::new(),
-            items: mail.items.clone(),
-        }
-    }
-
-    pub fn receive_all(
-        &mut self,
-        uid: &str,
-        mail_ids: &[i64],
-        sys_mail_ids: &[i64],
-        survey_mail_ids: &[String],
-        now: i64,
-        package: Option<&dtnext_data::Package>,
-    ) -> MailClaim {
-        let Some(list) = self.user.get_mut(uid) else {
-            return MailClaim::default();
-        };
-        let mut claim = MailClaim::default();
-        for mail in list.iter_mut() {
-            if mail.is_survey() || !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
-                continue;
+/// 元信息与缓存复用区间来自同一批期限，业务时间回拨时也要重新判断。
+pub fn meta_window(
+    list: &[MailItem],
+    now: i64,
+    package: Option<&dtnext_data::Package>,
+) -> (Vec<MailMetaInfo>, i64, Option<i64>) {
+    let mut from = i64::MIN;
+    let mut until: Option<i64> = None;
+    let mut meta = Vec::with_capacity(list.len());
+    for mail in list {
+        let has_item = mail.has_attachment() && match mail.claim_deadline(package) {
+            Err(_) => false,
+            Ok(None) => true,
+            Ok(Some(end)) if end <= now => {
+                from = from.max(end);
+                false
             }
-            // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
-            let status = if mail.receive_at != -1 {
-                "already"
-            } else if mail.expired(now)
-                || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end) {
-                "expired"
-            } else {
-                "credited"
-            };
-            claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
-            if status != "credited" { continue; }
-            mail.receive_at = now;
-            mail.state = 1;
-            claim.claims.push((mail.mail_id, now));
-            claim.items.extend(mail.items.iter().cloned());
-        }
-        claim
-    }
-
-    pub fn remove_all_received(
-        &mut self,
-        uid: &str,
-        mail_ids: &[i64],
-        sys_mail_ids: &[i64],
-        survey_mail_ids: &[String],
-    ) -> usize {
-        let Some(list) = self.user.get_mut(uid) else {
-            return 0;
-        };
-        let before = list.len();
-        list.retain(|mail| {
-            if !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
-                return true;
+            Ok(Some(end)) => {
+                until = Some(until.map_or(end, |next| next.min(end)));
+                true
             }
-            let received = mail.receive_at != -1 || mail.state == 1;
-            !received || mail.has_attachment()
+        };
+        meta.push(MailMetaInfo {
+            mail_id: mail.mail_id,
+            survey_mail_id: if mail.is_survey() { mail.survey_id() } else { String::new() },
+            state: mail.state,
+            create_time: mail.create_at,
+            has_item: i64::from(has_item),
+            ty: mail.ty.clone(),
         });
-        before - list.len()
+    }
+    (meta, from, until)
+}
+
+pub fn mailbox(
+    mut list: Vec<MailItem>,
+    mail_ids: &[i64],
+    sys_mail_ids: &[i64],
+    survey_mail_ids: &[String],
+) -> Vec<MailItem> {
+    list.retain(|mail| matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids));
+    list
+}
+
+pub fn receive(
+    list: &mut [MailItem],
+    mail_id: i64,
+    request_type: Option<&str>,
+    now: i64,
+) -> MailClaim {
+    let Some(mail) = list.iter_mut().find(|mail| {
+        !mail.is_survey() && mail.mail_id == mail_id && type_matches(&mail.ty, request_type)
+    }) else {
+        return MailClaim::default();
+    };
+    if mail.receive_at != -1 || mail.expired(now) {
+        return MailClaim::default();
+    }
+    mail.receive_at = now;
+    mail.state = 1;
+    MailClaim {
+        claims: vec![(mail.mail_id, now)],
+        batch_rows: Vec::new(),
+        items: mail.items.clone(),
     }
 }
 
-/// 种子/旧档里的 type 可能是序号或枚举名；写库前统一成枚举名。
+pub fn receive_all(
+    list: &mut [MailItem],
+    mail_ids: &[i64],
+    sys_mail_ids: &[i64],
+    survey_mail_ids: &[String],
+    now: i64,
+    package: Option<&dtnext_data::Package>,
+) -> MailClaim {
+    let mut claim = MailClaim::default();
+    for mail in list.iter_mut() {
+        if mail.is_survey() || !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
+            continue;
+        }
+        // 批领只跳过过期邮件；显式请求配置错误的附件仍由发放事务整批拒绝。
+        let status = if mail.receive_at != -1 {
+            "already"
+        } else if mail.expired(now)
+            || matches!(mail.claim_deadline(package), Ok(Some(end)) if now >= end) {
+            "expired"
+        } else {
+            "credited"
+        };
+        claim.batch_rows.push((normalize_type(&mail.ty), mail.mail_id, status));
+        if status != "credited" { continue; }
+        mail.receive_at = now;
+        mail.state = 1;
+        claim.claims.push((mail.mail_id, now));
+        claim.items.extend(mail.items.iter().cloned());
+    }
+    claim
+}
+
+pub fn remove_all_received(
+    list: &mut Vec<MailItem>,
+    mail_ids: &[i64],
+    sys_mail_ids: &[i64],
+    survey_mail_ids: &[String],
+) -> usize {
+    let before = list.len();
+    list.retain(|mail| {
+        if !matches_filters(mail, mail_ids, sys_mail_ids, survey_mail_ids) {
+            return true;
+        }
+        let received = mail.receive_at != -1 || mail.state == 1;
+        !received || mail.has_attachment()
+    });
+    before - list.len()
+}
+
+/// 种子里的 type 可能是序号或枚举名。
 pub fn normalize_type(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

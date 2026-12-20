@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::reward::RewardBundle;
@@ -132,12 +133,6 @@ fn stage_activity_id(stage_id: &str) -> Option<&str> {
 
 pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
     stage_activity_id(stage_id).is_some_and(|id| is_activity(package, id))
-}
-
-fn stage_rank(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
 }
 
 fn in_window(row: Option<Record<'_>>, now: i64) -> bool {

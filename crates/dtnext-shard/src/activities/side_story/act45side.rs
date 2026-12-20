@@ -31,7 +31,7 @@ impl ShardWorker {
             let body = match action {
                 Action::ConfirmChar => response::act45side_confirm_char_body(delta.as_bytes()),
                 Action::ConfirmMail => response::act45side_confirm_mail_body(
-                    &Self::granted_items_json(&rewards)?,
+                    &serde_json::to_vec(&rewards)?,
                     delta.as_bytes(),
                 ),
             };

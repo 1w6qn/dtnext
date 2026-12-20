@@ -4,7 +4,6 @@ mod history;
 mod launch;
 mod manage;
 mod os;
-mod profiles;
 mod update;
 pub(crate) mod versions;
 
@@ -38,10 +37,7 @@ impl Args {
                 "无效或重复的参数 {token}"
             );
             let value = match key.as_str() {
-                "auto"
-                | "initializeempty"
-                | "maxed"
-                | "verify"
+                "verify"
                 | "connectiononly"
                 | "checkonly"
                 | "requireinstalledresourcematch"
@@ -81,7 +77,6 @@ fn execute() -> Result<Value> {
     match op {
         "client-action" | "client-remote" => launch::run(op, &args),
         "history" => history::run(&args),
-        "profile-copy" => profiles::run(op, &args),
         "tool-versions" | "maintenance" => versions::run(op, &args),
         "client-inspect" | "client-live" | "client-plugins" | "client-bridge"
         | "bridge-resolve" | "official-import" => client::run(op, &args),

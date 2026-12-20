@@ -5,12 +5,11 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use dtnext_rules::social::{PlayerSocial, SocialReject, SocialState};
+use dtnext_rules::social::{SocialReject, SocialState};
 use dtnext_store::AuxStore;
 
 use super::{CommittedEdit, FriendEdit};
 
-const LEGACY_ROW: &str = "social:state";
 const PLAYER_PREFIX: &str = "social:player:";
 const FLAG_PREFIX: &str = "social:friend-flag:";
 const LAYOUT_ROW: &str = "social:layout";
@@ -22,6 +21,7 @@ pub(super) struct Relations {
     writer: Arc<tokio::sync::Mutex<()>>,
 }
 
+#[derive(Default)]
 struct Snapshot {
     graph: SocialState,
     pending: BTreeSet<String>,
@@ -35,102 +35,34 @@ fn invalid(error: impl std::fmt::Display) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
 }
 
-fn row_key(uid: &str) -> String {
-    format!("{PLAYER_PREFIX}{uid}")
-}
-
-fn initialize(store: &AuxStore, state: &SocialState) -> std::io::Result<()> {
-    let mut rows = Vec::with_capacity(state.players.len() + 1);
-    for (uid, player) in &state.players {
-        rows.push((row_key(uid), serde_json::to_vec(player).map_err(invalid)?));
-    }
-    rows.push((LAYOUT_ROW.to_owned(), LAYOUT.to_vec()));
-    // 行、格式标记与旧整图的删除同事务，断电不会读到半次迁移。
-    store
-        .aux_apply_durable(&rows, &[LEGACY_ROW.to_owned()])
-        .map_err(io_error)
-}
-
 impl Relations {
     pub fn open(path: &Path) -> io::Result<Self> {
         let store = AuxStore::open(path, 8 * 1024 * 1024).map_err(io_error)?;
-        let state = match store.aux_get(LAYOUT_ROW).map_err(io_error)? {
-            Some(layout) => {
-                if layout != LAYOUT {
-                    return Err(invalid("unsupported social row layout"));
-                }
-                if store.aux_get(LEGACY_ROW).map_err(io_error)?.is_some() {
-                    return Err(invalid("mixed social row layouts"));
-                }
-                let mut players = BTreeMap::new();
-                for (key, bytes) in store.aux_scan(PLAYER_PREFIX).map_err(io_error)? {
-                    let uid = key.strip_prefix(PLAYER_PREFIX).expect("scanned prefix");
-                    let player: PlayerSocial = dtnext_json::from_slice(&bytes)
-                        .map_err(|error| invalid(format!("parse social player {uid}: {error}")))?;
-                    players.insert(uid.to_owned(), player);
-                }
-                SocialState { players }
+        let mut snapshot = Snapshot::default();
+        let rows = store.aux_scan("social:").map_err(io_error)?;
+        let mut has_layout = false;
+        for (key, bytes) in rows {
+            if key == LAYOUT_ROW && bytes == LAYOUT {
+                has_layout = true;
+            } else if let Some(uid) = key.strip_prefix(PLAYER_PREFIX) {
+                let player = dtnext_json::from_slice(&bytes)
+                    .map_err(|error| invalid(format!("parse social player {uid}: {error}")))?;
+                snapshot.graph.players.insert(uid.to_owned(), player);
+            } else if let Some(uid) = key.strip_prefix(FLAG_PREFIX) {
+                snapshot.pending.insert(uid.to_owned());
+            } else {
+                return Err(invalid(format!("unsupported social row: {key}")));
             }
-            None => {
-                if !store
-                    .aux_scan_page(PLAYER_PREFIX, None, 1)
-                    .map_err(io_error)?
-                    .is_empty()
-                {
-                    return Err(invalid("social player rows have no layout marker"));
-                }
-                match store.aux_get(LEGACY_ROW).map_err(io_error)? {
-                    Some(bytes) => {
-                        let state = dtnext_json::from_slice(&bytes).map_err(|error| {
-                            invalid(format!("parse social state {}: {error}", path.display()))
-                        })?;
-                        initialize(&store, &state)?;
-                        state
-                    }
-                    None => SocialState::default(),
-                }
-            }
-        };
-        let pending = store
-            .aux_scan(FLAG_PREFIX)
-            .map_err(io_error)?
-            .into_iter()
-            .map(|(key, _)| key[FLAG_PREFIX.len()..].to_owned())
-            .collect();
+        }
+        if !has_layout && (!snapshot.graph.players.is_empty() || !snapshot.pending.is_empty()) {
+            return Err(invalid("social rows have no layout marker"));
+        }
         tracing::info!(path = %path.display(), "social state store opened");
         Ok(Self {
             store,
-            inner: RwLock::new(Snapshot {
-                graph: state,
-                pending,
-            }),
+            inner: RwLock::new(snapshot),
             writer: Arc::new(tokio::sync::Mutex::new(())),
         })
-    }
-
-    /// 仅启动期间使用；已有库行（包括空图）时不再导入。
-    pub fn import_legacy(&mut self, legacy: &Path) -> io::Result<bool> {
-        if self.store.aux_get(LAYOUT_ROW).map_err(io_error)?.is_some() {
-            return Ok(false);
-        }
-        let bytes = match std::fs::read(legacy) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        let state = dtnext_json::from_slice(&bytes).map_err(|error| {
-            invalid(format!(
-                "parse legacy social state {}: {error}",
-                legacy.display()
-            ))
-        })?;
-        initialize(&self.store, &state)?;
-        self.inner
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .graph = state;
-        tracing::info!(path = %legacy.display(), "legacy social state imported");
-        Ok(true)
     }
 
     pub fn read<R>(&self, f: impl FnOnce(&SocialState) -> R) -> R {
@@ -212,7 +144,7 @@ impl Relations {
             }
             let mut rows = vec![(LAYOUT_ROW.to_owned(), LAYOUT.to_vec())];
             for (id, player) in &candidate.players {
-                rows.push((row_key(id), serde_json::to_vec(player).map_err(invalid)?));
+                rows.push((format!("{PLAYER_PREFIX}{id}"), serde_json::to_vec(player).map_err(invalid)?));
                 let old_inbox = original
                     .get(id)
                     .map(|p| p.requests.as_slice())

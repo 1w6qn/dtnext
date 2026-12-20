@@ -20,7 +20,7 @@ impl ShardWorker {
                 let outcome = dtnext_rules::break_reward(
                     &mut player.player, package, now, stage_id, index_list,
                 )?;
-                let items = Self::granted_items_json(&outcome.items)?;
+                let items = serde_json::to_vec(&outcome.items)?;
                 let part = player.take_delta_part();
                 tracing::info!(
                     stage_id, fee_add = outcome.fee_add, items = outcome.items.len(),
@@ -64,8 +64,8 @@ impl ShardWorker {
                 let outcome = dtnext_rules::battle_sweep(
                     &mut player.player, package, now, stage_id, item_id, inst_id,
                 )?;
-                let diamonds = Self::granted_items_json(&outcome.diamond_rewards)?;
-                let rewards = Self::granted_items_json(&outcome.rewards)?;
+                let diamonds = serde_json::to_vec(&outcome.diamond_rewards)?;
+                let rewards = serde_json::to_vec(&outcome.rewards)?;
                 let part = player.take_delta_part();
                 tracing::info!(
                     stage_id, item_id, result = outcome.result,

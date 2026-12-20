@@ -8,10 +8,10 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{GROUPS, STORE, Tool, digest, no_links, write};
-use crate::{backend, path_text, tool_catalog, toolchain::Workspace};
+use super::{GROUPS, Tool, no_links, write};
+use crate::{backend, path_text, tool_catalog, toolchain::Workspace, version_stamp};
 
 pub(super) fn valid_version(version: &str) -> bool {
     static VERSION: LazyLock<Regex> =
@@ -48,29 +48,14 @@ fn source(repo: &Path) -> (Option<String>, bool) {
     (commit, dirty)
 }
 
-pub(super) fn stamp_path(repo: &Path, id: &str, sha256: &str) -> PathBuf {
-    repo.join(STORE)
-        .join("stamps")
-        .join(id)
-        .join(format!("{sha256}.json"))
-}
-
-pub(super) fn sidecar(path: &Path) -> PathBuf {
-    let mut sidecar = path.as_os_str().to_owned();
-    sidecar.push(".version.json");
-    sidecar.into()
-}
-
 fn stamp(repo: &Path, tool: &Tool, version: &str, commit: Option<&str>, dirty: bool) -> Result<()> {
     let path = tool.installed(repo);
     no_links(&path)?;
-    let (hash, size) = digest(&path)?;
-    let stamp = json!({
-        "schema":1, "id":tool.id, "sha256":hash, "size":size, "version":version,
-        "commit":commit, "dirty":dirty, "builtAt":chrono::Utc::now().to_rfc3339()
-    });
-    write(&stamp_path(repo, tool.id, &hash), &stamp)?;
-    write(&sidecar(&path), &stamp)
+    let (data, paths) = version_stamp::local(repo, tool.id, &path, version, commit, dirty)?;
+    for dest in paths {
+        write(&dest, &data)?;
+    }
+    Ok(())
 }
 
 pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {

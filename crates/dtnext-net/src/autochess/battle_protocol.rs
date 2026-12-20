@@ -87,13 +87,13 @@ impl BattleSnapshot<'_> {
         writer
             .write_i32(self.stage_seed)
             .write_u8(wire_player_index(self.player_index, legacy_season));
-        write_strings(&mut writer, self.banned_bonds)?;
+        writer.write_strings(self.banned_bonds)?;
         writer.write_list2(self.players, |writer, player| {
             player.write(writer, legacy_season)
         })?;
         self.scene.write(&mut writer, legacy_season)?;
         if !legacy_season {
-            write_strings(&mut writer, self.enemy_types)?;
+            writer.write_strings(self.enemy_types)?;
         }
         Ok(writer.into_inner())
     }
@@ -186,7 +186,7 @@ impl SquadSlot<'_> {
             .write_u8(self.chess_type)
             .write_i8(self.potential_rank)
             .write_i8(self.skill_index);
-        write_strings(writer, self.bonds)?;
+        writer.write_strings(self.bonds)?;
         if !legacy_season {
             writer.write_bool(self.banned);
         }
@@ -887,14 +887,6 @@ pub fn encode_player_status(players: &[RuntimePlayer], legacy_season: bool) -> i
 }
 
 /// AutoChessChatData.Read, RVA 0x214a9a0.
-pub fn encode_battle_chat(uid: &str, emoji_group: &str, emoji_id: &str) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_string2(uid)?;
-    writer.write_string2(emoji_group)?;
-    writer.write_string2(emoji_id)?;
-    Ok(writer.into_inner())
-}
-
 pub fn encode_shop_frozen(player_index: i8, frozen: bool, legacy_season: bool) -> Vec<u8> {
     let mut writer = Writer::new();
     writer.write_i8(wire_signed_player_index(player_index, legacy_season)).write_bool(frozen);
@@ -982,7 +974,7 @@ pub(super) fn encode_beacon_gift(
 ) -> io::Result<Vec<u8>> {
     let mut writer = Writer::new();
     writer.write_u8(wire_player_index(recipient, false)).write_i16(code);
-    write_strings(&mut writer, &[chess_id])?;
+    writer.write_strings(&[chess_id])?;
     write_ints(&mut writer, &[i32::from(wire_player_index(sender, false))])?;
     Ok(writer.into_inner())
 }
@@ -990,7 +982,7 @@ pub(super) fn encode_beacon_gift(
 pub(super) fn encode_table_scene_notice(seat: u8, code: i16, ints: &[i32]) -> io::Result<Vec<u8>> {
     let mut writer = Writer::new();
     writer.write_u8(wire_player_index(seat, false)).write_i16(code);
-    write_strings(&mut writer, &[])?;
+    writer.write_strings(&[])?;
     write_ints(&mut writer, ints)?;
     Ok(writer.into_inner())
 }
@@ -1000,20 +992,12 @@ pub(super) fn encode_golden_char(
 ) -> io::Result<Vec<u8>> {
     let mut writer = Writer::new();
     writer.write_u8(wire_player_index(seat, false)).write_i16(code);
-    write_strings(&mut writer, &[])?;
+    writer.write_strings(&[])?;
     // GoldenChar uses the upgraded piece identifier, its kept tile, then the
     // consumed tiles (PC 2.8.01 _EmmitChessUpgradeEffect). These are not instance IDs.
     let ints: Vec<_> = std::iter::once(chess_identifier).chain(positions.iter().copied()).collect();
     write_ints(&mut writer, &ints)?;
     Ok(writer.into_inner())
-}
-
-fn write_strings(writer: &mut Writer, strings: &[&str]) -> io::Result<()> {
-    writer.write_list2(strings, |writer, value| {
-        writer.write_string2(value)?;
-        Ok(())
-    })?;
-    Ok(())
 }
 
 fn write_ints(writer: &mut Writer, ints: &[i32]) -> io::Result<()> {

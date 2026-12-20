@@ -14,12 +14,23 @@ pub(super) fn topic_open(state: &mut PlayerState, pkg: &Package, theme: &str, no
     let stage = pkg
         .root_record(super::RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"));
-    stage.is_some_and(|stage| {
-        state.get_i64(&["dungeon", "stages", stage, "state"]).is_some_and(|rank| rank >= 2)
-    }) && pkg
+    stage.is_some_and(|stage| dtnext_rules_core::activity::stage_cleared(state, stage)) && pkg
         .record(super::RLV2_TABLE, "Topics", theme)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| now >= start)
+}
+
+pub(super) fn enrollment_open(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
+    enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
+        detail.dict_record("Enrolls", id)
+            .and_then(|row| row.i64("EnrollTime"))
+            .is_some_and(|start| now >= start)
+    })
+}
+
+pub(super) fn challenge_completed(outer: &Value, id: &str) -> bool {
+    outer["challenge"]["grade"][id].as_i64() == Some(2)
+        || outer["challenge"]["reward"][id].as_i64() == Some(1)
 }
 
 fn no_run() -> RuleError {

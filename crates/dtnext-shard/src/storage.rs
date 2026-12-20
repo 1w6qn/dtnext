@@ -13,7 +13,7 @@ use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
 
 use crate::partition_wal::{self, EncodedSnapshot, PendingState, SeedTemplate, OP_APPLIED};
 use crate::persist;
-use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
+use crate::{PlayerSeed, PlayerWorker, ShardWorker};
 
 pub(super) struct ShardStore {
     // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
@@ -27,7 +27,6 @@ pub(super) struct ShardStore {
     encoder: partition_wal::Encoder,
     /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
     wal_failed: bool,
-    next_seq: u64,
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
@@ -86,7 +85,7 @@ impl ShardStore {
         }
         wal::validate_directory_records(dir, |record| {
             check_owner(&record.uid)?;
-            replay::validate_record(record)
+            partition_wal::validate_record(record)
         })
     }
 }
@@ -132,7 +131,7 @@ impl PreparedStore {
         tracing::info!(
             shard = shard_id,
             snapshot_seq,
-            next_seq = recovery.next_seq,
+            next_seq = recovery.wal.seq(),
             "recovered shard state"
         );
         Ok(ShardStore {
@@ -144,7 +143,6 @@ impl PreparedStore {
             wal: recovery.wal,
             encoder: partition_wal::Encoder::default(),
             wal_failed: false,
-            next_seq: recovery.next_seq,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
             snapshot_cycle: None,
@@ -157,7 +155,7 @@ impl PreparedStore {
 
 impl ShardStore {
     pub(super) fn next_seq(&self) -> u64 {
-        self.next_seq
+        self.wal.seq()
     }
 
     pub(super) fn wal_usable(&self) -> bool {
@@ -230,7 +228,6 @@ impl ShardStore {
                 return Err(err);
             }
         };
-        self.next_seq = self.wal.seq();
         self.dirty.insert(uid.to_string());
         Ok(payload)
     }
@@ -254,7 +251,7 @@ impl ShardStore {
         resident: bool,
         durability: AppendDurability,
     ) -> Result<()> {
-        let seq = self.next_seq;
+        let seq = self.wal.seq();
         let payload = self.append_applied(0, uid, op, PendingState::Snapshot { snapshot }, durability)?;
         if resident {
             self.full_save.insert(uid.to_owned());
@@ -263,7 +260,7 @@ impl ShardStore {
             self.pending
                 .entry(uid.to_owned())
                 .or_default()
-                .push(PendingRecord::owned(seq, 0, OP_APPLIED, payload));
+                .push(PendingRecord::owned(seq, OP_APPLIED, payload));
         }
         Ok(())
     }
@@ -296,12 +293,7 @@ impl ShardStore {
         state: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        let snapshot = self.prepare_snapshot(uid, state, false)?;
-        self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, rows)?;
-        state.acknowledge_snapshot();
-        self.dirty.remove(uid);
-        self.full_save.remove(uid);
-        Ok(())
+        self.commit_player_snapshot(uid, state, rows, false)
     }
 
     pub(super) fn backup_remove(&self, index: (String, Vec<u8>), snapshot: String) -> Result<()> {
@@ -314,34 +306,37 @@ impl ShardStore {
         candidate: &mut PlayerState,
         aux: &[(String, Vec<u8>)],
     ) -> Result<()> {
-        let snapshot = self.prepare_snapshot(uid, candidate, true)?;
-        // 基线、被移除分区和救援快照一起提交。旧 WAL 不再覆盖本次恢复。
-        self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, aux)?;
-        candidate.acknowledge_snapshot();
+        self.commit_player_snapshot(uid, candidate, aux, true)
+    }
+
+    fn commit_player_snapshot(
+        &mut self,
+        uid: &str,
+        state: &mut PlayerState,
+        rows: &[(String, Vec<u8>)],
+        replace: bool,
+    ) -> Result<()> {
+        let snapshot = self.prepare_snapshot(uid, state, replace)?;
+        self.db.save_player_and_aux_durable(uid, self.wal.seq(), &snapshot.parts, &snapshot.removed, rows)?;
+        state.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
         Ok(())
     }
 
-    fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
+    fn save_evicted(&mut self, uid: &str, state: &mut PlayerState) -> Result<()> {
         let pending = state.encode_pending_deletes()?;
         if pending.is_none() && !self.dirty.contains(uid) && !self.full_save.contains(uid)
             && state.persist_dirty_partitions().is_empty()
         {
             return Ok(());
         }
-        let snapshot = self.prepare_snapshot(uid, state, false)?;
-        if let Some(body) = pending {
+        let rows = pending.map(|body| {
             let mut row = self.delete_epoch.to_vec();
             row.extend(body);
-            let rows = [(format!("pending-delta:{uid}"), row)];
-            self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, &rows)?;
-        } else {
-            self.db.save_player_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
-        }
-        self.full_save.remove(uid);
-        self.dirty.remove(uid);
-        Ok(())
+            (format!("pending-delta:{uid}"), row)
+        });
+        self.save_player_and_aux_rows(uid, state, rows.as_slice())
     }
 
     // The row is a handoff for this service run, not a delta for a later login.
@@ -366,7 +361,7 @@ impl ShardStore {
     }
 
     fn has_snapshot_work(&self) -> bool {
-        self.snapshot_cycle.is_some() || self.next_seq != self.snapshot_seq
+        self.snapshot_cycle.is_some() || self.wal.seq() != self.snapshot_seq
             || !self.dirty.is_empty() || !self.pending.is_empty()
     }
 
@@ -379,8 +374,6 @@ impl ShardStore {
     /// 周期轮次最多写四个玩家或工作两毫秒；单玩家事务和最终刷盘仍不可拆分。
     fn snapshot_some(
         &mut self,
-        seed: &PlayerSeed,
-        context: &replay::Context<'_>,
         players: &mut HashMap<String, PlayerWorker>,
         incremental: bool,
     ) -> Result<bool> {
@@ -392,7 +385,7 @@ impl ShardStore {
             let todo = self.dirty.iter().chain(self.pending.keys()).cloned()
                 .collect::<BTreeSet<_>>().into_iter().collect();
             self.snapshot_cycle = Some(SnapshotCycle {
-                cutoff: self.next_seq,
+                cutoff: self.wal.seq(),
                 todo,
                 started: Instant::now(),
                 written: SnapshotStats::default(),
@@ -410,7 +403,8 @@ impl ShardStore {
                         .with_context(|| format!("save player {uid} partitions"))?;
                 } else if self.dirty.contains(&uid) || self.pending.contains_key(&uid) {
                     // 期间已被逐出并 durable 保存的玩家不必重新物化。
-                    let state = self.rebuild_player(seed, context, &uid, None)?;
+                    let state = self.restore_player(&uid, None)?
+                        .with_context(|| format!("missing pending player {uid} at checkpoint"))?;
                     self.write_snapshot_player(&uid, &state, &mut written)
                         .with_context(|| format!("save pending player {uid} partitions"))?;
                 }
@@ -465,13 +459,11 @@ impl ShardStore {
 
     fn snapshot(
         &mut self,
-        seed: &PlayerSeed,
-        context: &replay::Context<'_>,
         players: &mut HashMap<String, PlayerWorker>,
     ) -> Result<()> {
-        // 显式/关停快照必须追平期间产生的修复 WAL，而不是只完成旧的周期。
+        // 先完成进行中的周期，再覆盖该周期开始后的写入。
         while self.has_snapshot_work() {
-            self.snapshot_some(seed, context, players, false)?;
+            self.snapshot_some(players, false)?;
         }
         Ok(())
     }
@@ -485,7 +477,7 @@ impl ShardStore {
         if snapshot.parts.is_empty() && snapshot.removed.is_empty() {
             return Ok(());
         }
-        self.db.save_player(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
+        self.db.save_player(uid, self.wal.seq(), &snapshot.parts, &snapshot.removed)?;
         written.players += 1;
         written.partitions += snapshot.parts.len();
         written.bytes += snapshot.parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
@@ -509,11 +501,21 @@ impl ShardStore {
     pub(super) fn materialize(
         &mut self,
         seed: &PlayerSeed,
-        context: &replay::Context<'_>,
+        package: Option<&dtnext_data::Package>,
         uid: &str,
         mut database: Option<&mut Phase>,
     ) -> Result<PlayerState> {
-        let mut state = self.rebuild_player(seed, context, uid, database.as_deref_mut())?;
+        let mut state = match self.restore_player(uid, database.as_deref_mut())? {
+            Some(state) => state,
+            None => {
+                let snapshot = self.initial_snapshot(seed, package, uid)?;
+                let state = snapshot.player()?;
+                // 保留首帧直到物化完成，后续步骤失败时仍可从 WAL 恢复。
+                self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;
+                self.full_save.insert(uid.to_owned());
+                state
+            }
+        };
         if let Some(deletes) = self.take_evicted_deletes(uid, database)? {
             state.restore_pending_deletes(deletes);
         }
@@ -524,7 +526,7 @@ impl ShardStore {
     fn initial_snapshot(
         &mut self,
         seed: &PlayerSeed,
-        context: &replay::Context<'_>,
+        package: Option<&dtnext_data::Package>,
         uid: &str,
     ) -> Result<EncodedSnapshot> {
         if let Some(template) = &self.seed_template {
@@ -534,7 +536,7 @@ impl ShardStore {
         }
         let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
         let repaired = dtnext_rules::save_repair::initial_snapshot(
-            &mut initial, context.initial_package(), uid,
+            &mut initial, package, uid,
         )?;
         let snapshot = EncodedSnapshot::new(repaired.snapshot)?;
         if repaired.seed_uid.as_deref() != Some(uid) {
@@ -543,13 +545,11 @@ impl ShardStore {
         Ok(snapshot)
     }
 
-    fn rebuild_player(
+    fn restore_player(
         &mut self,
-        seed: &PlayerSeed,
-        context: &replay::Context<'_>,
         uid: &str,
         database: Option<&mut Phase>,
-    ) -> Result<PlayerState> {
+    ) -> Result<Option<PlayerState>> {
         let loaded = Phase::observe(database, || self.db.load_player(uid))
             .with_context(|| format!("load state rows for uid {uid}"))?;
         let records = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
@@ -558,29 +558,20 @@ impl ShardStore {
                 let state = PlayerState::from_parts(parts).with_context(|| format!("rebuild state for uid {uid}"))?;
                 (base_seq, Some(state))
             }
-            None if records.is_empty() => {
-                let snapshot = self.initial_snapshot(seed, context, uid)?;
-                let state = snapshot.player()?;
-                // 物化完成前保留首帧，后续步骤失败时不得从种子重新初始化。
-                self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;
-                self.full_save.insert(uid.to_owned());
-                return Ok(state);
-            }
+            None if records.is_empty() => return Ok(None),
             None => (0, None),
         };
-        let (mut state, full_save) = replay::rebuild(uid, state, wal::pending_records(uid, records, base_seq))?;
+        let (mut state, full_save) = partition_wal::restore(uid, state, wal::pending_records(uid, records, base_seq))?;
         if full_save {
             self.full_save.insert(uid.to_owned());
         }
-        // Recovery clears response deltas, but keeps persistence dirtiness so the
-        // next checkpoint includes every recovered result before segment deletion.
         state.clear_dirty();
         // 只读请求也可能首次物化并重放日志。快照按分片 dirty 集合枚举玩家，
         // 仅保留分区脏位不足以保存重放结果，随后回收 WAL 会丢失这些修改。
         if self.full_save.contains(uid) || !state.persist_dirty_partitions().is_empty() {
             self.dirty.insert(uid.to_string());
         }
-        Ok(state)
+        Ok(Some(state))
     }
 }
 
@@ -636,7 +627,7 @@ impl ShardWorker {
         let uid = uid.clone();
         if let Some(store) = self.store.as_mut() {
             store
-                .save_evicted(&uid, &self.players[&uid].player)
+                .save_evicted(&uid, &mut self.players.get_mut(&uid).expect("resident player").player)
                 .with_context(|| format!("save evicted player {uid}"))?;
         }
         let mut worker = self.players.remove(&uid).expect("eviction victim is resident");
@@ -661,16 +652,13 @@ impl ShardWorker {
     }
 
     pub(super) fn maybe_snapshot(&mut self) {
-        let (Some(store), Some(interval)) = (self.store.as_ref(), self.snapshot_interval) else {
+        let (Some(store), Some(interval)) = (self.store.as_mut(), self.snapshot_interval) else {
             return;
         };
         if !store.snapshot_due(interval) {
             return;
         }
-        let context = replay::Context::from_resources(&self.resources);
-        if let Err(err) = self.store.as_mut().expect("snapshot store was checked")
-            .snapshot_some(&self.seed, &context, &mut self.players, true)
-        {
+        if let Err(err) = store.snapshot_some(&mut self.players, true) {
             tracing::warn!(error = %err, "shard snapshot failed");
         }
     }
@@ -679,8 +667,7 @@ impl ShardWorker {
         let Some(store) = self.store.as_mut() else {
             return Ok(());
         };
-        let context = replay::Context::from_resources(&self.resources);
-        store.snapshot(&self.seed, &context, &mut self.players)
+        store.snapshot(&mut self.players)
     }
 
     pub(super) fn shutdown(&mut self) -> Result<()> {

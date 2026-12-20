@@ -138,22 +138,6 @@ impl PlayerState {
         self.user_bytes().to_vec()
     }
 
-    pub fn raw_partitions(&self) -> usize {
-        self.parts.iter().filter(|part| part.raw.is_some()).count()
-    }
-
-    pub fn parsed_partitions(&self) -> usize {
-        self.parts.iter().filter(|part| part.tree.is_some()).count()
-    }
-
-    pub fn dirty_partitions(&self) -> Vec<&str> {
-        self.parts
-            .iter()
-            .filter(|part| part.dirty)
-            .map(|part| part.key.name.as_str())
-            .collect()
-    }
-
     /// 编码快照候选。分片在数据库提交后单独确认，失败可用同一份状态重试。
     pub fn snapshot_partitions(&self, full: bool) -> Vec<(String, Vec<u8>)> {
         self.parts
@@ -177,7 +161,7 @@ impl PlayerState {
             .collect()
     }
 
-    /// 全量内部字节（含仅服务端字段；落库/迁移用，不发客户端）。
+    /// 包含仅服务端字段，不发往客户端。
     pub fn storage_bytes(&mut self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
         out.push(b'{');

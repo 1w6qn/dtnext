@@ -28,11 +28,6 @@ pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, c
     }
 }
 
-fn completed(outer: &Value, id: &str) -> bool {
-    outer["challenge"]["grade"][id].as_i64() == Some(2)
-        || outer["challenge"]["reward"][id].as_i64() == Some(1)
-}
-
 fn monthly_character<'a>(
     pkg: &Package,
     detail: &Record<'a>,
@@ -133,7 +128,7 @@ pub(in crate::rlv2) fn sync_outer(
             continue;
         };
         let group = group as usize;
-        let done = completed(outer, id);
+        let done = common::challenge_completed(outer, id);
         let open = totals[group - 1] >= required[group - 1]
             && previous.is_none_or(|(prior_group, prior_done)| prior_group != group || prior_done);
         let field = &mut outer["challenge"]["grade"][id];
@@ -765,7 +760,7 @@ pub(crate) fn settle_challenge(
     let Some(row) = scrap::row(&detail, "Challenges", id) else {
         return Ok(None);
     };
-    let before = completed(outer, id);
+    let before = common::challenge_completed(outer, id);
     let tasks = if before {
         Vec::new()
     } else {

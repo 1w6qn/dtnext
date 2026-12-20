@@ -4,8 +4,6 @@ mod operators;
 mod progression;
 mod sync;
 
-use crate::ShardError;
-use anyhow::Result;
 use bytes::Bytes;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -144,13 +142,6 @@ impl PlayerWorker {
             last_used: 0,
             sent_server_notice: false,
         }
-    }
-
-    pub(super) fn granted_items_json(
-        items: &[dtnext_rules::GrantedItem],
-    ) -> Result<Vec<u8>, ShardError> {
-        let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
-        serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
     }
 
     /// Prepare a client-only view; the original candidate still goes to WAL.

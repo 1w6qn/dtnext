@@ -5,30 +5,6 @@ fn contains_stage(meta: &MissionDef, stage_id: &str) -> bool {
     param_at(meta, 1).split('^').any(|id| id == stage_id)
 }
 
-pub(crate) fn advance_stage(
-    state: &mut PlayerState,
-    pkg: &Package,
-    stage_id: &str,
-    rules: &MissionRules,
-) -> Result<usize, RuleError> {
-    let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
-    let mut touched = 0;
-    for template in [MissionTemplate::CompleteMainStage, MissionTemplate::CompleteStage, MissionTemplate::CompleteAnyStage] {
-        touched += event.apply(template, |state, meta| {
-            if (template == MissionTemplate::CompleteStage && param_at(meta, 0) != "0")
-                || !contains_stage(meta, stage_id)
-            {
-                return None;
-            }
-            // 多关卡目标需要同时考虑各关星级和次数，不能只取本关的 completeTimes。
-            counter_or_stage_progress(state, meta).map(Maximum)
-        })?;
-    }
-    touched += unlock_ready_missions(state, pkg, rules)?;
-    touched += sync_sub_missions(state, pkg)?;
-    Ok(touched)
-}
-
 /// 战斗结算按退款后的净消耗累计理智。
 pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
     MissionEvent::SanitySpent(ap).dispatch(state, pkg)

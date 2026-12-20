@@ -64,7 +64,7 @@ fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedReleas
     if let Some(release) = &release {
         tracing::info!(release = %release.release.id, root = %root.display(), "resource release loaded");
     } else {
-        tracing::info!(root = %root.display(), "no resource release; using legacy package and config sources");
+        tracing::info!(root = %root.display(), "no resource release; using configured package and config sources");
     }
     Ok(release)
 }

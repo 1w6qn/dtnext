@@ -41,9 +41,9 @@ impl FinishReply {
         let (hunt, extra) = if entry.act24_id.is_some() {
             let rewards = &outcome.act24side;
             (Some([
-                ShardWorker::granted_items_json(&rewards.regular)?,
-                ShardWorker::granted_items_json(&rewards.first)?,
-                ShardWorker::granted_items_json(&rewards.meal)?,
+                serde_json::to_vec(&rewards.regular)?,
+                serde_json::to_vec(&rewards.first)?,
+                serde_json::to_vec(&rewards.meal)?,
             ]), None)
         } else {
             (None, outcome.six_star_extra.as_ref().map(serde_json::to_vec).transpose()?)

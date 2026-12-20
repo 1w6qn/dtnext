@@ -320,10 +320,6 @@ impl PlayerState {
         Self::from_save_str(MINIMAL_SAVE).expect("minimal save is valid json")
     }
 
-    pub fn partition_count(&self) -> usize {
-        self.parts.len()
-    }
-
     pub fn partition_keys(&self) -> impl Iterator<Item = &str> {
         self.parts.iter().map(|p| p.key.name.as_str())
     }
@@ -576,16 +572,3 @@ const MINIMAL_SAVE: &str = r#"{
   "homeTheme": { "selected": "default", "themes": {} },
   "background": { "selected": "bg_black", "bgs": {} }
 }"#;
-
-pub fn split_save_parts(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
-    let split = split_top_object(bytes).map_err(|err| anyhow!("split save json: {err}"))?;
-    let mut out = Vec::with_capacity(split.len());
-    for part in split {
-        let data = match part.data {
-            SplitData::Slice(range) => bytes[range].to_vec(),
-            SplitData::Owned(data) => data,
-        };
-        out.push((part.key, data));
-    }
-    Ok(out)
-}

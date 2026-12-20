@@ -348,24 +348,20 @@ fn legacy_opening_pending(
         step += 1;
     }
     if let Some(character) = mapped_character {
-        let team = if theme == "rogue_2" {
-            let mut team = super::caerula_modes::opening_team(character, predefined);
-            team["step"] = json!([step,total_step]);
-            team
-        } else if theme == "rogue_5" {
-            let mut team = super::jiyuan_progress::opening_team(character, predefined);
-            team["step"] = json!([step,total_step]);
-            team
-        } else { json!({
+        let template = match theme {
+            "rogue_2" | "rogue_5" => &Value::Null,
+            _ => &character["currentTmpl"],
+        };
+        let team = json!({
             "step": [step, total_step],
             "team": predefined,
             "chars": [{
                 "charId": character["charId"],
-                "tmplId": character["currentTmpl"],
+                "tmplId": template,
                 "uniEquipIdOfChar": character["currentEquip"],
                 "type": "MONTHLY",
             }],
-        }) };
+        });
         pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam": team})));
         step += 1;
     }

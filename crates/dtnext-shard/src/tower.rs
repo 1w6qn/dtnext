@@ -230,7 +230,7 @@ impl ShardWorker {
                 items = items.len(),
                 "towerLayerReward"
             );
-            let js = Self::granted_items_json(&items)?;
+            let js = serde_json::to_vec(&items)?;
             Ok(ShardReply::plain(response::tower_layer_reward_body(&js, part.as_bytes(), None)))
         })
     }
@@ -252,7 +252,7 @@ impl ShardWorker {
                 items = items.len(),
                 "towerSeasonMissionAward"
             );
-            let js = Self::granted_items_json(&items)?;
+            let js = serde_json::to_vec(&items)?;
             Ok(ShardReply::plain(response::tower_season_missons_award_body(
                 &js,
                 part.as_bytes(),

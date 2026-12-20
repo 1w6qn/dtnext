@@ -8,16 +8,6 @@ use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::activity_checkin::CheckinAction;
 
-fn single_item_json(
-    item: Option<&dtnext_rules::GrantedItem>,
-) -> Result<Vec<u8>, ShardError> {
-    match item {
-        Some(item) => serde_json::to_vec(&item.to_json())
-            .map_err(|error| ShardError::internal(error.to_string())),
-        None => Ok(b"null".to_vec()),
-    }
-}
-
 impl PlayerWorker {
     /// 单领只回增量，周期档位由客户端另行兑换。
     pub(crate) fn confirm_mission_response(
@@ -61,7 +51,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "confirmMissionList"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::confirm_mission_list_body(&items, part.as_bytes())))
     }
@@ -87,7 +77,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "autoConfirmMissions"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::auto_confirm_missions_body(
             &items,
@@ -238,7 +228,7 @@ impl PlayerWorker {
             finished = outcome.finished,
             "rewardMedal"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::medal_reward_medal_body(
             &items,
@@ -278,8 +268,8 @@ impl PlayerWorker {
             )
             .map_err(ShardError::from)?;
         }
-        let sign_in = Self::granted_items_json(&outcome.sign_in)?;
-        let subscription = Self::granted_items_json(&outcome.subscription)?;
+        let sign_in = serde_json::to_vec(&outcome.sign_in)?;
+        let subscription = serde_json::to_vec(&outcome.subscription)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::user_check_in_body(
             &sign_in,
@@ -299,7 +289,7 @@ impl PlayerWorker {
         let reward = dtnext_rules::chain_login_reward(&mut self.player, package, now, index)
             .map_err(ShardError::from)?;
         tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
-        let reward = single_item_json(reward.as_ref())?;
+        let reward = serde_json::to_vec(&reward)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::activity_get_chain_log_in_reward_body(
             &reward,
@@ -317,7 +307,7 @@ impl PlayerWorker {
         let rewards = dtnext_rules::chain_login_final_rewards(&mut self.player, package, now)
             .map_err(ShardError::from)?;
         tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
-        let rewards = Self::granted_items_json(&rewards)?;
+        let rewards = serde_json::to_vec(&rewards)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::activity_get_chain_log_in_final_rewards_body(
             &rewards,
@@ -341,7 +331,7 @@ impl PlayerWorker {
             claimed = reward.is_some(),
             "getOpenServerCheckInReward"
         );
-        let reward = single_item_json(reward.as_ref())?;
+        let reward = serde_json::to_vec(&reward)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::activity_get_open_server_check_in_reward_body(
             &reward,
@@ -429,7 +419,7 @@ impl PlayerWorker {
             dtnext_rules::long_term_check_in_reward(&mut self.player, package, now, group_id)
                 .map_err(ShardError::from)?;
         tracing::info!(group_id, rewards = items.len(), "recvLongTermCheckInReward");
-        let rewards = Self::granted_items_json(&items)?;
+        let rewards = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::user_recv_long_term_check_in_reward_body(
             &rewards,
@@ -452,7 +442,7 @@ impl PlayerWorker {
             items = items.len(),
             "receiveTeamCollectionReward"
         );
-        let items = Self::granted_items_json(&items)?;
+        let items = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::user_receive_team_collection_reward_body(
             &items,
@@ -509,7 +499,7 @@ impl PlayerWorker {
         let items = dtnext_rules::reward_group(&mut self.player, package, now, group_id)
             .map_err(ShardError::from)?;
         tracing::info!(group_id, items = items.len(), "rewardGroup");
-        let items = Self::granted_items_json(&items)?;
+        let items = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::storyreview_reward_group_body(
             &items,
@@ -526,7 +516,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let outcome = dtnext_rules::trail_reward(&mut self.player, package, now, group_id, reward_ids)?;
         tracing::info!(group_id, items = outcome.items.len(), "trailReward");
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.items)?;
         let push = push::append_encoded(None, outcome.push_messages)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::storyreview_trail_reward_body(
@@ -545,7 +535,7 @@ impl PlayerWorker {
         let items = dtnext_rules::finish_story(&mut self.player, package, now, story_id)
             .map_err(ShardError::from)?;
         tracing::info!(story_id, items = items.len(), "finishStory");
-        let items = Self::granted_items_json(&items)?;
+        let items = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::story_finish_story_body(&items, part.as_bytes())))
     }
@@ -574,7 +564,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "getSpCharMissionReward"
         );
-        let items = Self::granted_items_json(&outcome.items)?;
+        let items = serde_json::to_vec(&outcome.items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::char_build_get_sp_char_mission_reward_body(
             &items,
@@ -683,7 +673,7 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         tracing::info!(group_id, rewards = items.len(), "confirmSixStarReward");
-        let items = Self::granted_items_json(&items)?;
+        let items = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::quest_confirm_six_star_reward_body(
             &items,
@@ -720,7 +710,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "finishStoryStage"
         );
-        let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let rewards = serde_json::to_vec(&outcome.rewards)?;
         let push = act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
         let push = act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
         let volcano_unlocks = match package {
@@ -758,7 +748,7 @@ impl PlayerWorker {
         let items = dtnext_rules::mainline_cache(&mut self.player, package, now)
             .map_err(ShardError::from)?;
         tracing::info!(items = items.len(), "getMainlineCache");
-        let items = Self::granted_items_json(&items)?;
+        let items = serde_json::to_vec(&items)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::quest_get_mainline_cache_body(
             &items,
@@ -775,7 +765,7 @@ impl PlayerWorker {
         let rewards = dtnext_rules::cow_level_reward(&mut self.player, package, now, stage_id)
             .map_err(ShardError::from)?;
         tracing::info!(stage_id, rewards = rewards.len(), "getCowLevelReward");
-        let rewards = Self::granted_items_json(&rewards)?;
+        let rewards = serde_json::to_vec(&rewards)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::quest_get_cow_level_reward_body(
             &rewards,

@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
@@ -47,12 +48,6 @@ fn stage_zone<'a>(package: &'a Package, stage_id: &str) -> Option<&'a str> {
 
 fn terminal_unlocked(state: &mut PlayerState) -> bool {
     state.get(TERMINAL_UNLOCK).and_then(|value| value.as_bool()) == Some(true)
-}
-
-fn stage_rank(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
 }
 
 fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {

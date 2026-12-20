@@ -1,8 +1,7 @@
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::{
-    fs::{self, File, OpenOptions},
-    io,
+    fs::{self, OpenOptions},
     path::{Path, PathBuf},
 };
 
@@ -11,15 +10,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{Args, atomic, profiles::no_links};
+use super::{Args, atomic, os::no_links};
 use crate::{
     backend::{hex64, read_json},
     path_text,
+    version_stamp::{self, STORE, digest},
 };
 
 mod build;
-
-const STORE: &str = "run/native-gpui/tool-versions";
 
 struct Tool {
     id: &'static str,
@@ -127,13 +125,6 @@ struct Manifest {
     files: Vec<Artifact>,
 }
 
-fn digest(path: &Path) -> Result<(String, u64)> {
-    let mut input = File::open(path)?;
-    let mut hash = Sha256::new();
-    let size = io::copy(&mut input, &mut hash)?;
-    Ok((format!("{:x}", hash.finalize()), size))
-}
-
 fn fingerprint(group: &str, files: &[Artifact]) -> String {
     let mut hash = Sha256::new();
     hash.update(format!("schema=1\ncomponent={group}\n"));
@@ -162,7 +153,7 @@ fn artifact(repo: &Path, tool: &Tool) -> Result<Option<Artifact>> {
     if !path.try_exists()? || !path.is_file() {
         return Ok(None);
     }
-    let (sha256, size) = digest(&path)?;
+    let (size, sha256) = digest(&path)?;
     let mut file = Artifact {
         id: tool.id.into(),
         name: tool.name().into(),
@@ -174,10 +165,7 @@ fn artifact(repo: &Path, tool: &Tool) -> Result<Option<Artifact>> {
         built_at: None,
     };
     // 来源标注缺失或陈旧时仍展示真实的二进制指纹。
-    for stamp in [
-        build::stamp_path(repo, &file.id, &file.sha256),
-        build::sidecar(&path),
-    ] {
+    for stamp in version_stamp::paths(repo, &file.id, &path, &file.sha256) {
         let Ok(v) = object(&stamp) else { continue };
         if v["schema"] == 1
             && v["id"] == file.id
@@ -284,7 +272,7 @@ impl Group {
                 tool.name()
             );
             if verify {
-                let (hash, size) = digest(&path)?;
+                let (size, hash) = digest(&path)?;
                 ensure!(
                     hash == file.sha256 && size == file.size,
                     "归档文件哈希不匹配：{}",
@@ -341,7 +329,7 @@ impl Group {
         for (tool, file) in self.tools.iter().zip(&stock.files) {
             let dest = stage.path().join(tool.name());
             fs::copy(tool.installed(repo), &dest)?;
-            let (hash, size) = digest(&dest)?;
+            let (size, hash) = digest(&dest)?;
             ensure!(
                 hash == file.sha256 && size == file.size && size > 0,
                 "归档时构建产物已变化。"

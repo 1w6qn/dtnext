@@ -20,7 +20,7 @@ impl TokenFile {
             }
             tracing::warn!(path = %path.display(), "admin token file is too short; regenerating");
         }
-        let token = generate();
+        let token = rand_hex::<32>();
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() {
                 std::fs::create_dir_all(dir)?;
@@ -33,10 +33,6 @@ impl TokenFile {
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    pub fn token(&self) -> &str {
-        &self.token
     }
 
     /// token 指纹（sha256 前 8 字节 hex）：日志/审计里只出现指纹，不出现 token。
@@ -60,9 +56,9 @@ impl TokenFile {
     }
 }
 
-fn generate() -> String {
+pub(crate) fn rand_hex<const N: usize>() -> String {
     use rand::RngCore;
-    let mut buf = [0u8; 32];
+    let mut buf = [0u8; N];
     rand::rngs::OsRng.fill_bytes(&mut buf);
     hex::encode(buf)
 }

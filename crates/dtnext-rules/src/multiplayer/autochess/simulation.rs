@@ -2429,7 +2429,7 @@ pub fn http_command(
                 && super::data::is_regulation_version(&run.version_id)
                 && run.login_time.is_some()
             {
-                return Ok(finish_report_response());
+                return Ok(dtnext_rules_core::report::empty_battle_finish());
             }
             if let Err(error) = validate_finish_report(&run, args) {
                 // 只记录校验器的固定错误文案，不能记录战报、场景标识或账号会话数据。
@@ -2440,7 +2440,7 @@ pub fn http_command(
                 run.finished_log = true;
                 run.save(state)?;
             }
-            Ok(finish_report_response())
+            Ok(dtnext_rules_core::report::empty_battle_finish())
         }
         "settleGame" => {
             if run.phase.is_lobby() {
@@ -2495,14 +2495,6 @@ fn validate_finish_report(run: &Run, args: &Value) -> Result<(), RuleError> {
         return Err(RuleError::bad_request("卫戍协议战报校验失败"));
     }
     Ok(())
-}
-
-fn finish_report_response() -> Value {
-    json!({
-        "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
-        "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
-        "diamondMaterialRewards": [], "furnitureRewards": [],
-    })
 }
 
 #[cfg(test)]

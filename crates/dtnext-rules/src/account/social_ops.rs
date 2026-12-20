@@ -422,15 +422,9 @@ fn resolve_medal_board(
     }
     let mut medal_ids = Vec::new();
     if board_type == "CUSTOM" {
-        let saved = state
+        let layout = state
             .get(&["medal", "custom", "customs", custom_index])
             .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
-        // 兼容旧档把布局保存为 JSON 字符串的情况，不把无效布局静默转换为空布局。
-        let layout = match saved {
-            Value::String(text) => dtnext_json::from_str::<Value>(&text)
-                .map_err(|_| RuleError::bad_request("名片自定义勋章布局无效"))?,
-            value => value,
-        };
         let entries = layout
             .get("layout")
             .and_then(Value::as_array)
@@ -559,51 +553,19 @@ pub fn receive_social_point(
     state: &mut PlayerState,
     package: Option<&Package>,
 ) -> Result<SocialPointOutcome, RuleError> {
-    receive_social_point_inner(state, package, true)
-}
-
-fn receive_social_point_inner(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    native_boolean: bool,
-) -> Result<SocialPointOutcome, RuleError> {
-    let mut reward = match state.get(&["social", "yesterdayReward"]) {
-        Some(Value::Object(object)) => Value::Object(object),
-        _ => return Ok(SocialPointOutcome::default()),
+    let Some(Value::Object(mut reward)) = state.get(&["social", "yesterdayReward"]) else {
+        return Ok(SocialPointOutcome::default());
     };
-    let flag = reward.get("canReceive");
-    // PlayerSocialReward.canReceive 是 bool；旧存档以 0/1 保存，读取时兼容两种形式。
-    let can_receive = if native_boolean {
-        flag.and_then(Value::as_bool)
-            .unwrap_or_else(|| flag.and_then(Value::as_i64).unwrap_or(0) != 0)
-    } else {
-        flag.and_then(Value::as_i64).unwrap_or(0) != 0
-    };
-    if !can_receive {
+    if reward.get("canReceive") != Some(&Value::Bool(true)) {
         return Ok(SocialPointOutcome::default());
     }
-    let assist = reward
-        .get("assistAmount")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let comfort = reward
-        .get("comfortAmount")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let point = assist.max(0).saturating_add(comfort.max(0));
-    if let Some(object) = reward.as_object_mut() {
-        object.insert("assistAmount".to_string(), json!(0));
-        object.insert("comfortAmount".to_string(), json!(0));
-        object.insert(
-            "canReceive".to_string(),
-            if native_boolean {
-                json!(false)
-            } else {
-                json!(0)
-            },
-        );
+    let mut point = 0_i64;
+    for key in ["assistAmount", "comfortAmount"] {
+        let amount = reward.insert(key.into(), json!(0)).and_then(|value| value.as_i64()).unwrap_or(0);
+        point = point.saturating_add(amount.max(0));
     }
-    state.set_value(&["social", "yesterdayReward"], reward)?;
+    reward.insert("canReceive".into(), json!(false));
+    state.set_value(&["social", "yesterdayReward"], Value::Object(reward))?;
     if point > 0 {
         dtnext_rules_core::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, point)?;
         // ReceiveSocialPoint 只统计领取昨日信用，不统计其他信用来源。

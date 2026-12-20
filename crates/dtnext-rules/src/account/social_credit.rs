@@ -15,9 +15,6 @@ use crate::RuleError;
 const DAILY_PATH: &[&str] = &["socialCredit"];
 const MAX_EVENT_ID_BYTES: usize = 256;
 
-// 仅核对了 PRTS「信用」oldid=410558 和内容包常量，缺少原生日界抓包。
-pub const DORM_CREDIT_FORMULA_VERIFIED: bool = true;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocialCreditConstants {
     pub use_assist_social_pt: i64,
@@ -134,14 +131,10 @@ fn day_summary(day: i64, source: Option<&Map<String, Value>>) -> Map<String, Val
 
 // 改建、布置前须先按旧宿舍日结。PRTS「信用」每间保底 10，每 125 氛围加 1，上限 50。
 // 用内容包上下限做整数换算，旧字段 CreditComfortFactor 可能省略为零。
-pub fn dorm_credit(state: &mut PlayerState, constants: &SocialCreditConstants) -> i64 {
-    dorm_credit_with_package(state, constants, None)
-}
-
-fn dorm_credit_with_package(
+fn dorm_credit(
     state: &mut PlayerState,
     constants: &SocialCreditConstants,
-    package: Option<&Package>,
+    package: &Package,
 ) -> i64 {
     if constants.comfort_limit <= 0 || constants.credit_ceiling < constants.credit_guaranteed {
         return 0;
@@ -150,18 +143,11 @@ fn dorm_credit_with_package(
         return 0;
     };
     rooms.iter().fold(0i64, |total, (slot, room)| {
-        let Some(room) = room.as_object() else {
-            return total;
-        };
-        if package.is_some() && crate::diy::completed_dorm_level(state, slot) == Some(0) {
+        if !room.is_object() || crate::diy::completed_dorm_level(state, slot) == Some(0) {
             return total;
         }
-        let comfort = if package.is_some() {
-            crate::diy::effective_dorm_comfort(state, package, slot)
-        } else {
-            integer(room, "comfort")
-        }
-        .min(constants.comfort_limit);
+        let comfort = crate::diy::effective_dorm_comfort(state, Some(package), slot)
+            .min(constants.comfort_limit);
         let bonus = i128::from(comfort)
             * i128::from(constants.credit_ceiling - constants.credit_guaranteed)
             / i128::from(constants.comfort_limit);
@@ -206,7 +192,7 @@ pub fn refresh_daily(
     } else {
         0
     };
-    out.comfort_amount = dorm_credit_with_package(state, &constants, Some(package));
+    out.comfort_amount = dorm_credit(state, &constants, package);
     let mut reward = state
         .get(&["social", "yesterdayReward"])
         .and_then(|value| value.as_object().cloned())
@@ -321,10 +307,7 @@ pub fn record_delivered_assist(
         let Some(Value::Object(mut reward)) = state.get(&["social", "yesterdayReward"]) else {
             return Err(RuleError::bad_request("本服已生成的昨日信用奖励缺失"));
         };
-        let can_receive = reward
-            .get("canReceive")
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| integer(&reward, "canReceive") != 0);
+        let can_receive = reward.get("canReceive") == Some(&Value::Bool(true));
         let assist = if can_receive {
             integer(&reward, "assistAmount").saturating_add(out.reward_increment)
         } else {

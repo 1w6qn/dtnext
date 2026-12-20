@@ -43,7 +43,6 @@ mod volcano;
 
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 pub const ROOT: &str = "tshop";
-/// 历史 WAL 的枢纽店币镜像；新请求通过内容包活动映射。
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";

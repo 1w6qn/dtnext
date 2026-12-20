@@ -15,36 +15,6 @@ pub(super) fn is_cost_room(room_type: &str) -> bool {
     COST_ROOM_TYPES.contains(&room_type)
 }
 
-fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
-    let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
-        return Vec::new();
-    };
-    let recycle_cost_projection = crate::recycle::mood_cost_projection_enabled(state);
-    let mut out = Vec::new();
-    for slot_id in slot_keys {
-        let room_type = state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .unwrap_or_default();
-        if !is_cost_room(&room_type)
-            || (room_type == "RECYCLE" && !recycle_cost_projection)
-        {
-            continue;
-        }
-        let members: Vec<i64> = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_i64())
-                    .filter(|id| *id > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push((slot_id, room_type, members));
-    }
-    out
-}
-
 pub(super) fn allows_long_order_cost(
     state: &mut PlayerState,
     slot: &str,
@@ -148,42 +118,4 @@ pub(super) fn write_room_ap_cost(
         }
     }
     Ok(changed)
-}
-
-pub fn apply_room_ap_cost_projection(
-    state: &mut PlayerState,
-    package: &Package,
-) -> Result<usize, RuleError> {
-    let slots = cost_room_slots(state);
-    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
-    for (_, room_type, members) in slots.iter() {
-        for inst in members.iter().copied() {
-            if active.contains_key(&inst) {
-                continue;
-            }
-            let key = inst.to_string();
-            let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-                continue;
-            };
-            let level = state
-                .get_i64(&["troop", "chars", key.as_str(), "level"])
-                .unwrap_or(1);
-            let phase = state
-                .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-                .unwrap_or(0);
-            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-            let buffs = active_buffs_with_slot_selection(
-                package,
-                &char_id,
-                level,
-                phase,
-                room_type,
-                ap <= 0.0,
-                highest_per_slot,
-            );
-            active.insert(inst, buffs);
-        }
-    }
-    write_room_ap_cost(state, &slots, &active, Some(package))
 }

@@ -38,9 +38,4 @@ impl ShardWorker {
             .expect("player entry was just ensured");
         player.take_delta_part()
     }
-
-    pub(super) fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
-        let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
-        serde_json::to_vec(&values).map_err(ShardError::from)
-    }
 }

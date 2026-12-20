@@ -236,7 +236,6 @@ fn skip_generated_single(tables: &GachaTables, pool: &PoolInfo, pity_scope: &str
         && (!tables.verified_generated_single(&pool.pool_id) || pity_scope != "standard")
 }
 
-// 实时和已记录的抽取都要按发奖前的状态初始化保障。
 pub(super) fn candidates(
     state: &mut PlayerState,
     package: &Package,
@@ -251,8 +250,7 @@ pub(super) fn candidates(
     ) {
         return Ok(None);
     }
-    // Keep the old generated SINGLE semantics for unknown banners and old
-    // isolated WAL scope, even if the current package now has verified rules.
+    // 独立计数的 SINGLE 池不使用共享目标保障。
     if skip_generated_single(tables, pool, pity_scope) {
         return Ok(None);
     }

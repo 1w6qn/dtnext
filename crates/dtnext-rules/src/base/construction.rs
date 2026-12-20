@@ -113,22 +113,12 @@ pub struct BuildRoomOutcome {
     pub room_count: i64,
 }
 
-pub fn build_room(state: &mut PlayerState, package: Option<&Package>, room_slot_id: &str, room_id: &str, now: i64) -> Result<BuildRoomOutcome, RuleError> {
-    build_room_inner(state, package, room_slot_id, room_id, now, true)
-}
-
-#[doc(hidden)]
-pub fn replay_pre_lifecycle_build_room(state: &mut PlayerState, package: Option<&Package>, room_slot_id: &str, room_id: &str, now: i64) -> Result<BuildRoomOutcome, RuleError> {
-    build_room_inner(state, package, room_slot_id, room_id, now, false)
-}
-
-fn build_room_inner(
+pub fn build_room(
     state: &mut PlayerState,
     package: Option<&Package>,
     room_slot_id: &str,
     room_id: &str,
     now: i64,
-    strict: bool,
 ) -> Result<BuildRoomOutcome, RuleError> {
     let slots = slots(state);
     let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
@@ -164,24 +154,21 @@ fn build_room_inner(
         });
     };
 
-    if strict {
-        if slot["state"].as_i64() != Some(0)
-            || (!old_room_id.is_empty() && old_room_id != "NONE")
-        {
-            return Ok(BuildRoomOutcome {
-                built: false, reject: Some(BuildReject::SlotNotEmpty), room_count: room_count_before,
-            });
-        }
-        if !blueprint_allows(state, package, room_slot_id, room_id) {
-            return Ok(BuildRoomOutcome {
-                built: false, reject: Some(BuildReject::InvalidBlueprint), room_count: room_count_before,
-            });
-        }
+    if slot["state"].as_i64() != Some(0)
+        || (!old_room_id.is_empty() && old_room_id != "NONE")
+    {
+        return Ok(BuildRoomOutcome {
+            built: false, reject: Some(BuildReject::SlotNotEmpty), room_count: room_count_before,
+        });
+    }
+    if !blueprint_allows(state, package, room_slot_id, room_id) {
+        return Ok(BuildRoomOutcome {
+            built: false, reject: Some(BuildReject::InvalidBlueprint), room_count: room_count_before,
+        });
     }
 
-    // 在建房间也占用名额，原地重建同类型时须排除自身。
+    let existing = count_room_id(&slots, room_id, Some(room_slot_id));
     if let Some(max) = room_max_count(package, room_id) {
-        let existing = count_room_id(&slots, room_id, Some(room_slot_id));
         if existing >= max {
             tracing::warn!(
                 slot = room_slot_id,
@@ -198,7 +185,7 @@ fn build_room_inner(
         }
     }
 
-    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, strict.then(|| count_room_id(&slots, room_id, Some(room_slot_id)) + 1)) {
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, existing + 1) {
         tracing::warn!(
             slot = room_slot_id,
             room = room_id,
@@ -274,25 +261,20 @@ fn build_room_inner(
         ],
         timer,
     )?;
-    if !strict {
-        touch_max_level(state, room_id, 1)?;
-    }
-    if strict {
-        // 不把导入档中遗留的旧设施队列当成本次新建的设施状态。
-        let room = ["building", "rooms", room_id, room_slot_id];
-        if let Some(fields) = state.object_keys(&room) {
-            for field in fields {
-                if field != "state" {
-                    state.remove_value_with_delta(&["building", "rooms", room_id, room_slot_id, &field])?;
-                }
+    // 不把导入档中遗留的旧设施队列当成本次新建的设施状态。
+    let room = ["building", "rooms", room_id, room_slot_id];
+    if let Some(fields) = state.object_keys(&room) {
+        for field in fields {
+            if field != "state" {
+                state.remove_value_with_delta(&["building", "rooms", room_id, room_slot_id, &field])?;
             }
-            state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
         }
+        state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
     }
     ensure_room_object(state, room_id, room_slot_id)?;
     write_manufacture_capacity(state, package, room_id, room_slot_id, 1)?;
 
-    let room_count = room_count_before + i64::from(old_room_id.is_empty() || old_room_id == "NONE");
+    let room_count = room_count_before + 1;
     tracing::info!(
         slot = room_slot_id,
         room = room_id,
@@ -893,7 +875,7 @@ fn power_balance(slots: &serde_json::Map<String, Value>, package: &Package) -> i
     balance
 }
 
-fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64, strict: bool) -> i64 {
+fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64) -> i64 {
     let mut count = 0;
     for slot in slots.values() {
         let Some(room_id) = slot.get("roomId").and_then(Value::as_str) else {
@@ -908,12 +890,10 @@ fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i6
         if flag & ty == 0 {
             continue;
         }
-        let mut level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
-        if strict {
-            level = completed_slot_level(slot["state"].as_i64().unwrap_or_default(), level);
-            if level < 1 {
-                continue;
-            }
+        let level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
+        let level = completed_slot_level(slot["state"].as_i64().unwrap_or_default(), level);
+        if level < 1 {
+            continue;
         }
         if level >= need_level {
             count += 1;
@@ -927,7 +907,7 @@ fn unlock_satisfied(
     slots: &serde_json::Map<String, Value>,
     package: &Package,
     cond_id: &str,
-    room_count: Option<i64>,
+    room_count: i64,
 ) -> bool {
     if cond_id.is_empty() {
         return true;
@@ -942,7 +922,7 @@ fn unlock_satisfied(
         let Some(entry) = numbers.table(index) else {
             continue;
         };
-        if room_count.is_some_and(|count| entry.i64("Key") != Some(count)) {
+        if entry.i64("Key") != Some(room_count) {
             continue;
         }
         let Some(item) = entry.table("Value") else {
@@ -951,14 +931,9 @@ fn unlock_satisfied(
         let room_type_mask = item.i64("Type").unwrap_or(0);
         let need_level = item.i64("Level").unwrap_or(0);
         let need_count = item.i64("Count").unwrap_or(0);
-        if count_of_type(slots, room_type_mask, need_level, room_count.is_some()) < need_count {
-            return false;
-        }
-        if room_count.is_some() {
-            return true;
-        }
+        return count_of_type(slots, room_type_mask, need_level) >= need_count;
     }
-    room_count.is_none()
+    false
 }
 
 fn can_afford(state: &mut PlayerState, cost: &BuildCost) -> Option<BuildReject> {
@@ -1263,7 +1238,7 @@ pub fn upgrade_room(
             level: current_level,
         });
     };
-    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, Some(count_room_id(&slots, &room_id, None))) {
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, count_room_id(&slots, &room_id, None)) {
         tracing::warn!(
             slot = room_slot_id,
             room = room_id,
@@ -1645,8 +1620,8 @@ pub fn demolish_empty_room(
         let Some(phase) = slot["level"].as_i64().and_then(|level| room_phase(package, kind, level))
             else { continue };
         let count = count_room_id(&before, kind, None);
-        if unlock_satisfied(&before, package, &phase.unlock_cond_id, Some(count))
-            && !unlock_satisfied(&layout, package, &phase.unlock_cond_id, Some(count))
+        if unlock_satisfied(&before, package, &phase.unlock_cond_id, count)
+            && !unlock_satisfied(&layout, package, &phase.unlock_cond_id, count)
         {
             return Ok(false);
         }

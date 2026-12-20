@@ -2,7 +2,6 @@ use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::ACTIVITY_ENUM;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
-use serde::{Deserialize, Serialize};
 
 use super::{RecruitData, Rng};
 use crate::RuleError;
@@ -80,8 +79,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuaranteeUse {
     activity_id: String,
     tag_id: i64,

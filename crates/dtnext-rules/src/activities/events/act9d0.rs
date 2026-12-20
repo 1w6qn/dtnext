@@ -436,12 +436,8 @@ fn write_wallet(
 ) -> Result<(), RuleError> {
     let wallet = ["tshop", shop, "coin"];
     let coin = ["activity", TYPE, id, "coin"];
-    let legacy = ["activity", TYPE, id, "actCoin"];
     let inventory = ["inventory", token];
-    let previous = ShopCoin::new(shop, coin)
-        .stored_balance(state)
-        .or_else(|| state.get_i64(&legacy))
-        .unwrap_or_default();
+    let previous = ShopCoin::new(shop, coin).balance(state);
     let loose = state.get_i64(&inventory).unwrap_or_default();
     let balance = previous
         .checked_add(loose)
@@ -460,7 +456,6 @@ fn write_wallet(
     }
     if visible || state.contains(&coin) {
         state.set_i64(&coin, balance)?;
-        state.remove_value_with_delta(&legacy)?;
     }
     if loose > 0 {
         state.inventory_remove_with_delta(token)?;

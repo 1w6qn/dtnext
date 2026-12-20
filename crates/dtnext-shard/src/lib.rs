@@ -1,5 +1,5 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
-//! 请求循环见 `runtime`；`storage` 管理存储生命周期，`replay` 只应用已持久化的版本化结果。
+//! 请求循环见 `runtime`；`storage` 管理存储生命周期，`partition_wal` 编解码并应用 DTL3 收据。
 
 mod activities;
 mod advanced_gacha;
@@ -49,7 +49,6 @@ mod pay;
 mod quest_battle;
 mod player_journey;
 mod crisis;
-mod replay;
 mod execution;
 pub mod player_ops;
 pub use execution::PlayerOperation;
@@ -169,17 +168,12 @@ pub struct ShardOptions {
     pub rlv2_pool_path: Option<PathBuf>,
     pub shop_free_cash: bool,
     pub purchase_restrictions: Arc<PurchaseRestrictions>,
-    /// 旧支付订单文件（data/pay/orders.json）：首次启动一次性导入分片状态库 aux，之后不读写。
-    pub pay_orders_path: Option<PathBuf>,
-
     pub crisis_v1_season: String,
     pub crisis_v2_season: String,
     pub crisis_v2_start_ts: Option<i64>,
     /// 显式初代危机合约归档日；None = 禁用。
     pub rune_archive_day: Option<u8>,
 
-    /// 旧邮件库文件（data/mails.json）；首次启动一次性导入状态库 aux 后置导入标记。
-    pub mail_legacy_path: Option<PathBuf>,
     pub max_players_per_shard: usize,
     pub max_hot_players_per_shard: usize,
     pub snapshot_interval_ms: u64,
@@ -203,12 +197,10 @@ impl Default for ShardOptions {
             rlv2_pool_path: None,
             shop_free_cash: false,
             purchase_restrictions: Default::default(),
-            pay_orders_path: None,
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
             crisis_v2_start_ts: None,
             rune_archive_day: None,
-            mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
             max_hot_players_per_shard: 0,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
@@ -334,7 +326,7 @@ impl ShardWorker {
         } else {
             None
         };
-        let mut worker = Self {
+        Self {
             shard_id,
             seed,
             resources,
@@ -354,10 +346,7 @@ impl ShardWorker {
             shop_free_cash: settings.shop_free_cash,
             purchase_restrictions: settings.purchase_restrictions,
             specialization_time_zero: settings.specialization_time_zero,
-        };
-        worker.import_legacy_mail(settings.mail_legacy_path.as_deref());
-        worker.import_legacy_pay_orders(settings.pay_orders_path.as_deref());
-        worker
+        }
     }
 }
 

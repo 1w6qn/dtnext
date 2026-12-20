@@ -161,9 +161,8 @@ impl SocialReject {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SocialState {
-    #[serde(default)]
     pub players: BTreeMap<String, PlayerSocial>,
 }
 

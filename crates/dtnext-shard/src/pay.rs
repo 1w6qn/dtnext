@@ -25,8 +25,6 @@ pub enum ExternalPayCommand {
     },
 }
 
-const PAY_IMPORTED_KEY: &str = "pay:imported";
-
 type PaymentRenderer<'a> = dyn Fn(dtnext_rules::PayConfirmOutcome, &str) -> ShardResult + 'a;
 
 impl ShardWorker {
@@ -50,79 +48,6 @@ impl ShardWorker {
         store
             .aux_set(PAY_ORDERS_KEY, &bytes)
             .map_err(anyhow_to_shard)
-    }
-
-    pub(super) fn import_legacy_pay_orders(&self, path: Option<&std::path::Path>) {
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        match store.aux_get(PAY_IMPORTED_KEY) {
-            Ok(Some(_)) => return,
-            Ok(None) => {}
-            Err(err) => {
-                tracing::warn!(error = %err, "read pay import marker failed; skipping import");
-                return;
-            }
-        }
-        // 已有订单行说明此前导入已落库（只是标记没写成）：信任现有行，不覆盖。
-        match store.aux_get(PAY_ORDERS_KEY) {
-            Ok(Some(_)) => {
-                if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
-                    tracing::warn!(error = %err, "write pay import marker failed");
-                }
-                return;
-            }
-            Ok(None) => {}
-            Err(err) => {
-                tracing::warn!(error = %err, "read pay orders row failed; skipping import");
-                return;
-            }
-        }
-        let Some(path) = path else {
-            if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
-                tracing::warn!(error = %err, "write pay import marker failed");
-            }
-            return;
-        };
-        if !path.exists() {
-            if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
-                tracing::warn!(error = %err, "write pay import marker failed");
-            }
-            return;
-        }
-        let orders = match std::fs::read(path) {
-            Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Vec::new(),
-            Ok(bytes) => match dtnext_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
-                Ok(orders) => orders,
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "parse legacy pay orders failed; leaving file");
-                    return;
-                }
-            },
-            Err(err) => {
-                tracing::warn!(path = %path.display(), error = %err, "read legacy pay orders failed");
-                return;
-            }
-        };
-        let bytes = match serde_json::to_vec(&orders) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::warn!(error = %err, "encode legacy pay orders failed");
-                return;
-            }
-        };
-        if let Err(err) = store.aux_set(PAY_ORDERS_KEY, &bytes) {
-            tracing::warn!(error = %err, "import legacy pay orders failed");
-            return;
-        }
-        if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
-            tracing::warn!(error = %err, "write pay import marker failed");
-        }
-        tracing::info!(
-            path = %path.display(),
-            imported = orders.len(),
-            "imported legacy pay orders into state database"
-        );
     }
 
     fn unconfirmed_ids(&self, uid: &str, now: i64) -> Result<Vec<String>, ShardError> {

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dtnext_rules::multiplay::{Squad, ID};
-use rand::{rngs::OsRng, seq::SliceRandom, Rng, RngCore};
+use rand::{rngs::OsRng, seq::SliceRandom, Rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::Instant;
@@ -76,7 +76,7 @@ impl Member {
         let squads = serde_json::from_value(profile["squads"][group].clone()).unwrap_or_default();
         Self {
             profile,
-            token: token(),
+            token: crate::random_token(),
             position,
             squads,
             confirmed: None,
@@ -772,12 +772,6 @@ impl Lobby {
     }
 }
 
-fn team_reply(result: i32, team: Value) -> Value {
+pub fn team_reply(result: i32, team: Value) -> Value {
     json!({"result":result,"team":team})
-}
-
-fn token() -> String {
-    let mut bytes = [0_u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    format!("{:032x}", u128::from_be_bytes(bytes))
 }

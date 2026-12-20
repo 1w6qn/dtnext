@@ -83,12 +83,7 @@ impl SeedTemplate {
 
 impl EncodedSnapshot {
     pub(super) fn new(snapshot: Value) -> Result<Self> {
-        let parts = snapshot.as_object().context("applied WAL snapshot must be an object")?;
-        for (key, value) in parts {
-            PlayerState::validate_restored_partition(key, value)?;
-            ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
-                "partition {key} exceeds applied WAL JSON depth limit");
-        }
+        validate_partitions(snapshot.as_object().context("applied WAL snapshot must be an object")?)?;
         Ok(Self(Arc::new(serde_json::to_vec(&snapshot)?)))
     }
 
@@ -97,17 +92,13 @@ impl EncodedSnapshot {
     }
 }
 
-impl AppliedState {
-    pub(super) fn validate(&self) -> Result<&Map<String, Value>> {
-        let parts = match self {
-            Self::Partitions { partitions } => partitions,
-            Self::Snapshot { snapshot } => snapshot.as_object().context("applied WAL snapshot must be an object")?,
-        };
-        for (key, value) in parts {
-            PlayerState::validate_restored_partition(key, value)?;
-        }
-        Ok(parts)
+fn validate_partitions(parts: &Map<String, Value>) -> Result<()> {
+    for (key, value) in parts {
+        PlayerState::validate_restored_partition(key, value)?;
+        ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
+            "partition {key} exceeds applied WAL JSON depth limit");
     }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -164,7 +155,7 @@ impl Encoder {
     }
 }
 
-pub(super) fn decode(record: &Record) -> Result<AppliedState> {
+fn decode(record: &Record) -> Result<AppliedState> {
     ensure!(record.op == OP_APPLIED, "unsupported WAL op {} at seq {}", record.op, record.seq);
     let decoded;
     let json = if let Some(packed) = record.payload.strip_prefix(LZ4_TAG) {
@@ -181,4 +172,41 @@ pub(super) fn decode(record: &Record) -> Result<AppliedState> {
     let receipt: Receipt = dtnext_json::from_slice(json).context("invalid applied-state WAL receipt")?;
     ensure!(receipt.version == VERSION && receipt.operation != OP_APPLIED, "unsupported applied-state WAL version or operation");
     Ok(receipt.state)
+}
+
+pub(super) fn validate_record(record: &Record) -> Result<()> {
+    match decode(record)? {
+        AppliedState::Partitions { partitions } => validate_partitions(&partitions),
+        AppliedState::Snapshot { snapshot } => {
+            validate_partitions(snapshot.as_object().context("applied WAL snapshot must be an object")?)
+        }
+    }
+}
+
+/// 整段恢复独占候选态，任意一帧失败都丢弃它。
+pub(super) fn restore(
+    uid: &str,
+    mut state: Option<PlayerState>,
+    records: impl Iterator<Item = Result<Record>>,
+) -> Result<(PlayerState, bool)> {
+    let mut full_save = false;
+    for record in records {
+        let record = record?;
+        match decode(&record).with_context(|| format!("decode WAL seq {} for uid {uid}", record.seq))? {
+            AppliedState::Partitions { partitions } => {
+                let player = state.as_mut().with_context(|| {
+                    format!("missing initial snapshot for uid {uid} at WAL seq {}", record.seq)
+                })?;
+                for (key, value) in partitions {
+                    player.restore_partition(&key, value)
+                        .with_context(|| format!("restore {key} for uid {uid} at WAL seq {}", record.seq))?;
+                }
+            }
+            AppliedState::Snapshot { snapshot } => {
+                state = Some(EncodedSnapshot::new(snapshot)?.player()?);
+                full_save = true;
+            }
+        }
+    }
+    Ok((state.with_context(|| format!("missing initial player snapshot for uid {uid}"))?, full_save))
 }

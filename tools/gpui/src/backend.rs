@@ -9,7 +9,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub(crate) fn safe_path(path: &Path) -> bool {
@@ -90,13 +89,6 @@ pub fn subdirs(repo: &Path, parts: &[&str]) -> Result<PathBuf> {
     }
     Ok(parent)
 }
-pub fn report_dir(repo: &Path, stem: &str) -> Result<PathBuf> {
-    let parent = subdirs(repo, &["run", "native-gpui", "reports"])?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let root = parent.join(format!("{stem}-{stamp}-{}", std::process::id()));
-    fs::create_dir(&root)?;
-    Ok(root)
-}
 
 pub fn scratch_environment(cmd: &mut Command, dir: &Path) {
     for name in ["TEMP", "TMP", "TMPDIR"] {
@@ -104,23 +96,4 @@ pub fn scratch_environment(cmd: &mut Command, dir: &Path) {
     }
     cmd.env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTHONUTF8", "1");
-}
-
-pub(crate) fn desktop_job(repo: &Path, operation: &str) -> Result<Command> {
-    let mut cmd = command(&std::env::current_exe()?, repo);
-    cmd.args([crate::native::JOB, operation]);
-    scratch_environment(&mut cmd, &subdirs(repo, &["tmp", "gpui-build"])?);
-    Ok(cmd)
-}
-
-pub(crate) fn tool_command(repo: &Path, tool: &str, scratch: &[&str]) -> Result<Command> {
-    let exe = tool_binary(repo, tool)?;
-    ensure!(
-        exe.is_file(),
-        "缺少 {}，请先在「项目维护」构建对应工具。",
-        exe.display()
-    );
-    let mut cmd = command(&exe, repo);
-    scratch_environment(&mut cmd, &subdirs(repo, scratch)?);
-    Ok(cmd)
 }

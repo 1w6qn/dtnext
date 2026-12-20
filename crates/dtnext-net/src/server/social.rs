@@ -391,28 +391,27 @@ pub(crate) async fn send_emoji(
     )
 }
 
+async fn profile_list(
+    ctx: &PostContext<'_>,
+    ids: &[String],
+) -> Result<(Vec<String>, Vec<u8>), PlayerResponse> {
+    let rows = social_profiles_for_rows(&ctx.state, &ctx.uid, ctx.clock, ids, &[], None).await?;
+    let (ids, profiles): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    Ok((ids, encode_json_array_from_fragments(&profiles)))
+}
+
 pub(crate) async fn get_friend_list(
     ctx: PostContext<'_>,
     req: request::GetFriendListRequest,
 ) -> PlayerResponse {
-    let PostContext {
-        state, uid, clock, ..
-    } = ctx;
-    let id_list = req.id_list.unwrap_or_default();
-    let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
-            .await
-        {
-            Ok(rows) => rows
-                .into_iter()
-                .map(|(id, row)| (row, id))
-                .unzip::<_, _, Vec<_>, Vec<_>>(),
-            Err(response) => return response,
-        };
+    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+        Ok(list) => list,
+        Err(response) => return response,
+    };
     // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
     // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
-    let aliases = state.social().read(|social| {
-        let friends = social.friends(&uid);
+    let aliases = ctx.state.social().read(|social| {
+        let friends = social.friends(&ctx.uid);
         id_list
             .iter()
             .map(|id| {
@@ -425,7 +424,7 @@ pub(crate) async fn get_friend_list(
             .collect::<Vec<_>>()
     });
     json_ok(dtnext_contract::response::get_friend_list_body(
-        &encode_json_array_from_fragments(&profiles),
+        &profiles,
         &serialize_or_empty_array(&aliases),
         &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,
@@ -459,22 +458,12 @@ pub(crate) async fn get_friend_request_list(
     ctx: PostContext<'_>,
     req: request::GetFriendRequestListRequest,
 ) -> PlayerResponse {
-    let PostContext {
-        state, uid, clock, ..
-    } = ctx;
-    let id_list = req.id_list.unwrap_or_default();
-    let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
-            .await
-        {
-            Ok(rows) => rows
-                .into_iter()
-                .map(|(id, row)| (row, id))
-                .unzip::<_, _, Vec<_>, Vec<_>>(),
-            Err(response) => return response,
-        };
+    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+        Ok(list) => list,
+        Err(response) => return response,
+    };
     json_ok(dtnext_contract::response::get_friend_request_list_body(
-        &encode_json_array_from_fragments(&profiles),
+        &profiles,
         &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
@@ -572,28 +561,18 @@ pub(crate) async fn search_player(
     ctx: PostContext<'_>,
     req: request::SearchPlayerRequest,
 ) -> PlayerResponse {
-    let PostContext {
-        state, uid, clock, ..
-    } = ctx;
-    let id_list = req.id_list.unwrap_or_default();
-    let (profiles, id_list) =
-        match social_profiles_for_rows(&state, &uid, clock, &id_list, &[], None)
-            .await
-        {
-            Ok(rows) => rows
-                .into_iter()
-                .map(|(id, row)| (row, id))
-                .unzip::<_, _, Vec<_>, Vec<_>>(),
-            Err(response) => return response,
-        };
-    let statuses = state.social().read(|social| {
+    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+        Ok(list) => list,
+        Err(response) => return response,
+    };
+    let statuses = ctx.state.social().read(|social| {
         id_list
             .iter()
-            .map(|other| social.friend_status(&uid, other))
+            .map(|other| social.friend_status(&ctx.uid, other))
             .collect::<Vec<_>>()
     });
     json_ok(dtnext_contract::response::search_player_body(
-        &encode_json_array_from_fragments(&profiles),
+        &profiles,
         &serialize_or_empty_array(&statuses),
         &serialize_or_empty_array(&id_list),
         dtnext_contract::encode::EMPTY_DELTA,

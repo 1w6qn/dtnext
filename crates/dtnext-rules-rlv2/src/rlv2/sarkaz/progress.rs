@@ -14,14 +14,6 @@ fn constant(pkg: &Package) -> Option<Record<'_>> {
         .table("Constant")
 }
 
-fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
-    enroll.filter(|id| !id.is_empty()).is_none_or(|id| {
-        scrap::row(detail, "Enrolls", id)
-            .and_then(|row| row.i64("EnrollTime"))
-            .is_some_and(|start| now >= start)
-    })
-}
-
 fn normal_cleared(outer: &Value) -> bool {
     outer
         .pointer("/record/endingCnt/NORMAL")
@@ -92,7 +84,7 @@ fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> boo
         rows.records().any(|row| {
             row.i64("ModeDifficulty") == Some(mode_id(mode))
                 && row.i64("Grade").unwrap_or(0) == grade
-                && opened(detail, row.str("EnrollId"), now)
+                && common::enrollment_open(detail, row.str("EnrollId"), now)
         })
     })
 }
@@ -173,7 +165,7 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
     if let Some(rows) = detail.list("Difficulties") {
         for row in rows.records() {
             if row.i64("ModeDifficulty") != Some(mode_id("NORMAL"))
-                || !opened(detail, row.str("EnrollId"), now)
+                || !common::enrollment_open(detail, row.str("EnrollId"), now)
             {
                 continue;
             }

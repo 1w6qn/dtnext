@@ -22,7 +22,8 @@ use tokio::net::TcpListener;
 
 use crate::auth;
 use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode, ShardStat};
-use crate::session::{rand_hex, Role, Session};
+use crate::session::{Role, Session};
+use crate::token::rand_hex;
 use crate::ManageContext;
 
 const TICKET_TTL: Duration = Duration::from_secs(60);
@@ -51,9 +52,9 @@ pub async fn serve<B: Backend + 'static>(
     shutdown: tokio::sync::oneshot::Receiver<()>,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!(addr = %addr, readonly = ctx.readonly, "admin plane listening");
+    tracing::info!(addr = %addr, readonly = ctx.cfg.readonly, "admin plane listening");
     let address = listener.local_addr()?;
-    let lua_console_ports = ctx.lua_console_game_port.filter(|_| !ctx.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
+    let lua_console_ports = ctx.lua_console_game_port.filter(|_| !ctx.cfg.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
         .map(|port| (port, address.port()));
     let state = Arc::new(State {
         ctx,
@@ -108,7 +109,7 @@ async fn dispatch<B: Backend>(
     let started = Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    let rid = rand_hex(8);
+    let rid = rand_hex::<8>();
     let resp = match route(req, &state, &rid).await {
         Ok(resp) => resp,
         Err(err) => err.into_response(&rid),
@@ -347,7 +348,7 @@ async fn route<B: Backend>(
                         .map_err(|_| ApiError::invalid_param("需要提交预览返回的存档版本"))?;
                     (caller, Some(claim))
                 };
-                if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                if !state.local_listener || !caller.is_operator() {
                     return Err(ApiError::new(
                         StatusCode::FORBIDDEN, "ADMIN_EARNED_LOCAL_ONLY", "仅本机管理员可结算已达成进度",
                     ));
@@ -370,7 +371,7 @@ async fn route<B: Backend>(
                 use dtnext_ops::squad::EditError;
                 only_post(&method)?;
                 let caller = require_write(state, &headers)?;
-                if !caller.bearer && !caller.session.is_some_and(|session| session.role == Role::Operator) {
+                if !caller.is_operator() {
                     return Err(ApiError::new(
                         StatusCode::FORBIDDEN, "ADMIN_SQUAD_OPERATOR_ONLY", "仅管理员可编辑编队",
                     ));
@@ -410,7 +411,7 @@ async fn route<B: Backend>(
                 } else {
                     only_post(&method)?;
                     let caller = require_write(state, &headers)?;
-                    if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                    if !state.local_listener || !caller.is_operator() {
                         return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
                             "仅本机管理端的管理员可调整卫戍协议存档"));
                     }
@@ -436,7 +437,7 @@ async fn route<B: Backend>(
                 use dtnext_ops::building_room::EditError;
                 only_post(&method)?;
                 let caller = require_write(state, &headers)?;
-                if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                if !state.local_listener || !caller.is_operator() {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_ROOM_LOCAL_ONLY",
                         "仅本机管理端的管理员可调整基建"));
                 }
@@ -492,7 +493,7 @@ async fn issue_gold_grant<B: Backend>(
     if backend_call(state.ctx.backend.player_meta(uid)).await?.is_none() {
         return Err(ApiError::not_found("目标玩家不存在"));
     }
-    let token = rand_hex(16);
+    let token = rand_hex::<16>();
     let now = Instant::now();
     let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
     grants.retain(|_, grant| grant.expires > now);
@@ -712,7 +713,7 @@ async fn health<B: Backend>(
             "version": state.ctx.version,
             "uptimeSec": state.ctx.uptime_secs(),
             "shards": shards,
-            "readonly": state.ctx.readonly,
+            "readonly": state.ctx.cfg.readonly,
         }),
     ))
 }
@@ -734,7 +735,7 @@ async fn overview<B: Backend>(
             "shardCount": stats.len(),
             "players": players,
             "storeDegraded": degraded,
-            "readonly": state.ctx.readonly,
+            "readonly": state.ctx.cfg.readonly,
             "sessions": state.ctx.sessions.len(),
             "resources": state.ctx.runtime_resources,
             "apRegeneration": state.ctx.runtime_ap_regeneration,
@@ -955,9 +956,9 @@ async fn config<B: Backend>(
     Ok(json_ok(
         rid,
         json!({
-            "readonly": state.ctx.readonly,
+            "readonly": state.ctx.cfg.readonly,
             "luaConsoleWrite": state.lua_console_ports.is_some(),
-            "enableConsole": state.ctx.console,
+            "enableConsole": state.ctx.cfg.enable_console,
             "sessionTtlSec": state.ctx.cfg.session_ttl_sec,
             "listen": state.ctx.cfg.listen,
             "healthPublic": state.ctx.cfg.health_public,
@@ -982,7 +983,7 @@ async fn session_ticket<B: Backend>(
         );
         return Err(ApiError::unauthorized());
     }
-    let ticket = rand_hex(24);
+    let ticket = rand_hex::<24>();
     {
         let now = Instant::now();
         let mut tickets = state.tickets.lock().expect("ticket table poisoned");
@@ -1057,6 +1058,12 @@ struct Caller {
     sid: Option<String>,
 }
 
+impl Caller {
+    fn is_operator(&self) -> bool {
+        self.bearer || self.session.as_ref().is_some_and(|session| session.role == Role::Operator)
+    }
+}
+
 fn authenticate<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Option<Caller> {
     if let Some(token) = auth::bearer(headers) {
         if state.ctx.token.verify(&token) {
@@ -1110,7 +1117,7 @@ fn verify_csrf(caller: &Caller, headers: &HeaderMap) -> Result<(), ApiError> {
 /// 玩家写端点守卫：readonly 一律 403（即使 Bearer）；
 /// 否则 Bearer 放行，Cookie 会话需 CSRF。
 fn require_write<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    if state.ctx.readonly {
+    if state.ctx.cfg.readonly {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "ADMIN_FORBIDDEN_READONLY",
@@ -1170,7 +1177,7 @@ fn console<B: Backend>(
     method: &Method,
     path: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    if !ctx.console {
+    if !ctx.cfg.enable_console {
         return Err(ApiError::not_found("控制台未启用"));
     }
     only_get(method)?;

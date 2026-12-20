@@ -168,10 +168,11 @@ fn inspect(activate: bool) -> Result<()> {
         }
         store.save_player_durable(&uid,after,&s.snapshot_partitions(true),&[])?;
     }
-    store.flush_durable(r.next_seq)?;
-    r.wal.checkpoint(r.next_seq)?;
+    let next_seq = r.wal.seq();
+    store.flush_durable(next_seq)?;
+    r.wal.checkpoint(next_seq)?;
     r.wal.close()?;
-    println!("{}",json!({"repaired":true,"next_seq":r.next_seq,"applied":applied,
+    println!("{}",json!({"repaired":true,"next_seq":next_seq,"applied":applied,
         "store_sha256":sha256(&fs::read(store_path())?),"reopened":state_after_drop(store)?}));
     Ok(())
 }

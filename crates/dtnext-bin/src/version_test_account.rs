@@ -25,8 +25,6 @@ pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()>
     cfg.log_dir = Some(under("players"));
     cfg.config_path = Some(under("config.redb"));
     cfg.social_path = Some(under("social.redb"));
-    cfg.mail_path = Some(under("mails.json"));
-    cfg.pay_orders_path = Some(under("orders.json"));
     cfg.mail_seed_file = None;
     cfg.storage.require_shard_storage_on_start = true;
     // Each release directory uses a stable layout even when host CPU count changes.

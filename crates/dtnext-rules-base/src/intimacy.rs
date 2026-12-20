@@ -284,20 +284,6 @@ pub fn consume_assist_intimacy_for(
     Ok(out)
 }
 
-/// 一次消费全部副手气泡，包含已换下的副手。单人领取应使用带目标的入口。
-pub fn consume_assist_intimacy(
-    state: &mut PlayerState,
-    max_favor: i64,
-) -> Result<AssistIntimacyOutcome> {
-    let mut out = AssistIntimacyOutcome::default();
-    for inst_id in building_inst_ids(state) {
-        if consume_bubble(state, None, inst_id, "assist", max_favor)?.applied {
-            out.assist += 1;
-        }
-    }
-    Ok(out)
-}
-
 pub fn consume_all_intimacy(
     state: &mut PlayerState,
     package: Option<&Package>,

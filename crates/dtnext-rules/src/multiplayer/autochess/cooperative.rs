@@ -2633,7 +2633,7 @@ impl Room {
             run.finished_log = true;
             self.changed();
         }
-        Ok(finish_report_response())
+        Ok(dtnext_rules_core::report::empty_battle_finish())
     }
 
     pub fn settle_player(

@@ -16,7 +16,7 @@ impl PlayerWorker {
         room_slot_ids: &[String],
     ) -> ShardResult {
         let rewards = dtnext_rules::recycle::settle(&mut self.player, package, now, room_slot_ids)?;
-        let rewards = Self::granted_items_json(&rewards)?;
+        let rewards = serde_json::to_vec(&rewards)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::settle_recycle_room_body(&rewards, part.as_bytes())))
     }
@@ -157,7 +157,7 @@ impl PlayerWorker {
             },
             |outcome| outcome.0,
         )?;
-        let payback = Self::granted_items_json(&payback)?;
+        let payback = serde_json::to_vec(&payback)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::degrade_room_body(&payback, part.as_bytes())))
     }

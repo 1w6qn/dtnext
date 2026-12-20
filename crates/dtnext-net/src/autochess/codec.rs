@@ -1,11 +1,8 @@
 //! IRRP 在协议正文前额外写入 i32 请求号。
 
-use std::future::poll_fn;
 use std::io;
-use std::pin::Pin;
-use std::task::Poll;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const HEADER_LEN: usize = 8;
 
@@ -51,8 +48,6 @@ pub mod message_id {
     pub const BATTLE_PAUSE_UP: u32 = 372;
     pub const BATTLE_RESUME_UP: u32 = 374;
     pub const BATTLE_USE_PLAYER_SKILL_UP: u32 = 376;
-    pub const TEAM_STATUS_DN: u32 = 802;
-    pub const TEAM_START_MATCH_UP: u32 = 813;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,26 +63,20 @@ pub async fn read_frame<R: AsyncRead + Unpin + ?Sized>(
     reader: &mut R,
     max_payload_len: usize,
 ) -> io::Result<Option<Frame>> {
-    let mut length = [0; 4];
-    if !read_exact(reader, &mut length, true).await? {
+    let Some(length) = crate::frame::read_length(reader).await? else {
         return Ok(None);
-    }
-    let length = u32::from_be_bytes(length) as usize;
+    };
     if length > max_payload_len {
         return Err(invalid_data("AutoChess frame payload exceeds limit"));
     }
 
-    let mut message_id = [0; 4];
-    read_exact(reader, &mut message_id, false).await?;
+    let message_id = reader.read_u32().await?;
     let mut body = Vec::new();
     body.try_reserve_exact(length)
         .map_err(|error| io::Error::other(error.to_string()))?;
     body.resize(length, 0);
-    read_exact(reader, &mut body, false).await?;
-    Ok(Some(Frame {
-        message_id: u32::from_be_bytes(message_id),
-        body,
-    }))
+    reader.read_exact(&mut body).await?;
+    Ok(Some(Frame { message_id, body }))
 }
 
 /// Flush remains the caller's responsibility. Cancellation requires closing the stream.
@@ -101,50 +90,8 @@ pub async fn write_frame<W: AsyncWrite + Unpin + ?Sized>(
     let mut header = [0; HEADER_LEN];
     header[..4].copy_from_slice(&length.to_be_bytes());
     header[4..].copy_from_slice(&message_id.to_be_bytes());
-    write_all(writer, &header).await?;
-    write_all(writer, body).await
-}
-
-async fn read_exact<R: AsyncRead + Unpin + ?Sized>(
-    reader: &mut R,
-    mut remaining: &mut [u8],
-    mut allow_eof: bool,
-) -> io::Result<bool> {
-    while !remaining.is_empty() {
-        let read = poll_fn(|cx| {
-            let mut buffer = ReadBuf::new(remaining);
-            std::task::ready!(Pin::new(&mut *reader).poll_read(cx, &mut buffer))?;
-            Poll::Ready(Ok::<_, io::Error>(buffer.filled().len()))
-        })
-        .await?;
-        if read == 0 {
-            return if allow_eof {
-                Ok(false)
-            } else {
-                Err(truncated())
-            };
-        }
-        remaining = &mut remaining[read..];
-        allow_eof = false;
-    }
-    Ok(true)
-}
-
-async fn write_all<W: AsyncWrite + Unpin + ?Sized>(
-    writer: &mut W,
-    mut remaining: &[u8],
-) -> io::Result<()> {
-    while !remaining.is_empty() {
-        let written = poll_fn(|cx| Pin::new(&mut *writer).poll_write(cx, remaining)).await?;
-        if written == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "failed to write AutoChess frame",
-            ));
-        }
-        remaining = &remaining[written..];
-    }
-    Ok(())
+    writer.write_all(&header).await?;
+    writer.write_all(body).await
 }
 
 pub struct Reader<'a> {
@@ -219,17 +166,8 @@ impl<'a> Reader<'a> {
         Ok(self.read_u8()? != 0)
     }
 
-    pub fn read_string(&mut self) -> io::Result<&'a str> {
-        let length = usize::from(self.read_u8()?);
-        self.read_utf8(length)
-    }
-
     pub fn read_string2(&mut self) -> io::Result<&'a str> {
         let length = usize::from(self.read_u16()?);
-        self.read_utf8(length)
-    }
-
-    fn read_utf8(&mut self, length: usize) -> io::Result<&'a str> {
         std::str::from_utf8(self.read_bytes(length)?)
             .map_err(|_| invalid_data("invalid UTF-8 in AutoChess string"))
     }
@@ -245,23 +183,6 @@ impl<'a> Reader<'a> {
         }
         Ok(items)
     }
-
-    /// DataStreamUtil.ReadNullable (RVA 0x46ab090) consumes a List2 and keeps
-    /// its first element, including when a sender supplies a count above one.
-    pub fn read_nullable<T>(
-        &mut self,
-        mut read_item: impl FnMut(&mut Self) -> io::Result<T>,
-    ) -> io::Result<Option<T>> {
-        let count = self.read_u16()?;
-        let mut first = None;
-        for index in 0..count {
-            let item = read_item(self)?;
-            if index == 0 {
-                first = Some(item);
-            }
-        }
-        Ok(first)
-    }
 }
 
 #[derive(Default)]
@@ -276,10 +197,6 @@ impl Writer {
 
     pub fn into_inner(self) -> Vec<u8> {
         self.bytes
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
     }
 
     pub fn write_bytes(&mut self, bytes: &[u8]) -> &mut Self {
@@ -338,6 +255,11 @@ impl Writer {
         Ok(self)
     }
 
+    pub fn write_strings(&mut self, strings: &[&str]) -> io::Result<()> {
+        self.write_list2(strings, |writer, value| writer.write_string2(value).map(|_| ()))?;
+        Ok(())
+    }
+
     pub fn write_list2<T>(
         &mut self,
         items: &[T],
@@ -363,6 +285,12 @@ impl Writer {
         }
         Ok(self)
     }
+}
+
+pub fn encode_chat(uid: &str, emoji_group: &str, emoji_id: &str) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_string2(uid)?.write_string2(emoji_group)?.write_string2(emoji_id)?;
+    Ok(writer.into_inner())
 }
 
 #[derive(Clone, PartialEq, Eq)]

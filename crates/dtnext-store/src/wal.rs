@@ -12,10 +12,9 @@ use anyhow::{bail, ensure, Context, Result};
 const LOG_MAGIC: &[u8; 8] = b"DTL3HDR1";
 const WAL_HEADER_LEN: usize = 44;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Record {
     pub seq: u64,
-    pub ts: i64,
     pub uid: String,
     pub op: u16,
     pub payload: Vec<u8>,
@@ -23,7 +22,6 @@ pub struct Record {
 
 pub struct PendingRecord {
     seq: u64,
-    ts: i64,
     op: u16,
     payload: PendingPayload,
 }
@@ -39,10 +37,9 @@ enum PendingPayload {
 }
 
 impl PendingRecord {
-    pub fn owned(seq: u64, ts: i64, op: u16, payload: Vec<u8>) -> Self {
+    pub fn owned(seq: u64, op: u16, payload: Vec<u8>) -> Self {
         Self {
             seq,
-            ts,
             op,
             payload: PendingPayload::Owned(payload),
         }
@@ -82,7 +79,6 @@ pub fn pending_records<'a>(
         };
         Ok(Record {
             seq: record.seq,
-            ts: record.ts,
             uid: uid.to_owned(),
             op: record.op,
             payload,
@@ -170,7 +166,6 @@ fn scan_wal(path: &Path, start: u64, last_segment: bool, mode: Scan<'_>) -> Resu
             crc32fast::hash(&header[..40]) == header_crc,
             "invalid WAL header CRC at sequence {seq}"
         );
-        let ts = i64::from_le_bytes(header[16..24].try_into().unwrap());
         let op = u16::from_le_bytes(header[24..26].try_into().unwrap());
         let uid_len = u16::from_le_bytes(header[26..28].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(header[28..32].try_into().unwrap());
@@ -211,13 +206,12 @@ fn scan_wal(path: &Path, start: u64, last_segment: bool, mode: Scan<'_>) -> Resu
         );
         end_seq = seq.checked_add(1).context("WAL sequence overflow")?;
         if let Scan::Validate(validate) = mode {
-            let record = Record { seq, ts, uid: uid.to_owned(), op, payload };
+            let record = Record { seq, uid: uid.to_owned(), op, payload };
             validate(&record).with_context(|| format!("validate WAL sequence {seq}"))?;
             payload = record.payload;
         } else if matches!(mode, Scan::Index { base } if seq >= base) {
             let record = PendingRecord {
                 seq,
-                ts,
                 op,
                 payload: PendingPayload::Wal {
                     path: Arc::clone(&path),
@@ -580,7 +574,6 @@ impl Drop for WalWriter {
 pub struct Recovery {
     pub pending: HashMap<String, Vec<PendingRecord>>,
     pub wal: WalWriter,
-    pub next_seq: u64,
 }
 
 /// 只读扫描结果。分片层持有对应数据库的独占权，全部分片就绪后才激活写入。
@@ -677,7 +670,6 @@ impl RecoveryPlan {
         Ok(Recovery {
             pending: self.pending,
             wal,
-            next_seq: self.next_seq,
         })
     }
 }

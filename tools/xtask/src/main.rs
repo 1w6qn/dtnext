@@ -10,6 +10,8 @@ mod release;
 pub mod tool_catalog;
 #[path = "shared/toolchain.rs"]
 mod toolchain;
+#[path = "shared/version_stamp.rs"]
+mod version_stamp;
 
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};

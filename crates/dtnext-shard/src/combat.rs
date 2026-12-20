@@ -392,7 +392,7 @@ impl ShardWorker {
             )?;
             Ok((outcome.applied, outcome))
         }, |outcome, delta| {
-            let items = Self::granted_items_json(&outcome.items)?;
+            let items = serde_json::to_vec(&outcome.items)?;
             Ok(response::training_ground_battle_finish_body(outcome.result, &items, delta))
         })
     }

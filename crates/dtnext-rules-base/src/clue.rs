@@ -237,15 +237,6 @@ fn pick_faction(constants: &ClueConstants, uid: &str, now: i64, salt: u64) -> St
     factions[index].clone()
 }
 
-/// 会客室线索搜集速度（官服口径，PRTS 罗德岛基建/会客室）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MeetingSpeed {
-    /// 有效搜集速度（point/秒；100% 基准 = 100）。
-    pub speed: i64,
-    pub multiplier: f64,
-    pub skill_bonus: f64,
-}
-
 /// 每份线索的基准时长（秒）：20 小时 @100% 速度（PRTS 会客室页）。
 pub const CLUE_BASE_SECONDS: i64 = 72_000;
 
@@ -681,25 +672,6 @@ fn phase_efficiency(level: i64) -> f64 {
     MEETING_PHASE_EFFICIENCY[index]
 }
 
-pub fn meeting_speed(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-) -> Result<Option<MeetingSpeed>, RuleError> {
-    let Some(package) = package else {
-        return Ok(None);
-    };
-    let Some(slot_keys) = state.object_keys(&["building", "rooms", "MEETING"]) else {
-        return Ok(None);
-    };
-    let Some(slot_id) = slot_keys.first().cloned() else {
-        return Ok(None);
-    };
-    let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
-        return Ok(None);
-    };
-    meeting_speed_at(state, package, &slot_id, &room, None)
-}
-
 fn gathering_speed(package: &Package) -> i64 {
     package
         .root_record(
@@ -983,11 +955,11 @@ pub(crate) fn next_clue_completion_at(
             last
         } else {
             let Some(speed) =
-                meeting_speed_at(state, package, &slot, &room, fixed_calendar)?.filter(|speed| speed.speed > 0)
+                meeting_speed_at(state, package, &slot, &room, fixed_calendar)?.filter(|speed| *speed > 0)
             else {
                 continue;
             };
-            last.saturating_add(completion_delay(remaining, speed.speed))
+            last.saturating_add(completion_delay(remaining, speed))
         }
         .max(earliest);
         next = Some(next.map_or(at, |old: i64| old.min(at)));
@@ -1132,7 +1104,7 @@ pub(crate) fn accrue_meeting_interval(
             }
             continue;
         }
-        let rate = speed.as_ref().map_or(0, |speed| speed.speed);
+        let rate = speed.unwrap_or(0);
         outcome.speed = rate;
         if now < last && crate::accrue::building_clock(state).is_some() {
             continue;
@@ -1217,13 +1189,14 @@ pub(crate) fn accrue_meeting_interval(
     Ok(outcome)
 }
 
+/// 有效搜集速度以点/秒计，100% 基准为 100。
 fn meeting_speed_at(
     state: &mut PlayerState,
     package: &Package,
     slot_id: &str,
     room: &Value,
     fixed_calendar: Option<i64>,
-) -> Result<Option<MeetingSpeed>, RuleError> {
+) -> Result<Option<i64>, RuleError> {
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
@@ -1376,11 +1349,7 @@ fn meeting_speed_at(
         + skill_bonus
         + control_meeting_speed_up(state);
     let speed = (gathering_speed(package) as f64 * multiplier).round() as i64;
-    Ok(Some(MeetingSpeed {
-        speed,
-        multiplier,
-        skill_bonus,
-    }))
+    Ok(Some(speed))
 }
 fn array_of<'a>(room: &'a Value, key: &str) -> Vec<Value> {
     room.get(key)

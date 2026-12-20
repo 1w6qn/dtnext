@@ -270,17 +270,6 @@ impl RedbPlayer {
         self.save_player_with(uid, base_seq, parts, removed, &[], Durability::None)
     }
 
-    /// 同 [`Self::save_player`]，但提交后立即 fsync（淘汰玩家时用，避免 WAL 回收后丢状态）。
-    pub fn save_player_durable(
-        &self,
-        uid: &str,
-        base_seq: u64,
-        parts: &[(String, Vec<u8>)],
-        removed: &[String],
-    ) -> Result<()> {
-        self.save_player_with(uid, base_seq, parts, removed, &[], Durability::Immediate)
-    }
-
     /// 同一立即落盘事务提交玩家分区与关联 aux 行（如邮件领取标记）。
     /// 不允许调用方把两次独立提交误当作一次原子操作。
     pub fn save_player_and_aux_durable(

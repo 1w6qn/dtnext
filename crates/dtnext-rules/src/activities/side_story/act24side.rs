@@ -8,6 +8,7 @@ mod hunt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::item::{current_ap, grant_ap};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -73,12 +74,6 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
     stage_rank(state, MAIN_ENTRY) >= 2
-}
-
-fn stage_rank(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
 }
 
 fn initialize(

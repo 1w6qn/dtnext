@@ -1,7 +1,6 @@
 pub use dtnext_rules_core::{
     character::{
         assist_char_profession, char_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,
-        PROFESSION_ENUM as QUEST_PROFESSION_ENUM,
     },
     ext::{self, ext_get, ext_object_keys, ext_remove, ext_set, EXT},
     random::{RandomSource as WorkshopRng, SeededRng},
@@ -24,8 +23,6 @@ impl<'a> PlayerEdit<'a> {
     }
 }
 
-mod extension_migration;
-pub use extension_migration::migrate_extensions;
 pub mod rlv2;
 pub mod save_repair;
 pub mod mail;
@@ -75,18 +72,14 @@ pub use recal_rune::{
 pub use tower::{
     battle_finish, battle_start, choose_sub_god_card, create_game, init_card,
     init_game, init_god_card, layer_reward, recruit,
-    refresh_period as tower_refresh_period, season_mission_award, settle_game, sweep_game,
+    season_mission_award, settle_game, sweep_game,
     tower_seed, BattleFinishOutcome, SweepReward, TallyDrop, TowerSettleOutcome, TowerSlot,
     TowerSweepOutcome, TrapInfo,
 };
 pub use training_ground::{
     battle_finish as training_ground_battle_finish,
-    battle_finish_replay as training_ground_battle_finish_replay,
     battle_start as training_ground_battle_start,
-    battle_start_replay as training_ground_battle_start_replay,
     TrainingCampStage, TrainingGroundFinish, TrainingGroundStart, TrainingGroundTables,
-    CLEARED_STATE as TRAINING_GROUND_CLEARED_STATE, PARTITION as TRAINING_GROUND_PARTITION,
-    PENDING_BATTLE as TRAINING_GROUND_PENDING_BATTLE,
 };
 
 mod account_events;
@@ -129,7 +122,7 @@ pub use char_ops::{
 };
 pub use char_rotation::{
     create_preset, delete_preset, set_current, set_preset_random, update_preset, DEFAULT_BACKGROUND,
-    DEFAULT_PRESET_NAME, DEFAULT_PROFILE, DEFAULT_PROFILE_INST, DEFAULT_THEME,
+    DEFAULT_PRESET_NAME, DEFAULT_THEME,
 };
 pub use checkin::{check_in, long_term_check_in_reward, team_collection_reward, CheckInOutcome};
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
@@ -138,7 +131,7 @@ pub use home::{
     set_low_power, theme_known, NpcAudioOutcome, VOICE_LANGS,
 };
 pub use settings::{
-    change_bgm, char_inst_exists, music_known, set_building_assist, AssistReject, ChangeBgmOutcome,
+    change_bgm, char_inst_exists, set_building_assist, AssistReject, ChangeBgmOutcome,
     ChangeBgmReject, SetAssistOutcome,
 };
 pub use social_ops::{
@@ -168,10 +161,10 @@ pub use accrue::{
 };
 pub use clue::{
     accrue_meeting, delete_own_clue, delete_receive_clue, get_clue_box, get_daily_clue,
-    get_meetingroom_reward, load_clue_constants, meeting_speed, put_clue_to_the_board,
+    get_meetingroom_reward, load_clue_constants, put_clue_to_the_board,
     put_clue_to_the_board_auto, receive_clue_to_stock, send_clue, send_clue_auto,
     take_clue_from_board, BoardOutcome, ClueBoxOutcome, ClueConstants, DailyClueOutcome,
-    DeleteClueOutcome, MeetingAccrual, MeetingRewardOutcome, MeetingSpeed, ReceiveClueOutcome,
+    DeleteClueOutcome, MeetingAccrual, MeetingRewardOutcome, ReceiveClueOutcome,
     SendClueOutcome, CLUE_BASE_SECONDS, CLUE_TABLE, MEETING_PHASE_EFFICIENCY,
 };
 pub use construction::{
@@ -214,17 +207,17 @@ pub use meeting_board::{
     DEFAULT_VISITOR_BONUS, DEFAULT_VISITOR_BONUS_LIMIT,
 };
 pub use mood::{
-    active_buffs, apply_dorm_mood_exchange, apply_room_ap_cost_projection, buff_group_key,
-    classify_dorm_scope, headcount_relief, normalize_room_type, parse_control_dorm_points,
+    active_buffs, apply_dorm_mood_exchange, buff_group_key,
+    classify_dorm_scope, headcount_relief, parse_control_dorm_points,
     parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, parse_vup_values,
-    points_to_scale, recompute_char_scales_at, recompute_control_projection,
-    split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff, ControlProjection,
+    points_to_scale, recompute_char_scales_at,
+    sum_by_group_max, work_consumes, ActiveBuff, ControlProjection,
     DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
     DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
 };
 pub use preset::{change_preset_name, edit_lock_queue, LockQueueOutcome, PresetNameOutcome};
 pub use resource_points::{
-    apply_resource_point_projection, apply_transformations, resource_point_produce,
+    resource_point_produce,
     resource_pool_from_active, resource_pool_from_state, write_from_active,
     ResourcePointCtx,
 };
@@ -233,7 +226,6 @@ pub use room::{
     edit_preset_queue, room_capacity, use_one_preset_queue, AssignOutcome, AssignReject,
     BatchOutcome, PresetQueueOutcome, RestOutcome, UsePresetOutcome, FULL_AP,
 };
-pub use room_speed::apply_room_speed_projection;
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,
     SpecCond, SpecReject, SpecUpgradeOutcome, UpgradeRequest,
@@ -244,10 +236,10 @@ pub use trading::{
     refresh_trading_timeline,
     settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
     SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
-    BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE, DEFAULT_ORDER_LIMITS,
+    DEFAULT_GOLD_RATE, DEFAULT_ORDER_LIMITS,
     DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };
-pub use workshop::{apply_workshop_projection, neutral_workshop_buff, workshop_buff_for};
+pub use workshop::{apply_workshop_projection, neutral_workshop_buff};
 pub use workshop_synth::{
     apply_workshop_synthesis, effective_ap_cost, effective_ap_cost_with, effective_gold_cost,
     extra_outcome_multiplier, forced_drop_from_buffs, forced_drop_item, formula_unlocked,
@@ -263,16 +255,12 @@ pub use combat::{
     battle, campaign, fifth_anniv, quest, six_star,
 };
 pub use battle::{
-    battle_finish_with_stats as standard_battle_finish_with_stats,
-    battle_finish as standard_battle_finish,
     battle_start as standard_battle_start,
     load_battle_replay as quest_get_battle_replay,
-    paradox_meta, replay_stage_for_battle as quest_replay_stage_for_battle,
-    resolve_stage as resolve_battle_stage, save_battle_replay as quest_save_battle_replay,
+    paradox_meta, save_battle_replay as quest_save_battle_replay,
     BattleStartOptions,
     MiniBattleStart, ParadoxMeta,
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
-    StartWrites as StandardBattleStartWrites,
 };
 pub use campaign::{
     battle_sweep, break_reward, ex_mission_reward, settle_earned_ex_missions, BreakRewardOutcome, SweepOutcome,
@@ -296,40 +284,29 @@ pub use economy::{
     shop_buy, template_shop,
 };
 pub use depot::{
-    apply_char_voucher, apply_material_voucher, char_info_json, detail_json, full_potential_count,
-    material_info_json, material_pool, plan_char_voucher,
-    use_full_potential, use_option_voucher, voucher_gacha, voucher_info, voucher_seed, VoucherInfo,
-    VoucherItem, VoucherRng, VoucherTable,
+    char_info_json, detail_json, plan_char_voucher, use_full_potential, voucher_info, voucher_seed,
+    VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
 };
 pub use gacha::{
-    choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
+    choose_pool_up, pool_detail, rule_container, GachaTables, PoolInfo, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards};
 pub use dtnext_rules_core::item::{ap_regeneration_summary, refresh_ap_clock};
-pub use item::repair_legacy_empty_instances;
-pub use item::{check_use_item, grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
+pub use item::{grant_ap, use_item, use_items, UseItemOutcome, UseItemRequest};
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,
-    items_json as pay_items_json,
     unconfirmed_order_ids as pay_unconfirmed_order_ids, PayConfirmOutcome,
     PayOrder, PayProduct, PayTables,
 };
 pub use recruit::{
     boost_normal_gacha, buy_recruit_slot, cancel_normal_gacha, finish_normal_gacha, normal_gacha,
-    sync_normal_gacha, FinishOutcome, FinishRecord, RefreshOutcome,
+    sync_normal_gacha, FinishOutcome, RefreshOutcome,
 };
 pub use reslock::{
     apply_reslock, assert_reslockable, lock_consumable, lock_inventory, unlock_consumable,
     unlock_inventory, ReslockKind,
 };
-pub use credit_shop::{
-    refresh_daily as credit_shop_refresh_daily, social_good_list as credit_shop_social_good_list,
-    CreditRows, FILE_ROWS as CREDIT_SHOP_ROWS_FILE,
-};
-pub use limited_shop::{
-    find_good as limited_shop_find_good, limit_list as limited_shop_limit_list,
-    list_body as limited_shop_list_body, view as limited_shop_view, LimitedShopView,
-};
+pub use credit_shop::{refresh_daily as credit_shop_refresh_daily, CreditRows};
 pub use shop::{refresh_gp_shop, refresh_ls_shop, ShopListKind, ShopTables};
 pub use shop_buy::{
     decompose_potential_item, purchase_shop_good, refresh_monthly_shop, use_voucher_skin,
@@ -337,7 +314,7 @@ pub use shop_buy::{
 };
 pub use template_shop::{
     purchase_template_shop_good, BuyOutcome as TemplateShopBuyOutcome,
-    GoodListOutcome as TemplateShopGoodListOutcome, TemplateShopPurchase, TemplateShopTables,
+    TemplateShopPurchase, TemplateShopTables,
 };
 
 mod progression;
@@ -349,10 +326,8 @@ pub use progression::{
 };
 pub use cg_gallery::{add_cg_collection, cg_collection, remove_cg_collection};
 pub use equipment_mission::{
-    record_battle_progress as record_equip_mission_progress,
     EquipBattleInput, EquipMissionAdvance,
 };
-pub use medal::{normalize_custom_layout, reward_medal, set_custom_data, MedalRewardOutcome};
 pub use medal_progress::{
     record_battle_stats,
     record_checkin, refresh_medals, BattleMedalOutcome, BattleMedalStats, MedalRefresh,
@@ -361,30 +336,10 @@ pub use mission::{
     auto_confirm_missions, confirm_mission,
     confirm_mission_group, confirm_mission_list, confirm_multi_group_missions, daily_reward_group,
     exchange_mission_rewards, load_group, load_mission, load_period_reward,
-    on_accelerate_order as mission_on_accelerate_order,
-    on_battle_finish as mission_on_battle_finish, on_boost_potential as mission_on_boost_potential,
-    on_change_squad_name as mission_on_change_squad_name,
-    on_char_upgrade as mission_on_char_upgrade,
-    on_complete_break_reward as mission_on_complete_break_reward, on_cost_ap as mission_on_cost_ap,
-    on_delivery_order as mission_on_delivery_order, on_diy_comfort as mission_on_diy_comfort,
-    on_edit_business_card as mission_on_edit_business_card,
-    on_evolve_char as mission_on_evolve_char, on_gain_intimacy as mission_on_gain_intimacy,
-    on_gain_team_char as mission_on_gain_team_char,
-    on_manufacture_settle as mission_on_manufacture_settle,
-    on_receive_social_point as mission_on_receive_social_point,
-    on_recover_char_base_ap as mission_on_recover_char_base_ap,
-    on_recruit_start as mission_on_recruit_start, on_send_clue as mission_on_send_clue,
-    on_set_assist_char_list as mission_on_set_assist_char_list,
-    on_set_building_assist as mission_on_set_building_assist,
-    on_shop_purchase as mission_on_shop_purchase, on_squad_formation as mission_on_squad_formation,
-    on_stage_cleared as mission_on_stage_cleared,
-    on_start_info_share as mission_on_start_info_share,
-    on_upgrade_skill as mission_on_upgrade_skill,
-    on_upgrade_specialization as mission_on_upgrade_specialization,
-    on_visit_building as mission_on_visit_building,
+    on_gain_intimacy as mission_on_gain_intimacy,
     on_workshop_ex_bonus as mission_on_workshop_ex_bonus,
     on_workshop_synthesis as mission_on_workshop_synthesis, refresh_missions, sync_sub_missions,
-    weekly_reward_group, BattleMissionCtx as BattleMissionContext, GroupDef, MissionDef,
+    weekly_reward_group, GroupDef, MissionDef,
     MissionOutcome, PeriodRewardDef,
 };
 pub use performance_story::{performance_story_ids, start_story};

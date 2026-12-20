@@ -93,12 +93,7 @@ impl PlayerStore {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
     ) -> Result<()> {
-        let encoded = crate::codec::encode_parts(parts)?;
-        let parts = encoded.as_slice();
-        match &self.0 {
-            Backend::Redb(db) => db.save_player_durable(uid, seq, parts, removed),
-            Backend::Sqlite(db) => db.save_player(uid, seq, parts, removed, &[], true),
-        }
+        self.save_player_and_aux_durable(uid, seq, parts, removed, &[])
     }
 
     pub fn save_player_and_aux_durable(

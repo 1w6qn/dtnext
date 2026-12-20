@@ -143,6 +143,7 @@ pub(super) fn team_status(view: &Value, legacy_season: bool) -> io::Result<Frame
         mode_range: number(view, "modeRange") as i8,
         mode_id: string(view, "modeId"),
         owner_uid: view["ownerUid"].as_str().unwrap_or(uid),
+        banned_bonds: legacy_season.then(|| strings(&view["bannedBonds"])),
         monster_keys: strings(&view["enemyTypes"]),
         boss_id: string(view, "bossId"),
         players: seats.iter().map(|seat| team_player(seat, phase)).collect(),
@@ -166,14 +167,7 @@ pub(super) fn team_status(view: &Value, legacy_season: bool) -> io::Result<Frame
         },
         stage_id: string(view, "stageId"),
     };
-    Ok(Frame {
-        message_id: team::message_id::STATUS_DN,
-        body: if legacy_season {
-            status.encode_season(&strings(&view["bannedBonds"]))?
-        } else {
-            status.encode()?
-        },
-    })
+    status.encode()
 }
 
 pub(super) enum BattleProjection<'a> {

@@ -68,7 +68,7 @@ const NON_GUIDED: i64 = 5;
 const CAMP: i64 = 524_288;
 const DUEL: i64 = 262_144;
 
-pub fn record_ending(state: &mut PlayerState, brief: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_ending(state: &mut PlayerState, brief: &Value) -> Result<(), RuleError> {
     if let Some(ending) = brief["ending"].as_str().filter(|id| !id.is_empty()) {
         crate::ext::ext_set_i64(state, &["rlv2", "jiyuanEndings", ending], 1)?;
         crate::ext::ext_set_i64(state, &["rlv2", "jiyuanEndings", "any"], 1)?;

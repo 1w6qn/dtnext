@@ -210,11 +210,7 @@ fn count_entities(
 }
 
 /// 资源点产出不计恢复。`dorm_rec_single&oneself` 的两个值依次用于目标和自身。
-pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
-    split_dorm_buffs_with_scope_fix(buffs, None, false, false)
-}
-
-fn split_dorm_buffs_with_scope_fix(
+fn split_dorm_buffs(
     buffs: &[ActiveBuff],
     scope_package: Option<&Package>,
     dorm_measure_scope: bool,
@@ -863,7 +859,7 @@ pub(super) fn dorm_bonuses(
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
-            let split = split_dorm_buffs_with_scope_fix(
+            let split = split_dorm_buffs(
                 buffs,
                 dorm_scope_fix.then_some(package),
                 dorm_measure_scope,

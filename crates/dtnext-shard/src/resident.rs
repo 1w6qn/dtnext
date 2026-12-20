@@ -29,33 +29,22 @@ impl ShardWorker {
         if needs_load {
             let mut state = match self.store.as_mut() {
                 Some(store) => store
-                    .materialize(
-                        &self.seed,
-                        &replay::Context::from_resources(&self.resources),
-                        uid,
-                        database,
-                    )
+                    .materialize(&self.seed, self.resources.package.as_deref(), uid, database)
                     .with_context(|| format!("load player state for uid {uid}"))?,
                 None => {
-                    self.seed
-                        .load()
-                        .with_context(|| format!("load player state for uid {uid}"))?
+                    let mut state = self.seed.load()
+                        .with_context(|| format!("load player state for uid {uid}"))?;
+                    let repair = dtnext_rules::save_repair::prepare(
+                        &mut state, self.resources.package.as_deref(), uid,
+                    )?;
+                    repair.apply(&mut state)?;
+                    state.clear_dirty();
+                    if let Some(deletes) = self.evicted_deletes.remove(uid) {
+                        state.restore_pending_deletes(deletes);
+                    }
+                    state
                 }
             };
-            if self.store.is_none() {
-                let repair = dtnext_rules::save_repair::prepare(
-                    &mut state,
-                    self.resources.package.as_deref(),
-                    uid,
-                )?;
-                repair.apply(&mut state)?;
-                state.clear_dirty();
-            }
-            if self.store.is_none() {
-                if let Some(deletes) = self.evicted_deletes.remove(uid) {
-                    state.restore_pending_deletes(deletes);
-                }
-            }
             self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state));
             self.players.insert(
                 uid.to_owned(),

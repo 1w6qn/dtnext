@@ -327,9 +327,6 @@ async fn run_server() -> anyhow::Result<()> {
         }
         None => Config::default(),
     };
-    for warning in cfg.warnings() {
-        eprintln!("配置提示：{warning}");
-    }
     if args.provision_account {
         anyhow::ensure!(args.frozen_time.is_none() && cfg.frozen_time.is_none(),
             "测试时钟不能创建或更改正式账号");
@@ -661,10 +658,6 @@ async fn run_server() -> anyhow::Result<()> {
         .crisis_v2_season
         .clone()
         .unwrap_or_else(|| "cc1".to_string());
-    let pay_orders_path = cfg
-        .pay_orders_path
-        .clone()
-        .unwrap_or_else(|| "data/pay/orders.json".to_string());
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let desktop_stamp = desktop_host.as_ref().and_then(|_| package.as_ref())
         .map(|pack| (test_root.is_some(), pack.content_hash.clone()));
@@ -688,16 +681,10 @@ async fn run_server() -> anyhow::Result<()> {
         specialization_time_zero: cfg.specialization_time_zero,
         shop_free_cash,
         purchase_restrictions: std::sync::Arc::new(cfg.purchase_restrictions.clone()),
-        pay_orders_path: Some(std::path::PathBuf::from(pay_orders_path)),
         crisis_v1_season,
         crisis_v2_season,
         crisis_v2_start_ts: cfg.crisis_v2_start_ts,
         rune_archive_day: cfg.rune_archive_day,
-        mail_legacy_path: Some(std::path::PathBuf::from(
-            cfg.mail_path
-                .clone()
-                .unwrap_or_else(|| "data/mails.json".to_string()),
-        )),
     };
     let router = Arc::new(
         dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?,
@@ -727,17 +714,8 @@ async fn run_server() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/social.redb".to_string());
     let request_limit = dtnext_rules::social::friend_add_uid_limit(manage_package.as_deref());
-    let mut social = dtnext_social::SocialStore::open(&social_path, router.clone(), request_limit)
+    let social = dtnext_social::SocialStore::open(&social_path, router.clone(), request_limit)
         .with_context(|| format!("open social state: {social_path}"))?;
-    // 首次导入 social.json 时遇到读取或解析错误须中止启动，避免丢失社交关系。
-    let imported = if history.is_none() && test_root.is_none() && frozen.is_none() {
-        social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
-    } else {
-        false
-    };
-    if imported {
-        tracing::info!(path = %social_path, "legacy social json imported into state db");
-    }
     tracing::info!(path = %social_path, "social state ready");
     let capture = dtnext_net::capture::Capture::new(
         cfg.capture.capacity,
@@ -793,13 +771,9 @@ async fn run_server() -> anyhow::Result<()> {
             friends.retry_pending(clock.server_time_seconds()).await;
         }
     });
-    let admin_listen = cfg
-        .admin_listen
-        .clone()
-        .or_else(|| cfg.manage.listen.clone());
     let mut manage_shutdown = None;
     let mut manage_thread = None;
-    if let Some(addr) = admin_listen {
+    if let Some(addr) = cfg.manage.listen.clone() {
         let token_path = cfg
             .manage
             .token_file
@@ -812,11 +786,8 @@ async fn run_server() -> anyhow::Result<()> {
                     path = %token.path().display(),
                     "admin token ready"
                 );
-                // /config 需要展示应用 admin_listen 覆盖后的实际监听地址。
-                let mut manage_cfg = cfg.manage.clone();
-                manage_cfg.listen = Some(addr.clone());
                 let mut ctx = dtnext_manage::ManageContext::new(
-                    manage_cfg,
+                    cfg.manage.clone(),
                     backend,
                     token,
                     env!("CARGO_PKG_VERSION").to_string(),
@@ -865,7 +836,7 @@ async fn run_server() -> anyhow::Result<()> {
             ),
         }
     } else {
-        tracing::info!("admin plane disabled (set admin_listen or [manage].listen to enable)");
+        tracing::info!("admin plane disabled (set [manage].listen to enable)");
     }
     tracing::info!("dtnext ready");
 

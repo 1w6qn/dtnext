@@ -1,5 +1,6 @@
 pub(super) use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+pub(super) use dtnext_rules_core::activity::stage_state as rank;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 
@@ -128,12 +129,6 @@ impl<'a> Activity<'a> {
 
 pub(super) fn unlocked(state: &mut PlayerState) -> bool {
     rank(state, MAIN_ENTRY) >= 2
-}
-
-pub(super) fn rank(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
 }
 
 pub(super) fn available_stage(

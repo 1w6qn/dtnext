@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use crate::autochess::codec::{Frame, Writer};
 
 use super::super::wire::{self, Message, Settlement};
-use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, seat_token, ticket};
+use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, seat_token};
 use super::{Card, Room, Seat};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -111,7 +111,7 @@ impl Scene {
             })
         }).collect();
         Self {
-            id: ticket(),
+            id: dtnext_match::random_token(),
             stage: room.stage.clone(),
             when: now,
             deadline: now + SCENE_TIMEOUT.as_secs() as i64,

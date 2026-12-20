@@ -134,7 +134,7 @@ impl ShardWorker {
                     &mut player.player, package, now, &tables.v1_season_id(),
                 ).map_err(ShardError::from)?;
             }
-            let items = Self::granted_items_json(&out)?;
+            let items = serde_json::to_vec(&out)?;
             let part = player.take_delta_part();
             Ok(ShardReply::plain(match op {
                 OP_CRISIS_CHALLENGE_REWARD_ALL => {
@@ -191,7 +191,7 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?;
             Ok(ShardReply::plain(response::crisis_buy_goods_body(
-                &Self::granted_items_json(&out.items)?,
+                &serde_json::to_vec(&out.items)?,
                 player.take_delta_part().as_bytes(),
             )))
         })
@@ -206,7 +206,7 @@ impl ShardWorker {
             let shop = serde_json::to_vec(&shop).map_err(|e| ShardError::internal(e.to_string()))?;
             let boxes = serde_json::to_vec(&boxes).map_err(|e| ShardError::internal(e.to_string()))?;
             Ok(ShardReply::plain(response::crisis_get_all_items_body(
-                &Self::granted_items_json(&items)?, &shop, &boxes, player.take_delta_part().as_bytes(),
+                &serde_json::to_vec(&items)?, &shop, &boxes, player.take_delta_part().as_bytes(),
             )))
         })
     }
@@ -218,7 +218,7 @@ impl ShardWorker {
                 &mut player.player, package, &tables, now, map_id, level,
             ).map_err(ShardError::from)?;
             Ok(ShardReply::plain(response::crisis_unlock_map_rank_body(
-                &Self::granted_items_json(&items)?,
+                &serde_json::to_vec(&items)?,
                 player.take_delta_part().as_bytes(),
             )))
         })
@@ -441,7 +441,7 @@ impl ShardWorker {
                     &missions,
                 )
                 .map_err(ShardError::from)?;
-                let rewards = Self::granted_items_json(&out.items)?;
+                let rewards = serde_json::to_vec(&out.items)?;
                 Ok(ShardReply::plain(response::crisis_v2_confirm_missions_body(
                     &rewards,
                     player.take_delta_part().as_bytes(),

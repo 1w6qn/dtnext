@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_state as rank;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
@@ -22,12 +23,6 @@ fn topic(package: &Package) -> Option<Record<'_>> {
     package
         .record(ACTIVITY_TABLE, "MissionArchives", TOPIC)
         .filter(|row| row.str("TopicId") == Some(TOPIC))
-}
-
-fn rank(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
 }
 
 fn released(package: &Package, now: i64) -> bool {

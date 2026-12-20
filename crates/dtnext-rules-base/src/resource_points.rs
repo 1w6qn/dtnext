@@ -1087,14 +1087,6 @@ pub fn resource_pool_from_state(
     resource_pool_from_active(state, &slots, &active, Some(package))
 }
 
-pub fn apply_transformations(
-    pool: &mut HashMap<String, i64>,
-    buffs: &[ActiveBuff],
-) -> Result<(), RuleError> {
-    let rules = transformation_rules(buffs);
-    apply_rules(pool, &rules)
-}
-
 /// 客户端以零表示失效的旧产出，未产出过的标签保持缺失。
 pub fn write_from_active(
     state: &mut PlayerState,
@@ -1189,16 +1181,4 @@ pub fn write_from_active(
         }
     }
     Ok(changed)
-}
-
-pub fn apply_resource_point_projection(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-) -> Result<usize, RuleError> {
-    let Some(package) = package else {
-        return Ok(0);
-    };
-    let slots = room_slots_of(state);
-    let active = active_from_state(state, package, &slots);
-    write_from_active(state, &slots, &active, Some(package))
 }

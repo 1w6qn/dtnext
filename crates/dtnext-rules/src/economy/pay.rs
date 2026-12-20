@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
+use dtnext_rules_core::reward::GrantedItem;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -480,31 +480,4 @@ pub fn utc_datetime14(ts: i64) -> String {
     let minute = (secs % 3600) / 60;
     let second = secs % 60;
     format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
-}
-
-pub fn items_json(items: &[GrantedItem]) -> Value {
-    Value::Array(items.iter().map(GrantedItem::to_json).collect())
-}
-
-pub fn order_json(order: &PayOrder) -> Value {
-    json!({
-        "orderId": order.order_id,
-        "uid": order.uid,
-        "storeId": order.store_id,
-        "goodId": order.good_id,
-        "amount": order.amount,
-        "productName": order.product_name,
-        "status": order.status,
-        "createdAt": order.created_at,
-        "deliveredAt": order.delivered_at,
-    })
-}
-
-pub fn reward_items(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
-    grant_rewards(state, package, now, rewards)
 }

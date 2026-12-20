@@ -114,12 +114,6 @@ impl SocialStore {
         })
     }
 
-    pub fn import_legacy(&mut self, path: impl AsRef<Path>) -> io::Result<bool> {
-        Arc::get_mut(&mut self.relations)
-            .ok_or_else(|| io::Error::other("social store already shared"))?
-            .import_legacy(path.as_ref())
-    }
-
     pub fn request_limit(&self) -> usize {
         self.request_limit
     }

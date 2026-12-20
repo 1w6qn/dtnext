@@ -102,7 +102,7 @@ pub enum Finish {
 impl Battle {
     fn new(stage: String, now: i64, matched: bool, squads: BTreeMap<String, (i32, Squad)>) -> Self {
         Self {
-            id: token(),
+            id: crate::random_token(),
             stage,
             seed: (OsRng.next_u32() & i32::MAX as u32) as i32,
             players: squads
@@ -111,7 +111,7 @@ impl Battle {
                     (
                         uid,
                         Member {
-                            token: token(),
+                            token: crate::random_token(),
                             position,
                             squad,
                             connection: None,
@@ -213,16 +213,17 @@ impl Battle {
         true
     }
 
-    pub fn ready(&mut self, uid: &str, connection: u64, now: i64) -> Result<bool> {
+    fn active_member(&mut self, uid: &str, connection: u64) -> Result<&mut Member> {
         ensure!(
             self.authorized(uid, connection),
             "stale Multiplay connection"
         );
         ensure!(self.ended.is_none(), "Multiplay scene already ended");
-        self.players
-            .get_mut(uid)
-            .expect("authorized participant")
-            .ready = true;
+        Ok(self.players.get_mut(uid).expect("authorized participant"))
+    }
+
+    pub fn ready(&mut self, uid: &str, connection: u64, now: i64) -> Result<bool> {
+        self.active_member(uid, connection)?.ready = true;
         let starts = self.started_at.is_none()
             && self
                 .players
@@ -235,20 +236,8 @@ impl Battle {
     }
 
     pub fn withdraw(&mut self, uid: &str, connection: u64, now: i64) -> Result<()> {
-        ensure!(
-            self.authorized(uid, connection),
-            "stale Multiplay connection"
-        );
-        ensure!(self.ended.is_none(), "Multiplay scene already ended");
-        self.players
-            .get_mut(uid)
-            .expect("authorized participant")
-            .withdrawn = true;
-        if self.players.values().all(|p| p.withdrawn) {
-            self.finish(3, now)
-        } else {
-            self.check_settlements(now)
-        }
+        self.active_member(uid, connection)?.withdrawn = true;
+        self.check_settlements(now);
         Ok(())
     }
 
@@ -577,12 +566,6 @@ impl Battles {
             false
         }
     }
-}
-
-fn token() -> String {
-    let mut bytes = [0_u8; 16];
-    OsRng.fill_bytes(&mut bytes);
-    format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
 fn valid_report(report: &Settlement) -> bool {

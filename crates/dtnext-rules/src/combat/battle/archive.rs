@@ -226,32 +226,6 @@ fn digest(stage: &str, encoded: &str, source: &Value) -> String {
     )
 }
 
-pub(crate) fn migrate_legacy(
-    state: &mut PlayerState,
-    stage: &str,
-    encoded: &str,
-) -> Result<(), RuleError> {
-    match state
-        .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage])
-        .filter(|s| !s.trim().is_empty())
-    {
-        None => {
-            ext_remove(state, &["battle", SOURCE, stage])?;
-            ext_set(state, &["battle", BATTLE_REPLAYS, stage], json!(encoded))?;
-        }
-        Some(current) if current != encoded => {
-            let key = digest(stage, encoded, &Value::Null);
-            ext_set(
-                state,
-                &["battle", HISTORY, stage, &key],
-                json!({"encoded":encoded,"source":null}),
-            )?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 pub(crate) fn retire(state: &mut PlayerState, stage: &str) -> Result<(), RuleError> {
     let source = ext_get(state, &["battle", SOURCE, stage]).unwrap_or_default();
     let encoded = state

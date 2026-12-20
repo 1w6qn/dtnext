@@ -131,14 +131,7 @@ fn finish_reply(
     outcome: StandardBattleFinishOutcome,
     final_trial: bool,
 ) -> Result<Vec<u8>, ShardError> {
-    let rewards = ShardWorker::granted_items_json(&outcome.rewards)?;
-    let first = ShardWorker::granted_items_json(&outcome.first_rewards)?;
-    let unusual = ShardWorker::granted_items_json(&outcome.unusual_rewards)?;
-    let additional = ShardWorker::granted_items_json(&outcome.additional_rewards)?;
-    let furniture = ShardWorker::granted_items_json(&outcome.furniture_rewards)?;
-    let unlocks = to_vec(&outcome.unlock_stages)?;
-    let gold_scale = to_vec(&outcome.gold_scale)?;
-    let exp_scale = to_vec(&outcome.exp_scale)?;
+    let fields = crate::combat::FinishFields::encode(&outcome)?;
     let mut push = ShardWorker::equipment_mission_push(&outcome.equip_missions);
     if !outcome.medals.is_empty() {
         let mut messages: Vec<serde_json::Value> = push
@@ -156,16 +149,16 @@ fn finish_reply(
             outcome.result,
             outcome.ap_fail_return,
             None,
-            &rewards,
-            &unusual,
+            &fields.rewards,
+            &fields.unusual_rewards,
             b"[]",
-            &additional,
+            &fields.additional_rewards,
             b"[]",
-            &furniture,
-            &gold_scale,
-            &exp_scale,
-            &first,
-            &unlocks,
+            &fields.furniture_rewards,
+            &fields.gold_scale,
+            &fields.exp_scale,
+            &fields.first_rewards,
+            &fields.unlock_stages,
             b"[]",
             b"[]",
             false,
@@ -180,16 +173,16 @@ fn finish_reply(
         outcome.result,
         outcome.ap_fail_return,
         None,
-        &rewards,
-        &unusual,
+        &fields.rewards,
+        &fields.unusual_rewards,
         b"[]",
-        &additional,
+        &fields.additional_rewards,
         b"[]",
-        &furniture,
-        &gold_scale,
-        &exp_scale,
-        &first,
-        &unlocks,
+        &fields.furniture_rewards,
+        &fields.gold_scale,
+        &fields.exp_scale,
+        &fields.first_rewards,
+        &fields.unlock_stages,
         b"[]",
         b"[]",
         false,
