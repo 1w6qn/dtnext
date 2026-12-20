@@ -548,7 +548,16 @@ fn campaign_finish_with_decoder(
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let mut draft = state.fork();
     let outcome = battle_finish_checked(&mut draft, package, now, true, None, None, decode)?;
-    if outcome.applied { *state = draft; }
+    if outcome.applied {
+        // Also cover a battle that was already pending when the server was
+        // updated. The result delta must not advertise an unavailable old log.
+        if !outcome.is_practice {
+            if let Some(stage_id) = outcome.stage_id.as_deref() {
+                replay::clear_missing_replay_flag(&mut draft, stage_id)?;
+            }
+        }
+        *state = draft;
+    }
     Ok(outcome)
 }
 
@@ -1034,6 +1043,72 @@ fn battle_finish_checked(
 #[cfg(test)]
 mod campaign_origin_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 release"]
+    fn campaign_manual_entry_and_settlement_correct_orphaned_replay_flags() {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("set DTNEXT_REGRESSION_PACKAGE");
+        let package = Package::open(&path).expect("open same-version resource tables");
+        const STAGE: &str = "camp_r_34";
+        const NOW: i64 = 1_797_740_000;
+        const BATTLE: &str = "campaign-replay-flag-regression";
+        const FLAG: DungeonStageField = DungeonStageField::HasBattleReplay;
+        let fixture = |old_replay: Option<&str>| {
+            let mut state = PlayerState::from_save_str(&json!({
+                "status":{"ap":135,"maxAp":135,"lastApAddTime":NOW,"level":1,"exp":0,
+                    "gold":0,"diamondShard":0,"registerTs":NOW-86_400},
+                "dungeon":{"stages":{"main_01-05":{"state":3},"main_02-08":{"state":3},
+                    (STAGE):{"state":2,"completeTimes":1,"hasBattleReplay":1}}},
+                "troop":{"chars":{"1":{"charId":"char_002_amiya","level":1,"evolvePhase":0,"favorPoint":0}}}
+            }).to_string()).unwrap();
+            if let Some(old) = old_replay {
+                ext_set(&mut state, &["battle", BATTLE_REPLAYS, STAGE], json!(old)).unwrap();
+            }
+            state.take_delta_json();
+            state
+        };
+        let squad = json!({"slots":[{"charInstId":1,"skillIndex":0}]});
+        let start = |state: &mut PlayerState| {
+            campaign_battle_start(
+                state, Some(&package), NOW, STAGE, &BattleStartOptions::default(), &squad, BATTLE,
+            ).unwrap()
+        };
+        let finish = |state: &mut PlayerState, id| {
+            campaign_finish_with_decoder(state, Some(&package), NOW + 60, &|_| {
+                Ok(json!({"battleId":id,"completeState":2,"killCnt":400}))
+            }).unwrap()
+        };
+        let expect_correction = |state: &mut PlayerState| {
+            assert_eq!(state.dungeon_stage(STAGE, FLAG), Some(0));
+            assert!(load_battle_replay(state, STAGE).is_empty());
+            let delta: Value = serde_json::from_str(&state.take_delta_json().unwrap()).unwrap();
+            assert_eq!(delta["playerDataDelta"]["modified"][DUNGEON]["stages"][STAGE]["hasBattleReplay"], 0);
+        };
+
+        let mut missing = fixture(None);
+        assert_eq!(start(&mut missing).result, 0);
+        expect_correction(&mut missing);
+
+        // Reproduce an older in-flight battle carrying a dangling old-log flag.
+        missing.set_dungeon_stage(STAGE, FLAG, 1).unwrap();
+        missing.take_delta_json();
+        let rejected = finish(&mut missing, "not-this-battle");
+        assert!(!rejected.applied);
+        assert_eq!(missing.dungeon_stage(STAGE, FLAG), Some(1));
+        assert!(missing.take_delta_json().is_none());
+        let settled = finish(&mut missing, BATTLE);
+        assert!(settled.applied && settled.complete_state == 2);
+        expect_correction(&mut missing);
+
+        // A nonempty prior record stays advertised and is not overwritten.
+        // This opaque fixture is never submitted as a replay or used to fight.
+        let mut existing = fixture(Some("old-record-fixture"));
+        assert_eq!(start(&mut existing).result, 0);
+        assert_eq!(existing.dungeon_stage(STAGE, FLAG), Some(1));
+        assert!(finish(&mut existing, BATTLE).applied);
+        assert_eq!(existing.dungeon_stage(STAGE, FLAG), Some(1));
+        assert_eq!(load_battle_replay(&mut existing, STAGE), "old-record-fixture");
+    }
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE from the CN 2.8.01 release"]

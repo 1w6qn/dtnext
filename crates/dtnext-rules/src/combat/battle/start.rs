@@ -275,6 +275,9 @@ pub fn campaign_battle_start(
     )?;
     if outcome.result == 0 {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
+        if !options.is_replay && !options.use_practice_ticket {
+            super::replay::clear_missing_replay_flag(&mut draft, stage_id)?;
+        }
         *state = draft;
     }
     Ok(outcome)

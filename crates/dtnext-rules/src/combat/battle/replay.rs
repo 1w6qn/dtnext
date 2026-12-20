@@ -83,6 +83,21 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The campaign result comparison asks for the previous BattleLog when the
+/// client sees a replay flag. An orphaned flag must not suppress the native
+/// save panel; never invent a replay or discard a nonempty existing record.
+pub(super) fn clear_missing_replay_flag(
+    state: &mut PlayerState,
+    stage_id: &str,
+) -> Result<(), RuleError> {
+    if state.dungeon_stage(stage_id, DungeonStageField::HasBattleReplay) == Some(1)
+        && load_battle_replay(state, stage_id).is_empty()
+    {
+        state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
+    }
+    Ok(())
+}
+
 impl crate::multiplayer::interlock::InterlockReplays for PlayerState {
     fn has_replay(&mut self, stage_id: &str) -> bool {
         !load_battle_replay(self, stage_id).is_empty()
