@@ -6,6 +6,7 @@
   {"id":"bench","package":"dtnext-bench","windows":"target/debug/dtnext-bench.exe","unix":"bin/dtnext-bench"},
   {"id":"apk-build","package":"apk-build","windows":"target/debug/apk-build.exe","unix":"bin/apk-build"},
   {"id":"contract-gen","package":"contract-gen","windows":"target/debug/contract-gen.exe","unix":"bin/contract-gen"},
+  {"id":"kb","package":"prts-kb","windows":"target/debug/prts-kb.exe","unix":"bin/prts-kb"},
   {"id":"il2cpp-metadata","package":"il2cpp-metadata","windows":"target/debug/il2cpp-metadata.exe","unix":"bin/il2cpp-metadata"},
   {"id":"bridge-cli","package":"il2cpp-bridge","windows":"target/debug/il2cpp-bridge.exe","desktop":true,"desktopBuild":"client-bridge"},
   {"id":"bridge-dll","package":"il2cpp-bridge","windows":"target/debug/il2cpp_bridge.dll","desktop":true,"desktopBuild":"client-bridge","checkHelp":false},

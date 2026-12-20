@@ -29,6 +29,7 @@ members = [
     "tools/battle-plan/stream",
     "tools/contract-gen",
     "tools/data-package",
+    "tools/prts-kb",
     "tools/il2cpp/bridge",
     "tools/il2cpp/metadata",
 ]
