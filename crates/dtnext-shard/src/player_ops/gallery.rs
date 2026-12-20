@@ -14,7 +14,7 @@ player_operation! {
 }
 
 player_operation! {
-    GalleryThumbnailUrls { id_list: Option<Vec<String>>, origin: String }
+    GalleryThumbnailUrls { id_list: Vec<String>, origin: String }
     [Skip] |worker, uid, now| worker.gallery_thumbnail_urls(uid, now, id_list, &origin)
 }
 

@@ -8,12 +8,9 @@ pub(crate) async fn quest_battle_start(
     ctx: PostContext<'_>,
     req: request::DefaultStartBattleRequest,
 ) -> PlayerResponse {
-    use dtnext_rules::battle::continuous::{AutoDeploy, MAX_ROUNDS};
+    use dtnext_rules::battle::continuous::AutoDeploy;
     let read_times = |value: &serde_json::Value| {
-        value
-            .get("battleTimes")
-            .and_then(serde_json::Value::as_i64)
-            .filter(|times| (2..=MAX_ROUNDS).contains(times))
+        value.get("battleTimes").and_then(serde_json::Value::as_i64)
     };
     let auto_deploy = match (req.battle_type.unwrap_or(0), &req.continuous, &req.multiple) {
         (0, serde_json::Value::Null, serde_json::Value::Null) => None,

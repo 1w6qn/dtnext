@@ -29,7 +29,10 @@ const RESERVE_OPERATORS: &[&str] = &[
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
         Action::InitRecruit => initial(ctx, req)?,
-        Action::GetDailyRecruitList => return daily_list(ctx, flag(&req["refresh"])),
+        Action::GetDailyRecruitList => {
+            let refresh = req["refresh"].as_bool().context("缺少招募刷新标记")?;
+            return daily_list(ctx, refresh);
+        }
         Action::DailyRecruit => daily(ctx, req)?,
         _ => unreachable!("非重启锚点招募命令"),
     }

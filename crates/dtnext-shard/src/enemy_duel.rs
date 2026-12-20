@@ -42,10 +42,7 @@ impl ShardWorker {
                     .ok_or_else(|| ShardError::internal("争锋频道战斗序号超限"))?;
                 let battle_id = format!("enemyDuel:{uid}:{next}");
                 let mut patched_args = args.clone();
-                let map = patched_args
-                    .as_object_mut()
-                    .ok_or_else(|| RuleError::bad_request("无效的争锋频道请求"))?;
-                map.insert("battleId".into(), json!(battle_id));
+                patched_args["battleId"] = json!(battle_id);
                 let result =
                     enemy_duel::execute(&mut player.player, package, now, action, &patched_args)?;
                 if result.get("battleId").and_then(Value::as_str) == Some(battle_id.as_str()) {

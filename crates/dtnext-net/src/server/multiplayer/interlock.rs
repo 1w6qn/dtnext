@@ -52,9 +52,6 @@ pub(crate) async fn set_squad(
     ctx: PostContext<'_>,
     req: request::Act1LockSetSquadRequest,
 ) -> PlayerResponse {
-    if !req.squad.is_array() {
-        return bad_request();
-    }
     let command = InterlockCommand::SetSquad {
         stage_id: req.stage_id,
         squad: req.squad,

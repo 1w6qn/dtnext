@@ -92,10 +92,6 @@ impl Body {
         self.lookup(aliases)?.as_array()?.iter().map(Value::as_i64).collect()
     }
 
-    pub(crate) fn project_string_list(&mut self, aliases: &[&'static str]) -> Option<Vec<String>> {
-        self.string_list(aliases).ok().flatten()
-    }
-
     pub(crate) fn project_i64_items(&self, aliases: &[&'static str]) -> Option<Vec<Option<i64>>> {
         let items = self.lookup(aliases)?.as_array()?;
         Some(items.iter().map(Value::as_i64).collect())

@@ -158,73 +158,28 @@ pub(crate) async fn create_team(
     ctx: PostContext<'_>,
     request: request::ActMultiV3CreateTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id});
-    lobby(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::CreateTeam,
-        args,
-    )
-    .await
+    lobby(&ctx, &request.activity_id, LobbyRequest::Create).await
 }
 
 pub(crate) async fn join_team(
     ctx: PostContext<'_>,
     request: request::ActMultiV3JoinTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "teamId": request.team_id});
-    lobby(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::JoinTeam,
-        args,
-    )
-    .await
+    lobby(&ctx, &request.activity_id, LobbyRequest::Join(request.team_id)).await
 }
 
 pub(crate) async fn start_match(
     ctx: PostContext<'_>,
     request: request::ActMultiV3StartMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "option": request.option});
-    lobby(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::StartMatch,
-        args,
-    )
-    .await
+    lobby(&ctx, &request.activity_id, LobbyRequest::Match(request.option)).await
 }
 
 pub(crate) async fn query_match(
     ctx: PostContext<'_>,
     request: request::ActMultiV3QueryMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let leave = match request.need_leave.unwrap_or(0) {
-        0 => false,
-        1 => true,
-        _ => return bad_request(),
-    };
-    let args = json!({"activityId": request.activity_id, "needLeave": i32::from(leave)});
-    lobby(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::QueryMatch,
-        args,
-    )
-    .await
+    lobby(&ctx, &request.activity_id, LobbyRequest::Query(request.need_leave == Some(1))).await
 }
 
 pub(crate) async fn battle_start(
@@ -371,17 +326,35 @@ async fn command_json(
     super::decode_reply(result, Some("无效的促融共竞分片响应"))
 }
 
-async fn lobby(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    host: &str,
-    action: Action,
-    args: Value,
-) -> PlayerResponse {
+pub(super) enum LobbyRequest {
+    Create,
+    Join(String),
+    Match(Value),
+    Query(bool),
+}
+
+impl LobbyRequest {
+    pub(super) fn shard_args(&self, activity: &str) -> Value {
+        match self {
+            Self::Match(option) => json!({"activityId": activity, "option": option}),
+            _ => json!({"activityId": activity}),
+        }
+    }
+}
+
+async fn lobby(ctx: &PostContext<'_>, activity: &str, request: LobbyRequest) -> PlayerResponse {
+    let state = ctx.state.as_ref();
+    let uid = ctx.uid.as_str();
+    let now = ctx.clock.server_time_seconds();
+    let action = match request {
+        LobbyRequest::Create => Action::CreateTeam,
+        LobbyRequest::Join(_) => Action::JoinTeam,
+        LobbyRequest::Match(_) => Action::StartMatch,
+        LobbyRequest::Query(_) => Action::QueryMatch,
+    };
     let gateway = &state.multiplay_v3;
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
-        let Some(address) = gateway.address(host) else {
+        let Some(address) = gateway.address(ctx.host) else {
             return service_unavailable();
         };
         address
@@ -389,19 +362,18 @@ async fn lobby(
         String::new()
     };
 
-    let mut fields = match command_json(state, uid, now, action, args.clone()).await {
+    let mut fields = match command_json(state, uid, now, action, request.shard_args(activity)).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
-    let activity = args["activityId"].as_str().unwrap_or_default();
     let rejection = fields
         .get("result")
         .and_then(Value::as_i64)
         .filter(|code| *code != 0);
     let mut packet = if let Some(result) = rejection {
         json!({"result": result, "team": null})
-    } else if action == Action::QueryMatch {
-        gateway.query(uid, activity, args["needLeave"].as_i64() == Some(1))
+    } else if let LobbyRequest::Query(leave) = request {
+        gateway.query(uid, activity, leave)
     } else {
         let Some(profile) = fields.remove("profile") else {
             return service_unavailable();
@@ -411,13 +383,11 @@ async fn lobby(
         }) else {
             return service_unavailable();
         };
-        if action == Action::JoinTeam {
-            let team = args["teamId"].as_str().unwrap_or_default();
-            gateway.join(uid, activity, team, profile, stages)
-        } else if action == Action::CreateTeam {
-            gateway.create(uid, activity, address, profile, stages)
-        } else {
-            gateway.queue(uid, activity, address, profile, stages, &args["option"])
+        match request {
+            LobbyRequest::Join(team) => gateway.join(uid, activity, &team, profile, stages),
+            LobbyRequest::Create => gateway.create(uid, activity, address, profile, stages),
+            LobbyRequest::Match(option) => gateway.queue(uid, activity, address, profile, stages, &option),
+            LobbyRequest::Query(_) => unreachable!(),
         }
     };
 

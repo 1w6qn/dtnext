@@ -7,9 +7,6 @@ pub(crate) async fn battle_start(
     ctx: PostContext<'_>,
     req: request::BossRushStartBattleRequest,
 ) -> PlayerResponse {
-    if !req.own_slots.is_array() {
-        return bad_request();
-    }
     let assist_friend = match resolve_assist_snapshot(
         &ctx.state,
         &ctx.uid,

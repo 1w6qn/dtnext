@@ -431,8 +431,7 @@
             "idList"
           ],
           "ty": "string-list",
-          "required": false,
-          "read": "project"
+          "required": true
         }
       ]
     },

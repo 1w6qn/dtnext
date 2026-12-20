@@ -221,7 +221,7 @@ pub(crate) fn deliver_like(
 fn string<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
     args.get(name)
         .and_then(Value::as_str)
-        .filter(|value| !value.is_empty() && value.len() <= 128)
+        .filter(|value| !value.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("缺少或无效的促融共竞参数 {name}")))
 }
 

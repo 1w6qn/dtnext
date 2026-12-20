@@ -1172,7 +1172,6 @@ fn card_medal_boards(
         }
     }
     let list = req.medal_board_list.as_array()?;
-    if list.len() > 32 { return None; }
     list.iter().map(|row| {
         let row = row.as_object()?;
         let tag = row.get("type")?;

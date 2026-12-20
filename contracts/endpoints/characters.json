@@ -1346,7 +1346,7 @@
             "skillIndex"
           ],
           "ty": "i64",
-          "required": false,
+          "required": true,
           "source": "compat"
         },
         {
@@ -1691,8 +1691,8 @@
           "wire": [
             "instId"
           ],
-          "ty": "string-or-number",
-          "required": false,
+          "ty": "string-or-integer",
+          "required": true,
           "source": "client"
         }
       ]

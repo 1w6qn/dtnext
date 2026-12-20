@@ -128,7 +128,7 @@ pub(super) async fn dispatch(
                 context,
                 uid,
                 action,
-                json!({"id": id, "md5": body.string(2), "delete": action == "deletePixelArt"}),
+                json!({"id": id, "md5": body.string(2)}),
             )
             .await;
             let mut response = ProtoBuilder::new();

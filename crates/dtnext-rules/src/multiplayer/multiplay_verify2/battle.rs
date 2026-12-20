@@ -358,9 +358,6 @@ impl Score {
                     let complete = target["complete"].as_bool().ok_or_else(bad_result)?;
                     completed += i64::from(complete);
                     let values = target["progress"].as_array().ok_or_else(bad_result)?;
-                    if values.len() > 8 {
-                        return Err(bad_result());
-                    }
                     let mut shown = [String::new(), String::new()];
                     let mut numeric = [0.0; 2];
                     for (index, value) in values.iter().take(2).enumerate() {
@@ -484,7 +481,7 @@ fn progress_value(value: &Value) -> Option<(String, f64)> {
     if let Some(number) = value.as_f64().filter(|number| number.is_finite()) {
         return Some((number.to_string(), number));
     }
-    let text = value.as_str().filter(|text| text.len() <= 96)?;
+    let text = value.as_str()?;
     let number = text
         .trim()
         .trim_end_matches('%')
@@ -497,9 +494,8 @@ fn progress_value(value: &Value) -> Option<(String, f64)> {
 }
 
 fn result_labels(value: &Value, own_result: &Value) -> Value {
-    fn label(value: &Value) -> Option<&str> {
-        value.as_str().filter(|id| id.len() <= 64)
-    }
-    json!({"mine":label(&value["mine"]).or_else(|| label(own_result)).unwrap_or(""),
-        "mate":label(&value["mate"]).unwrap_or("")})
+    json!({
+        "mine": value["mine"].as_str().or_else(|| own_result.as_str()).unwrap_or(""),
+        "mate": value["mate"].as_str().unwrap_or(""),
+    })
 }

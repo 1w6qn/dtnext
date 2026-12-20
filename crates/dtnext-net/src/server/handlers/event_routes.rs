@@ -67,37 +67,10 @@ crate::bindings::player_commands! {
         player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list };
     backflow_v2_get_disposable_reward(_: request::BackflowV2GetDisposableRewardRequest) =>
         player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome };
-}
-
-pub(crate) async fn backflow_v2_get_sign_in_reward(
-    ctx: PostContext<'_>,
-    req: request::BackflowV2GetSignInRewardRequest,
-) -> PlayerResponse {
-    if req.index < 0 {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(player_ops::activity::BackflowNativeReward {
-            action: NativeRewardClaim::SignIn(req.index),
-        })
-        .await
-}
-
-pub(crate) async fn backflow_v2_get_mission_reward(
-    ctx: PostContext<'_>,
-    req: request::BackflowV2GetMissionRewardRequest,
-) -> PlayerResponse {
-    if req.group_id.trim().is_empty() {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(player_ops::activity::BackflowNativeReward {
-            action: NativeRewardClaim::MissionGroup(req.group_id),
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
+    backflow_v2_get_sign_in_reward(req: request::BackflowV2GetSignInRewardRequest) =>
+        player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::SignIn(req.index) };
+    backflow_v2_get_mission_reward(req: request::BackflowV2GetMissionRewardRequest) =>
+        player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::MissionGroup(req.group_id) };
     backflow_v2_auto_get_reward(_: request::BackflowV2AutoGetRewardRequest) =>
         player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::AllMissions };
     backflow_v2_get_point_reward(_: request::BackflowV2GetPointRewardRequest) =>
@@ -122,9 +95,6 @@ pub(crate) async fn survey_start_survey(
     ctx: PostContext<'_>,
     req: request::StartSurveyRequest,
 ) -> PlayerResponse {
-    if req.survey_id.trim().is_empty() {
-        return bad_request();
-    }
     if let Some(url) = ctx.state.survey_url(&req.survey_id) {
         let encoded = serde_json::Value::String(url.to_owned()).to_string();
         return json_ok(dtnext_contract::response::survey_start_survey_body(encoded.as_bytes()));
@@ -219,9 +189,6 @@ pub(crate) async fn april_fool_act4_live_settle(
     ctx: PostContext<'_>,
     req: request::Act4FunLiveSettleRequest,
 ) -> PlayerResponse {
-    if !req.process.is_array() {
-        return bad_request();
-    }
     april_fool(
         ctx,
         "act4fun",
@@ -244,9 +211,6 @@ async fn finish_april_fool_battle(
     data: String,
     battle_data: serde_json::Value,
 ) -> PlayerResponse {
-    if !battle_data.is_object() {
-        return bad_request();
-    }
     april_fool(ctx, family, "battleFinish", serde_json::json!({"data": data, "battleData": battle_data}))
         .await
 }

@@ -38,13 +38,10 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        id_list: Option<Vec<String>>,
+        ids: Vec<String>,
         origin: &str,
     ) -> ShardResult {
         self.gallery_response(uid, now, |state, _| {
-            let ids = id_list
-                .filter(|ids| ids.len() <= 100)
-                .ok_or_else(|| RuleError::bad_request("无效的杂志页列表"))?;
             let mut urls = Vec::with_capacity(ids.len());
             for id in &ids {
                 let leaf = state.get(&["gallery", "leafMap", id]);

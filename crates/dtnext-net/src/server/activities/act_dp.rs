@@ -7,9 +7,6 @@ pub(crate) async fn battle_start(
     ctx: PostContext<'_>,
     req: request::ActVasebreakerBattleStartRequest,
 ) -> PlayerResponse {
-    if !req.squad.is_null() && !req.squad.is_object() {
-        return bad_request();
-    }
     let assist_friend = match resolve_assist_snapshot(
         &ctx.state,
         &ctx.uid,

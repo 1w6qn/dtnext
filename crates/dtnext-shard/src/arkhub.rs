@@ -105,12 +105,9 @@ impl ShardWorker {
                 self.arkhub_save_pixel(uid, now, &token, &data)
             }
             ArkhubCommand::Gateway {
-                action: "publishPixelArt" | "deletePixelArt",
+                action: action @ ("publishPixelArt" | "deletePixelArt"),
                 args,
-            } => {
-                let delete = args["delete"].as_bool().unwrap_or_default();
-                self.arkhub_publish_or_delete(uid, now, &args, delete)
-            }
+            } => self.arkhub_publish_or_delete(uid, now, action, &args),
             ArkhubCommand::Gateway { action, args } => {
                 self.commit_user_request_checked(uid, now, persist::OP_ARKHUB, |player, package| {
                     // TCP results have their own projection. Pending HTTP delta stays on the player.
@@ -210,7 +207,7 @@ impl ShardWorker {
     }
 
     fn arkhub_save_pixel(&mut self, uid: &str, now: i64, token: &str, data: &[u8]) -> ShardResult {
-        if data.len() != arkhub::PIXEL_BYTES || !data.chunks_exact(3).all(valid_color) {
+        if !data.chunks_exact(3).all(valid_color) {
             return Err(invalid());
         }
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
@@ -256,8 +253,8 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
+        action: &str,
         args: &Value,
-        delete: bool,
     ) -> ShardResult {
         let id = args["id"].as_u64().ok_or_else(invalid)?;
         let mut row = self.arkhub_pixel(id)?.ok_or_else(invalid)?;
@@ -265,11 +262,6 @@ impl ShardWorker {
             return Err(invalid());
         }
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let action = if delete {
-            "deletePixelArt"
-        } else {
-            "publishPixelArt"
-        };
         let result = arkhub::execute(
             &mut prepared,
             self.resources.package.as_deref(),
@@ -278,7 +270,7 @@ impl ShardWorker {
             args,
         )?;
         let bytes = encode(&result)?;
-        if delete {
+        if action == "deletePixelArt" {
             row = json!(null);
         } else {
             row["published"] = result["published"].clone();

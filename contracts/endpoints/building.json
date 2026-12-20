@@ -464,11 +464,7 @@
             "musicId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true,
-            "len_max": 128
-          }
+          "required": true
         }
       ]
     },

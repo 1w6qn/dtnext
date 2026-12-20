@@ -416,7 +416,7 @@ pub fn apply_exchange(
         .checked_add(INSTANCE_BASE)
         .filter(|id| *id <= MAX_JSON_ID)
         .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
-    creature.source_uid = super::text(args, "sourceUid", 64)?.to_owned();
+    creature.source_uid = super::text(args, "sourceUid")?.to_owned();
     creature.liked = false;
     species.personas = BTreeSet::from([creature.persona]);
     dex.collection

@@ -23,11 +23,6 @@ impl ShardWorker {
         pool_id: &str,
         group_type: Option<i64>,
     ) -> ShardResult {
-        if !matches!(group_type.unwrap_or(0), 0..=4) {
-            return Err(ShardError::from(dtnext_rules::RuleError::bad_request(
-                "未知卡池详情分组",
-            )));
-        }
         let gacha = self.resources.gacha.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let detail = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, pool_id)

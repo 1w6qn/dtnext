@@ -333,9 +333,6 @@ fn parse_use_item_requests(items: &serde_json::Value) -> Option<Vec<dtnext_rules
     for entry in array {
         let item_id = entry.get("itemId")?.as_str()?.to_string();
         let count = entry.get("cnt")?.as_i64()?;
-        if count <= 0 || count > i64::from(i32::MAX) {
-            return None;
-        }
         let inst_id = match entry.get("instId") {
             None | Some(serde_json::Value::Null) => None,
             Some(serde_json::Value::String(text)) => Some(text.parse::<i32>().ok()?.to_string()),

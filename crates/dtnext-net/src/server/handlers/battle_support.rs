@@ -80,7 +80,7 @@ pub(in crate::server) async fn resolve_battle_assist(
     // Keep the original request fingerprint, including selected skills and modules.
     let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
     // A system training loan is never a recipient of player social credit.
-    let provider_uid = if local { None } else { battle_provider_uid(friend) };
+    let provider_uid = (!local).then(|| identity.uid.to_owned());
     let provider_is_friend = provider_uid
         .as_ref()
         .is_some_and(|provider| state.social.read(|social| social.has_friend(uid, provider)));

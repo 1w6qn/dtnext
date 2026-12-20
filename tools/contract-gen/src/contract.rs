@@ -476,7 +476,6 @@ impl FieldTy {
             Self::Str => Some("project_string"),
             Self::I64 => Some("project_i64"),
             Self::I64List => Some("project_i64_list"),
-            Self::StringList => Some("project_string_list"),
             Self::I64Items => Some("project_i64_items"),
             Self::StringItems => Some("project_string_items"),
             _ => None,

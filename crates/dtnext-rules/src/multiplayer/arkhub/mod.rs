@@ -129,9 +129,9 @@ pub fn execute(
             "dex": dex::execute(state, package, now, "profileDex", args)?,
         }),
         "setSecretary" => {
-            let secretary = text(args, "secretary", 80)?;
-            let skin = text(args, "secretarySkinId", 100)?;
-            let special = args["secretarySkinSp"].as_bool().unwrap_or_default();
+            let secretary = text(args, "secretary")?;
+            let skin = text(args, "secretarySkinId")?;
+            let special = args["secretarySkinSp"].as_bool().ok_or_else(invalid)?;
             let package =
                 package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验参展形象"))?;
             crate::char_rotation::validate_owned_appearance(state, package, secretary, skin)?;
@@ -183,16 +183,12 @@ pub fn execute(
         }
 
         "report" => {
-            let target = text(args, "uid", 64)?;
+            let target = text(args, "uid")?;
             let reasons = args["reasons"]
                 .as_array()
-                .filter(|values| !values.is_empty() && values.len() <= 16)
+                .filter(|values| !values.is_empty())
                 .ok_or_else(invalid)?;
-            if target.is_empty()
-                || reasons
-                    .iter()
-                    .any(|v| v.as_str().is_none_or(|s| s.is_empty() || s.len() > 128))
-            {
+            if target.is_empty() || reasons.iter().any(|reason| reason == "") {
                 return Err(invalid());
             }
             let mut reports = state
@@ -222,7 +218,7 @@ pub fn execute(
             json!({})
         }
         "advanceGuide" => {
-            let flag = text(args, "flag", 64)?;
+            let flag = text(args, "flag")?;
             let status = args["status"]
                 .as_i64()
                 .filter(|status| (1..=2).contains(status))
@@ -234,10 +230,7 @@ pub fn execute(
             json!({})
         }
         "updateSettings" => {
-            let updates = args
-                .as_object()
-                .filter(|map| map.len() <= 64)
-                .ok_or_else(invalid)?;
+            let updates = args.as_object().ok_or_else(invalid)?;
             let mut saved = state
                 .get(&private("settings"))
                 .and_then(|value| value.as_object().cloned())
@@ -354,7 +347,7 @@ fn pixel_state(
             if image["md5"].is_null() && count >= 30 {
                 return Err(RuleError::bad_request("画像册已满"));
             }
-            let md5 = text(args, "md5", 32)?;
+            let md5 = text(args, "md5")?;
             if md5.len() != 32 || !md5.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(invalid());
             }
@@ -419,7 +412,7 @@ fn pixel_state(
         }
         "collectPixelArt" => {
             if state.get(&collection).is_none() {
-                let uid = text(args, "uid", 64)?;
+                let uid = text(args, "uid")?;
                 let count = state
                     .object_keys(&private("pixelCollection"))
                     .map_or(0, |keys| keys.len());
@@ -429,8 +422,8 @@ fn pixel_state(
                 let mut item = json!({"uid": uid, "collectedAt": now, "anonymous": true});
                 if args["showNickname"] == true {
                     item["anonymous"] = json!(false);
-                    item["nickname"] = json!(text(args, "nickname", 128)?);
-                    item["nickNumber"] = json!(text(args, "nickNumber", 32)?);
+                    item["nickname"] = json!(text(args, "nickname")?);
+                    item["nickNumber"] = json!(text(args, "nickNumber")?);
                 }
                 write(state, &collection, item)?;
                 let seen = ["dnExt", "arkhub", "collectedOnce", id.as_str()];
@@ -447,7 +440,7 @@ fn pixel_state(
             Ok(state.get(&collection).unwrap_or_default())
         }
         "recordPixelCollector" => {
-            let collector = text(args, "collector", 64)?;
+            let collector = text(args, "collector")?;
             let seen = [
                 "dnExt",
                 "arkhub",
@@ -740,11 +733,8 @@ fn private(key: &str) -> [&str; 3] {
     [PRIVATE[0], PRIVATE[1], key]
 }
 
-fn text<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, RuleError> {
-    args[key]
-        .as_str()
-        .filter(|text| text.len() <= max)
-        .ok_or_else(invalid)
+fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, RuleError> {
+    args[key].as_str().ok_or_else(invalid)
 }
 
 fn write(state: &mut PlayerState, path: &[&str], value: Value) -> Result<(), RuleError> {

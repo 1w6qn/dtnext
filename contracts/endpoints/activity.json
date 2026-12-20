@@ -6082,10 +6082,7 @@
             "activityId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "reward_id",
@@ -6093,10 +6090,7 @@
             "rewardId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         }
       ]
     },
@@ -6136,10 +6130,7 @@
             "activityId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "good_id",
@@ -6147,10 +6138,7 @@
             "goodId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "count",
@@ -6158,11 +6146,7 @@
             "count"
           ],
           "ty": "i64",
-          "required": true,
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "required": true
         }
       ]
     },
@@ -6202,10 +6186,7 @@
             "activityId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "stage_id",
@@ -6213,10 +6194,7 @@
             "stageId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "rune_id",
@@ -6224,10 +6202,7 @@
             "runeId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         }
       ]
     },
@@ -6263,10 +6238,7 @@
             "activityId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         }
       ]
     },
@@ -6308,10 +6280,7 @@
             "activityId"
           ],
           "ty": "string",
-          "required": true,
-          "check": {
-            "non_empty": true
-          }
+          "required": true
         },
         {
           "name": "keys",
@@ -7254,10 +7223,6 @@
           ],
           "ty": "i64",
           "required": true,
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          },
           "source": "client"
         }
       ]

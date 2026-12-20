@@ -13,24 +13,18 @@ pub struct SquadSlot {
     pub tmpl: Option<Value>,
 }
 
-/// 请求/存档使用 C# int；缺省值仅用于客户端合法省略的字段，不吞掉错误类型。
-fn slot_skill_index(item: &Value) -> Result<i64, RuleError> {
-    let value = match item.get("skillIndex") {
-        None => 0,
-        Some(value) => value
-            .as_i64()
-            .ok_or_else(|| RuleError::bad_request("skillIndex 必须是整数"))?,
-    };
-    if i32::try_from(value).is_err() {
-        return Err(RuleError::bad_request("skillIndex 超出客户端整数范围"));
+pub fn slot_skill_index(item: &Map<String, Value>) -> Result<i64, RuleError> {
+    // 原生请求省略 skillIndex 时使用第一技能。
+    match item.get("skillIndex") {
+        None => Ok(0),
+        Some(value) => value.as_i64().ok_or_else(|| RuleError::bad_request("skillIndex 必须是整数")),
     }
-    Ok(value)
 }
 
-fn slot_string(item: &Value, field: &str) -> Result<Option<String>, RuleError> {
+pub fn slot_string<'a>(item: &'a Map<String, Value>, field: &str) -> Result<Option<&'a str>, RuleError> {
     match item.get(field) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok((!text.is_empty()).then(|| text.clone())),
+        Some(Value::String(text)) => Ok((!text.is_empty()).then_some(text.as_str())),
         Some(_) => Err(RuleError::bad_request(format!(
             "{field} 必须是字符串或 null"
         ))),
@@ -39,7 +33,7 @@ fn slot_string(item: &Value, field: &str) -> Result<Option<String>, RuleError> {
 
 /// RequestSquadSlot.Patch / PlayerSquadTmpl 仅含 skillIndex 与 currentEquip。
 /// 不把任意 JSON 写进强类型模板字典，否则后续同步会导致客户端反序列化失败。
-fn slot_templates(item: &Value) -> Result<Option<Value>, RuleError> {
+fn slot_templates(item: &Map<String, Value>) -> Result<Option<Value>, RuleError> {
     let templates = match item.get("tmpl") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Object(map)) => map,
@@ -47,9 +41,8 @@ fn slot_templates(item: &Value) -> Result<Option<Value>, RuleError> {
     };
     let mut normalized = Map::new();
     for (id, template) in templates {
-        if id.is_empty() || !template.is_object() {
-            return Err(RuleError::bad_request("tmpl 必须由非空模板 id 映射到对象"));
-        }
+        let template = template.as_object()
+            .ok_or_else(|| RuleError::bad_request("编队模板必须是对象"))?;
         normalized.insert(
             id.clone(),
             json!({
@@ -81,15 +74,12 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
 }
 
 pub fn parse_squad_slot(item: &Value) -> Result<SquadSlot, RuleError> {
-    let Some(char_inst_id) = item.get("charInstId").and_then(Value::as_i64) else {
-        return Err(RuleError::bad_request("编队槽位缺少 charInstId"));
-    };
-    if i32::try_from(char_inst_id).is_err() {
-        return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
-    }
+    let item = item.as_object().ok_or_else(|| RuleError::bad_request("编队槽位必须是对象"))?;
+    let char_inst_id = item.get("charInstId").and_then(Value::as_i64)
+        .ok_or_else(|| RuleError::bad_request("编队槽位缺少 charInstId"))?;
     let skill_index = slot_skill_index(item)?;
-    let current_equip = slot_string(item, "currentEquip")?;
-    let current_tmpl = slot_string(item, "currentTmpl")?;
+    let current_equip = slot_string(item, "currentEquip")?.map(str::to_owned);
+    let current_tmpl = slot_string(item, "currentTmpl")?.map(str::to_owned);
     let tmpl = slot_templates(item)?;
     if let Some(id) = &current_tmpl {
         if tmpl.as_ref().and_then(|templates| templates.get(id)).is_none() {

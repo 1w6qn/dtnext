@@ -250,7 +250,6 @@ pub(super) fn change_photo(
     let template = string(args, "templateId")?;
     let photo = args["photoInstId"]
         .as_str()
-        .filter(|id| id.len() <= 128)
         .ok_or_else(|| RuleError::bad_request("无效的促融共竞照片编号"))?;
     week_reward(season, week, now)?;
     let root = [

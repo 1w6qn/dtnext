@@ -60,7 +60,8 @@ pub(super) fn execute(
         }
         Action::InviteProcess => {
             let from = string(args, "fromUid")?;
-            let index = number(args, "fromIdx");
+            let index = args["fromIdx"].as_i64()
+                .ok_or_else(|| RuleError::bad_request("缺少邀请序号"))?;
             let accept = operation(args)?;
             if let Some(offset) = inbox
                 .iter()

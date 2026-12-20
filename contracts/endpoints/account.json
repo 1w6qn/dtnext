@@ -1168,11 +1168,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 12
-          }
+          "source": "client"
         },
         {
           "name": "day",
@@ -1181,11 +1177,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 31
-          }
+          "source": "client"
         }
       ]
     },
@@ -1995,10 +1987,7 @@
             "count"
           ],
           "ty": "i64",
-          "required": false,
-          "check": {
-            "min": 1
-          }
+          "required": true
         }
       ]
     },

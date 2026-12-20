@@ -433,19 +433,17 @@ async fn update_settings(
     let mut body = code(SCENE_NOT_FOUND);
     if session.entered {
         body = code(SERVER_INTERNAL);
-        if settings.len() <= 64 {
-            let args = settings
-                .iter()
-                .map(|(key, value)| (key.to_string(), json!(value)))
-                .collect();
-            if command(context, &session.uid, "updateSettings", Value::Object(args))
-                .await
-                .is_some()
-            {
-                body = code(OK);
-                for (key, value) in settings {
-                    body.bytes(2, int_pair(signed(key), signed(value)).as_slice());
-                }
+        let args = settings
+            .iter()
+            .map(|(key, value)| (key.to_string(), json!(value)))
+            .collect();
+        if command(context, &session.uid, "updateSettings", Value::Object(args))
+            .await
+            .is_some()
+        {
+            body = code(OK);
+            for (key, value) in settings {
+                body.bytes(2, int_pair(signed(key), signed(value)).as_slice());
             }
         }
     }

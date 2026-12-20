@@ -69,7 +69,7 @@ pub(crate) fn apply_sender(
             }
             state.set_value(&["status", "uid"], json!(uid))?;
             let constants = crate::clue::load_clue_constants(package);
-            let manual = args.get("manual").and_then(Value::as_bool).unwrap_or(true);
+            let manual = args["manual"].as_bool().ok_or_else(|| RuleError::bad_request("缺少线索赠送方式"))?;
             let id = match args
                 .get("clueId")
                 .and_then(Value::as_str)
@@ -109,8 +109,9 @@ pub(crate) fn apply_sender(
         }
         "visit" => {
             let target = text(args, "target")?;
-            let share = args.get("share").and_then(Value::as_i64).unwrap_or(0);
-            let earlier = args.get("previousShareVisit").and_then(Value::as_i64).unwrap_or(0);
+            let share = args["share"].as_i64().ok_or_else(|| RuleError::bad_request("缺少线索交流时间"))?;
+            let earlier = args["previousShareVisit"].as_i64()
+                .ok_or_else(|| RuleError::bad_request("缺少上次拜访时间"))?;
             let awarded = crate::meeting_board::credit_active_share_visit(
                 state, package, now, target, share, earlier,
             )?;
@@ -134,9 +135,6 @@ pub(crate) fn apply_sender(
         "boardEmoji" => {
             let target = text(args, "target")?;
             let emoji = text(args, "emoji")?;
-            if emoji.len() > 96 || !emoji.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
-                return Err(RuleError::bad_request("无效会客室表情 ID"));
-            }
             if let Some(required) = args["unlockItems"].as_array().filter(|items| !items.is_empty()) {
                 let owned = state.get(&["emoticon","unlockTheme"]).unwrap_or(Value::Null);
                 if !owned.as_array().is_some_and(|owned| required.iter().any(|item| owned.contains(item))) {
@@ -144,7 +142,7 @@ pub(crate) fn apply_sender(
                 }
             }
             let last_visit = ext_get(state, &["socialRelations","lastVisits",target]).and_then(|v|v.as_i64());
-            if target == uid || last_visit.is_none_or(|v| v > now || crate::reset::game_week_key(v) != crate::reset::game_week_key(now)) {
+            if last_visit.is_none_or(|v| v > now || crate::reset::game_week_key(v) != crate::reset::game_week_key(now)) {
                 return Err(RuleError::bad_request("请先拜访该好友的会客室"));
             }
             let path = ["meetingBoard","nextEmoji",target];

@@ -61,11 +61,10 @@ pub fn execute(
         }
         Action::RecordOutcome => return record_scene(state, package, now, args),
         Action::BattleStart => {
-            let started_at = args["startedAt"].as_i64().unwrap_or(0);
             let scene = field(args, "sceneId")?;
-            let (Some(stage), Some(partner)) =
-                (args["stageId"].as_str(), args["partnerUid"].as_str())
-            else {
+            let (Some(started_at), Some(stage), Some(partner)) = (
+                args["startedAt"].as_i64(), args["stageId"].as_str(), args["partnerUid"].as_str(),
+            ) else {
                 return Ok(json!({"result":1}));
             };
             if !catalog().battle_open(started_at)

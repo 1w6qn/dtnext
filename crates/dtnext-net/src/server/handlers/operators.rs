@@ -89,26 +89,13 @@ crate::bindings::player_commands! {
             item_id: req.item_id,
             inst_id: req.inst_id.unwrap_or_default(),
         };
-}
-
-pub(crate) async fn upgrade_specialized_skill_use_item(
-    ctx: PostContext<'_>,
-    req: request::UpgradeSpecializedSkillUseItemRequest,
-) -> PlayerResponse {
-    let Some(skill_index) = req.skill_index else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::operators::UpgradeSpecializedSkillUseItem {
+    upgrade_specialized_skill_use_item(req: request::UpgradeSpecializedSkillUseItemRequest) =>
+        player_ops::operators::UpgradeSpecializedSkillUseItem {
             char_inst_id: req.char_inst_id,
-            skill_index,
+            skill_index: req.skill_index,
             item_id: req.item_id,
             inst_id: req.inst_id.unwrap_or_default(),
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
+        };
     set_equipment(req: request::SetEquipmentRequest) => player_ops::operators::SetEquipment {
         char_inst_id: req.char_inst_id,
         template_id: req.template_id,
@@ -132,21 +119,8 @@ crate::bindings::player_commands! {
             inst_id: req.inst_id,
             node_id: req.node_id,
         };
-}
-
-pub(crate) async fn troop_pin_special_operator(
-    ctx: PostContext<'_>,
-    req: request::ChangePinnedSpecialOperatorRequest,
-) -> PlayerResponse {
-    let Some(inst_id) = req.inst_id else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::collection::PinSpecialOperator { inst_id })
-        .await
-}
-
-crate::bindings::player_commands! {
+    troop_pin_special_operator(req: request::ChangePinnedSpecialOperatorRequest) =>
+        player_ops::collection::PinSpecialOperator { inst_id: req.inst_id };
     lock_char(req: request::LockCharRequest) => player_ops::operators::LockChar {
         char_inst_ids: req.char_inst_ids.unwrap_or_default(),
     };

@@ -3,13 +3,6 @@ use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
 /// 官方 TeamQuest Lua 按 team.member 数组长度判断组队，仅组队中读取 leaveTs。
 fn team_quest_public(activity: &Value) -> Option<Value> {
     let activity = activity.as_object()?;
@@ -48,9 +41,7 @@ pub fn social_sort_activity(
         else {
             continue;
         };
-        if !matches!(activity_type, "TEAM_QUEST" | "AUTOCHESS_SEASON")
-            || !identifier(activity_id)
-        {
+        if !matches!(activity_type, "TEAM_QUEST" | "AUTOCHESS_SEASON") {
             continue;
         }
         if activity_type == "AUTOCHESS_SEASON" && dtnext_rules_core::activity::is_legacy_autochess(activity_id) {

@@ -1289,10 +1289,7 @@
           ],
           "ty": "string",
           "required": true,
-          "source": "client",
-          "check": {
-            "non_empty": true
-          }
+          "source": "client"
         },
         {
           "name": "good_id",
@@ -1301,10 +1298,7 @@
           ],
           "ty": "string",
           "required": true,
-          "source": "client",
-          "check": {
-            "non_empty": true
-          }
+          "source": "client"
         },
         {
           "name": "count",
@@ -1313,11 +1307,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "source": "client"
         }
       ]
     },
@@ -1361,10 +1351,7 @@
           ],
           "ty": "string",
           "required": true,
-          "source": "client",
-          "check": {
-            "non_empty": true
-          }
+          "source": "client"
         }
       ]
     },

@@ -299,8 +299,8 @@ pub(super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
 }
 
 pub(super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
-    let id = number(&req["charInstId"]);
-    ensure!(id > 0, "invalid sandbox V2 logistics operator");
+    let id = req["charInstId"].as_i64().filter(|id| *id > 0)
+        .context("invalid sandbox V2 logistics operator")?;
     array_mut(&mut ctx.save["supply"]["char"]).retain(|char| char.as_i64() != Some(id));
     daily::refresh_logistics_runes(ctx);
     Ok(json!({}))

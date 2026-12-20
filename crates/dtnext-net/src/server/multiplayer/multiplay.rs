@@ -40,9 +40,6 @@ pub(crate) async fn squad_formation(
     request: request::Act17D1EditSquadRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    if !request.slots.is_array() {
-        return bad_request();
-    }
     let args = json!({
         "activityId": request.activity_id,
         "stageGroupId": request.stage_group_id,
@@ -84,21 +81,11 @@ pub(crate) async fn create_team(
     if !matches!(request.pos, 1 | 2) || !matches!(request.is_public, 0 | 1) {
         return bad_request();
     }
-    let args = json!({
-        "activityId": request.activity_id,
-        "stageId": request.stage_id,
-        "pos": request.pos,
-        "isPublic": request.is_public,
-    });
-    admission(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::CreateTeam,
-        args,
-    )
-    .await
+    admission(&ctx, now, request.activity_id, Admission::Create {
+        stage: request.stage_id,
+        position: request.pos as i32,
+        public: request.is_public == 1,
+    }).await
 }
 
 pub(crate) async fn join_team(
@@ -106,16 +93,7 @@ pub(crate) async fn join_team(
     request: request::Act17D1JoinTeamRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "teamId": request.team_id});
-    admission(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::JoinTeam,
-        args,
-    )
-    .await
+    admission(&ctx, now, request.activity_id, Admission::Join(request.team_id)).await
 }
 
 pub(crate) async fn get_friend_team_list(
@@ -123,15 +101,7 @@ pub(crate) async fn get_friend_team_list(
     request: request::Act17D1GetFriendTeamListRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id});
-    lobby_status(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        Action::GetFriendTeamList,
-        args,
-    )
-    .await
+    lobby_status(&ctx, now, request.activity_id, Action::GetFriendTeamList, false).await
 }
 
 pub(crate) async fn start_match(
@@ -139,22 +109,10 @@ pub(crate) async fn start_match(
     request: request::StartMatchRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    if !request.match_pair_list.is_array() {
+    let Value::Array(pairs) = request.match_pair_list else {
         return bad_request();
-    }
-    let args = json!({
-        "activityId": request.activity_id,
-        "matchPairList": request.match_pair_list,
-    });
-    admission(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::StartMatch,
-        args,
-    )
-    .await
+    };
+    admission(&ctx, now, request.activity_id, Admission::Match(pairs)).await
 }
 
 pub(crate) async fn query_match(
@@ -162,19 +120,7 @@ pub(crate) async fn query_match(
     request: request::QueryMatchRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    let need_leave = request.need_leave.unwrap_or(0);
-    if !matches!(need_leave, 0 | 1) {
-        return bad_request();
-    }
-    let args = json!({"activityId": request.activity_id, "needLeave": need_leave});
-    lobby_status(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        Action::QueryMatch,
-        args,
-    )
-    .await
+    lobby_status(&ctx, now, request.activity_id, Action::QueryMatch, request.need_leave == Some(1)).await
 }
 
 pub(crate) async fn battle_start(
@@ -244,8 +190,7 @@ pub(crate) async fn upload_client_log(
     let now = ctx.clock.server_time_seconds();
     let uid = ctx.uid.as_str();
     let state = ctx.state.as_ref();
-    if request.scene_id.is_empty() || request.scene_id.len() > 128 || request.data.trim().is_empty()
-    {
+    if request.data.trim().is_empty() {
         return bad_request();
     }
     let Some(sink) = &state.multiplay_client_logs else {
@@ -278,17 +223,23 @@ async fn command_fields(
     super::decode_reply(result, Some("无效的罗德岛防御协议分片响应"))
 }
 
-async fn admission(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    host: &str,
-    action: Action,
-    args: Value,
-) -> PlayerResponse {
+enum Admission {
+    Create { stage: String, position: i32, public: bool },
+    Join(String),
+    Match(Vec<Value>),
+}
+
+async fn admission(ctx: &PostContext<'_>, now: i64, activity: String, request: Admission) -> PlayerResponse {
+    let state = ctx.state.as_ref();
+    let uid = ctx.uid.as_str();
+    let action = match request {
+        Admission::Create { .. } => Action::CreateTeam,
+        Admission::Join(_) => Action::JoinTeam,
+        Admission::Match(_) => Action::StartMatch,
+    };
     let gateway = &state.multiplay;
     let policy = &state.multiplay_policy;
-    if args["activityId"] == dtnext_rules::multiplay::ID
+    if activity == dtnext_rules::multiplay::ID
         && (policy.close
             || policy.forbidden_for(uid, now) != 0
             || (policy.match_close && action == Action::StartMatch))
@@ -300,14 +251,15 @@ async fn admission(
         return json_value(fields);
     }
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
-        let Some(address) = gateway.address(host) else {
+        let Some(address) = gateway.address(ctx.host) else {
             return service_unavailable();
         };
         address
     } else {
         String::new()
     };
-    let mut fields = match command_fields(state, uid, now, action, args.clone()).await {
+    let args = json!({"activityId": activity});
+    let mut fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
@@ -320,21 +272,19 @@ async fn admission(
             let Some(eligible) = fields.remove("eligible") else {
                 return service_unavailable();
             };
-            let activity = args["activityId"].as_str().unwrap_or_default();
-            match action {
-                Action::CreateTeam => {
-                    let stage = args["stageId"].as_str().unwrap_or_default();
-                    if stage_eligible(&eligible[stage]) {
+            match request {
+                Admission::Create { stage, position, public } => {
+                    if stage_eligible(&eligible[&stage]) {
                         match room_command(
                             gateway,
                             RoomCommand::Create {
                                 uid: uid.to_owned(),
-                                activity: activity.to_owned(),
+                                activity,
                                 address,
                                 profile,
-                                stage: stage.to_owned(),
-                                position: args["pos"].as_i64().unwrap_or_default() as i32,
-                                public: args["isPublic"].as_i64() == Some(1),
+                                stage,
+                                position,
+                                public,
                             },
                         )
                         .await
@@ -346,12 +296,12 @@ async fn admission(
                         json!({"result": 3, "team": null})
                     }
                 }
-                Action::JoinTeam => match room_command(
+                Admission::Join(team) => match room_command(
                     gateway,
                     RoomCommand::Join {
                         uid: uid.to_owned(),
-                        activity: activity.to_owned(),
-                        team: args["teamId"].as_str().unwrap_or_default().to_owned(),
+                        activity,
+                        team,
                         profile,
                         eligible,
                     },
@@ -361,19 +311,11 @@ async fn admission(
                     Ok(packet) => packet,
                     Err(response) => return response,
                 },
-                Action::StartMatch => {
-                    let pairs: Vec<_> = args["matchPairList"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|pair| {
-                            matches!(pair["position"].as_i64(), Some(1 | 2))
-                                && pair["stage"]
-                                    .as_str()
-                                    .is_some_and(|stage| stage_eligible(&eligible[stage]))
-                        })
-                        .cloned()
-                        .collect();
+                Admission::Match(mut pairs) => {
+                    pairs.retain(|pair| {
+                        matches!(pair["position"].as_i64(), Some(1 | 2))
+                            && pair["stage"].as_str().is_some_and(|stage| stage_eligible(&eligible[stage]))
+                    });
                     if pairs.is_empty() {
                         json!({"result": 3})
                     } else {
@@ -381,7 +323,7 @@ async fn admission(
                             gateway,
                             RoomCommand::Queue {
                                 uid: uid.to_owned(),
-                                activity: activity.to_owned(),
+                                activity,
                                 address,
                                 profile,
                                 pairs: Value::Array(pairs),
@@ -394,7 +336,6 @@ async fn admission(
                         }
                     }
                 }
-                _ => return bad_request(),
             }
         }
         None => return service_unavailable(),
@@ -416,14 +357,15 @@ fn stage_eligible(stage: &Value) -> bool {
 }
 
 async fn lobby_status(
-    state: &ServerState,
-    uid: &str,
+    ctx: &PostContext<'_>,
     now: i64,
+    activity: String,
     action: Action,
-    args: Value,
+    leave: bool,
 ) -> PlayerResponse {
-    let activity = args["activityId"].as_str().unwrap_or_default().to_owned();
-    let leave = args["needLeave"].as_i64() == Some(1);
+    let state = ctx.state.as_ref();
+    let uid = ctx.uid.as_str();
+    let args = json!({"activityId": activity});
     let fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,

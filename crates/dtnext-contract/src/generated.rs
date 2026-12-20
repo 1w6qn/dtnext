@@ -9171,8 +9171,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
-                reward_id: crate::body::require_string("rewardId", body.required_string(&["rewardId"])?, true, None)?,
+                activity_id: body.required_string(&["activityId"])?,
+                reward_id: body.required_string(&["rewardId"])?,
             })
         }
     }
@@ -9190,9 +9190,9 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
-                good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                activity_id: body.required_string(&["activityId"])?,
+                good_id: body.required_string(&["goodId"])?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -9210,9 +9210,9 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
-                stage_id: crate::body::require_string("stageId", body.required_string(&["stageId"])?, true, None)?,
-                rune_id: crate::body::require_string("runeId", body.required_string(&["runeId"])?, true, None)?,
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                rune_id: body.required_string(&["runeId"])?,
             })
         }
     }
@@ -9228,7 +9228,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
+                activity_id: body.required_string(&["activityId"])?,
             })
         }
     }
@@ -9245,7 +9245,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: crate::body::require_string("activityId", body.required_string(&["activityId"])?, true, None)?,
+                activity_id: body.required_string(&["activityId"])?,
                 keys: body.string_list(&["keys"])?,
             })
         }
@@ -9456,7 +9456,7 @@ pub mod request {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
-                reward_count: crate::body::require_i64_in("rewardCount", body.required_i64(&["rewardCount"])?, Some(1i64), Some(2147483647i64))?,
+                reward_count: body.required_i64(&["rewardCount"])?,
             })
         }
     }
@@ -9817,9 +9817,9 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
-                good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                shop_id: body.required_string(&["shopId"])?,
+                good_id: body.required_string(&["goodId"])?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -9929,7 +9929,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
+                shop_id: body.required_string(&["shopId"])?,
             })
         }
     }
@@ -10522,7 +10522,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                music_id: crate::body::require_string("musicId", body.required_string(&["musicId"])?, true, Some(128usize))?,
+                music_id: body.required_string(&["musicId"])?,
             })
         }
     }
@@ -12070,7 +12070,7 @@ pub mod request {
     pub struct UpgradeSpecializedSkillUseItemRequest {
         pub char_inst_id: i64,
         pub item_id: String,
-        pub skill_index: Option<i64>,
+        pub skill_index: i64,
         pub inst_id: Option<String>,
     }
 
@@ -12082,7 +12082,7 @@ pub mod request {
             Ok(Self {
                 char_inst_id: body.required_i64(&["charInsId", "charInstId"])?,
                 item_id: body.required_string(&["itemId"])?,
-                skill_index: body.i64(&["skillIndex"])?,
+                skill_index: body.required_i64(&["skillIndex"])?,
                 inst_id: body.string_or_number(&["itemInsId", "instId"])?,
             })
         }
@@ -13257,7 +13257,7 @@ pub mod request {
 
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetThumbnailUrlRequest {
-        pub id_list: Option<Vec<String>>,
+        pub id_list: Vec<String>,
     }
 
     impl ArtMagazineGetThumbnailUrlRequest {
@@ -13266,7 +13266,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                id_list: body.project_string_list(&["idList"]),
+                id_list: body.required_string_list(&["idList"])?,
             })
         }
     }
@@ -14305,7 +14305,7 @@ pub mod request {
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.required_string(&["instId"])?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -14323,7 +14323,7 @@ pub mod request {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -14343,7 +14343,7 @@ pub mod request {
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.required_string(&["instId"])?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -14361,7 +14361,7 @@ pub mod request {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -15222,7 +15222,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(-2147483648i64), Some(2147483647i64))?,
+                count: body.required_i64(&["count"])?,
             })
         }
     }
@@ -18224,7 +18224,7 @@ pub mod request {
 
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChangePinnedSpecialOperatorRequest {
-        pub inst_id: Option<String>,
+        pub inst_id: String,
     }
 
     impl ChangePinnedSpecialOperatorRequest {
@@ -18233,7 +18233,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let mut body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                inst_id: body.string_or_number(&["instId"])?,
+                inst_id: body.required_string_or_integer(&["instId"])?,
             })
         }
     }
@@ -18288,8 +18288,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                month: crate::body::require_i64_in("month", body.required_i64(&["month"])?, Some(1i64), Some(12i64))?,
-                day: crate::body::require_i64_in("day", body.required_i64(&["day"])?, Some(1i64), Some(31i64))?,
+                month: body.required_i64(&["month"])?,
+                day: body.required_i64(&["day"])?,
             })
         }
     }
@@ -18626,7 +18626,7 @@ pub mod request {
     pub struct UseItemRequest {
         pub item_id: String,
         pub inst_id: Option<String>,
-        pub count: Option<i64>,
+        pub count: i64,
     }
 
     impl UseItemRequest {
@@ -18637,7 +18637,7 @@ pub mod request {
             Ok(Self {
                 item_id: body.required_string(&["itemId"])?,
                 inst_id: body.string_or_number(&["instId"])?,
-                count: crate::body::require_i64_in_opt("cnt", body.i64(&["cnt", "count"])?, Some(1i64), None)?,
+                count: body.required_i64(&["cnt", "count"])?,
             })
         }
     }

@@ -486,7 +486,6 @@ fn update_animals(ctx: &mut Context<'_>, request: &Value) -> Result<()> {
         return Ok(());
     };
     let animals = animals.as_array().context("无效的兽栏数据")?;
-    ensure!(animals.len() <= 4096, "兽栏数量超出范围");
     let mut positions = BTreeSet::new();
     let known: BTreeMap<_, _> = entries(&ctx.data["buildAnimalData"])
         .filter_map(|(id, row)| Some((row["enemyId"].as_str()?, (id, on(&row["isLegend"])))))
@@ -532,7 +531,6 @@ fn home_save(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let operations = request["operation"]
         .as_array()
         .context("缺少基地建造操作")?;
-    ensure!(operations.len() <= 4096, "基地建造操作过多");
     let min_level = number(&ctx.data["gameConst"]["basementMapUnlockLevel"]);
     ensure!(
         operations.is_empty() || number(&ctx.save["base"]["level"]) >= min_level,

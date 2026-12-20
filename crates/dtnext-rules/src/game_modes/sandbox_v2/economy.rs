@@ -241,9 +241,9 @@ fn number(value: &Value) -> i64 {
 }
 
 fn quantity(req: &Value, limit: i64) -> Result<i64> {
-    let count = number(&req["count"]);
-    ensure!((1..=limit).contains(&count), "invalid sandbox V2 quantity");
-    Ok(count)
+    req["count"].as_i64()
+        .filter(|count| (1..=limit).contains(count))
+        .context("invalid sandbox V2 quantity")
 }
 
 fn multiply(unit: i64, count: i64) -> Result<i64> {

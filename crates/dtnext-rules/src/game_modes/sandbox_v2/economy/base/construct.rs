@@ -38,10 +38,6 @@ pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &
     let ops = req["operation"]
         .as_array()
         .context("missing sandbox V2 construction operations")?;
-    ensure!(
-        ops.len() <= 1024,
-        "too many sandbox V2 construction operations"
-    );
     for op in ops {
         execute(ctx, &mut stage, op, kind)?;
     }

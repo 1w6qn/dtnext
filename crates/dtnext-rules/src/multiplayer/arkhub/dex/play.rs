@@ -222,7 +222,7 @@ pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, Rul
         .iter()
         .map(id)
         .collect::<Result<BTreeSet<_>, _>>()?;
-    if ids.is_empty() || ids.len() > 100 {
+    if ids.is_empty() {
         return Err(RuleError::bad_request("无效的奇象生物列表"));
     }
     for id in &ids {
@@ -460,11 +460,11 @@ pub(super) fn join_duel(
         selected.insert(npc_id);
         opponents.push(json!({"npcId": npc_id, "strategyId": strategy}));
     }
-    let index = args["squadIdx"].as_u64().unwrap_or_default();
+    let index = integer(args, "squadIdx")?;
     let members = dex
         .squads
         .iter()
-        .find(|squad| squad.squad_idx as u64 == index)
+        .find(|squad| squad.squad_idx as i64 == index)
         .into_iter()
         .flat_map(|squad| &squad.slot)
         .filter_map(|slot| dex.creatures.get(&slot.creature_unique_id))

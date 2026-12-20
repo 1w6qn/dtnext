@@ -5,6 +5,7 @@ use dtnext_rules_core::character::{
     assist_rarity_limit, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
     PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
+use dtnext_rules_core::squad::{slot_skill_index, slot_string};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -116,9 +117,6 @@ pub fn set_assist_char_list(
         if !seen.insert(inst_id) {
             return Err(RuleError::bad_request(format!("助战干员重复: {inst_id}")));
         }
-        if i32::try_from(inst_id).is_err() {
-            return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
-        }
         validate_assist_selection(state, package, object, &char, char_id)?;
         let limit = rarity_limit[slot];
         if limit >= 0 {
@@ -158,19 +156,6 @@ pub fn set_assist_char_list(
     Ok(AssistOutcome { count: seen.len() })
 }
 
-fn optional_selection_text<'a>(
-    selection: &'a Map<String, Value>,
-    field: &str,
-) -> Result<Option<&'a str>, RuleError> {
-    match selection.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok((!value.is_empty()).then_some(value.as_str())),
-        _ => Err(RuleError::bad_request(format!(
-            "{field} 必须是字符串或 null"
-        ))),
-    }
-}
-
 /// 不依赖干员当前在角色页选择的职业，按本次助战选项校验每个模板节点。
 fn validate_assist_selection(
     state: &mut PlayerState,
@@ -179,36 +164,14 @@ fn validate_assist_selection(
     char: &Map<String, Value>,
     char_id: &str,
 ) -> Result<(), RuleError> {
-    let current_template = optional_selection_text(selection, "currentTmpl")?;
+    let current_template = slot_string(selection, "currentTmpl")?;
     let saved_templates = char.get("tmpl").and_then(Value::as_object);
     let requested_templates = match selection.get("tmpl") {
         None | Some(Value::Null) => None,
         Some(Value::Object(templates)) => Some(templates),
         _ => return Err(RuleError::bad_request("助战 tmpl 必须是对象或 null")),
     };
-    let validate_template = |template: &str| -> Result<(), RuleError> {
-        if let Some(package) = package {
-            let legal = package
-                .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
-                .and_then(|record| record.list("TmplIds"))
-                .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(template)));
-            if !legal {
-                return Err(RuleError::bad_request(format!(
-                    "助战职业模板不属于干员: {template}"
-                )));
-            }
-        }
-        if !saved_templates
-            .is_some_and(|templates| templates.get(template).is_some_and(Value::is_object))
-        {
-            return Err(RuleError::bad_request(format!(
-                "未拥有助战职业模板: {template}"
-            )));
-        }
-        Ok(())
-    };
     if let Some(template) = current_template {
-        validate_template(template)?;
         if let Some(package) = package {
             if !dtnext_rules_core::character::template_unlocked(state, package, template) {
                 return Err(RuleError::bad_request(format!(
@@ -222,14 +185,24 @@ fn validate_assist_selection(
     }
     if let Some(templates) = requested_templates {
         for (template, options) in templates {
-            validate_template(template)?;
+            if let Some(package) = package {
+                let legal = package
+                    .record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+                    .and_then(|record| record.list("TmplIds"))
+                    .is_some_and(|ids| (0..ids.len()).any(|index| ids.str(index) == Some(template)));
+                if !legal {
+                    return Err(RuleError::bad_request(format!(
+                        "助战职业模板不属于干员: {template}"
+                    )));
+                }
+            }
             let options = options
                 .as_object()
                 .ok_or_else(|| RuleError::bad_request("助战职业选项必须是对象"))?;
             let profile = saved_templates
                 .and_then(|saved| saved.get(template))
                 .and_then(Value::as_object)
-                .ok_or_else(|| RuleError::bad_request("助战职业记录不存在"))?;
+                .ok_or_else(|| RuleError::bad_request(format!("未拥有助战职业模板: {template}")))?;
             validate_assist_options(package, options, char, profile, char_id, template)?;
         }
     }
@@ -252,14 +225,7 @@ fn validate_assist_options(
     char_id: &str,
     template: &str,
 ) -> Result<(), RuleError> {
-    // 原生 int 字段省略时默认 0；-1 沿用客户端“未选择技能”的哨兵值。
-    let skill_index = match options.get("skillIndex") {
-        None => 0,
-        Some(value) => value
-            .as_i64()
-            .filter(|index| i32::try_from(*index).is_ok())
-            .ok_or_else(|| RuleError::bad_request("助战 skillIndex 必须是客户端整数"))?,
-    };
+    let skill_index = slot_skill_index(options)?;
     if skill_index < -1 {
         return Err(RuleError::bad_request("助战技能下标无效"));
     }
@@ -301,7 +267,7 @@ fn validate_assist_options(
             }
         }
     }
-    if let Some(equip_id) = optional_selection_text(options, "currentEquip")? {
+    if let Some(equip_id) = slot_string(options, "currentEquip")? {
         let equip = profile.get("equip").and_then(|equips| equips.get(equip_id));
         if !equip.is_some_and(|equip| equip.get("locked").and_then(Value::as_i64) == Some(0)) {
             return Err(RuleError::bad_request("助战模组未拥有或尚未解锁"));
@@ -358,10 +324,6 @@ pub fn set_card_show_medals(
     package: Option<&Package>,
     choices: &[MedalBoardChoice],
 ) -> Result<(), RuleError> {
-    // 限制工作量，不把这个服务端边界视为客户端的 UI 上限。
-    if choices.len() > 32 {
-        return Err(RuleError::bad_request("名片勋章展示项过多"));
-    }
     let mut list = Vec::with_capacity(choices.len());
     let mut first = json!({ "type":"EMPTY", "custom":null, "template":"", "templateMedalList":[] });
     for (i, entry) in choices.iter().enumerate() {

@@ -79,11 +79,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "source": "client"
         }
       ]
     },
@@ -130,11 +126,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "source": "client"
         }
       ]
     },
@@ -190,11 +182,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "source": "client"
         }
       ]
     },
@@ -241,11 +229,7 @@
           ],
           "ty": "i64",
           "required": true,
-          "source": "client",
-          "check": {
-            "min": 1,
-            "max": 2147483647
-          }
+          "source": "client"
         }
       ]
     },

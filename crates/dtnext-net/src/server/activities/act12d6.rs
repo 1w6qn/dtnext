@@ -56,24 +56,10 @@ crate::bindings::player_commands! {
         activity_id: "act12d6".to_owned(),
         command: Act12D6Command::BuyGoods { select: req.select },
     };
-}
-
-pub(crate) async fn select_reward(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeSelectRewardRequest,
-) -> PlayerResponse {
-    if !req.select.is_array() {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::SelectReward { select: req.select },
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
+    select_reward(req: request::RoguelikeSelectRewardRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::SelectReward { select: req.select },
+    };
     select_choice(req: request::RoguelikeSelectChoiceRequest) => Act12D6 {
         activity_id: "act12d6".to_owned(),
         command: Act12D6Command::SelectChoice { choice: req.choice },
@@ -105,9 +91,6 @@ pub(crate) async fn battle_start(
     let (Some((x, y)), Some(stage_id)) = (node_position(&req.to), req.stage_id) else {
         return bad_request();
     };
-    if !req.squad.is_null() && !req.squad.is_object() {
-        return bad_request();
-    }
     ctx.player()
         .execute(Act12D6 {
             activity_id: "act12d6".to_owned(),
@@ -116,23 +99,15 @@ pub(crate) async fn battle_start(
         .await
 }
 
-pub(crate) async fn battle_end(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeFinishBattleRequest,
-) -> PlayerResponse {
-    if !req.battle_data.is_object() {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::BattleEnd {
-                data: req.data,
-                battle_data: req.battle_data,
-                battle_log: req.battle_log,
-            },
-        })
-        .await
+crate::bindings::player_commands! {
+    battle_end(req: request::RoguelikeFinishBattleRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::BattleEnd {
+            data: req.data,
+            battle_data: req.battle_data,
+            battle_log: req.battle_log,
+        },
+    };
 }
 
 fn node_position(to: &Value) -> Option<(i64, i64)> {
