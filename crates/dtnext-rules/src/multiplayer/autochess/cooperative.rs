@@ -3144,3 +3144,163 @@ fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
         assert!(!enemy.token);
     }
 }
+
+// A bounded opening planner for the disabled independent-seat experiment.
+// Invoke only on a test room, where the caller has identified a separate AI seat.
+#[cfg(feature = "stronghold-npc-lab")]
+impl Room {
+    pub fn lab_prepare_opening_piece(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+        now: i64,
+        deployment_cells: &[i32],
+    ) -> Result<Option<(crate::autochess::economy::Character, crate::autochess::economy::Position)>, RuleError> {
+        let index = self.index(uid)?;
+        let seat = &self.seats[index];
+        let economy = &seat.run.economy;
+        let season = self.template().season(data)?;
+        // Intentionally handle only the first unit. Do not replace a token-bearing
+        // layout with a partial character-only snapshot, or guess about merges.
+        if self.phase != RoomPhase::Preparation || uid == self.owner_uid || !seat.alive()
+            || seat.ready || self.deadline <= now || data.is_legacy()
+            || !economy.characters.is_empty() || !economy.overflow_character_rewards.is_empty()
+            || economy.deployment_count() > 0 || economy.max_deployment(season) == 0
+        {
+            return Ok(None);
+        }
+        // The caller supplies terrain-compatible cells from the sealed field plan;
+        // the existing board still owns bounds and the usual placement checks.
+        let Some(cell) = deployment_cells.iter().copied()
+            .find(|cell| economy.board_cells.battlefield.contains(cell))
+        else {
+            return Ok(None);
+        };
+        let Some(offer) = economy.goods.values()
+            .filter(|offer| offer.price >= 0 && offer.price <= economy.coin
+                && season["charShopChessDatas"][&offer.chess_id].is_object()
+                && season["diyChessDict"][&offer.chess_id].is_null())
+            .min_by_key(|offer| (offer.price, offer.slot_id))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+
+        let mut args = json!({
+            "serverId": seat.run.scene_id,
+            "serverToken": seat.run.scene_token,
+            "slotId": offer.slot_id,
+            "isSpecial": false,
+        });
+        self.socket(state, package, data, uid, now, "shopBuy", &args)?;
+        let economy = &self.seats[index].run.economy;
+        let unit = economy.characters.values().find(|unit| unit.chess_id == offer.chess_id)
+            .ok_or_else(|| RuleError::internal("opening purchase did not enter the seat reserve"))?
+            .clone();
+        let pose = crate::autochess::economy::Position {
+            inst_id: unit.inst_id, position: cell, direction: 0, chess_type: offer.chess_type,
+        };
+        args["positions"] = json!([pose]);
+        args["deployCount"] = json!(1);
+        self.socket(state, package, data, uid, now, "changePosition", &args)?;
+        let placed = *self.seats[index].run.economy.positions.get(&unit.inst_id)
+            .filter(|position| position.position == cell)
+            .ok_or_else(|| RuleError::internal("opening purchase did not reach the selected cell"))?;
+        Ok(Some((unit, placed)))
+    }
+}
+
+
+#[cfg(feature = "stronghold-npc-lab")]
+#[test]
+#[ignore = "requires the installed regulation package"]
+fn independent_opening_piece_uses_room_rules() {
+    let package = Package::open(std::env::var_os("DTNEXT_ASSIST_TEST_PACKAGE").unwrap()).unwrap();
+    let data = AutoChessData::load(&package).unwrap();
+    let now = 1_797_616_273;
+    let (activity, version) = data.active_version(now).unwrap();
+    let season = data.season(activity, version).unwrap();
+    let mode_id = "mode_multi_normal";
+    let make_seat = |uid: &str| {
+        let mut state = PlayerState::default_minimal();
+        super::super::chess_pool::sync(&mut state, &package, &data, activity, version).unwrap();
+        let run = compose_run(
+            &mut state, &package, &data, uid, now, activity, version, season,
+            &season["modeDataDict"][mode_id],
+            &json!({"modeId": mode_id, "serverAddress": "127.0.0.1:1"}),
+            RunIdentity {
+                seed: 13,
+                team_id: "test-team".into(),
+                team_token: "test-team-unused".into(),
+                scene_id: format!("test-scene-{uid}"),
+                scene_token: format!("test-scene-token-{uid}"),
+                battle_id: format!("test-battle-{uid}"),
+            },
+            true,
+        ).unwrap();
+        Seat::new(run, false, 0)
+    };
+    let mut room = Room {
+        seed: 13,
+        owner_uid: "fixture-human".into(),
+        phase: RoomPhase::Loading,
+        deadline: now + 45,
+        auto_match: false,
+        match_range: 0,
+        match_open: false,
+        revision: 0,
+        strategy_cursor: 0,
+        seats: vec![make_seat("fixture-human"), make_seat("fixture-npc")],
+        boss: None,
+        help: None,
+        pending_protection: BTreeMap::new(),
+        pending_beacon_gifts: Vec::new(),
+        delivered_beacon_gifts: Vec::new(),
+        special_queue: None,
+        disbanded: false,
+        chats: VecDeque::new(),
+        first_leave: None,
+        matched: false,
+        combat_limits: BTreeMap::from([(1, 45)]),
+        boss_started_at: 0,
+    };
+    room.prepare_round(&data, now).unwrap();
+    assert!(room.phase == RoomPhase::Preparation);
+    let mut state = PlayerState::default_minimal();
+    room.seats[0].ready = true;
+    let human = serde_json::to_value(&room.seats[0]).unwrap();
+    let bot = &room.seats[1].run.economy;
+    assert!(bot.characters.is_empty());
+    let coin_before = bot.coin;
+    let offers = bot.goods.clone();
+    let cell = *bot.board_cells.battlefield.first().unwrap();
+    assert!(room.lab_prepare_opening_piece(&mut state, &package, &data, "fixture-human", now, &[cell]).unwrap().is_none());
+    assert!(room.lab_prepare_opening_piece(&mut state, &package, &data, "fixture-npc", now, &[-999]).unwrap().is_none());
+    assert_eq!(room.seats[1].run.economy.coin, coin_before);
+    let (unit, pose) = room.lab_prepare_opening_piece(&mut state, &package, &data, "fixture-npc", now, &[cell]).unwrap().unwrap();
+    let bot = &room.seats[1].run.economy;
+    let offer = offers.values()
+        .find(|offer| offer.chess_id == unit.chess_id && !bot.goods.contains_key(&offer.slot_id))
+        .unwrap();
+    assert_eq!(bot.coin, coin_before - offer.price);
+    assert_eq!(pose.inst_id, unit.inst_id);
+    assert_eq!(pose.position, cell);
+    assert_eq!(bot.deployment_count(), 1);
+    assert_eq!(serde_json::to_value(&room.seats[0]).unwrap(), human);
+    let normal = season["chessNormalIdLookupDict"][&unit.chess_id].as_str().unwrap_or(&unit.chess_id);
+    Room::refresh_character_stock(&mut room.seats, 0, season);
+    assert_eq!(room.seats[0].run.economy.shared_character_copies().get(normal), Some(&1));
+    assert_eq!(serde_json::to_value(&room.seats[0]).unwrap(), human);
+
+    // Check the shared-pool observer with a separate fixture DIY instance.
+    let diy_id = season["diyChessDict"].as_object().unwrap().keys().next().unwrap();
+    let mut diy = unit.clone();
+    diy.inst_id = i32::MAX;
+    diy.chess_id.clone_from(diy_id);
+    room.seats[1].run.economy.characters.insert(diy.inst_id, diy);
+    Room::refresh_character_stock(&mut room.seats, 0, season);
+    assert!(!room.seats[0].run.economy.shared_character_copies().contains_key(diy_id));
+    assert!(room.lab_prepare_opening_piece(&mut state, &package, &data, "fixture-npc", now, &[cell]).unwrap().is_none());
+}

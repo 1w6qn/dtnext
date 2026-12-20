@@ -337,6 +337,11 @@ impl Economy {
         self.other_character_copies = counts;
     }
 
+    #[cfg(all(test, feature = "stronghold-npc-lab"))]
+    pub(super) fn shared_character_copies(&self) -> &BTreeMap<String, usize> {
+        &self.other_character_copies
+    }
+
     pub(super) fn count_characters(&self, season: &Value, counts: &mut BTreeMap<String, usize>) {
         let held = self.characters.values().map(|unit| &unit.chess_id);
         for id in held.chain(&self.overflow_character_rewards) {
