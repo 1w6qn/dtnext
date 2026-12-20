@@ -353,6 +353,7 @@ fn maxed_seed(
         &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
     )?;
     progress::seed_stage_access(&mut state, package, now)?;
+    crate::training_ground::seed_template_completion(&mut state, package, now)?;
     base::seed(&mut state, package, base_ready_at)?;
     modes::seed_standard_access(&mut state, package, now)?;
     advanced_completion::seed(&mut state, package, now)?;

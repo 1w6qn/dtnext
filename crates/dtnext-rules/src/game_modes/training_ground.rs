@@ -181,6 +181,78 @@ fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
     value.get_mut(key).expect("child just ensured")
 }
 
+/// Materialize the authored training curriculum in an explicitly generated
+/// full test template. This is not a battle settlement or a runtime backfill.
+/// Each stage uses the normal first-clear grant and native PlayerTrainingCamp row.
+pub(crate) fn seed_template_completion(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let tables = TrainingGroundTables::load(package);
+    if tables.stages.is_empty() || !entry_unlocked(state, &tables) {
+        return Ok(());
+    }
+    let Some(reward) = tables.reward() else {
+        return Ok(());
+    };
+    let mut draft = state.fork();
+    let mut root = partition(&mut draft);
+    for id in tables.stages.keys() {
+        if stage_cleared(&root, id) {
+            continue;
+        }
+        if grant_first_clear_reward(&mut draft, now, reward)?.is_empty() {
+            return Err(RuleError::internal("训练场模板的首通奖励未实际发放"));
+        }
+        record_first_clear(&mut root, id, now);
+    }
+    store(&mut draft, root)?;
+    *state = draft;
+    Ok(())
+}
+
+fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> bool {
+    let unlock_stage = tables.unlock_stage_id();
+    unlock_stage.is_empty()
+        || state
+            .get_i64(&["dungeon", "stages", unlock_stage, "state"])
+            .is_some_and(|value| value >= 2)
+}
+
+fn stage_cleared(root: &Value, stage_id: &str) -> bool {
+    root.get("stages")
+        .and_then(|value| value.get(stage_id))
+        .and_then(|value| value.get("state"))
+        .and_then(Value::as_i64)
+        == Some(CLEARED_STATE)
+}
+
+fn record_first_clear(root: &mut Value, stage_id: &str, now: i64) {
+    let stages = ensure_object_child(root, "stages");
+    if let Some(map) = stages.as_object_mut() {
+        map.insert(
+            stage_id.to_string(),
+            json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
+        );
+    }
+}
+
+fn grant_first_clear_reward(
+    draft: &mut PlayerState,
+    now: i64,
+    reward: &RewardBundle,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    // A clamped balance must not be counted as a complete first-clear grant.
+    if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
+        let held = draft.get_i64(&["status", field]).unwrap_or(0);
+        if held.checked_add(reward.count).is_none() {
+            return Err(RuleError::bad_request("训练场奖励超过余额上限"));
+        }
+    }
+    grant_rewards(draft, None, now, std::slice::from_ref(reward))
+}
+
 fn write_pending(
     state: &mut PlayerState,
     now: i64,
@@ -206,12 +278,11 @@ pub fn battle_start(
     battle_id: &str,
 ) -> Result<TrainingGroundStart, RuleError> {
     let requested = stage_id.unwrap_or("").trim();
-    let unlock_stage = tables.unlock_stage_id();
-    let unlocked = unlock_stage.is_empty()
-        || state
-            .get_i64(&["dungeon", "stages", unlock_stage, "state"])
-            .is_some_and(|value| value >= 2);
-    if requested.is_empty() || !tables.has_stage(requested) || !unlocked || battle_id.is_empty() {
+    if requested.is_empty()
+        || !tables.has_stage(requested)
+        || !entry_unlocked(state, tables)
+        || battle_id.is_empty()
+    {
         return Ok(TrainingGroundStart {
             result: 1,
             battle_id: String::new(),
@@ -283,44 +354,22 @@ pub fn battle_finish(
         return Ok(TrainingGroundFinish::default());
     }
     let mut root = partition(state);
-    let previous = root
-        .get("stages")
-        .and_then(|value| value.get(&stage_id))
-        .and_then(|value| value.get("state"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let first = complete_state.is_some_and(|value| value >= 2) && previous != CLEARED_STATE;
-    let rewards = if first {
-        let Some(reward) = tables.reward().cloned() else {
+    let first = complete_state.is_some_and(|value| value >= 2) && !stage_cleared(&root, &stage_id);
+    let mut draft = state.fork();
+    let items = if first {
+        let Some(reward) = tables.reward() else {
             return Ok(TrainingGroundFinish::default());
         };
-        vec![reward]
+        grant_first_clear_reward(&mut draft, now, reward)?
     } else {
         Vec::new()
     };
-    // 首通不能把超出整数余额上限的奖励当作足额发放并消费凭证。
-    for reward in &rewards {
-        if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
-            let held = state.get_i64(&["status", field]).unwrap_or(0);
-            if held.checked_add(reward.count).is_none() {
-                return Err(RuleError::bad_request("训练场奖励超过余额上限"));
-            }
-        }
-    }
-    let mut draft = state.fork();
-    let items = grant_rewards(&mut draft, None, now, &rewards)?;
     // 管道未实际发货时不吞首通；例如内容包改为需要额外上下文的奖励类型。
     if first && items.is_empty() {
         return Ok(TrainingGroundFinish::default());
     }
     if first {
-        let stages = ensure_object_child(&mut root, "stages");
-        if let Some(map) = stages.as_object_mut() {
-            map.insert(
-                stage_id.clone(),
-                json!({ "stageId": stage_id, "state": CLEARED_STATE, "rts": now }),
-            );
-        }
+        record_first_clear(&mut root, &stage_id, now);
         store(&mut draft, root)?;
     }
     ext_remove(&mut draft, &["trainingGround", PENDING_BATTLE])?;
@@ -360,4 +409,60 @@ pub fn battle_finish_replay(
     }
     *state = draft;
     Ok(())
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.8.01 data"]
+    fn maxed_template_training_ground_projects_authored_first_clears_once() -> Result<(), RuleError> {
+        let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package");
+        let package = Package::open(path)?;
+        let now = 1_797_744_000;
+        let tables = TrainingGroundTables::load(&package);
+        let reward = tables.reward().expect("native reward");
+        assert_eq!(tables.stage_count(), 7);
+        assert_eq!((reward.id.as_str(), reward.count), ("4003", 200));
+        let field = dtnext_rules_core::item::status_field(&reward.item_type).unwrap();
+
+        let mut ordinary = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now)?;
+        let ordinary_balance = ordinary.get_i64(&["status", field]);
+        seed_template_completion(&mut ordinary, &package, now)?;
+        assert_eq!(ordinary.get_i64(&["status", field]), ordinary_balance);
+        assert_ne!(
+            ordinary.get_i64(&[PARTITION, "stages", "ch_6", "state"]),
+            Some(CLEARED_STATE)
+        );
+
+        let mut full = crate::save_template(crate::SaveTemplate::Maxed, Some(&package), now)?;
+        let mut bytes = Vec::new();
+        full.write_client_user_into(&mut bytes);
+        let user: Value = serde_json::from_slice(&bytes).unwrap();
+        let stages = user[PARTITION]["stages"].as_object().expect("client stages");
+        assert_eq!(stages.len(), tables.stage_count());
+        for id in tables.stages.keys() {
+            assert_eq!(stages[id], json!({"stageId": id, "state": CLEARED_STATE, "rts": now}));
+        }
+        assert!(ext_get(&mut full, &[PARTITION, PENDING_BATTLE]).is_none());
+        let old_balance = full.get_i64(&["status", field]).unwrap();
+        seed_template_completion(&mut full, &package, now + 1)?;
+        assert_eq!(full.get_i64(&["status", field]), Some(old_balance));
+        assert_eq!(full.get_i64(&[PARTITION, "stages", "ch_6", "rts"]), Some(now));
+
+        // Filling an ordinary missing claim in an isolated already-unlocked state
+        // increments the exact normal currency rather than only showing a marker.
+        let mut partial = full.fork();
+        let mut partial_root = partition(&mut partial);
+        ensure_object_child(&mut partial_root, "stages")
+            .as_object_mut().unwrap().remove("ch_6");
+        store(&mut partial, partial_root)?;
+        seed_template_completion(&mut partial, &package, now + 2)?;
+        assert_eq!(partial.get_i64(&["status", field]), Some(old_balance + reward.count));
+        assert_eq!(partial.get_i64(&[PARTITION, "stages", "ch_6", "state"]), Some(CLEARED_STATE));
+        assert_eq!(partial.get_i64(&[PARTITION, "stages", "ch_6", "rts"]), Some(now + 2));
+        assert_eq!(partial.get_i64(&[PARTITION, "stages", "ch_7", "rts"]), Some(now));
+        Ok(())
+    }
 }
