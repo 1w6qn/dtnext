@@ -122,14 +122,40 @@ local function snapshot(c)
   if #brief>0 then s.preview=table.concat(brief,'  ·  ') end
   return s
 end
+local function clearStronghold(self)
+  self.activeRound=nil;self.activeSeat=nil;self.nextLive=nil;self.data=nil;self.error=nil
+end
 function M:enable() self.enabled=true;self.error=nil end
 function M:disable()
-  self.enabled=false;self.controller=nil;self.data=nil;self.untilTime=nil
+  self.enabled=false;self.controller=nil;self.untilTime=nil;self.captured=false
+  clearStronghold(self)
 end
 function M:update()
   local c=B.context()
   if self.controller~=c then
-    self.controller=c;self.data=nil;self.untilTime=nil;self.captured=false
+    self.controller=c;self.untilTime=nil;self.captured=false
+    clearStronghold(self)
+  end
+  if get(c,'isAutoChessMode')==true then
+    local source=DTNEXT_STRONGHOLD_SOURCE
+    local round,seat
+    if source then round,seat=source.ownBattleRound(c) end
+    self.untilTime=nil
+    if not round then clearStronghold(self);return end
+    if round~=self.activeRound or seat~=self.activeSeat then
+      clearStronghold(self);self.activeRound=round;self.activeSeat=seat
+    end
+    if get(c,'isPlaying')~=true then return end
+    local now=B.clock()
+    if now<(self.nextLive or 0) then return end
+    self.nextLive=now+.35
+    local ok,value=pcall(function() prepare();return snapshot(c) end)
+    if not ok then
+      self.data=nil;self.error='未能读取本回合的原生增益';return
+    end
+    value.live=true;value.round=round;value.seat=seat
+    self.data=value;self.error=nil
+    return
   end
   local finished=c and get(c,'isFinished')==true
   if finished then self.captured=false;self.data=nil end

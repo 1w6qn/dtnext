@@ -455,11 +455,32 @@ function H:buffs(ctx,bar)
   local p=plugin('battle-buffs')
   local data=get(p,'enabled') and get(p,'controller')==ctx.c and get(p,'data') or nil
   local wanted=self.wanted.quickBuffs
-  if not wanted and not (data and num(get(p,'untilTime',0))>B.clock()) then return end
+  local live=ctx.kind=='stronghold'
+  if live then
+    local source=DTNEXT_STRONGHOLD_SOURCE
+    local round,seat
+    if source then round,seat=source.ownBattleRound(ctx.c) end
+    if not round then return end
+    if data and (not data.live or data.round~=round or data.seat~=seat) then data=nil end
+    if self.buffScopeRound~=round or self.buffScopeSeat~=seat then
+      self.buffScopeRound,self.buffScopeSeat=round,seat
+      self.buffOffset=0
+    end
+    if not wanted then
+      local title=data and ('本场增益 '..#(data.rows or {})) or '本场增益'
+      local actions={{title,function() self:toggle('quickBuffs') end}}
+      local opt={w=118,where={'right-below','below','left','right'},state=data and 'live' or 'normal'}
+      if self:dock(ctx,'combat-buffs',bar,{},actions,opt) then return end
+      if ctx.round~=bar and self:dock(ctx,'combat-buffs',ctx.round,{},actions,opt) then return end
+      if ctx.info~=bar then self:dock(ctx,'combat-buffs',ctx.info,{},actions,opt) end
+      return
+    end
+  elseif not wanted and not (data and num(get(p,'untilTime',0))>B.clock()) then return end
   local rows,actions={},{}
   if data then
     local n=data.counts or {}
-    rows[1]=string.format('%s  词条 %d  ·  编队 %d  ·  在场 %d',data.late and '增益（较晚采样）' or '入场增益',
+    local title=live and ('R'..data.round..' 本场增益') or (data.late and '增益（较晚采样）' or '入场增益')
+    rows[1]=string.format('%s  词条 %d  ·  编队 %d  ·  在场 %d',title,
       num(n.global),num(n.card),num(n.unit))
     if #(data.issues or {})>0 then rows[1]=rows[1]..' · 部分' end
     local effects=data.rows or {}
@@ -484,14 +505,18 @@ function H:buffs(ctx,bar)
       if count>3 then actions[2]={'下一组',function() self.buffOffset=(offset+3)% (math.ceil(count/3)*3) end} end
     elseif data.preview then rows[2]=data.preview end
   else
-    rows[1]=get(p,'error') and '入场增益不可用' or (get(p,'enabled') and '等待下次入场采样' or '入场增益未启用')
-    if wanted and p and not get(p,'enabled') then actions[1]={'启用',function() self:enableChild('buffsEnabled') end} end
+    local title=live and '本场增益' or '入场增益'
+    rows[1]=get(p,'error') or (get(p,'enabled') and (live and '等待读取本场增益' or '等待下次入场采样') or title..'未启用')
+    if wanted and (p or live) and not get(p,'enabled') then actions[1]={'启用',function() self:enableChild('buffsEnabled') end} end
   end
   if not wanted then rows[1]=rows[1]..self:key('quickBuffs') end
   if wanted or self.M.touchEnabled then
     actions[#actions+1]={wanted and '收起' or '增益',function() self:toggle('quickBuffs') end}
   end
-  self:dock(ctx,'combat-buffs',bar,rows,actions,{w=wanted and 370 or 318,where={'right-below','right','above'},state=data and 'live' or 'normal'})
+  local opt={w=wanted and 370 or 318,where={'right-below','right','above'},state=data and 'live' or 'normal'}
+  if self:dock(ctx,'combat-buffs',bar,rows,actions,opt) or not live then return end
+  if ctx.round~=bar and self:dock(ctx,'combat-buffs',ctx.round,rows,actions,opt) then return end
+  if ctx.info~=bar then self:dock(ctx,'combat-buffs',ctx.info,rows,actions,opt) end
 end
 local function controlScope(ctx)
   if ctx.kind~='battle' or not B.controlScope then return false,false,'当前模式只读，无法逐帧、调速或保存' end

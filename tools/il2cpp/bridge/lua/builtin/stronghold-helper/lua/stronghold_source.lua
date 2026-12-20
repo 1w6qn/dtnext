@@ -78,6 +78,26 @@ function S.localSession()
   return Context.syncedService()~=nil
 end
 
+-- The Stronghold controller persists between rounds. Use the actual native
+-- round and viewed seat, not controller identity or the generic battle timer.
+function S.ownBattleRound(c)
+  if get(c,'isAutoChessMode')~=true
+    or get(c,'isFinished')~=false then return end
+  local ok,view=pcall(function()
+    if Context.localSession() then return S.context() end
+  end)
+  if not ok or not view or view.controller~=c then return end
+  local center=view.center
+  local own=optionalNumber(center,'selfPlayerIndex')
+  local round=optionalNumber(center,'currentRound')
+  if not own or own<0 or own%1~=0 or own~=optionalNumber(center,'playerViewIndex')
+    or not round or round<1 or round%1~=0
+    or get(center,'inObMode')~=false or get(center,'isMultiPlayerHelp')~=false
+    or get(view.phase,'inSelfBattleState')~=true
+    or get(get(center,'battleStatus'),'battleFinished')~=false then return end
+  return round,own
+end
+
 -- Resolve ordinary/boss rounds using the native mode's actual turn table.
 -- Round numbers and enemy types alone cannot distinguish a boss round.
 local function ordinaryTurns(center)

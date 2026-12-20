@@ -59,7 +59,7 @@ function DTNEXT_UI_BATTLE_BUFFS(M,U,C,pages)
           local p=plugin()
           if not p or not p.data then error('还没有战斗快照',0) end
           CS.UnityEngine.GUIUtility.systemCopyBuffer=DTNEXT_BATTLE.json(p.data)
-          M.buffMessage='已复制全部入场效果'
+          M.buffMessage=p.data.live and '已复制本场增益采样' or '已复制全部入场效果'
         end),
       }
     end,
@@ -72,9 +72,9 @@ function DTNEXT_UI_BATTLE_BUFFS(M,U,C,pages)
       M.buffOffset=math.min(M.buffOffset,(maxPage-1)*perPage)
       local summary
       if data then
-        summary=string.format('%s | %s | %d 项 | %d/%d 页%s%s',((p and (not p.controller or not DTNEXT_BATTLE.get(p.controller,'isPlaying') or DTNEXT_BATTLE.get(p.controller,'isFinished'))) and '上次采样 · ' or '')..(data.stageId or '本场战斗'),
+        summary=string.format('%s | %s | %d 项 | %d/%d 页%s%s',((p and (not p.controller or not DTNEXT_BATTLE.get(p.controller,'isPlaying') or DTNEXT_BATTLE.get(p.controller,'isFinished'))) and '上次采样 · ' or '')..(data.live and ('R'..data.round..' 本场增益') or (data.stageId or '本场战斗')),
           groupNames[M.buffFilter],#rows,M.buffOffset/perPage+1,maxPage,
-          data.late and ' | 较晚采样' or '',#data.issues>0 and ' | 部分数据未读取' or '')
+          not data.live and data.late and ' | 较晚采样' or '',#data.issues>0 and ' | 部分数据未读取' or '')
       elseif p and p.enabled then summary='等待进入战斗'
       else summary='请先启用战斗辅助和入场增益' end
       U.text(M.buffSummary,C.compact(M.buffMessage or (p and p.error) or summary,100))
