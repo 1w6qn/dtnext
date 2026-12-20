@@ -10,9 +10,7 @@ use crate::RuleError;
 
 mod reservation;
 
-pub fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool {
-    reservation::exists(state, slot)
-}
+pub use reservation::has_manufacture_reservation;
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
@@ -716,7 +714,7 @@ fn reset_room_after_settle(
     set_field(state, slot_id, "remainSolutionCnt", 0)?;
     set_field(state, slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, slot_id, 0.0)?;
-    if reservation::exists(state, slot_id) {
+    if has_manufacture_reservation(state, slot_id) {
         reservation::clear(state, slot_id)?;
     }
     Ok(false)
@@ -773,7 +771,7 @@ fn change_manufacture_plan(
     let cancel = target_formula_id.is_empty() && solution_count == 0;
     let count = solution_count.clamp(0, input_capacity.max(1));
     let same = state.get_str(&path(room_slot_id, "formulaId")).as_deref() == Some(target_formula_id);
-    let had_prepaid = reservation::exists(state, room_slot_id);
+    let had_prepaid = has_manufacture_reservation(state, room_slot_id);
     let target = if cancel {
         None
     } else {

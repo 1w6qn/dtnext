@@ -4,7 +4,8 @@ pub(crate) mod content;
 pub(crate) mod economy;
 mod objectives;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
 
 use content::{Activity, TYPE};
@@ -273,7 +274,7 @@ pub fn apply(
                     .and_then(|i| activity.daily_rewards.get(i))
                     .ok_or_else(|| RuleError::internal("工坊赠品档位无效"))?;
                 outcome.rewards =
-                    state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?
+                    grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
                         .reward_items;
                 state.set_i64(&path, 0)?;
             }
@@ -312,14 +313,14 @@ pub fn apply(
                 COMPLETE => {}
                 CAN_SUBMIT => {
                     outcome.rewards =
-                        state.grant_rewards_with_chars(package, now, &definition.rewards)?
+                        grant_rewards_with_chars(state, package, now, &definition.rewards)?
                             .reward_items;
                     set_task(state, id, task, COMPLETE)?;
                     let unlocked = update_unlocks(state, id, &activity)?;
                     if !unlocked.is_empty() {
                         outcome.push.push(json!({"path": "act42sideUnlock", "payload": {"actId": id, "unlockList": unlocked}}));
                     }
-                    state.settle_activity_medals(package, now, ActivityScope::Gunsmith)?;
+                    settle_activity_medals(state, package, now, ActivityScope::Gunsmith)?;
                 }
                 _ => return Err(RuleError::bad_request("工坊订单目标尚未完成")),
             }

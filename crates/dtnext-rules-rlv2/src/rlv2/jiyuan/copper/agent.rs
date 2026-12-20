@@ -13,7 +13,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     event: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    if !crate::rlv2::blackstream_mechanics::has_relic(current, BAND) {
+    if !has_relic(current, BAND) {
         return Ok(());
     }
     let (field, mask) = if crate::rlv2::portal::is_sky_zone(current, zone) {
@@ -75,7 +75,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
 }
 
 fn entry_choice(pkg: &Package, current: &Value, scene: &str) -> Option<String> {
-    if !crate::rlv2::blackstream_mechanics::has_relic(current, BAND) {
+    if !has_relic(current, BAND) {
         return None;
     }
     relic_buffs(pkg, THEME, BAND)?.iter().find_map(|buff| {

@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
-use super::super::blackstream_mechanics::has_relic;
+use super::super::has_relic;
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
     RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
@@ -147,7 +147,7 @@ impl RecruitEffects {
         }
     }
 
-    fn directs(&self, pkg: &Package, candidate: &Value) -> bool {
+    pub(in crate::rlv2) fn allows_direct_recruit(&self, pkg: &Package, candidate: &Value) -> bool {
         if candidate["isUpgrade"].as_bool() == Some(true)
             || !matches!(
                 candidate["type"].as_str(),
@@ -177,7 +177,7 @@ impl RecruitEffects {
         source: &Value,
         candidate: &mut Value,
     ) {
-        if source["charId"] != candidate["charId"] || !self.directs(pkg, candidate) {
+        if source["charId"] != candidate["charId"] || !self.allows_direct_recruit(pkg, candidate) {
             return;
         }
         super::super::recruit::project_direct_upgrade(source, candidate);
@@ -196,7 +196,7 @@ impl RecruitEffects {
     ) {
         if candidate["type"].as_str() != Some(BAND_DIRECT)
             || source["charId"] != candidate["charId"]
-            || self.directs(pkg, candidate)
+            || self.allows_direct_recruit(pkg, candidate)
         {
             return;
         }
@@ -222,11 +222,6 @@ impl RecruitEffects {
         ] {
             candidate[field] = baseline[field].clone();
         }
-    }
-
-    /// 招募成功后才能使用；同队职业共用次数，进阶、助战、临时招募不扣。
-    pub(in crate::rlv2) fn consume_direct_recruit(&self, pkg: &Package, candidate: &Value) -> bool {
-        self.directs(pkg, candidate)
     }
 
     pub(in crate::rlv2) fn shop_slot_pool(&self, original: &str) -> Option<&str> {

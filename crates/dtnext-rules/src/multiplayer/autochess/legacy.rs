@@ -11,8 +11,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use super::{AutoChessData, season::state_path};
-use crate::rewards::RewardGrants;
-use crate::medal_events::MedalEvents;
+use crate::grant::grant_rewards_with_chars;
 use crate::{GrantedItem, RuleError};
 
 const SHARED: &str = "autochessSeason";
@@ -556,9 +555,9 @@ pub fn claim_milestones(
     }
     if !outcome.milestones.is_empty() {
         let mut next = state.fork();
-        outcome.items = next.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+        outcome.items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
         next.set_value(&got_path, Value::Array(got))?;
-        outcome.medals = next.settle_ungrouped_medals(package, now, activity)?;
+        outcome.medals = crate::medal_progress::settle_ungrouped_medals(&mut next, package, now, activity)?;
         *state = next;
     }
     Ok(outcome)
@@ -742,7 +741,7 @@ pub(crate) fn confirm_missions(
                     out.reward_items.push(json!({"id": reward.id, "type": reward.item_type, "count": count, "charGet": null}));
                 }
             } else {
-                let granted = next.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?;
+                let granted = grant_rewards_with_chars(&mut next, package, now, std::slice::from_ref(reward))?;
                 merge_items(&mut out.items, granted.items);
                 out.reward_items.extend(granted.reward_items);
             }

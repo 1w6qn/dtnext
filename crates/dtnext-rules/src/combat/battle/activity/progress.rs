@@ -8,6 +8,9 @@ use super::{
     crystal_arrow, obsidian, volcano, Battle, BattleStage, ObsidianEdition, RuleError,
     StandardBattleFinishOutcome,
 };
+use crate::activities::missions::StageMissionActivity;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use crate::act20side;
 use crate::act32side;
 use crate::act46side::battle as snow_mountain;
@@ -151,11 +154,7 @@ impl Battle<'_> {
 
     pub(super) fn settle_dossoles_medals(&self, state: &mut PlayerState) -> Result<(), RuleError> {
         if self.dossoles_id.is_some() {
-            crate::medal_progress::settle_dossoles_medals(
-                state,
-                self.activities.package,
-                self.activities.now,
-            )?;
+            settle_activity_medals(state, self.activities.package, self.activities.now, ActivityScope::Dossoles)?;
         }
         Ok(())
     }
@@ -228,7 +227,7 @@ impl Battle<'_> {
             if snow_mountain::stage_belongs(&stage.stage_id) {
                 outcome.snow_trap_unlocks =
                     snow_mountain::record_trap_clear(state, package, started_at, &stage.stage_id)?;
-                crate::activities::missions::record_act46side_battle(
+                StageMissionActivity::Rebuild.record_battle(
                     state,
                     package,
                     started_at,

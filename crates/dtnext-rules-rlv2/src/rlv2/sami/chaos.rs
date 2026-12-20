@@ -312,16 +312,6 @@ pub(in crate::rlv2) fn change_vision(current: &mut Value, pkg: &Package, delta: 
     }
 }
 
-fn has_relic(current: &Value, id: &str) -> bool {
-    current["inventory"]["relic"]
-        .as_object()
-        .is_some_and(|relics| {
-            relics
-                .values()
-                .any(|relic| relic["id"].as_str() == Some(id))
-        })
-}
-
 fn has_paradigm(current: &Value, id: &str) -> bool {
     current["module"]["chaos"]["chaosList"]
         .as_array()

@@ -337,7 +337,7 @@ pub(crate) async fn get_others_message_board_content(
     else {
         return bad_request();
     };
-    if !state.social().read(|graph| graph.has_friend(&uid, &target)) {
+    if !state.social.read(|graph| graph.has_friend(&uid, &target)) {
         return bad_request();
     }
     let now = clock.server_time_seconds();

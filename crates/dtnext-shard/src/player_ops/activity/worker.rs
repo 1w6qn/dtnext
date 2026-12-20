@@ -1,7 +1,6 @@
 use crate::*;
 use crate::persist::{
-    OP_CHECK_IN, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD, OP_PERFORMANCE_STORY_START,
-    OP_TEMPLATE_TRAP_SET_SQUAD,
+    OP_INVITE_SWITCH_ACCEPT, OP_PERFORMANCE_STORY_START, OP_TEMPLATE_TRAP_SET_SQUAD,
 };
 
 impl ShardWorker {
@@ -19,36 +18,6 @@ impl ShardWorker {
             let reward = serde_json::to_vec(&out.reward_items)?;
             let delta = worker.take_delta_part();
             Ok(ShardReply::plain(response_body(result, &reward, delta.as_bytes())))
-        })
-    }
-
-    pub(crate) fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_event_request(uid, now, OP_CHECK_IN, |player, package| {
-            player.check_in_response(now, package)
-        })
-    }
-
-    pub(crate) fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_event_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
-            player.long_term_check_in_reward_response(now, group_id, package)
-        })
-    }
-
-    pub(crate) fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
-            player.chain_login_reward_response(now, index, package)
-        })
-    }
-
-    pub(crate) fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
-            player.chain_login_final_rewards_response(now, package)
-        })
-    }
-
-    pub(crate) fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_event_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
-            player.open_server_checkin_reward_response(now, index, package)
         })
     }
 

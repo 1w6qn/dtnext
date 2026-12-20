@@ -1295,19 +1295,17 @@ fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), R
     Ok(())
 }
 
-impl crate::backflow::ReturnPity for PlayerState {
-    fn reset_return_pity(&mut self, pool_id: &str, now: i64) -> Result<(), RuleError> {
-        self.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
-        self.remove_value_with_delta(&["gacha", "normal", pool_id])?;
-        crate::ext::ext_remove(self, &["gacha", "normal", pool_id])?;
-        fresh_origin_v3(self)?;
-        store_pity_record(self, &GachaPityRecord {
-            scope: format!("pool:{pool_id}"),
-            non_hit_before: Some(0),
-            source: "wal".into(),
-            source_ts: now,
-        })
-    }
+pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> Result<(), RuleError> {
+    state.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
+    state.remove_value_with_delta(&["gacha", "normal", pool_id])?;
+    crate::ext::ext_remove(state, &["gacha", "normal", pool_id])?;
+    fresh_origin_v3(state)?;
+    store_pity_record(state, &GachaPityRecord {
+        scope: format!("pool:{pool_id}"),
+        non_hit_before: Some(0),
+        source: "wal".into(),
+        source_ts: now,
+    })
 }
 
 fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {

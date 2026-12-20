@@ -17,6 +17,7 @@ use dtnext_contract::{PostRoute, Route};
 use dtnext_config::clock::Clock;
 use dtnext_shard::{PlayerOperation, ShardResult};
 
+use crate::bindings::PlayerResponse;
 use crate::state::ServerState;
 
 mod activities {
@@ -187,7 +188,7 @@ async fn handle(
     req: Request<Incoming>,
     clock: Clock,
     state: Arc<ServerState>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<PlayerResponse, Infallible> {
     if dtnext_ops::gold::is_credential_path(req.uri().path())
         || is_account_capture_path(req.uri().path())
         || is_appstore_payment_path(req.uri().path())
@@ -201,7 +202,7 @@ async fn handle(
         response.headers_mut().insert(hyper::header::REFERRER_POLICY, hyper::header::HeaderValue::from_static("no-referrer"));
         return Ok(response);
     }
-    if !state.capture().enabled() {
+    if !state.capture.enabled() {
         return handle_inner(req, clock, state, &mut crate::capture::CaptureDraft::disabled()).await;
     }
     let started = std::time::Instant::now();
@@ -215,7 +216,7 @@ async fn handle(
         .get(hyper::header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
-    let mut draft = state.capture().begin(
+    let mut draft = state.capture.begin(
         req.method().as_str(),
         req.uri().path(),
         req.uri().query().unwrap_or_default(),
@@ -228,13 +229,13 @@ async fn handle(
     let status = resp.status().as_u16();
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let (resp_bytes, captured_small) = match HttpBody::size_hint(resp.body()).exact() {
-        Some(size) => (size as usize, size <= state.capture().body_limit() as u64),
+        Some(size) => (size as usize, size <= state.capture.body_limit() as u64),
         None => (0usize, false),
     };
     if !captured_small {
         // 大包/未知长度只记大小，避免把 syncData 级别的响应每次复制一份。
         state
-            .capture()
+            .capture
             .finish(draft, status, resp_bytes, None, elapsed_ms);
         return Ok(resp);
     }
@@ -244,7 +245,7 @@ async fn handle(
         Err(_) => Bytes::new(),
     };
     state
-        .capture()
+        .capture
         .finish(draft, status, bytes.len(), Some(&bytes), elapsed_ms);
     Ok(Response::from_parts(parts, Full::new(bytes)))
 }
@@ -254,7 +255,7 @@ async fn handle_inner(
     clock: Clock,
     state: Arc<ServerState>,
     draft: &mut crate::capture::CaptureDraft,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<PlayerResponse, Infallible> {
     let method = req.method().clone();
 
     let request_path = req.uri().path();
@@ -316,7 +317,7 @@ async fn handle_inner(
     let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);
     let sdk_sensitive = handlers::account::is_account_handler(post);
-    let loginout_secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode() == crate::AuthMode::Managed)
+    let loginout_secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode == crate::AuthMode::Managed)
         .then(|| req.headers().get("secret").cloned())
         .flatten();
     let limit = if sdk_sensitive {
@@ -380,7 +381,7 @@ fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_cont
     dtnext_contract::find_endpoint(contract_method, path)
 }
 
-pub(crate) fn bad_request() -> Response<Full<Bytes>> {
+pub(crate) fn bad_request() -> PlayerResponse {
     error_response(dtnext_contract::errors::BAD_REQUEST)
 }
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
@@ -395,49 +396,47 @@ pub(crate) async fn send_to_shard<C: PlayerOperation>(
     now: i64,
     operation: C,
 ) -> Option<ShardResult<C::Output>> {
-    state.handle_for(uid).execute(uid, now, operation).await.ok()
+    state.router.handle_for(uid).execute(uid, now, operation).await.ok()
 }
 
-fn error_response(def: dtnext_contract::errors::ErrorDef) -> Response<Full<Bytes>> {
+fn error_response(def: dtnext_contract::errors::ErrorDef) -> PlayerResponse {
     json_status(
         StatusCode::from_u16(def.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        def.body.as_bytes().to_vec(),
+        def.body,
     )
 }
 
-pub(crate) fn service_unavailable() -> Response<Full<Bytes>> {
+pub(crate) fn service_unavailable() -> PlayerResponse {
     error_response(dtnext_contract::errors::SHARD_UNAVAILABLE)
 }
 
-fn unauthorized() -> Response<Full<Bytes>> {
+fn unauthorized() -> PlayerResponse {
     error_response(dtnext_contract::errors::MISSING_SECRET)
 }
 
-pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
+pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> PlayerResponse {
     let success = if status == 202 {
         StatusCode::ACCEPTED
     } else {
         StatusCode::OK
     };
     match result {
-        Some(Ok(reply)) => json_encoded_status(success, reply.bytes, reply.gzip),
+        Some(Ok(reply)) => {
+            let mut response = json_status(success, reply.bytes);
+            if reply.gzip {
+                response.headers_mut().insert(
+                    hyper::header::CONTENT_ENCODING,
+                    hyper::header::HeaderValue::from_static("gzip"),
+                );
+            }
+            response
+        }
         Some(Err(err)) => json_status(
             StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            err.body.to_vec(),
+            err.body,
         ),
         None => service_unavailable(),
     }
-}
-
-fn json_encoded_status(status: StatusCode, body: Bytes, gzip: bool) -> Response<Full<Bytes>> {
-    let mut builder = Response::builder().status(status).header(
-        hyper::header::CONTENT_TYPE,
-        "application/json; charset=utf-8",
-    );
-    if gzip {
-        builder = builder.header(hyper::header::CONTENT_ENCODING, "gzip");
-    }
-    builder.body(Full::new(body)).expect("valid response")
 }
 
 async fn read_body(body: Incoming, limit: usize) -> Option<Bytes> {
@@ -448,29 +447,26 @@ async fn read_body(body: Incoming, limit: usize) -> Option<Bytes> {
     Some(result.ok()?.ok()?.to_bytes())
 }
 
-fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(
-            hyper::header::CONTENT_TYPE,
-            "application/json; charset=utf-8",
-        )
-        .body(Full::new(Bytes::from(body)))
-        .expect("valid response")
+fn json_value(value: serde_json::Value) -> PlayerResponse {
+    json_ok(value.to_string())
 }
 
-pub(crate) fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
+fn json_ok(body: impl Into<Bytes>) -> PlayerResponse {
+    json_status(StatusCode::OK, body)
+}
+
+pub(crate) fn json_status(status: StatusCode, body: impl Into<Bytes>) -> PlayerResponse {
     Response::builder()
         .status(status)
         .header(
             hyper::header::CONTENT_TYPE,
             "application/json; charset=utf-8",
         )
-        .body(Full::new(Bytes::from(body)))
+        .body(Full::new(body.into()))
         .expect("valid response")
 }
 
-pub(crate) fn not_found(method: &Method, path: &str) -> Response<Full<Bytes>> {
+pub(crate) fn not_found(method: &Method, path: &str) -> PlayerResponse {
     let text = format!("Cannot {} {}", method, path);
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{}</pre>\n</body>\n</html>\n",

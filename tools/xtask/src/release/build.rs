@@ -99,7 +99,7 @@ fn stage_component(
         let mode = fs::metadata(&dest)?.permissions().mode() | 0o555;
         fs::set_permissions(&dest, fs::Permissions::from_mode(mode))?;
     }
-    let (size, hash) = crate::artifacts::digest(&dest)?;
+    let (size, hash) = crate::version_stamp::digest(&dest)?;
     let mut stamp = json!({
         "schema":1, "id":rule.id, "sha256":hash, "size":size, "version":version
     });

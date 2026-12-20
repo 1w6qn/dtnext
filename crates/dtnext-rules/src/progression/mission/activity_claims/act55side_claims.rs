@@ -30,7 +30,7 @@ pub(super) fn confirm(
         }
     }
     if !out.reward_items.is_empty() {
-        crate::medal_progress::settle_act55side_mission_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Act55SideMissions)?;
     }
     Ok(out)
 }

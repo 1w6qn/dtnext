@@ -350,7 +350,7 @@ pub(in crate::rlv2) fn reward_items(
         }
         ("3", "1" | "8") => {
             let mut pool = super::super::caerula_archive::pool(state, detail, current, "relic");
-            pool.retain(|id| !super::super::blackstream_mechanics::has_relic(current, id));
+            pool.retain(|id| !has_relic(current, id));
             let Some(relics) = detail.list("Items") else {
                 return;
             };

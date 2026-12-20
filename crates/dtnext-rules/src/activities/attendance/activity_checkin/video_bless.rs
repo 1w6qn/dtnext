@@ -37,13 +37,14 @@ pub(super) fn video_claim(
         .get_mut("history")
         .and_then(Value::as_array_mut)
         .and_then(|history| history.get_mut(index as usize))
-        .ok_or_else(|| bad_request("该视频签到档位尚未开放"))?;
+        .ok_or_else(|| RuleError::bad_request("该视频签到档位尚未开放"))?;
     let mut items = Vec::new();
     if mark.as_i64() != Some(0) {
         let config = require_dyn_act_config(package, id)?;
         let row = required_field(required_field(&config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(package, required_field(row, "itemList")?)?;
-        items = state.grant_activity_rewards(
+        items = grant_activity_rewards(
+            state,
             package,
             now,
             id,
@@ -120,7 +121,7 @@ pub(super) fn bless_claim(
     let index = checkin_index(index)? as usize;
     let flag = is_festival
         .filter(|flag| matches!(flag, 0 | 1))
-        .ok_or_else(|| bad_request("isFestival 必须为 0 或 1"))?;
+        .ok_or_else(|| RuleError::bad_request("isFestival 必须为 0 或 1"))?;
     refresh_bless(state, package, now, id)?;
     let config = require_dyn_act_config(package, id)?;
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
@@ -129,17 +130,17 @@ pub(super) fn bless_claim(
             .get_mut("history")
             .and_then(Value::as_array_mut)
             .and_then(|history| history.get_mut(index))
-            .ok_or_else(|| bad_request("该新春签到档位尚未开放"))?;
+            .ok_or_else(|| RuleError::bad_request("该新春签到档位尚未开放"))?;
         match marker.as_i64() {
             Some(0) => return Ok(response_field("items", &[])),
             Some(1) => *marker = Value::from(0),
-            _ => return Err(bad_request("该新春签到档位尚未开放")),
+            _ => return Err(RuleError::bad_request("该新春签到档位尚未开放")),
         }
         required_field(required_field(&config, "checkInInfos")?, &index.to_string())?
     } else {
         let row = festival_list(&config)?
             .get(index)
-            .ok_or_else(|| bad_request("新春祝辞档位不存在"))?;
+            .ok_or_else(|| RuleError::bad_request("新春祝辞档位不存在"))?;
         let slot = &mut activity
             .get_mut("festivalHistory")
             .and_then(Value::as_array_mut)
@@ -147,7 +148,7 @@ pub(super) fn bless_claim(
         match slot["state"].as_i64() {
             Some(0) => return Ok(response_field("items", &[])),
             Some(1) => {}
-            _ => return Err(bad_request("该新春祝辞尚未开放")),
+            _ => return Err(RuleError::bad_request("该新春祝辞尚未开放")),
         }
         let chars = required_field(row, "charList")?
             .as_array()
@@ -161,7 +162,8 @@ pub(super) fn bless_claim(
         row
     };
     let rewards = json_rewards(package, required_field(reward_row, "itemList")?)?;
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,
@@ -187,12 +189,12 @@ pub(super) fn change_festival_char(
     let config = require_dyn_act_config(package, id)?;
     let row = festival_list(&config)?
         .get(index)
-        .ok_or_else(|| bad_request("新春祝辞档位不存在"))?;
+        .ok_or_else(|| RuleError::bad_request("新春祝辞档位不存在"))?;
     if !row["charList"]
         .as_array()
         .is_some_and(|chars| chars.iter().any(|id| id.as_str() == Some(new_char)))
     {
-        return Err(bad_request("该干员不属于此新春祝辞档位"));
+        return Err(RuleError::bad_request("该干员不属于此新春祝辞档位"));
     }
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
     let slot = activity
@@ -200,7 +202,7 @@ pub(super) fn change_festival_char(
         .and_then(Value::as_array_mut)
         .and_then(|history| history.get_mut(index))
         .filter(|slot| slot["state"].as_i64() == Some(0))
-        .ok_or_else(|| bad_request("请先领取该新春祝辞"))?;
+        .ok_or_else(|| RuleError::bad_request("请先领取该新春祝辞"))?;
     slot["charId"] = Value::from(new_char);
     write_activity(state, "BLESS_ONLY", id, activity)?;
     Ok(Map::new())

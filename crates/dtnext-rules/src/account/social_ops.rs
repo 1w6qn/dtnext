@@ -9,7 +9,6 @@ use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::account_events::AccountProgress;
 use crate::RuleError;
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
@@ -154,7 +153,7 @@ pub fn set_assist_char_list(
     }
     state.set_value(path, next)?;
     if let Some(package) = package {
-        state.assist_list_changed(package)?;
+        crate::mission_progress::on_set_assist_char_list(state, package)?;
     }
     Ok(AssistOutcome { count: seen.len() })
 }

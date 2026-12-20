@@ -44,10 +44,6 @@ fn help() {
     );
 }
 
-fn host_cargo() -> Command {
-    Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-}
-
 fn cargo() -> Result<Command> {
     let repo = env::current_dir()?;
     let workspace = Workspace::discover(&repo);
@@ -159,7 +155,7 @@ fn build(args: &[String]) -> Result<()> {
                 let path = bins
                     .get(name)
                     .with_context(|| format!("Cargo 未返回 {name} 产物"))?;
-                let (size, digest) = artifacts::digest(path)?;
+                let (size, digest) = version_stamp::digest(path)?;
                 println!("{name}  {size} B  {digest}  {}", path.display());
             }
         }

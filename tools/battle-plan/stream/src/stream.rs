@@ -199,14 +199,6 @@ impl<I, P, S> Drop for Worker<I, P, S> {
 }
 
 impl<I: Send + 'static, P: Send + Sync + 'static, S: Ord + Send + Sync + 'static> Stream<I, P, S> {
-    pub fn spawn<D, F>(mut build: F) -> io::Result<Self>
-    where
-        D: Search<Plan = P, Score = S>,
-        F: FnMut(I, &Budget) -> D + Send + 'static,
-    {
-        Self::spawn_with_hint(move |input, budget, _| build(input, budget))
-    }
-
     /// The optional previous incumbent is a hint, *not* a reusable proof.
     /// The engine must adapt it to the new state and return it through
     /// `Step::Candidate` for fresh verification. The builder may own caches.

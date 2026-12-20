@@ -10,6 +10,7 @@ use dtnext_rules_core::{
 };
 use serde_json::Value;
 
+use crate::activities::missions::StageMissionActivity;
 use crate::{RuleError, activities::missions, mission, open_server::v3};
 
 // 依赖干员、关卡和基建初始化结果，须在三者就绪后结算。
@@ -41,8 +42,8 @@ pub(super) fn seed(
 
     missions::refresh_act9d0_missions(&mut draft, package, now)?;
     missions::refresh_default_activity_missions(&mut draft, package, now)?;
-    missions::refresh_firework_missions(&mut draft, package, now)?;
-    missions::refresh_act46side_missions(&mut draft, package, now)?;
+    StageMissionActivity::Firework.refresh(&mut draft, package, now)?;
+    StageMissionActivity::Rebuild.refresh(&mut draft, package, now)?;
 
     settle_standard_missions(&mut draft, package, now, false, 0)?;
     run_needed_public_recruitments(&mut draft, package, now)?;

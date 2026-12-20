@@ -200,7 +200,7 @@ fn quest_npc(id: &str) -> String {
     }
 }
 
-fn dungeon(ctx: &mut Context<'_>) -> Result<()> {
+pub(super) fn pass_difficulty(ctx: &mut Context<'_>) -> Result<()> {
     let (_, stage) = super::super::stage(ctx)?;
     let stage_id = string(stage, "stageId")?;
     if !ctx.data["exploreStageData"][stage_id].is_object() {
@@ -249,10 +249,6 @@ fn unlock_difficulty(ctx: &mut Context<'_>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub(super) fn pass_difficulty(ctx: &mut Context<'_>) -> Result<()> {
-    dungeon(ctx)
 }
 
 pub(in crate::game_modes::sandbox_v3) fn record_achievement(

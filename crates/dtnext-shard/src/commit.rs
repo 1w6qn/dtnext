@@ -6,10 +6,12 @@ use crate::resources::ShardResources;
 
 fn initialize_current_building_skill_scope(player: &mut PlayerState, resources: &ShardResources, now: i64) -> Result<(), ShardError> {
     if resources.package.is_none() { return Ok(()); }
-    building::tick_elapsed(player, building::BuildingTickResources {
-        formulas: &resources.manufact_formulas, constants: &resources.building_constants,
-        trading: &resources.trading, clue: &resources.clue, package: resources.package.as_deref(),
-    }, now, dtnext_rules::building_timeline::CURRENT_VERSION).map(|_| ()).map_err(anyhow_to_shard)
+    dtnext_rules::building_timeline::tick_elapsed(
+        player,
+        resources.building_tick(),
+        now,
+        dtnext_rules::building_timeline::CURRENT_VERSION,
+    ).map(|_| ()).map_err(anyhow_to_shard)
 }
 
 enum WalPolicy {
@@ -240,12 +242,21 @@ impl ShardWorker {
             action(player, package)
         })
     }
-    pub(super) fn commit_campaign_request(&mut self, uid: &str, now: i64, op: u16, missing_package: &'static str, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>) -> ShardResult {
+
+    pub(super) fn commit_campaign_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        missing_package: &'static str,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult<Vec<u8>>,
+    ) -> ShardResult {
         let package = self.resources.package.clone().ok_or_else(|| ShardError::internal(missing_package))?;
         self.commit_event_request(uid, now, op, |staged, _| {
-            action(staged, &package).map(|(_, body)| ShardReply::plain(body))
+            action(staged, &package).map(ShardReply::plain)
         })
     }
+
     pub(super) fn commit_rlv2_scrap_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("content package unavailable"))?; action(staged, package)
@@ -293,13 +304,17 @@ impl ShardWorker {
             action(staged, package)
         })
     }
-    pub(super) fn commit_timed_building_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_timed_building_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        action: impl FnOnce(&mut PlayerWorker, &ShardResources) -> ShardResult,
+    ) -> ShardResult {
         let resources = self.resources.clone();
-        self.commit_event_request(uid, now, op, move |staged, package| {
-            if package.is_some() {
-                initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
-            }
-            action(staged)
+        self.commit_event_request(uid, now, op, move |staged, _| {
+            initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+            action(staged, &resources)
         })
     }
 }

@@ -1,25 +1,10 @@
 use crate::*;
 use crate::persist::{
-    OP_BUY_AP, OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL,
-    OP_DEPOT_USE_MATERIAL_VOUCHER, OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA,
-    OP_EXCHANGE_DIAMOND_SHARD, OP_RESLOCK, OP_SHOP_USE_VOUCHER_SKIN, OP_USE_ITEMS,
+    OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
+    OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_SHOP_USE_VOUCHER_SKIN,
 };
 
 impl ShardWorker {
-    pub(super) fn reslock(
-        &mut self,
-        uid: &str,
-        now: i64,
-        kind: dtnext_rules::ReslockKind,
-        item_id: &str,
-        inst_id: Option<&str>,
-        count: i64,
-    ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_RESLOCK, |player, package| {
-            player.reslock_response(kind, item_id, inst_id, count, now, package)
-        })
-    }
-
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
     pub(super) fn depot_voucher_detail(&mut self, uid: &str, now: i64, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -291,24 +276,6 @@ impl ShardWorker {
             Ok((serde_json::json!({ "itemGet": outcome.reward_items }), serde_json::json!({
                 "itemId": item_id, "instId": inst_id, "voucherCount": voucher_count, "choices": choices,
             })))
-        })
-    }
-
-    pub(crate) fn buy_ap(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_BUY_AP, |player, package| {
-            player.buy_ap_response(now, package)
-        })
-    }
-
-    pub(crate) fn exchange_diamond_shard(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_EXCHANGE_DIAMOND_SHARD, |player, package| {
-            player.exchange_diamond_shard_response(count, package)
-        })
-    }
-
-    pub(crate) fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.commit_event_request(uid, now, OP_USE_ITEMS, |player, package| {
-            player.use_items_response(items, now, package)
         })
     }
 }

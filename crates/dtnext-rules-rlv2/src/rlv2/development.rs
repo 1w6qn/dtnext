@@ -142,10 +142,6 @@ pub(super) fn difficulty_active(
             .is_some_and(|(min, grade)| grade >= min)
 }
 
-pub(super) fn display_values(pkg: &Package, unlocked: Option<&Value>, key: &str) -> Vec<i64> {
-    theme_display_values(pkg, THEME, unlocked, key).collect()
-}
-
 pub(super) fn theme_display_values<'a>(
     pkg: &'a Package,
     theme: &str,
@@ -162,9 +158,7 @@ pub(super) fn theme_display_values<'a>(
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
-    100 + display_values(pkg, unlocked, "display_grow_point")
-        .into_iter()
-        .sum::<i64>()
+    100 + theme_display_values(pkg, THEME, unlocked, "display_grow_point").sum::<i64>()
         + 2 * DIFFICULTY
             .iter()
             .filter(|id| difficulty_active(pkg, current, unlocked, id))
@@ -236,20 +230,13 @@ pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mu
         super::add_property_i64(
             player,
             prop,
-            display_values(pkg, unlocked, display).into_iter().sum(),
+            theme_display_values(pkg, THEME, unlocked, display).sum(),
         );
     }
 }
 
 pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
-    theme_developments(pkg, "rogue_5")
-        .into_iter()
-        .flat_map(nodes)
-        .filter(|(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
-        .filter(|row| row.str("DisplayType") == Some(key))
-        .filter_map(|row| row.i64("DisplayNum"))
-        .sum()
+    theme_display_values(pkg, "rogue_5", unlocked, key).sum()
 }
 
 const JIYUAN_SETTLEMENT_RULE: &str = "rlv2-jiyuan-settlement";
@@ -360,12 +347,7 @@ pub(super) fn jiyuan_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec
 
 pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_unlocked(state);
-    let vals = |key: &str| {
-        display_values(pkg, unlocked.as_ref(), key)
-            .into_iter()
-            .sum::<i64>()
-    };
-    development_runes(vals)
+    development_runes(|key| theme_display_values(pkg, THEME, unlocked.as_ref(), key).sum())
 }
 
 pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
@@ -373,14 +355,7 @@ pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64
 }
 
 fn phantom_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
-    theme_developments(pkg, "rogue_1")
-        .into_iter()
-        .flat_map(nodes)
-        .filter(|(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
-        .filter(|row| row.str("DisplayType") == Some(key))
-        .filter_map(|row| row.i64("DisplayNum"))
-        .sum()
+    theme_display_values(pkg, "rogue_1", unlocked, key).sum()
 }
 
 pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {

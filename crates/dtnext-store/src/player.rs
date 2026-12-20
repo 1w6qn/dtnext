@@ -81,21 +81,12 @@ impl PlayerStore {
         let encoded = crate::codec::encode_parts(parts)?;
         let parts = encoded.as_slice();
         match &self.0 {
-            Backend::Redb(db) => db.save_player(uid, seq, parts, removed),
+            Backend::Redb(db) => db.save_player(uid, seq, parts, removed, &[], redb::Durability::None),
             Backend::Sqlite(db) => db.save_player(uid, seq, parts, removed, &[], false),
         }
     }
 
-    pub fn save_player_durable(
-        &self,
-        uid: &str,
-        seq: u64,
-        parts: &[(String, Vec<u8>)],
-        removed: &[String],
-    ) -> Result<()> {
-        self.save_player_and_aux_durable(uid, seq, parts, removed, &[])
-    }
-
+    /// 玩家分区和关联记录必须在同一事务中落盘，避免重复领取邮件等奖励。
     pub fn save_player_and_aux_durable(
         &self,
         uid: &str,
@@ -107,7 +98,7 @@ impl PlayerStore {
         let encoded = crate::codec::encode_parts(parts)?;
         let parts = encoded.as_slice();
         match &self.0 {
-            Backend::Redb(db) => db.save_player_and_aux_durable(uid, seq, parts, removed, aux),
+            Backend::Redb(db) => db.save_player(uid, seq, parts, removed, aux, redb::Durability::Immediate),
             Backend::Sqlite(db) => db.save_player(uid, seq, parts, removed, aux, true),
         }
     }

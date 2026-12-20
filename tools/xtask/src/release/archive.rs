@@ -1,4 +1,4 @@
-use crate::artifacts::digest;
+use crate::version_stamp::digest;
 use anyhow::{Context, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde_json::Value;

@@ -118,7 +118,7 @@ impl ShardWorker {
                 self.store
                     .as_ref()
                     .ok_or(BackupError::Storage)?
-                    .aux_apply_durable(&[(index_key, encode(&index)?), (snapshot_key(&id), raw)])
+                    .aux_apply_durable(&[(index_key, encode(&index)?), (snapshot_key(&id), raw)], &[])
                     .map_err(storage)?;
                 tracing::info!(uid, backup_id = id, request_id, "operator backup created");
                 Ok(json!({"backup":index[0],"alreadyCreated":false}))
@@ -130,7 +130,7 @@ impl ShardWorker {
                 };
                 index.remove(pos);
                 store
-                    .backup_remove((index_key, encode(&index)?), snapshot_key(&id))
+                    .aux_apply_durable(&[(index_key, encode(&index)?)], &[snapshot_key(&id)])
                     .map_err(storage)?;
                 tracing::info!(uid, backup_id = id, request_id, "operator backup deleted");
                 Ok(json!({"id":id}))

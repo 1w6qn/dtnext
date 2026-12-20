@@ -10,7 +10,7 @@ use crate::RuleError;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 
 pub const ORIGINAL: &str = "act5d0";
 pub const RERUN: &str = "act14d7";
@@ -169,7 +169,7 @@ pub fn claim_milestone(
         vec![reward]
     };
     let mut draft = state.fork();
-    let outcome = draft.grant_rewards_with_chars(package, now, &rewards)?;
+    let outcome = grant_rewards_with_chars(&mut draft, package, now, &rewards)?;
     draft.set_value(&mark, json!({"ts": now, "count": 1}))?;
     *state = draft;
     Ok(outcome.reward_items)

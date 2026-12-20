@@ -2,7 +2,9 @@ mod battle;
 mod content;
 mod game;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -19,12 +21,13 @@ pub(crate) use battle::{
     adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
     stage_variant,
 };
+pub use content::is_activity;
 use content::Activity;
 use game::{Game, RESULT};
 
 const TYPE: &str = "TYPE_ACT44SIDE";
 pub(crate) const MAIN_ENTRY: &str = "main_01-10";
-pub(crate) use dtnext_rules_core::activity::act44side::{ORIGINAL, RERUN};
+pub(crate) use dtnext_rules_core::activity::act44side::{active_id as edition_at, ORIGINAL, RERUN};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_34_Ato";
 const FAVOR_CHARACTERS: [&str; 4] = [
@@ -41,14 +44,6 @@ pub enum Action {
     Next(i64),
     Select(i64),
     Insight,
-}
-
-pub fn is_activity(package: &Package, activity_id: &str) -> bool {
-    content::is_activity(package, activity_id)
-}
-
-pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
-    content::active_id(package, now, reward_period)
 }
 
 pub fn may_refresh(package: &Package, now: i64) -> bool {
@@ -124,10 +119,6 @@ fn initialize(
         crate::system_push::enqueue(state, "act44sideOuterOpen", json!({"actId": id}))?;
     }
     Ok(opened && !defer_push)
-}
-
-pub(crate) fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    crate::activities::shared::sidestory::stage_cleared(state, stage)
 }
 
 pub fn apply(
@@ -206,7 +197,7 @@ pub fn apply(
                         let path = ["activity", TYPE, activity_id, "milestone", "point"];
                         let points = state.get_i64(&path).unwrap_or(0);
                         state.set_i64(&path, points.saturating_add(game.income()))?;
-                        state.settle_activity_medals(package, now, ActivityScope::Informant)?;
+                        settle_activity_medals(state, package, now, ActivityScope::Informant)?;
                     }
                 }
                 Action::Select(index) => game.select(&activity, index, training, &mut rng)?,

@@ -66,7 +66,7 @@ pub(super) async fn dispatch(
             let mut response = ProtoBuilder::new();
             let md5 = body.string(2).unwrap_or("");
             let id = body.num(1).unwrap_or(0);
-            let shard_id = context.state.handle_for(uid).id;
+            let shard_id = context.state.router.handle_for(uid).id;
             let result = request(
                 &context.state,
                 uid,
@@ -195,7 +195,7 @@ pub(super) async fn dispatch(
                             display.write_delta(&mut update);
                             context
                                 .state
-                                .arkhub()
+                                .arkhub
                                 .notify(owner, packet(PIXEL_ART_ALTER_NOTIFY, update));
                         }
                     }
@@ -253,7 +253,7 @@ pub(super) async fn npc_reward(session: &mut Session, context: &Context, id: &st
 pub(super) fn notify_review(state: &crate::ServerState, uid: &str, id: u64, image: &Value) {
     let mut body = ProtoBuilder::new();
     body.bytes(1, creation(id, image).as_slice()).packed_varints(10, [id]);
-    state.arkhub().notify(uid, packet(PIXEL_ART_ALTER_NOTIFY, body));
+    state.arkhub.notify(uid, packet(PIXEL_ART_ALTER_NOTIFY, body));
 }
 
 pub(super) fn document(profile: &Value, now: i64) -> ProtoBuilder {

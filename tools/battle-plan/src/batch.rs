@@ -130,10 +130,7 @@ fn one(
                 Ok(cert.warnings)
             })
         } else {
-            Stage::load(c, e, &b).and_then(|s| {
-                p.check(&s, &b)?;
-                Ok(s.warnings)
-            })
+            c.verify(&p, &b).map(|s| s.warnings)
         };
         r.elapsed_us = micros(b.elapsed());
         r.overrun_us = b.deadline().map_or(0, |d| micros(d.elapsed()));

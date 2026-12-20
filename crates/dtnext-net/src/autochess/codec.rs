@@ -79,19 +79,21 @@ pub async fn read_frame<R: AsyncRead + Unpin + ?Sized>(
     Ok(Some(Frame { message_id, body }))
 }
 
-/// Flush remains the caller's responsibility. Cancellation requires closing the stream.
-pub async fn write_frame<W: AsyncWrite + Unpin + ?Sized>(
-    writer: &mut W,
-    message_id: u32,
-    body: &[u8],
-) -> io::Result<()> {
-    let length = u32::try_from(body.len())
-        .map_err(|_| invalid_input("AutoChess frame payload exceeds u32"))?;
-    let mut header = [0; HEADER_LEN];
-    header[..4].copy_from_slice(&length.to_be_bytes());
-    header[4..].copy_from_slice(&message_id.to_be_bytes());
-    writer.write_all(&header).await?;
-    writer.write_all(body).await
+impl Frame {
+    pub(crate) fn empty(message_id: u32) -> Self {
+        Self { message_id, body: Vec::new() }
+    }
+
+    /// Flush remains the caller's responsibility. Cancellation requires closing the stream.
+    pub async fn write_to<W: AsyncWrite + Unpin + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        let length = u32::try_from(self.body.len())
+            .map_err(|_| invalid_input("AutoChess frame payload exceeds u32"))?;
+        let mut header = [0; HEADER_LEN];
+        header[..4].copy_from_slice(&length.to_be_bytes());
+        header[4..].copy_from_slice(&self.message_id.to_be_bytes());
+        writer.write_all(&header).await?;
+        writer.write_all(&self.body).await
+    }
 }
 
 pub struct Reader<'a> {
@@ -197,6 +199,10 @@ impl Writer {
 
     pub fn into_inner(self) -> Vec<u8> {
         self.bytes
+    }
+
+    pub(crate) fn into_frame(self, message_id: u32) -> Frame {
+        Frame { message_id, body: self.bytes }
     }
 
     pub fn write_bytes(&mut self, bytes: &[u8]) -> &mut Self {

@@ -24,10 +24,7 @@ impl History {
 
     pub(super) fn push(&mut self, step: Step) {
         let mut hash = DefaultHasher::new();
-        self.tail
-            .as_ref()
-            .map(|link| link.action_hash)
-            .hash(&mut hash);
+        self.hash_value().hash(&mut hash);
         step.actions.hash(&mut hash);
         self.tail = Some(Rc::new(Link {
             previous: self.tail.clone(),
@@ -45,7 +42,12 @@ impl History {
         }
         steps.into_iter().rev()
     }
-    pub(super) fn same_actions(&self, other: &Self) -> bool {
+    fn hash_value(&self) -> Option<u64> {
+        self.tail.as_ref().map(|link| link.action_hash)
+    }
+}
+impl PartialEq for History {
+    fn eq(&self, other: &Self) -> bool {
         if self.len != other.len || self.hash_value() != other.hash_value() {
             return false;
         }
@@ -62,14 +64,6 @@ impl History {
             right = b.previous.as_ref();
         }
         true
-    }
-    fn hash_value(&self) -> Option<u64> {
-        self.tail.as_ref().map(|link| link.action_hash)
-    }
-}
-impl PartialEq for History {
-    fn eq(&self, other: &Self) -> bool {
-        self.same_actions(other)
     }
 }
 impl Eq for History {}

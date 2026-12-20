@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
-    medal_events::MedalEvents, rewards::RewardGrants, RuleError,
+    RuleError,
 };
 
 use super::super::multiplay_training as training;
@@ -214,7 +214,7 @@ pub(super) fn finish_multi(
         }
     }
     refresh(state, package, now)?;
-    let medals = state.settle_ungrouped_medals(package, now, ID)?;
+    let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, ID)?;
     let reward = stage_reward(data, stage, result.score);
     let settlement = result.response(
         previous,
@@ -290,7 +290,7 @@ fn first_clear(
         return Ok(None);
     }
     let reward = RewardBundle::new("4002", count, "DIAMOND");
-    if !state.grant_reward(package, now, &reward)? {
+    if !crate::grant_reward(state, Some(package), now, &reward)? {
         return Err(RuleError::internal("无法发放促融共竞首通奖励"));
     }
     ext_set(state, &cleared, json!(true))?;

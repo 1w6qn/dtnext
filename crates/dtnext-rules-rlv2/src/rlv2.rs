@@ -88,6 +88,7 @@ use inventory::{
     consumable_add,
     count_exploration_item,
     gain_exploration_relic,
+    has_relic,
     inventory_obj,
     next_slot_index,
 };
@@ -165,9 +166,7 @@ pub use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
 pub use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;
-pub fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
-    recruit_effects::enable_hope_pricing(state)
-}
+pub use recruit_effects::enable_hope_pricing;
 
 mod run;
 pub use sami_totem::{use_totem, UseTotemOutcome};
@@ -278,7 +277,7 @@ pub enum GiveUpOutcome {
     AlreadySettling,
 }
 
-pub use training::owned_at_start;
+pub use training_effects::owned_at_start;
 pub use development::{theme_developments, unlock_difficulty_links};
 pub use blackstream::progress::{CheckedBlackstream, sync_cached as sync_blackstream, ending_clears as blackstream_ending_clears};
 pub use sarkaz::progress::{CheckedSarkaz, sync as sync_sarkaz, run_count as sarkaz_run_count, best_normal_grade as sarkaz_best_normal_grade};

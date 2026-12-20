@@ -130,7 +130,7 @@ impl ShardWorker {
         if let Some(store) = self.store.as_mut() {
             let bytes = serde_json::to_vec(&counters)?;
             store
-                .save_player_and_aux_durable(uid, state, (COUNTERS_KEY.to_owned(), bytes))
+                .save_player_and_aux_durable(uid, state, &[(COUNTERS_KEY.to_owned(), bytes)])
                 .map_err(anyhow_to_shard)?;
         }
         totals.lock()[self.shard_id] = Some(counters);

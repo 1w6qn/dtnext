@@ -1,23 +1,18 @@
 use std::collections::BTreeMap;
 
-use bytes::Bytes;
 use dtnext_contract::request;
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_shard::ShardResult;
 use dtnext_shard::player_ops::multiplay::MultiplayV3;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::{Map, Value, json};
 
 use crate::bindings::PlayerResponse;
 use crate::multiplay_v3::BattleStart;
 use crate::server::PostContext;
 use crate::server::{
-    bad_request, json_ok, send_to_shard, service_unavailable, shard_reply, social,
+    bad_request, json_ok, json_value, send_to_shard, service_unavailable, shard_reply, social,
 };
 use crate::state::ServerState;
-
-type HttpResponse = Response<Full<Bytes>>;
 
 pub(crate) async fn get_info(
     ctx: PostContext<'_>,
@@ -242,7 +237,7 @@ pub(crate) async fn battle_start(
     let args =
         match ctx
             .state
-            .multiplay_v3()
+            .multiplay_v3
             .start_battle(uid, &request.activity_id, &request.scene_id)
         {
             Some(battle) => battle_args(state, uid, &request.activity_id, &battle),
@@ -264,7 +259,7 @@ pub(crate) async fn battle_finish(
     let uid = ctx.uid.as_str();
     let args = match ctx
         .state
-        .multiplay_v3()
+        .multiplay_v3
         .finish_battle(uid, &request.activity_id)
     {
         Some(finish) => {
@@ -290,7 +285,7 @@ pub(crate) async fn report(
     let uid = ctx.uid.as_str();
     let scene_id = ctx
         .state
-        .multiplay_v3()
+        .multiplay_v3
         .finish_battle(uid, &request.activity_id)
         .map(|finish| finish.battle.scene_id);
     let args =
@@ -310,7 +305,7 @@ pub(crate) async fn settle_like(
     let now = ctx.clock.server_time_seconds();
     let scene_id = ctx
         .state
-        .multiplay_v3()
+        .multiplay_v3
         .finish_battle(ctx.uid.as_str(), &request.activity_id)
         .map(|finish| finish.battle.scene_id);
     let args = json!({"activityId": request.activity_id, "sceneId": scene_id});
@@ -336,7 +331,7 @@ async fn update_and_deliver(
 
 fn battle_args(state: &ServerState, uid: &str, activity: &str, battle: &BattleStart) -> Value {
     let is_friend = state
-        .social()
+        .social
         .read(|social| social.has_friend(uid, &battle.partner_uid));
     json!({
         "activityId": activity,
@@ -371,7 +366,7 @@ async fn command_json(
     now: i64,
     action: Action,
     args: Value,
-) -> Result<Map<String, Value>, HttpResponse> {
+) -> Result<Map<String, Value>, PlayerResponse> {
     let result = command(state, uid, now, action, args).await;
     super::decode_reply(result, Some("无效的促融共竞分片响应"))
 }
@@ -383,8 +378,8 @@ async fn lobby(
     host: &str,
     action: Action,
     args: Value,
-) -> HttpResponse {
-    let gateway = state.multiplay_v3();
+) -> PlayerResponse {
+    let gateway = &state.multiplay_v3;
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
         let Some(address) = gateway.address(host) else {
             return service_unavailable();
@@ -431,7 +426,7 @@ async fn lobby(
     if action != Action::StartMatch {
         fields.insert("team".into(), packet["team"].clone());
     }
-    json_ok(Value::Object(fields).to_string().into_bytes())
+    json_value(Value::Object(fields))
 }
 
 pub(super) async fn refresh_invites(
@@ -439,7 +434,7 @@ pub(super) async fn refresh_invites(
     uid: &str,
     activity: &str,
     now: i64,
-) -> HttpResponse {
+) -> PlayerResponse {
     let args = json!({"activityId": activity});
     shard_reply(
         command(state, uid, now, Action::InviteRefresh, args).await,
@@ -453,7 +448,7 @@ pub(super) async fn send_invite(
     activity: &str,
     target: Option<&str>,
     now: i64,
-) -> HttpResponse {
+) -> PlayerResponse {
     let result = |code| {
         json_ok(dtnext_contract::response::invite_send_body(
             code,
@@ -463,13 +458,13 @@ pub(super) async fn send_invite(
     let Some(target) = target.filter(|target| !target.is_empty() && *target != uid) else {
         return bad_request();
     };
-    if !state.social().read(|social| social.has_friend(uid, target)) {
+    if !state.social.read(|social| social.has_friend(uid, target)) {
         return result(3);
     }
-    let Some(team_id) = state.multiplay_v3().room_for_invite(uid, activity) else {
+    let Some(team_id) = state.multiplay_v3.room_for_invite(uid, activity) else {
         return result(3);
     };
-    if state.multiplay_v3().room_presence(target, activity).is_some() {
+    if state.multiplay_v3.room_presence(target, activity).is_some() {
         return result(2);
     }
     let args = json!({"activityId": activity, "fromUid": uid, "teamId": team_id});
@@ -485,17 +480,17 @@ pub(super) async fn process_invite(
     activity: &str,
     request: &request::ProcessInviteRequest,
     now: i64,
-) -> HttpResponse {
+) -> PlayerResponse {
     let (Some(from_uid), Some(index), Some(operate)) =
         (&request.from_uid, request.from_idx, request.operate)
     else {
         return bad_request();
     };
     let team_id = if operate == 1
-        && state.social().read(|social| social.has_friend(uid, from_uid))
-        && state.multiplay_v3().room_presence(uid, activity).is_none()
+        && state.social.read(|social| social.has_friend(uid, from_uid))
+        && state.multiplay_v3.room_presence(uid, activity).is_none()
     {
-        state.multiplay_v3().room_for_invite(from_uid, activity)
+        state.multiplay_v3.room_for_invite(from_uid, activity)
     } else {
         None
     };
@@ -518,7 +513,7 @@ pub(super) async fn switch_invite_accept(
     activity: &str,
     operate: Option<i64>,
     now: i64,
-) -> HttpResponse {
+) -> PlayerResponse {
     let Some(operate) = operate else {
         return bad_request();
     };

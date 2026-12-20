@@ -1,6 +1,6 @@
 mod room_management;
 
-use crate::{building, persist, ShardError, ShardWorker};
+use crate::{persist, ShardError, ShardWorker};
 use dtnext_ops::building::{
     FastForward, FastForwardError as Error, FastForwardResult, MAX_DELTA_TIME,
 };
@@ -44,17 +44,11 @@ impl ShardWorker {
         }
         let serial = serial.checked_add(1).ok_or(Error::Conflict)?;
         let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, persist::OP_BUILDING_FAST_FORWARD, |staged, package| {
+        self.commit_user_request_checked(uid, now, persist::OP_BUILDING_FAST_FORWARD, |staged, _| {
             ext_set_i64(&mut staged.player, SERIAL, serial)?;
-            building::fast_forward(
+            dtnext_rules::building_timeline::fast_forward(
                 &mut staged.player,
-                building::BuildingTickResources {
-                    formulas: &resources.manufact_formulas,
-                    constants: &resources.building_constants,
-                    trading: &resources.trading,
-                    clue: &resources.clue,
-                    package,
-                },
+                resources.building_tick(),
                 now,
                 edit.delta_time,
             )

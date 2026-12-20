@@ -1,6 +1,7 @@
 //! 别传共用活动外壳。关卡进度跨期继承，活动任务、钱包和活动进度按期保存。
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -122,7 +123,7 @@ pub fn read_news(
     }
     state.set_value(&path, Value::Object(saved))?;
     if crate::act13d5::is_edition(id) {
-        state.settle_activity_medals(package, now, ActivityScope::CasimirProgress)?;
+        settle_activity_medals(state, package, now, ActivityScope::CasimirProgress)?;
     }
     Ok(())
 }

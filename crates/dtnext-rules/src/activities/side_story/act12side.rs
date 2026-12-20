@@ -4,7 +4,8 @@ mod battle;
 mod content;
 mod mission;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use crate::activities::shared::sidestory::stage_state;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 
@@ -367,8 +368,8 @@ fn recycle(
         .into_iter()
         .map(|(charm, count)| RewardBundle::new(charm, count, "CHARM"))
         .collect();
-    let items = state.grant_rewards(package, now, &rewards)?;
-    state.settle_activity_medals(package, now, ActivityScope::Dossoles)?;
+    let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
+    settle_activity_medals(state, package, now, ActivityScope::Dossoles)?;
     Ok(Outcome::Recycle {
         settles,
         coin_got,
@@ -485,11 +486,11 @@ fn claim_milestone(
         };
         rewards.push(converted.unwrap_or(row.reward));
     }
-    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if !claimed.is_empty() {
         already.extend(claimed.iter().cloned());
         state.set_value(&path, json!(already))?;
-        state.settle_activity_medals(package, now, ActivityScope::Dossoles)?;
+        settle_activity_medals(state, package, now, ActivityScope::Dossoles)?;
     }
     Ok(Outcome::Milestone { items, claimed })
 }

@@ -165,7 +165,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     };
     let unlocked = state.get(&["rlv2", "outer", SARKAZ, "buff", "unlocked"]);
     let idea = buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_23");
-    let gold = super::super::blackstream_mechanics::has_relic(current, "rogue_4_relic_explore_10");
+    let gold = has_relic(current, "rogue_4_relic_explore_10");
     let mut operators = Vec::new();
     let mut rewards = Vec::new();
     for inst in expedition.iter().filter_map(Value::as_str) {
@@ -244,11 +244,11 @@ pub(in crate::rlv2) fn on_new_floor(
     player["property"]["population"]["max"] = json!(hope.saturating_add(2));
     run_counter_add(state, &["hopeGained"], 2);
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
-    if ending && !super::super::blackstream_mechanics::has_relic(current, BEACON) {
+    if ending && !has_relic(current, BEACON) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
         pushes.extend(super::super::blackstream_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
         rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
-        if !super::super::blackstream_mechanics::has_relic(current, PACT) {
+        if !has_relic(current, PACT) {
             pushes.extend(story::notify_ending(player, "ro6_ending_3"));
         }
     }

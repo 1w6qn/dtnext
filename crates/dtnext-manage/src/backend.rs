@@ -2,7 +2,8 @@ use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSumma
 use dtnext_ops::read_timing::PartitionTiming;
 use std::fmt;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ShardStat {
     pub id: usize,
     pub players: usize,
@@ -10,8 +11,7 @@ pub struct ShardStat {
     pub wal_bytes: u64,
 }
 
-/// 玩家列表项（列表页只给必要字段）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct PlayerListEntry {
     pub uid: String,
     pub shard: usize,
@@ -23,7 +23,7 @@ pub struct PlayerList {
     pub total: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct PlayerMeta {
     pub uid: String,
     pub shard: usize,

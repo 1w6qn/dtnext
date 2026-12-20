@@ -149,10 +149,6 @@ impl Node {
         }
     }
 
-    pub(super) fn json(&self, hours: i64) -> Value {
-        self.period_json(hours * 3600)
-    }
-
     pub(super) fn period_json(&self, seconds: i64) -> Value {
         let hours = seconds as f64 / 3600.;
         json!({

@@ -1,23 +1,18 @@
-use bytes::Bytes;
 use dtnext_contract::request;
 use dtnext_rules::multiplay::Action;
-use dtnext_shard::ShardResult;
 use dtnext_shard::player_ops::multiplay::Multiplay;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::{Map, Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable};
+use crate::server::{PostContext, bad_request, json_ok, json_value, send_to_shard, service_unavailable};
 use crate::state::ServerState;
 
 use crate::multiplay::RoomCommand;
-type HttpResponse = Response<Full<Bytes>>;
 
 async fn room_command(
     gateway: &crate::multiplay::Gateway,
     request: RoomCommand,
-) -> Result<Value, HttpResponse> {
+) -> Result<Value, PlayerResponse> {
     gateway
         .dispatch(request)
         .await
@@ -187,22 +182,11 @@ pub(crate) async fn battle_start(
     request: request::Act17D1BattleStartRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let uid = ctx.uid.as_str();
     let mut args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-    let battle = match room_command(
-        ctx.state.multiplay(),
-        RoomCommand::Battle {
-            uid: uid.to_owned(),
-            activity: request.activity_id,
-            scene: request.scene_id,
-        },
-    )
-    .await
-    {
-        Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
-        Err(response) => return response,
-    };
-    let Ok(battle) = battle else {
+    let Ok(battle) = ctx.state.multiplay
+        .battle_start(ctx.uid.clone(), request.activity_id, request.scene_id)
+        .await
+    else {
         return service_unavailable();
     };
     if let Some(battle) = battle {
@@ -283,28 +267,14 @@ pub(crate) async fn upload_client_log(
     ))
 }
 
-async fn command(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    action: Action,
-    args: Value,
-) -> Option<ShardResult> {
-    send_to_shard(state, uid, now, Multiplay {
-        action,
-        args,
-    })
-    .await
-}
-
 async fn command_fields(
     state: &ServerState,
     uid: &str,
     now: i64,
     action: Action,
     args: Value,
-) -> Result<Map<String, Value>, HttpResponse> {
-    let result = command(state, uid, now, action, args).await;
+) -> Result<Map<String, Value>, PlayerResponse> {
+    let result = send_to_shard(state, uid, now, Multiplay { action, args }).await;
     super::decode_reply(result, Some("无效的罗德岛防御协议分片响应"))
 }
 
@@ -315,8 +285,8 @@ async fn admission(
     host: &str,
     action: Action,
     args: Value,
-) -> HttpResponse {
-    let gateway = state.multiplay();
+) -> PlayerResponse {
+    let gateway = &state.multiplay;
     let policy = &state.multiplay_policy;
     if args["activityId"] == dtnext_rules::multiplay::ID
         && (policy.close
@@ -327,7 +297,7 @@ async fn admission(
         if action != Action::StartMatch {
             fields["team"] = Value::Null;
         }
-        return value_response(fields);
+        return json_value(fields);
     }
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
         let Some(address) = gateway.address(host) else {
@@ -438,7 +408,7 @@ async fn admission(
     } else {
         fields.insert("team".into(), packet["team"].clone());
     }
-    value_response(Value::Object(fields))
+    json_value(Value::Object(fields))
 }
 
 fn stage_eligible(stage: &Value) -> bool {
@@ -451,15 +421,15 @@ async fn lobby_status(
     now: i64,
     action: Action,
     args: Value,
-) -> HttpResponse {
+) -> PlayerResponse {
     let fields = match command_fields(state, uid, now, action, args.clone()).await {
         Ok(fields) => fields,
         Err(response) => return response,
     };
     let activity = args["activityId"].as_str().unwrap_or_default();
-    let gateway = state.multiplay();
+    let gateway = &state.multiplay;
     if matches!(action, Action::GetFriendTeamList) {
-        let friend_ids = state.social().read(|social| social.friend_ids(uid));
+        let friend_ids = state.social.read(|social| social.friend_ids(uid));
         return match room_command(
             gateway,
             RoomCommand::Friends {
@@ -469,7 +439,7 @@ async fn lobby_status(
         )
         .await
         {
-            Ok(list) => value_response(json!({"list": list})),
+            Ok(list) => json_value(json!({"list": list})),
             Err(response) => response,
         };
     }
@@ -478,7 +448,7 @@ async fn lobby_status(
         .and_then(Value::as_i64)
         .filter(|&code| code != 0)
     {
-        return value_response(json!({"result": result, "team": null}));
+        return json_value(json!({"result": result, "team": null}));
     }
     match room_command(
         gateway,
@@ -490,7 +460,7 @@ async fn lobby_status(
     )
     .await
     {
-        Ok(packet) => value_response(packet),
+        Ok(packet) => json_value(packet),
         Err(response) => response,
     }
 }
@@ -502,7 +472,7 @@ async fn status(
     host: &str,
     action: Action,
     args: Value,
-) -> HttpResponse {
+) -> PlayerResponse {
     let mut fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
@@ -514,7 +484,7 @@ async fn status(
             .and_then(Value::as_str)
             .is_some_and(|partner| {
                 state
-                    .social()
+                    .social
                     .read(|social| social.has_friend(uid, partner))
             });
         fields.insert("isFriend".into(), json!(is_friend));
@@ -525,7 +495,7 @@ async fn status(
             .and_then(Value::as_bool)
             .unwrap_or(true)
             || policy.close
-            || state.multiplay().address(host).is_none();
+            || state.multiplay.address(host).is_none();
         return json_ok(
             dtnext_contract::response::multiplay_get_forbidden_status_body(
                 fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),
@@ -536,9 +506,5 @@ async fn status(
             ),
         );
     }
-    value_response(Value::Object(fields))
-}
-
-fn value_response(value: Value) -> HttpResponse {
-    json_ok(value.to_string().into_bytes())
+    json_value(Value::Object(fields))
 }

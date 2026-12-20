@@ -8,9 +8,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use super::data::AutoChessData;
-use crate::rewards::RewardGrants;
-use crate::shop_goods::ShopRewards;
-use crate::{RewardBundle, RuleError, ShopPreview};
+use crate::{RewardBundle, RuleError, TemplateShopTables};
 
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
@@ -22,7 +20,7 @@ pub fn execute(
     state: &mut PlayerState,
     package: &Package,
     data: &AutoChessData,
-    template_shop: Option<&impl ShopPreview>,
+    template_shop: Option<&TemplateShopTables>,
     now: i64,
     action: &str,
     args: &Value,
@@ -259,7 +257,7 @@ pub(crate) fn settle_authored_terminal_themes(
 ) -> Result<usize, RuleError> {
     let Some(active) = active_season_shop(data, now) else { return Ok(0); };
     let id = required_string(active, "shopId")?;
-    let (shop, owned_path) = resolve_shop(data, None::<&crate::TemplateShopTables>, id, now)?;
+    let (shop, owned_path) = resolve_shop(data, None, id, now)?;
     let path: Vec<&str> = owned_path.iter().map(String::as_str).collect();
     if &shop != active || check_window(&shop, now).is_err() { return Ok(0); }
     let start = shop_entry(state.get(&path))?;
@@ -312,7 +310,7 @@ pub(crate) fn settle_authored_terminal_themes(
         let entry = shop_entry(draft.get(&path))?;
         let gap = target.saturating_sub(entry["coinUsed"].as_i64().expect("checked shop record"));
         if gap <= 0 {
-            execute(&mut draft, package, data, None::<&crate::TemplateShopTables>, now,
+            execute(&mut draft, package, data, None, now,
                 "recvAccumulativePrize", &json!({"shopId":id}))?;
             let unlocked = targets.iter().filter(|(skin, _)| {
                 draft.get_i64(&[ROOT, "skins", skin, "unlockTs"]).is_some_and(|time| time <= now)
@@ -339,7 +337,7 @@ pub(crate) fn settle_authored_terminal_themes(
             (price > gap, if price > gap {price} else {-price}, id)
         }) else { return Ok(0); };
         let count = (gap / price).max(1).min(remaining).min(wallet / price);
-        execute(&mut draft, package, data, None::<&crate::TemplateShopTables>, now, "buyGood",
+        execute(&mut draft, package, data, None, now, "buyGood",
             &json!({"shopId":id,"goodId":good,"count":count}))?;
     }
     Ok(0)
@@ -383,7 +381,7 @@ fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
 
 fn resolve_shop(
     data: &AutoChessData,
-    tables: Option<&impl ShopPreview>,
+    tables: Option<&TemplateShopTables>,
     shop_id: &str,
     now: i64,
 ) -> Result<(Value, Vec<String>), RuleError> {
@@ -670,12 +668,14 @@ fn grant_rewards(
             if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
                 return Err(RuleError::internal("卫戍商店表情套组配置无效"));
             }
-            if !state.grant_reward(package, now, reward)? {
+            if !crate::grant_reward(state, Some(package), now, reward)? {
                 return Err(RuleError::bad_request("已拥有该商品"));
             }
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else {
-            items.extend(state.grant_template_reward(package, now, reward)?);
+            items.extend(crate::template_shop::grant_template_rewards(
+                state, Some(package), now, std::slice::from_ref(reward),
+            )?);
         }
     }
     Ok(items)

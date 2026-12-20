@@ -110,10 +110,6 @@ impl Body {
         self.string(aliases)?.ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
-    pub fn nullable_string(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        self.string(aliases)
-    }
-
     // 必填可空字段以第一个出现的别名为准，显式 null 也算出现。
     pub fn required_nullable_string(
         &self,

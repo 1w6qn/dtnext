@@ -5,7 +5,7 @@ use dtnext_contract::{handler::Sdk, request};
 use serde_json::{json, Value};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{json_ok, service_unavailable, unauthorized, PostContext};
+use crate::server::{json_value, service_unavailable, unauthorized, PostContext};
 use crate::user_accounts::Accounts;
 use crate::AuthMode;
 
@@ -13,13 +13,9 @@ const SDK_ERROR: i64 = 65_535;
 const UNSUPPORTED_MESSAGE: &str = "本地开发服务不提供官方账号注册、短信、实名、改密、改绑或官方协议确认";
 const ACCOUNT_ERROR_MESSAGE: &str = "本地账户请求未通过：请核对凭据、验证码或服务配置后重试";
 
-fn reply(value: Value) -> PlayerResponse {
-    json_ok(value.to_string().into_bytes())
-}
-
 fn rejected(handler: Sdk, message: &str, code: &str) -> PlayerResponse {
     // 拒绝回执沿用各客户端响应类声明的说明字段。
-    reply(match handler {
+    json_value(match handler {
         Sdk::UserAuthenticateIdentity | Sdk::UserCheckIdCard => {
             json!({"result": SDK_ERROR, "message": message})
         }
@@ -42,14 +38,14 @@ async fn managed<F>(
 where
     F: Future<Output = Result<Value>>,
 {
-    if ctx.state.auth_mode() != AuthMode::Managed {
+    if ctx.state.auth_mode != AuthMode::Managed {
         return rejected(handler, UNSUPPORTED_MESSAGE, "LOCAL_SERVICE_UNSUPPORTED");
     }
     let Some(accounts) = &ctx.state.accounts else {
         return service_unavailable();
     };
     match operation(Arc::clone(accounts)).await {
-        Ok(value) => reply(value),
+        Ok(value) => json_value(value),
         Err(_) if handler == Sdk::UserAuth => unauthorized(),
         Err(_) => rejected(handler, ACCOUNT_ERROR_MESSAGE, "LOCAL_ACCOUNT_REQUEST_FAILED"),
     }
@@ -65,7 +61,7 @@ async fn blocking<R: Send + 'static>(
 }
 
 pub(crate) async fn user_auth(ctx: PostContext<'_>, req: request::UserAuthRequest) -> PlayerResponse {
-    if ctx.state.auth_mode() == AuthMode::Managed {
+    if ctx.state.auth_mode == AuthMode::Managed {
         return blocking(ctx, Sdk::UserAuth, req, Accounts::auth).await;
     }
     let Some(token) = req.token else {
@@ -75,7 +71,7 @@ pub(crate) async fn user_auth(ctx: PostContext<'_>, req: request::UserAuthReques
     if ctx.state.authenticate(Some(&ctx.state.uid), Some(&token)).is_none() {
         return unauthorized();
     }
-    reply(json!({
+    json_value(json!({
         "uid": ctx.state.uid, "isAuthenticate": false, "isMinor": false,
         "isGuest": true, "needAuthenticate": false,
         "isLatestUserAgreement": false, "localOnly": true,
@@ -83,19 +79,19 @@ pub(crate) async fn user_auth(ctx: PostContext<'_>, req: request::UserAuthReques
 }
 
 pub(crate) async fn user_login(ctx: PostContext<'_>, req: request::UserLoginRequest) -> PlayerResponse {
-    if ctx.state.auth_mode() == AuthMode::Managed {
+    if ctx.state.auth_mode == AuthMode::Managed {
         return blocking(ctx, Sdk::UserLogin, req, Accounts::password_login).await;
     }
     let account = req.account.unwrap_or_default();
     let password = req.password.unwrap_or_default();
     if account != ctx.state.uid {
-        return reply(json!({"result": 4}));
+        return json_value(json!({"result": 4}));
     }
     if ctx.state.authenticate(Some(&account), Some(&password)).is_none() {
-        return reply(json!({"result": 1}));
+        return json_value(json!({"result": 1}));
     }
     // LoginResponse 的 issuedAt/expiresIn 是 DateTime，缺省由客户端处理。
-    reply(json!({
+    json_value(json!({
         "result": 0, "uid": ctx.state.uid, "role": 1, "token": ctx.state.secret,
         "isAuthenticate": false, "isMinor": false, "needAuthenticate": false,
         "isLatestUserAgreement": false, "localOnly": true,
@@ -106,15 +102,15 @@ pub(crate) async fn user_guest_login(
     ctx: PostContext<'_>,
     _: request::UserGuestLoginRequest,
 ) -> PlayerResponse {
-    if ctx.state.auth_mode() == AuthMode::Managed {
+    if ctx.state.auth_mode == AuthMode::Managed {
         return if ctx.state.accounts.is_some() {
-            reply(json!({"result": SDK_ERROR}))
+            json_value(json!({"result": SDK_ERROR}))
         } else {
             service_unavailable()
         };
     }
     let now = ctx.clock.server_time_seconds();
-    reply(json!({
+    json_value(json!({
         "result": 0, "message": "仅本地开发会话", "uid": ctx.state.uid,
         "role": 1, "token": ctx.state.secret, "issueAt": now,
         "expiresIn": now.saturating_add(2_592_000), "isLatestUserAgreement": false,

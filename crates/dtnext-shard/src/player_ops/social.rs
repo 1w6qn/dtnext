@@ -1,4 +1,4 @@
-mod worker;
+use crate::persist;
 
 use std::sync::Arc;
 pub use dtnext_rules::social_profile::SocialProfileContext;
@@ -73,15 +73,24 @@ player_operation! {
 
 player_operation! {
     SetAssistCharList { assist_char_list: Vec<serde_json::Value> }
-    [Ordinary] |worker, uid, now| worker.set_assist_char_list(uid, now, &assist_char_list)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_SET_ASSIST_CHAR_LIST_V2, |player, _| {
+            player.set_assist_char_list_response(&assist_char_list)
+        })
 }
 
 player_operation! {
     SetCardShowMedal { boards: Vec<dtnext_rules::MedalBoardChoice> }
-    [Ordinary] |worker, uid, now| worker.set_card_show_medal(uid, now, &boards)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_SET_CARD_SHOW_MEDALS, |player, package| {
+            player.set_card_show_medal_response(&boards, package)
+        })
 }
 
 player_operation! {
     ReceiveSocialPoint {}
-    [Ordinary] |worker, uid, now| worker.receive_social_point(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, _| {
+            player.receive_social_point_response()
+        })
 }

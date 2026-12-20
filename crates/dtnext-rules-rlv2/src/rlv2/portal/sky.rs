@@ -107,7 +107,7 @@ fn choice_zone(choice: &str) -> Option<(&'static str, Layout)> {
     }
 }
 
-pub(super) fn entry_supported(choice: &str) -> bool {
+pub(in crate::rlv2) fn entry_supported(choice: &str) -> bool {
     choice_zone(choice).is_some()
 }
 

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::ext::{ext_get, ext_set};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::{GrantedItem, RuleError};
 
 const FAMILY: &str = "TEAM_QUEST";
@@ -404,7 +404,7 @@ pub fn claim(
     let items = if rewards.is_empty() {
         Vec::new()
     } else {
-        let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+        let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
         state.set_value(&path, value)?;
         items
     };

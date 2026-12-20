@@ -12,6 +12,11 @@ use serde_json::{Value, json};
 use super::{Action, Context, economy, flag, world};
 use crate::grant;
 
+pub(super) use challenge::refresh as refresh_challenge;
+pub(super) use raid::{
+    refresh_conditions as refresh_raid_conditions, spawn_story as spawn_story_raid,
+    trigger as trigger_raid,
+};
 pub(super) use rift::reserve_rift;
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
@@ -43,34 +48,6 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
         challenge::refresh(ctx);
     }
     Ok(())
-}
-
-pub(super) fn refresh_challenge(ctx: &mut Context<'_>) {
-    challenge::refresh(ctx);
-}
-
-pub(super) fn trigger_raid(
-    ctx: &mut Context<'_>,
-    dungeon: &str,
-    node: &str,
-    choice: &str,
-) -> Result<()> {
-    raid::trigger(ctx, dungeon, node, choice)
-}
-
-pub(super) fn spawn_story_raid(
-    ctx: &mut Context<'_>,
-    group: &str,
-    source: &str,
-    start: &str,
-    target: &str,
-    days: i64,
-) -> Result<()> {
-    raid::spawn_story(ctx, group, source, start, target, days)
-}
-
-pub(super) fn refresh_raid_conditions(ctx: &mut Context<'_>) -> Result<()> {
-    raid::refresh_conditions(ctx)
 }
 
 pub(super) fn ensure_can_advance(ctx: &Context<'_>, dungeon: &str) -> Result<()> {

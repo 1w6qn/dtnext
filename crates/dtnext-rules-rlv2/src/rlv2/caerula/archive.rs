@@ -277,7 +277,7 @@ pub(in crate::rlv2) fn pool(
         .collect();
     pool.retain(|id| {
         eligible.contains(id.as_str())
-            && !super::super::blackstream_mechanics::has_relic(current, id)
+            && !has_relic(current, id)
             && !id.starts_with("rogue_2_relic_curse_")
             && !matches!(
                 id.as_str(),

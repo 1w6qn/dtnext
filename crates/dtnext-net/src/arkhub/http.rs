@@ -25,7 +25,7 @@ pub(crate) async fn enter_hall(
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
-    let Some((endpoint, port)) = ctx.state.arkhub().address(ctx.host) else {
+    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host) else {
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});
@@ -40,7 +40,7 @@ pub(crate) async fn sync_info(
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
-    let Some((endpoint, port)) = ctx.state.arkhub().address(ctx.host) else {
+    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host) else {
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});
@@ -55,7 +55,7 @@ pub(crate) async fn get_friend_uid_list(
     if args.activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
-    let args = json!({"friendUidList": ctx.state.social().read(|social| social.friend_ids(ctx.uid.as_str()))});
+    let args = json!({"friendUidList": ctx.state.social.read(|social| social.friend_ids(ctx.uid.as_str()))});
     http(&ctx, now, "getFriendUidList", args).await
 }
 
@@ -222,7 +222,7 @@ pub(crate) async fn refresh_invites(
     state: &ServerState,
     uid: &str,
     clock: Clock,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     let command = ArkhubCommand::Http {
         action: "refreshHallInvites",
         args: json!({}),
@@ -238,15 +238,15 @@ pub(crate) async fn send_invite(
     uid: &str,
     target: Option<&str>,
     clock: Clock,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     let Some(target) = target.filter(|target| !target.is_empty() && *target != uid) else {
         return bad_request();
     };
     let denied = || json_status(StatusCode::OK, response::invite_send_body(3, EMPTY_DELTA));
-    let Some(room) = state.arkhub().hall_room(uid) else {
+    let Some(room) = state.arkhub.hall_room(uid) else {
         return denied();
     };
-    if !state.social().read(|social| social.has_friend(uid, target)) {
+    if !state.social.read(|social| social.has_friend(uid, target)) {
         return denied();
     }
     let command = ArkhubCommand::Gateway {
@@ -274,13 +274,13 @@ pub(crate) async fn process_invite(
     uid: &str,
     args: contract::ProcessInviteRequest,
     clock: Clock,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     let (Some(from), Some(index)) = (args.from_uid, args.from_idx) else {
         return bad_request();
     };
     let accept = args.operate == Some(1);
-    let room = if accept && state.social().read(|social| social.has_friend(uid, &from)) {
-        state.arkhub().hall_room(&from).map(|room| room.id)
+    let room = if accept && state.social.read(|social| social.has_friend(uid, &from)) {
+        state.arkhub.hall_room(&from).map(|room| room.id)
     } else {
         None
     };
@@ -310,7 +310,7 @@ fn upload_parts<'a>(content_type: &str, body: &'a [u8]) -> Option<(&'a [u8], &'a
     }
 }
 
-fn upload_failure(status: i64) -> Response<Full<Bytes>> {
+fn upload_failure(status: i64) -> PlayerResponse {
     json_status(
         StatusCode::OK,
         format!(
@@ -328,7 +328,7 @@ struct ReviewItem {
     status: u64,
 }
 
-async fn review(state: &ServerState, now: i64, body: &[u8]) -> Response<Full<Bytes>> {
+async fn review(state: &ServerState, now: i64, body: &[u8]) -> PlayerResponse {
     let items = contract::ActArkhubReviewPixelArtRequest::parse(body).ok()
         .and_then(|args| serde_json::from_value::<Vec<ReviewItem>>(args.items).ok());
     let Some(items) = items.filter(|items| !items.is_empty() && items.len() <= PIXEL_LIMIT) else {
@@ -338,7 +338,7 @@ async fn review(state: &ServerState, now: i64, body: &[u8]) -> Response<Full<Byt
     for item in &items {
         if !matches!(item.status, 2 | 3) || item.pixel_art_id == 0
             || item.uid.is_empty() || item.uid.len() > 64 || item.uid.chars().any(char::is_control)
-            || state.handle_for(&item.uid).id != arkhub_pixel_shard(item.pixel_art_id)
+            || state.router.handle_for(&item.uid).id != arkhub_pixel_shard(item.pixel_art_id)
             || !seen.insert(item.pixel_art_id)
         {
             return review_reply(StatusCode::BAD_REQUEST, "无效或重复的画像审核条目");
@@ -370,7 +370,7 @@ async fn review(state: &ServerState, now: i64, body: &[u8]) -> Response<Full<Byt
     review_reply(StatusCode::OK, "")
 }
 
-fn review_reply(status: StatusCode, message: &str) -> Response<Full<Bytes>> {
+fn review_reply(status: StatusCode, message: &str) -> PlayerResponse {
     let message = serde_json::to_vec(message).expect("review message");
     json_status(status, response::arkhub_review_pixel_art_body(
         if status == StatusCode::OK { 0 } else { i64::from(status.as_u16()) },
@@ -390,7 +390,7 @@ pub(super) async fn pixel(
 async fn read_pixel(
     state: &ServerState, id: u64, now: i64, public_only: bool, metadata_only: bool,
 ) -> Result<Option<Value>, StatusCode> {
-    let Some(shard) = state.shard_handle_at(arkhub_pixel_shard(id)) else {
+    let Some(shard) = state.router.handle_at(arkhub_pixel_shard(id)) else {
         return Ok(None);
     };
     let result: ShardResult = send(shard, "", now, ArkhubCommand::Pixel { id, public_only, metadata_only })
@@ -432,7 +432,7 @@ pub(crate) async fn download(ctx: GetContext<'_>, query: ArkhubDownloadQuery) ->
     }
 }
 
-fn status_response(status: StatusCode) -> Response<Full<Bytes>> {
+fn status_response(status: StatusCode) -> PlayerResponse {
     Response::builder()
         .status(status)
         .body(Full::new(Bytes::new()))

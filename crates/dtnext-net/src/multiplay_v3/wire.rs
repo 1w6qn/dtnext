@@ -2,7 +2,7 @@ use std::io::{self, Cursor, Read};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::AsyncRead;
 
 use super::room::{Card, Member, Room, Scene};
 use crate::autochess::codec::{self, Frame, Reader, Writer};
@@ -236,24 +236,6 @@ pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin), verify2: bool) -
         .transpose()
 }
 
-pub(super) async fn write(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Result<()> {
-    codec::write_frame(writer, frame.message_id, &frame.body).await
-}
-
-pub(super) fn frame(message_id: u32, out: Writer) -> Frame {
-    Frame {
-        message_id,
-        body: out.into_inner(),
-    }
-}
-
-pub(super) fn empty(message_id: u32) -> Frame {
-    Frame {
-        message_id,
-        body: Vec::new(),
-    }
-}
-
 pub(super) fn number(message_id: u32, value: u8) -> Frame {
     Frame {
         message_id,
@@ -266,13 +248,13 @@ pub(super) fn strings(message_id: u32, values: &[&str]) -> io::Result<Frame> {
     for value in values {
         output.write_string2(value)?;
     }
-    Ok(frame(message_id, output))
+    Ok(output.into_frame(message_id))
 }
 
 pub(super) fn team_join(code: i32, now: i64) -> io::Result<Frame> {
     let mut out = Writer::new();
     out.write_i32(code).write_string2("")?.write_i64(now);
-    Ok(frame(602, out))
+    Ok(out.into_frame(602))
 }
 
 pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
@@ -309,7 +291,7 @@ pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
         .write_i64(room.pick_end)
         .write_i16(20)
         .write_i8(if room.turn.is_some() { 1 } else { 2 });
-    Ok(frame(612, out))
+    Ok(out.into_frame(612))
 }
 
 fn write_member(
@@ -438,10 +420,6 @@ fn write_slot(out: &mut Writer, card: &Card) -> io::Result<()> {
     Ok(())
 }
 
-fn write_scene_card(out: &mut Writer, card: &Card) -> io::Result<()> {
-    write_slot(out, card)
-}
-
 fn write_scene_ticket(out: &mut Writer, room: &Room, viewer: &str) -> io::Result<()> {
     let ticket = room
         .active_scene()
@@ -462,7 +440,7 @@ pub(super) fn scene_ticket(room: &Room, viewer: &str) -> io::Result<Frame> {
     let mut out = Writer::new();
     out.write_u32(0);
     write_scene_ticket(&mut out, room, viewer)?;
-    Ok(frame(610, out))
+    Ok(out.into_frame(610))
 }
 
 fn scene_header(
@@ -511,25 +489,25 @@ pub(super) fn scene_join(scene: &Scene, viewer: &str, now: i64) -> io::Result<Fr
                 .write_i32(0);
         } else {
             out.write_i8(player.position)
-                .write_list2(&player.cards, write_scene_card)?
+                .write_list2(&player.cards, write_slot)?
                 .write_string2(&player.buff)?
                 .write_i32(0);
         }
         Ok(())
     })?;
-    Ok(frame(102, out))
+    Ok(out.into_frame(102))
 }
 
 pub(super) fn scene_reject(now: i64, verify2: bool) -> io::Result<Frame> {
     let mut out = scene_header(101, now, 0, 0, "", "", 0, false, verify2)?;
     out.write_u16(0);
-    Ok(frame(102, out))
+    Ok(out.into_frame(102))
 }
 
 pub(super) fn uid_number(message_id: u32, uid: &str, value: u8) -> io::Result<Frame> {
     let mut out = Writer::new();
     out.write_string2(uid)?.write_u8(value);
-    Ok(frame(message_id, out))
+    Ok(out.into_frame(message_id))
 }
 
 pub(super) fn settled(result: u8, start: i64, end: i64) -> Frame {
@@ -538,7 +516,7 @@ pub(super) fn settled(result: u8, start: i64, end: i64) -> Frame {
         .write_bool(true)
         .write_i64(start)
         .write_i64(end);
-    frame(108, out)
+    out.into_frame(108)
 }
 
 pub(super) fn step(sequence: u32, ms: u32, movements: &[Vec<u8>]) -> io::Result<Frame> {
@@ -550,7 +528,7 @@ pub(super) fn step(sequence: u32, ms: u32, movements: &[Vec<u8>]) -> io::Result<
             Ok(())
         })?
         .write_i32(-1);
-    Ok(frame(114, out))
+    Ok(out.into_frame(114))
 }
 
 pub(super) fn history(steps: &[&Frame]) -> io::Result<Frame> {
@@ -559,7 +537,7 @@ pub(super) fn history(steps: &[&Frame]) -> io::Result<Frame> {
         out.write_bytes(&step.body);
         Ok(())
     })?;
-    Ok(frame(118, out))
+    Ok(out.into_frame(118))
 }
 
 pub(super) fn string<'a>(value: &'a Value, key: &str) -> &'a str {

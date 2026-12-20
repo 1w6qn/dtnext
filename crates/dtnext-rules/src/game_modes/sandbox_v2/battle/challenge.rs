@@ -19,7 +19,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
     Ok(json!({}))
 }
 
-pub(super) fn refresh(ctx: &mut Context<'_>) {
+pub(in super::super) fn refresh(ctx: &mut Context<'_>) {
     if flag(&ctx.save["status"]["isChallenge"]) {
         let day = num(&ctx.save["main"]["game"]["day"]);
         ctx.save["challenge"]["cur"]["hardRatio"] = json!(110 + day + 10 * (day / 9));

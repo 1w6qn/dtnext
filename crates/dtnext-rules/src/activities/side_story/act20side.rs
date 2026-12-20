@@ -6,7 +6,6 @@ mod exhibition;
 pub(crate) use exhibition::VOTE_EVENT_KIND;
 pub use exhibition::{exhibition_profile, receive_exhibition_vote};
 
-use crate::activities::shared::medals::ActivityMedals;
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
@@ -20,7 +19,6 @@ use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
-use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL: &str = "act20side";
@@ -460,7 +458,7 @@ pub(crate) fn grant_item(
                 .find(|id| content::edition_open(package, id, now, true))
             {
                 refresh_act20side(state, package, now, activity_id)?;
-                state.record_car_accessory(package, now, &reward.id)?;
+                crate::medal_progress::record_car_accessory(state, package, now, &reward.id)?;
             }
         }
         return Ok(true);
@@ -522,7 +520,7 @@ fn claim_packs(
     let rewards: Vec<_> = (0..count)
         .map(|_| RewardBundle::new(pool[rng.gen_range(0..pool.len())], 1, PART))
         .collect();
-    let items = state.grant_rewards(package, now, &rewards)?;
+    let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
     state.set_i64(&claimed_path, claimed + count)?;
     record_act20side(
         state,
@@ -554,8 +552,9 @@ fn recycle(
             set_owned(state, id, keep)?;
         }
     }
-    let items = state.grant_rewards(
-        package,
+    let items = crate::grant_rewards(
+        state,
+        Some(package),
         now,
         &[RewardBundle::new("4001", gold, "GOLD")],
     )?;

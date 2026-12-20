@@ -392,9 +392,6 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn load(c: &Catalog, e: &Entry, b: &Budget) -> Result<Self> {
-        Self::load_variant(c, e, b, None)
-    }
     pub fn load_variant(c: &Catalog, e: &Entry, b: &Budget, variant: Option<u64>) -> Result<Self> {
         if b.should_stop() {
             bail!("interrupted")

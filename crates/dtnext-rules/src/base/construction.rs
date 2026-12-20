@@ -4,7 +4,6 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::ext::{ext_get, ext_set_i64};
-use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 /// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
@@ -1470,7 +1469,7 @@ pub fn degrade_room_with_refund(
             &item.id, item.count, dtnext_rules_core::reward::item_type_name(package, item.ty),
         ))
         .collect();
-    Ok((true, state.grant_rewards(package, now, &rewards)?))
+    Ok((true, crate::grant_rewards(state, Some(package), now, &rewards)?))
 }
 
 pub fn degrade_room(

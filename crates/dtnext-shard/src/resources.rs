@@ -79,6 +79,16 @@ pub(super) struct ShardResources {
 }
 
 impl ShardResources {
+    pub(super) fn building_tick(&self) -> dtnext_rules::building_timeline::BuildingTickResources<'_> {
+        dtnext_rules::building_timeline::BuildingTickResources {
+            formulas: &self.manufact_formulas,
+            constants: &self.building_constants,
+            trading: &self.trading,
+            clue: &self.clue,
+            package: self.package.as_deref(),
+        }
+    }
+
     pub(super) fn begin_save_replace<'a>(
         &'a self, uid: &'a str,
     ) -> Result<Option<super::arkhub::SaveReplacement<'a>>, &'static str> {

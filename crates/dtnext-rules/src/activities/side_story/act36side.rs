@@ -15,7 +15,7 @@ use crate::activities::shared::sidestory;
 use crate::RuleError;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 
 pub(crate) const ID: &str = "act36side";
 pub(crate) const SHOP: &str = "shop_act36side";
@@ -185,7 +185,8 @@ pub fn claim(
     if state.get_i64(REWARD_STATE) != Some(FINISHED) && !handbook.complete(state) {
         return Err(RuleError::bad_request("涂写本的记录数量不足"));
     }
-    let reward = state.grant_rewards_with_chars(
+    let reward = grant_rewards_with_chars(
+        state,
         package,
         now,
         &[RewardBundle::new("4002", 1, "DIAMOND")],

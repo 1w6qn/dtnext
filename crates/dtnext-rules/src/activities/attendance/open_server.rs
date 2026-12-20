@@ -6,7 +6,6 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 pub mod v3;
@@ -262,7 +261,7 @@ fn claim_reward(
         None
     };
     if let Some(reward) = &reward {
-        let granted = prepared.grant_rewards(package, now, &[reward_bundle(reward)])?;
+        let granted = crate::grant_rewards(&mut prepared, Some(package), now, &[reward_bundle(reward)])?;
         if granted.is_empty() {
             return Err(RuleError::internal("开服签到奖励未发放"));
         }

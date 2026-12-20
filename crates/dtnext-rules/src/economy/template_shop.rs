@@ -33,7 +33,6 @@ use serde_json::{json, Map, Value};
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
-use crate::medal_events::MedalEvents;
 use crate::{ConfigBlobs, PlayerEdit, RuleError};
 
 mod casimir;
@@ -236,10 +235,8 @@ impl TemplateShopTables {
             next_sync_time,
         })
     }
-}
 
-impl crate::ShopPreview for TemplateShopTables {
-    fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
+    pub(crate) fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
         self.get_good_list(shop_id, now).ok().map(|outcome| outcome.data)
     }
 }
@@ -962,7 +959,7 @@ impl TemplateShopTables {
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
             state.set_i64(&path, remaining)?;
         }
-        let medals = state.record_shop_spend_medals(package, now, shop_id, price)?;
+        let medals = crate::medal_progress::record_shop_spend_medals(state, package, now, shop_id, price)?;
         crate::system_push::enqueue_medals(state, medals)?;
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
             crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
@@ -1445,18 +1442,7 @@ fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
     Ok(RewardBundle::new(id, count, ty))
 }
 
-impl crate::shop_goods::ShopRewards for PlayerState {
-    fn grant_template_reward(
-        &mut self,
-        package: &Package,
-        now: i64,
-        reward: &RewardBundle,
-    ) -> Result<Vec<Value>, RuleError> {
-        grant_template_rewards(self, Some(package), now, std::slice::from_ref(reward))
-    }
-}
-
-fn grant_template_rewards(
+pub(crate) fn grant_template_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,

@@ -2,7 +2,8 @@ mod answers;
 mod content;
 mod drops;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
@@ -12,8 +13,7 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::reset::game_day_key;
 
 use answers::Answer;
@@ -332,7 +332,7 @@ pub fn synthesise(
     if make_rare {
         state.set_value(&rare_path, json!(true))?;
     }
-    state.settle_activity_medals(package, now, ActivityScope::Tuning)?;
+    settle_activity_medals(state, package, now, ActivityScope::Tuning)?;
     Ok(product.clone())
 }
 
@@ -475,9 +475,9 @@ pub fn commit_melody(
 
     if let Some(reward) = &investigation.reward {
         out.items = if reward.item_type == "ACTIVITY_POTENTIAL" {
-            vec![state.grant_activity_potential(package, now, reward)?]
+            vec![grant_activity_potential(state, package, now, reward)?]
         } else {
-            state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?
+            grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?
                 .reward_items
         };
     }
@@ -514,7 +514,7 @@ pub fn commit_melody(
         InvestigationKind::Rare => {}
     }
     if investigation.kind != InvestigationKind::Rare {
-        state.settle_activity_medals(package, now, ActivityScope::Tuning)?;
+        settle_activity_medals(state, package, now, ActivityScope::Tuning)?;
     }
     Ok(out)
 }

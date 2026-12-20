@@ -127,7 +127,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
         let path = ["rlv2", "run", "echoWish", &zone_key];
         if crate::ext::ext_get_i64(state, &path).unwrap_or(0) == 0 {
             let mut candidates = super::super::caerula_archive::pool(state, detail, current, "relic");
-            candidates.retain(|id| !super::super::blackstream_mechanics::has_relic(current, id));
+            candidates.retain(|id| !has_relic(current, id));
             if let Some(id) = pick_n(
                 seed(now, THEME, &format!("echo-wish|{zone}")),
                 &candidates,
@@ -492,7 +492,7 @@ pub(in crate::rlv2) fn wish_rewards(
     if roll >= 6 || roll < 2 {
         let mut pool = super::super::caerula_archive::pool(state, detail, current, "relic");
         pool.retain(|id| {
-            !super::super::blackstream_mechanics::has_relic(current, id)
+            !has_relic(current, id)
                 && !chosen
                     .iter()
                     .any(|reward| reward["id"].as_str() == Some(id))
@@ -551,7 +551,7 @@ pub(in crate::rlv2) fn rewards(
         )?;
     }
     let mut relics = super::super::caerula_archive::pool(state, detail, current, "relic");
-    relics.retain(|id| !id.contains("_final_") && !super::super::blackstream_mechanics::has_relic(current, id));
+    relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
     let extra_rewards = |key: &str| {
         super::super::caerula_difficulty::held_buffs(pkg, current)
             .filter(|buff| buff.key == key)

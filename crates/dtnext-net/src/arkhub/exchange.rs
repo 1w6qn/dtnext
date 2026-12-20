@@ -53,7 +53,7 @@ pub(super) async fn dispatch(
     frame: &Frame,
 ) -> io::Result<Vec<Packet>> {
     let input = fields(&frame.body)?;
-    let gateway = context.state.arkhub();
+    let gateway = &context.state.arkhub;
     let uid = &session.uid;
     let now = context.clock.server_time_seconds();
     match frame.sub_id {
@@ -208,7 +208,7 @@ fn status(code: u64, offer: Option<&Offer>) -> Packet {
 }
 
 fn in_same_hall(context: &Context, from: &str, to: &str) -> bool {
-    let gateway = context.state.arkhub();
+    let gateway = &context.state.arkhub;
     gateway
         .hall_room(from)
         .zip(gateway.hall_room(to))
@@ -218,7 +218,7 @@ fn in_same_hall(context: &Context, from: &str, to: &str) -> bool {
 fn friends(context: &Context, from: &str, to: &str) -> bool {
     context
         .state
-        .social()
+        .social
         .read(|social| social.has_friend(from, to))
 }
 
@@ -300,5 +300,5 @@ async fn exchange_request(
     context: &Context, uid: &str, action: &'static str, args: Value,
 ) -> Result<ShardResult, ShardDispatchError> {
     let command = ArkhubCommand::Exchange { action, args };
-    context.state.handle_for(uid).try_execute(uid, context.clock.server_time_seconds(), command).await
+    context.state.router.handle_for(uid).try_execute(uid, context.clock.server_time_seconds(), command).await
 }

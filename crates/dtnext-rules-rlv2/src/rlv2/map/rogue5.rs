@@ -192,7 +192,7 @@ pub(super) fn generate(
     Ok(grid.into_zone_with_id(&zone_id))
 }
 
-pub(super) fn battle_pool(detail: &Record<'_>, zone: i64, difficulty: &str) -> Vec<String> {
+pub(in crate::rlv2) fn battle_pool(detail: &Record<'_>, zone: i64, difficulty: &str) -> Vec<String> {
     let first_zone = if matches!(zone, 6 | 7) { 6 } else { zone };
     let mut pool = stage_pool(detail, &format!("ro5_{difficulty}_{first_zone}_"));
     if first_zone == 6 {

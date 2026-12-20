@@ -5,7 +5,7 @@ use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
-use super::{Catalog, FAMILY, ID, invalid, number, required_text, text};
+use super::{Catalog, FAMILY, ID, number, required_text, text};
 use crate::RuleError;
 use crate::autochess::chess_pool::{
     Roster, cultivate_effect, definition, ordinal, profile, roster, skill_at_level,
@@ -175,19 +175,19 @@ fn diy_card(
     let rarity = &catalog.activity["diyChessSlotDataDict"][chess_id]["charRarity"];
     let required_rarity = ordinal(rarity, "TIER_")
         .map(|value| if rarity.is_string() { value - 1 } else { value })
-        .ok_or_else(|| invalid("卫戍协议甄选棋位无效"))?;
+        .ok_or_else(|| RuleError::bad_request("卫戍协议甄选棋位无效"))?;
     let rows = rows(catalog)?;
     let row = &rows[chess_id];
     if id.is_empty() || rows.values().any(|row| text(row, "charId") == id) {
-        return Err(invalid("该干员不能加入甄选编队"));
+        return Err(RuleError::bad_request("该干员不能加入甄选编队"));
     }
     let mut slot = card(chess_id, DIY);
     slot["diyChar"] = json!(id);
     slot["diyOrigChessId"] = json!(origin);
     if origin.is_empty() {
-        let operator = owned.get(id).ok_or_else(|| invalid("未拥有甄选干员"))?;
+        let operator = owned.get(id).ok_or_else(|| RuleError::bad_request("未拥有甄选干员"))?;
         if definition(package, id, "").and_then(|row| row.i64("Rarity")) != Some(required_rarity) {
-            return Err(invalid("卫戍协议甄选干员星级不符"));
+            return Err(RuleError::bad_request("卫戍协议甄选干员星级不符"));
         }
         populate_player_card(package, catalog, &mut slot, operator, previous)?;
     } else {
@@ -197,7 +197,7 @@ fn diy_card(
                 text(origin_row, "backupCharId") == id
                     && number(origin_row, "chessLevel") == number(row, "chessLevel")
             })
-            .ok_or_else(|| invalid("卫戍协议甄选原型棋位无效"))?;
+            .ok_or_else(|| RuleError::bad_request("卫戍协议甄选原型棋位无效"))?;
         populate_backup(&mut slot, backup);
     }
     Ok(slot)
@@ -292,23 +292,23 @@ fn deploy(
 ) -> Result<(), RuleError> {
     let index = request["skillIndex"]
         .as_i64()
-        .ok_or_else(|| invalid("卫戍协议技能无效"))?;
+        .ok_or_else(|| RuleError::bad_request("卫戍协议技能无效"))?;
     let equip = nullable_text(request, "currentEquip")?;
     if matches!(kind(slot), Some(BACKUP | ASSIST)) || !text(slot, "diyOrigChessId").is_empty() {
         if slot["skillIndex"].as_i64() != Some(index) || text(slot, "currentEquip") != equip {
-            return Err(invalid("该棋子使用固定的技能与模组"));
+            return Err(RuleError::bad_request("该棋子使用固定的技能与模组"));
         }
         return Ok(());
     }
-    let (id, template) = character(catalog, slot).ok_or_else(|| invalid("卫戍协议棋子无效"))?;
+    let (id, template) = character(catalog, slot).ok_or_else(|| RuleError::bad_request("卫戍协议棋子无效"))?;
     let current = owned
         .get(id)
         .and_then(|operator| profile(operator, template))
-        .ok_or_else(|| invalid("未拥有卫戍协议干员"))?;
+        .ok_or_else(|| RuleError::bad_request("未拥有卫戍协议干员"))?;
     if !battle_skill(package, catalog, slot, index)
         || !equip_available(package, id, template, current, equip)
     {
-        return Err(invalid("卫戍协议技能或模组不可用"));
+        return Err(RuleError::bad_request("卫戍协议技能或模组不可用"));
     }
     slot["skillIndex"] = json!(index);
     slot["currentEquip"] = json!(equip);
@@ -330,18 +330,18 @@ pub(super) fn execute(
         "setChessPoolDeploy" => {
             let requests = args["chessPool"]
                 .as_object()
-                .ok_or_else(|| invalid("卫戍协议棋池配置无效"))?;
+                .ok_or_else(|| RuleError::bad_request("卫戍协议棋池配置无效"))?;
             for (id, request) in requests {
                 let slot = cards
                     .get_mut(id)
-                    .ok_or_else(|| invalid("卫戍协议棋位未设置"))?;
+                    .ok_or_else(|| RuleError::bad_request("卫戍协议棋位未设置"))?;
                 deploy(package, catalog, &owned, slot, request)?;
             }
         }
         "setChessPoolDiyChar" => {
             let requests = args["diyChessPool"]
                 .as_object()
-                .ok_or_else(|| invalid("卫戍协议甄选配置无效"))?;
+                .ok_or_else(|| RuleError::bad_request("卫戍协议甄选配置无效"))?;
             for (id, request) in requests {
                 let mut slot = diy_card(
                     package,
@@ -360,7 +360,7 @@ pub(super) fn execute(
                 if kind(slot) == Some(DIY)
                     && !seen.insert((number(&rows[id], "chessLevel"), text(slot, "diyChar")))
                 {
-                    return Err(invalid("同阶甄选干员重复"));
+                    return Err(RuleError::bad_request("同阶甄选干员重复"));
                 }
             }
         }
@@ -374,7 +374,7 @@ pub(super) fn execute(
                     let slot = normal_card(package, catalog, &owned, id, &rows[id], None)?;
                     cards.insert(id.to_owned(), slot);
                 }
-                _ => return Err(invalid("该棋位没有可移除的干员")),
+                _ => return Err(RuleError::bad_request("该棋位没有可移除的干员")),
             }
         }
         "setChessPoolAssist" => {
@@ -389,7 +389,7 @@ pub(super) fn execute(
                 || text(&slot["assistInfo"], "uid") != uid
                 || !battle_skill(package, catalog, slot, number(slot, "skillIndex"))
             {
-                return Err(invalid("该棋位无法使用所选助战"));
+                return Err(RuleError::bad_request("该棋位无法使用所选助战"));
             }
             let limit = usize::try_from(number(catalog.constants(), "borrowCount"))
                 .map_err(|_| RuleError::internal("卫戍协议助战上限无效"))?;
@@ -400,11 +400,11 @@ pub(super) fn execute(
                     .count()
                     >= limit
             {
-                return Err(invalid("卫戍协议助战已达上限"));
+                return Err(RuleError::bad_request("卫戍协议助战已达上限"));
             }
             cards.insert(id.to_owned(), slot.clone());
         }
-        _ => return Err(invalid("卫戍协议棋池命令无效")),
+        _ => return Err(RuleError::bad_request("卫戍协议棋池命令无效")),
     }
     save_cards(state, &previous, cards)?;
     Ok(json!({}))
@@ -439,7 +439,7 @@ pub(super) fn assist_candidate(
         let row = rows
             .get(chess_id)
             .filter(|row| row["canBeRented"] == true)
-            .ok_or_else(|| invalid("该棋位无法借用助战"))?;
+            .ok_or_else(|| RuleError::bad_request("该棋位无法借用助战"))?;
         (chess_id, row)
     };
     let social = crate::social_profile::social_profile(state, uid);
@@ -459,7 +459,7 @@ pub(super) fn assist_candidate(
     else {
         return Ok(Value::Null);
     };
-    let current = profile(operator, template).ok_or_else(|| invalid("助战干员配置无效"))?;
+    let current = profile(operator, template).ok_or_else(|| RuleError::bad_request("助战干员配置无效"))?;
     let mut slot = card(chess_id, ASSIST);
     populate_player_card(package, catalog, &mut slot, operator, Some(current))?;
     let equip = current["currentEquip"]

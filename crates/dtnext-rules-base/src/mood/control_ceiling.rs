@@ -3,12 +3,6 @@ use super::*;
 /// 长单工时界使用的贸易加成。全球技能按族取最高，局部技能按持有者放宽，
 /// 允许贸易分支和最大资源池同时生效。仅由已核对内容包的速度界调用。
 pub(crate) fn trade_control_ceiling(
-    package: &Package, state: &mut PlayerState, pool: &HashMap<String, i64>, allowed: Option<&[i64]>,
-) -> Option<f64> {
-    trade_control_ceiling_with_mandatory(package, state, pool, allowed, None)
-}
-
-pub(crate) fn trade_control_ceiling_with_mandatory(
     package: &Package,
     state: &mut PlayerState,
     pool: &HashMap<String, i64>,

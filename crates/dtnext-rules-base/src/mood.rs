@@ -46,7 +46,7 @@ pub use dorm::exchange_dorm_pair;
 use room_cost::{allows_long_order_cost, is_cost_room, write_room_ap_cost};
 
 mod control_ceiling;
-pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling, trade_control_ceiling_with_mandatory};
+pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling};
 
 pub const MAX_AP: i64 = 8_640_000;
 const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];

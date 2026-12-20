@@ -101,8 +101,8 @@ fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
 
 pub(in crate::rlv2) fn choice_available(detail: &Record<'_>, current: &Value, choice: &str) -> Option<bool> {
     match choice {
-        "choice_ro2_liar2_1" => Some(super::super::blackstream_mechanics::has_relic(current, "rogue_2_relic_grace_60")),
-        "choice_ro2_liar2_2" => Some(super::super::blackstream_mechanics::has_relic(current, "rogue_2_relic_grace_81")),
+        "choice_ro2_liar2_1" => Some(has_relic(current, "rogue_2_relic_grace_60")),
+        "choice_ro2_liar2_2" => Some(has_relic(current, "rogue_2_relic_grace_81")),
         EXCHANGE_CHOICE => Some(
             current["inventory"]["relic"]
                 .as_object()
@@ -184,7 +184,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         let pool: Vec<_> = all
             .into_iter()
             .filter(|id| {
-                !blackstream_mechanics::has_relic(&current, id)
+                !has_relic(&current, id)
                     && !id.starts_with("rogue_2_relic_curse_")
                     && scrap::row(&detail, "Items", id).and_then(|row| row.i64("Rarity"))
                         == Some(rarity)

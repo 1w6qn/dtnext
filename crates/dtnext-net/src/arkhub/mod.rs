@@ -79,7 +79,7 @@ impl Gateway {
         login: bool,
     ) -> Option<Session> {
         let initial = if login {
-            let source_session = if state.auth_mode() == AuthMode::Managed {
+            let source_session = if state.auth_mode == AuthMode::Managed {
                 Some(state.accounts.as_ref()?.game_session(uid, token)?)
             } else {
                 state.authenticate(Some(uid), Some(token))?;
@@ -360,7 +360,7 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
                 if frame.main_id == GAMEPLAY_MAIN_ID && frame.sub_id == MOVE_REQ && output.is_empty() {
                     output.extend(play::walk_for_encounter(&mut session, context, previous).await);
                 }
-                if !session.uid.is_empty() && !context.state.arkhub().publish(&session, &sender) {
+                if !session.uid.is_empty() && !context.state.arkhub.publish(&session, &sender) {
                     return Ok(());
                 }
                 if room != session.scene.room || map != session.map_id || !session.entered {
@@ -370,7 +370,7 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
                 output
             }
             Some(mut packet) = notifications.recv(), if !session.uid.is_empty() => {
-                if !context.state.arkhub().current(&session) {
+                if !context.state.arkhub.current(&session) {
                     return Ok(());
                 }
                 if packet.sub_id == CREATURE_ALTER_NOTIFY && fields(&packet.body)?.num(5) == Some(0) {
@@ -382,20 +382,20 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
                             packet.body.extend_from_slice(field.as_slice());
                         }
                     }
-                    if !context.state.arkhub().publish(&session, &sender) {
+                    if !context.state.arkhub.publish(&session, &sender) {
                         return Ok(());
                     }
                 }
                 vec![packet]
             }
             _ = tick.tick(), if session.entered => {
-                if !context.state.arkhub().current(&session) {
+                if !context.state.arkhub.current(&session) {
                     return Ok(());
                 }
                 let mut output = scene::sync_peers(&session, context, &mut known);
                 output.extend(pheromone::sync(context, &session, &mut known_spawns));
                 output.extend(play::poll_duel(&mut session, context).await);
-                if !context.state.arkhub().publish(&session, &sender) {
+                if !context.state.arkhub.publish(&session, &sender) {
                     return Ok(());
                 }
                 output
@@ -421,7 +421,7 @@ async fn handle_frame(
     context: &Context,
     frame: &Frame,
 ) -> io::Result<Vec<Packet>> {
-    if !session.uid.is_empty() && !context.state.arkhub().current(session) {
+    if !session.uid.is_empty() && !context.state.arkhub.current(session) {
         return Err(io::Error::new(
             io::ErrorKind::ConnectionAborted,
             "ArkHub session superseded",
@@ -455,7 +455,7 @@ async fn login(context: &Context, session: &mut Session, frame: &Frame) -> io::R
     let authenticated = body.string(1).zip(body.string(2))
         .filter(|(uid, _)| is_login || (!uid.is_empty() && uid.len() <= 64))
         .and_then(|(uid, token)| {
-            context.state.arkhub().authenticate(&context.state, uid, token, is_login)
+            context.state.arkhub.authenticate(&context.state, uid, token, is_login)
         });
     if let Some(restored) = authenticated {
         *session = restored;
@@ -536,7 +536,7 @@ async fn request(
     now: i64,
     command: ArkhubCommand,
 ) -> Option<ShardResult> {
-    let shard = state.handle_for(uid);
+    let shard = state.router.handle_for(uid);
     send(shard, uid, now, command).await
 }
 

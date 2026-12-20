@@ -50,7 +50,7 @@ impl ShardWorker {
                 .save_player_and_aux_durable(
                     uid,
                     &mut candidate,
-                    (format!("ops-gold:{request_id}"), audit),
+                    &[(format!("ops-gold:{request_id}"), audit)],
                 )
                 .map_err(|err| {
                     tracing::warn!(%err,"commit operator gold");

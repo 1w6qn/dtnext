@@ -114,7 +114,7 @@ pub fn assist_candidate(
 ) -> Result<Value, RuleError> {
     let catalog = Catalog::get()?;
     if args["actId"] != ID || !catalog.playing(package, now) {
-        return Err(invalid("卫戍协议未开放"));
+        return Err(RuleError::bad_request("卫戍协议未开放"));
     }
     pool::assist_candidate(state, package, catalog, uid, args)
 }
@@ -130,13 +130,13 @@ pub fn execute(
 ) -> Result<Value, RuleError> {
     let catalog = Catalog::get()?;
     if args["actId"] != ID || !catalog.rewarding(package, now) {
-        return Err(invalid("卫戍协议未开放"));
+        return Err(RuleError::bad_request("卫戍协议未开放"));
     }
     if !super::autochess::season::has_entry_clear(state) {
-        return Err(invalid("卫戍协议需要通关主线 1-10"));
+        return Err(RuleError::bad_request("卫戍协议需要通关主线 1-10"));
     }
     if !catalog.playing(package, now) && !matches!(action, "settleGame" | "syncChessPool") {
-        return Err(invalid("卫戍协议作战时间已结束"));
+        return Err(RuleError::bad_request("卫戍协议作战时间已结束"));
     }
     refresh(state, package, now)?;
     match action {
@@ -151,7 +151,7 @@ pub fn execute(
         | "removeChessPoolChar"
         | "setChessPoolAssist" => {
             if state.contains(&[EXT[0], EXT[1], "run"]) {
-                return Err(invalid("正在模拟，无法调整卫戍棋池"));
+                return Err(RuleError::bad_request("正在模拟，无法调整卫戍棋池"));
             }
             pool::execute(state, package, catalog, action, args)
         }
@@ -178,8 +178,4 @@ fn required_text<'a>(row: &'a Value, field: &str) -> Result<&'a str, RuleError> 
         .as_str()
         .filter(|value| !value.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("卫戍协议缺少 {field}")))
-}
-
-fn invalid(message: &'static str) -> RuleError {
-    RuleError::bad_request(message)
 }

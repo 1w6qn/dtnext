@@ -92,12 +92,12 @@ pub(super) async fn dispatch(
                     owner_name: String::new(),
                 }),
                 0 if instance == 0 && invitation.is_empty() => {
-                    Some(context.state.arkhub().public_room(HALL_MAP_ID, None))
+                    Some(context.state.arkhub.public_room(HALL_MAP_ID, None))
                 }
                 0 => u32::try_from(instance).ok().and_then(|id| {
                     context
                         .state
-                        .arkhub()
+                        .arkhub
                         .private_room((id != 0).then_some(id), invitation)
                 }),
                 _ => None,
@@ -120,7 +120,7 @@ pub(super) async fn dispatch(
                         HALL_MAP_ID,
                         context
                             .state
-                            .arkhub()
+                            .arkhub
                             .public_room(HALL_MAP_ID, Some(session.scene.room.id)),
                         10,
                     ))
@@ -128,11 +128,11 @@ pub(super) async fn dispatch(
                 (Some(2), map @ (CAPTURE_MAP_1 | CAPTURE_MAP_2 | PROTECTED_MAP), 0)
                     if area == signed(map) =>
                 {
-                    Some((map, context.state.arkhub().public_room(map, None), 9))
+                    Some((map, context.state.arkhub.public_room(map, None), 9))
                 }
                 (Some(3), _, 0) if area == 0 || area == signed(HALL_MAP_ID) => Some((
                     HALL_MAP_ID,
-                    context.state.arkhub().public_room(HALL_MAP_ID, None),
+                    context.state.arkhub.public_room(HALL_MAP_ID, None),
                     9,
                 )),
                 (Some(4), 0, id) if session.entered => {
@@ -149,7 +149,7 @@ pub(super) async fn dispatch(
                             .and_then(|result| {
                                 context
                                     .state
-                                    .arkhub()
+                                    .arkhub
                                     .hall_room(result["fromUid"].as_str()?)
                             })
                             .filter(|room| room.id == room_id)
@@ -199,7 +199,7 @@ pub(super) async fn dispatch(
             }
             let target = request
                 .num(1)
-                .and_then(|id| context.state.arkhub().peer(session, id));
+                .and_then(|id| context.state.arkhub.peer(session, id));
             let result = if session.entered && target.is_some() {
                 0
             } else {
@@ -223,10 +223,10 @@ pub(super) async fn dispatch(
             step.bytes(7, role.as_slice());
             let mut sync = ProtoBuilder::new();
             sync.bytes(1, step.as_slice());
-            for peer in context.state.arkhub().peers(session) {
+            for peer in context.state.arkhub.peers(session) {
                 context
                     .state
-                    .arkhub()
+                    .arkhub
                     .notify(&peer.uid, packet(SYNC_STATE_NOTIFY, sync.clone()));
             }
             Vec::new()
@@ -503,7 +503,7 @@ async fn business_card(
         } else {
             context
                 .state
-                .arkhub()
+                .arkhub
                 .peer(session, id)
                 .map(|peer| peer.uid)
         }
@@ -842,7 +842,7 @@ pub(super) async fn reconnect(session: &Session, context: &Context) -> Packet {
     );
     let mut body = ProtoBuilder::new();
     body.bytes(1, data.as_slice());
-    for peer in context.state.arkhub().peers(session).iter().take(64) {
+    for peer in context.state.arkhub.peers(session).iter().take(64) {
         body.bytes(2, appearance(peer).as_slice());
     }
     if let Some(battle_id) = session.play.battle_id() {
@@ -887,7 +887,7 @@ pub(super) fn sync_peers(
     context: &Context,
     known: &mut BTreeMap<u64, PeerState>,
 ) -> Vec<Packet> {
-    let mut peers = context.state.arkhub().peers(session);
+    let mut peers = context.state.arkhub.peers(session);
     peers.sort_unstable_by(|a, b| a.uid.cmp(&b.uid));
     let mut next = BTreeMap::new();
     let mut scene = ProtoBuilder::new();

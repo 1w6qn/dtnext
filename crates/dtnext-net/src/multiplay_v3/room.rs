@@ -672,7 +672,7 @@ impl Room {
         if let Some(member) = self.members.get(uid) {
             let mut out = Writer::new();
             out.write_i32(id);
-            member.send(wire::frame(620, out));
+            member.send(out.into_frame(620));
         }
         self.pick_number += 1;
         self.picks += 1;
@@ -832,7 +832,7 @@ impl Room {
         let is_owner = self.owner == uid;
         match msg {
             Message::Leave => {
-                member.send(wire::empty(604));
+                member.send(Frame::empty(604));
                 self.remove(uid);
             }
             Message::Kick(target)
@@ -852,7 +852,7 @@ impl Room {
             Message::Verify2Chat(op, emoji) if self.phase != SHOW && op == 1 && emoji.len() <= 128 => {
                 let mut out = Writer::new();
                 out.write_string2(uid)?.write_u8(op).write_string2(&emoji)?;
-                self.broadcast(wire::frame(616, out));
+                self.broadcast(out.into_frame(616));
                 return Ok(());
             }
             Message::RoomReady(ready) if self.phase == PREPARE && !self.matching => {
@@ -882,7 +882,7 @@ impl Room {
                 if member.candidates().any(|candidate| candidate.id == card) {
                     let mut out = Writer::new();
                     out.write_i32(card).write_bool(selected);
-                    member.send(wire::frame(636, out));
+                    member.send(out.into_frame(636));
                 }
                 return Ok(());
             }
@@ -914,7 +914,7 @@ impl Room {
                     let mut out = Writer::new();
                     out.write_i8(random).write_string2(&self.stage)?;
                     if !self.verify2() {
-                        self.broadcast(wire::frame(626, out));
+                        self.broadcast(out.into_frame(626));
                     }
                 }
             }

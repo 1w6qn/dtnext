@@ -57,19 +57,15 @@ def load_index() -> dict:
     return {"version": 1, "site": SITE, "pages": {}, "aliases": {}, "missing": []}
 
 
-def atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
-
-
 def save_json(path: Path, obj: object, pretty: bool = False) -> None:
     if pretty:
         text = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
     else:
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n"
-    atomic_write(path, text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def http_json(params: dict, timeout: int = 90, retries: int = 4) -> dict:
@@ -100,10 +96,6 @@ def http_json(params: dict, timeout: int = 90, retries: int = 4) -> dict:
     raise RuntimeError(f"请求失败：{last}")
 
 
-def chunks(items: list[str], size: int) -> list[list[str]]:
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
 def resolve_alias(aliases: dict[str, str], title: str) -> str:
     seen = set()
     while title in aliases and title not in seen:
@@ -115,11 +107,12 @@ def resolve_alias(aliases: dict[str, str], title: str) -> str:
 def query_pages(titles: list[str]) -> dict:
     """批量查询页面存在性与当前修订号。"""
     result: dict = {"pages": {}, "aliases": {}, "missing": []}
-    for chunk in chunks(titles, 50):
+    batch_size = 50
+    for start in range(0, len(titles), batch_size):
         data = http_json(
             {
                 "action": "query",
-                "titles": "|".join(chunk),
+                "titles": "|".join(titles[start : start + batch_size]),
                 "prop": "info|revisions",
                 "rvprop": "ids|timestamp",
                 "redirects": "1",
@@ -332,7 +325,7 @@ def fetch_page(title: str) -> dict:
         {
             "action": "parse",
             "page": title,
-            "prop": "text|wikitext|sections|revid|displaytitle",
+            "prop": "text|wikitext|sections|revid",
             "redirects": "1",
             "format": "json",
             "formatversion": "2",
@@ -346,7 +339,6 @@ def fetch_page(title: str) -> dict:
         "title": page["title"],
         "pageid": page["pageid"],
         "revid": page.get("revid"),
-        "displaytitle": page.get("displaytitle", page["title"]),
         "sections": [
             {
                 "number": s.get("number", ""),
@@ -368,13 +360,6 @@ def sha256(text: str) -> str:
 def page_filename(pageid: int, title: str) -> str:
     safe = re.sub(r'[\\/:*?"<>|]', "-", title).strip().replace(" ", "_")
     return f"{pageid}_{safe}.json"
-
-
-def wiki_url(title: str, revid: int | None = None) -> str:
-    url = SITE + "/w/" + urllib.parse.quote(title.replace(" ", "_"))
-    if revid:
-        url += "?oldid=" + str(revid)
-    return url
 
 
 def topic_map(config: dict) -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -456,12 +441,15 @@ def cmd_sync(args: argparse.Namespace) -> int:
             continue
 
         filename = page_filename(page["pageid"], page["title"])
+        url = SITE + "/w/" + urllib.parse.quote(page["title"].replace(" ", "_"))
+        if page["revid"]:
+            url += "?oldid=" + str(page["revid"])
         record = {
             "title": page["title"],
             "pageid": page["pageid"],
             "revid": page["revid"],
             "timestamp": info.get("timestamp"),
-            "url": wiki_url(page["title"], page["revid"]),
+            "url": url,
             "license": LICENSE_NAME,
             "license_url": LICENSE_URL,
             "fetched_at": now_utc(),
@@ -479,7 +467,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
             "topics": item.topics,
             "section_count": len(page["sections"]),
             "chars": len(page["text"]),
-            "url": wiki_url(page["title"], page["revid"]),
+            "url": url,
         }
         fetched += 1
         time.sleep(args.delay)

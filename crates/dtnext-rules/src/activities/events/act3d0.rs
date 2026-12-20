@@ -8,7 +8,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::RuleError;
 
@@ -209,7 +209,7 @@ pub fn claim_milestone(
         return Err(RuleError::internal("火蓝之心里程碑奖励不能分批转换"));
     }
     init(state, detail, id)?;
-    let item = state.grant_rewards_with_chars(package, now, &rewards)?
+    let item = grant_rewards_with_chars(state, package, now, &rewards)?
         .reward_items
         .into_iter()
         .next()
@@ -366,7 +366,7 @@ pub fn draw(
         }
     }
     state.set_i64(&coin_path, balance - price)?;
-    outcome.items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+    outcome.items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if id == ORIGINAL {
         dtnext_rules_core::mission::on_act3d0_draw(state, package, now, count)?;
     }

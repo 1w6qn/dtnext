@@ -3,7 +3,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{rewards::RewardGrants, GrantedItem, RuleError};
+use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
 
 use super::{FAMILY, Season, number};
 
@@ -83,7 +83,7 @@ pub(super) fn add_points(
     }) {
         return Err(RuleError::internal("促融共竞热度里程碑存在循环奖励"));
     }
-    let granted = state.grant_rewards_with_chars(package, now, &rewards)?;
+    let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     state.set_i64(&path, point)?;
     state.set_value(&got_path, json!(got))?;
     Ok((point - old, granted.items))
@@ -150,7 +150,7 @@ pub(super) fn battle_rewards(
             true
         }
     });
-    let mut granted = state.grant_rewards_with_chars(package, now, &bundles)?.items;
+    let mut granted = grant_rewards_with_chars(state, package, now, &bundles)?.items;
     let (increase, milestone_rewards) = add_points(state, package, season, now, points)?;
     dtnext_rules_core::reward::merge_items(&mut granted, milestone_rewards);
     Ok(

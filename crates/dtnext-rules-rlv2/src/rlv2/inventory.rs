@@ -9,6 +9,17 @@ use super::{
     RLV2_TABLE,
 };
 
+pub(super) fn has_relic(current: &Value, id: &str) -> bool {
+    current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .is_some_and(|items| {
+            items
+                .values()
+                .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
+        })
+}
+
 pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i64) {
     if amount == 0 {
         return;

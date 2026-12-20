@@ -2,7 +2,7 @@ mod worker;
 mod commands;
 pub use commands::*;
 
-use crate::{ShardReply, ShardResult, ShardWorker};
+use crate::{persist, ShardReply, ShardResult, ShardWorker};
 use crate::execution::{Operation, Periods};
 use dtnext_contract::response;
 
@@ -39,12 +39,18 @@ player_operation! {
 
 player_operation! {
     CheckIn {}
-    [Ordinary] |worker, uid, now| worker.check_in(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_CHECK_IN, |player, package| {
+            player.check_in_response(now, package)
+        })
 }
 
 player_operation! {
     UserRecvLongTermCheckInReward { group_id: String }
-    [Ordinary] |worker, uid, now| worker.long_term_check_in_reward(uid, now, &group_id)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
+            player.long_term_check_in_reward_response(now, &group_id, package)
+        })
 }
 
 player_operation! {
@@ -94,12 +100,18 @@ player_operation! {
 
 player_operation! {
     ActivityChainLogInReward { index: i64 }
-    [Ordinary] |worker, uid, now| worker.chain_login_reward(uid, now, index)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_ACTIVITY_CHECKIN, |player, package| {
+            player.chain_login_reward_response(now, index, package)
+        })
 }
 
 player_operation! {
     ActivityChainLogInFinalRewards {}
-    [Ordinary] |worker, uid, now| worker.chain_login_final_rewards(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_ACTIVITY_CHECKIN, |player, package| {
+            player.chain_login_final_rewards_response(now, package)
+        })
 }
 
 /// 商店预览只读取内容包和商店配置。
@@ -145,7 +157,10 @@ player_operation! {
 
 player_operation! {
     ActivityOpenServerCheckInReward { index: i64 }
-    [Ordinary] |worker, uid, now| worker.open_server_checkin_reward(uid, now, index)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_ACTIVITY_CHECKIN, |player, package| {
+            player.open_server_checkin_reward_response(now, index, package)
+        })
 }
 
 player_operation! {

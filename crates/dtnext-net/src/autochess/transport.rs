@@ -70,11 +70,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
 }
 
 async fn send(writer: &mut (impl AsyncWrite + Unpin), frame: Frame) -> io::Result<()> {
-    time::timeout(
-        JOIN_TIMEOUT,
-        codec::write_frame(writer, frame.message_id, &frame.body),
-    )
-    .await?
+    time::timeout(JOIN_TIMEOUT, frame.write_to(writer)).await?
 }
 
 // 队伍和场景使用不同的 serverId。重连时旧连接可能尚未退出。
@@ -222,7 +218,7 @@ impl Ticket<'_> {
         }
         let deadline = time::Instant::now() + JOIN_TIMEOUT;
         let admission = state
-            .handle_for(self.join.uid)
+            .router.handle_for(self.join.uid)
             .enqueue_operation(self.join.uid, clock.server_time_seconds(), AutoChess {
                 action: "socket",
                 args,

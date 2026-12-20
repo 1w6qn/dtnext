@@ -5,7 +5,7 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::PlayerState;
 
 use super::ID;
-use crate::multiplayer::stages::MultiplayerStages;
+use crate::activities::shared::stages::unlocked_stage;
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -137,6 +137,6 @@ pub(super) fn available_stage(
     now: i64,
     stage_id: &str,
 ) -> Option<StandardBattleStage> {
-    let stage = state.unlocked_stage(package, stage_id, now)?;
+    let stage = unlocked_stage(state, package, stage_id, now)?;
     unlocked(state).then_some(stage)
 }

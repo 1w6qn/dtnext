@@ -14,92 +14,51 @@ use super::{Args, atomic, os::no_links};
 use crate::{
     backend::{hex64, read_json},
     path_text,
+    tool_catalog::{self, Tool},
     version_stamp::{self, STORE, digest},
 };
 
 mod build;
 
-struct Tool {
-    id: &'static str,
-    label: &'static str,
-}
-
-impl Tool {
-    fn entry(&self) -> crate::tool_catalog::Tool {
-        crate::tool_catalog::required(self.id)
-    }
-
-    fn name(&self) -> &'static str {
-        self.entry().name()
-    }
-
-    fn installed(&self, repo: &Path) -> PathBuf {
-        repo.join(self.entry().windows)
-    }
-}
-
 struct Group {
     managed: bool,
-    tools: &'static [Tool],
+    members: &'static [(&'static str, &'static str)],
 }
 
 // 首项是组标识，成员顺序也参与构建指纹。
 const GROUPS: &[Group] = &[
     Group {
         managed: true,
-        tools: &[
-            Tool {
-                id: "server",
-                label: "服务端",
-            },
-            Tool {
-                id: "data-package",
-                label: "资源打包器",
-            },
-        ],
+        members: &[("server", "服务端"), ("data-package", "资源打包器")],
     },
     Group {
         managed: true,
-        tools: &[Tool {
-            id: "base-plan",
-            label: "基建规划器",
-        }],
+        members: &[("base-plan", "基建规划器")],
     },
     Group {
         managed: true,
-        tools: &[Tool {
-            id: "battle-plan",
-            label: "离线战斗规划器",
-        }],
+        members: &[("battle-plan", "离线战斗规划器")],
     },
     Group {
         managed: false,
-        tools: &[Tool {
-            id: "bridge-cli",
-            label: "客户端桥工具",
-        }],
+        members: &[("bridge-cli", "客户端桥工具")],
     },
     Group {
         managed: false,
-        tools: &[Tool {
-            id: "bridge-dll",
-            label: "客户端桥 DLL（构建产物）",
-        }],
+        members: &[("bridge-dll", "客户端桥 DLL（构建产物）")],
     },
     Group {
         managed: false,
-        tools: &[Tool {
-            id: "gui",
-            label: "Windows 桌面控制台",
-        }],
+        members: &[("gui", "Windows 桌面控制台")],
     },
 ];
 
-fn component(id: &str) -> Result<(&'static Group, &'static Tool)> {
-    GROUPS
+fn component(id: &str) -> Result<(&'static Group, Tool)> {
+    let group = GROUPS
         .iter()
-        .find_map(|g| g.tools.iter().find(|t| t.id == id).map(|t| (g, t)))
-        .context("无法识别工具类型")
+        .find(|g| g.members.iter().any(|&(member, _)| member == id))
+        .context("无法识别工具类型")?;
+    Ok((group, tool_catalog::required(id)))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,7 +107,7 @@ fn write(path: &Path, value: &impl Serialize) -> Result<()> {
 }
 
 fn artifact(repo: &Path, tool: &Tool) -> Result<Option<Artifact>> {
-    let path = tool.installed(repo);
+    let path = repo.join(tool.windows);
     no_links(&path)?;
     if !path.try_exists()? || !path.is_file() {
         return Ok(None);
@@ -192,13 +151,17 @@ fn artifact(repo: &Path, tool: &Tool) -> Result<Option<Artifact>> {
 
 impl Group {
     fn id(&self) -> &'static str {
-        self.tools[0].id
+        self.members[0].0
+    }
+
+    fn tools(&self) -> impl Iterator<Item = Tool> {
+        self.members.iter().map(|&(id, _)| tool_catalog::required(id))
     }
 
     fn stock(&self, repo: &Path) -> Result<Option<Manifest>> {
         let mut files = Vec::new();
-        for tool in self.tools {
-            let Some(file) = artifact(repo, tool)? else {
+        for tool in self.tools() {
+            let Some(file) = artifact(repo, &tool)? else {
                 return Ok(None);
             };
             files.push(file);
@@ -252,10 +215,10 @@ impl Group {
             manifest.schema == 1
                 && manifest.component == self.id()
                 && manifest.build_id == id
-                && manifest.files.len() == self.tools.len(),
+                && manifest.files.len() == self.members.len(),
             "归档清单与所选构建不匹配"
         );
-        for (file, tool) in manifest.files.iter().zip(self.tools) {
+        for (file, tool) in manifest.files.iter().zip(self.tools()) {
             ensure!(
                 file.name == tool.name()
                     && file.id == tool.id
@@ -326,9 +289,9 @@ impl Group {
         let stage = tempfile::Builder::new()
             .prefix(".stage-")
             .tempdir_in(root)?;
-        for (tool, file) in self.tools.iter().zip(&stock.files) {
+        for (tool, file) in self.tools().zip(&stock.files) {
             let dest = stage.path().join(tool.name());
-            fs::copy(tool.installed(repo), &dest)?;
+            fs::copy(repo.join(tool.windows), &dest)?;
             let (size, hash) = digest(&dest)?;
             ensure!(
                 hash == file.sha256 && size == file.size && size > 0,
@@ -378,7 +341,7 @@ pub(crate) fn tool_binary(repo: &Path, id: &str) -> Result<PathBuf> {
         group.archived(repo, &build, true)?;
         return Ok(group.archives(repo).join(build).join(tool.name()));
     }
-    let path = tool.installed(repo);
+    let path = repo.join(tool.windows);
     no_links(&path)?;
     Ok(path)
 }
@@ -408,9 +371,9 @@ fn catalogue(repo: &Path) -> Result<Value> {
         } else {
             archived.ok().flatten().or(stock.as_ref())
         };
-        for tool in group.tools {
+        for &(id, label) in group.members {
             rows.push(json!({
-                "id":tool.id, "label":tool.label, "managed":group.managed && group.id() == tool.id,
+                "id":id, "label":label, "managed":group.managed && group.id() == id,
                 "selected":selected.is_some(), "selectionId":selection_id,
                 "active":active, "installed":stock, "archives":archives, "issue":issue,
             }));

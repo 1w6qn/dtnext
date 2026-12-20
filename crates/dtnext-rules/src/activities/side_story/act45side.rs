@@ -7,7 +7,6 @@ use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::rewards::RewardGrants;
 use crate::RuleError;
 
 pub(crate) const ID: &str = "act45side";
@@ -264,7 +263,7 @@ pub fn apply(
         }
         confirmed.push(id);
     }
-    let rewards = state.grant_rewards(package, now, &rewards)?;
+    let rewards = crate::grant_rewards(state, Some(package), now, &rewards)?;
     for id in confirmed {
         state.set_i64(&["activity", TYPE, ID, kind, id], ACCEPTED)?;
     }

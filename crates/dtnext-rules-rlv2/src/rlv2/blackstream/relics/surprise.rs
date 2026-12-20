@@ -33,7 +33,7 @@ pub(in crate::rlv2) fn enter(
         "scene_ro6_surprise_enter",
         seq,
     );
-    if crate::rlv2::blackstream_mechanics::has_relic(&current, SOURCE_KEY) {
+    if has_relic(&current, SOURCE_KEY) {
         let scene = &mut event["content"]["scene"];
         scene["choices"] = json!({"choice_ro6_surprise_12":1});
         scene["choiceAdditional"] = json!({"choice_ro6_surprise_12":{"rewards":[]}});

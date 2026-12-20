@@ -111,7 +111,7 @@ fn measure(
     threaded: bool,
 ) -> Result<Measurements, Box<dyn Error>> {
     let stream = threaded
-        .then(|| Stream::spawn(|input, _| Synthetic::new(input)))
+        .then(|| Stream::spawn_with_hint(|input, _, _| Synthetic::new(input)))
         .transpose()?;
     let mut times = Measurements::default();
     // The first stream sample includes dispatch to a fresh thread. Thread

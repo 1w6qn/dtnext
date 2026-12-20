@@ -4,7 +4,6 @@ use dtnext_rules_core::medal::push::PENDING;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::medal_events::MedalEvents;
 use crate::{ext, RuleError};
 
 pub(crate) fn settle_activity_medals(
@@ -13,7 +12,7 @@ pub(crate) fn settle_activity_medals(
     now: i64,
     activity_id: &str,
 ) -> Result<(), RuleError> {
-    let medals = state.settle_ungrouped_medals(package, now, activity_id)?;
+    let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?;
     enqueue_medals(state, medals)
 }
 

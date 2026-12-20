@@ -68,25 +68,15 @@ pub(crate) fn load_hot_update(path: &Path) -> Result<std::collections::HashMap<S
         .ok_or_else(|| anyhow::anyhow!("hot update list has no abInfos"))?;
     let mut map = std::collections::HashMap::new();
     for item in ab {
-        let name = match item.get("name").and_then(|v| v.as_str()) {
-            Some(v) => v,
-            None => continue,
-        };
-        let cid = item.get("cid").and_then(|v| v.as_u64());
-        if let (Some(cid), Some(md5)) = (cid, md5_from_bundle_name(name)) {
-            map.insert(md5.to_string(), cid);
+        if let (Some(name), Some(cid)) = (item["name"].as_str(), item["cid"].as_u64()) {
+            let stem = name.strip_prefix("anon/").unwrap_or(name);
+            map.insert(stem.strip_suffix(".bin").unwrap_or(stem).to_owned(), cid);
         }
     }
     Ok(map)
 }
 
-fn md5_from_bundle_name(name: &str) -> Option<&str> {
-    let stem = name.strip_prefix("anon/").unwrap_or(name);
-    let stem = stem.strip_suffix(".bin").unwrap_or(stem);
-    Some(stem)
-}
-
 pub(crate) fn dat_md5(dat: &Path) -> Option<String> {
-    let stem = dat.file_stem()?.to_string_lossy().to_string();
+    let stem = dat.file_stem()?.to_string_lossy();
     Some(stem.strip_prefix("anon_").unwrap_or(&stem).to_string())
 }

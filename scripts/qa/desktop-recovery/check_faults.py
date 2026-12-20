@@ -51,7 +51,7 @@ def replay(d,want_seq,applied,final_amount):
     repeated=invoke(d,'fault-recover')
     assert repeated['applied']==[] and repeated['reopened']==again['state'],repeated
     return proof['reopened']
-def replay_then_next(d,state):
+def retry_after_recovery(d):
     accepted=invoke(d,'fault-write','next')
     assert accepted['confirmed'] and accepted['seq']==13 and accepted['amount']==231,accepted
     return replay(d,14,[13],[121,231])
@@ -111,9 +111,9 @@ finally:
     if filler.is_file(): filler.unlink()
 before=frozen(d,state,['1'])
 assert before==fail_lengths
-reopened=replay(d,13,[12],[121,200])
+replay(d,13,[12],[121,200])
 assert any(size==0 for size,_ in wal_identity(d).values())
-retry=replay_then_next(d,reopened)
+retry=retry_after_recovery(d)
 note('独享 24 MiB 盘真实耗尽：半截后 ENOSPC=28，不确认失败操作，关闭写入器，恢复后按原序号重试',
      filesystem_limit=24*1024*1024, bytes_free_before_failed_write=remaining,
      half_record_bytes=before['wal-13.log'][0], refused_seq=13, retry_checkpoint=retry['snapshot_seq'])
@@ -136,7 +136,7 @@ finally:
 assert wal(d,12).stat().st_size==last and wal(d,13).stat().st_size==limit
 before=frozen(d,state,['1'])
 reopened=replay(d,13,[12],[121,200])
-retry=replay_then_next(d,reopened)
+retry=retry_after_recovery(d)
 note('离线写入被内核在 37 字节处打断：SIGXFSZ 真半帧，未确认，不回放，重试只应用一次',
      exit=partial.returncode, half_record_bytes=before['wal-13.log'][0], last_confirmed=12,
      retained_before_retry=reopened['snapshot_seq'], retry_checkpoint=retry['snapshot_seq'])

@@ -738,7 +738,7 @@ pub(super) fn dice_event_content(
     })
 }
 
-fn chain_scene_content(
+pub(super) fn pinned_scene_content(
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
@@ -763,15 +763,6 @@ fn chain_scene_content(
     });
     super::scene::ensure_exit(&mut scene);
     scene
-}
-
-pub(super) fn pinned_scene_content(
-    detail: &Record<'_>,
-    current: &Value,
-    player: &Value,
-    scene_id: &str,
-) -> Value {
-    chain_scene_content(detail, current, player, scene_id)
 }
 
 pub fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
@@ -808,7 +799,7 @@ pub(super) fn chain_scene_event(
         "index": format!("e_{event_seq}"),
         "type": "SCENE",
         "content": {
-            "scene": chain_scene_content(
+            "scene": pinned_scene_content(
                 detail,
                 current,
                 player,

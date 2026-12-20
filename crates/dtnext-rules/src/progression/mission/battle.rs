@@ -152,14 +152,3 @@ pub(crate) fn on_collection_battle(
     }
     Ok(())
 }
-
-impl crate::activities::events::BattleMissions for PlayerState {
-    fn advance_event_missions(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        ctx: &BattleMissionCtx,
-    ) -> Result<(), RuleError> {
-        on_battle_finish(self, pkg, now, ctx).map(|_| ())
-    }
-}

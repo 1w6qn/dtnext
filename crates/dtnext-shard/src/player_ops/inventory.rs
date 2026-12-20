@@ -1,18 +1,29 @@
 mod worker;
 
+use crate::persist;
+
 player_operation! {
     BuyAp {}
-    [Ordinary] |worker, uid, now| worker.buy_ap(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_BUY_AP, |player, package| {
+            player.buy_ap_response(now, package)
+        })
 }
 
 player_operation! {
     ExchangeDiamondShard { count: i64 }
-    [Ordinary] |worker, uid, now| worker.exchange_diamond_shard(uid, now, count)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_EXCHANGE_DIAMOND_SHARD, |player, package| {
+            player.exchange_diamond_shard_response(count, package)
+        })
 }
 
 player_operation! {
     UseItems { items: serde_json::Value }
-    [Ordinary] |worker, uid, now| worker.use_items(uid, now, &items)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_USE_ITEMS, |player, package| {
+            player.use_items_response(&items, now, package)
+        })
 }
 
 player_operation! {
@@ -23,7 +34,9 @@ player_operation! {
         count: i64,
     }
     [Ordinary] |worker, uid, now|
-        worker.reslock(uid, now, kind, &item_id, inst_id.as_deref(), count)
+        worker.commit_user_request_checked(uid, now, persist::OP_RESLOCK, |player, package| {
+            player.reslock_response(kind, &item_id, inst_id.as_deref(), count, now, package)
+        })
 }
 
 player_operation! {

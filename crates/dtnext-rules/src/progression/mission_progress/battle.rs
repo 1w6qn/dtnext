@@ -7,7 +7,7 @@ fn contains_stage(meta: &MissionDef, stage_id: &str) -> bool {
 
 /// 战斗结算按退款后的净消耗累计理智。
 pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
-    MissionEvent::SanitySpent(ap).dispatch(state, pkg)
+    add_progress(state, pkg, MissionTemplate::CostAp, ap)
 }
 
 fn periodic(meta: &MissionDef) -> bool {

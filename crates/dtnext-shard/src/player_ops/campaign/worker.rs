@@ -26,8 +26,7 @@ impl ShardWorker {
                     stage_id, fee_add = outcome.fee_add, items = outcome.items.len(),
                     all_claimed = outcome.all_claimed, "getBreakReward"
                 );
-                let body = response::get_break_reward_body(outcome.fee_add, &items, part.as_bytes());
-                Ok((true, body))
+                Ok(response::get_break_reward_body(outcome.fee_add, &items, part.as_bytes()))
             },
         )
     }
@@ -42,7 +41,7 @@ impl ShardWorker {
                 let fee_add = dtnext_rules::ex_mission_reward(&mut player.player, package, now, mission_id)?;
                 let part = player.take_delta_part();
                 tracing::info!(mission_id, fee_add, "getExMissionReward");
-                Ok((true, response::get_ex_mission_reward_body(fee_add, part.as_bytes())))
+                Ok(response::get_ex_mission_reward_body(fee_add, part.as_bytes()))
             },
         )
     }
@@ -71,12 +70,11 @@ impl ShardWorker {
                     stage_id, item_id, result = outcome.result,
                     before = outcome.current_fee_before, after = outcome.current_fee_after, "battleSweep"
                 );
-                let body = response::battle_sweep_body(
+                Ok(response::battle_sweep_body(
                     outcome.result, outcome.ap_return, &rewards, b"[]", b"[]", b"[]", b"[]",
                     &diamonds, outcome.current_fee_before, outcome.current_fee_after,
                     b"[]", b"[]", b"[]", part.as_bytes(),
-                );
-                Ok((outcome.result == 0, body))
+                ))
             },
         )
     }

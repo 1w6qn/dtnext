@@ -2,7 +2,8 @@ use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 
 use super::*;
-use crate::medal_events::MedalEvents;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 
 mod act11d0_claims;
 mod act21side_claims;
@@ -461,7 +462,7 @@ pub(super) fn confirm_loaded_activity_mission(
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty)?;
     if meta.mission_group == crate::act45side::ID && rewards.iter().any(|reward| reward.item_type == "CHAR") {
-        crate::medal_progress::settle_act45side_character_medal(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Act45SideCharacter)?;
     }
     if meta.mission_group == crate::act24side::COLLAB_SEQUEL
         && rewards.iter().any(|reward| reward.item_type == "CHAR")
@@ -479,16 +480,16 @@ pub(super) fn confirm_loaded_activity_mission(
             .iter()
             .any(|reward| reward.id == "char_4126_fuze" && reward.item_type == "CHAR")
     {
-        crate::medal_progress::settle_act32side_recruitment_medal(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Act32SideRecruitment)?;
     }
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
     }
     if is_act27side {
-        crate::medal_progress::settle_volcano_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Volcano)?;
     }
     if crate::act13d5::is_edition(&meta.mission_group) {
-        crate::medal_progress::settle_casimir_progress_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::CasimirProgress)?;
     }
     sync_arkhub_mission_coin(state, &rewards)?;
     complete_rewardless_activity_group(state, &meta.mission_group, group)?;
@@ -499,34 +500,33 @@ pub(super) fn confirm_loaded_activity_mission(
         let medal_group = pkg
             .record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group)
             .and_then(|activity| activity.str("MedalGroupId"));
-        let medals = state.settle_medal_group(pkg, now, medal_group)?;
+        let medals = crate::medal_progress::settle_medal_group(state, pkg, now, medal_group)?;
         crate::system_push::enqueue_medals(state, medals)?;
     }
     if siracusano {
-        crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Siracusano)?;
     }
     if is_act19side {
-        crate::medal_progress::settle_act19side_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Act19Side)?;
     }
     if lone_trail {
-        crate::medal_progress::settle_lone_trail_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::LoneTrail)?;
     }
     if is_act29side {
-        crate::medal_progress::settle_tuning_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Tuning)?;
     }
     if let Some(activity) = stage_activity {
-        match activity {
-            StageMissionActivity::Firework => crate::medal_progress::settle_firework_medals(state, pkg, now)?,
-            StageMissionActivity::Rebuild => {
-                crate::medal_progress::settle_act46side_mission_medals(state, pkg, now)?
-            }
-        }
+        let scope = match activity {
+            StageMissionActivity::Firework => ActivityScope::Firework,
+            StageMissionActivity::Rebuild => ActivityScope::Act46SideMissions,
+        };
+        settle_activity_medals(state, pkg, now, scope)?;
     }
     if gunsmith {
-        crate::medal_progress::settle_gunsmith_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Gunsmith)?;
     }
     if informant {
-        crate::medal_progress::settle_act44side_mission_medals(state, pkg, now)?;
+        settle_activity_medals(state, pkg, now, ActivityScope::Act44SideMissions)?;
     }
     Ok(())
 }

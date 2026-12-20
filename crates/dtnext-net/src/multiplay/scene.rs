@@ -219,7 +219,7 @@ impl Scene {
                 if battle.ready(uid, id, now).map_err(|_| wire::invalid())? {
                     self.next_step = Instant::now()
                 }
-                self.players[uid].send(wire::empty(104))?;
+                self.players[uid].send(Frame::empty(104))?;
             }
             Message::SceneEnd | Message::Settle(Settlement { result: 2, .. }) => {
                 battle.withdraw(uid, id, now).map_err(|_| wire::invalid())?;
@@ -239,7 +239,7 @@ impl Scene {
                         .into_iter()
                         .filter_map(|action| wire::bound_action(action, position)),
                 );
-                player.send(wire::empty(202))?;
+                player.send(Frame::empty(202))?;
             }
             Message::Check {
                 sequence,

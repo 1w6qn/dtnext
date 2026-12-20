@@ -2,7 +2,7 @@ mod worker;
 mod commands;
 pub use commands::*;
 
-use crate::{ShardReply, ShardResult, ShardWorker};
+use crate::{anyhow_to_shard, persist, ShardError, ShardReply, ShardResult, ShardWorker};
 use crate::execution::{Operation, Periods};
 use tokio::sync::oneshot;
 
@@ -12,56 +12,75 @@ impl Operation for BuildingCommand {
 
     fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
         match self {
-            BuildingCommand::Sync { accept_gzip } => worker.building_sync(uid, now, accept_gzip),
-            BuildingCommand::SettleManufacture {
-                room_slot_ids,
-                supplement,
-            } => worker.settle_manufacture(uid, now, &room_slot_ids, supplement),
-            BuildingCommand::ChangeManufactureSolution {
-                room_slot_id,
-                target_formula_id,
-                solution_count,
-            } => worker.change_manufacture_solution(
-                uid,
-                now,
-                &room_slot_id,
-                &target_formula_id,
-                solution_count,
-            ),
-            BuildingCommand::AccelerateSolution { slot_id, cost } => {
-                worker.accelerate_solution(uid, now, &slot_id, cost)
+            Self::Sync { accept_gzip } => worker.building_sync(uid, now, accept_gzip),
+            Self::SettleManufacture { room_slot_ids, supplement } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_SETTLE_MANUFACTURE, |player, resources| {
+                    player.settle_manufacture_response(
+                        now, &room_slot_ids, supplement,
+                        resources.manufact_input_capacity, &resources.manufact_formulas,
+                    ).map_err(ShardError::from)
+                })
             }
-            BuildingCommand::SettleRecycleRoom { room_slot_ids } => {
-                worker.settle_recycle_room(uid, now, &room_slot_ids)
+            Self::ChangeManufactureSolution { room_slot_id, target_formula_id, solution_count } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
+                    player.change_manufacture_solution_response(
+                        &resources.manufact_formulas, &room_slot_id, &target_formula_id,
+                        solution_count, resources.manufact_input_capacity, now,
+                    ).map_err(ShardError::from)
+                })
             }
-            BuildingCommand::BoostRecycleRoom {
-                room_slot_id,
-                costs,
-            } => worker.boost_recycle_room(uid, now, &room_slot_id, &costs),
-            BuildingCommand::SettleSale { room_slot_ids } => {
-                worker.settle_sale(uid, now, &room_slot_ids)
+            Self::AccelerateSolution { slot_id, cost } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_ACCELERATE_SOLUTION, |player, resources| {
+                    let unit = resources.package.as_deref()
+                        .map(dtnext_rules::manufact_reduce_time_unit)
+                        .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
+                    player.accelerate_solution_response(now, &slot_id, cost, &resources.manufact_formulas, unit)
+                })
             }
-            BuildingCommand::DeliveryOrder { slot_id, order_id } => {
-                worker.delivery_order(uid, now, &slot_id, order_id)
+            Self::SettleRecycleRoom { room_slot_ids } => {
+                worker.commit_recycle_request(uid, now, persist::OP_SETTLE_RECYCLE_ROOM, |player, package| {
+                    player.settle_recycle_room_response(package, now, &room_slot_ids)
+                })
             }
-            BuildingCommand::DeliveryBatchOrder { slot_list } => {
-                worker.delivery_batch_order(uid, now, &slot_list)
+            Self::BoostRecycleRoom { room_slot_id, costs } => {
+                worker.commit_recycle_request(uid, now, persist::OP_BOOST_RECYCLE_ROOM, |player, package| {
+                    player.boost_recycle_room_response(package, now, &room_slot_id, &costs)
+                })
             }
-            BuildingCommand::AccelerateOrder {
-                slot_id,
-                order_id,
-                cost,
-            } => worker.accelerate_order(uid, now, &slot_id, order_id, cost),
-            BuildingCommand::ChangeStrategy { slot_id, strategy } => {
-                worker.change_strategy(uid, now, &slot_id, &strategy)
+            Self::SettleSale { room_slot_ids } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_SETTLE_SALE, |player, resources| {
+                    player.settle_sale_response(now, &room_slot_ids, &resources.trading)
+                })
             }
-            BuildingCommand::ChangeSaleSolution {
-                slot_id,
-                strategy,
-                stock_limit,
-            } => worker.change_sale_solution(uid, now, &slot_id, strategy.as_deref(), stock_limit),
-            BuildingCommand::DeleteOrder { slot_id, order_id } => {
-                worker.delete_order(uid, now, &slot_id, order_id)
+            Self::DeliveryOrder { slot_id, order_id } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_DELIVERY_ORDER, |player, resources| {
+                    player.delivery_order_response(now, &slot_id, order_id, &resources.trading)
+                })
+            }
+            Self::DeliveryBatchOrder { slot_list } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_DELIVERY_BATCH_ORDER, |player, resources| {
+                    player.delivery_batch_order_response(now, &slot_list, &resources.trading)
+                })
+            }
+            Self::AccelerateOrder { slot_id, order_id, cost } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_ACCELERATE_ORDER, |player, resources| {
+                    player.accelerate_order_response(now, &slot_id, order_id, cost, &resources.trading)
+                })
+            }
+            Self::ChangeStrategy { slot_id, strategy } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_STRATEGY, |player, resources| {
+                    player.change_strategy_response(now, &slot_id, &strategy, &resources.trading)
+                })
+            }
+            Self::ChangeSaleSolution { slot_id, strategy, stock_limit } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_SALE_SOLUTION, |player, resources| {
+                    player.change_sale_solution_response(now, &slot_id, strategy.as_deref(), stock_limit, &resources.trading)
+                })
+            }
+            Self::DeleteOrder { slot_id, order_id } => {
+                worker.commit_timed_building_request(uid, now, persist::OP_DELETE_ORDER, |player, resources| {
+                    player.delete_order_response(now, &slot_id, order_id, &resources.trading)
+                })
             }
         }
     }
@@ -86,40 +105,59 @@ impl Operation for BuildingCommand {
 
 player_operation! {
     AssignChar { room_slot_id: String, char_inst_ids: Vec<i64> }
-    [Ordinary] |worker, uid, now| worker.assign_char(uid, now, &room_slot_id, &char_inst_ids)
+    [Ordinary] |worker, uid, now|
+        worker.commit_building_scope_request(uid, now, persist::OP_ASSIGN_CHAR, None, |player, package| {
+            player.assign_char_response(now, &room_slot_id, &char_inst_ids, package).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     BatchChangeWorkChar { room_slot_id: Option<String>, char_inst_ids: Option<Vec<i64>> }
     [Ordinary] |worker, uid, now|
-        worker.batch_change_work_char(uid, now, room_slot_id.as_deref(), char_inst_ids.as_deref())
+        worker.commit_building_scope_request(uid, now, persist::OP_BATCH_CHANGE_WORK_CHAR, None, |player, package| {
+            player.batch_change_work_char_response(now, room_slot_id.as_deref(), char_inst_ids.as_deref(), package)
+                .map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     BatchRestChar { char_inst_ids: Option<Vec<i64>> }
-    [Ordinary] |worker, uid, now| worker.batch_rest_char(uid, now, char_inst_ids.as_deref())
+    [Ordinary] |worker, uid, now|
+        worker.commit_building_scope_request(uid, now, persist::OP_BATCH_REST_CHAR, None, |player, package| {
+            player.batch_rest_char_response(now, char_inst_ids.as_deref(), package).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     UseOnePresetQueue { room_slot_id: String, index: Option<i64> }
-    [Ordinary] |worker, uid, now| worker.use_one_preset_queue(uid, now, &room_slot_id, index)
+    [Ordinary] |worker, uid, now|
+        worker.commit_building_scope_request(uid, now, persist::OP_USE_ONE_PRESET_QUEUE, None, |player, package| {
+            player.use_one_preset_queue_response(now, &room_slot_id, index, package).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     AddPresetQueue { room_slot_id: String, char_inst_ids: Option<Vec<i64>> }
     [Ordinary] |worker, uid, now|
-        worker.add_preset_queue(uid, now, &room_slot_id, char_inst_ids.as_deref())
+        worker.commit_user_request_checked(uid, now, persist::OP_ADD_PRESET_QUEUE, |player, _| {
+            player.add_preset_queue_response(&room_slot_id, char_inst_ids.as_deref()).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     DeletePresetQueue { room_slot_id: String, index: Option<i64> }
-    [Ordinary] |worker, uid, now| worker.delete_preset_queue(uid, now, &room_slot_id, index)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_DELETE_PRESET_QUEUE, |player, _| {
+            player.delete_preset_queue_response(&room_slot_id, index).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
     EditPresetQueue { room_slot_id: String, index: Option<i64>, queue: Option<Vec<i64>> }
     [Ordinary] |worker, uid, now|
-        worker.edit_preset_queue(uid, now, &room_slot_id, index, queue.as_deref())
+        worker.commit_user_request_checked(uid, now, persist::OP_EDIT_PRESET_QUEUE, |player, _| {
+            player.edit_preset_queue_response(&room_slot_id, index, queue.as_deref()).map_err(ShardError::from)
+        })
 }
 
 player_operation! {
@@ -145,7 +183,10 @@ player_operation! {
 
 player_operation! {
     ChangeBgm { music_id: String }
-    [Ordinary] |worker, uid, now| worker.change_bgm(uid, now, &music_id)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_CHANGE_BGM, |player, package| {
+            player.change_bgm_response(now, &music_id, package)
+        })
 }
 
 player_operation! {
@@ -155,12 +196,18 @@ player_operation! {
 
 player_operation! {
     BuyLabor { buy_count: Option<i64>, cost_ap: Option<i64> }
-    [Ordinary] |worker, uid, now| worker.buy_labor(uid, now, buy_count, cost_ap)
+    [Ordinary] |worker, uid, now|
+        worker.commit_timed_building_request(uid, now, persist::OP_BUY_LABOR, |player, _| {
+            player.buy_labor_response(now, buy_count, cost_ap)
+        })
 }
 
 player_operation! {
     SetPrivateDormOwner { slot_id: String, char_inst_id: Option<i64> }
-    [Ordinary] |worker, uid, now| worker.set_private_dorm_owner(uid, now, &slot_id, char_inst_id)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_SET_PRIVATE_DORM_OWNER, |player, _| {
+            player.set_private_dorm_owner_response(&slot_id, char_inst_id)
+        })
 }
 
 player_operation! {
@@ -170,7 +217,10 @@ player_operation! {
 
 player_operation! {
     UseItem { item_id: String, inst_id: Option<String>, count: i64 }
-    [Ordinary] |worker, uid, now| worker.use_item(uid, now, &item_id, inst_id.as_deref(), count)
+    [Ordinary] |worker, uid, now|
+        worker.commit_event_request(uid, now, persist::OP_USE_ITEM, |player, _| {
+            player.use_item_response(now, &item_id, inst_id.as_deref(), count)
+        })
 }
 
 player_operation! {
@@ -180,7 +230,10 @@ player_operation! {
 
 player_operation! {
     Clue { op: ClueOp }
-    [Ordinary] |worker, uid, now| worker.clue(uid, now, &op)
+    [Ordinary] |worker, uid, now|
+        worker.commit_timed_building_request(uid, now, persist::OP_CLUE, |player, resources| {
+            player.clue_response(now, &op, &resources.clue)
+        })
 }
 
 player_operation! {
@@ -205,17 +258,22 @@ player_operation! {
 
 player_operation! {
     GetAssistReport {}
-    [Ordinary] |worker, uid, now| worker.get_assist_report(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.player_mut(uid).map_err(anyhow_to_shard)?.get_assist_report_response(now)
 }
 
 player_operation! {
     GetThumbnailUrl { solution_ids: Vec<i64> }
-    [Skip] |worker, uid, _now| worker.get_thumbnail_url(uid, &solution_ids)
+    [Skip] |worker, uid, _now|
+        worker.player_mut(uid).map_err(anyhow_to_shard)?.get_thumbnail_url_response(&solution_ids)
 }
 
 player_operation! {
     UpgradeDiyLevel {}
-    [Ordinary] |worker, uid, now| worker.upgrade_diy_level(uid, now)
+    [Ordinary] |worker, uid, now|
+        worker.commit_user_request_checked(uid, now, persist::OP_UPGRADE_DIY_LEVEL, |player, _| {
+            player.upgrade_diy_level_response(now)
+        })
 }
 
 player_operation! {
@@ -226,7 +284,9 @@ player_operation! {
 player_operation! {
     ChangePresetName { slot_id: Option<String>, name: Option<String> }
     [Ordinary] |worker, uid, now|
-        worker.change_preset_name(uid, now, slot_id.as_deref(), name.as_deref())
+        worker.commit_user_request_checked(uid, now, persist::OP_CHANGE_PRESET_NAME, |player, _| {
+            player.change_preset_name_response(slot_id.as_deref(), name.as_deref())
+        })
 }
 
 player_operation! {
@@ -236,7 +296,10 @@ player_operation! {
 
 player_operation! {
     ChangeDiySolution { room_slot_id: String, solution: serde_json::Value }
-    [Ordinary] |worker, uid, now| worker.change_diy_solution(uid, now, &room_slot_id, &solution)
+    [Ordinary] |worker, uid, now|
+        worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_DIY_SOLUTION, |player, resources| {
+            player.change_diy_solution_response(now, &room_slot_id, &solution, &resources.furniture)
+        })
 }
 
 player_operation! {
@@ -246,7 +309,9 @@ player_operation! {
         locked: Option<bool>,
     }
     [Ordinary] |worker, uid, now|
-        worker.edit_lock_queue(uid, now, lock_pos.as_ref(), slot_id.as_deref(), locked)
+        worker.commit_user_request_checked(uid, now, persist::OP_EDIT_LOCK_QUEUE, |player, _| {
+            player.edit_lock_queue_response(lock_pos.as_ref(), slot_id.as_deref(), locked)
+        })
 }
 
 player_operation! {
@@ -262,7 +327,9 @@ player_operation! {
 player_operation! {
     CompleteUpgradeSpecialization { char_inst_id: Option<i64>, target_skill: Option<i64> }
     [Ordinary] |worker, uid, now|
-        worker.complete_upgrade_specialization(uid, now, char_inst_id, target_skill)
+        worker.commit_user_request_checked(uid, now, persist::OP_COMPLETE_UPGRADE_SPECIALIZATION, |player, package| {
+            player.complete_upgrade_specialization_response(now, char_inst_id, target_skill, package)
+        })
 }
 
 pub struct BuildingVisitSnapshot {}

@@ -81,10 +81,10 @@ crate::bindings::player_commands! {
 }
 
 async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i64) -> Vec<Value> {
-    if state.auth_mode() == AuthMode::Single || !matches!(id, "act20side" | "act20sre") {
+    if state.auth_mode == AuthMode::Single || !matches!(id, "act20side" | "act20sre") {
         return Vec::new();
     }
-    let mut friends = state.social().read(|social| social.friends(uid));
+    let mut friends = state.social.read(|social| social.friends(uid));
     let mut order = DefaultHasher::new();
     (uid, dtnext_rules::social::daily_start(now)).hash(&mut order);
     let first = order.finish() as usize;
@@ -104,13 +104,13 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
             }
         }
     }
-    let Some(registered) = state.registered_social_ids() else {
+    let Some(registered) = state.router.registered_social_ids() else {
         return candidates;
     };
     let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
     for other in select_strangers(&registered, excluded, first, CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, other, id, now).await {
-            let social_store = state.social();
+            let social_store = &state.social;
             let (is_friend, can_request) = social_store.read(|social| (
                 social.has_friend(uid, other),
                 social.check_send_request(uid, other, now, social_store.request_limit()).is_ok(),

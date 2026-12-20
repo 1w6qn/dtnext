@@ -4,17 +4,20 @@ mod content;
 pub(crate) mod event;
 mod market;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
 use crate::RuleError;
 use crate::activities::shared::milestone;
 
+pub use event::stage_belongs;
 use content::MarketData;
 use market::{Market, Phase};
 
@@ -48,10 +51,6 @@ pub struct Claim {
 
 pub fn is_activity(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
-}
-
-pub fn stage_belongs(stage: &str) -> bool {
-    event::stage_belongs(stage)
 }
 
 pub fn reward_edition(package: &Package, now: i64) -> Option<&'static str> {
@@ -96,10 +95,6 @@ pub fn refresh(
 fn mark_announced(state: &mut PlayerState, id: &str, key: &str) -> Result<bool, RuleError> {
     let path = ["dnExt", ORIGINAL, id, "announced", key];
     Ok(state.set_value(&path, json!(true))?)
-}
-
-pub(crate) fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    crate::activities::shared::sidestory::stage_cleared(state, stage)
 }
 
 fn supply_json() -> Value {
@@ -353,7 +348,8 @@ pub fn apply(
                     .saturating_add(profit)
                     .clamp(0, i64::from(i32::MAX)),
             )?;
-            let rewards = state.grant_rewards_with_chars(
+            let rewards = grant_rewards_with_chars(
+                state,
                 package,
                 now,
                 &[RewardBundle::new(SUPPLY, 2, "VOUCHER_MGACHA")],
@@ -362,7 +358,7 @@ pub fn apply(
             state.set_i64(&settled, day)?;
             state.set_i64(&point_prev, previous)?;
             state.set_i64(&sign_in, calendar)?;
-            state.settle_activity_medals(package, now, ActivityScope::Volcano)?;
+            settle_activity_medals(state, package, now, ActivityScope::Volcano)?;
             Some(Settlement {
                 point_prev: previous,
                 rewards,

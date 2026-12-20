@@ -762,7 +762,7 @@ async fn run_server() -> anyhow::Result<()> {
         Clock::new(frozen)
     };
     let mut listener_tasks = listeners.start(clock, &state);
-    let friends = state.social().clone();
+    let friends = state.social.clone();
     listener_tasks.spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -863,7 +863,7 @@ async fn run_server() -> anyhow::Result<()> {
     listener_tasks.shutdown().await;
     let shutdown = tokio::task::spawn_blocking(move || {
         let admin_panicked = manage_thread.is_some_and(|join| join.join().is_err());
-        state.shutdown()?;
+        state.router.shutdown()?;
         anyhow::ensure!(!admin_panicked, "admin thread panicked");
         Ok::<_, anyhow::Error>(())
     }).await.context("shard shutdown task failed").and_then(|result| result);

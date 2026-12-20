@@ -359,7 +359,7 @@ pub(in crate::rlv2) fn virtue_relics(
         return Vec::new();
     }
     let mut relics = super::super::caerula_archive::pool(state, detail, current, "relic");
-    relics.retain(|id| !id.contains("_final_") && !super::super::blackstream_mechanics::has_relic(current, id));
+    relics.retain(|id| !id.contains("_final_") && !has_relic(current, id));
     pick_pool_n(
         seed(now, THEME, &format!("virtue-relics|{event}|{virtue}")),
         &relics,

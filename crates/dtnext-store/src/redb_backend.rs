@@ -260,30 +260,7 @@ impl RedbPlayer {
         Ok(Some((base_seq, out)))
     }
 
-    pub fn save_player(
-        &self,
-        uid: &str,
-        base_seq: u64,
-        parts: &[(String, Vec<u8>)],
-        removed: &[String],
-    ) -> Result<()> {
-        self.save_player_with(uid, base_seq, parts, removed, &[], Durability::None)
-    }
-
-    /// 同一立即落盘事务提交玩家分区与关联 aux 行（如邮件领取标记）。
-    /// 不允许调用方把两次独立提交误当作一次原子操作。
-    pub fn save_player_and_aux_durable(
-        &self,
-        uid: &str,
-        base_seq: u64,
-        parts: &[(String, Vec<u8>)],
-        removed: &[String],
-        aux: &[(String, Vec<u8>)],
-    ) -> Result<()> {
-        self.save_player_with(uid, base_seq, parts, removed, aux, Durability::Immediate)
-    }
-
-    fn save_player_with(
+    pub(super) fn save_player(
         &self,
         uid: &str,
         base_seq: u64,

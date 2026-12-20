@@ -191,7 +191,7 @@ impl ShardWorker {
         rows.extend(extra_rows);
         self.store.as_ref()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?
-            .aux_apply_durable(&rows)
+            .aux_apply_durable(&rows, &[])
             .map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         Ok(())
@@ -234,7 +234,7 @@ impl ShardWorker {
         rows.push((MAIL_SEQ_KEY.to_owned(), encode_mail(&next)?));
         let store = self.store.as_mut()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
-        store.save_player_and_aux_rows(uid, &mut prepared, &rows).map_err(anyhow_to_shard)?;
+        store.save_player_and_aux_durable(uid, &mut prepared, &rows).map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         self.players.get_mut(uid).expect("player was prepared").publish_state(prepared);
         Ok(list)
@@ -511,7 +511,7 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
         store
-            .save_player_and_aux_rows(uid, &mut staged.player, &rows)
+            .save_player_and_aux_durable(uid, &mut staged.player, &rows)
             .map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         let player = self.players.get_mut(uid).expect("player was prepared");

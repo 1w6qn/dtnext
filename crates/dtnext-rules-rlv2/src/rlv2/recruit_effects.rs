@@ -21,7 +21,7 @@ pub(super) fn hope_pricing_revision(state: &mut PlayerState) -> i64 {
     crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0)
 }
 
-pub(crate) fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, HOPE_REVISION, 3).map(|_| ())
 }
 

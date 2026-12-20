@@ -50,7 +50,7 @@ use crate::activities::missions::{
 };
 pub use crate::activities::missions::{
     record_act9d0_battle, refresh_act32side_missions, refresh_act45side_missions, refresh_act55side_missions,
-    refresh_act5d0, refresh_act9d0_missions, refresh_default_activity_missions, refresh_firework_missions,
+    refresh_act5d0, refresh_act9d0_missions, refresh_default_activity_missions,
     refresh_informant, refresh_lone_trail, refresh_mainss_missions, refresh_siracusano, refresh_wolumonde,
 };
 

@@ -1,13 +1,9 @@
-pub(super) mod timed;
-
-use std::collections::HashMap;
-
 use anyhow::Result;
 use dtnext_data::Package;
-use dtnext_rules::{CharNameIndex, ItemCatalog, SynthesisOutcome, WorkshopFormula, WorkshopRng};
+use dtnext_rules::{SynthesisOutcome, WorkshopRng};
 use dtnext_state::PlayerState;
 
-pub(super) use dtnext_rules::building_timeline::{fast_forward, tick_elapsed, tick_manufacture, BuildingTickResources};
+use crate::resources::ShardResources;
 
 pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
     player
@@ -22,52 +18,38 @@ pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bo
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_workshop(
     state: &mut PlayerState,
-    formulas: &HashMap<String, WorkshopFormula>,
-    bonus: &HashMap<String, Vec<String>>,
-    items: &ItemCatalog,
-    names: &CharNameIndex,
+    resources: &ShardResources,
     package: &Package,
     now: i64,
     formula_id: &str,
     times: i64,
     rng: &mut impl WorkshopRng,
-    version: i64,
 ) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
     let event_time = now;
-    let clock = if version >= 2 {
-        dtnext_rules::accrue::building_clock(state)
-    } else {
-        None
-    };
+    let clock = dtnext_rules::accrue::building_clock(state);
     let now = now.max(clock.unwrap_or(now));
     if clock.is_some() {
         dtnext_rules::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
     let Some(plan) = dtnext_rules::plan_workshop_synthesis(
         state,
-        formulas,
-        bonus,
-        items,
-        names,
+        &resources.workshop_formulas,
+        &resources.workshop_bonus,
+        &resources.item_catalog,
+        &resources.char_names,
         package,
         formula_id,
         times,
         rng,
-        version,
     )? else {
         return Ok(SynthesisOutcome::default());
     };
     let outcome = dtnext_rules::apply_workshop_synthesis(state, package, event_time, &plan)?;
-    if version >= 4 {
-        dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
-        if version >= 5 {
-            dtnext_rules::workshop_synth::enable_workshop_bonus_decode(state, now)?;
-        }
-        dtnext_rules::workshop::apply_workshop_projection(state, package)?;
-    }
+    dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
+    dtnext_rules::workshop_synth::enable_workshop_bonus_decode(state, now)?;
+    dtnext_rules::workshop::apply_workshop_projection(state, package)?;
     if outcome.gained > 0 {
         let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, outcome.gained);
     }

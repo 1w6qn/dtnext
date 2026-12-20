@@ -73,7 +73,7 @@ impl Reservation {
     }
 }
 
-pub(crate) fn exists(state: &mut PlayerState, slot: &str) -> bool {
+pub fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool {
     state.get(&key(slot)).is_some()
 }
 

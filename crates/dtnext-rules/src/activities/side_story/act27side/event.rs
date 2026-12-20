@@ -7,6 +7,7 @@ use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::{RewardBundle, RuleError};
 
+pub(crate) use super::content::edition;
 use super::{content, ORIGINAL, RERUN, TYPE};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act27side";
@@ -22,15 +23,11 @@ pub(crate) const FAVOR: [&str; 4] = [
     "char_4106_bryota",
 ];
 
-pub(crate) fn edition(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    content::edition(package, now, rewards)
-}
-
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
     super::passed(state, super::MAIN_ENTRY)
 }
 
-pub(crate) fn stage_belongs(stage: &str) -> bool {
+pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)
 }
 

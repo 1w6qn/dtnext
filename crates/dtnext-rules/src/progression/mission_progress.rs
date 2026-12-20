@@ -28,7 +28,7 @@ use dtnext_rules_core::mission::{
     meta_from_record, meta_of, mission_index, param_at,
     period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
-    MissionEvent, MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, tracking,
+    MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, tracking,
     LAST_REFRESH_PATH, MISSION_TABLE, SPECIAL_OPERATOR_MISSION_TYPE, WEEKLY_MISSION_TYPE,
 };
 pub use battle::on_cost_ap;

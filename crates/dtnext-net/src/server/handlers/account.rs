@@ -34,7 +34,7 @@ pub(crate) async fn captcha_register(_ctx: PostContext<'_>, _: ()) -> PlayerResp
 
 async fn sync(ctx: PostContext<'_>, op: AccountSync) -> PlayerResponse {
     let player = ctx.player();
-    match ctx.state.social().try_sync(player.uid, player.now, op).await {
+    match ctx.state.social.try_sync(player.uid, player.now, op).await {
         Ok(Some(result)) => return shard_reply(Some(result), player.status),
         Err(_) => return shard_reply(None, player.status),
         Ok(None) => {}
@@ -55,14 +55,14 @@ pub(crate) async fn sync_push_message(ctx: PostContext<'_>, _: ()) -> PlayerResp
     sync(ctx, AccountSync::Push).await
 }
 pub(crate) async fn online_ping(_ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    json_ok(br#"{"alertTime":600,"interval":120,"message":"OK","result":0,"timeLeft":-1}"#.to_vec())
+    json_ok(r#"{"alertTime":600,"interval":120,"message":"OK","result":0,"timeLeft":-1}"#)
 }
 
 pub(crate) async fn online_loginout(
     ctx: PostContext<'_>,
     req: Result<request::OnlineLoginoutRequest, BodyError>,
 ) -> PlayerResponse {
-    if ctx.state.auth_mode() == crate::AuthMode::Managed {
+    if ctx.state.auth_mode == crate::AuthMode::Managed {
         let Ok(req) = req else {
             return bad_request();
         };
@@ -82,22 +82,18 @@ pub(crate) async fn online_loginout(
             return unauthorized();
         }
     }
-    json_ok(br#"{"result":0}"#.to_vec())
+    json_ok(r#"{"result":0}"#)
 }
 
 pub(crate) async fn admin_cheat(_ctx: PostContext<'_>, _: request::CheatRequest) -> PlayerResponse {
-    json_ok(br#"{"status":0,"result":0}"#.to_vec())
+    json_ok(r#"{"status":0,"result":0}"#)
 }
 pub(crate) async fn admin_get_version(_ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    json_ok(
-        concat!(
-            r#"{"status":0,"result":0,"version":""#,
-            env!("CARGO_PKG_VERSION"),
-            r#""}"#
-        )
-        .as_bytes()
-        .to_vec(),
-    )
+    json_ok(concat!(
+        r#"{"status":0,"result":0,"version":""#,
+        env!("CARGO_PKG_VERSION"),
+        r#""}"#
+    ))
 }
 
 pub(crate) fn is_account_capture_path(path: &str) -> bool {

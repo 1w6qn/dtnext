@@ -173,7 +173,7 @@ pub(in crate::rlv2) fn enter_floor(
             &format!("entry|{zone_id}|{id}|{slot}"),
         )?);
     }
-    if super::super::super::blackstream_mechanics::has_relic(current, HYDRA) {
+    if has_relic(current, HYDRA) {
         let layers = crate::ext::ext_get_i64(state, HYDRA_LAYERS)
             .unwrap_or(0)
             .saturating_add(1);

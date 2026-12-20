@@ -9,15 +9,12 @@ pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_
 pub(super) use sky::{
     battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
-    finish as finish_sky, is_zone as is_sky_zone, leave_if_exhausted as sky_leave_if_exhausted,
+    entry_supported as sky_entry_supported, finish as finish_sky,
+    is_zone as is_sky_zone, leave_if_exhausted as sky_leave_if_exhausted,
     leave_trial as leave_sky_trial, node_kind as sky_node_kind, origin_zone as sky_origin_zone, scene as sky_scene,
     record_trade as record_sky_trade, reveal_current_shops, scene_options as sky_scene_options,
     trade_available as sky_trade_available, visit as visit_sky,
 };
-
-pub(super) fn sky_entry_supported(choice: &str) -> bool {
-    sky::entry_supported(choice)
-}
 
 fn leave_special(
     state: &mut PlayerState,
@@ -92,23 +89,16 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
     Ok(())
 }
 
-pub(super) use grid::{initialize_zone_dynamics, settle_resident_victory, is_wandering_resident};
-pub use grid::{repair_duel_node, reveal_walkable_from_cursor};
-
-pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
-pub(super) use grid::portal_family_available;
-pub(super) use grid::{
-    complete_domain_node, finish_duel_node, resolve_scene_node, variation as utopia_variation,
+pub use grid::{
+    empty_step as grid_empty_step, move_to as grid_move_to, read_step_zero as grid_read_step_zero,
+    repair_duel_node, reveal_walkable_from_cursor,
 };
-
-pub fn grid_move_to(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    route: &Value,
-) -> Result<Vec<Value>, RuleError> {
-    grid::move_to(state, pkg, now, route)
-}
+pub(super) use grid::{
+    complete_domain_node, enter as enter_grid, finish_duel_node, initialize_zone_dynamics,
+    is_portal as in_grid_portal, is_wandering_resident, leave_if_exhausted as grid_leave_if_exhausted,
+    portal_family_available, resolve_scene_node, resolve_target as grid_entry_target,
+    settle_resident_victory, variation as utopia_variation,
+};
 
 pub fn grid_move_and_battle_start(
     state: &mut PlayerState,
@@ -145,29 +135,4 @@ pub fn grid_move_and_battle_start(
         return Ok(Vec::new());
     }
     grid::move_and_battle_start(state, pkg, now, route, stage_id, squad, battle_id)
-}
-
-pub fn grid_empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
-    grid::empty_step(state, pkg, now)
-}
-
-pub fn grid_read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
-    grid::read_step_zero(state, pkg, now)
-}
-
-pub(super) fn grid_entry_target(detail: &Record<'_>, choice: &str) -> Option<(String, usize)> {
-    grid::resolve_target(detail, choice)
-}
-
-pub(super) fn enter_grid(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    current: &mut Value,
-    player: &mut Value,
-    choice: &str,
-    zone: i64,
-    now: i64,
-) -> Result<(), RuleError> {
-    grid::enter(state, pkg, detail, current, player, choice, zone, now)
 }

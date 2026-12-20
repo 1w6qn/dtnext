@@ -4,9 +4,9 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::grant::grant_activity_rewards;
 use super::{
-    TABLE, activity_seed, bad_request, game_day_key, orundum_receipt,
+    TABLE, activity_seed, game_day_key, orundum_receipt,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::{random::next_u64, GrantedItem, RuleError};
@@ -42,7 +42,7 @@ impl ActivityDay {
     fn read(package: &Package, id: &str, now: i64) -> Result<Self, RuleError> {
         let basic = package
             .record(TABLE, "BasicInfo", id)
-            .ok_or_else(|| bad_request(format!("未知活动：{id}")))?;
+            .ok_or_else(|| RuleError::bad_request(format!("未知活动：{id}")))?;
         let start = basic
             .i64("StartTime")
             .filter(|start| *start > 0)
@@ -52,7 +52,7 @@ impl ActivityDay {
             .filter(|end| *end >= start)
             .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少有效结束时间")))?;
         if !(start..=end).contains(&now) {
-            return Err(bad_request("当前不在矿区开放时间内"));
+            return Err(RuleError::bad_request("当前不在矿区开放时间内"));
         }
         let first = game_day_key(start);
         Ok(Self {
@@ -260,7 +260,7 @@ fn original_state(
             }
         });
     if progress.day > day.index {
-        return Err(bad_request("当前活动日早于已保存的矿区进度"));
+        return Err(RuleError::bad_request("当前活动日早于已保存的矿区进度"));
     }
     if progress.day != day.index {
         progress.day = day.index;
@@ -295,7 +295,7 @@ fn v2_state(state: &mut PlayerState, id: &str, day: &ActivityDay) -> Result<V2St
     let mut activity: V2State =
         stored(state, &["activity", Version::V2.state_key(), id])?.unwrap_or_default();
     if activity.today.index > day.index {
-        return Err(bad_request("当前活动日早于已保存的矿区进度"));
+        return Err(RuleError::bad_request("当前活动日早于已保存的矿区进度"));
     }
     if activity.today.index != day.index {
         activity.today = Today {
@@ -347,7 +347,8 @@ pub(super) fn claim(
     require_type(package, id, version.state_key())?;
     let day = ActivityDay::read(package, id, now)?;
     let grant = |state: &mut PlayerState, count| {
-        state.grant_activity_rewards(
+        grant_activity_rewards(
+            state,
             package,
             now,
             id,

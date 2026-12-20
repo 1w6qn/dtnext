@@ -1,4 +1,5 @@
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -10,7 +11,6 @@ use serde_json::{json, Map, Value};
 
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
-use crate::rewards::RewardGrants;
 use crate::reset::latest_game_day_start;
 use crate::RuleError;
 
@@ -297,9 +297,10 @@ pub fn execute(
         Command::Harvest => {
             let (count, additional) = harvest::collect(&mut progress.incremenal_game, now);
             response.items =
-                state.grant_rewards(package, now, &[data.harvest.bundle(count)])?;
-            response.additional_items = state.grant_rewards(
-                package,
+                crate::grant_rewards(state, Some(package), now, &[data.harvest.bundle(count)])?;
+            response.additional_items = crate::grant_rewards(
+                state,
+                Some(package),
                 now,
                 &[data.harvest.bundle(additional)],
             )?;
@@ -365,7 +366,7 @@ pub fn execute(
                 .iter()
                 .map(|reward| reward.bundle(1))
                 .collect();
-            response.items = state.grant_rewards(package, now, &rewards)?;
+            response.items = crate::grant_rewards(state, Some(package), now, &rewards)?;
             area.missions
                 .get_mut(&mission.id)
                 .expect("finished mission")
@@ -380,7 +381,7 @@ pub fn execute(
     }
     save(state, edition, data, progress, private)?;
     if claimed {
-        state.settle_activity_medals(package, now, ActivityScope::LoneTrail)?;
+        settle_activity_medals(state, package, now, ActivityScope::LoneTrail)?;
     }
     Ok(response)
 }

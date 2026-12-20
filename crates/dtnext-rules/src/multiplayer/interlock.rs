@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use self::content::{available_stage, unlocked, Activity, Kind};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 use dtnext_rules_core::squad;
 
@@ -136,8 +136,9 @@ pub(crate) fn refresh(
                     .saturating_sub(max)
                     .max(0);
                 if excess > 0 {
-                    state.grant_reward(
-                        package,
+                    crate::grant_reward(
+                        state,
+                        Some(package),
                         now,
                         &RewardBundle::new("4001", excess.saturating_mul(100), "GOLD"),
                     )?;
@@ -227,7 +228,7 @@ pub fn claim(
     if rewards.is_empty() {
         return Ok(GrantOutcome::default());
     }
-    let granted = state.grant_rewards_with_chars(package, now, &rewards)?;
+    let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
     if granted.reward_items.len() != rewards.len() {
         return Err(RuleError::bad_request("联锁竞赛里程碑奖励不可用"));
     }
@@ -351,14 +352,9 @@ pub fn set_squad(
     Ok(())
 }
 
-pub(crate) trait InterlockReplays {
-    fn has_replay(&mut self, stage_id: &str) -> bool;
-    fn retire_replay(&mut self, stage_id: &str) -> Result<(), RuleError>;
-}
-
 fn invalidate_replays(state: &mut PlayerState, activity: &Activity<'_>) -> Result<(), RuleError> {
     for stage_id in activity.final_stages() {
-        state.retire_replay(stage_id)?;
+        crate::battle::retire_replay(state, stage_id)?;
         ext_remove(state, &["interlock", "replay", stage_id])?;
         if state
             .get_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"])
@@ -479,7 +475,7 @@ pub(crate) fn prepare_start(
         else {
             return Ok(None);
         };
-        if request.practice || !state.has_replay(stage_id) {
+        if request.practice || crate::battle::load_battle_replay(state, stage_id).is_empty() {
             return Ok(None);
         }
         (

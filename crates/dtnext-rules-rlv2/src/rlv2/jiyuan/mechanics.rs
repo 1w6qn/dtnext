@@ -101,10 +101,6 @@ pub(in crate::rlv2) fn ended(state: &mut PlayerState, ending: &str) -> bool {
         })
 }
 
-fn has(current: &Value, relic: &str) -> bool {
-    super::super::blackstream_mechanics::has_relic(current, relic)
-}
-
 pub(in crate::rlv2) fn candled(char: &Value) -> bool {
     char["charBuff"]
         .as_array()
@@ -121,18 +117,18 @@ fn stash_available(current: &Value) -> bool {
 pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, choice: &str) -> bool {
     match choice {
         "choice_ro5_market_31" | "choice_ro5_market_32" => {
-            !has(current, INSTRUMENT) && ended(state, "any")
+            !has_relic(current, INSTRUMENT) && ended(state, "any")
         }
         "choice_ro5_market_30" | "choice_ro5_market_37" => {
-            has(current, DOLL) && !has(current, UNFORGIVEN)
+            has_relic(current, DOLL) && !has_relic(current, UNFORGIVEN)
         }
         "choice_ro5_camp1_6" | "choice_ro5_camp2_6" | "choice_ro5_camp1_7"
-        | "choice_ro5_camp2_7" => has(current, DOLL) && !has(current, UNCEASING),
-        "choice_ro5_end4_5" => has(current, STELE),
-        "choice_ro5_end4_6" => has(current, SCROLL),
-        "choice_ro5_end4_7" => has(current, PAINT),
-        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has(current, UNFORGIVEN) && has(current, UNCEASING),
-        _ if recall_choice(choice) => has(current, INSTRUMENT) && !has(current, DOLL),
+        | "choice_ro5_camp2_7" => has_relic(current, DOLL) && !has_relic(current, UNCEASING),
+        "choice_ro5_end4_5" => has_relic(current, STELE),
+        "choice_ro5_end4_6" => has_relic(current, SCROLL),
+        "choice_ro5_end4_7" => has_relic(current, PAINT),
+        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has_relic(current, UNFORGIVEN) && has_relic(current, UNCEASING),
+        _ if recall_choice(choice) => has_relic(current, INSTRUMENT) && !has_relic(current, DOLL),
         "choice_ro5_camp1_3" | "choice_ro5_camp2_3" => {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "jiyuanBorrowed"]).is_none()
                 && current
@@ -142,10 +138,10 @@ pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, cho
         }
         "choice_ro5_camp1_2" | "choice_ro5_camp2_2" => learned(state, "rogue_5_outbuff_9"),
         "choice_ro5_scout_1" | "choice_ro5_scout_3" => learned(state, "rogue_5_outbuff_7"),
-        "choice_ro5_end1_1" | "choice_ro5_end1_2" => !has(current, SCROLL),
-        "choice_ro5_end1_3" | "choice_ro5_end1_4" => has(current, SCROLL),
-        "choice_ro5_scout_4" => has(current, BOX) && !has(current, PAINT) && !has(current, SCROLL),
-        "choice_ro5_scout_5" => has(current, BOX) && has(current, SCROLL),
+        "choice_ro5_end1_1" | "choice_ro5_end1_2" => !has_relic(current, SCROLL),
+        "choice_ro5_end1_3" | "choice_ro5_end1_4" => has_relic(current, SCROLL),
+        "choice_ro5_scout_4" => has_relic(current, BOX) && !has_relic(current, PAINT) && !has_relic(current, SCROLL),
+        "choice_ro5_scout_5" => has_relic(current, BOX) && has_relic(current, SCROLL),
         _ => true,
     }
 }
@@ -161,7 +157,7 @@ pub(in crate::rlv2) fn borrow_candle(state: &mut PlayerState) -> Result<(), Rule
 pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice: &str) -> Option<bool> {
     if let Some((kind, cost)) = expedition_spec(choice) {
         return Some(
-            (kind != "GUIDED" || (has(current, BOX) && !has(current, PAINT)))
+            (kind != "GUIDED" || (has_relic(current, BOX) && !has_relic(current, PAINT)))
                 && (cost == 0 || player["property"]["hp"]["current"].as_i64().unwrap_or(0) > cost)
                 && current["troop"]["chars"].as_object().is_some_and(|chars| {
                     chars.keys().any(|inst| can_dispatch(current, inst, kind))
@@ -170,15 +166,15 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
     }
     Some(match choice {
         "choice_ro5_market_32" => true,
-        "choice_ro5_end4_5" => has(current, STELE),
-        "choice_ro5_end4_6" => has(current, SCROLL),
-        "choice_ro5_end4_7" => has(current, PAINT),
-        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has(current, UNFORGIVEN) && has(current, UNCEASING),
-        _ if recall_choice(choice) => has(current, INSTRUMENT) && !has(current, DOLL),
-        "choice_ro5_end1_1" => has(current, STELE) && !has(current, SCROLL),
-        "choice_ro5_end1_2" => !has(current, SCROLL),
-        "choice_ro5_end1_3" => has(current, STELE) && has(current, SCROLL),
-        "choice_ro5_end1_4" => has(current, SCROLL),
+        "choice_ro5_end4_5" => has_relic(current, STELE),
+        "choice_ro5_end4_6" => has_relic(current, SCROLL),
+        "choice_ro5_end4_7" => has_relic(current, PAINT),
+        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has_relic(current, UNFORGIVEN) && has_relic(current, UNCEASING),
+        _ if recall_choice(choice) => has_relic(current, INSTRUMENT) && !has_relic(current, DOLL),
+        "choice_ro5_end1_1" => has_relic(current, STELE) && !has_relic(current, SCROLL),
+        "choice_ro5_end1_2" => !has_relic(current, SCROLL),
+        "choice_ro5_end1_3" => has_relic(current, STELE) && has_relic(current, SCROLL),
+        "choice_ro5_end1_4" => has_relic(current, SCROLL),
         "choice_ro5_camp1_1"
         | "choice_ro5_camp2_1"
         | "choice_ro5_portal2_2"
@@ -188,14 +184,14 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
         | "choice_ro5_portal6_2"
         | "choice_ro5_portalboss_2" => stash_available(current),
         "choice_ro5_camp1_5" | "choice_ro5_camp2_5" => {
-            has(current, BOARD) && !has(current, SCROLL) && !has(current, PAINT)
+            has_relic(current, BOARD) && !has_relic(current, SCROLL) && !has_relic(current, PAINT)
         }
         "choice_ro5_end2_1" => current
             .pointer("/troop/chars")
             .and_then(Value::as_object)
             .is_some_and(|chars| chars.values().any(candled)),
         "choice_ro5_scout_6" => {
-            !has(current, SCROLL)
+            !has_relic(current, SCROLL)
                 && current
                     .pointer("/troop/expeditionDetails")
                     .and_then(Value::as_object)
@@ -334,7 +330,7 @@ pub(in crate::rlv2) fn scene(
         (7, EV_STORY, _) => Some("scene_ro5_end3_enter"),
         (8, EV_STORY, _) => Some("scene_ro5_end4_enter"),
         (1, EV_PORTAL, _) => Some("scene_ro5_portal1_enter"),
-        (4, EV_PORTAL, _) if has(current, BOX) => Some("scene_ro5_portalcopper_enter"),
+        (4, EV_PORTAL, _) if has_relic(current, BOX) => Some("scene_ro5_portalcopper_enter"),
         (4, EV_PORTAL, _) => Some("scene_ro5_portal3_enter"),
         (7, EV_PORTAL, _) => Some("scene_ro5_portalboss_enter"),
         (3, DUEL, _) => Some("scene_ro5_sala1_enter"),
@@ -346,13 +342,13 @@ pub(in crate::rlv2) fn scene(
         (_, _, Some("TRIAL_GATE"))
             if sky.and_then(|data| data["id"].as_str()) == Some("zone_sky_1")
                 && super::super::portal::is_sky_ending_gate(state, zone, node)
-                && !has(current, BOARD)
+                && !has_relic(current, BOARD)
                 && ended(state, "ro5_ending_2") =>
         {
             Some("scene_ro5_bosslokk_enter")
         }
         (_, _, Some("INCIDENT_BOSS_ONLY"))
-            if !has(current, INK) && !has(current, STELE) && ended(state, "ro5_ending_1") =>
+            if !has_relic(current, INK) && !has_relic(current, STELE) && ended(state, "ro5_ending_1") =>
         {
             Some("scene_ro5_heaven3_enter")
         }
@@ -361,9 +357,9 @@ pub(in crate::rlv2) fn scene(
 }
 
 pub(in crate::rlv2) fn next_floor(current: &Value, zone: i64) -> i64 {
-    if zone == 5 && has(current, SCROLL) {
+    if zone == 5 && has_relic(current, SCROLL) {
         7
-    } else if ((zone == 5 && !has(current, PAINT)) || matches!(zone, 6 | 7)) && has(current, DOLL) {
+    } else if ((zone == 5 && !has_relic(current, PAINT)) || matches!(zone, 6 | 7)) && has_relic(current, DOLL) {
         8
     } else {
         zone + 1
@@ -371,16 +367,16 @@ pub(in crate::rlv2) fn next_floor(current: &Value, zone: i64) -> i64 {
 }
 
 pub(in crate::rlv2) fn continues(current: &Value, zone: i64) -> bool {
-    (zone == 5 && (has(current, PAINT) || has(current, SCROLL)))
-        || (matches!(zone, 5..=7) && has(current, DOLL))
+    (zone == 5 && (has_relic(current, PAINT) || has_relic(current, SCROLL)))
+        || (matches!(zone, 5..=7) && has_relic(current, DOLL))
 }
 
 pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2::map::Rogue5FloorOptions {
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
-    let long_box = has(&current, BOX);
+    let long_box = has_relic(&current, BOX);
     crate::rlv2::map::Rogue5FloorOptions {
         winding_paths: learned(state, "rogue_5_outbuff_49"),
-        merchant_paths: has(&current, "rogue_5_band_26"),
+        merchant_paths: has_relic(&current, "rogue_5_band_26"),
         expanded: learned(state, "rogue_5_outbuff_50"),
         long_box,
         expedition: long_box || learned(state, "rogue_5_outbuff_7"),
@@ -408,7 +404,7 @@ pub(in crate::rlv2) fn on_enter(
 }
 
 pub(in crate::rlv2) fn prepare_floor(current: &Value, map: &mut Value, zone: i64) {
-    if zone == 5 && has(current, SCROLL) {
+    if zone == 5 && has_relic(current, SCROLL) {
         replace_boss(map, zone, "ro5_b_4_b");
     }
 }
@@ -495,8 +491,8 @@ pub(in crate::rlv2) fn on_story_relic(current: &Value, player: &mut Value, id: &
             player["property"]["population"]["cost"] = json!(max);
         }
         DOLL => change_ending(player, "ro5_ending_5"),
-        PAINT if !has(current, DOLL) => change_ending(player, "ro5_ending_3"),
-        SCROLL if !has(current, DOLL) => change_ending(player, "ro5_ending_4"),
+        PAINT if !has_relic(current, DOLL) => change_ending(player, "ro5_ending_3"),
+        SCROLL if !has_relic(current, DOLL) => change_ending(player, "ro5_ending_4"),
         _ => {}
     }
 }
@@ -507,7 +503,7 @@ pub(in crate::rlv2) fn ending_runes(
     current: &Value,
     zone: i64,
 ) -> Vec<RelicBuff> {
-    if !has(current, UNCEASING) || super::super::portal::is_sky_zone(current, zone) {
+    if !has_relic(current, UNCEASING) || super::super::portal::is_sky_zone(current, zone) {
         return Vec::new();
     }
     let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
@@ -616,7 +612,7 @@ pub(in crate::rlv2) fn settle_stele(
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(());
     };
-    if has(&current, stele) {
+    if has_relic(&current, stele) {
         return Ok(());
     }
     let Some(ink) = current["inventory"]["relic"]
@@ -743,7 +739,7 @@ pub(in crate::rlv2) const SHUTTLE: &str = "rogue_5_relic_explore_8";
 
 pub(in crate::rlv2) fn offer_whistle(state: &mut PlayerState, current: &Value) -> bool {
     let path = ["rlv2", "run", "jiyuanWhistleOffered"];
-    if crate::ext::ext_get(state, &path).is_some() || has(current, WHISTLE) {
+    if crate::ext::ext_get(state, &path).is_some() || has_relic(current, WHISTLE) {
         return false;
     }
     run_counter_add(state, &["jiyuanWhistleOffered"], 1);
@@ -758,7 +754,7 @@ fn sold_out(shop: &Value) -> bool {
 
 pub(in crate::rlv2) fn on_purchase(current: &Value, shop: &mut Value) {
     // 仅由最后一笔成功购买触发。额外次数随本店快照保存，刷新后恢复普通报价。
-    if has(current, SHUTTLE) && sold_out(shop) {
+    if has_relic(current, SHUTTLE) && sold_out(shop) {
         shop["refreshCnt"] = json!(shop["refreshCnt"].as_i64().unwrap_or(0) + 1);
         shop["refreshCost"] = json!(0);
         shop["showRefresh"] = json!(true);
@@ -953,10 +949,10 @@ pub(in crate::rlv2) fn sky_shop_stock(
         })
     };
     if first {
-        if ended(state, "any") && !has(current, BOX) {
+        if ended(state, "any") && !has_relic(current, BOX) {
             goods.push(good("g_final", BOX, 5));
         }
-        if !has(current, TOWER) {
+        if !has_relic(current, TOWER) {
             goods.push(good("g_tower", TOWER, 3));
         }
     }
@@ -965,7 +961,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
         .into_iter()
         .flatten()
         .filter_map(|row| row["itemId"].as_str())
-        .find(|id| id.contains("_relic_") && !id.contains("_final_") && !has(current, id))
+        .find(|id| id.contains("_relic_") && !id.contains("_final_") && !has_relic(current, id))
     {
         goods.push(good("g_relic", item, 3));
     }
@@ -1229,7 +1225,7 @@ pub(in crate::rlv2) fn on_new_floor(
     zone: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    if has(current, UNCEASING) {
+    if has_relic(current, UNCEASING) {
         let zone_id = format!("zone_{zone}");
         let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
         let mut features = features.as_array().cloned().unwrap_or_default();

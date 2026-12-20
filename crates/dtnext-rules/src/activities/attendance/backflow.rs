@@ -15,8 +15,7 @@ pub use dtnext_rules_core::reward::GrantOutcome;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     reset::{game_day_key, latest_game_day_start, next_daily_boundary}, RuleError,
@@ -27,13 +26,9 @@ const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
 
 const SESSION_RETURN: &[&str] = &["backflow", "sessionReturn"];
 
-pub(crate) trait ReturnPity {
-    fn reset_return_pity(&mut self, pool_id: &str, now: i64) -> Result<(), RuleError>;
-}
-
 pub fn news_shop_preview(
     package: Option<&Package>,
-    shops: Option<&impl crate::ShopPreview>,
+    shops: Option<&crate::TemplateShopTables>,
     now: i64,
     requested: &[String],
 ) -> Value {
@@ -181,7 +176,7 @@ fn initialize(
         }),
     )?;
     if !pool.is_empty() {
-        state.reset_return_pity(pool, now)?;
+        crate::gacha::reset_return_pity(state, pool, now)?;
     }
     start_period(state, pkg, now, start)
 }
@@ -463,7 +458,8 @@ fn claim_inner(
                     (&item.id): value_i64(&cur["finishTs"]).max(next_daily_boundary(now))
                 })
             });
-            let items = draft.grant_activity_rewards(
+            let items = grant_activity_rewards(
+                &mut draft,
                 pkg,
                 now,
                 "backflow",
@@ -476,7 +472,7 @@ fn claim_inner(
             merge_items(&mut outcome.items, items);
             continue;
         }
-        let result = draft.grant_rewards_with_chars(pkg, now, &[item])?;
+        let result = grant_rewards_with_chars(&mut draft, pkg, now, &[item])?;
         if result.reward_items.is_empty() {
             return Err(RuleError::internal("回归奖励无法入账"));
         }
@@ -512,8 +508,4 @@ pub(crate) fn mark_pack_purchased(
             claim(state, pkg, now, "loginPack", None, None).map(Some)
         }
     }
-}
-
-pub(crate) fn today_end(now: i64) -> i64 {
-    next_daily_boundary(now)
 }

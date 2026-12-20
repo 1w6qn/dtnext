@@ -1,7 +1,8 @@
 pub(crate) mod drops;
 pub(crate) mod hidden;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
@@ -139,7 +140,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         state.set_if_missing(&path, || default)?;
     }
     crate::activities::missions::refresh_act19side_missions(state, package, now)?;
-    state.settle_activity_medals(package, now, ActivityScope::Act19Side)?;
+    settle_activity_medals(state, package, now, ActivityScope::Act19Side)?;
     Ok(())
 }
 

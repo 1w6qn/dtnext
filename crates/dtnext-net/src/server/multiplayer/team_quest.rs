@@ -1,8 +1,5 @@
-use bytes::Bytes;
 use dtnext_contract::request;
 use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
-use http_body_util::Full;
-use hyper::Response;
 
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, send_to_shard, shard_reply};
@@ -73,7 +70,7 @@ pub(super) async fn send(
     activity_id: &str,
     command: TeamQuestCommand,
     status: u16,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     let out = send_to_shard(state, uid, now, TeamQuest {
         activity_id: activity_id.to_owned(),
         command,

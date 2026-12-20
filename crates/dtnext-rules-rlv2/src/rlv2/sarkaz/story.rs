@@ -17,10 +17,6 @@ const REDEMPTION: &str = "rogue_4_fragment_D_21";
 const CESSATION: &str = "rogue_4_fragment_D_22";
 pub(in crate::rlv2) const TRAVEL_ZONE: &str = "zone_portal_travel_1";
 
-fn has(current: &Value, id: &str) -> bool {
-    super::super::blackstream_mechanics::has_relic(current, id)
-}
-
 fn ending_completed(state: &mut PlayerState, required: Option<&str>) -> bool {
     state
         .get(&["rlv2", "outer", THEME, "record", "endingCnt", "NORMAL"])
@@ -133,16 +129,16 @@ pub(in crate::rlv2) fn scene(
                 return Some(scene);
             }
         }
-        if !has(current, PREMONITION)
-            && !has(current, KEY)
-            && !has(current, "rogue_4_relic_final_8")
-            && !has(current, "rogue_4_relic_final_9")
-            && !has(current, "rogue_4_relic_final_10")
+        if !has_relic(current, PREMONITION)
+            && !has_relic(current, KEY)
+            && !has_relic(current, "rogue_4_relic_final_8")
+            && !has_relic(current, "rogue_4_relic_final_9")
+            && !has_relic(current, "rogue_4_relic_final_10")
         {
             return Some("scene_ro4_fin3_enter");
         }
     }
-    if has(current, BABEL) && !has(current, "rogue_4_relic_final_3") {
+    if has_relic(current, BABEL) && !has_relic(current, "rogue_4_relic_final_3") {
         return Some("scene_ro4_fin2_enter");
     }
     None
@@ -285,18 +281,18 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
     if trade_badge(choice) {
         return has_badge(current);
     }
-    let babel = has(current, BABEL);
-    let rolling = has(current, ROLLING_ANCESTOR);
-    let karma = has(current, KARMA);
+    let babel = has_relic(current, BABEL);
+    let rolling = has_relic(current, ROLLING_ANCESTOR);
+    let karma = has_relic(current, KARMA);
     if uses_idea(choice) {
         return fragment_count(current, IDEA) >= idea_cost(choice) as usize
-            && (!choice.starts_with("choice_ro4_sala") || has(current, PETAL) && !karma);
+            && (!choice.starts_with("choice_ro4_sala") || has_relic(current, PETAL) && !karma);
     }
     if let Some(fragment) = random_trade_cost(choice) {
         return holds_fragment(current, fragment);
     }
     if let Some((fragment, _)) = key_trade(choice) {
-        return holds_fragment(current, fragment) && (choice.ends_with("_4") == has(current, KEY));
+        return holds_fragment(current, fragment) && (choice.ends_with("_4") == has_relic(current, KEY));
     }
     match choice {
         "choice_ro4_end1_1" => babel && !rolling && !karma,
@@ -308,10 +304,10 @@ pub(in crate::rlv2) fn show_choice(current: &Value, choice: &str) -> bool {
         "choice_ro4_end1_7" => babel && rolling && karma,
         "choice_ro4_end1_8" => rolling && karma,
         "choice_ro4_sacrifice1_2" | "choice_ro4_sacrifice1_9" => {
-            !has(current, HORN) && !has(current, PETAL)
+            !has_relic(current, HORN) && !has_relic(current, PETAL)
         }
         "choice_ro4_sacrifice1_11" | "choice_ro4_sacrifice1_12" => {
-            !has(current, HORN) && !has(current, PETAL)
+            !has_relic(current, HORN) && !has_relic(current, PETAL)
         }
         _ => true,
     }
@@ -384,12 +380,12 @@ pub(in crate::rlv2) fn apply_choice(
         super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
     } else if let Some((fragment, relic)) = key_trade(choice) {
         super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
-        if !has(current, KEY) {
+        if !has_relic(current, KEY) {
             pushes.extend(grant_reward_item(
                 state, pkg, THEME, detail, player, current, &json!({"id":KEY,"count":1}), now,
             )?);
         }
-        if !has(current, relic) {
+        if !has_relic(current, relic) {
             pushes.extend(grant_reward_item(
                 state, pkg, THEME, detail, player, current, &json!({"id":relic,"count":1}), now,
             )?);
@@ -420,7 +416,7 @@ pub(in crate::rlv2) fn apply_choice(
                 state, pkg, THEME, detail, player, current, &json!({"id":PETAL,"count":1}), now,
             )?);
         }
-        "choice_ro4_end2_1" if !has(current, KEY) => set_destination(player, "ro4_ending_3"),
+        "choice_ro4_end2_1" if !has_relic(current, KEY) => set_destination(player, "ro4_ending_3"),
         choice if choice.starts_with("choice_ro4_end1_") => {
             let babel = matches!(
                 choice,
@@ -465,12 +461,12 @@ pub(in crate::rlv2) fn forced_reroll(current: &Value, zone_key: &str) -> Option<
         .unwrap_or(zone_key)
         .parse::<i64>()
         .ok()?;
-    ((1..=5).contains(&zone) && has(current, HORN) && !has(current, TIME_AND_LIGHT))
+    ((1..=5).contains(&zone) && has_relic(current, HORN) && !has_relic(current, TIME_AND_LIGHT))
         .then_some(EV_STORY_HIDDEN)
 }
 
 fn fifth_floor_boss(current: &Value, babel: bool) -> &'static str {
-    match (babel, has(current, ROLLING_ANCESTOR), has(current, KARMA)) {
+    match (babel, has_relic(current, ROLLING_ANCESTOR), has_relic(current, KARMA)) {
         (false, false, false) => "ro4_b_4",
         (false, true, false) => "ro4_b_4_b",
         (false, false, true) => "ro4_b_4_c",
@@ -555,19 +551,19 @@ pub(in crate::rlv2) fn next_floor(current: &Value, zone: i64) -> i64 {
         return 5;
     }
     match zone {
-        5 if has(current, KARMA) => 7,
-        5 if has(current, TIME_AND_LIGHT) => 6,
-        5..=7 if has(current, KEY) => 8,
+        5 if has_relic(current, KARMA) => 7,
+        5 if has_relic(current, TIME_AND_LIGHT) => 6,
+        5..=7 if has_relic(current, KEY) => 8,
         _ => zone + 1,
     }
 }
 
 pub(in crate::rlv2) fn stage_ending(current: &Value, zone: i64, stage: &str) -> Option<&'static str> {
     match (zone, stage) {
-        (5, _) if has(current, TIME_AND_LIGHT) || has(current, KARMA) || has(current, KEY) => None,
+        (5, _) if has_relic(current, TIME_AND_LIGHT) || has_relic(current, KARMA) || has_relic(current, KEY) => None,
         (5, "ro4_b_4" | "ro4_b_4_b" | "ro4_b_4_c" | "ro4_b_4_d") => Some("ro4_ending_1"),
         (5, "ro4_b_5" | "ro4_b_5_b" | "ro4_b_5_c" | "ro4_b_5_d") => Some("ro4_ending_2"),
-        (6..=7, _) if has(current, KEY) => None,
+        (6..=7, _) if has_relic(current, KEY) => None,
         (6, "ro4_b_6") => Some("ro4_ending_3"),
         (7, "ro4_b_7") => Some("ro4_ending_4"),
         (8, "ro4_b_8") => Some("ro4_ending_5"),
@@ -592,13 +588,13 @@ pub(in crate::rlv2) fn battle_story(
             .copied()
             .unwrap_or(0)
             >= 2
-        && !has(current, KARMA)
+        && !has_relic(current, KARMA)
     {
         return grant_reward_item(
             state, pkg, THEME, detail, player, current, &json!({"id":KARMA,"count":1}), now,
         );
     }
-    if has(current, PREMONITION)
+    if has_relic(current, PREMONITION)
         && outcome
             .enemy_kills
             .get("enemy_2093_skzams")

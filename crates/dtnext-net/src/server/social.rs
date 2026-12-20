@@ -9,8 +9,7 @@ use dtnext_contract::request;
 use dtnext_rules::social::SocialReject;
 use dtnext_shard::{player_ops, PlayerOperation};
 use dtnext_social::{EditError, EditOutcome, FriendEdit};
-use http_body_util::Full;
-use hyper::{Response, StatusCode};
+use hyper::StatusCode;
 
 use super::{bad_request, json_ok, json_status, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
@@ -28,7 +27,7 @@ pub(crate) async fn send_clue(
     } = ctx;
     let now = clock.server_time_seconds();
     let target = req.friend_id.unwrap_or_default();
-    if target == uid || !state.social().read(|s| s.has_friend(&uid, &target)) {
+    if target == uid || !state.social.read(|s| s.has_friend(&uid, &target)) {
         return social_bad_request("只能赠送给真实好友");
     }
     if let Err(r) = social_profiles(&state, now, std::slice::from_ref(&target)).await {
@@ -164,7 +163,7 @@ pub(crate) async fn get_info_share_reward(
     let friends = if profiles.is_empty() {
         Vec::new()
     } else {
-        state.social().read(|social| social.friends(&uid))
+        state.social.read(|social| social.friends(&uid))
     };
     let list: Vec<_> = profiles
         .iter()
@@ -267,7 +266,7 @@ pub(crate) async fn visit_building(
     let credited_friend = !req.friend_id.is_empty()
         && req.friend_id != uid
         && state
-            .social()
+            .social
             .read(|social| social.has_friend(&uid, &req.friend_id));
     if !credited_friend {
         return json_status(
@@ -358,7 +357,7 @@ pub(crate) async fn send_emoji(
     if req.friend_id.is_empty()
         || req.friend_id == uid
         || !state
-            .social()
+            .social
             .read(|graph| graph.has_friend(&uid, &req.friend_id))
     {
         return bad_request();
@@ -395,7 +394,7 @@ async fn profile_list(
     ctx: &PostContext<'_>,
     ids: &[String],
 ) -> Result<(Vec<String>, Vec<u8>), PlayerResponse> {
-    let rows = social_profiles_for_rows(&ctx.state, &ctx.uid, ctx.clock, ids, &[], None).await?;
+    let rows = social_profiles_for(&ctx.state, &ctx.uid, ctx.clock, ids, &[], None).await?;
     let (ids, profiles): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
     Ok((ids, encode_json_array_from_fragments(&profiles)))
 }
@@ -410,7 +409,7 @@ pub(crate) async fn get_friend_list(
     };
     // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
     // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
-    let aliases = ctx.state.social().read(|social| {
+    let aliases = ctx.state.social.read(|social| {
         let friends = social.friends(&ctx.uid);
         id_list
             .iter()
@@ -438,7 +437,7 @@ pub(crate) async fn get_friend_and_request_send_list(
     let PostContext { state, uid, .. } = ctx;
 
     // 客户端响应类不继承 PlayerDeltaResponse，不能附加增量。
-    let (friends_list, request_send_id_list) = state.social().read(|social| {
+    let (friends_list, request_send_id_list) = state.social.read(|social| {
         let friends_list = social
             .friends(&uid)
             .iter()
@@ -565,7 +564,7 @@ pub(crate) async fn search_player(
         Ok(list) => list,
         Err(response) => return response,
     };
-    let statuses = ctx.state.social().read(|social| {
+    let statuses = ctx.state.social.read(|social| {
         id_list
             .iter()
             .map(|other| social.friend_status(&ctx.uid, other))
@@ -601,10 +600,10 @@ pub(crate) async fn get_sort_list_info(
             if nick_name.is_empty() {
                 Vec::new()
             } else {
-                let Some(candidates) = state.social_name_candidates(nick_name) else {
+                let Some(candidates) = state.router.social_name_candidates(nick_name) else {
                     return service_unavailable();
                 };
-                let profiles = match social_profiles_matching(
+                let profiles = match social_profiles_for(
                     &state,
                     &uid,
                     clock,
@@ -619,7 +618,7 @@ pub(crate) async fn get_sort_list_info(
                 };
                 profiles
                     .iter()
-                    .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                    .filter_map(|(_, bytes)| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
                     .map(|profile| profile_pick(&profile, &["level".to_string()]))
                     .collect()
             }
@@ -627,24 +626,24 @@ pub(crate) async fn get_sort_list_info(
         1 => {
             let ids = social_friend_ids(&state, &uid);
             let now = clock.server_time_seconds();
-            let profiles = match social_profiles_for(&state, &uid, clock, &ids, &sort_keys).await {
+            let profiles = match social_profiles_for(&state, &uid, clock, &ids, &sort_keys, None).await {
                 Ok(profiles) => profiles,
                 Err(response) => return response,
             };
             let multiplay_activities: Vec<_> = sort_keys
                 .iter()
                 .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
-                .filter(|activity| state.is_multiplay_v3(activity))
+                .filter(|activity| state.router.is_multiplay_v3(activity))
                 .collect();
             profiles
                 .iter()
-                .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                .filter_map(|(_, bytes)| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
                 .map(|mut profile| {
                     project_multiplay_presence(&state, &mut profile, &multiplay_activities, now);
                     let arkhub_key = "activity.ARK_HUB.act1arkhub";
                     if sort_keys.iter().any(|key| key == arkhub_key) {
                         if let Some(uid) = profile["uid"].as_str() {
-                            let presence = state.arkhub().battle_expire(uid, now);
+                            let presence = state.arkhub.battle_expire(uid, now);
                             profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
                                 dtnext_rules::social_sort::battle_presence(presence);
                         }
@@ -654,31 +653,23 @@ pub(crate) async fn get_sort_list_info(
                 .collect()
         }
         2 => {
-            let ids = state.social().read(|social| social.requests(&uid));
+            let ids = state.social.read(|social| social.requests(&uid));
             let sort_keys: Vec<_> = sort_keys
                 .into_iter()
                 .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
                 .collect();
-            let profiles = match social_profiles_for(
-                &state,
-                &uid,
-                clock,
-                &ids,
-                &sort_keys,
-            )
-            .await
-            {
+            let profiles = match social_profiles_for(&state, &uid, clock, &ids, &sort_keys, None).await {
                 Ok(profiles) => profiles,
                 Err(response) => return response,
             };
             profiles
                 .iter()
-                .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                .filter_map(|(_, bytes)| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
                 .collect()
         }
         _ => return social_bad_request("未知社交排序类型"),
     };
-    let stars = state.social().read(|social| social.stars(&uid));
+    let stars = state.social.read(|social| social.stars(&uid));
     json_ok(dtnext_contract::response::get_sort_list_info_body(
         &serialize_or_empty_array(&result),
         &serialize_or_empty_array(&stars),
@@ -767,20 +758,21 @@ pub(crate) async fn get_name_card_with_status(
         clock,
         std::slice::from_ref(&req.uid),
         &[],
+        None,
     )
     .await
     {
         Ok(profiles) => profiles,
         Err(response) => return response,
     };
-    let Some(name_card) = profiles.first() else {
+    let Some((_, name_card)) = profiles.first() else {
         return service_unavailable();
     };
     let friend_status = if req.uid == uid {
         -1 // FriendStatus.NONE：自己没有好友关系。
     } else {
         state
-            .social()
+            .social
             .read(|social| social.friend_status(&uid, &req.uid))
     };
     json_ok(dtnext_contract::response::get_name_card_with_status_body(
@@ -832,9 +824,9 @@ async fn friend_edit_reply(
     now: i64,
     edit: FriendEdit,
     encode: impl FnOnce(EditOutcome) -> Vec<u8>,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     let take_delta = matches!(&edit, FriendEdit::Accept(_) | FriendEdit::Reject(_));
-    match state.social().edit(uid, edit, now, take_delta).await {
+    match state.social.edit(uid, edit, now, take_delta).await {
         Ok(outcome) => json_ok(encode(outcome)),
         Err(EditError::Rejected(reason)) => social_bad_request(&reason.message()),
         Err(EditError::Shard(err)) => shard_reply(Some(Err(err)), 200),
@@ -846,7 +838,7 @@ pub(super) async fn social_profiles(
     state: &ServerState,
     now: i64,
     uids: &[String],
-) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+) -> Result<Vec<Bytes>, PlayerResponse> {
     social_profiles_with(state, now, uids, None, &[], false, None)
         .await
         .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
@@ -857,7 +849,7 @@ async fn social_query<C: PlayerOperation>(
     uid: &str,
     now: i64,
     operation: C,
-) -> Result<C::Output, Response<Full<Bytes>>> {
+) -> Result<C::Output, PlayerResponse> {
     send_to_shard(state, uid, now, operation).await.ok_or_else(service_unavailable)?
         .map_err(|err| shard_reply(Some(Err(err)), 200))
 }
@@ -869,7 +861,7 @@ async fn social_command(
     action: &str,
     args: serde_json::Value,
     take_delta: bool,
-) -> Result<player_ops::social::SocialCommandResult, Response<Full<Bytes>>> {
+) -> Result<player_ops::social::SocialCommandResult, PlayerResponse> {
     social_query(state, uid, now, player_ops::social::SocialCommand {
         action: action.to_string(),
         args,
@@ -880,7 +872,7 @@ pub(super) async fn social_drain(
     state: &ServerState,
     uid: &str,
     now: i64,
-) -> Result<(), Response<Full<Bytes>>> {
+) -> Result<(), PlayerResponse> {
     let events = social_query(state, uid, now, player_ops::social::SocialOutbox {}).await?;
     for entry in events {
         let target = entry.event.get("target").and_then(serde_json::Value::as_str)
@@ -891,7 +883,7 @@ pub(super) async fn social_drain(
     Ok(())
 }
 pub(super) async fn social_reconcile(state: &ServerState, uid: &str, now: i64) {
-    if state.social().reconcile(uid, now).await.is_err() {
+    if state.social.reconcile(uid, now).await.is_err() {
         tracing::warn!(uid, "social flag reconciliation deferred");
     }
     if social_drain(state, uid, now).await.is_err() {
@@ -902,7 +894,7 @@ async fn building_visitor_snapshot(
     state: &ServerState,
     uid: &str,
     now: i64,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+) -> Result<serde_json::Value, PlayerResponse> {
     let value = social_command(
         state,
         uid,
@@ -933,7 +925,7 @@ async fn building_visitor_profiles(
     state: &ServerState,
     now: i64,
     visitors: &[(String, i64)],
-) -> Result<Vec<(serde_json::Value, i64)>, Response<Full<Bytes>>> {
+) -> Result<Vec<(serde_json::Value, i64)>, PlayerResponse> {
     let ids: Vec<String> = visitors.iter().map(|(uid, _)| uid.clone()).collect();
     let profiles = social_profiles(state, now, &ids).await?;
     profiles
@@ -953,36 +945,14 @@ async fn social_profiles_for(
     clock: Clock,
     uids: &[String],
     sort_keys: &[String],
-) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_matching(state, viewer, clock, uids, sort_keys, None).await
-}
-
-async fn social_profiles_matching(
-    state: &ServerState,
-    viewer: &str,
-    clock: Clock,
-    uids: &[String],
-    sort_keys: &[String],
     nickname: Option<Arc<(String, String)>>,
-) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_for_rows(state, viewer, clock, uids, sort_keys, nickname)
-        .await
-        .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
-}
-
-async fn social_profiles_for_rows(
-    state: &ServerState,
-    viewer: &str,
-    clock: Clock,
-    uids: &[String],
-    sort_keys: &[String],
-    nickname: Option<Arc<(String, String)>>,
-) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
+) -> Result<Vec<(String, Bytes)>, PlayerResponse> {
     let now = clock.server_time_seconds();
     let phase_now = clock.for_realtime_phases().server_time_seconds();
     let context = social_query(state, viewer, now, player_ops::social::SocialContext { phase_now }).await?;
     social_profiles_with(state, now, uids, Some(Arc::new(context)), sort_keys, true, nickname).await
 }
+
 async fn social_profiles_with(
     state: &ServerState,
     now: i64,
@@ -991,7 +961,7 @@ async fn social_profiles_with(
     sort_keys: &[String],
     allow_missing: bool,
     nickname: Option<Arc<(String, String)>>,
-) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
+) -> Result<Vec<(String, Bytes)>, PlayerResponse> {
     let mut profiles = Vec::with_capacity(if nickname.is_some() { 0 } else { uids.len() });
     for batch in uids.chunks(if nickname.is_some() { 16 } else { 1 }) {
         let calls = batch.iter().map(|uid| send_to_shard(state, uid, now, player_ops::social::SocialProfile {
@@ -1002,8 +972,8 @@ async fn social_profiles_with(
         for (uid, out) in batch.iter().zip(futures_util::future::join_all(calls).await) {
             match out.ok_or_else(service_unavailable)? {
                 Ok(reply) if nickname.is_some() && reply.bytes.is_empty() => continue,
-                Ok(reply) => profiles.push((uid.clone(), reply.bytes.to_vec())),
-            // SocialProfile 的 400 表示账号不存在；实际分片/存储故障不能丢掉。
+                Ok(reply) => profiles.push((uid.clone(), reply.bytes)),
+                // SocialProfile 的 400 表示账号不存在；实际分片/存储故障不能丢掉。
                 Err(err) if allow_missing && err.status == 400 => continue,
                 Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
             }
@@ -1012,8 +982,8 @@ async fn social_profiles_with(
     Ok(profiles)
 }
 
-fn encode_json_array_from_fragments(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + items.iter().map(Vec::len).sum::<usize>() + items.len());
+fn encode_json_array_from_fragments(items: &[Bytes]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + items.iter().map(Bytes::len).sum::<usize>() + items.len());
     out.push(b'[');
     for (index, item) in items.iter().enumerate() {
         if index > 0 {
@@ -1033,18 +1003,18 @@ fn serialize_or_empty_array<T: serde::Serialize>(value: &T) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_else(|_| b"[]".to_vec())
 }
 
-fn friend_simple_json(friend: &dtnext_rules::social::Friend) -> Vec<u8> {
+fn friend_simple_json(friend: &dtnext_rules::social::Friend) -> Bytes {
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"uid\":");
     out.extend_from_slice(&serialize_or_empty_array(&friend.uid));
     out.extend_from_slice(b",\"friendAlias\":");
     out.extend_from_slice(&serialize_or_empty_array(&friend.alias));
     out.push(b'}');
-    out
+    out.into()
 }
 
 /// 社交业务拒绝（缺参/重复申请/冷却）：400 + 动态文案，线上 code 仍是 BAD_REQUEST。
-fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
+fn social_bad_request(msg: &str) -> PlayerResponse {
     json_status(
         StatusCode::BAD_REQUEST,
         dtnext_contract::errors::body_with_msg(dtnext_contract::errors::RULE_BAD_REQUEST, msg),
@@ -1052,7 +1022,7 @@ fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
 }
 
 fn social_friend_ids(state: &ServerState, uid: &str) -> Vec<String> {
-    state.social().read(|social| social.friend_ids(uid))
+    state.social.read(|social| social.friend_ids(uid))
 }
 
 async fn social_friend_profiles(state: &ServerState, uid: &str, now: i64) -> Vec<serde_json::Value> {
@@ -1128,7 +1098,7 @@ fn project_multiplay_presence(
     activities: &[&str],
     now: i64,
 ) {
-    let gateway = state.multiplay_v3();
+    let gateway = &state.multiplay_v3;
     for activity in activities {
         let Some(uid) = profile["uid"].as_str() else {
             return;

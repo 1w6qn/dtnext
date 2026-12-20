@@ -278,7 +278,7 @@ pub(in crate::rlv2) fn prepare(
     runes.extend(super::super::blackstream_bands::battle_runes(pkg, &current));
     runes.extend(super::super::development::battle_runes(state, pkg));
     for id in ["rogue_6_band_6", "rogue_6_band_7"] {
-        if super::super::blackstream_mechanics::has_relic(&current, id) {
+        if has_relic(&current, id) {
             if let Some(buffs) = relic_buffs(pkg, THEME, id) {
                 for buff in buffs.iter().filter(|buff| buff.key == "char_attribute_mul") {
                     let attributes: Vec<_> = ["atk", "def", "max_hp"].into_iter()

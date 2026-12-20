@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
-use crate::rewards::RewardGrants;
 use crate::{RewardBundle, RuleError};
 
 use super::{
@@ -232,7 +231,7 @@ pub(super) fn pick(
             ));
         }
     }
-    let items = state.grant_rewards(package, now, &rewards)?;
+    let items = crate::grant_rewards(state, Some(package), now, &rewards)?;
     state.set_i64(
         &["activity", TYPE, id, "dailyJudgeTimes"],
         (DAILY_VOTES - current - 1) as i64,

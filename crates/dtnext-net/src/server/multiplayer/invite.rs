@@ -25,11 +25,11 @@ fn classify<'a>(state: &ServerState, kind: Option<&str>, id: Option<&'a str>) ->
     let id = id?;
     Some(if id == ACTIVITY_ID || is_legacy_activity(id) {
         Mode::AutoChess(id)
-    } else if state.is_team_quest(id) {
+    } else if state.router.is_team_quest(id) {
         Mode::TeamQuest(id)
     } else if id == ARKHUB_ACTIVITY_ID {
         Mode::ArkHub
-    } else if state.is_multiplay_v3(id) {
+    } else if state.router.is_multiplay_v3(id) {
         Mode::MultiplayV3(id)
     } else {
         Mode::Other
@@ -93,7 +93,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
         return bad_request();
     };
     let now = ctx.clock.server_time_seconds();
-    let is_friend = || state.social().read(|social| social.has_friend(uid, target));
+    let is_friend = || state.social.read(|social| social.has_friend(uid, target));
     match mode {
         Mode::AutoChess(id) if is_friend() => {
             autochess::invite(
@@ -145,7 +145,7 @@ pub(crate) async fn process(
         return bad_request();
     };
     let now = ctx.clock.server_time_seconds();
-    let can_accept = || operate == 0 || state.social().read(|social| social.has_friend(uid, from));
+    let can_accept = || operate == 0 || state.social.read(|social| social.has_friend(uid, from));
     match mode {
         Mode::AutoChess(id) => {
             autochess::invite(

@@ -438,12 +438,11 @@ fn solve(
     let mut out = Solved::empty(e);
     out.max_base = c.roster().max_base;
     out.maxed = c.roster().maxed;
-    let prepared = Stage::load_variant(c, e, &b, variant).and_then(|s| Prepared::new(s, &b));
-    let job = match prepared {
+    let job = match c.prepare(e, variant, &b) {
         Ok(p) => {
             out.warnings = p.stage.warnings.iter().cloned().collect();
             out.placements = p.placements();
-            Job::new(Arc::new(p), input.observation, limits.into(), &b)
+            Job::new(p, input.observation, limits.into(), &b)
         }
         Err(err) => {
             out.elapsed_us = micros(start.elapsed());
@@ -644,14 +643,15 @@ fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
 pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     let cli = Cli::parse_from(args);
     let started = Instant::now();
-    let c = Catalog::open_with_mode(Settings {
+    let c = Catalog::open(Settings {
         resources: &cli.resources,
         cache: &cli.cache,
         release: cli.release.as_deref(),
         game: cli.game.as_deref(),
         roster: cli.roster.as_deref(),
+        maxed: cli.maxed,
         rogue: cli.rogue,
-    }, cli.maxed)?;
+    })?;
     let cold = micros(started.elapsed());
     let action = cli.action.unwrap_or_else(|| Action::Solve {
         stage: DEFAULT_STAGE.into(),
@@ -840,7 +840,7 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             limits,
         } => {
             let b = Budget::unlimited();
-            let p = c.prepare_variant(&stage, variant, &b).map_err(explain)?;
+            let p = c.stage(&stage).and_then(|e| c.prepare(e, variant, &b)).map_err(explain)?;
             drop(c);
             stream(p, limits)?
         }

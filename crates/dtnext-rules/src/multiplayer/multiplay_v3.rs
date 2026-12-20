@@ -16,7 +16,6 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use self::content::Season;
-use crate::medal_events::MedalEvents;
 use crate::{GrantedItem, RuleError};
 
 pub(crate) const FAMILY: &str = content::ACTIVITY_TYPE;
@@ -85,7 +84,7 @@ pub(crate) fn settle_medals(
         pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
             .str("MedalGroupId")
     });
-    state.settle_medal_group(pkg, now, group)
+    crate::medal_progress::settle_medal_group(state, pkg, now, group)
 }
 
 pub(crate) fn grant_points(

@@ -10,8 +10,13 @@ use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::Value;
 
-use super::{GROUPS, Tool, no_links, write};
-use crate::{backend, path_text, tool_catalog, toolchain::Workspace, version_stamp};
+use super::{GROUPS, no_links, write};
+use crate::{
+    backend, path_text,
+    tool_catalog::{self, Tool},
+    toolchain::Workspace,
+    version_stamp,
+};
 
 pub(super) fn valid_version(version: &str) -> bool {
     static VERSION: LazyLock<Regex> =
@@ -49,7 +54,7 @@ fn source(repo: &Path) -> (Option<String>, bool) {
 }
 
 fn stamp(repo: &Path, tool: &Tool, version: &str, commit: Option<&str>, dirty: bool) -> Result<()> {
-    let path = tool.installed(repo);
+    let path = repo.join(tool.windows);
     no_links(&path)?;
     let (data, paths) = version_stamp::local(repo, tool.id, &path, version, commit, dirty)?;
     for dest in paths {
@@ -109,13 +114,13 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
             .filter_map(Value::as_str)
         {
             let path = Path::new(path);
-            let Some(tool) = GROUPS.iter().flat_map(|g| g.tools).find(|tool| {
+            let Some(tool) = GROUPS.iter().flat_map(|g| g.tools()).find(|tool| {
                 path.file_name()
                     .is_some_and(|name| name.eq_ignore_ascii_case(tool.name()))
             }) else {
                 continue;
             };
-            if fs::canonicalize(path).is_ok_and(|p| p == tool.installed(repo)) {
+            if fs::canonicalize(path).is_ok_and(|p| p == repo.join(tool.windows)) {
                 artifacts.push((tool, version.to_owned()));
             }
         }
@@ -129,7 +134,7 @@ pub(super) fn run(repo: &Path, kind: &str) -> Result<Value> {
         dirty |= changed || before != after;
         let commit = before.filter(|id| Some(id) == after.as_ref());
         for (tool, version) in artifacts {
-            if let Err(error) = stamp(repo, tool, &version, commit.as_deref(), dirty) {
+            if let Err(error) = stamp(repo, &tool, &version, commit.as_deref(), dirty) {
                 eprintln!(
                     "未能标注 {} 的构建来源，版本目录仍显示文件指纹。{error:#}",
                     tool.id

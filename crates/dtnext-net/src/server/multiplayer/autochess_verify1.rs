@@ -1,16 +1,10 @@
-use bytes::Bytes;
 use dtnext_contract::request;
-use dtnext_shard::ShardResult;
 use dtnext_shard::player_ops::autochess::AutoChessVerify1;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request, send_to_shard, service_unavailable};
 use crate::state::ServerState;
-
-type HttpResponse = Response<Full<Bytes>>;
 
 pub(crate) async fn battle_start(
     ctx: PostContext<'_>,
@@ -176,7 +170,7 @@ pub(crate) async fn set_chess_pool_assist(
     {
         return bad_request();
     }
-    let Some(friend) = state.social().read(|social| {
+    let Some(friend) = state.social.read(|social| {
         social
             .friends(uid)
             .into_iter()
@@ -346,27 +340,16 @@ pub(crate) async fn round_battle_finish(
         .await
 }
 
-async fn send(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    action: &'static str,
-    args: Value,
-) -> Option<ShardResult> {
-    send_to_shard(state, uid, now, AutoChessVerify1 {
-        action,
-        args,
-    })
-    .await
-}
-
 async fn assist_candidate(
     state: &ServerState,
     uid: &str,
     now: i64,
     args: &Value,
-) -> Result<Value, HttpResponse> {
-    let result = send(state, uid, now, "assistCandidate", args.clone()).await;
+) -> Result<Value, PlayerResponse> {
+    let result = send_to_shard(state, uid, now, AutoChessVerify1 {
+        action: "assistCandidate",
+        args: args.clone(),
+    }).await;
     super::decode_reply(result, None)
 }
 
@@ -375,8 +358,8 @@ async fn assist_list(
     uid: &str,
     now: i64,
     query: &Value,
-) -> Result<Vec<Value>, HttpResponse> {
-    let friends = state.social().read(|social| social.friends(uid));
+) -> Result<Vec<Value>, PlayerResponse> {
+    let friends = state.social.read(|social| social.friends(uid));
     let mut entries = Vec::new();
     for friend in friends {
         if friend.uid == uid || !state.autochess_uid_is_valid(&friend.uid) {

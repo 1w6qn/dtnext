@@ -24,7 +24,6 @@ pub struct Settlement {
     pub battle_stats: Value,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
 pub struct BattleStart {
     pub scene_id: String,
     pub stage_id: String,
@@ -368,10 +367,6 @@ impl Battle {
             .is_some_and(|end| self.all_stored() && end.when.elapsed() >= Duration::from_secs(3))
     }
 
-    fn outcomes(&self) -> Vec<(String, Value)> {
-        self.frozen.clone().unwrap_or_default()
-    }
-
     fn compute_outcomes(&self) -> Vec<(String, Value)> {
         let Some(end) = &self.ended else {
             return Vec::new();
@@ -399,7 +394,8 @@ pub struct Battles {
 }
 
 impl Battles {
-    pub(crate) fn open(path: Option<&Path>) -> Result<Self> {
+    /// `None` selects an in-memory outbox. Malformed journals fail closed.
+    pub fn open(path: Option<&Path>) -> Result<Self> {
         Ok(Self {
             outbox: Outbox::open(path)?,
             ..Self::default()
@@ -542,7 +538,7 @@ impl Battles {
         for battle in self.scenes.values_mut() {
             battle.advance_time(now);
             if battle.ended() && !battle.enqueued && !battle.all_stored() {
-                self.outbox.enqueue(&battle.id, battle.outcomes())?;
+                self.outbox.enqueue(&battle.id, battle.frozen.clone().unwrap_or_default())?;
                 battle.enqueued = true;
             }
         }

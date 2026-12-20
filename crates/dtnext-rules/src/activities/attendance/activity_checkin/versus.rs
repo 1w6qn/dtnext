@@ -4,7 +4,7 @@ use crate::ext::{ext_get, ext_set};
 const FAMILY: &str = "CHECKIN_VS";
 
 fn config<'a>(package: &'a Package, id: &str) -> Result<Record<'a>, RuleError> {
-    detail(package, "VersusCheckInData", id).ok_or_else(|| bad_request("活动没有签到对决配置"))
+    detail(package, "VersusCheckInData", id).ok_or_else(|| RuleError::bad_request("活动没有签到对决配置"))
 }
 
 fn counter(activity: &Map<String, Value>, key: &str) -> i64 {
@@ -77,7 +77,7 @@ pub(super) fn sign(
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
         .filter(|choice| matches!(choice, 0..=2))
-        .ok_or_else(|| bad_request("tasteChoice 必须为 0、1 或 2"))?;
+        .ok_or_else(|| RuleError::bad_request("tasteChoice 必须为 0、1 或 2"))?;
     refresh(state, package, now, id, totals)?;
     let config = config(package, id)?;
     let mut activity = activity_state(state, FAMILY, id)?;
@@ -86,7 +86,7 @@ pub(super) fn sign(
     }
     let can_vote = activity["canVote"].as_bool() == Some(true);
     if can_vote != (choice != 0) {
-        return Err(bad_request("当前签到阶段不接受该助威选项"));
+        return Err(RuleError::bad_request("当前签到阶段不接受该助威选项"));
     }
     let next = counter(&activity, "signedCnt") + 1;
     let row = dict_int_entry(config, "CheckInDict", next)
@@ -133,7 +133,8 @@ pub(super) fn sign(
         rewards.push(RewardBundle::from_record(package, reward));
         activity.insert("voteRewardState".into(), Value::from(2));
     }
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,

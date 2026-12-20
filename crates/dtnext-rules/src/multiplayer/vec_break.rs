@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
-use crate::multiplayer::stages::MultiplayerStages;
+use crate::activities::shared::stages::unlocked_stage;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::rewards::RewardGrants;
-use crate::medal_events::{BattleMedalStats, MedalEvents};
+use crate::grant::grant_rewards_with_chars;
+use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -104,7 +104,7 @@ fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, n
             if let Some(stage) = season.original_stage(id) {
                 return stage_state(state, &stage.prerequisite) >= 2;
             }
-            state.unlocked_stage(package, id, now).is_some()
+            unlocked_stage(state, package, id, now).is_some()
         })
 }
 
@@ -273,7 +273,7 @@ fn stage_open(
     {
         return false;
     }
-    if state.unlocked_stage(package, id, now).is_none() {
+    if unlocked_stage(state, package, id, now).is_none() {
         return false;
     }
     if kind == StageKind::Defense {
@@ -776,7 +776,8 @@ pub fn finish_battle(
         write_season(state, &season, node)?;
         merge_activity_battle_stats(&mut report, Some(battle_data));
         let stats = &report["battleData"]["stats"];
-        outcome.medals = state.record_activity_battle_medals(
+        outcome.medals = crate::record_battle_stats(
+            state,
             package,
             now,
             battle.started_at,
@@ -789,7 +790,7 @@ pub fn finish_battle(
                 total_heal: stat_number(stats.get("totalHeal")).max(0),
                 deepsea_tech: None,
             },
-        )?;
+        )?.achieved;
         outcome
             .medals
             .extend(settle_medals(state, package, now, &season)?);
@@ -804,8 +805,8 @@ fn settle_medals(
     season: &Season<'_>,
 ) -> Result<Vec<String>, RuleError> {
     match season.version() {
-        Version::Original => state.settle_ungrouped_medals(package, now, season.id),
-        Version::V2 => state.settle_medal_group(package, now, season.medal_group),
+        Version::Original => crate::medal_progress::settle_ungrouped_medals(state, package, now, season.id),
+        Version::V2 => crate::medal_progress::settle_medal_group(state, package, now, season.medal_group),
     }
 }
 
@@ -847,7 +848,7 @@ pub fn claim(
             rewards.push(row.reward);
         }
     }
-    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     let medals = if milestones.is_empty() {
         Vec::new()
     } else {

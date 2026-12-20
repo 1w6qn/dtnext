@@ -381,7 +381,8 @@ fn recruit_char_inner(
         let effects = band_recruit_effect(state, pkg, &current);
         if let Some(source) = owned_operator(state, &result) {
             effects.reconcile_direct_recruit(pkg, &source, &mut result);
-            if effects.consume_direct_recruit(pkg, &result) {
+            // 招募成功后才能使用；同队职业共用次数，进阶、助战、临时招募不扣。
+            if effects.allows_direct_recruit(pkg, &result) {
                 effects.project_direct_recruit(pkg, &source, &mut result);
                 let key = super::blackstream_bands::DIRECT_RECRUITS_USED;
                 let used = crate::ext::ext_get_i64(state, key).unwrap_or(0);

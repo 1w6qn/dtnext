@@ -78,10 +78,6 @@ pub(in crate::rlv2) fn event_battle(choice: &str, now: i64, event_index: &str) -
     }
 }
 
-fn has(current: &Value, id: &str) -> bool {
-    super::super::blackstream_mechanics::has_relic(current, id)
-}
-
 fn clear(outer: &Value, ending: &str) -> bool {
     let recorded = outer.pointer("/record/bandCnt").and_then(Value::as_object)
         .into_iter().flat_map(Map::values)
@@ -106,21 +102,21 @@ pub(in crate::rlv2) fn scene(
     }
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
     let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
-    let doll = has(current, DOLL);
-    let scissors = has(current, SCISSORS);
-    let scarf = has(current, SCARF);
-    let actor = has(current, ACTOR);
-    let dance = has(current, DANCE);
+    let doll = has_relic(current, DOLL);
+    let scissors = has_relic(current, SCISSORS);
+    let scarf = has_relic(current, SCARF);
+    let actor = has_relic(current, ACTOR);
+    let dance = has_relic(current, DANCE);
     let challenge = current.pointer("/game/mode").and_then(Value::as_str) == Some("CHALLENGE");
     let eligible = [
         ("scene_side1_enter", zone <= 4 && !doll && (challenge || clear(&outer, ENDINGS[0])), 2),
         ("scene_side2_enter", doll && !scissors, 2),
-        ("scene_side3_enter", scissors && !has(current, LETTER), 2),
+        ("scene_side3_enter", scissors && !has_relic(current, LETTER), 2),
         ("scene_hidden1_enter", zone <= 3 && !scarf && (challenge || clear(&outer, ENDINGS[1])), 3),
-        ("scene_hidden2_enter", zone == 5 && actor && !has(current, INSIGHT), 3),
+        ("scene_hidden2_enter", zone == 5 && actor && !has_relic(current, INSIGHT), 3),
         ("scene_writer1_enter", (2..=3).contains(&zone) && !dance
             && (challenge || ENDINGS.iter().any(|ending| clear(&outer, ending))), 3),
-        ("scene_writer2_enter", zone >= 2 && dance && !has(current, OPENING), 3),
+        ("scene_writer2_enter", zone >= 2 && dance && !has_relic(current, OPENING), 3),
     ];
     // 保持普通不期而遇占多数。正式调查 10 级起，大锁线权重翻倍，另外两条线翻三倍。
     let mut candidates = Vec::new();
@@ -152,9 +148,9 @@ pub(in crate::rlv2) fn set_floor_boss(current: &Value, generated: &mut Value, zo
         return;
     }
     let stage = match zone {
-        5 if has(current, DOLL) => "ro1_b_7",
+        5 if has_relic(current, DOLL) => "ro1_b_7",
         5 => "ro1_b_6",
-        6 if has(current, OPENING) => "ro1_b_9",
+        6 if has_relic(current, OPENING) => "ro1_b_9",
         6 => "ro1_b_8",
         _ => return,
     };
@@ -166,15 +162,15 @@ pub(in crate::rlv2) fn set_floor_boss(current: &Value, generated: &mut Value, zo
 }
 
 pub(in crate::rlv2) fn continues(current: &Value) -> bool {
-    has(current, OPENING) || has(current, INSIGHT)
+    has_relic(current, OPENING) || has_relic(current, INSIGHT)
 }
 
 pub(in crate::rlv2) fn update_route(current: &Value, player: &mut Value) {
-    let ending = if has(current, OPENING) {
+    let ending = if has_relic(current, OPENING) {
         ENDINGS[3]
-    } else if has(current, INSIGHT) {
+    } else if has_relic(current, INSIGHT) {
         ENDINGS[2]
-    } else if has(current, DOLL) {
+    } else if has_relic(current, DOLL) {
         ENDINGS[1]
     } else {
         ENDINGS[0]
@@ -200,10 +196,10 @@ pub(in crate::rlv2) fn battle_rewards(current: &Value, stage: &str, zone: i64, r
         "ro1_ev_4" => DANCE,
         "ro1_ev_5" => OPENING,
         "ro1_b_1" | "ro1_b_2" | "ro1_b_3" | "ro1_b_4" | "ro1_b_5"
-            if zone == 3 && has(current, SCARF) => ACTOR,
+            if zone == 3 && has_relic(current, SCARF) => ACTOR,
         _ => return,
     };
-    if !has(current, item) {
+    if !has_relic(current, item) {
         rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":item,"count":1,"sub":0}]}));
     }
 }

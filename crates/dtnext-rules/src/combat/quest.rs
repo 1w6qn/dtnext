@@ -7,6 +7,8 @@ use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, A
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use crate::grant::{grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars};
 use crate::{GrantedItem, RuleError};
 
@@ -346,7 +348,7 @@ pub fn finish_story_stage(
         )?);
     }
     if stage_id == "act25side_st04" {
-        crate::medal_progress::settle_lone_trail_medals(&mut draft, package, now)?;
+        settle_activity_medals(&mut draft, package, now, ActivityScope::LoneTrail)?;
     }
     let mut first_rewards = story_rewards(package, stage_id, now);
     crate::mainss::first_rewards(package, stage_id, now, &mut first_rewards);

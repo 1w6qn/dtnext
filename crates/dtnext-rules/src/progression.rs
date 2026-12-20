@@ -1,4 +1,4 @@
-mod account;
+pub(crate) mod account;
 pub mod cg_gallery;
 pub mod equipment_mission;
 pub(crate) use dtnext_rules_core::favor;

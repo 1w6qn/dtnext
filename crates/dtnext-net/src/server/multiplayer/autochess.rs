@@ -1,9 +1,6 @@
-use bytes::Bytes;
 use dtnext_contract::request;
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
 use dtnext_shard::player_ops::autochess::AutoChess;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
@@ -20,7 +17,7 @@ pub(super) async fn invite(
     now: i64,
     action: &'static str,
     mut args: Value,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     args["activityId"] = json!(activity);
     args["legacySeason"] = json!(dtnext_rules::autochess::data::is_legacy_activity(activity));
     let result = send_to_shard(state, uid, now, AutoChess {
@@ -30,12 +27,7 @@ pub(super) async fn invite(
     shard_reply(result, 200)
 }
 
-pub(crate) async fn sync_info(
-    ctx: PostContext<'_>,
-    request: request::ActAutoChessSyncInfoRequest,
-) -> PlayerResponse {
-    season_sync_info(ctx, request).await
-}
+pub(crate) use season_sync_info as sync_info;
 
 pub(crate) async fn season_sync_info(
     ctx: PostContext<'_>,
@@ -196,7 +188,7 @@ pub(crate) async fn set_chess_pool_assist(
     {
         return bad_request();
     }
-    let alias = state.social().read(|social| {
+    let alias = state.social.read(|social| {
         social
             .friends(uid)
             .into_iter()
@@ -374,7 +366,7 @@ async fn assist_candidate(
     now: i64,
     args: &Value,
     system: bool,
-) -> Result<Value, Response<Full<Bytes>>> {
+) -> Result<Value, PlayerResponse> {
     let result = send_to_shard(state, uid, now, AutoChess {
         action: if system { "systemAssistCandidate" } else { "assistCandidate" },
         args: args.clone(),
@@ -388,10 +380,10 @@ async fn assist_list(
     uid: &str,
     now: i64,
     query: &Value,
-) -> Result<Vec<Value>, Response<Full<Bytes>>> {
-    let mut friends = state.social().read(|social| social.friends(uid));
+) -> Result<Vec<Value>, PlayerResponse> {
+    let mut friends = state.social.read(|social| social.friends(uid));
     friends.retain(|friend| friend.uid != uid);
-    let registered = state.registered_social_ids().ok_or_else(service_unavailable)?;
+    let registered = state.router.registered_social_ids().ok_or_else(service_unavailable)?;
     let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
     let public: Vec<_> = select_strangers(&registered, excluded, 0, 20).cloned().collect();
     let candidates = friends

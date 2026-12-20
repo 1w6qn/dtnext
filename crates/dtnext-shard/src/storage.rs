@@ -192,8 +192,8 @@ impl ShardStore {
         self.db.aux_set_durable(key, value)
     }
 
-    pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)]) -> Result<()> {
-        self.db.aux_apply_durable(upserts, &[])
+    pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
+        self.db.aux_apply_durable(upserts, removals)
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
@@ -282,22 +282,9 @@ impl ShardStore {
         &mut self,
         uid: &str,
         state: &mut PlayerState,
-        row: (String, Vec<u8>),
-    ) -> Result<()> {
-        self.save_player_and_aux_rows(uid, state, &[row])
-    }
-
-    pub(super) fn save_player_and_aux_rows(
-        &mut self,
-        uid: &str,
-        state: &mut PlayerState,
         rows: &[(String, Vec<u8>)],
     ) -> Result<()> {
         self.commit_player_snapshot(uid, state, rows, false)
-    }
-
-    pub(super) fn backup_remove(&self, index: (String, Vec<u8>), snapshot: String) -> Result<()> {
-        self.db.aux_apply_durable(&[index], &[snapshot])
     }
 
     pub(super) fn restore_operator_backup(
@@ -336,7 +323,7 @@ impl ShardStore {
             row.extend(body);
             (format!("pending-delta:{uid}"), row)
         });
-        self.save_player_and_aux_rows(uid, state, rows.as_slice())
+        self.save_player_and_aux_durable(uid, state, rows.as_slice())
     }
 
     // The row is a handoff for this service run, not a delta for a later login.

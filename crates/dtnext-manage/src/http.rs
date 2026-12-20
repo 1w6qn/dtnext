@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use crate::auth;
-use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode, ShardStat};
+use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode};
 use crate::session::{Role, Session};
 use crate::token::rand_hex;
 use crate::ManageContext;
@@ -202,21 +202,33 @@ async fn route<B: Backend>(
                 only_get(&method)?;
                 health(state, &headers, rid).await
             }
-            "overview" => {
+            "overview" | "metrics" | "shards" => {
                 only_get(&method)?;
-                overview(state, &headers, rid).await
-            }
-            "shards" => {
-                only_get(&method)?;
-                shards(state, &headers, rid).await
+                require_read(state, &headers)?;
+                let stats = timed(state.ctx.backend.shard_stats()).await?;
+                if one == "shards" {
+                    return Ok(json_ok(rid, json!({ "shards": stats })));
+                }
+                let players: usize = stats.iter().map(|s| s.players).sum();
+                let mut data = json!({
+                    "uptimeSec": state.ctx.uptime_secs(),
+                    "shardCount": stats.len(),
+                    "players": players,
+                    "shards": stats,
+                });
+                if one == "overview" {
+                    data["version"] = json!(state.ctx.version);
+                    data["storeDegraded"] = json!(stats.iter().any(|s| !s.store_ok));
+                    data["readonly"] = json!(state.ctx.cfg.readonly);
+                    data["sessions"] = json!(state.ctx.sessions.len());
+                    data["resources"] = json!(state.ctx.runtime_resources);
+                    data["apRegeneration"] = json!(state.ctx.runtime_ap_regeneration);
+                }
+                Ok(json_ok(rid, data))
             }
             "players" => {
                 only_get(&method)?;
                 players(state, &headers, &query, rid).await
-            }
-            "metrics" => {
-                only_get(&method)?;
-                metrics(state, &headers, rid).await
             }
             "config" => {
                 only_get(&method)?;
@@ -718,45 +730,6 @@ async fn health<B: Backend>(
     ))
 }
 
-async fn overview<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let stats = shard_stats(state).await?;
-    let players: usize = stats.iter().map(|s| s.players).sum();
-    let degraded = stats.iter().any(|s| !s.store_ok);
-    Ok(json_ok(
-        rid,
-        json!({
-            "version": state.ctx.version,
-            "uptimeSec": state.ctx.uptime_secs(),
-            "shardCount": stats.len(),
-            "players": players,
-            "storeDegraded": degraded,
-            "readonly": state.ctx.cfg.readonly,
-            "sessions": state.ctx.sessions.len(),
-            "resources": state.ctx.runtime_resources,
-            "apRegeneration": state.ctx.runtime_ap_regeneration,
-            "shards": stats.iter().map(shard_json).collect::<Vec<_>>(),
-        }),
-    ))
-}
-
-async fn shards<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let stats = shard_stats(state).await?;
-    Ok(json_ok(
-        rid,
-        json!({ "shards": stats.iter().map(shard_json).collect::<Vec<_>>() }),
-    ))
-}
-
 async fn shard_detail<B: Backend>(
     state: &State<B>,
     headers: &HeaderMap,
@@ -770,7 +743,7 @@ async fn shard_detail<B: Backend>(
     let Some(stat) = backend_call(state.ctx.backend.shard_stat(id)).await? else {
         return Err(ApiError::not_found("分片不存在"));
     };
-    Ok(json_ok(rid, shard_json(&stat)))
+    Ok(json_ok(rid, json!(stat)))
 }
 
 async fn players<B: Backend>(
@@ -785,13 +758,9 @@ async fn players<B: Backend>(
     let page = backend_call(state.ctx.backend.list_players(&q, limit)).await?;
     let total = page.total;
     let truncated = total > page.entries.len();
-    let items: Vec<Value> = page.entries
-        .into_iter()
-        .map(|p| json!({ "uid": p.uid, "shard": p.shard }))
-        .collect();
     Ok(json_ok(
         rid,
-        json!({ "items": items, "truncated": truncated, "total": total }),
+        json!({ "items": page.entries, "truncated": truncated, "total": total }),
     ))
 }
 
@@ -806,15 +775,7 @@ async fn player_detail<B: Backend>(
     let Some(meta) = meta else {
         return Err(ApiError::not_found("玩家不存在"));
     };
-    Ok(json_ok(
-        rid,
-        json!({
-            "uid": meta.uid,
-            "shard": meta.shard,
-            "version": meta.version,
-            "partitions": meta.partitions,
-        }),
-    ))
+    Ok(json_ok(rid, json!(meta)))
 }
 
 const SAVE_TRACE_HEADER: &str = "x-dtnext-save-trace";
@@ -925,25 +886,6 @@ fn catalog<B: Backend>(
         "serverTime": state.ctx.clock.server_time_seconds(),
         "total": total, "offset": offset, "limit": limit, "entries": entries,
     })))
-}
-
-async fn metrics<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let stats = shard_stats(state).await?;
-    let players: usize = stats.iter().map(|s| s.players).sum();
-    Ok(json_ok(
-        rid,
-        json!({
-            "uptimeSec": state.ctx.uptime_secs(),
-            "shardCount": stats.len(),
-            "players": players,
-            "shards": stats.iter().map(shard_json).collect::<Vec<_>>(),
-        }),
-    ))
 }
 
 async fn config<B: Backend>(
@@ -1146,29 +1088,9 @@ async fn backend_call<F, T>(fut: F) -> Result<T, ApiError>
 where
     F: Future<Output = Result<T, BackendError>>,
 {
-    match tokio::time::timeout(BACKEND_TIMEOUT, fut).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(err)) => {
-            tracing::warn!(error = %err, "admin backend error");
-            Err(ApiError::shard_unavailable())
-        }
-        Err(_) => {
-            tracing::warn!("admin backend call timed out");
-            Err(ApiError::timeout())
-        }
-    }
-}
-
-async fn shard_stats<B: Backend>(state: &State<B>) -> Result<Vec<ShardStat>, ApiError> {
-    timed(state.ctx.backend.shard_stats()).await
-}
-
-fn shard_json(stat: &ShardStat) -> Value {
-    json!({
-        "id": stat.id,
-        "players": stat.players,
-        "storeOk": stat.store_ok,
-        "walBytes": stat.wal_bytes,
+    timed(fut).await?.map_err(|err| {
+        tracing::warn!(error = %err, "admin backend error");
+        ApiError::shard_unavailable()
     })
 }
 

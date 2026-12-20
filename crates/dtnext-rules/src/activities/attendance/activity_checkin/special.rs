@@ -30,11 +30,11 @@ pub(super) fn reward_only(
                 .as_i64()
                 .ok_or_else(|| RuleError::internal("特别招募缺少开始时间"))?
     {
-        return Err(bad_request("特别招募领取尚未开放"));
+        return Err(RuleError::bad_request("特别招募领取尚未开放"));
     }
     let pool = config["rewardPoolDataDict"]
         .get(pool_id)
-        .ok_or_else(|| bad_request("特别招募队列不存在"))?;
+        .ok_or_else(|| RuleError::bad_request("特别招募队列不存在"))?;
     let mut activity = activity_state(state, REWARD_ONLY, id)?;
     if activity
         .get("hit")

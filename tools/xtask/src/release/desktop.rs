@@ -1,6 +1,5 @@
 use super::{archive, components, git, provenance};
-use crate::artifacts::digest;
-use crate::tool_catalog::DESKTOP_STATIC_FILES;
+use crate::{tool_catalog::DESKTOP_STATIC_FILES, version_stamp::digest};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use serde_json::{Value, json};

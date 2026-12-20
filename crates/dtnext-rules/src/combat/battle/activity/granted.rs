@@ -3,6 +3,9 @@ use dtnext_state::PlayerState;
 
 use super::SharedStage;
 use super::{Battle, RuleError, StandardBattleFinishOutcome};
+use crate::activities::missions::StageMissionActivity;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::battle::GrantedBattle;
 use crate::activity_checkin::year5;
 use dtnext_rules_core::squad::squad_inst_ids;
@@ -100,7 +103,7 @@ impl Battle<'_> {
                     squad: &outcome.squad,
                 },
             )?;
-            crate::medal_progress::settle_siracusano_medals(state, package, started_at)?;
+            settle_activity_medals(state, package, started_at, ActivityScope::Siracusano)?;
         }
         crate::activities::missions::record_lone_trail_battle(state, package, started_at, &stage.stage_id, victory_state)?;
         if crate::act29side::stage_belongs(&stage.stage_id) {
@@ -114,7 +117,7 @@ impl Battle<'_> {
             )?;
         }
         crate::activities::missions::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
-        crate::activities::missions::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+        StageMissionActivity::Firework.record_battle(state, package, started_at, &stage.stage_id, victory_state)?;
         if crate::act11d0::stage_belongs(&stage.stage_id) {
             crate::activities::missions::record_wolumonde_battle(
                 state,

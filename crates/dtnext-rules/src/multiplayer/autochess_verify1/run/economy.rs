@@ -20,7 +20,7 @@ impl Run {
         if action == "chooseTalent" {
             let id = text(args, "effectId");
             if self.phase != CHOOSE_TALENT || !self.choices.iter().any(|choice| choice == id) {
-                return Err(invalid("无效的卫戍协议策略强化"));
+                return Err(RuleError::bad_request("无效的卫戍协议策略强化"));
             }
             self.add_talent(id, now);
             self.choices.clear();
@@ -44,7 +44,7 @@ impl Run {
             return Ok(json!({"message": message}));
         }
         if self.phase != SHOP {
-            return Err(invalid("当前阶段不能操作卫戍补给"));
+            return Err(RuleError::bad_request("当前阶段不能操作卫戍补给"));
         }
         let mut message = json!({});
         match action {
@@ -61,7 +61,7 @@ impl Run {
                         let key = slot.to_string();
                         let row = self.store[kind]
                             .get(&key)
-                            .ok_or_else(|| invalid("卫戍补给货位为空"))?
+                            .ok_or_else(|| RuleError::bad_request("卫戍补给货位为空"))?
                             .clone();
                         self.spend(number(&row, "price"))?;
                         let id = text(&row, "id");
@@ -88,16 +88,16 @@ impl Run {
                     }
                     2 => {
                         let option =
-                            usize::try_from(slot).map_err(|_| invalid("无效的临时调配"))?;
+                            usize::try_from(slot).map_err(|_| RuleError::bad_request("无效的临时调配"))?;
                         let row = self.table["recruitCard"]["effect"]
                             .get(option)
-                            .ok_or_else(|| invalid("无效的临时调配"))?
+                            .ok_or_else(|| RuleError::bad_request("无效的临时调配"))?
                             .clone();
                         self.spend(number(&row, "price"))?;
                         self.gain_char(catalog, package, text(&row, "id"), &mut message)?;
                         self.table["recruitCard"] = Value::Null;
                     }
-                    _ => return Err(invalid("无效的卫戍补给货位类型")),
+                    _ => return Err(RuleError::bad_request("无效的卫戍补给货位类型")),
                 }
             }
             "sale" => self.sell(catalog, arg(args, "instId")?)?,
@@ -105,12 +105,12 @@ impl Run {
                 self.store["isForzen"] = match arg(args, "opt")? {
                     0 => json!(false),
                     1 => json!(true),
-                    _ => return Err(invalid("无效的补给冻结状态")),
+                    _ => return Err(RuleError::bad_request("无效的补给冻结状态")),
                 };
             }
             "refreshStore" => {
                 if self.store["isForzen"] == true {
-                    return Err(invalid("卫戍补给处于冻结状态"));
+                    return Err(RuleError::bad_request("卫戍补给处于冻结状态"));
                 }
                 self.spend(number(&self.store, "refreshPrice"))?;
                 self.refreshes += 1;
@@ -121,7 +121,7 @@ impl Run {
             "updateStore" => {
                 let lv = number(&self.store, "lv");
                 let next = shop_level(catalog, &self.mode, lv + 1)
-                    .map_err(|_| invalid("卫戍补给已达到最高等级"))?;
+                    .map_err(|_| RuleError::bad_request("卫戍补给已达到最高等级"))?;
                 self.spend(number(&self.store, "upgradePrice"))?;
                 self.store["lv"] = json!(lv + 1);
                 self.store["upgradePrice"] = json!(upgrade_price(catalog, &self.mode, lv + 1));
@@ -132,7 +132,7 @@ impl Run {
             }
             "wearEquipment" => self.wear(catalog, args)?,
             "useSpell" => self.use_spell(catalog, package, args, &mut message)?,
-            _ => return Err(invalid("未知的卫戍操作")),
+            _ => return Err(RuleError::bad_request("未知的卫戍操作")),
         }
         Ok(json!({"message": message}))
     }
@@ -146,7 +146,7 @@ impl Run {
     fn spend(&mut self, amount: i64) -> Result<(), RuleError> {
         let coin = number(&self.store, "coin");
         if amount < 0 || coin < amount {
-            return Err(invalid("卫戍补给资金不足"));
+            return Err(RuleError::bad_request("卫戍补给资金不足"));
         }
         self.store["coin"] = json!(coin - amount);
         if self.band_id == "band_kirara" {
@@ -327,7 +327,7 @@ impl Run {
             && (self.chars().len() as i64 >= number(catalog.constants(), "maxChessCnt")
                 || self.hand_count() >= number(catalog.constants(), "maxDeckCnt"))
         {
-            return Err(invalid("卫戍调配干员已满"));
+            return Err(RuleError::bad_request("卫戍调配干员已满"));
         }
         let inst = if upgrade {
             let on_board: BTreeSet<_> = self.table["gameInfo"]["chessInstMap"]
@@ -536,7 +536,7 @@ impl Run {
                 .as_array()
                 .is_none_or(|licenses| !licenses.iter().any(|license| license == id))
         {
-            return Err(invalid("卫戍补给道具已满"));
+            return Err(RuleError::bad_request("卫戍补给道具已满"));
         }
         let inst = self.instance();
         self.table["trap"]
@@ -643,7 +643,7 @@ impl Run {
         let index = items
             .iter()
             .position(|row| row["instId"] == inst)
-            .ok_or_else(|| invalid("卫戍补给实例不存在"))?;
+            .ok_or_else(|| RuleError::bad_request("卫戍补给实例不存在"))?;
         items.remove(index);
         Ok(())
     }
@@ -657,7 +657,7 @@ impl Run {
             .chars()
             .iter()
             .position(|row| row["instId"] == character)
-            .ok_or_else(|| invalid("卫戍装备目标不存在"))?;
+            .ok_or_else(|| RuleError::bad_request("卫戍装备目标不存在"))?;
         let character = &self.table["chars"][char_index];
         let cap = catalog.activity["charChessDataDict"][text(character, "chessId")]
             ["status"]["maxItemEquipCnt"].as_u64().unwrap_or(0) as usize;
@@ -667,11 +667,11 @@ impl Run {
             let index = items
                 .iter()
                 .position(|row| row["instId"] == item_id)
-                .ok_or_else(|| invalid("卫戍装备不存在"))?;
+                .ok_or_else(|| RuleError::bad_request("卫戍装备不存在"))?;
             if catalog.activity["trapChessDataDict"][text(&items[index], "chessId")]["itemType"]
                 != "EQUIP"
             {
-                return Err(invalid("该卫戍道具不可装备"));
+                return Err(RuleError::bad_request("该卫戍道具不可装备"));
             }
             Some(index)
         } else {
@@ -682,7 +682,7 @@ impl Run {
             || mode == 1 && !equips.contains_key(&unload.to_string())
             || !(0..=1).contains(&mode)
         {
-            return Err(invalid("无效的卫戍装备替换"));
+            return Err(RuleError::bad_request("无效的卫戍装备替换"));
         }
         let items = self.table["trap"].as_array_mut().expect("equipment table");
         let item = item_index.map(|index| items.remove(index));
@@ -711,11 +711,11 @@ impl Run {
         let index = items
             .iter()
             .position(|row| row["instId"] == inst)
-            .ok_or_else(|| invalid("卫戍法术不存在"))?;
+            .ok_or_else(|| RuleError::bad_request("卫戍法术不存在"))?;
         let id = text(&items[index], "chessId").to_owned();
         let row = &catalog.activity["trapChessDataDict"][&id];
         if row["itemType"] != "MAGIC" {
-            return Err(invalid("该卫戍道具不是法术"));
+            return Err(RuleError::bad_request("该卫戍道具不是法术"));
         }
         let spells = self.table["spellUsing"].as_object().expect("spell table");
         if spells
@@ -724,16 +724,16 @@ impl Run {
             .count() as i64
             >= number(catalog.constants(), "spellCntLimit")
         {
-            return Err(invalid("本回合法术次数已用完"));
+            return Err(RuleError::bad_request("本回合法术次数已用完"));
         }
         let targets = args["charChessInsts"]
             .as_array()
-            .ok_or_else(|| invalid("无效的卫戍法术目标"))?;
+            .ok_or_else(|| RuleError::bad_request("无效的卫戍法术目标"))?;
         if targets
             .iter()
             .any(|id| !self.chars().iter().any(|row| row["instId"] == *id))
         {
-            return Err(invalid("卫戍法术目标不存在"));
+            return Err(RuleError::bad_request("卫戍法术目标不存在"));
         }
         let mut activated = false;
         let effect = text(row, "effectId");
@@ -793,7 +793,7 @@ impl Run {
                     let candidates = self.char_candidates(catalog, wanted, wanted);
                     let swap = candidates
                         .get(self.rng(inst as u64).gen_range(0..candidates.len().max(1)))
-                        .ok_or_else(|| invalid("没有可用的卫戍变换候选"))?;
+                        .ok_or_else(|| RuleError::bad_request("没有可用的卫戍变换候选"))?;
                     let unit = self.table["chars"]
                         .as_array_mut()
                         .expect("characters")
@@ -819,7 +819,7 @@ impl Run {
                 }
                 "acbuff_specialrecruit" => {
                     if !self.table["recruitCard"].is_null() {
-                        return Err(invalid("已有待选择的卫戍临时调配"));
+                        return Err(RuleError::bad_request("已有待选择的卫戍临时调配"));
                     }
                     let grade = bb_number("grade");
                     let mut candidates = self.char_candidates(catalog, grade, grade);
@@ -847,12 +847,12 @@ impl Run {
 
     fn target(&self, targets: &[Value]) -> Result<&Value, RuleError> {
         let [target] = targets else {
-            return Err(invalid("请选择一名卫戍法术目标"));
+            return Err(RuleError::bad_request("请选择一名卫戍法术目标"));
         };
         self.chars()
             .iter()
             .find(|row| row["instId"] == *target)
-            .ok_or_else(|| invalid("卫戍法术目标不存在"))
+            .ok_or_else(|| RuleError::bad_request("卫戍法术目标不存在"))
     }
 
     fn remove_position(&mut self, inst: i64) {
@@ -868,7 +868,7 @@ impl Run {
         };
         let board = info["chessInstMap"]
             .as_object()
-            .ok_or_else(|| invalid("卫戍阵型格式无效"))?;
+            .ok_or_else(|| RuleError::bad_request("卫戍阵型格式无效"))?;
         let mut instances = BTreeSet::new();
         if board.len() > 128
             || board.iter().any(|(key, row)| {
@@ -889,7 +889,7 @@ impl Run {
                                 || self.table["spellUsing"].get(inst.to_string()).is_some())))
             })
         {
-            return Err(invalid("卫戍阵型含无效实例"));
+            return Err(RuleError::bad_request("卫戍阵型含无效实例"));
         }
         self.table["gameInfo"] = json!({"chessInstMap":board});
         Ok(())
@@ -899,7 +899,7 @@ impl Run {
 fn arg(args: &Value, key: &str) -> Result<i64, RuleError> {
     args[key]
         .as_i64()
-        .ok_or_else(|| invalid("卫戍补给参数无效"))
+        .ok_or_else(|| RuleError::bad_request("卫戍补给参数无效"))
 }
 
 fn notify(message: &mut Value, key: &str, event: Value) {

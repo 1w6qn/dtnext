@@ -28,11 +28,11 @@ use std::{
 use subtle::ConstantTimeEq;
 use url::Url;
 
+use crate::bindings::PlayerResponse;
 use super::{ServerState, bad_request, json_ok, service_unavailable, shard_reply, unauthorized};
 
 const CHECKOUT_SECONDS: i64 = 900;
 pub(super) const BODY_LIMIT: usize = 64 * 1024;
-type Reply = Response<Full<Bytes>>;
 
 #[derive(Debug)]
 pub(crate) enum PayError {
@@ -328,8 +328,8 @@ async fn shard(
     index: usize,
     now: i64,
     command: ExternalPayCommand,
-) -> Result<PayOrder, Reply> {
-    let handle = state.shard_handle_at(index).ok_or_else(bad_request)?;
+) -> Result<PayOrder, PlayerResponse> {
+    let handle = state.router.handle_at(index).ok_or_else(bad_request)?;
     let result = command
         .try_execute(handle, now)
         .await
@@ -345,7 +345,7 @@ async fn settle(
     now: i64,
     merchant: &Merchant,
     paid: Paid,
-) -> Result<PayOrder, Reply> {
+) -> Result<PayOrder, PlayerResponse> {
     let index = order_shard(&paid.order_id).ok_or_else(bad_request)?;
     shard(
         state,
@@ -368,8 +368,8 @@ async fn create_checkout(
     game_now: i64,
     uid: &str,
     req: Create,
-) -> Result<serde_json::Value, Reply> {
-    let uid_shard = state.handle_for(uid).id;
+) -> Result<serde_json::Value, PlayerResponse> {
+    let uid_shard = state.router.handle_for(uid).id;
     if !tokenized(&req.request_id, 64) || !tokenized(&req.good_id, 100) || uid_shard > 0xffff {
         return Err(bad_request());
     }
@@ -443,7 +443,7 @@ pub(super) async fn create_native(
     good_id: String,
     channel: String,
     request_id: String,
-) -> Reply {
+) -> PlayerResponse {
     let Some(gateway) = &state.external_pay else {
         return service_unavailable();
     };
@@ -473,14 +473,14 @@ pub(super) async fn authenticated(
     headers: &HeaderMap,
     body: &[u8],
     create: bool,
-) -> Reply {
+) -> PlayerResponse {
     let Some(gateway) = &state.external_pay else {
         return service_unavailable();
     };
     if !gateway.authorized(headers) {
         return unauthorized();
     }
-    let uid_shard = state.handle_for(uid).id;
+    let uid_shard = state.router.handle_for(uid).id;
     if create {
         let Ok(req) = dtnext_json::from_slice::<Create>(body) else {
             return bad_request();
@@ -543,7 +543,7 @@ pub(super) async fn notification(
     channel: &str,
     headers: &HeaderMap,
     body: &[u8],
-) -> Reply {
+) -> PlayerResponse {
     let Some(merchant) = state.external_pay.as_ref().and_then(|g| g.get(channel)) else {
         return service_unavailable();
     };
@@ -567,7 +567,7 @@ pub(super) async fn notification(
     }
 }
 
-fn failure(channel: &str, status: StatusCode) -> Reply {
+fn failure(channel: &str, status: StatusCode) -> PlayerResponse {
     if channel == "wechat" {
         super::json_status(
             status,

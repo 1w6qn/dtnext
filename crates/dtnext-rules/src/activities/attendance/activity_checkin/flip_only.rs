@@ -7,9 +7,9 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::grant::grant_activity_rewards;
 use super::{
-    active_end, activity_window, bad_request, game_day_key, json_reward,
+    active_end, activity_window, game_day_key, json_reward,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -98,7 +98,7 @@ fn board(
         .unwrap_or_default();
     let now_day = game_day_key(now);
     if board.normal_rewards.values().any(|card| card.ts > now) {
-        return Err(bad_request("当前时间早于上次翻牌"));
+        return Err(RuleError::bad_request("当前时间早于上次翻牌"));
     }
     let mut seen = BTreeSet::new();
     let mut today = 0;
@@ -169,14 +169,14 @@ pub(super) fn raffle(
         .filter(|end| *end >= start)
         .ok_or_else(|| RuleError::internal("翻牌活动缺少有效结束时间"))?;
     if now > end {
-        return Err(bad_request("当前不在可翻牌时间内"));
+        return Err(RuleError::bad_request("当前不在可翻牌时间内"));
     }
     let config = require_dyn_act_config(package, id)?;
     let pool = prizes(id, &config)?;
     let position = position
         .and_then(|value| usize::try_from(value).ok())
         .filter(|position| *position < pool.len())
-        .ok_or_else(|| bad_request("翻牌位置超出范围"))?;
+        .ok_or_else(|| RuleError::bad_request("翻牌位置超出范围"))?;
     let mut board = board(state, id, now, true, pool.len())?;
     if board.normal_rewards.contains_key(&position) {
         write_board(state, id, board)?;
@@ -185,7 +185,7 @@ pub(super) fn raffle(
         return Ok(fields);
     }
     if board.remaining_raffle_count == 0 {
-        return Err(bad_request("今日翻牌次数已用完"));
+        return Err(RuleError::bad_request("今日翻牌次数已用完"));
     }
 
     let mut remaining = pool.to_vec();
@@ -223,7 +223,8 @@ pub(super) fn raffle(
             .ok_or_else(|| RuleError::internal(format!("翻牌奖励物品无效：{item_id}")))?
     };
     let reward = RewardBundle::new(item_id, count, &item_type);
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,
@@ -282,7 +283,7 @@ pub(super) fn grand(
             return Ok(response_field("rewards", &[]));
         }
         1 => {}
-        _ => return Err(bad_request("翻开全部祈愿牌后才可领取大奖")),
+        _ => return Err(RuleError::bad_request("翻开全部祈愿牌后才可领取大奖")),
     }
     let reward = json_reward(package, &config["grandRewards"])?;
     let rewards = if reward.item_type == "ITEM_PACK" {
@@ -297,7 +298,8 @@ pub(super) fn grand(
     } else {
         vec![reward]
     };
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,

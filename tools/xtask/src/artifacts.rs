@@ -9,8 +9,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(crate) use crate::version_stamp::digest;
-
 fn source() -> (Option<String>, bool) {
     let git = |args: &[&str]| -> Option<String> {
         let root = std::env::current_dir()

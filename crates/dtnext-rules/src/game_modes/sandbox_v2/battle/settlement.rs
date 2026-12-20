@@ -422,7 +422,6 @@ pub(super) fn finish_world(
         push.extend(world::battle_clear_story(
             ctx,
             node,
-            output,
             !base_lost,
             &bosses,
             &raids.cleared_sources,

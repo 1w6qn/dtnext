@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::RuleError;
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
 
@@ -542,7 +542,7 @@ pub fn apply(
             std::slice::from_ref(&activity.final_reward)
         }
     };
-    let granted = state.grant_rewards_with_chars(package, now, rewards)?;
+    let granted = grant_rewards_with_chars(state, package, now, rewards)?;
     refresh_spreads(&mut progress, state, &activity, now, &mut events);
     let update = save(state, previous, progress, events)?;
     Ok(Outcome {

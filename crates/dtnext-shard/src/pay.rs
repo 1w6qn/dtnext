@@ -276,7 +276,7 @@ impl ShardWorker {
             .save_player_and_aux_durable(
                 uid,
                 &mut staged.player,
-                (PAY_ORDERS_KEY.to_string(), orders),
+                &[(PAY_ORDERS_KEY.to_string(), orders)],
             )
             .map_err(anyhow_to_shard)?;
         self.players

@@ -74,11 +74,7 @@ impl Candidates {
             return;
         }
         let rank = model.rank(&node, terminal);
-        if let Some(index) = self
-            .nodes
-            .iter()
-            .position(|old| old.steps.same_actions(&node.steps))
-        {
+        if let Some(index) = self.nodes.iter().position(|old| old.steps == node.steps) {
             if model.rank(&self.nodes[index], terminal) >= rank {
                 return;
             }

@@ -9,7 +9,6 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::medal_events::MedalEvents;
 
 pub const ID: &str = "act2vmulti";
 pub const FAMILY: &str = "MULTIPLAY_VERIFY2";
@@ -167,7 +166,7 @@ fn claim_milestones(
     milestone_id: Option<&str>,
 ) -> Result<Value, RuleError> {
     let result = progression::claim(state, package, data, now, milestone_id)?;
-    let medals = state.settle_ungrouped_medals(package, now, ID)?;
+    let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, ID)?;
     let mut response = json!({"items": result.items});
     if milestone_id.is_none() {
         response["milestoneList"] = json!(result.milestones);

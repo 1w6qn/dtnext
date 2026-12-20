@@ -254,7 +254,7 @@ fn stage(work: &Path, db: &Path, row: &Value, args: &Value) -> Result<Value> {
     let path = output.join(DB);
     fs::create_dir_all(path.parent().unwrap())?;
     let store = PlayerStore::redb(&path, 2 * 1024 * 1024)?;
-    store.save_player_durable("1", 0, &rows, &[])?;
+    store.save_player_and_aux_durable("1", 0, &rows, &[], &[])?;
     store.flush_durable(0)?;
     drop(store);
     ensure!(

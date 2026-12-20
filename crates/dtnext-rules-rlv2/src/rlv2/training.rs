@@ -4,10 +4,6 @@ use std::collections::BTreeSet;
 const RUN: &[&str] = &["rlv2", "run", "training"];
 const RADIAN_EVENT: &str = "radian_kill_enemy_dylbhm";
 
-pub fn owned_at_start(state: &mut PlayerState, theme: &str) -> bool {
-    super::training_effects::owned_at_start(state, theme)
-}
-
 fn operator(theme: &str) -> Option<&'static str> {
     match theme {
         "rogue_5" => Some("char_4195_radian"),

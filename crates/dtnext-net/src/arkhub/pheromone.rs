@@ -56,7 +56,7 @@ pub(super) fn publish(context: &Context, session: &Session, data: &Value) {
     let now = Instant::now();
     let mut spawns = context
         .state
-        .arkhub()
+        .arkhub
         .pheromones
         .lock()
         .expect("ArkHub pheromones");
@@ -73,7 +73,7 @@ pub(super) fn publish(context: &Context, session: &Session, data: &Value) {
 }
 
 pub(super) fn target(context: &Context, session: &Session, id: u64) -> Option<Value> {
-    let spawns = context.state.arkhub().pheromones.lock().ok()?;
+    let spawns = context.state.arkhub.pheromones.lock().ok()?;
     spawns
         .get(&id)
         .filter(|spawn| spawn.visible(session, Instant::now()))
@@ -85,7 +85,7 @@ pub(super) fn sync(
     session: &Session,
     known: &mut BTreeSet<u64>,
 ) -> Option<Packet> {
-    let mut spawns = context.state.arkhub().pheromones.lock().ok()?;
+    let mut spawns = context.state.arkhub.pheromones.lock().ok()?;
     let now = Instant::now();
     spawns.retain(|_, spawn| spawn.deadline > now);
     let mut body = ProtoBuilder::new();

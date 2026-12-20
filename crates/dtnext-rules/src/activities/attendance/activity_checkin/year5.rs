@@ -3,10 +3,10 @@ pub(crate) mod stages;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::{
-    activity_row_type, activity_state, activity_window, bad_request, detail, granted_json,
+    activity_row_type, activity_state, activity_window, detail, granted_json,
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::grant::grant_activity_rewards;
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_rules_core::reward::RewardBundle;
@@ -64,7 +64,7 @@ pub(crate) fn chapter_stage(package: &Package, stage_id: &str) -> bool {
         == Some(ZONE_ID)
 }
 
-pub(crate) fn chapter_ready(state: &mut PlayerState, package: &Package, now: i64) -> bool {
+pub fn chapter_ready(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     if package
         .record(TABLE, "BasicInfo", ID)
         .and_then(|row| row.i64("StartTime"))
@@ -237,11 +237,11 @@ pub(super) fn claim(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, TYPE)?;
     if id != ID {
-        return Err(bad_request("未知战备物资活动"));
+        return Err(RuleError::bad_request("未知战备物资活动"));
     }
     activity_window(package, id, now)?;
     if !(1..=i64::from(i32::MAX)).contains(&count) {
-        return Err(bad_request("rewardCount 必须是正整数"));
+        return Err(RuleError::bad_request("rewardCount 必须是正整数"));
     }
     let config = detail(package, "Year5GeneralData", id)
         .ok_or_else(|| RuleError::internal("战备物资配置缺失"))?;
@@ -256,7 +256,7 @@ pub(super) fn claim(
         Vec::new()
     } else {
         if count > points / step {
-            return Err(bad_request("战备物资可领取份数不足"));
+            return Err(RuleError::bad_request("战备物资可领取份数不足"));
         }
         let cycle = reward_cycle(package, config)?;
         let length = cycle.len() as i64;
@@ -276,7 +276,7 @@ pub(super) fn claim(
         }
         // 2024 国服活动文案 ConstData.RewApDesc 记载 05-27 03:59，表内没有独立的到期字段。
         let expiries = json!({"ap_supply_lt_010": 1716753599_i64});
-        let items = state.grant_activity_rewards(package, now, id, &rewards, Some(&expiries))?;
+        let items = grant_activity_rewards(state, package, now, id, &rewards, Some(&expiries))?;
         activity.insert("unconfirmedPoints".into(), json!(points - count * step));
         activity.insert(
             "nextRewardIndex".into(),

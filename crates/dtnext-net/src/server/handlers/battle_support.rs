@@ -22,7 +22,7 @@ pub(in crate::server) async fn resolve_legacy_battle_assist(
     uid: &str,
     now: i64,
     friend: &serde_json::Value,
-) -> Result<BattleAssist, Response<Full<Bytes>>> {
+) -> Result<BattleAssist, PlayerResponse> {
     let provider_uid = battle_provider_uid(friend);
     if let Some(provider) = provider_uid.as_ref() {
         if provider == uid {
@@ -32,7 +32,7 @@ pub(in crate::server) async fn resolve_legacy_battle_assist(
     }
     let provider_is_friend = provider_uid
         .as_ref()
-        .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
+        .is_some_and(|provider| state.social.read(|social| social.has_friend(uid, provider)));
     Ok(BattleAssist {
         assist_friend: start_battle_assist(friend),
         provider_uid,
@@ -59,7 +59,7 @@ pub(in crate::server) async fn resolve_battle_assist(
     uid: &str,
     now: i64,
     friend: &serde_json::Value,
-) -> Result<BattleAssist, Response<Full<Bytes>>> {
+) -> Result<BattleAssist, PlayerResponse> {
     if friend.get("assistSlotIndex").is_none() && friend.get("assistChar").is_none() {
         return resolve_legacy_battle_assist(state, uid, now, friend).await;
     }
@@ -83,7 +83,7 @@ pub(in crate::server) async fn resolve_battle_assist(
     let provider_uid = if local { None } else { battle_provider_uid(friend) };
     let provider_is_friend = provider_uid
         .as_ref()
-        .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
+        .is_some_and(|provider| state.social.read(|social| social.has_friend(uid, provider)));
     let native_assist = Some(NativeQuestAssist {
         request_key: format!("{:x}", Sha256::digest(request)),
         stale: build.is_none() || friend["isFriend"].as_bool().is_some_and(|flag| flag != provider_is_friend),
@@ -109,7 +109,7 @@ pub(in crate::server) async fn finish_battle_reply(
     out: Option<ShardResult>,
     status: u16,
     mode: &'static str,
-) -> Response<Full<Bytes>> {
+) -> PlayerResponse {
     if matches!(&out, Some(Ok(_))) && social::social_drain(state, uid, now).await.is_err() {
         tracing::warn!(uid, mode, "battle assist credit delivery deferred");
     }
@@ -121,7 +121,7 @@ pub(in crate::server) async fn resolve_assist_snapshot(
     uid: &str,
     now: i64,
     friend: &serde_json::Value,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+) -> Result<serde_json::Value, PlayerResponse> {
     use serde_json::Value;
 
     if friend.is_null() {
@@ -134,7 +134,7 @@ pub(in crate::server) async fn resolve_assist_snapshot(
 fn parse_native_assist<'a>(
     uid: &str,
     friend: &'a serde_json::Value,
-) -> Result<NativeAssistIdentity<'a>, Response<Full<Bytes>>> {
+) -> Result<NativeAssistIdentity<'a>, PlayerResponse> {
     use serde_json::Value;
 
     let provider_uid = friend["uid"]
@@ -162,7 +162,7 @@ fn load_local_quest_assist(
     state: &ServerState,
     uid: &str,
     identity: &NativeAssistIdentity<'_>,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+) -> Result<serde_json::Value, PlayerResponse> {
     if identity.slot != 0 || !identity.template.is_empty()
         || identity.uid.strip_prefix(dtnext_rules::social::LOCAL_QUEST_ASSIST_PREFIX) != Some(identity.char_id)
     {
@@ -179,7 +179,7 @@ async fn load_assist_snapshot(
     state: &ServerState,
     now: i64,
     identity: &NativeAssistIdentity<'_>,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+) -> Result<serde_json::Value, PlayerResponse> {
     let profiles = social::social_profiles(state, now, &[identity.uid.to_owned()]).await?;
     let profile = profiles.first().ok_or_else(service_unavailable)?;
     let profile: serde_json::Value = dtnext_json::from_slice(profile).map_err(|_| service_unavailable())?;
@@ -199,7 +199,7 @@ pub(in crate::server) async fn resolve_tower_assists(
     uid: &str,
     now: i64,
     requested: &serde_json::Value,
-) -> Result<Vec<serde_json::Value>, Response<Full<Bytes>>> {
+) -> Result<Vec<serde_json::Value>, PlayerResponse> {
     use serde_json::Value;
 
     if requested.is_null() {

@@ -146,8 +146,8 @@ impl SocialStore {
                 None
             }
             FriendEdit::Accept(target) if uid != target => Some(tokio::try_join!(
-                self.friend_limit(uid, now),
-                self.friend_limit(target, now)
+                self.player_query(uid, now, SocialFriendLimit {}),
+                self.player_query(target, now, SocialFriendLimit {})
             )?),
             _ => None,
         };
@@ -189,10 +189,6 @@ impl SocialStore {
             .map_err(|_| EditError::Unavailable)?
             .map_err(EditError::Shard)?
             .ok_or(EditError::Rejected(SocialReject::PlayerNotFound))
-    }
-
-    async fn friend_limit(&self, uid: &str, now: i64) -> Result<usize, EditError> {
-        self.player_query(uid, now, SocialFriendLimit {}).await
     }
 
     fn delivery_lock(&self, uid: &str) -> &Mutex<()> {

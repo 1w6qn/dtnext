@@ -4,12 +4,11 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{
-    active_end, activity_state, activity_window, bad_request, game_day_key,
+    active_end, activity_state, activity_window, game_day_key,
     json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 use crate::{RuleError, random};
 
 const PRAY: &str = "PRAY_ONLY";
@@ -38,7 +37,7 @@ fn pray_state(
     let mut activity = activity_state(state, PRAY, activity_id)?;
     let last_ts = pray_counter(&activity, "lastTs", -1)?;
     if last_ts > now {
-        return Err(bad_request("当前时间早于上次祈愿"));
+        return Err(RuleError::bad_request("当前时间早于上次祈愿"));
     }
 
     let day = game_day_key(now);
@@ -75,7 +74,7 @@ fn pray_window(package: &Package, activity_id: &str, now: i64) -> Result<(), Rul
         .filter(|end| *end >= start)
         .ok_or_else(|| RuleError::internal("祈愿活动缺少有效结束时间"))?;
     if now > end || game_day_key(now) - game_day_key(start) >= PRAY_DAYS {
-        return Err(bad_request("当前不在可祈愿时间内"));
+        return Err(RuleError::bad_request("当前不在可祈愿时间内"));
     }
     Ok(())
 }
@@ -98,12 +97,12 @@ fn pray_choices(
 ) -> Result<Vec<i64>, RuleError> {
     let choices = choices
         .filter(|choices| choices.len() == daily)
-        .ok_or_else(|| bad_request("prayArray 必须用尽当日选签次数"))?;
+        .ok_or_else(|| RuleError::bad_request("prayArray 必须用尽当日选签次数"))?;
     let mut indices = Vec::with_capacity(daily);
     for choice in choices {
         let index = choice
             .filter(|index| (0..slot_count).contains(index) && !indices.contains(index))
-            .ok_or_else(|| bad_request("prayArray 必须使用互不重复的有效零基索引"))?;
+            .ok_or_else(|| RuleError::bad_request("prayArray 必须使用互不重复的有效零基索引"))?;
         indices.push(index);
     }
     Ok(indices)
@@ -155,7 +154,8 @@ pub(super) fn pray_claim(
     let (best_amount, best_index) = best;
     let extra = i64::from(best_amount < PRAY_BONUS_THRESHOLD);
 
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         activity_id,
@@ -269,15 +269,15 @@ pub(super) fn unique_claim(
         let batch = std::slice::from_ref(reward);
         match reward.item_type.as_str() {
             "CHAR" => {
-                items.extend(state.grant_rewards_with_chars(package, now, batch)?.reward_items)
+                items.extend(grant_rewards_with_chars(state, package, now, batch)?.reward_items)
             }
             "ITEM_PACK" | "MAGAZINE_LEAF" | "STICKER" => {
-                let granted = state.grant_gallery_bundles(package, now, batch)?;
+                let granted = crate::grant::gallery::grant_bundles(state, package, now, batch)?;
                 items.extend(granted.iter().map(|item| item.to_json()));
             }
             _ => {
                 let granted =
-                    state.grant_activity_rewards(package, now, activity_id, batch, None)?;
+                    grant_activity_rewards(state, package, now, activity_id, batch, None)?;
                 items.extend(granted.iter().map(|item| item.to_json()));
             }
         }

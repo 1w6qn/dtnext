@@ -48,6 +48,7 @@ pub struct Settings<'a> {
     pub cache: &'a Path,
     pub game: Option<&'a Path>,
     pub roster: Option<&'a Path>,
+    pub maxed: bool,
     pub rogue: bool,
 }
 
@@ -527,10 +528,7 @@ fn detect_layout(
 
 impl Catalog {
     pub fn open(settings: Settings<'_>) -> Result<Self> {
-        Self::open_with_mode(settings, false)
-    }
-    pub(crate) fn open_with_mode(settings: Settings<'_>, maxed: bool) -> Result<Self> {
-        ensure!(!maxed || settings.roster.is_none(), "满配试算与自有阵容不能同时使用");
+        ensure!(!settings.maxed || settings.roster.is_none(), "满配试算与自有阵容不能同时使用");
         let id = match settings.release {
             Some(id) => id.to_owned(),
             None => resources::current_id_if_present(settings.resources)?
@@ -544,7 +542,7 @@ impl Catalog {
             "range_table",
             "skill_table",
         ];
-        if maxed || settings.roster.is_some() {
+        if settings.maxed || settings.roster.is_some() {
             tables.extend(["uniequip_table", "battle_equip_table", "favor_table", "char_patch_table"]);
         }
         if settings.rogue {
@@ -739,7 +737,7 @@ impl Catalog {
                 }
             }
         }
-        let source = if maxed { Roster::Maxed } else { Roster::read(settings.roster)? };
+        let source = if settings.maxed { Roster::Maxed } else { Roster::read(settings.roster)? };
         let roster = OperatorPool::load(&pkg, source)?;
         inventory.operators = roster.ops.len();
         inventory.unsupported_operators = roster.omitted.len();

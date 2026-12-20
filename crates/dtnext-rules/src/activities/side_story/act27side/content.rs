@@ -21,7 +21,7 @@ fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
     ActivityWindow::from_fields(row)
 }
 
-pub(super) fn edition(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
+pub(crate) fn edition(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
     let period = ActivityPeriod::from_rewards(rewards);
     [RERUN, ORIGINAL].into_iter().find(|id| {
         window(package, id).is_some_and(|w| w.allows(period, now))

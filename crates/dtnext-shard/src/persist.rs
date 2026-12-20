@@ -158,13 +158,6 @@ pub const OP_MEDAL_REWARD: u16 = 97;
 
 pub const OP_MEDAL_SET_CUSTOM: u16 = 98;
 
-#[derive(Clone, Copy)]
-#[repr(u16)]
-pub(super) enum MedalRecord {
-    Reward = OP_MEDAL_REWARD,
-    Layout = OP_MEDAL_SET_CUSTOM,
-}
-
 pub const OP_EDIT_NAME_CARD: u16 = 99;
 
 pub const OP_CHECK_IN: u16 = 100;

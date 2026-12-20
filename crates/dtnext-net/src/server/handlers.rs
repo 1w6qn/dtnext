@@ -40,7 +40,7 @@ pub(crate) struct PostContext<'a> {
 impl PostContext<'_> {
     pub(crate) fn player(&self) -> PlayerContext<'_> {
         PlayerContext {
-            shard: self.state.handle_for(&self.uid),
+            shard: self.state.router.handle_for(&self.uid),
             uid: &self.uid,
             now: self.clock.server_time_seconds(),
             status: self.endpoint.status,

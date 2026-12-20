@@ -8,7 +8,7 @@ use crate::RuleError;
 
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{
-    blackstream_mechanics, blackstream_relics, blackstream_story, buff_unlocked, caerula_archive,
+    has_relic, blackstream_relics, blackstream_story, buff_unlocked, caerula_archive,
     caerula_commission, caerula_events, caerula_story, choice, development, encounter,
     jiyuan_copper, jiyuan_mechanics, phantom_endings, portal, recruit, sami_exchange, sami_story,
     sarkaz_mechanics, sarkaz_story, scrap, seed, training_effects,
@@ -122,7 +122,7 @@ pub(super) fn scene_choice_available(
                 >= 3;
         }
         "choice_ro6_normal5_3" => {
-            return blackstream_mechanics::has_relic(current, blackstream_relics::SOURCE_KEY);
+            return has_relic(current, blackstream_relics::SOURCE_KEY);
         }
         _ => {}
     }

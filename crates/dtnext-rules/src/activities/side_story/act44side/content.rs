@@ -7,7 +7,6 @@ use crate::RuleError;
 use crate::activities::shared::milestone::Milestone;
 use crate::activities::shared::window::ActivityWindow;
 
-pub(super) use dtnext_rules_core::activity::act44side::active_id;
 use dtnext_rules_core::activity::act44side::{details, schedule};
 
 const BEGINNER_CUSTOMER: &str = "citizen_beginner";
@@ -45,7 +44,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))
 }
 
-pub(super) fn is_activity(package: &Package, id: &str) -> bool {
+pub fn is_activity(package: &Package, id: &str) -> bool {
     schedule(package, id).is_some() && detail(package, id).is_some()
 }
 

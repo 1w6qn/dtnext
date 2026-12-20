@@ -27,8 +27,8 @@ pub(in crate::rlv2) fn next_floor(current: &Value, floor: i64) -> Option<i64> {
     match floor {
         1..=4 => Some(floor + 1),
         _ if sami_modes::investigation(current).is_some() => None,
-        5 | 6 if blackstream_mechanics::has_relic(current, FLUID) => Some(7),
-        5 if blackstream_mechanics::has_relic(current, FLOWER) => Some(6),
+        5 | 6 if has_relic(current, FLUID) => Some(7),
+        5 if has_relic(current, FLOWER) => Some(6),
         _ => None,
     }
 }
@@ -129,8 +129,8 @@ pub(in crate::rlv2) fn prepare_floor(
         }
     }
     if (3..=6).contains(&floor)
-        && blackstream_mechanics::has_relic(current, ROAD)
-        && !blackstream_mechanics::has_relic(current, FLOWER)
+        && has_relic(current, ROAD)
+        && !has_relic(current, FLOWER)
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "sami", "roadFloor"]) == Some(floor)
     {
         let battle_x = last - 3;
@@ -257,8 +257,8 @@ pub(in crate::rlv2) fn scene(
         && zone
             .parse::<i64>()
             .is_ok_and(|floor| (1..=6).contains(&floor))
-        && blackstream_mechanics::has_relic(current, INVITATION)
-        && !blackstream_mechanics::has_relic(current, FLUID)
+        && has_relic(current, INVITATION)
+        && !has_relic(current, FLUID)
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "sami", "invitationUsed"]).is_none()
     {
         return Some("scene_ro3_ex1_enter".into());
@@ -365,13 +365,13 @@ pub(in crate::rlv2) fn scene_options(detail: &Record<'_>, scene: &str) -> Option
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
     Some(match choice {
-        "choice_ro3_story1_2" => blackstream_mechanics::has_relic(current, HELMET),
-        "choice_ro3_ex1_1" => blackstream_mechanics::has_relic(current, INVITATION),
+        "choice_ro3_story1_2" => has_relic(current, HELMET),
+        "choice_ro3_ex1_1" => has_relic(current, INVITATION),
         "choice_ro3_ex2_3" | "choice_ro3_ex2_7" | "choice_ro3_ex2_11" => {
-            blackstream_mechanics::has_relic(current, ANMA)
+            has_relic(current, ANMA)
         }
-        "choice_ro3_ex2_6" => blackstream_mechanics::has_relic(current, HELMET),
-        "choice_ro3_ex2_10" => blackstream_mechanics::has_relic(current, FLOWER),
+        "choice_ro3_ex2_6" => has_relic(current, HELMET),
+        "choice_ro3_ex2_10" => has_relic(current, FLOWER),
         "choice_ro3_scout_1" => {
             current["troop"]["expedition"]
                 .as_array()
@@ -415,7 +415,7 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
     let investigation = sami_modes::investigation(current).is_some();
     if choices.contains_key("choice_ro3_scout_3")
         && (investigation || !super::super::sami_progress::has_clear(state, "ro3_ending_2")
-            || blackstream_mechanics::has_relic(current, ROAD))
+            || has_relic(current, ROAD))
     {
         choices.remove("choice_ro3_scout_3");
     }

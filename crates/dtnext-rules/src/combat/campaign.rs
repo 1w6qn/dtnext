@@ -256,7 +256,7 @@ struct ReturnTrainingWindow {
 /// 原生今天开关和剩余天数来自可信玩家存档。没有回归权益时，不凭离线时间推导。
 fn return_training_window(state: &mut PlayerState, package: &Package, now: i64) -> Option<ReturnTrainingWindow> {
     if let Some(open) = crate::backflow::campaign_open(state, package, now) {
-        return open.then(|| ReturnTrainingWindow { start: now, end: crate::backflow::today_end(now) });
+        return open.then(|| ReturnTrainingWindow { start: now, end: crate::next_daily_boundary(now) });
     }
     if state.get(&["backflow", "open"]).and_then(|v| v.as_bool()) != Some(true) {
         return None;

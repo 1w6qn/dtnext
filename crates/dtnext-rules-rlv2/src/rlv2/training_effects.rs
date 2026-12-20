@@ -41,7 +41,7 @@ fn frozen(state: &mut PlayerState, theme: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-pub(super) fn owned_at_start(state: &mut PlayerState, theme: &str) -> bool {
+pub fn owned_at_start(state: &mut PlayerState, theme: &str) -> bool {
     frozen(state, theme)["character"].is_object()
 }
 

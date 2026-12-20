@@ -4937,7 +4937,7 @@ pub mod request {
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 fragments: body.required_string_list(&["fragments"])?,
-                orche_id: body.nullable_string(&["orcheId"])?,
+                orche_id: body.string(&["orcheId"])?,
             })
         }
     }
@@ -9798,8 +9798,8 @@ pub mod request {
                 topic_id: body.required_string(&["topicId"])?,
                 operation_id: body.string(&["operationId"])?,
                 actor_id: body.string(&["actorId"])?,
-                avg_id: body.nullable_string(&["avgId"])?,
-                award_id: body.nullable_string(&["awardId"])?,
+                avg_id: body.string(&["avgId"])?,
+                award_id: body.string(&["awardId"])?,
             })
         }
     }
@@ -16505,7 +16505,7 @@ pub mod request {
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
-                difficulty_id: body.nullable_string(&["difficultyId"])?,
+                difficulty_id: body.string(&["difficultyId"])?,
             })
         }
     }
@@ -18108,8 +18108,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                group_id: body.nullable_string(&["groupId"])?,
-                char_id: body.nullable_string(&["charId"])?,
+                group_id: body.string(&["groupId"])?,
+                char_id: body.string(&["charId"])?,
                 give_up: body.bool(&["giveUp"])?,
             })
         }

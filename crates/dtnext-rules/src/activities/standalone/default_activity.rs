@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
-use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RewardBundle, RuleError};
 
 pub const ID: &str = "1stact";
@@ -335,7 +334,7 @@ pub fn buy(
     if coin < cost {
         return Err(RuleError::bad_request("猎人金币不足"));
     }
-    let item = draft.grant_rewards(package, now, &[reward])?
+    let item = crate::grant_rewards(&mut draft, Some(package), now, &[reward])?
         .into_iter()
         .next()
         .ok_or_else(|| RuleError::internal("兑换物品发放失败"))?;

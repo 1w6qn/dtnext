@@ -24,7 +24,7 @@ struct Snapshot {
     rooms: BTreeMap<String, Room>,
 }
 pub(super) fn restore(lobby: &mut Lobby) -> anyhow::Result<()> {
-    let Some(bytes) = lobby.runtime.battles.load_checkpoint()? else {
+    let Some(bytes) = lobby.battles.load_checkpoint()? else {
         return Ok(());
     };
     let mut snapshot: Snapshot = dtnext_json::from_slice(&bytes)?;
@@ -64,12 +64,9 @@ pub(super) fn restore(lobby: &mut Lobby) -> anyhow::Result<()> {
             .all(|(id, room)| !room.in_scene() || snapshot.rooms.contains_key(id)),
         "missing Multiplay battle projection"
     );
-    lobby
-        .runtime
-        .battles
-        .restore_connections(&mut snapshot.lobby)?;
-    lobby.runtime.battles.restore_scenes(snapshot.battles)?;
-    lobby.runtime.lobby = snapshot.lobby;
+    lobby.battles.restore_connections(&mut snapshot.lobby)?;
+    lobby.battles.restore_scenes(snapshot.battles)?;
+    lobby.domain = snapshot.lobby;
     lobby.rooms = snapshot.rooms;
     lobby.digest = Some(Sha256::digest(&bytes).into());
     Ok(())
@@ -77,17 +74,15 @@ pub(super) fn restore(lobby: &mut Lobby) -> anyhow::Result<()> {
 pub(super) fn save(lobby: &mut Lobby, completed: Option<&Delivery>) -> io::Result<()> {
     let bytes = serde_json::to_vec(&View {
         version: 1,
-        lobby: &lobby.runtime.lobby,
-        battles: lobby.runtime.battles.scenes(),
+        lobby: &lobby.domain,
+        battles: lobby.battles.scenes(),
         rooms: &lobby.rooms,
     })
     .map_err(io::Error::other)?;
     let digest = Sha256::digest(&bytes).into();
     let changed = lobby.digest != Some(digest) || completed.is_some();
-    lobby
-        .runtime
-        .battles
-        .save_checkpoint(changed.then_some(bytes), completed, &lobby.runtime.lobby)
+    lobby.battles
+        .save_checkpoint(changed.then_some(bytes), completed, &lobby.domain)
         .map_err(io::Error::other)?;
     lobby.digest = Some(digest);
     Ok(())

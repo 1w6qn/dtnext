@@ -40,7 +40,7 @@ impl StageMissionActivity {
         }
     }
 
-    fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
         let Some(edition) = self.open_edition(state, pkg, now, true) else {
             return Ok(());
         };
@@ -55,7 +55,7 @@ impl StageMissionActivity {
         Ok(())
     }
 
-    fn record_battle(
+    pub(crate) fn record_battle(
         self,
         state: &mut PlayerState,
         pkg: &Package,
@@ -133,36 +133,4 @@ pub(crate) fn refresh_mission(
         progress = progress.max(stage_progress(state, meta));
     }
     set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)
-}
-
-pub fn refresh_firework_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
-    StageMissionActivity::Firework.refresh(state, pkg, now)
-}
-
-pub(crate) fn refresh_act46side_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    StageMissionActivity::Rebuild.refresh(state, pkg, now)
-}
-
-pub(crate) fn record_firework_battle(
-    state: &mut PlayerState,
-    pkg: &Package,
-    started_at: i64,
-    stage: &str,
-    rank: i64,
-) -> Result<(), RuleError> {
-    StageMissionActivity::Firework.record_battle(state, pkg, started_at, stage, rank)
-}
-
-pub(crate) fn record_act46side_battle(
-    state: &mut PlayerState,
-    pkg: &Package,
-    started_at: i64,
-    stage: &str,
-    rank: i64,
-) -> Result<(), RuleError> {
-    StageMissionActivity::Rebuild.record_battle(state, pkg, started_at, stage, rank)
 }

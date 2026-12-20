@@ -4,9 +4,9 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::grant::grant_activity_rewards;
 use super::{
-    TABLE, activity_state, activity_window, bad_request, detail, flat_expiries,
+    TABLE, activity_state, activity_window, detail, flat_expiries,
     require_type, response_checkin, rewards_from_record, state_object,
     write_activity,
 };
@@ -23,7 +23,7 @@ fn config<'a>(package: &'a Package, activity_id: &str, now: i64) -> Result<Recor
     require_type(package, activity_id, BUCKET)?;
     activity_window(package, activity_id, now)?;
     detail(package, "AllPlayerCheckinData", activity_id)
-        .ok_or_else(|| bad_request(format!("活动 {activity_id} 没有全服签到配置")))
+        .ok_or_else(|| RuleError::bad_request(format!("活动 {activity_id} 没有全服签到配置")))
 }
 
 fn public_behaviors(config: Record<'_>) -> Result<BTreeMap<&str, Record<'_>>, RuleError> {
@@ -122,17 +122,18 @@ pub(super) fn claim(
     let row = behaviors
         .get(all_behavior_id)
         .copied()
-        .ok_or_else(|| bad_request("未知全服签到行为"))?;
+        .ok_or_else(|| RuleError::bad_request("未知全服签到行为"))?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
     let mut statuses = state_object(activity.get("allRewardStatus").cloned(), "全服行为奖励")?;
     match status(&statuses, all_behavior_id)? {
         RECEIVED => return Ok(response_checkin(&[])),
         AVAILABLE => {}
-        _ => return Err(bad_request("全服签到行为奖励尚未开放")),
+        _ => return Err(RuleError::bad_request("全服签到行为奖励尚未开放")),
     }
 
     let rewards = rewards_from_record(package, row, "Rewards")?;
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         activity_id,

@@ -244,14 +244,10 @@ fn open_package(path: &Path) -> Result<Package> {
     Package::open(path).with_context(|| format!("打开基础包 {}", path.display()))
 }
 
-fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>> {
+fn write_json(root: &Path, path: &str, value: &impl Serialize) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
-    Ok(bytes)
-}
-
-fn write_json(root: &Path, path: &str, value: &impl Serialize) -> Result<()> {
-    write_file(root, path, &json_bytes(value)?)
+    write_file(root, path, &bytes)
 }
 
 fn write_file(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {

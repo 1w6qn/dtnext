@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
-use crate::random::fnv1a_add;
+use crate::random::{fnv1a_add, RandomSource};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -88,7 +88,6 @@ fn workshop_skill_matches_formula(
     buff: &ActiveBuff,
     formula: &WorkshopFormula,
     fixed: bool,
-    exact_iron_scope: bool,
 ) -> bool {
     // 合成时对适用物品的限制独立于基建时钟。
     (!fixed
@@ -99,9 +98,7 @@ fn workshop_skill_matches_formula(
                 .any(|target| to_buff_type(target) == formula.buff_type))
             && (!crystal_workshop_skill(&buff.buff_id)
                 || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145")))
-        && (!exact_iron_scope
-            || !iron_group_workshop_skill(&buff.buff_id)
-            || formula.item_id == "30043")
+        && (!iron_group_workshop_skill(&buff.buff_id) || formula.item_id == "30043")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,11 +281,10 @@ fn collect_cost_rules(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
-    exact_iron_scope: bool,
 ) -> Vec<CostRule> {
     let mut by_group: HashMap<String, CostRule> = HashMap::new();
     for buff in buffs {
-        if !workshop_skill_matches_formula(buff, formula, fixed, exact_iron_scope) {
+        if !workshop_skill_matches_formula(buff, formula, fixed) {
             continue;
         }
         if !buff.targets.is_empty()
@@ -339,7 +335,7 @@ pub fn effective_ap_cost_with(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> i64 {
-    effective_ap_cost_with_fix(buffs, formula, ctx, true, true)
+    effective_ap_cost_with_fix(buffs, formula, ctx, true)
 }
 
 fn effective_ap_cost_with_fix(
@@ -347,10 +343,9 @@ fn effective_ap_cost_with_fix(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
-    exact_iron_scope: bool,
 ) -> i64 {
     let base = formula.ap_cost.max(0);
-    let rules = collect_cost_rules(buffs, formula, ctx, fixed, exact_iron_scope);
+    let rules = collect_cost_rules(buffs, formula, ctx, fixed);
     if rules.is_empty() {
         return base;
     }
@@ -417,7 +412,6 @@ pub struct SynthesisOutcome {
 }
 
 const WORKSHOP_BONUS_FIELD: &str = "WorkshopBonus";
-const BUFFS_FIELD: &str = "Buffs";
 
 pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
     read_workshop_bonus(package, true)
@@ -605,7 +599,6 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
     }
     None
 }
-pub use dtnext_rules_core::random::{RandomSource as WorkshopRng, SeededRng};
 
 pub fn synthesis_seed(uid: &str, seq: u64, ts: i64, formula_id: &str, times: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
@@ -639,32 +632,6 @@ pub fn ws_bonus_threshold(bonus_id: &str) -> i64 {
         .next()
         .and_then(|value| value.parse::<i64>().ok())
         .unwrap_or(16)
-}
-
-fn ws_bonus_matches(package: &Package, bonus_id: &str, formula_type: &str) -> bool {
-    let Some(rest) = bonus_id.strip_prefix("ws_bonus") else {
-        return true;
-    };
-    let tier = rest
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .unwrap_or_default();
-    if tier.is_empty() {
-        return true;
-    }
-    let buff_id = format!("workshop_formula_bonus{tier}[000]");
-    let Some(record) = package.record(BUILDING_TABLE, BUFFS_FIELD, &buff_id) else {
-        return true;
-    };
-    let Some(targets) = record.list("Targets") else {
-        return true;
-    };
-    if targets.len() == 0 {
-        return true;
-    }
-    (0..targets.len())
-        .filter_map(|i| targets.str(i))
-        .any(|target| target.eq_ignore_ascii_case(formula_type))
 }
 
 fn ws_bonus_matches_active_skill(
@@ -886,7 +853,7 @@ pub fn extra_outcome_multiplier(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> f64 {
-    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true, true)
+    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true)
 }
 
 fn extra_outcome_multiplier_with_fix(
@@ -894,12 +861,11 @@ fn extra_outcome_multiplier_with_fix(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
-    exact_iron_scope: bool,
 ) -> f64 {
     let formula_type = formula_type(formula);
     let mut best: HashMap<String, f64> = HashMap::new();
     for buff in buffs {
-        if !workshop_skill_matches_formula(buff, formula, fixed, exact_iron_scope) {
+        if !workshop_skill_matches_formula(buff, formula, fixed) {
             continue;
         }
         let Some(anchor) = buff.description.find("副产品的产出概率") else {
@@ -993,8 +959,7 @@ pub fn plan_workshop_synthesis(
     package: &Package,
     formula_id: &str,
     times: i64,
-    rng: &mut impl WorkshopRng,
-    version: i64,
+    rng: &mut impl RandomSource,
 ) -> Result<Option<SynthesisPlan>, RuleError> {
     if times <= 0 {
         return Ok(None);
@@ -1002,8 +967,6 @@ pub fn plan_workshop_synthesis(
     let Some(formula) = formulas.get(formula_id) else {
         return Ok(None);
     };
-    let exact_iron_scope = version >= 3;
-    let accurate_charge = version >= 4;
     if !formula_unlocked(state, formula) {
         return Ok(None);
     }
@@ -1069,13 +1032,7 @@ pub fn plan_workshop_synthesis(
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let (ap_cost_per, gold_cost_per) = if can_bonus {
         (
-            effective_ap_cost_with_fix(
-                &buffs,
-                formula,
-                &prob_ctx,
-                fixed_ap_cost,
-                exact_iron_scope,
-            ),
+            effective_ap_cost_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost),
             effective_gold_cost(&buffs, formula),
         )
     } else {
@@ -1102,8 +1059,7 @@ pub fn plan_workshop_synthesis(
         return Ok(None);
     }
     let ftype = formula_type(formula);
-    let charge_skill_active = accurate_charge
-        && can_bonus
+    let charge_skill_active = can_bonus
         && buffs.iter().any(|buff| {
             matches!(
                 buff_group_key(&buff.buff_id),
@@ -1116,12 +1072,8 @@ pub fn plan_workshop_synthesis(
             .map(|ids| {
                 ids.iter()
                     .filter(|id| {
-                        if accurate_charge {
-                            !formula.extra_outcome_group.is_empty()
-                                && ws_bonus_matches_active_skill(&buffs, id, formula)
-                        } else {
-                            ws_bonus_matches(package, id, &ftype)
-                        }
+                        !formula.extra_outcome_group.is_empty()
+                            && ws_bonus_matches_active_skill(&buffs, id, formula)
                     })
                     .cloned()
                     .collect::<Vec<_>>()
@@ -1129,7 +1081,7 @@ pub fn plan_workshop_synthesis(
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    let mut bonus_active = if accurate_charge && charge_skill_active {
+    let bonus_active = if charge_skill_active {
         1
     } else {
         state
@@ -1151,13 +1103,7 @@ pub fn plan_workshop_synthesis(
         }
     }
     let multiplier = if can_bonus {
-        extra_outcome_multiplier_with_fix(
-            &buffs,
-            formula,
-            &prob_ctx,
-            fixed_ap_cost,
-            exact_iron_scope,
-        )
+        extra_outcome_multiplier_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost)
     } else {
         1.0
     };
@@ -1177,77 +1123,38 @@ pub fn plan_workshop_synthesis(
     let mut no_bonus_crafts = 0i64;
     let mut touched: Vec<String> = Vec::new();
     for _ in 0..affordable {
-        let charged = !accurate_charge && bonus_active == 1;
-        let natural = accurate_charge
-            && can_bonus
+        let natural = can_bonus
             && !formula.extra_outcome_group.is_empty()
             && outcome_rate > 0.0
             && rng.next_f64() < outcome_rate;
         let mut guaranteed = false;
         for bonus_id in &bonus_ids {
-            let total = bonus_entries
-                .get(bonus_id)
-                .map(|(_, total)| (*total).max(1))
-                .unwrap_or_else(|| ws_bonus_threshold(bonus_id).max(1));
-            let cur = bonus_entries
-                .get(bonus_id)
-                .map(|(cur, _)| *cur)
-                .unwrap_or(0);
             if !touched.iter().any(|id| id == bonus_id) {
                 touched.push(bonus_id.clone());
             }
-            if accurate_charge {
-                let total = ws_bonus_threshold(bonus_id);
-                if !natural {
-                    let next = cur.clamp(0, total).saturating_add(ap_cost_per / AP_PER_POINT);
-                    guaranteed |= next >= total;
-                    bonus_entries.insert(bonus_id.clone(), (next % total, total));
-                } else if !bonus_entries.contains_key(bonus_id) {
-                    bonus_entries.insert(bonus_id.clone(), (0, total));
-                }
-                continue;
-            }
-            if charged {
-                if !guaranteed {
-                    guaranteed = true;
-                    bonus_entries.insert(bonus_id.clone(), (0, total));
-                } else {
-                    let next = if cur + 1 >= total { total } else { cur + 1 };
-                    bonus_entries.insert(bonus_id.clone(), (next, total));
-                }
-                bonus_active = 0;
-            } else {
-                let next = cur + 1;
-                if next >= total {
-                    bonus_entries.insert(bonus_id.clone(), (total, total));
-                    bonus_active = 1;
-                } else {
-                    bonus_entries.insert(bonus_id.clone(), (next, total));
-                }
+            let total = ws_bonus_threshold(bonus_id);
+            let entry = bonus_entries.entry(bonus_id.clone()).or_insert((0, total));
+            if !natural {
+                let next = entry.0.clamp(0, total).saturating_add(ap_cost_per / AP_PER_POINT);
+                guaranteed |= next >= total;
+                *entry = (next % total, total);
             }
         }
         let mut gained = false;
-        if !formula.extra_outcome_group.is_empty() {
-            let roll = if accurate_charge {
-                natural
-            } else {
-                !charged && outcome_rate > 0.0 && rng.next_f64() < outcome_rate
-            };
-            if can_bonus && (guaranteed || roll) {
-                let total_weight: i64 = formula
-                    .extra_outcome_group
-                    .iter()
-                    .map(|item| item.weight.max(1))
-                    .sum();
-                let mut pick = rng.next_f64() * total_weight as f64;
-                for item in &formula.extra_outcome_group {
-                    pick -= item.weight.max(1) as f64;
-                    if pick <= 0.0 {
-                        let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), items);
-                        push_item(&mut bonus, &item_id, item.item_count.max(1));
-                        gained = true;
-                        break;
-                    }
+        if guaranteed || natural {
+            let total_weight: i64 = formula
+                .extra_outcome_group
+                .iter()
+                .map(|item| item.weight.max(1))
+                .sum();
+            let mut pick = rng.next_f64() * total_weight as f64;
+            for item in &formula.extra_outcome_group {
+                pick -= item.weight.max(1) as f64;
+                if pick <= 0.0 {
+                    let item_id = forced_drop_item(&item.item_id, forced_drop.as_ref(), items);
+                    push_item(&mut bonus, &item_id, item.item_count.max(1));
+                    gained = true;
+                    break;
                 }
             }
         }
@@ -1410,38 +1317,4 @@ pub fn apply_workshop_synthesis(
         ap_cost_per: plan.ap_cost_per,
         gold_cost_per: plan.gold_cost_per,
     })
-}
-
-/// 单次调用使用固定种子 0，分片通过计划接口传入请求种子。
-pub fn workshop_synthesis(
-    state: &mut PlayerState,
-    formulas: &HashMap<String, WorkshopFormula>,
-    package: &Package,
-    now: i64,
-    formula_id: &str,
-    times: i64,
-) -> Result<SynthesisOutcome, RuleError> {
-    let bonus_map = load_workshop_bonus(package);
-    let items = load_item_catalog(package);
-    let names = load_char_names(package);
-    let mut rng = SeededRng::new(0);
-    match plan_workshop_synthesis(
-        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, 5,
-    )? {
-        Some(plan) => {
-            let item_id = plan.item_id.clone();
-            let outcome = apply_workshop_synthesis(state, package, now, &plan)?;
-            enable_fixed_workshop_charge(state, 1)?;
-            enable_workshop_bonus_decode(state, now)?;
-            crate::workshop::apply_workshop_projection(state, package)?;
-            if outcome.gained > 0 {
-                crate::mission::on_workshop_synthesis(state, package, &item_id, outcome.gained)?;
-            }
-            if !plan.bonus.is_empty() {
-                crate::mission::on_workshop_ex_bonus(state, package)?;
-            }
-            Ok(outcome)
-        }
-        None => Ok(SynthesisOutcome::default()),
-    }
 }

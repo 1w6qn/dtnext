@@ -2,7 +2,8 @@ mod battle;
 mod content;
 pub(crate) mod economy;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
@@ -10,8 +11,7 @@ use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::RuleError;
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 
@@ -291,7 +291,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     let data = content::load(package)?;
     sync_map(state, package, &data, mode, now)?;
     crate::activities::missions::refresh_siracusano(state, package, now)?;
-    state.settle_activity_medals(package, now, ActivityScope::Siracusano)?;
+    settle_activity_medals(state, package, now, ActivityScope::Siracusano)?;
     Ok(())
 }
 
@@ -501,9 +501,10 @@ pub fn execute(
             }
             if mode != RETRO {
                 items = if ring.reward.item_type == "ACTIVITY_POTENTIAL" {
-                    vec![state.grant_activity_potential(package, now, &ring.reward)?]
+                    vec![grant_activity_potential(state, package, now, &ring.reward)?]
                 } else {
-                    state.grant_rewards_with_chars(
+                    grant_rewards_with_chars(
+                        state,
                         package,
                         now,
                         std::slice::from_ref(&ring.reward),
@@ -521,6 +522,6 @@ pub fn execute(
         }
     }
     sync_map(state, package, &data, mode, now)?;
-    state.settle_activity_medals(package, now, ActivityScope::Siracusano)?;
+    settle_activity_medals(state, package, now, ActivityScope::Siracusano)?;
     Ok(items)
 }

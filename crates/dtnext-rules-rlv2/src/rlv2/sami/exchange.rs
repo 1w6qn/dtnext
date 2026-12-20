@@ -4,7 +4,7 @@ const EXCHANGE: &[&str] = &["rlv2", "run", "sami", "exchange"];
 
 pub(in crate::rlv2) fn grant_trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
     let id = "rogue_3_relic_explore_2";
-    if !blackstream_mechanics::has_relic(current, id) {
+    if !has_relic(current, id) {
         return;
     }
     let amount: i64 = relic_buffs(pkg, "rogue_3", id).into_iter().flatten()
@@ -265,7 +265,7 @@ pub(in crate::rlv2) fn reward(
     };
     ids.retain(|id| {
         !id.contains("_boss")
-            && !blackstream_mechanics::has_relic(current, id)
+            && !has_relic(current, id)
             && scrap::row(detail, "Items", id).is_some_and(|row| {
                 row.i64("Rarity") == Some(rarity) && row.bool("CanSacrifice") == Some(true)
             })

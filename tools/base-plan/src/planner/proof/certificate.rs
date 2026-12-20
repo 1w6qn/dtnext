@@ -335,7 +335,7 @@ impl ReportInput {
             self.objective_value == model.rank(&node, true).0,
             "proof objective value differs from its witness"
         );
-        let expected = node.json(model.options.hours);
+        let expected = node.period_json(model.options.hours * 3600);
         let schedule_items = |value: &Value| {
             value.as_object().map(|items| {
                 items

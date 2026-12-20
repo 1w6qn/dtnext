@@ -8,6 +8,9 @@ mod report;
 mod rift_dialogue;
 mod story;
 
+pub(super) use events::battle_story;
+pub(super) use story::{battle_clear as battle_clear_story, blocks_battle as story_blocks_battle};
+
 const INACTIVE: i64 = 0;
 const ACTIVE: i64 = 1;
 const SETTLE_DATE: i64 = 2;
@@ -716,29 +719,6 @@ fn stage_at<'a>(dungeon: &'a mut Value, node_id: &str) -> Result<&'a mut Value> 
         };
     }
     Ok(&mut dungeon["stage"]["node"][node_id])
-}
-
-pub(super) fn battle_story(
-    ctx: &mut Context<'_>,
-    node_id: &str,
-    npc_output: &Value,
-) -> Result<Vec<Value>> {
-    events::battle_story(ctx, node_id, npc_output)
-}
-
-pub(super) fn battle_clear_story(
-    ctx: &mut Context<'_>,
-    node: &str,
-    output: &Value,
-    survived: bool,
-    bosses: &[String],
-    cleared_raids: &[String],
-) -> Result<Vec<Value>> {
-    story::battle_clear(ctx, node, output, survived, bosses, cleared_raids)
-}
-
-pub(super) fn story_blocks_battle(ctx: &Context<'_>, dungeon: &str, node: &str) -> bool {
-    story::blocks_battle(ctx, dungeon, node)
 }
 
 fn state(ctx: &Context<'_>) -> i64 {

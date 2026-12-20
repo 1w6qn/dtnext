@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dtnext_config::clock::Clock;
-use dtnext_match::{Delivery, Service, Work};
+use dtnext_match::{battle::Battles, lobby::Lobby as DomainLobby, BattleStart, Delivery, Work};
 use dtnext_rules::multiplay::{Action, ID};
 use dtnext_shard::player_ops::multiplay::Multiplay;
 use rand::{rngs::OsRng, RngCore};
@@ -56,17 +56,12 @@ pub(crate) enum RoomCommand {
         activity: String,
         friends: Vec<String>,
     },
-    Battle {
-        uid: String,
-        activity: String,
-        scene: String,
-    },
 }
-pub(crate) use dtnext_match::BattleStart;
 
 #[derive(Default)]
 struct Lobby {
-    runtime: Service,
+    domain: DomainLobby,
+    battles: Battles,
     rooms: BTreeMap<String, Room>,
     digest: Option<[u8; 32]>,
     fenced: bool,
@@ -74,25 +69,23 @@ struct Lobby {
 
 impl Lobby {
     fn project_membership(&mut self) {
-        let Service { lobby, battles } = &mut self.runtime;
-        for (id, state) in lobby.rooms_mut() {
+        for (id, state) in self.domain.rooms_mut() {
             let _ = self
                 .rooms
                 .entry(id.clone())
                 .or_default()
-                .flush(state, battles, None);
+                .flush(state, &mut self.battles, None);
         }
     }
 
     fn prune(&mut self, now: i64) {
-        self.runtime.lobby.prune();
-        let Service { lobby, battles } = &mut self.runtime;
+        self.domain.prune();
         self.rooms.retain(|id, room| {
-            if lobby.rooms().contains_key(id) {
+            if self.domain.rooms().contains_key(id) {
                 return true;
             }
             if let Some(scene) = &room.scene {
-                battles.release(&scene.id, now)
+                self.battles.release(&scene.id, now)
             }
             false
         });
@@ -126,12 +119,12 @@ impl Gateway {
             "cannot replace an active Multiplay outbox"
         );
         let mut lobby = Lobby {
-            runtime: Service::open(path)?,
+            battles: Battles::open(path)?,
             ..Lobby::default()
         };
         checkpoint::restore(&mut lobby)?;
         if self.address.is_some() {
-            lobby.runtime.lobby.rebind_addresses(|old| {
+            lobby.domain.rebind_addresses(|old| {
                 let (host, _) = old.rsplit_once(':')?;
                 self.address(host)
             })?;
@@ -157,6 +150,21 @@ impl Gateway {
     ) -> io::Result<R> {
         let permit = self.worker()?.reserve().await.map_err(io::Error::other)?;
         submit(permit, operation).await
+    }
+
+    pub(crate) async fn battle_start(
+        &self,
+        uid: String,
+        activity: String,
+        scene: String,
+    ) -> io::Result<Option<BattleStart>> {
+        let permit = self.worker()?.try_reserve().map_err(io::Error::other)?;
+        submit(permit, move |lobby| {
+            if activity != ID {
+                return Ok(None);
+            }
+            Ok(lobby.battles.get(&scene).and_then(|battle| battle.start_for(&uid)))
+        }).await
     }
 
     pub(crate) async fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
@@ -213,7 +221,7 @@ impl Lobby {
         f: impl FnOnce(&mut Lobby) -> R,
         completion: impl FnOnce(&R) -> Option<&'a Delivery>,
     ) -> io::Result<R> {
-        let persisted = self.runtime.battles.checkpoint_enabled();
+        let persisted = self.battles.checkpoint_enabled();
         let deferred = checkpoint::Deferred::begin(persisted);
         let result = f(self);
         if persisted {
@@ -231,25 +239,10 @@ impl Lobby {
         use RoomCommand::*;
         match request {
             Friends { activity, friends } => {
-                Ok(self.runtime.lobby.friend_teams(&activity, &friends))
-            }
-            Battle {
-                uid,
-                activity,
-                scene,
-            } => {
-                let battle = if activity == ID {
-                    self.runtime
-                        .battles
-                        .get(&scene)
-                        .and_then(|b| b.start_for(&uid))
-                } else {
-                    None
-                };
-                serde_json::to_value(battle).map_err(io::Error::other)
+                Ok(self.domain.friend_teams(&activity, &friends))
             }
             request => self.mutate(|lobby| {
-                let runtime = &mut lobby.runtime.lobby;
+                let runtime = &mut lobby.domain;
                 let result = match request {
                     Create {
                         uid,
@@ -281,7 +274,7 @@ impl Lobby {
                         activity,
                         leave,
                     } => runtime.query(&uid, &activity, leave),
-                    _ => unreachable!("read and delivery calls are dispatched separately"),
+                    Friends { .. } => unreachable!("friend teams are read without mutating the lobby"),
                 };
                 lobby.project_membership();
                 result
@@ -308,21 +301,12 @@ impl Lobby {
                     .0
                     .clone();
             }
-            let Lobby {
-                runtime:
-                    Service {
-                        lobby: runtime,
-                        battles,
-                    },
-                rooms,
-                ..
-            } = lobby;
-            let state = runtime.rooms_mut().get_mut(&session.room)?;
-            rooms
+            let state = lobby.domain.rooms_mut().get_mut(&session.room)?;
+            lobby.rooms
                 .get_mut(&session.room)?
                 .connect(
                     state,
-                    battles,
+                    &mut lobby.battles,
                     &session.uid,
                     token,
                     session.battle,
@@ -336,46 +320,28 @@ impl Lobby {
 
     fn disconnect(&mut self, binding: &Session) {
         let _ = self.mutate(|lobby| {
-            let Lobby {
-                runtime:
-                    Service {
-                        lobby: runtime,
-                        battles,
-                    },
-                rooms,
-                ..
-            } = lobby;
             if let (Some(state), Some(room)) = (
-                runtime.rooms_mut().get_mut(&binding.room),
-                rooms.get_mut(&binding.room),
+                lobby.domain.rooms_mut().get_mut(&binding.room),
+                lobby.rooms.get_mut(&binding.room),
             ) {
-                room.disconnect(state, battles, &binding.uid, binding.id, binding.battle);
-                let _ = room.flush(state, battles, None);
+                room.disconnect(state, &mut lobby.battles, &binding.uid, binding.id, binding.battle);
+                let _ = room.flush(state, &mut lobby.battles, None);
             }
         });
     }
 
     fn message(&mut self, binding: &Session, message: Message, now: i64) -> io::Result<()> {
         self.mutate(|lobby| {
-            let Lobby {
-                runtime:
-                    Service {
-                        lobby: runtime,
-                        battles,
-                    },
-                rooms,
-                ..
-            } = lobby;
-            let state = runtime
+            let state = lobby.domain
                 .rooms_mut()
                 .get_mut(&binding.room)
                 .ok_or_else(wire::invalid)?;
-            rooms
+            lobby.rooms
                 .get_mut(&binding.room)
                 .ok_or_else(wire::invalid)?
                 .message(
                     state,
-                    battles,
+                    &mut lobby.battles,
                     &binding.uid,
                     binding.id,
                     binding.battle,
@@ -387,26 +353,15 @@ impl Lobby {
 
     fn tick(&mut self, now: i64, limit: usize) -> io::Result<Vec<Work>> {
         self.mutate(|lobby| {
-            {
-                let Lobby {
-                    runtime:
-                        Service {
-                            lobby: runtime,
-                            battles,
-                        },
-                    rooms,
-                    ..
-                } = lobby;
-                runtime.expire_queue();
-                for (id, state) in runtime.rooms_mut() {
-                    rooms
-                        .entry(id.clone())
-                        .or_default()
-                        .tick(state, battles, now)
-                }
+            lobby.domain.expire_queue();
+            for (id, state) in lobby.domain.rooms_mut() {
+                lobby.rooms
+                    .entry(id.clone())
+                    .or_default()
+                    .tick(state, &mut lobby.battles, now)
             }
             lobby.prune(now);
-            match lobby.runtime.battles.work(now, limit) {
+            match lobby.battles.work(now, limit) {
                 Ok(work) => work,
                 Err(error) => {
                     tracing::error!(%error, "Multiplay settlement preparation failed");
@@ -419,15 +374,13 @@ impl Lobby {
     fn delivered(&mut self, delivery: &Delivery, success: bool) -> io::Result<()> {
         self.mutate_when(
             |lobby| {
-                let Lobby { runtime, rooms, .. } = lobby;
-                let applied = runtime.battles.delivered(delivery, success);
+                let applied = lobby.battles.delivered(delivery, success);
                 if applied {
-                    if let Some(battle) = runtime
-                        .battles
+                    if let Some(battle) = lobby.battles
                         .get(&delivery.scene)
                         .filter(|battle| battle.all_stored())
                     {
-                        for scene in rooms
+                        for scene in lobby.rooms
                             .values()
                             .filter_map(|room| room.scene.as_ref())
                             .filter(|scene| scene.id == delivery.scene)
@@ -458,7 +411,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 let state = Arc::clone(&state);
                 tasks.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = connection(socket, state.multiplay(), clock).await {
+                    if let Err(error) = connection(socket, &state.multiplay, clock).await {
                         tracing::debug!(%error, %peer, "Multiplay connection closed");
                     }
                 });
@@ -480,7 +433,7 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
         let limit = MAX_COMMITS.saturating_sub(commits.len());
         let now = clock.server_time_seconds();
         let work = state
-            .multiplay()
+            .multiplay
             .call(move |lobby| lobby.tick(now, limit))
             .await?;
         for item in work {
@@ -488,12 +441,12 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
             commits.spawn(async move {
                 match item {
                     Work::Prepare(preparation) => {
-                        state.multiplay().call(move |lobby| {
+                        state.multiplay.call(move |lobby| {
                             let success = preparation.persist().is_ok();
                             if !success {
                                 tracing::warn!(scene = %preparation.scene, "Multiplay outcome journal prepare failed; retrying");
                             }
-                            lobby.runtime.battles.prepared(&preparation, success);
+                            lobby.battles.prepared(&preparation, success);
                             Ok(())
                         }).await
                     }
@@ -502,7 +455,7 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
                         if !applied {
                             tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome");
                         }
-                        state.multiplay().call(move |lobby| lobby.delivered(&delivery, applied)).await
+                        state.multiplay.call(move |lobby| lobby.delivered(&delivery, applied)).await
                     }
                 }
             });
@@ -511,7 +464,7 @@ async fn run_ticks(state: &Arc<ServerState>, clock: Clock) -> io::Result<()> {
 }
 
 async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) -> bool {
-    let request = state.handle_for(uid).execute(
+    let request = state.router.handle_for(uid).execute(
         uid,
         now,
         Multiplay {
@@ -641,7 +594,7 @@ async fn connection(socket: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
     };
     let write = async {
         while let Some(frame) = receive.recv().await {
-            time::timeout(Duration::from_secs(5), wire::write(&mut writer, &frame)).await??;
+            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer)).await??;
         }
         Ok(())
     };

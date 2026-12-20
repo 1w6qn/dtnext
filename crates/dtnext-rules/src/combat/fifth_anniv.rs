@@ -10,6 +10,7 @@ use crate::activity_checkin::year5;
 use super::{fifth_anniv_archive, fifth_anniv_explore};
 use crate::{GrantedItem, RuleError};
 
+pub use year5::chapter_ready as needs_refresh;
 use year5::EG6;
 const EG6_PATH: &[&str] = &["dungeon", "cowLevel", EG6];
 
@@ -49,10 +50,6 @@ pub enum Outcome {
     TargetPassed,
     Settled,
     GaveUp,
-}
-
-pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
-    year5::chapter_ready(state, package, now)
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {

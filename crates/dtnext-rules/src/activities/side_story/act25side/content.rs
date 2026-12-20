@@ -4,6 +4,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 
 use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
+pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
@@ -23,10 +24,6 @@ pub(super) const FAVOR_CHARACTERS: [&str; 4] = [
 
 pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)
-}
-
-pub(crate) fn stage_clear(state: &mut PlayerState, stage: &str) -> bool {
-    crate::activities::shared::sidestory::stage_cleared(state, stage)
 }
 
 const STAGES: SideStoryStages = SideStoryStages {

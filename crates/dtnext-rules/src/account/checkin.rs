@@ -4,9 +4,7 @@ use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::account_events::AccountProgress;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::rewards::RewardGrants;
 use crate::{GrantedItem, RuleError};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
@@ -232,12 +230,12 @@ pub fn check_in(
     }
 
     let mut prepared = state.fork();
-    let sign_in = prepared.grant_rewards(package, now, &[reward])?;
+    let sign_in = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
     if sign_in.is_empty() {
         return Err(RuleError::internal("签到奖励未实际发放"));
     }
-    let subscription_items = prepared.grant_rewards(package, now, &subscription)?;
-    prepared.checkin_claimed(package, now)?;
+    let subscription_items = crate::grant_rewards(&mut prepared, Some(package), now, &subscription)?;
+    crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
     commit_day(state, prepared, map, day)?;
     Ok(CheckInOutcome {
         sign_in,
@@ -311,7 +309,7 @@ pub fn long_term_check_in_reward(
             return Err(RuleError::internal("累计签到奖励配置无效"));
         }
         let mut prepared = state.fork();
-        let items = prepared.grant_rewards(package, now, &rewards)?;
+        let items = crate::grant_rewards(&mut prepared, Some(package), now, &rewards)?;
         if items.is_empty() {
             return Err(RuleError::internal("累计签到奖励未实际发放"));
         }
@@ -378,7 +376,7 @@ pub fn team_collection_reward(
     }
 
     let mut prepared = state.fork();
-    let items = prepared.grant_rewards(package, now, &[reward])?;
+    let items = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
     if items.is_empty() {
         return Err(RuleError::internal("团队收集奖励未实际发放"));
     }

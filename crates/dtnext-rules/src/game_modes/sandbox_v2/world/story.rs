@@ -57,7 +57,7 @@ pub(super) fn advance(ctx: &mut Context<'_>) -> Result<()> {
     arm_broken_millstone(ctx)
 }
 
-pub(super) fn blocks_battle(ctx: &Context<'_>, dungeon: &str, node: &str) -> bool {
+pub(in super::super) fn blocks_battle(ctx: &Context<'_>, dungeon: &str, node: &str) -> bool {
     if dungeon != "main" || !enabled(ctx) {
         return false;
     }
@@ -105,7 +105,7 @@ pub(super) fn choice(ctx: &mut Context<'_>, choice: &str) -> Result<()> {
         events::begin_quest(ctx, "quest_gate1_event", 1);
     }
     match choice {
-        "choice_gate1_1" if active(ctx, "quest_gate1_event") => complete(ctx, "quest_gate1_event"),
+        "choice_gate1_1" if active(ctx, "quest_gate1_event") => events::complete_quest(ctx, "quest_gate1_event"),
         "choice_gate1_2" if active(ctx, "quest_gate1_event") => {
             battle::spawn_story_raid(
                 ctx,
@@ -118,17 +118,17 @@ pub(super) fn choice(ctx: &mut Context<'_>, choice: &str) -> Result<()> {
         }
         "choice_main1_1" if active(ctx, "mainline1_5") => {
             remove_event(ctx, "questevent_main1");
-            complete(ctx, "mainline1_5");
+            events::complete_quest(ctx, "mainline1_5");
             npc_step(ctx, "mainline1_6", MARKET, "npc_tzumama_main1_5")?;
         }
         "choice_main2_1" if active(ctx, "mainline2_3") => {
             remove_event(ctx, "questevent_main2");
-            complete(ctx, "mainline2_3");
+            events::complete_quest(ctx, "mainline2_3");
             npc_step(ctx, "mainline2_4", "nBAFC", "npc_tegmaus_main2_3")?;
         }
         "choice_main3_1" if active(ctx, "mainline3_3") => {
             remove_event(ctx, "questevent_main3");
-            complete(ctx, "mainline3_3");
+            events::complete_quest(ctx, "mainline3_3");
             npc_step(ctx, "mainline3_4", FIRE_RING, "npc_ttuye_main3_3")?;
         }
         _ => {}
@@ -205,10 +205,9 @@ pub(super) fn dialog(ctx: &mut Context<'_>, quest: &str, push: &mut Vec<Value>) 
     Ok(())
 }
 
-pub(super) fn battle_clear(
+pub(in super::super) fn battle_clear(
     ctx: &mut Context<'_>,
     node: &str,
-    _output: &Value,
     survived: bool,
     bosses: &[String],
     cleared_raids: &[String],
@@ -218,7 +217,7 @@ pub(super) fn battle_clear(
         return Ok(push);
     }
     if node == "nA659" && survived && active(ctx, "mainline1_4") {
-        complete(ctx, "mainline1_4");
+        events::complete_quest(ctx, "mainline1_4");
         remove_npc(ctx, "npc_tfalco1_main1_4");
         open_salt_path(ctx, &mut push)?;
     }
@@ -245,24 +244,24 @@ pub(super) fn battle_clear(
                 }
             }
             "mainline1_7" => {
-                complete(ctx, source);
+                events::complete_quest(ctx, source);
                 unlock_archive(ctx, "story_1");
                 start_line(ctx, &mut push, "mainline2a");
                 npc_step(ctx, "mainline2_1", MARKET, "npc_ttuye_main2_1")?;
             }
             "mainline2_7" => {
-                complete(ctx, source);
+                events::complete_quest(ctx, source);
                 unlock_archive(ctx, "story_2");
                 start_line(ctx, &mut push, "mainline3a");
                 npc_step(ctx, "mainline3_1", "nBAFC", "npc_tegmaus_main3_1")?;
             }
             "mainline3_6" => {
-                complete(ctx, source);
+                events::complete_quest(ctx, source);
                 start_line(ctx, &mut push, "mainline3c");
                 npc_step(ctx, "mainline3_7", MARKET, "npc_tzumama_main3_5")?;
             }
             "mainline3_8" => {
-                complete(ctx, source);
+                events::complete_quest(ctx, source);
                 unlock_archive(ctx, "story_3");
             }
             _ => {}
@@ -329,7 +328,7 @@ fn finish_first_gate_event(ctx: &mut Context<'_>) -> Result<()> {
 
 fn lift_gate(ctx: &mut Context<'_>, event: &str, quest: &str) {
     events::begin_quest(ctx, quest, 1);
-    complete(ctx, quest);
+    events::complete_quest(ctx, quest);
     remove_event(ctx, event);
 }
 
@@ -340,7 +339,7 @@ fn finish_crab_island(ctx: &mut Context<'_>) -> Result<()> {
         }
     }
     set_oasis_debuff(ctx, false);
-    complete(ctx, "mainline2_5");
+    events::complete_quest(ctx, "mainline2_5");
     npc_step(ctx, "mainline2_6", MARKET, "npc_tzumama_main2_4")
 }
 
@@ -475,10 +474,6 @@ fn finished(ctx: &Context<'_>, id: &str) -> bool {
     }) || list(&ctx.save["quest"]["pending"])
         .iter()
         .any(|row| row["id"] == id && number(&row["state"]) > 0)
-}
-
-fn complete(ctx: &mut Context<'_>, id: &str) {
-    events::complete_quest(ctx, id);
 }
 
 fn gate_open(ctx: &Context<'_>, node: &str) -> bool {

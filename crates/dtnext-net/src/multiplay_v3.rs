@@ -393,13 +393,13 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 let clock = clock.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = connection(stream, state.multiplay_v3(), clock).await {
+                    if let Err(error) = connection(stream, &state.multiplay_v3, clock).await {
                         tracing::debug!(%peer, %error, "Multiplay connection closed");
                     }
                 });
             }
             _ = tick.tick() => {
-                let gateway = state.multiplay_v3();
+                let gateway = &state.multiplay_v3;
                 gateway.tick(clock.server_time_seconds());
                 for outcome in gateway.outcomes(commits.available_permits()) {
                     let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
@@ -410,7 +410,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                     tasks.spawn(async move {
                         let _permit = permit;
                         let recorded = persist_outcome(&state, &outcome).await;
-                        state.multiplay_v3().outcome_delivered(&outcome, recorded);
+                        state.multiplay_v3.outcome_delivered(&outcome, recorded);
                     });
                 }
             },
@@ -422,9 +422,9 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
 async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
     let battle = &outcome.finish.battle;
     let is_friend = state
-        .social()
+        .social
         .read(|social| social.has_friend(&outcome.uid, &battle.partner_uid));
-    let shard = state.handle_for(&outcome.uid);
+    let shard = state.router.handle_for(&outcome.uid);
     let request = async {
         if outcome.activity_id == multiplay_verify2::ID {
             let operation = MultiplayVerify2 {
@@ -528,7 +528,7 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
     };
     let sent = async {
         while let Some(frame) = receive.recv().await {
-            time::timeout(Duration::from_secs(5), wire::write(&mut writer, frame)).await??;
+            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer)).await??;
         }
         Ok(())
     };

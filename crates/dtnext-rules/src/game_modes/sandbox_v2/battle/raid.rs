@@ -200,7 +200,7 @@ fn intact_nest(dungeon: &Value, node: &str) -> bool {
     !list(&stage["nest"]).iter().any(|row| flag(&row["isDead"]))
 }
 
-pub(super) fn spawn_story(
+pub(in super::super) fn spawn_story(
     ctx: &mut Context<'_>,
     group_id: &str,
     source: &str,
@@ -225,7 +225,7 @@ pub(super) fn spawn_story(
     Ok(())
 }
 
-pub(super) fn trigger(
+pub(in super::super) fn trigger(
     ctx: &mut Context<'_>,
     dungeon: &str,
     node: &str,
@@ -505,7 +505,7 @@ fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn refresh_conditions(ctx: &mut Context<'_>) -> Result<()> {
+pub(in super::super) fn refresh_conditions(ctx: &mut Context<'_>) -> Result<()> {
     if num(&ctx.save["status"]["state"]) != 1 || !ctx.ordinary_main(ctx.active_dungeon()) {
         return Ok(());
     }

@@ -7,7 +7,7 @@ use dtnext_rules_core::medal::{
 use serde_json::Value;
 
 use crate::activities::shared::battle::MedalEvent;
-use crate::medal_events::BattleMedalStats;
+use crate::BattleMedalStats;
 use dtnext_rules_core::activity::window::in_activity_window;
 use super::split_stat_list;
 

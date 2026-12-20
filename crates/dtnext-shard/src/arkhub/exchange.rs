@@ -299,7 +299,7 @@ impl ShardWorker {
             .save_player_and_aux_durable(
                 uid,
                 &mut state,
-                (key, encode(&json!({"id": id, "result": result}))?),
+                &[(key, encode(&json!({"id": id, "result": result}))?)],
             )
             .map_err(anyhow_to_shard)?;
         self.players

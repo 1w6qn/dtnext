@@ -50,7 +50,7 @@ impl PlayerWorker {
             ).map_err(|error| RuleError::internal(error.to_string()));
         }
         for slot in slots {
-            if let Some((next, _)) = crate::building::tick_manufacture(&mut self.player, formulas, slot, now)
+            if let Some((next, _)) = dtnext_rules::building_timeline::tick_manufacture(&mut self.player, formulas, slot, now)
                 .map_err(|error| RuleError::internal(error.to_string()))?
             {
                 self.player.set_i64(&["building", "rooms", "MANUFACTURE", slot, "completeWorkTime"], next)?;

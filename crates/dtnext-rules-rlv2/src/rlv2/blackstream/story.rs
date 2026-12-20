@@ -1,5 +1,5 @@
 use crate::rlv2::push;
-use super::super::{blackstream_mechanics::has_relic, *};
+use super::super::*;
 
 #[derive(Debug, Clone, Default)]
 pub struct ExplorerBattleFacts {
@@ -632,7 +632,7 @@ pub(in crate::rlv2) fn resolve(
             }
             "choice_ro6_bomb1_1" => {
                 let id = super::super::blackstream_effects::SANDBOX_ALPHA;
-                if !super::super::blackstream_mechanics::has_relic(current, id) {
+                if !has_relic(current, id) {
                     out.pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, id, now)?);
                 }
             }

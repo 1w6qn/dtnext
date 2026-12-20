@@ -1,4 +1,5 @@
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
@@ -102,7 +103,7 @@ pub(crate) fn on_public_stage_clear(
             seed_stage_entries(state, package, mode, now)?;
             let data = content::load(package)?;
             sync_map(state, package, &data, mode, now)?;
-            state.settle_activity_medals(package, now, ActivityScope::Siracusano)?;
+            settle_activity_medals(state, package, now, ActivityScope::Siracusano)?;
         }
     }
     Ok(())
@@ -143,7 +144,7 @@ pub(crate) fn complete_escort(
             json!({"value": 1, "target": 1}),
         )?;
         sync_map(state, package, &data, mode, started_at)?;
-        state.settle_activity_medals(package, started_at, ActivityScope::Siracusano)?;
+        settle_activity_medals(state, package, started_at, ActivityScope::Siracusano)?;
     }
     Ok(())
 }

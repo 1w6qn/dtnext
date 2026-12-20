@@ -22,10 +22,10 @@ use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
+use crate::activities::shared::tables::first_detail as detail;
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 use crate::{GrantedItem, RuleError};
 
 const MAX_CHECKIN_INDEX: i64 = 366;
@@ -33,20 +33,16 @@ const MAX_CHECKIN_INDEX: i64 = 366;
 /// 各平台播放量达标后，由运营记录的奖励解锁时刻。
 pub type SwitchReleases = BTreeMap<String, BTreeMap<String, i64>>;
 
-fn bad_request(message: impl Into<String>) -> RuleError {
-    RuleError::bad_request(message)
-}
-
 fn require_string<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
     value
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| bad_request(format!("{field} 必须是非空字符串")))
+        .ok_or_else(|| RuleError::bad_request(format!("{field} 必须是非空字符串")))
 }
 
 fn checkin_index(index: Option<i64>) -> Result<i64, RuleError> {
-    let index = index.ok_or_else(|| bad_request("index 必须是整数"))?;
+    let index = index.ok_or_else(|| RuleError::bad_request("index 必须是整数"))?;
     if !(0..MAX_CHECKIN_INDEX).contains(&index) {
-        return Err(bad_request("index 超出签到配置范围"));
+        return Err(RuleError::bad_request("index 超出签到配置范围"));
     }
     Ok(index)
 }
@@ -71,26 +67,22 @@ fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Recor
     })
 }
 
-fn detail<'a>(package: &'a Package, field: &str, key: &str) -> Option<Record<'a>> {
-    crate::activities::shared::tables::first_detail(package, field, key)
-}
-
 fn activity_type(package: &Package, activity_id: &str) -> Result<String, RuleError> {
     let basic = package
         .record(TABLE, "BasicInfo", activity_id)
-        .ok_or_else(|| bad_request(format!("未知活动: {activity_id}")))?;
+        .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
     if basic.str("Id") != Some(activity_id) {
-        return Err(bad_request(format!("未知活动: {activity_id}")));
+        return Err(RuleError::bad_request(format!("未知活动: {activity_id}")));
     }
     let activity_type = activity_row_type(package, basic)
-        .ok_or_else(|| bad_request(format!("活动类型无效：{activity_id}")))?;
+        .ok_or_else(|| RuleError::bad_request(format!("活动类型无效：{activity_id}")))?;
     Ok(activity_type.to_string())
 }
 
 fn require_type(package: &Package, activity_id: &str, expected: &str) -> Result<(), RuleError> {
     let actual = activity_type(package, activity_id)?;
     if actual != expected {
-        return Err(bad_request(format!(
+        return Err(RuleError::bad_request(format!(
             "活动 {activity_id} 类型为 {actual}，不支持此路由"
         )));
     }
@@ -104,7 +96,7 @@ fn activity_window(
 ) -> Result<(i64, i64), RuleError> {
     let basic = package
         .record(TABLE, "BasicInfo", activity_id)
-        .ok_or_else(|| bad_request(format!("未知活动: {activity_id}")))?;
+        .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
     let start = basic
         .i64("StartTime")
         .filter(|value| *value > 0)
@@ -115,7 +107,7 @@ fn activity_window(
         .or_else(|| basic.i64("EndTime").filter(|value| *value >= start))
         .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 缺少有效领奖截止时间")))?;
     if now < start || now > end {
-        return Err(bad_request(format!(
+        return Err(RuleError::bad_request(format!(
             "活动 {activity_id} 当前不在领奖时间内"
         )));
     }
@@ -299,7 +291,7 @@ fn advance_history(
     };
     let last = activity.get("lastTs").and_then(Value::as_i64).unwrap_or(0);
     if game_day_key(last) > game_day_key(now) {
-        return Err(bad_request("当前游戏日早于存档中的签到时间"));
+        return Err(RuleError::bad_request("当前游戏日早于存档中的签到时间"));
     }
     if start <= now && now <= end && game_day_key(now) > game_day_key(last) {
         if history.len() < max {
@@ -388,7 +380,7 @@ fn dynamic_option<'a>(
     });
     let Some(question) = question else {
         if option.is_some() {
-            return Err(bad_request("该档位没有可用的动态选项"));
+            return Err(RuleError::bad_request("该档位没有可用的动态选项"));
         }
         return Ok(None);
     };
@@ -398,7 +390,7 @@ fn dynamic_option<'a>(
     let option = option
         .or_else(|| (choices.len() == 1).then(|| choices.str(0)).flatten())
         .filter(|option| (0..choices.len()).any(|i| choices.str(i) == Some(*option)))
-        .ok_or_else(|| bad_request("动态签到选项与已选路线不符"))?;
+        .ok_or_else(|| RuleError::bad_request("动态签到选项与已选路线不符"))?;
     options.push(Value::from(option));
     Ok(Some((config, option.to_owned())))
 }
@@ -422,15 +414,15 @@ fn checkin_claim(
     {
         Some(0) => return Ok(response_checkin(&[])),
         Some(1) => {}
-        _ => return Err(bad_request("该签到档位尚未开放")),
+        _ => return Err(RuleError::bad_request("该签到档位尚未开放")),
     }
     let config = checkin_detail(package, family, id)?;
     let daily = dict_int_entry(config, "CheckInList", index)
         .and_then(|row| row.table("Value"))
-        .ok_or_else(|| bad_request("签到档位不存在"))?;
+        .ok_or_else(|| RuleError::bad_request("签到档位不存在"))?;
     let dynamic = dynamic_option(config, &mut activity, index, option)?;
     let rewards = if daily.bool("IsDynItem") == Some(true) {
-        let (dynamic, option) = dynamic.ok_or_else(|| bad_request("该签到档位需要选择动态选项"))?;
+        let (dynamic, option) = dynamic.ok_or_else(|| RuleError::bad_request("该签到档位需要选择动态选项"))?;
         let rows = dynamic
             .list("DynItemDict")
             .and_then(|list| {
@@ -453,10 +445,10 @@ fn checkin_claim(
         let batch = std::slice::from_ref(reward);
         if reward.item_type == "CHAR" {
             items.extend(
-                state.grant_rewards_with_chars(package, now, batch)?.reward_items,
+                grant_rewards_with_chars(state, package, now, batch)?.reward_items,
             );
         } else {
-            let granted = state.grant_activity_rewards(package, now, id, batch, Some(&expiries))?;
+            let granted = grant_activity_rewards(state, package, now, id, batch, Some(&expiries))?;
             items.extend(granted.iter().map(GrantedItem::to_json));
         }
     }
@@ -483,9 +475,10 @@ fn login_claim(
         return Ok(response_field("reward", &[]));
     }
     let config = detail(package, "DefaultLoginData", id)
-        .ok_or_else(|| bad_request(format!("活动 {id} 没有登录奖励配置")))?;
+        .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有登录奖励配置")))?;
     let rewards = rewards_from_record(package, config, "ItemList")?;
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,
@@ -547,19 +540,20 @@ fn switch_claim(
     require_type(package, id, "SWITCH_ONLY")?;
     activity_window(package, id, now)?;
     let config = detail(package, "SwitchCheckinData", id)
-        .ok_or_else(|| bad_request(format!("活动 {id} 没有开关签到配置")))?;
+        .ok_or_else(|| RuleError::bad_request(format!("活动 {id} 没有开关签到配置")))?;
     let list = dict_entry(config, "Rewards", reward_id)
         .and_then(|row| row.list("Value"))
-        .ok_or_else(|| bad_request("开关签到奖励不存在"))?;
+        .ok_or_else(|| RuleError::bad_request("开关签到奖励不存在"))?;
     let path = ["activity", "SWITCH_ONLY", id, "rewards", reward_id];
     refresh_switch(state, config, id, now, releases)?;
     match state.get_i64(&path) {
         Some(2) => return Ok(response_field("items", &[])),
         Some(1) => {}
-        _ => return Err(bad_request("开关签到奖励尚未开放")),
+        _ => return Err(RuleError::bad_request("开关签到奖励尚未开放")),
     }
     let rewards = reward_list(package, list, false)?;
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,
@@ -612,7 +606,8 @@ fn checkin_access_claim(
         return Ok(response_field("items", &[]));
     }
     let rewards = json_rewards(package, required_field(&config, "rewardItemPerDay")?)?;
-    let items = state.grant_activity_rewards(
+    let items = grant_activity_rewards(
+        state,
         package,
         now,
         id,
@@ -885,7 +880,7 @@ pub fn claim(
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }
         OpenServerMilestone { levels } => {
-            let levels = levels.as_deref().ok_or_else(|| bad_request("levels 必须是整数列表"))?;
+            let levels = levels.as_deref().ok_or_else(|| RuleError::bad_request("levels 必须是整数列表"))?;
             let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }

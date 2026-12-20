@@ -38,16 +38,13 @@ impl Catalog {
         &self.pkg.content_hash
     }
     /// Eager preprocessing for repeated snapshots of the same map.
-    pub fn prepare(&self, key: &str, b: &Budget) -> Result<Arc<Prepared>> {
-        self.prepare_variant(key, None, b)
-    }
-    pub fn prepare_variant(
+    pub fn prepare(
         &self,
-        key: &str,
+        entry: &Entry,
         variant: Option<u64>,
         b: &Budget,
     ) -> Result<Arc<Prepared>> {
-        let stage = Stage::load_variant(self, self.stage(key)?, b, variant)?;
+        let stage = Stage::load_variant(self, entry, b, variant)?;
         Ok(Arc::new(Prepared::new(stage, b)?))
     }
     /// Replay on the original stage variant and compare the complete outcome.

@@ -2,7 +2,7 @@ pub(super) use dtnext_data::record::{rows, key_values as entries};
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::multiplayer::stages::MultiplayerStages;
+use crate::activities::shared::stages::unlocked_stage;
 use dtnext_state::PlayerState;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -17,7 +17,7 @@ pub(super) struct Cup<'a> {
     pub trap_domain: &'a str,
 }
 
-pub(super) fn is_activity(package: &Package, id: &str) -> bool {
+pub fn is_activity(package: &Package, id: &str) -> bool {
     package
         .record(TABLE, "BasicInfo", id)
         .and_then(|row| package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?))
@@ -88,5 +88,5 @@ pub(super) fn stage_open(
             now >= window.i64("StartTs").unwrap_or_default()
                 && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
         })
-        && state.unlocked_stage(package, stage_id, now).is_some()
+        && unlocked_stage(state, package, stage_id, now).is_some()
 }

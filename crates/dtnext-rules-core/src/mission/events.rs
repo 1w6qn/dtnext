@@ -1,35 +1,6 @@
 use super::*;
 use crate::squad::SquadSlot;
 
-pub enum MissionEvent<'a> {
-    SquadChanged(&'a [Option<SquadSlot>]),
-    SanitySpent(i64),
-    RecruitmentAccelerated,
-    RecruitmentFinished { now: i64, periodic_pending: bool },
-}
-
-impl MissionEvent<'_> {
-    pub fn dispatch(self, state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-        match self {
-            Self::SquadChanged(slots) => MissionExecutor::new(state, pkg)
-                .apply(MissionTemplate::SquadFormation, |state, meta| {
-                    squad_formation_matches(state, pkg, slots, meta)
-                        .then_some(ProgressUpdate::Increment(1))
-                }),
-            Self::SanitySpent(amount) => add_progress(state, pkg, MissionTemplate::CostAp, amount),
-            Self::RecruitmentAccelerated => {
-                add_progress_branch(state, pkg, MissionTemplate::BoostNormalGacha, "0", 1)
-            }
-            Self::RecruitmentFinished { now, periodic_pending } => {
-                let touched = if periodic_pending { progress_recruit(state, pkg, true)? } else { 0 };
-                on_act3d0_recruit_finished(state, pkg, now)?;
-                on_collection_recruit_finished(state, pkg, now)?;
-                Ok(touched)
-            }
-        }
-    }
-}
-
 /// 潜能门槛使用界面等级，存档索引从零开始。
 pub fn on_boost_potential(
     state: &mut PlayerState,
@@ -47,7 +18,9 @@ pub fn on_squad_formation(
     pkg: &Package,
     slots: &[Option<SquadSlot>],
 ) -> Result<usize, RuleError> {
-    MissionEvent::SquadChanged(slots).dispatch(state, pkg)
+    MissionExecutor::new(state, pkg).apply(MissionTemplate::SquadFormation, |state, meta| {
+        squad_formation_matches(state, pkg, slots, meta).then_some(ProgressUpdate::Increment(1))
+    })
 }
 
 pub(super) fn squad_formation_matches(
@@ -146,6 +119,29 @@ pub fn advance_collection_branch(
 /// 新手任务要求「使用公开招募」；日周常要求「完成」，停止招募不会推进。
 pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     progress_recruit(state, pkg, false)
+}
+
+pub fn on_recruit_accelerated(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+    add_progress_branch(state, pkg, MissionTemplate::BoostNormalGacha, "0", 1)
+}
+
+pub fn on_recruit_finished(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    periodic_pending: bool,
+) -> Result<(), RuleError> {
+    if periodic_pending {
+        progress_recruit(state, pkg, true)?;
+    }
+    act3d0_daily::advance(state, pkg, now, "NormalGacha", 1, &|meta| {
+        param_at(meta, 0) == "0" && param_at(meta, 1) == "-1"
+    })?;
+    collection::advance(state, pkg, now, "NormalGacha", 1, |params| {
+        params.first().is_some_and(|branch| branch == "0")
+            && params.get(1).is_some_and(|tag| tag == "-1")
+    })?;
+    Ok(())
 }
 
 fn progress_recruit(
@@ -388,29 +384,6 @@ pub fn on_act3d0_draw(
     count: i64,
 ) -> Result<(), RuleError> {
     act3d0_daily::advance(state, pkg, now, "Act3d0Gacha", count, &|_| true)?;
-    Ok(())
-}
-
-fn on_act3d0_recruit_finished(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    act3d0_daily::advance(state, pkg, now, "NormalGacha", 1, &|meta| {
-        param_at(meta, 0) == "0" && param_at(meta, 1) == "-1"
-    })?;
-    Ok(())
-}
-
-fn on_collection_recruit_finished(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
-    collection::advance(state, pkg, now, "NormalGacha", 1, |params| {
-        params.first().is_some_and(|branch| branch == "0")
-            && params.get(1).is_some_and(|tag| tag == "-1")
-    })?;
     Ok(())
 }
 

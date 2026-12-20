@@ -481,10 +481,9 @@ pub(super) fn seat(
         let child = model.evaluate(&parent, &plan, last.shift, 0, false, None)?;
         if id == old {
             ensure!(
-                child
-                    .as_ref()
-                    .is_some_and(|n| n.steps.same_actions(&selected.steps)
-                        && model.rank(n, true) == model.rank(selected, true)),
+                child.as_ref().is_some_and(|n| {
+                    n.steps == selected.steps && model.rank(n, true) == model.rank(selected, true)
+                }),
                 "unchanged seat failed to reproduce plan"
             );
         }

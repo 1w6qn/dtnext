@@ -2,11 +2,10 @@ use std::collections::HashSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::RuleError;
 
-use crate::medal_events::BattleMedalStats;
 use super::activity_medals::battle::{
     BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, battle_event, cumulative_battle_delta,
 };
@@ -15,6 +14,18 @@ use super::{
     freeze_baselines, load_stages, mark_pending_finished, medal_defs, saved_progress, saved_target,
     settle_collection_medals,
 };
+
+pub struct BattleMedalStats<'a> {
+    pub stage_id: &'a str,
+    pub complete_state: i64,
+    /// stats.enemyStats：行形如 {"Key":{"enemyId":..,"counterType":..},"Value":N}。
+    pub enemy_stats: &'a Value,
+    /// stats.charStats：尚未激活的动力装甲由单位死亡计数记录。
+    pub char_stats: &'a Value,
+    pub extra_info: &'a Value,
+    pub total_heal: i64,
+    pub deepsea_tech: Option<&'a [String]>,
+}
 
 #[derive(Debug, Default)]
 pub struct BattleMedalOutcome {

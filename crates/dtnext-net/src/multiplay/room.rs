@@ -199,7 +199,7 @@ impl Room {
             match effect {
                 Effect::Status => self.status(state, battles),
                 Effect::StatusFor(uid) => self.send(&uid, self.status_for(state, battles, &uid)?),
-                Effect::Ack { uid, message } => self.send(&uid, wire::empty(message)),
+                Effect::Ack { uid, message } => self.send(&uid, Frame::empty(message)),
                 Effect::Kick {
                     uid: Some(uid),
                     operation,

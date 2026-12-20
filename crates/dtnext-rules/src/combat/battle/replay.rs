@@ -92,16 +92,10 @@ pub(super) fn clear_missing_replay_flag(
     Ok(())
 }
 
-impl crate::multiplayer::interlock::InterlockReplays for PlayerState {
-    fn has_replay(&mut self, stage_id: &str) -> bool {
-        !load_battle_replay(self, stage_id).is_empty()
-    }
-
-    fn retire_replay(&mut self, stage_id: &str) -> Result<(), RuleError> {
-        archive::retire(self, stage_id)?;
-        crate::ext::ext_remove(self, &["battle", BATTLE_REPLAYS, stage_id])?;
-        Ok(())
-    }
+pub(crate) fn retire_replay(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleError> {
+    archive::retire(state, stage_id)?;
+    crate::ext::ext_remove(state, &["battle", BATTLE_REPLAYS, stage_id])?;
+    Ok(())
 }
 
 fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {

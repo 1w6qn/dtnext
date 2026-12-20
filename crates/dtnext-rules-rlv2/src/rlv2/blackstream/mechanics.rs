@@ -11,17 +11,6 @@ const HUNT: &[&str] = &["rlv2", "run", "gridHunt"];
 const HUNT_CLEARED: &[&str] = &["rlv2", "run", "gridHuntCleared"];
 const HUNT_MEDAL: &str = "rogue_6_relic_fight_30";
 
-pub(in crate::rlv2) fn has_relic(current: &Value, id: &str) -> bool {
-    current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
-        .is_some_and(|items| {
-            items
-                .values()
-                .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
-        })
-}
-
 pub(in crate::rlv2) fn hunt_waiting(state: &mut PlayerState) -> bool {
     crate::ext::ext_get(state, HUNT).is_some()
 }

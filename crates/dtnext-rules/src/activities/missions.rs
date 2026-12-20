@@ -81,8 +81,7 @@ pub(crate) use halfidle::refresh as refresh_halfidle_missions;
 pub(crate) use mainss::advance_mainss_missions;
 pub use mainss::refresh_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
-pub use stage_clear::refresh_firework_missions;
-pub(crate) use stage_clear::{record_act46side_battle, record_firework_battle, refresh_act46side_missions};
+pub(crate) use stage_clear::StageMissionActivity;
 
 pub(crate) use act13d5::{refresh_act13d5_missions, update_act13d5_mission, update_act13d5_missions};
 use deepsea::activity_stage_condition;

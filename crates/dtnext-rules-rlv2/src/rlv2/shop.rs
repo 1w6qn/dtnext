@@ -153,7 +153,7 @@ pub(super) fn build_shop_content(
         _ => item_pool(detail, theme, "relic").into_iter()
             .filter(|id| !locked.contains(id.as_str())
                 && !(fixed_candle && (id == "rogue_5_relic_legacy_151" || discs.contains(id)))
-                && !super::blackstream_mechanics::has_relic(current, id))
+                && !has_relic(current, id))
             .collect(),
     };
     let draw = |kind: &str| {
@@ -288,7 +288,7 @@ pub(super) fn build_shop_content(
         if fixed_candle {
             let candidates: Vec<_> = discs.into_iter()
                 .filter(|id| !locked.contains(id.as_str())
-                    && !super::blackstream_mechanics::has_relic(current, id)
+                    && !has_relic(current, id)
                     && scrap::row(detail, "Items", id).is_some())
                 .collect();
             if let Some(i) = pool_index(&mut rng, &candidates, pool_config, PoolKind::ItemRelic) {
@@ -305,7 +305,7 @@ pub(super) fn build_shop_content(
         {
             specs.push((super::jiyuan_mechanics::WHISTLE.into(), 16));
         }
-        if fixed_candle && !super::blackstream_mechanics::has_relic(current, "rogue_5_relic_legacy_151") {
+        if fixed_candle && !has_relic(current, "rogue_5_relic_legacy_151") {
             specs.push(("rogue_5_relic_legacy_151".into(), 8));
         }
         if let Some(coin) = super::jiyuan_copper::stock_coin(detail, now, &format!("shop-copper|{zone}|{event_index}|{refresh_generation}"), false) {
@@ -527,7 +527,7 @@ pub(super) fn offer_caerula_refresh_relic(
     pool_config: Option<&RunPoolConfig>,
 ) {
     if roll < 7 || roguelike_item_type(pkg, detail, CAERULA_REFRESH_RELIC).as_deref() != Some("RELIC")
-        || super::blackstream_mechanics::has_relic(current, CAERULA_REFRESH_RELIC)
+        || has_relic(current, CAERULA_REFRESH_RELIC)
         || pool_config.and_then(|config| config.weight(PoolKind::ItemRelic, CAERULA_REFRESH_RELIC)) == Some(0)
     {
         return;
@@ -574,7 +574,7 @@ const SAMI_HAMMER: &str = "rogue_3_relic_legacy_58";
 
 // 只在生成货架、当场购入铁锤时调用一次，保留坍缩和密文的价格效果。
 fn apply_sami_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goods: &mut [Value]) {
-    if !super::blackstream_mechanics::has_relic(current, SAMI_HAMMER) {
+    if !has_relic(current, SAMI_HAMMER) {
         return;
     }
     let effects = relic_buffs(pkg, "rogue_3", SAMI_HAMMER).unwrap_or_default();
@@ -892,7 +892,7 @@ pub(super) fn configure_rl06_shop(
         if !secret && (1000..=1002).contains(&zone)
             && super::blackstream_story::base_routes_unlocked(state, current)
             && rng_below(&mut rng, 4) != 0
-            && !super::blackstream_mechanics::has_relic(current, beta)
+            && !has_relic(current, beta)
             && !goods.iter().any(|good| good.get("itemId").and_then(Value::as_str) == Some(beta))
         {
             append_rl06_relic_good(detail, goods, &gold_id, beta);

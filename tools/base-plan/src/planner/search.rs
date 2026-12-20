@@ -55,7 +55,7 @@ impl Pool {
             trim_orundum(&mut candidates, model, o.min);
         }
         for node in self.milestones.into_iter().filter_map(|m| m.best) {
-            if !candidates.iter().any(|n| n.steps.same_actions(&node.steps)) {
+            if !candidates.iter().any(|n| n.steps == node.steps) {
                 candidates.push(node);
             }
         }
@@ -186,7 +186,7 @@ pub(super) fn run(
                 // 维持默认路线原有顺序，避免同分时改变下一班的截断位置。
                 let mut defaults = base.finish(model, shift, false)?;
                 default_count = defaults.len();
-                frontier.retain(|n| !defaults.iter().any(|d| d.steps.same_actions(&n.steps)));
+                frontier.retain(|n| !defaults.iter().any(|d| d.steps == n.steps));
                 defaults.append(&mut frontier);
                 frontier = defaults;
             }

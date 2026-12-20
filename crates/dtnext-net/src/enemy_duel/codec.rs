@@ -3,7 +3,7 @@
 
 use std::io;
 
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::AsyncRead;
 
 pub use crate::autochess::codec::Frame;
 use crate::autochess::codec::{self, Reader, Writer};
@@ -144,13 +144,6 @@ pub async fn read_message(
         .as_ref()
         .map(ClientMessage::decode)
         .transpose()
-}
-
-pub async fn write_frame(
-    writer: &mut (impl AsyncWrite + Unpin + ?Sized),
-    frame: &Frame,
-) -> io::Result<()> {
-    codec::write_frame(writer, frame.message_id, &frame.body).await
 }
 
 #[derive(Debug, Default, Clone)]

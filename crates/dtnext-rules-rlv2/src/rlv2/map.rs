@@ -15,10 +15,7 @@ mod config;
 mod rogue5;
 mod investigation;
 pub(super) use investigation::generate_investigation;
-
-pub(super) fn jiyuan_battle_pool(detail: &Record<'_>, zone: i64, difficulty: &str) -> Vec<String> {
-    rogue5::battle_pool(detail, zone, difficulty)
-}
+pub(super) use rogue5::battle_pool as jiyuan_battle_pool;
 pub mod rogue6;
 pub(crate) use castle::{generate_castle_zone, mask_castle_zone, refresh_castle_fog};
 use config::FloorConfig;

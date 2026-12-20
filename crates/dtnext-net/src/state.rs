@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use dtnext_rules::autochess::simulation::cooperative::ReleaseHint;
 
-use dtnext_shard::{ShardHandle, ShardRouter};
+use dtnext_shard::ShardRouter;
 
 use crate::capture::Capture;
 use dtnext_social::SocialStore;
@@ -32,28 +32,28 @@ pub struct ServerState {
     pub uid: String,
     pub secret: String,
     pub major_version: String,
-    auth_mode: AuthMode,
+    pub(crate) auth_mode: AuthMode,
     pub(crate) accounts: Option<Arc<crate::user_accounts::Accounts>>,
-    router: Arc<ShardRouter>,
-    social: SocialStore,
+    pub router: Arc<ShardRouter>,
+    pub social: SocialStore,
     pub(crate) assist_refresh: crate::server::assist::AssistRefresh,
     local_quest_assists: dtnext_rules::social::LocalQuestAssistCatalog,
-    capture: Arc<Capture>,
+    pub(crate) capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     pub(crate) building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
-    arkhub: crate::arkhub::Gateway,
+    pub(crate) arkhub: crate::arkhub::Gateway,
     arkhub_pixel_review_token: Option<[u8; 32]>,
     pub(crate) arkhub_pixel_public_origin: Option<url::Url>,
     autochess: Option<(u16, Option<String>)>,
     // Only non-sensitive version fields from successful logins; never a
     // credential, device identifier or raw login request.
     observed_builds: Mutex<std::collections::BTreeMap<String, (Instant, ReleaseHint)>>,
-    enemy_duel: crate::enemy_duel::Gateway,
-    multiplay: crate::multiplay::Gateway,
+    pub(crate) enemy_duel: crate::enemy_duel::Gateway,
+    pub(crate) multiplay: crate::multiplay::Gateway,
     pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
     pub(crate) multiplay_client_logs: Option<crate::multiplay_client_logs::Sink>,
-    multiplay_v3: crate::multiplay_v3::Gateway,
+    pub(crate) multiplay_v3: crate::multiplay_v3::Gateway,
 }
 
 impl ServerState {
@@ -106,7 +106,7 @@ impl ServerState {
         if self.auth_mode != AuthMode::Single || catalog.display_limit == 0 {
             return None;
         }
-        let registered = self.registered_social_ids()?;
+        let registered = self.router.registered_social_ids()?;
         (registered.len() == 1 && registered[0] == uid).then_some(catalog)
     }
 
@@ -215,10 +215,6 @@ impl ServerState {
         })
     }
 
-    pub(crate) fn arkhub(&self) -> &crate::arkhub::Gateway {
-        &self.arkhub
-    }
-
     pub fn with_autochess(mut self, port: Option<u16>, host: Option<String>) -> Self {
         self.autochess = port.map(|port| (port, host));
         self
@@ -227,10 +223,6 @@ impl ServerState {
     pub fn with_enemy_duel(mut self, port: Option<u16>, host: Option<String>) -> Self {
         self.enemy_duel = crate::enemy_duel::Gateway::new(port, host);
         self
-    }
-
-    pub(crate) fn enemy_duel(&self) -> &crate::enemy_duel::Gateway {
-        &self.enemy_duel
     }
 
     pub fn with_multiplay(mut self, port: Option<u16>, host: Option<String>) -> Self {
@@ -250,25 +242,9 @@ impl ServerState {
         Ok(self)
     }
 
-    pub(crate) fn multiplay(&self) -> &crate::multiplay::Gateway {
-        &self.multiplay
-    }
-
     pub fn with_multiplay_v3(mut self, port: Option<u16>, host: Option<String>) -> Self {
         self.multiplay_v3 = crate::multiplay_v3::Gateway::new(port, host);
         self
-    }
-
-    pub(crate) fn multiplay_v3(&self) -> &crate::multiplay_v3::Gateway {
-        &self.multiplay_v3
-    }
-
-    pub(crate) fn is_team_quest(&self, activity_id: &str) -> bool {
-        self.router.is_team_quest(activity_id)
-    }
-
-    pub(crate) fn is_multiplay_v3(&self, activity_id: &str) -> bool {
-        self.router.is_multiplay_v3(activity_id)
     }
 
     pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
@@ -283,14 +259,6 @@ impl ServerState {
             AuthMode::Dev => valid_dev_uid(uid),
             AuthMode::Managed => self.accounts.as_ref().is_some_and(|a| a.has_account(uid)),
         }
-    }
-
-    pub fn capture(&self) -> &Arc<Capture> {
-        &self.capture
-    }
-
-    pub fn auth_mode(&self) -> AuthMode {
-        self.auth_mode
     }
 
     pub(crate) fn observed_build(&self, uid: &str) -> Option<ReleaseHint> {
@@ -380,34 +348,6 @@ impl ServerState {
                 }
             }
         }
-    }
-
-    pub fn handle_for(&self, uid: &str) -> &ShardHandle {
-        self.router.handle_for(uid)
-    }
-
-    pub fn social(&self) -> &SocialStore {
-        &self.social
-    }
-
-    pub(crate) fn registered_social_ids(&self) -> Option<Arc<[String]>> {
-        self.router.registered_social_ids()
-    }
-
-    pub(crate) fn social_name_candidates(&self, name: &str) -> Option<Vec<String>> {
-        self.router.social_name_candidates(name)
-    }
-
-    pub fn shard_count(&self) -> usize {
-        self.router.len()
-    }
-
-    pub fn shard_handle_at(&self, index: usize) -> Option<&dtnext_shard::ShardHandle> {
-        self.router.handle_at(index)
-    }
-
-    pub fn shutdown(&self) -> anyhow::Result<()> {
-        self.router.shutdown()
     }
 }
 

@@ -19,16 +19,14 @@ use crate::activity_checkin::year5;
 mod unlock;
 pub(crate) use unlock::scan_unlock_chain;
 
-impl crate::multiplayer::stages::MultiplayerStages for PlayerState {
-    fn unlocked_stage(
-        &mut self,
-        package: &Package,
-        stage_id: &str,
-        now: i64,
-    ) -> Option<StandardBattleStage> {
-        let stage = resolve_stage_at(package, stage_id, now)?;
-        stage::stage_conditions_satisfied(self, &stage.unlock_conditions).then_some(stage)
-    }
+pub(crate) fn unlocked_stage(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    now: i64,
+) -> Option<StandardBattleStage> {
+    let stage = resolve_stage_at(package, stage_id, now)?;
+    stage::stage_conditions_satisfied(state, &stage.unlock_conditions).then_some(stage)
 }
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {

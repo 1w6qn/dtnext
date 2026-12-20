@@ -1900,7 +1900,7 @@ fn execute_route(
     Ok(pushes)
 }
 
-pub(crate) fn move_to(
+pub fn move_to(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
@@ -2016,7 +2016,7 @@ pub(crate) fn move_and_battle_start(
     )
 }
 
-pub(crate) fn empty_step(
+pub fn empty_step(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -2059,7 +2059,7 @@ pub(crate) fn empty_step(
     Ok(pushes)
 }
 
-pub(crate) fn read_step_zero(
+pub fn read_step_zero(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,

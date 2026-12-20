@@ -60,26 +60,3 @@ pub(crate) fn car_accessory_target(def: &MedalDef, accessory: &str) -> Option<i6
     let target = param_num(&def.params, 1, 0);
     (target > 0).then_some(target)
 }
-
-/// 结算必须在活动写回回执前完成，调用方可立即使用本次达成的勋章。
-pub(crate) trait ActivityMedals {
-    fn settle_activity_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        scope: ActivityScope<'_>,
-    ) -> Result<Vec<String>, crate::RuleError>;
-    fn record_car_accessory(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        accessory: &str,
-    ) -> Result<(), crate::RuleError>;
-    fn record_rebuild_clear(&mut self, pkg: &Package, now: i64, id: &str) -> Result<(), crate::RuleError>;
-    fn settle_challenge_medals(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        battle: Act42D0Battle<'_>,
-    ) -> Result<Vec<String>, crate::RuleError>;
-}

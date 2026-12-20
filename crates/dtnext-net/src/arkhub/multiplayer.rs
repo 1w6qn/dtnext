@@ -244,7 +244,7 @@ pub(super) fn join(
     if session.map_id != super::scene::HALL_MAP_ID || !matches!(count, 2 | 4) {
         return None;
     }
-    let gateway = context.state.arkhub();
+    let gateway = &context.state.arkhub;
     let mut duels = gateway.duels.lock().expect("ArkHub duels");
     duels.clean();
     if duels
@@ -324,7 +324,7 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
     };
     let uid = &session.uid;
     let settlement = {
-        let mut duels = context.state.arkhub().duels.lock().expect("ArkHub duels");
+        let mut duels = context.state.arkhub.duels.lock().expect("ArkHub duels");
         duels.clean();
         let candidate = duels.games.values_mut().find(|game| {
             game.mode == mode
@@ -387,7 +387,7 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
     let mut output = Vec::new();
     if let Some(game) = context
         .state
-        .arkhub()
+        .arkhub
         .duels
         .lock()
         .expect("ArkHub duels")
@@ -422,7 +422,7 @@ pub(super) async fn dispatch(
     };
     let mut output = Vec::new();
     {
-        let mut duels = context.state.arkhub().duels.lock().expect("ArkHub duels");
+        let mut duels = context.state.arkhub.duels.lock().expect("ArkHub duels");
         if frame.sub_id == CANCEL_DUEL_REQ
             && session.play.multiplayer_id.is_none()
             && req.num(1) == session.play.multiplayer_mode
@@ -475,7 +475,7 @@ pub(super) async fn dispatch(
                 for peer in game.players.keys().filter(|peer| *peer != uid) {
                     context
                         .state
-                        .arkhub()
+                        .arkhub
                         .notify(peer, packet(ON_OTHER_PREPARE_CHANGE_NOTIFY, body.clone()));
                 }
             }

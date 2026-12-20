@@ -134,13 +134,13 @@ pub(in crate::rlv2) fn choice_cost(
 }
 
 fn knight_active(current: &Value) -> bool {
-    blackstream_mechanics::has_relic(current, KNIGHT) && !blackstream_mechanics::has_relic(current, KNIGHT_LOST)
+    has_relic(current, KNIGHT) && !has_relic(current, KNIGHT_LOST)
 }
 
 fn deeper_ending(current: &Value) -> Option<&'static str> {
-    if RESOLVE.iter().any(|id| blackstream_mechanics::has_relic(current, id)) {
+    if RESOLVE.iter().any(|id| has_relic(current, id)) {
         Some(ENDINGS[3])
-    } else if blackstream_mechanics::has_relic(current, HEART) {
+    } else if has_relic(current, HEART) {
         Some(ENDINGS[2])
     } else {
         None
@@ -199,14 +199,14 @@ pub(in crate::rlv2) fn prepare_floor(
             }
             scenes
         }
-        4 if blackstream_mechanics::has_relic(current, MEMORY) => {
+        4 if has_relic(current, MEMORY) => {
             vec![(RITUAL_SCENE, 3), (TRANSFORM_SCENE, 2)]
         }
         4 if knight_active(current) => vec![(HAS_KNIGHT_SCENE, 2)],
-        5 if blackstream_mechanics::has_relic(current, MEMORY) && deeper_ending(current).is_none() => {
+        5 if has_relic(current, MEMORY) && deeper_ending(current).is_none() => {
             vec![(TRANSFORM_SCENE, 2)]
         }
-        5 if blackstream_mechanics::has_relic(current, RESEARCH) => vec![(HEART_SCENE, 3), (SONG_SCENE, 2)],
+        5 if has_relic(current, RESEARCH) => vec![(HEART_SCENE, 3), (SONG_SCENE, 2)],
         _ => Vec::new(),
     };
     let Some(nodes) = generated["zones"][&zone_key]["nodes"].as_object_mut() else {
@@ -266,12 +266,12 @@ pub(in crate::rlv2) fn take_scene(
     let eligible = match scene {
         HAS_KNIGHT_SCENE => knight_active(current),
         HEART_SCENE => {
-            super::super::caerula_combat::light(current) >= 20 && blackstream_mechanics::has_relic(current, RESEARCH)
+            super::super::caerula_combat::light(current) >= 20 && has_relic(current, RESEARCH)
         }
-        SONG_SCENE => blackstream_mechanics::has_relic(current, HEART),
-        RITUAL_SCENE => blackstream_mechanics::has_relic(current, MEMORY),
+        SONG_SCENE => has_relic(current, HEART),
+        RITUAL_SCENE => has_relic(current, MEMORY),
         TRANSFORM_SCENE => {
-            blackstream_mechanics::has_relic(current, MEMORY) && deeper_ending(current).is_none()
+            has_relic(current, MEMORY) && deeper_ending(current).is_none()
         }
         _ => true,
     };

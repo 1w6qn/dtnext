@@ -8,10 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use dtnext_data::{Record, resources::sha256};
 use dtnext_plan_stream::Budget;
 use serde::Serialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const ASSUMPTION: &str = "在每个波次的每个片段内，每组假定选一项，并带出同包动作。包含空项；不预测客户端随机数、概率、刷新条件或特殊装置。";
 pub const MAX_CASES: u64 = 4096;
@@ -408,8 +405,7 @@ pub fn robust(
             if baseline {
                 focus = 0
             }
-            let s = Stage::load_variant(c, e, b, Some(focus))?;
-            let prep = Arc::new(crate::Prepared::new(s, b)?);
+            let prep = c.prepare(e, Some(focus), b)?;
             let seed = if baseline {
                 opts.seed
             } else {

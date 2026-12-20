@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::content::{Stage, ACTIVITY_TYPE};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 const RULES_FILE: &str = "activity-consumable-expiries";
@@ -150,7 +150,7 @@ pub(super) fn grant(
             }));
         } else {
             let granted =
-                state.grant_rewards_with_chars(package, now, std::slice::from_ref(reward))?;
+                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
             items.extend(granted.reward_items);
         }
     }

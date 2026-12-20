@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::rewards::RewardGrants;
-use crate::medal_events::{BattleMedalStats, MedalEvents};
+use crate::grant::grant_rewards_with_chars;
+use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -506,7 +506,8 @@ pub fn finish(
         )?;
     }
     if rank >= 2 || has_cloud_count {
-        outcome.medals = state.record_activity_battle_medals(
+        outcome.medals = crate::record_battle_stats(
+            state,
             package,
             now,
             battle.started_at,
@@ -519,7 +520,7 @@ pub fn finish(
                 total_heal: dtnext_rules_core::medal::stat_number(stats.get("totalHeal")).max(0),
                 deepsea_tech: None,
             },
-        )?;
+        )?.achieved;
     }
     let receipt = Receipt {
         battle,
@@ -581,7 +582,7 @@ pub fn claim(
         got.push(json!(key));
         milestones.push(key.to_owned());
     }
-    let items = state.grant_rewards_with_chars(package, now, &bundles)?.reward_items;
+    let items = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
     if !milestones.is_empty() {
         state.set_value(&path, Value::Array(got))?;
         crate::system_push::settle_activity_medals(state, package, now, id)?;

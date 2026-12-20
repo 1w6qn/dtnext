@@ -98,12 +98,6 @@ pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: 
     }
 }
 
-fn has_relic(current: &Value, id: &str) -> bool {
-    current["inventory"]["relic"]
-        .as_object()
-        .is_some_and(|relics| relics.values().any(|row| row["id"].as_str() == Some(id)))
-}
-
 pub(in crate::rlv2) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone: i64) -> Vec<Value> {
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let grade = grade(&current);

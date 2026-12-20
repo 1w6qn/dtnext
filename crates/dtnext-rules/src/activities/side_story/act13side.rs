@@ -5,7 +5,8 @@ mod content;
 mod daily;
 mod long_term;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
@@ -16,7 +17,7 @@ use serde_json::{json, Value};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::reset::game_day_key;
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 use self::content::Activity;
@@ -193,7 +194,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     let activity = content::load(package, id)?;
     prepare(state, package, &activity, now)?;
     long_term::refresh(state, &activity, now, None)?;
-    state.settle_activity_medals(package, now, ActivityScope::Act13Side)?;
+    settle_activity_medals(state, package, now, ActivityScope::Act13Side)?;
     Ok(())
 }
 
@@ -274,7 +275,7 @@ pub fn apply(
             json!({})
         }
     };
-    state.settle_activity_medals(package, now, ActivityScope::Act13Side)?;
+    settle_activity_medals(state, package, now, ActivityScope::Act13Side)?;
     Ok(result)
 }
 
@@ -346,7 +347,7 @@ fn give_rewards(
         );
     }
     Ok((
-        state.grant_rewards_with_chars(package, now, &items)?.reward_items,
+        grant_rewards_with_chars(state, package, now, &items)?.reward_items,
         [before, after],
     ))
 }

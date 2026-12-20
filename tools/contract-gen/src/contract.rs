@@ -446,8 +446,7 @@ impl FieldTy {
             return base;
         }
         match self {
-            Self::Str | Self::StrOrNumber | Self::StrOrInteger => "Option<String>",
-            Self::NullableStr => "Option<String>",
+            Self::Str | Self::NullableStr | Self::StrOrNumber | Self::StrOrInteger => "Option<String>",
             Self::I64 => "Option<i64>",
             Self::I64List => "Option<Vec<i64>>",
             Self::StringList => "Option<Vec<String>>",
@@ -485,9 +484,8 @@ impl FieldTy {
     }
     fn accessor(self, required: bool) -> &'static str {
         match (self, required) {
-            (Self::Str, false) => "string",
+            (Self::Str | Self::NullableStr, false) => "string",
             (Self::Str, true) => "required_string",
-            (Self::NullableStr, false) => "nullable_string",
             (Self::NullableStr, true) => "required_nullable_string",
             (Self::StrOrInteger, false) => "string_or_integer",
             (Self::StrOrInteger, true) => "required_string_or_integer",

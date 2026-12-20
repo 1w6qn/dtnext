@@ -3,7 +3,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 pub(in crate::activities) struct Milestone {
@@ -43,7 +43,7 @@ pub(in crate::activities) fn grant_reached(
         rewards.extend(resolve_reward(state, &row.reward)?);
         milestone_list.push(row.id);
     }
-    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if !milestone_list.is_empty() {
         got.extend(milestone_list.iter().cloned());
         state.set_value(got_path, json!(got))?;

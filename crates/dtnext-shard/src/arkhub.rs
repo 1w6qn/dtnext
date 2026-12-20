@@ -340,7 +340,7 @@ impl ShardWorker {
         self.store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("画像存储需要分片持久化"))?
-            .save_player_and_aux_durable(uid, &mut state, (format!("{PIXELS}{id}"), encode(row)?))
+            .save_player_and_aux_durable(uid, &mut state, &[(format!("{PIXELS}{id}"), encode(row)?)])
             .map_err(anyhow_to_shard)?;
         self.players
             .get_mut(uid)

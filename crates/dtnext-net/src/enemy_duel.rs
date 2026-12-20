@@ -273,16 +273,16 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 });
             }
             _ = tick.tick() => {
-                for outcome in state.enemy_duel().tick(clock.server_time_seconds()) {
+                for outcome in state.enemy_duel.tick(clock.server_time_seconds()) {
                     let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
-                        state.enemy_duel().complete_outcome(&outcome.room_id, &outcome.scene_id, &outcome.uid, false);
+                        state.enemy_duel.complete_outcome(&outcome.room_id, &outcome.scene_id, &outcome.uid, false);
                         continue;
                     };
                     let state = Arc::clone(&state);
                     tasks.spawn(async move {
                         let _permit = permit;
                         let response = record_outcome(&state, clock.server_time_seconds(), &outcome.uid, outcome.data).await;
-                        state.enemy_duel().complete_outcome(
+                        state.enemy_duel.complete_outcome(
                             &outcome.room_id,
                             &outcome.scene_id,
                             &outcome.uid,
@@ -303,7 +303,7 @@ pub(crate) async fn record_outcome(
     data: Value,
 ) -> Option<dtnext_shard::ShardResult> {
     let request = state
-        .handle_for(uid)
+        .router.handle_for(uid)
         .execute(uid, now, EnemyDuelCommand {
             action: "recordMulti".to_owned(),
             args: data,
@@ -372,7 +372,7 @@ async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
                     team_id,
                     token,
                 } => {
-                    if let Some(room) = state.enemy_duel().room(&team_id) {
+                    if let Some(room) = state.enemy_duel.room(&team_id) {
                         if lock(&room).attach_team(&uid, &token, id, outgoing.clone()) {
                             set_session(&mut session, id, room, uid, false);
                             continue;
@@ -389,7 +389,7 @@ async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
                     scene_id,
                     token,
                 } => {
-                    if let Some(room) = state.enemy_duel().scene(&scene_id) {
+                    if let Some(room) = state.enemy_duel.scene(&scene_id) {
                         if lock(&room).attach_scene(&uid, &scene_id, &token, id, outgoing.clone()) {
                             set_session(&mut session, id, room, uid, true);
                             continue;
@@ -420,12 +420,9 @@ async fn connection(stream: TcpStream, state: &ServerState) -> io::Result<()> {
     let sender = async {
         while let Some(message) = messages.recv().await {
             let frame = message.encode()?;
-            time::timeout(
-                Duration::from_secs(5),
-                codec::write_frame(&mut writer, &frame),
-            )
-            .await
-            .map_err(io::Error::other)??;
+            time::timeout(Duration::from_secs(5), frame.write_to(&mut writer))
+                .await
+                .map_err(io::Error::other)??;
         }
         Ok(())
     };

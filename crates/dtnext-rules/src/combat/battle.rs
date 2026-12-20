@@ -31,6 +31,7 @@ pub use start::{
 };
 pub(crate) use start::start_interlock;
 use start::{ApMode, battle_fee, quest_start};
+pub(crate) use replay::retire_replay;
 pub use replay::{BATTLE_REPLAYS, LAST_BATTLE, load_battle_replay, replay_stage_for_battle, save_battle_replay};
 
 pub(crate) mod activity;

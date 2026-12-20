@@ -15,8 +15,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::activities::shared::rewards::ActivityRewards;
-use crate::rewards::RewardGrants;
+use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::RuleError;
 
 const RAP_STAGE: &str = "act17d7_01";
@@ -400,13 +399,13 @@ pub(crate) fn grant(
         })
         .cloned()
         .collect();
-    let mut outcome = state.grant_rewards_with_chars(package, now, &normal)?.reward_items;
+    let mut outcome = grant_rewards_with_chars(state, package, now, &normal)?.reward_items;
     // voucher_ulika 首获即入职，须先于同批 FAVOR_ADD_ITEM 发放。后续文件夹留供 boostPotential 消耗。
     for reward in rewards
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")
     {
-        outcome.push(state.grant_activity_potential(package, now, reward,
+        outcome.push(grant_activity_potential(state, package, now, reward,
         )?);
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {

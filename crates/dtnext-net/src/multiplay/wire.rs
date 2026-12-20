@@ -9,7 +9,7 @@ use dtnext_rules::multiplay::Squad;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::AsyncRead;
 
 use crate::autochess::codec::{self, Reader, Writer};
 
@@ -194,28 +194,10 @@ pub(super) async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Opt
         .transpose()
 }
 
-pub(super) async fn write<W: AsyncWrite + Unpin>(writer: &mut W, frame: &Frame) -> io::Result<()> {
-    codec::write_frame(writer, frame.message_id, &frame.body).await
-}
-
-pub(super) fn empty(message_id: u32) -> Frame {
-    Frame {
-        message_id,
-        body: Vec::new(),
-    }
-}
-
 pub(super) fn heartbeat(body: Vec<u8>) -> Frame {
     Frame {
         message_id: 2,
         body,
-    }
-}
-
-fn frame(message_id: u32, output: Writer) -> Frame {
-    Frame {
-        message_id,
-        body: output.into_inner(),
     }
 }
 
@@ -256,14 +238,14 @@ pub(super) struct TeamStatus<'a> {
 pub(super) fn team_join(code: i32, reason: &str) -> io::Result<Frame> {
     let mut output = Writer::new();
     output.write_i32(code).write_string2(reason)?;
-    Ok(frame(602, output))
+    Ok(output.into_frame(602))
 }
 
 pub(super) fn team_start(code: u32, scene: &SceneInfo<'_>) -> io::Result<Frame> {
     let mut output = Writer::new();
     output.write_u32(code);
     scene.write(&mut output)?;
-    Ok(frame(610, output))
+    Ok(output.into_frame(610))
 }
 
 /// TeamStatusRet.OnRead 0x1b8e258 and PlayerStatus.Read 0x1b8c750.
@@ -284,7 +266,7 @@ pub(super) fn team_status(status: &TeamStatus<'_>) -> io::Result<Frame> {
             Ok(())
         })?;
     status.scene.write(&mut output)?;
-    Ok(frame(612, output))
+    Ok(output.into_frame(612))
 }
 
 pub(super) fn chat(uid: &str, operation: i8, param: i32) -> io::Result<Frame> {
@@ -293,13 +275,13 @@ pub(super) fn chat(uid: &str, operation: i8, param: i32) -> io::Result<Frame> {
         .write_string2(uid)?
         .write_i8(operation)
         .write_i32(param);
-    Ok(frame(616, output))
+    Ok(output.into_frame(616))
 }
 
 pub(super) fn kick(operation: i8) -> Frame {
     let mut output = Writer::new();
     output.write_i8(operation);
-    frame(618, output)
+    output.into_frame(618)
 }
 
 #[derive(Serialize)]
@@ -366,25 +348,25 @@ pub(super) fn scene_join(status: &SceneStatus<'_>) -> io::Result<Frame> {
             output.write_string2(user.uid)?.write_i32(user.position);
             Ok(())
         })?;
-    Ok(frame(102, output))
+    Ok(output.into_frame(102))
 }
 
 pub(super) fn scene_end(reason: u32) -> Frame {
     let mut output = Writer::new();
     output.write_u32(reason);
-    frame(106, output)
+    output.into_frame(106)
 }
 
 pub(super) fn player_status(uid: &str, status: i8) -> io::Result<Frame> {
     let mut output = Writer::new();
     output.write_string2(uid)?.write_i8(status);
-    Ok(frame(216, output))
+    Ok(output.into_frame(216))
 }
 
 pub(super) fn pause(uid: &str, operation: i8) -> io::Result<Frame> {
     let mut output = Writer::new();
     output.write_string2(uid)?.write_i8(operation);
-    Ok(frame(212, output))
+    Ok(output.into_frame(212))
 }
 
 pub(super) fn mark(uid: &str, operation: i8, row: i32, col: i32) -> io::Result<Frame> {
@@ -394,7 +376,7 @@ pub(super) fn mark(uid: &str, operation: i8, row: i32, col: i32) -> io::Result<F
         .write_i8(operation)
         .write_i32(row)
         .write_i32(col);
-    Ok(frame(214, output))
+    Ok(output.into_frame(214))
 }
 
 /// StepData.ReadFrom 0x1b90068 places the check sequence and pause after the actions.
@@ -415,7 +397,7 @@ pub(super) fn step(
         })?
         .write_i32(check_seq)
         .write_u8(pause);
-    Ok(frame(204, output))
+    Ok(output.into_frame(204))
 }
 
 pub(super) fn history(steps: &[Frame]) -> io::Result<Frame> {
@@ -424,13 +406,13 @@ pub(super) fn history(steps: &[Frame]) -> io::Result<Frame> {
         output.write_bytes(&step.body);
         Ok(())
     })?;
-    Ok(frame(210, output))
+    Ok(output.into_frame(210))
 }
 
 pub(super) fn check(fail_sequence: i32) -> Frame {
     let mut output = Writer::new();
     output.write_i32(fail_sequence);
-    frame(206, output)
+    output.into_frame(206)
 }
 
 pub(super) fn settle(result: u8, has_settle: bool, start: i32, end: i32) -> Frame {
@@ -440,7 +422,7 @@ pub(super) fn settle(result: u8, has_settle: bool, start: i32, end: i32) -> Fram
         .write_bool(has_settle)
         .write_i32(start)
         .write_i32(end);
-    frame(208, output)
+    output.into_frame(208)
 }
 
 fn invalid_data(message: &'static str) -> io::Error {

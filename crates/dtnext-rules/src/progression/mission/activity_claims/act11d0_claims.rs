@@ -65,7 +65,7 @@ pub(super) fn claim(
     grant_mission_rewards(state, pkg, now, &rewards, out, ACTIVITY_MISSION_TYPE)?;
     mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     complete_rewardless_activity_group(state, &meta.mission_group, group)?;
-    crate::medal_progress::settle_wolumonde_medals(state, pkg, now)?;
+    settle_activity_medals(state, pkg, now, ActivityScope::Wolumonde)?;
     out.changed = true;
     Ok(())
 }

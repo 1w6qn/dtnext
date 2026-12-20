@@ -6,15 +6,6 @@ use crate::RuleError;
 use dtnext_rules_core::mission::BattleMissionCtx;
 use dtnext_rules_core::report::{decrypt_battle_data, report_fields};
 
-pub(crate) trait BattleMissions {
-    fn advance_event_missions(
-        &mut self,
-        pkg: &Package,
-        now: i64,
-        ctx: &BattleMissionCtx,
-    ) -> Result<(), RuleError>;
-}
-
 pub mod act11d0;
 pub mod act12d6;
 pub mod act13d5;
@@ -47,7 +38,8 @@ fn advance_battle_missions(
     kills: i64,
     has_assist: bool,
 ) -> Result<(), RuleError> {
-    state.advance_event_missions(
+    crate::mission::on_battle_finish(
+        state,
         package,
         now,
         &BattleMissionCtx {
@@ -58,5 +50,6 @@ fn advance_battle_missions(
             complete_times: 1,
             ..Default::default()
         },
-    )
+    )?;
+    Ok(())
 }

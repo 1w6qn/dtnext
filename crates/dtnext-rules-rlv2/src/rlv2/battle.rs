@@ -1587,8 +1587,9 @@ fn battle_finish_inner(
             let unlocked = (theme == "rogue_6")
                 .then(|| super::development::run_unlocked(state))
                 .flatten();
-            let mut exp_bonus =
-                super::development::display_values(pkg, unlocked.as_ref(), "display_exp");
+            let mut exp_bonus: Vec<_> = super::development::theme_display_values(
+                pkg, "rogue_6", unlocked.as_ref(), "display_exp",
+            ).collect();
             if theme == "rogue_1" {
                 exp_bonus.push(super::development::phantom_display_total(state, pkg, "display_exp"));
                 if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1851,7 +1852,7 @@ fn battle_finish_inner(
                     if let Some(current) = state.get(&["rlv2", "current"]) {
                         let hunt_mark = super::blackstream_relics::HUNT_MARK;
                         if snapshot["huntMark"].as_bool() == Some(true)
-                            && !super::blackstream_mechanics::has_relic(&current, hunt_mark)
+                            && !has_relic(&current, hunt_mark)
                         {
                             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
                         }

@@ -7,7 +7,6 @@ use dtnext_rules_core::reward::merge_item;
 use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
-use crate::account_events::AccountProgress;
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
 use crate::{GrantedItem, RuleError};
@@ -278,7 +277,7 @@ fn grant_char_inner(
             state.set_i64(&["dexNav", "character", char_id, "classicCount"], 1)?;
         }
         create_char(state, package, now, inst_id, char_id)?;
-        state.char_created(package, now, char_id)?;
+        crate::progression::account::char_created(state, package, now, char_id)?;
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
         if let Some(receipt) = &festival {
             push_festival_certificates(
@@ -434,7 +433,7 @@ fn grant_char_inner(
     };
 
     if is_new {
-        state.char_collected(package, char_id)?;
+        crate::mission_progress::on_gain_team_char(state, package, char_id)?;
     }
 
     Ok(CharGetOutcome {

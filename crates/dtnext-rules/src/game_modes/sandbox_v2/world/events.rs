@@ -537,7 +537,7 @@ fn refresh_events(ctx: &mut Context<'_>, from_day: i64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn battle_story(
+pub(in super::super) fn battle_story(
     ctx: &mut Context<'_>,
     node_id: &str,
     npc_output: &Value,

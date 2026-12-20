@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 use content::{active_stage, Activity, TYPE};
+pub(crate) use settle::rank_progress;
 use settle::ResultData;
 
 pub use content::{Mode, ModeKind};
@@ -46,10 +47,6 @@ struct Scene {
 
 pub fn is_activity(package: &Package, activity_id: &str) -> bool {
     content::basic(package, activity_id).is_some()
-}
-
-pub(crate) fn rank_progress(state: &mut PlayerState, activity_id: &str, limit: i64) -> Option<i64> {
-    settle::rank_progress(state, activity_id, limit)
 }
 
 pub fn refresh(
@@ -490,7 +487,7 @@ fn claim(
         .filter(|row| eligible(row) && id.is_none_or(|id| row.id == id) && !got.contains(&row.id))
         .map(|row| (row.id, row.reward))
         .unzip();
-    let items = state.grant_rewards_with_chars(package, now, &rewards)?.reward_items;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
     if !ids.is_empty() {
         got.extend(ids.iter().cloned());
         state.set_value(&path, json!(got))?;

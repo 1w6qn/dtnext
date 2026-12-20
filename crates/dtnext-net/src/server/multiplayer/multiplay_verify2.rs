@@ -6,7 +6,7 @@ use dtnext_shard::player_ops::multiplay::MultiplayVerify2;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable};
+use crate::server::{PostContext, bad_request, json_value, send_to_shard, service_unavailable};
 use crate::multiplay_v3::BattleStart;
 
 pub(crate) async fn get_info(
@@ -115,7 +115,7 @@ pub(crate) async fn battle_start(
     let uid = ctx.uid.as_str();
     let args = ctx
         .state
-        .multiplay_v3()
+        .multiplay_v3
         .start_battle(uid, &request.activity_id, &request.scene_id)
         .map_or_else(
             || json!({"activityId":request.activity_id,"sceneId":request.scene_id}),
@@ -139,14 +139,14 @@ pub(crate) async fn battle_finish(
     let mut args = json!({"activityId":request.activity_id});
     if let Some(finish) = ctx
         .state
-        .multiplay_v3()
+        .multiplay_v3
         .finish_battle(uid, &request.activity_id)
     {
         args = battle_args(&request.activity_id, &finish.battle);
         args["outcome"] = finish.outcome;
         args["isFriend"] = json!(
             state
-                .social()
+                .social
                 .read(|social| social.has_friend(uid, &finish.battle.partner_uid))
         );
     }
@@ -175,7 +175,7 @@ pub(crate) async fn report(
 async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> PlayerResponse {
     let state = ctx.state.as_ref();
     let uid = ctx.uid.as_str();
-    let gateway = state.multiplay_v3();
+    let gateway = &state.multiplay_v3;
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
         let Some(address) = gateway.address(ctx.host) else {
             return service_unavailable();
@@ -228,7 +228,7 @@ async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> 
     if action != Action::QueryMatch {
         response["playerDataDelta"] = fields["playerDataDelta"].clone();
     }
-    json_ok(response.to_string().into_bytes())
+    json_value(response)
 }
 
 pub(crate) fn battle_args(activity: &str, battle: &BattleStart) -> Value {

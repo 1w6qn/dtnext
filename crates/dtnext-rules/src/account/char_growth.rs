@@ -10,7 +10,7 @@ use dtnext_rules_core::special_operator::is_special_operator;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::account_events::{AccountProgress, CharGrowth};
+use crate::progression::account::{record_char_growth, CharGrowth};
 use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
 use crate::RuleError;
@@ -573,7 +573,7 @@ pub fn upgrade_char(
         set_char_value(state, char_inst_id, "exp", json!(exp))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    state.record_char_growth(package, now, char_inst_id, CharGrowth::Training {
+    record_char_growth(state, package, now, char_inst_id, CharGrowth::Training {
         exp: exp_total - remaining,
         gold,
         previous_level: level_changed.then_some(previous_level),
@@ -660,7 +660,7 @@ pub fn evolve_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    state.record_char_growth(package, now, char_inst_id, CharGrowth::Evolve {
+    record_char_growth(state, package, now, char_inst_id, CharGrowth::Evolve {
         previous: current_phase,
         phase: dest_evolve_phase,
         gold: Some(gold),
@@ -743,7 +743,7 @@ pub fn evolve_char_use_item(
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    state.record_char_growth(package, now, char_inst_id, CharGrowth::Evolve {
+    record_char_growth(state, package, now, char_inst_id, CharGrowth::Evolve {
         previous: phase,
         phase: 2,
         gold: None,
@@ -785,7 +785,7 @@ pub fn upgrade_char_level_max_use_item(
     dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
-    state.record_char_growth(package, now, char_inst_id, CharGrowth::MaxLevelVoucher {
+    record_char_growth(state, package, now, char_inst_id, CharGrowth::MaxLevelVoucher {
         previous: char_i64(&char, "level").unwrap_or(1),
     })?;
     Ok(GrowthOutcome::done(char_inst_id))

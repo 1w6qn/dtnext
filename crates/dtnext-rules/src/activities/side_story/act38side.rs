@@ -3,7 +3,9 @@ mod content;
 mod progress;
 pub mod workshop;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::missions::StageMissionActivity;
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::sidestory::stage_cleared as passed;
 
 pub use battle::stage_belongs;
@@ -22,7 +24,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::activities::shared::rewards::ActivityRewards;
+use crate::grant::grant_activity_rewards;
 use crate::{GrantedItem, PlayerEdit, RuleError};
 
 use content::{Activity, Plates};
@@ -244,7 +246,7 @@ pub fn refresh(
         FireworkProgress::new(state, &activity.id).initialize(&activity.puzzles, now, unlocked)?;
     }
     seed_stage_entries(state, package, now)?;
-    crate::activities::missions::refresh_firework_missions(state, package, now)?;
+    StageMissionActivity::Firework.refresh(state, package, now)?;
     if unlocked && workshop::available(state, package, now) {
         if cleared_stage.is_some() {
             return workshop::refresh(state, package);
@@ -373,7 +375,8 @@ pub fn complete_puzzle(
     if FireworkProgress::new(state, &activity.id).is_complete(puzzle) {
         return Ok(Vec::new());
     }
-    let granted = state.grant_activity_rewards(
+    let granted = grant_activity_rewards(
+        state,
         package,
         now,
         &activity.id,
@@ -381,7 +384,7 @@ pub fn complete_puzzle(
         None,
     )?;
     FireworkProgress::new(state, &activity.id).complete(puzzle)?;
-    state.settle_activity_medals(package, now, ActivityScope::Firework)?;
+    settle_activity_medals(state, package, now, ActivityScope::Firework)?;
     Ok(granted)
 }
 

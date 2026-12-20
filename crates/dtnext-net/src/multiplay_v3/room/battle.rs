@@ -377,7 +377,7 @@ impl Scene {
         match msg {
             Message::Ready => {
                 self.players.get_mut(uid).unwrap().ready = true;
-                self.players[uid].send(wire::empty(104))?;
+                self.players[uid].send(Frame::empty(104))?;
                 if !started
                     && self
                         .players
@@ -409,7 +409,7 @@ impl Scene {
                     }
                     player.pending.push(movement);
                 }
-                player.send(wire::empty(112))?;
+                player.send(Frame::empty(112))?;
             }
             Message::Check(seq, checksum, hp) if started && seq >= 0 => {
                 if let Some((first, previous, old_hp)) = self.checksums.get(&seq) {
@@ -417,7 +417,7 @@ impl Scene {
                         if *previous != checksum || *old_hp != hp {
                             let mut out = Writer::new();
                             out.write_i32(seq);
-                            self.broadcast(wire::frame(116, out));
+                            self.broadcast(out.into_frame(116));
                             self.close(5, now);
                             return Ok(());
                         }
@@ -437,7 +437,7 @@ impl Scene {
             Message::Verify2Mark(op, row, col) if started => {
                 let mut out = Writer::new();
                 out.write_string2(uid)?.write_u8(op).write_i32(row).write_i32(col);
-                self.broadcast(wire::frame(120, out));
+                self.broadcast(out.into_frame(120));
             }
             Message::Pause(action) if started => self.pause(uid, action)?,
             Message::Status => {
@@ -451,7 +451,7 @@ impl Scene {
             }
             Message::Quit => {
                 self.withdrawn = Some(uid.to_owned());
-                player.send(wire::empty(106))?;
+                player.send(Frame::empty(106))?;
                 self.broadcast(wire::uid_number(216, uid, 1)?);
                 self.close(3, now);
             }

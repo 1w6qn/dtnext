@@ -3,7 +3,8 @@
 mod content;
 mod drops;
 
-use crate::activities::shared::medals::{ActivityMedals, ActivityScope};
+use crate::activities::shared::medals::ActivityScope;
+use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::rewards::RewardGrants;
+use crate::grant::grant_rewards_with_chars;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) use drops::adjust_drops;
@@ -300,7 +301,7 @@ pub fn settle(
     if prev_state < ADVANCED_FINISHED && next_state == ADVANCED_FINISHED {
         bundles.extend_from_slice(&paper.advanced_rewards);
     }
-    let rewards = state.grant_rewards_with_chars(package, now, &bundles)?.reward_items;
+    let rewards = grant_rewards_with_chars(state, package, now, &bundles)?.reward_items;
     if prev_state < BASE_FINISHED || score > prev_score {
         state.set_value(
             &path,
@@ -314,7 +315,7 @@ pub fn settle(
     } else if next_state != prev_state {
         state.set_i64(&state_path, next_state)?;
     }
-    state.settle_activity_medals(package, now, ActivityScope::Newspaper(activity_id))?;
+    settle_activity_medals(state, package, now, ActivityScope::Newspaper(activity_id))?;
     Ok(Settlement {
         rewards,
         score,

@@ -188,16 +188,27 @@ impl Checks {
             }
             contract(&args)?;
         }
-        let check = || -> Result<Command> {
-            let mut cmd = cargo()?;
+        let check = |manifest: Option<&str>| -> Result<Command> {
+            let host = manifest == Some("tools/xtask/Cargo.toml");
+            let mut cmd = if host {
+                Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            } else {
+                cargo()?
+            };
             cmd.arg("check");
+            if host {
+                cmd.arg("--locked");
+            }
             if offline {
                 cmd.arg("--offline");
+            }
+            if let Some(path) = manifest {
+                cmd.arg("--manifest-path").arg(path);
             }
             Ok(cmd)
         };
         if self.workspace || !self.packages.is_empty() {
-            let mut cmd = check()?;
+            let mut cmd = check(None)?;
             if self.workspace {
                 cmd.arg("--workspace");
             } else {
@@ -208,17 +219,7 @@ impl Checks {
             execute(&mut cmd, plan)?;
         }
         for manifest in &self.manifests {
-            let mut cmd = if manifest == "tools/xtask/Cargo.toml" {
-                let mut cmd = crate::host_cargo();
-                cmd.args(["check", "--locked"]);
-                if offline {
-                    cmd.arg("--offline");
-                }
-                cmd
-            } else {
-                check()?
-            };
-            execute(cmd.arg("--manifest-path").arg(manifest), plan)?;
+            execute(&mut check(Some(manifest))?, plan)?;
         }
         if self.gui {
             gui::check(offline, plan)?;

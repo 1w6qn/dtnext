@@ -3,19 +3,15 @@
 use dtnext_shard::player_ops::rlv2::Rlv2Command;
 use dtnext_shard::player_ops;
 
+use crate::bindings::PlayerResponse;
 use super::{
     ServerState, bad_request, json_ok, send_to_shard, service_unavailable,
     shard_reply,
 };
-use bytes::Bytes;
-use http::Response;
-use http_body_util::Full;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
-
-type Reply = Response<Full<Bytes>>;
 
 #[derive(Default)]
 pub(crate) struct AssistRefresh(Mutex<BTreeMap<String, CachedRefresh>>);
@@ -100,7 +96,7 @@ pub(super) async fn ticket_list(
     status: u16,
     ticket_index: String,
     profession: String,
-) -> Reply {
+) -> PlayerResponse {
     let Some(index) = PLAYABLE_PROFESSIONS.iter().position(|name| *name == profession) else {
         return bad_request();
     };
@@ -125,7 +121,7 @@ pub(super) async fn quest_list(
     profession: &str,
     squad_id: Option<String>,
     ask_refresh: bool,
-) -> Reply {
+) -> PlayerResponse {
     if !PLAYABLE_PROFESSIONS.contains(&profession) {
         return bad_request();
     }
@@ -281,9 +277,9 @@ async fn providers(
     now: i64,
     rotation: usize,
     ticket: bool,
-) -> Result<Vec<Value>, Reply> {
-    let registered = state.registered_social_ids().ok_or_else(service_unavailable)?;
-    let candidates = state.social().read(|social| {
+) -> Result<Vec<Value>, PlayerResponse> {
+    let registered = state.router.registered_social_ids().ok_or_else(service_unavailable)?;
+    let candidates = state.social.read(|social| {
         let friends = social.friends(uid);
         let excluded = friends.iter().map(|friend| friend.uid.as_str())
             .chain(std::iter::once(uid));

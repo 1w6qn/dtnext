@@ -517,7 +517,7 @@ pub(super) fn apply(
     }))
 }
 
-pub(super) fn rank_progress(state: &mut PlayerState, id: &str, limit: i64) -> Option<i64> {
+pub(crate) fn rank_progress(state: &mut PlayerState, id: &str, limit: i64) -> Option<i64> {
     if limit < 1 {
         return None;
     }
