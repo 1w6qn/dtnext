@@ -3145,10 +3145,133 @@ fn help_wave_preserves_leak_ordinal_for_each_seat_role() {
     }
 }
 
+/// Base table evidence only: these frames do not include skills, gear,
+/// potential, cultivation, or combat effects, and do not imply a hit time.
+#[cfg(feature = "stronghold-npc-lab")]
+#[derive(Debug)]
+pub struct LabFighterBase {
+    pub chess_id: String,
+    pub character_id: String,
+    pub template_id: Option<String>,
+    pub phase: u8,
+    pub level: u16,
+    pub skill_index: u8,
+    pub skill_level: u8,
+    pub potential_rank: u8,
+    pub module_id: Option<String>,
+    pub module_level: u8,
+    pub cultivation: Option<String>,
+    pub lower: LabBaseFrame,
+    pub upper: LabBaseFrame,
+}
+
+#[cfg(feature = "stronghold-npc-lab")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabBaseFrame {
+    pub level: u16,
+    pub attack: u32,
+    pub max_hp: u32,
+    pub block: u8,
+    pub base_attack_interval: f32,
+}
+
 // A bounded opening planner for the disabled independent-seat experiment.
 // Invoke only on a test room, where the caller has identified a separate AI seat.
 #[cfg(feature = "stronghold-npc-lab")]
 impl Room {
+    /// Look up release base frames for the actual deployed AI instance.
+    /// Unevaluated loadout is explicit; callers cannot pass this as damage.
+    pub fn lab_deployed_fighter_base(
+        &self,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+        instance: i32,
+    ) -> Option<LabFighterBase> {
+        use super::super::chess_pool::{definition, ordinal};
+
+        let seat = self.seats.get(self.index(uid).ok()?)?;
+        if uid == self.owner_uid || !seat.alive() || self.phase != RoomPhase::Preparation
+            || data.is_legacy()
+        {
+            return None;
+        }
+        let economy = &seat.run.economy;
+        let unit = economy.characters.get(&instance)?;
+        let position = economy.positions.get(&instance)?;
+        if !economy.board_cells.battlefield.contains(&position.position) {
+            return None;
+        }
+        let season = self.template().season(data).ok()?;
+        let chess_id = &unit.chess_id;
+        let normal = season["chessNormalIdLookupDict"][chess_id]
+            .as_str().unwrap_or(chess_id);
+        if !season["charShopChessDatas"][normal].is_object()
+            || !season["diyChessDict"][normal].is_null()
+        {
+            return None;
+        }
+        let slot = &seat.run.squad[normal];
+        if !slot["assistInfo"].is_null() || slot["diyBackupChessId"].as_str()? != "" {
+            return None;
+        }
+        let status = &season["charChessDataDict"][chess_id]["status"];
+        let phase = u8::try_from(ordinal(&status["evolvePhase"], "PHASE_")?).ok()?;
+        let level = u16::try_from(status["charLevel"].as_u64()?).ok()?;
+        let character = slot["charId"].as_str()?;
+        let template = slot["tmplId"].as_str()?;
+        let phase_row = definition(package, character, template)?
+            .list("Phases")?.table(usize::from(phase))?;
+
+        let mut lower: Option<LabBaseFrame> = None;
+        let mut upper = None;
+        let mut previous = 0;
+        for frame in phase_row.records("AttributesKeyFrames") {
+            let frame_level = u16::try_from(frame.i64("Level")?).ok()?;
+            if frame_level <= previous {
+                return None;
+            }
+            previous = frame_level;
+            let fields = frame.table("Data")?;
+            let interval = fields.f32("BaseAttackTime")?;
+            if !interval.is_finite() || interval <= 0.0 {
+                return None;
+            }
+            let sample = LabBaseFrame {
+                level: frame_level,
+                attack: u32::try_from(fields.i64("Atk")?).ok()?,
+                max_hp: u32::try_from(fields.i64("MaxHp")?).ok()?,
+                block: u8::try_from(fields.i64("BlockCnt")?).ok()?,
+                base_attack_interval: interval,
+            };
+            if frame_level <= level {
+                lower = Some(sample);
+            }
+            if frame_level >= level {
+                upper = Some(sample);
+                break;
+            }
+        }
+
+        let nonempty = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+        let byte = |value: &Value| u8::try_from(value.as_u64()?).ok();
+        Some(LabFighterBase {
+            chess_id: chess_id.clone(),
+            character_id: character.to_owned(),
+            template_id: nonempty(template),
+            phase,
+            level,
+            skill_index: byte(&slot["skillIndex"])?,
+            skill_level: byte(&status["skillLevel"])?,
+            potential_rank: byte(&slot["potentialRank"])?,
+            module_id: nonempty(slot["currentEquip"].as_str()?),
+            module_level: byte(&status["equipLevel"])?,
+            cultivation: nonempty(slot["cultivateEffect"].as_str()?),
+            lower: lower?,
+            upper: upper?,
+        })
+    }
+
     pub fn lab_prepare_opening_piece(
         &mut self,
         state: &mut PlayerState,
@@ -3290,6 +3413,21 @@ fn independent_opening_piece_uses_room_rules() {
     assert_eq!(bot.deployment_count(), 1);
     assert_eq!(serde_json::to_value(&room.seats[0]).unwrap(), human);
     let normal = season["chessNormalIdLookupDict"][&unit.chess_id].as_str().unwrap_or(&unit.chess_id);
+    assert!(room.lab_deployed_fighter_base(&package, &data, "fixture-human", unit.inst_id).is_none());
+    assert!(room.lab_deployed_fighter_base(&package, &data, "fixture-npc", i32::MAX).is_none());
+    let base = room.lab_deployed_fighter_base(&package, &data, "fixture-npc", unit.inst_id).unwrap();
+    assert_eq!(base.chess_id, unit.chess_id);
+    let slot = &room.seats[1].run.squad[normal];
+    assert_eq!(base.character_id, slot["charId"].as_str().unwrap());
+    assert_eq!(base.template_id.as_deref(), None);
+    assert_eq!((base.phase, base.level, base.skill_index, base.skill_level), (1, 55, 0, 4));
+    assert_eq!((base.potential_rank, base.cultivation.as_deref()), (0, None));
+    assert_eq!(base.module_id.as_deref(), Some(slot["currentEquip"].as_str().unwrap()));
+    assert_eq!(base.module_level, 0);
+    assert_eq!((base.lower.level, base.lower.attack, base.lower.block), (1, 407, 2));
+    assert_eq!((base.upper.level, base.upper.attack, base.upper.block), (70, 551, 2));
+    assert!(base.upper.max_hp > base.lower.max_hp);
+    assert!(base.lower.base_attack_interval > 0.0);
     Room::refresh_character_stock(&mut room.seats, 0, season);
     assert_eq!(room.seats[0].run.economy.shared_character_copies().get(normal), Some(&1));
     assert_eq!(serde_json::to_value(&room.seats[0]).unwrap(), human);
