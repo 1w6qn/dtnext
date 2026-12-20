@@ -35,7 +35,7 @@ const FINISHED_TTL_SECONDS: i64 = 24 * 60 * 60;
 // 规程公开规则未给出连续挂机的确切回合数，本服按三个完整休整期判定。
 const IDLE_ROUNDS: u8 = 3;
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum RoomPhase {
     Building,
@@ -49,6 +49,32 @@ enum RoomPhase {
     Battle,
     HelpBattle,
     Finished,
+}
+
+/// Static labels only, even if the validator later returns a dynamic message.
+fn finish_report_rejection_stage(error: &RuleError) -> &'static str {
+    match error.message() {
+        "卫戍协议战斗尚未开始" => "not_started",
+        "卫戍协议战报解密失败" => "decode",
+        "卫戍协议战报校验失败" => "validation",
+        _ => "unknown",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cooperative_finish_diagnostic_uses_only_static_labels() {
+    for (message, label) in [
+        ("卫戍协议战斗尚未开始", "not_started"),
+        ("卫戍协议战报解密失败", "decode"),
+        ("卫戍协议战报校验失败", "validation"),
+        ("untrusted diagnostic detail", "unknown"),
+    ] {
+        let error = RuleError::bad_request(message);
+        assert_eq!(finish_report_rejection_stage(&error), label);
+        assert_eq!(error.message(), message);
+        assert_eq!(error.status(), 400);
+    }
 }
 
 impl RoomPhase {
@@ -2601,6 +2627,10 @@ impl Room {
         let index = self.index(uid)?;
         let run = &mut self.seats[index].run;
         if self.phase.is_lobby() || text(args, "sceneId") != run.scene_id {
+            if action == "multiBattleFinish" {
+                tracing::warn!(round = run.round, phase = ?self.phase, reason = "scene_or_phase",
+                    "卫戍联合战报拒绝");
+            }
             return Err(RuleError::bad_request("卫戍协议场景不匹配"));
         }
         if action == "multiBattleStart" {
@@ -2609,7 +2639,12 @@ impl Room {
             }
             return Ok(json!({"result": 0, "battleId": self.seats[index].run.battle_id}));
         }
-        validate_finish_report(run, args)?;
+        if let Err(error) = validate_finish_report(run, args) {
+            // Log only an allow-listed stage, never transport contents or identifiers.
+            tracing::warn!(round = run.round, phase = ?self.phase,
+                reason = finish_report_rejection_stage(&error), "卫戍联合战报拒绝");
+            return Err(error);
+        }
         if !run.finished_log {
             run.finished_log = true;
             self.changed();
