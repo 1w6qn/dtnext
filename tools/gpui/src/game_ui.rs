@@ -20,6 +20,8 @@ impl AssetSource for GameAssets {
             "game-ui/bloom.svg" => "<path fill='currentColor' stroke='none' d='M20 3Q27-3 30 6Q40 6 37 16Q44 22 36 27Q36 37 26 35Q20 44 14 35Q4 37 4 27Q-4 22 3 16Q0 6 10 6Q13-3 20 3Z'/>",
             "game-ui/client.svg" => "<rect x='4' y='6' width='32' height='23' rx='4'/><path d='M20 29v6m-8 0h16M5 23h30'/>",
             "game-ui/server.svg" => "<rect x='5' y='6' width='30' height='11' rx='3'/><rect x='5' y='23' width='30' height='11' rx='3'/><path d='M11 11h1m-1 17h1m10-17h6m-6 17h6'/>",
+            "game-ui/clock.svg" => "<circle cx='20' cy='20' r='16'/><path d='M20 10v11l7 4'/>",
+            "game-ui/memory.svg" => "<rect x='3' y='9' width='34' height='20' rx='4'/><path d='M10 16v6m7-6v6m7-6v6m6-6v6M9 29v4m7-4v4m8-4v4m7-4v4'/>",
             "game-ui/backup.svg" => "<path d='M4 19a16 16 0 1 1 3 11M4 7v12h11M20 11v10l7 4'/>",
             "game-ui/layers.svg" => "<path d='M3 13 20 4l17 9-17 9zM3 20l17 9 17-9M3 27l17 9 17-9'/>",
             "game-ui/package.svg" => "<path d='m4 11 16-7 16 7v18l-16 7-16-7zM4 11l16 8 16-8M20 19v17M12 8l16 7v6'/>",

@@ -1,11 +1,10 @@
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
 use crate::{
     Desktop, Page, backend,
     pages::remote_launch::LaunchTarget,
     service_status::{Discovery, External, Sample, State, Status},
-    visual::badge,
 };
 
 impl Desktop {
@@ -115,7 +114,7 @@ impl Desktop {
         false
     }
 
-    fn visible_server_sample(&self) -> Option<&Sample> {
+    pub(super) fn visible_server_sample(&self) -> Option<&Sample> {
         if self.server_watch.discovery == Discovery::Searching { return None; }
         self.local_status.sample.as_ref().filter(|_| self.service.is_some())
             .or_else(|| self.external_server.as_ref().map(|(_, sample)| sample))
@@ -164,19 +163,19 @@ impl Desktop {
                 .filter(|_| self.server_watch.discovery == Discovery::Idle)
                 .map(|(s, _)| (s.game, s.manage)));
         let sample = self.visible_server_sample();
-        let unknown = "—";
-        div().flex().flex_wrap().gap_2()
-            .child(badge(p, "状态", state, color))
+        let detail = |label: &'static str, value: String| {
+            div().flex().min_w_0().gap_3()
+                .child(div().w(px(100.)).flex_none().text_sm().text_color(p.muted).child(label))
+                .child(div().flex_1().min_w_0().text_sm().child(value))
+        };
+        div().flex().flex_col().gap_2().min_w_0()
+            .child(detail("服务状态", state.to_owned()).text_color(color))
             .when_some(ports, |d, (game, manage)| d
-                .child(badge(p, "游戏地址", format!("127.0.0.1:{game}"), p.text))
-                .child(badge(p, "管理地址", format!("127.0.0.1:{manage}"), p.muted))
-                .child(badge(p, "当前资源版本", sample.and_then(|s| s.resource.as_deref()).unwrap_or(unknown), p.text))
-                .child(badge(p, "当前客户端版本", sample.and_then(|s| s.pc.as_deref()).unwrap_or(unknown), p.text))
-                .child(badge(p, "服务器版本", sample.and_then(|s| s.server.as_deref()).unwrap_or(unknown), p.text))
-                .child(badge(p, "进程内存", sample.and_then(|s| s.memory_mib)
-                    .map_or_else(|| unknown.to_owned(), |n| format!("{n} MiB")), p.text))
-                .child(badge(p, "运行时长", sample.and_then(|s| s.uptime)
-                    .map_or_else(|| unknown.to_owned(), |s| format!("{} 小时 {} 分", s / 3600, s / 60 % 60)), p.text))
-            )
+                .child(detail("游戏地址", format!("127.0.0.1:{game}")))
+                .child(detail("管理地址", format!("127.0.0.1:{manage}"))))
+            .when_some(sample, |d, s| d
+                .when_some(s.resource.clone(), |d, value| d.child(detail("资源版本", value)))
+                .when_some(s.pc.clone(), |d, value| d.child(detail("客户端版本", value)))
+                .when_some(s.server.clone(), |d, value| d.child(detail("服务端版本", value))))
     }
 }

@@ -106,7 +106,7 @@ fn entries() -> impl Iterator<Item = Entry> {
         ("library", "导入与目录", "读取游戏资源或导入发布", "本机资源 资源库 路径", Resource(ResourceTab::Library)),
         ("recycle", "回收区", "恢复已移除的资源", "资源库 恢复", Resource(ResourceTab::Recycle)),
         ("audit", "分发检查", "检查资源配置", "离线 分发", Resource(ResourceTab::Audit)),
-        ("server", "服务端", "运行状态与地址", "本机服务 启停 内存", Server(ServerTab::Overview)),
+        ("server", "服务端", "本机服务总览与启停", "概览 运行状态 地址 内存 启动 停服", Server(ServerTab::Overview)),
         ("ports", "启动设置", "端口、规程与存档权限", "服务端 只读 写入", Server(ServerTab::Settings)),
         ("server-log", "服务日志", "查看服务端日志", "服务器 log", Server(ServerTab::Logs)),
         ("diagnostics", "服务诊断", "服务查询与检查", "服务端 房间", Server(ServerTab::Diagnostics)),

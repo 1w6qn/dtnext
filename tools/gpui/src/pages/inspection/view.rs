@@ -8,8 +8,17 @@ use crate::{
 impl Desktop {
     pub(crate) fn render_inspection(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let can_query = !busy && self.service.as_ref().is_some_and(|s| !s.stopping);
+        if self.service.as_ref().is_none_or(|s| s.stopping) {
+            let hint = if self.external_server.is_some() {
+                "只读接入仅显示公开状态。请在启动服务的窗口查询，或从总览接回服务。"
+            } else {
+                "请先在总览启动服务，再查询玩家和游戏数据。"
+            };
+            return card(cx, "服务查询", hint);
+        }
+        let can_query = !busy;
         let reads = [
+            ("overview", "检查健康"),
             ("shards", "分片"),
             ("config", "脱敏配置"),
             ("activities", "活动"),
@@ -18,14 +27,7 @@ impl Desktop {
             ("capture", "抓包摘要"),
             ("players", "玩家列表"),
         ];
-        let hint = if self.external_server.is_some() {
-            "只读接入仅显示公开状态。请在启动该服务的窗口查询。"
-        } else if self.service.as_ref().is_none_or(|s| s.stopping) {
-            "请先在本窗口启动本机服务，再执行只读查询。"
-        } else {
-            "此处是只读查询；结果显示在当前标签。"
-        };
-        card(cx, "服务查询", hint)
+        card(cx, "服务查询", "只读查询，结果显示在下方。")
             .child(
                 div()
                     .flex()

@@ -238,7 +238,7 @@ impl Desktop {
             selected: 0,
             service: None,
             service_log: None,
-            service_status: "未启动".into(),
+            service_status: String::new(),
             local_status: service_status::Status::new(service_status::State::Stopped),
             external_server: None,
             server_watch: Default::default(),
@@ -744,10 +744,7 @@ impl Desktop {
             Ok(service) => {
                 self.saves.invalidate_preview();
                 self.set_service_log(&service);
-                self.service_status = format!(
-                    "正在核对服务 · 游戏端口 {} · 管理端口 {}。关闭桌面端后仍将托管。",
-                    service.game_port, service.manage_port,
-                );
+                self.service_status.clear();
                 self.external_server = None;
                 self.server_watch.choices.clear();
                 self.server_watch.selected = None;

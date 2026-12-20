@@ -202,7 +202,7 @@ data/resources/releases/<sha256>/
 
 ## 运行中资源与规则诊断
 
-管理控制台「运行概览」显示当前进程实际用的内容包摘要、由核验器记录的内容包所属发布，以及战斗规则的来源与摘要。桌面「服务端 → 概览」的「生效资源」打开同一管理页。管理 CLI `dtnext-admin overview` 与已鉴权的 `GET /admin/v1/overview` 共用 `data.resources`（没有内容包时为 null）；公开探活及游戏 API 不返回它。
+管理控制台「运行概览」显示当前进程实际用的内容包摘要、由核验器记录的内容包所属发布，以及战斗规则的来源与摘要。桌面端管理服务时，在「服务端 → 总览」点「打开控制台」进入同一管理页。管理 CLI `dtnext-admin overview` 与已鉴权的 `GET /admin/v1/overview` 共用 `data.resources`（没有内容包时为 null）。公开探活及游戏 API 不返回它。
 
 - `contentHash` 不改变原含义，标识 Excel 内容包。`packageRelease` 是内容包所属的核验发布及其中记录的客户端/资源版本，独立包为 null；不是磁盘 `current.json` 或当前向客户端分发的版本。
 - `customContent` 和 `ruleData.loadedOverlay` 分开标识实际加载的自定义内容与外置规则文件。外置摘要覆盖按文件名排序的文件名和原始字节，不表示所有外置文件已被消费。

@@ -4,12 +4,12 @@ use std::{
 };
 
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    Context, Div, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px,
 };
 
 use crate::{
-    Desktop, Page, path_text,
+    Desktop, Page, game_ui::glyph, path_text,
     service::LocalService,
     service_status::Discovery,
     window::{button, card, page_tabs},
@@ -51,7 +51,7 @@ impl ServerPage {
 
 impl ServerTab {
     const ALL: [(Self, &'static str, &'static str); 4] = [
-        (Self::Overview, "server-overview-tab", "概览"),
+        (Self::Overview, "server-overview-tab", "总览"),
         (Self::Settings, "server-settings-tab", "启动设置"),
         (Self::Logs, "server-logs-tab", "日志"),
         (Self::Diagnostics, "server-diagnostics-tab", "诊断"),
@@ -257,7 +257,7 @@ impl Desktop {
         match result {
             Ok(server) => {
                 self.watch_local_service(Ok(server), cx);
-                self.service_status = "已接回此档本机服务。编辑权限仍关闭，停服需单独确认。".into();
+                self.service_status = "已接回服务。".into();
             }
             Err(error) => self.service_status = format!("未接回：{error:#}"),
         }
@@ -301,22 +301,6 @@ impl Desktop {
                         ui.find_existing_server(cx);
                     })));
             }
-            if let Some((server, _)) = &self.external_server {
-                if let (Some(slot), Some(release)) = (&server.slot, &server.release) {
-                    let name = self.profiles.slots.iter().find(|s| &s.id == slot)
-                        .map_or("未收录", |s| s.name.as_str());
-                    let matching = self.profiles.active().id == *slot && self.release().is_ok_and(|r| r.id == *release);
-                    body = body.child(div().text_sm().child(format!("存档 · {name}　版本 · {}", release.chars().take(12).collect::<String>())))
-                        .child(div().flex().flex_wrap().gap_2()
-                            .child(button("reconnect-host", "接回此档服务", true, matching && !self.tasks.busy())
-                                .tooltip(format!("存档 ID · {slot}"))
-                                .on_click(cx.listener(|ui, _, _, cx| ui.reconnect_hosted_server(cx))))
-                            .when(!matching, |row| row.child(div().text_sm().text_color(p.warning)
-                                .child("请先选择此档和对应资源，不会自动切换。"))));
-                } else {
-                    body = body.child(div().text_sm().child("旧版实例只读，停服请回原窗口。"));
-                }
-            }
         }
         body
     }
@@ -337,81 +321,152 @@ impl Desktop {
     fn render_server_overview(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
-        let busy = self.tasks.busy();
-        let idle = service.is_none() && !busy;
         let searching = self.server_watch.discovery == Discovery::Searching;
-        let external = self.external_server.is_some() && service.is_none();
+        let external = self.external_server.as_ref().filter(|_| service.is_none() && !searching)
+            .map(|(instance, _)| instance);
+        let running = service.is_some() || external.is_some();
         let checking_stop = self.server_page.stop_preview.as_ref().is_some_and(|request|
             service.is_some_and(|s| !s.stopping && s.id() == request.pid));
+        let active = self.profiles.active_slot().filter(|_| self.profile_error.is_none());
+        let release = self.releases.get(self.selected);
         let (state, color) = self.local_status_label();
-        let can_start = idle && !searching && !external && self.releases.get(self.selected).is_some();
-        let can_stop = !busy && service.is_some_and(|s| !s.stopping);
-        let summary = div().flex().flex_wrap().items_center().gap_2()
-            .child(crate::visual::badge(p, "状态", state, color))
-            .when(!external && !searching, |row| row.child(crate::visual::badge(
-                p, if service.is_some() { "存档" } else { "下次启动" }, &self.profiles.active().name, p.accent,
-            )))
-            .when(external, |row| row.child(crate::visual::badge(p, "本窗口权限", "只读接入", p.muted)))
-            .when(!external && !searching && service.is_none(), |row| row.child(crate::visual::badge(
-                p, "存档管理", if self.allow_save_writes { "可写" } else { "只读" }, p.text,
-            )));
-        let controls = div().flex().flex_wrap().items_center().gap_2()
-            .child(button("service", if service.is_some() { "停服前核对" } else { "启动本机服务" },
-                true, can_start || can_stop)
-                .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))))
-            .when(service.is_some(), |row| row.child(
-                button("server-health", "检查健康", false, can_stop)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.inspect_server("overview", None, cx)))));
-        card(cx, "本机服务", if service.is_some() { "关闭桌面端后，服务仍会运行。" } else { "" })
+        let slot = service.map(|s| s.slot.as_str()).or_else(|| external.and_then(|s| s.slot.as_deref()));
+        let name = if running {
+            slot.and_then(|id| self.profiles.slots.iter().find(|s| s.id == id))
+                .map_or("未知存档", |s| s.name.as_str())
+        } else {
+            active.map_or("尚未选择存档", |s| s.name.as_str())
+        };
+        let permission = match service {
+            Some(server) if server.writable => "存档管理可写",
+            Some(_) => "存档管理只读",
+            None if external.is_some() => "只读接入",
+            None if self.allow_save_writes => "下次启动 · 存档管理可写",
+            None => "下次启动 · 存档管理只读",
+        };
+        let status = div().flex().items_center().flex_wrap().gap_2()
+            .child(div().text_sm().text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child("本机服务"))
+            .child(div().flex().items_center().gap_2().px_3().py_1().rounded_full().bg(p.panel)
+                .child(div().size(px(8.)).rounded_full().bg(color))
+                .child(div().text_sm().text_color(color).child(state)));
+        let mut header = div().flex().flex_col().gap_3().min_w_0().p_6().rounded(px(30.)).bg(p.selected)
+            .child(status);
+        if searching {
+            return header;
+        }
+        let busy = self.tasks.busy();
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
+        let mut hint = None;
+        let mut show_save = true;
+        let mut show_resources = !running;
+        if checking_stop {
+            return header.child(self.instance_options(cx));
+        } else if let Some(server) = service {
+            if !server.stopping {
+                actions = actions
+                    .child(button("server-console", "打开控制台 ↗", true, true).h(px(44.)).px_5()
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_service_console("overview", cx))))
+                    .child(button("service", "停止服务…", false, !busy).h(px(44.))
+                        .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))));
+                hint = Some("关闭桌面端后，服务仍会运行。");
+            }
+        } else if let Some(server) = external {
+            if let (Some(id), Some(version), Some(_)) = (&server.slot, &server.release, &server.run) {
+                let same_slot = active.is_some_and(|s| &s.id == id);
+                let same_release = release.is_some_and(|r| &r.id == version);
+                show_resources = !same_release;
+                if same_slot && same_release {
+                    actions = actions.child(button("reconnect-host", "接回服务", true, !busy)
+                        .h(px(44.)).px_5().tooltip("接回后可在本窗口管理服务，存档仍为只读")
+                        .on_click(cx.listener(|ui, _, _, cx| ui.reconnect_hosted_server(cx))));
+                } else {
+                    hint = Some(match (same_slot, same_release) {
+                        (false, false) => "当前选择与运行中的存档和资源不一致。请先切换存档和资源，再接回服务。",
+                        (false, true) => "请先切换到运行中的存档，再接回服务。",
+                        _ => "请先切换到运行中的资源版本，再接回服务。",
+                    });
+                }
+            } else {
+                hint = Some("此服务只能在原窗口管理。");
+            }
+        } else if self.server_watch.choices.is_empty() {
+            if active.is_none() {
+                actions = actions.child(button("server-choose-save", "管理存档", true, !busy).h(px(44.)).px_5()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))));
+                show_save = false;
+            } else if release.is_none() {
+                actions = actions.child(button("server-prepare", "准备本机资源", true, !busy).h(px(44.)).px_5()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))));
+                show_resources = false;
+            } else {
+                actions = actions.child(button("service", "启动服务", true, !busy).h(px(44.)).px_5()
+                    .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))));
+            }
+        }
+        if !self.server_watch.choices.is_empty() && !running {
+            header = header.child(self.instance_options(cx));
+        } else {
+            header = header.child(div().flex().flex_wrap().items_center().gap_4()
+                .child(div().flex_1().min_w(px(190.)).flex().flex_col().gap_1()
+                    .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).child(name.to_owned()))
+                    .child(div().text_sm().text_color(p.muted).child(permission)))
+                .child(actions));
+        }
+        let summary = header
+            .when_some(hint, |d, message| d.child(div().text_sm().text_color(p.muted).child(message)))
+            .when(!self.service_status.is_empty(), |d| d.child(
+                div().text_sm().child(self.service_status.clone())));
+        let links = div().flex().flex_wrap().items_center().gap_2()
+            .when(show_save, |row| row.child(button("server-backups", "管理存档", false, true)
+                .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx)))))
+            .when(show_resources, |row| row.child(button("server-resources", "本机资源", false, !busy)
+                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))))
+            .when(service.is_some_and(|s| !s.stopping), |row| row.child(
+                button("server-mail", "管理邮件 ↗", false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_service_console("players", cx)))))
+            .when(service.is_none(), |row| row.child(button("server-rescan", "重新查找", false, true)
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    ui.server_watch.selected = None;
+                    ui.find_existing_server(cx);
+                }))));
+        div().flex().flex_col().gap_3().min_w_0()
             .child(summary)
-            .when(!external && !searching && service.is_none(), |d| d.child(
-                div().text_sm().child(self.releases.get(self.selected).map_or_else(
-                    || "请先准备本机资源。".to_owned(),
-                    |r| format!("下次启动资源 · PC {} / {}", r.client, r.assets),
-                ))))
-            .when(!searching && !self.service_status.is_empty(), |d| d.child(
-                div().text_sm().text_color(p.muted).child(self.service_status.clone())))
-            .when(!checking_stop && !external, |d| d.child(controls))
-            .when(checking_stop || service.is_none() && !searching
-                && (external || !self.server_watch.choices.is_empty()), |d| d.child(self.instance_options(cx)))
-            .when(!checking_stop, |d| d.child(
-                div().border_t_1().border_color(p.border.opacity(0.35)).pt_3()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        button("server-backups", "存档管理", false, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))),
-                    )
-                    .when(service.is_some_and(|server| !server.stopping), |row| {
-                        row.child(
-                            button("server-effective-resources", "生效资源 ↗", false, true)
-                                .on_click(cx.listener(|ui, _, _, cx| {
-                                    if let Some(server) = ui.service.as_ref().filter(|s| !s.stopping) {
-                                        cx.open_url(&format!("http://127.0.0.1:{}/console#overview", server.manage_port));
-                                    }
-                                })),
-                        )
-                        .child(
-                            button("server-mail", "管理邮件 ↗", false, true)
-                                .on_click(cx.listener(|ui, _, _, cx| {
-                                    if let Some(server) = ui.service.as_ref().filter(|s| !s.stopping) {
-                                        cx.open_url(&format!("http://127.0.0.1:{}/console#players", server.manage_port));
-                                    }
-                                })),
-                        )
-                    })
-                    .when(service.is_none(), |row| row.child(
-                        button("server-rescan", "重新查找", false, !searching)
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.server_watch.selected = None;
-                                ui.find_existing_server(cx);
-                            }))))
-                    .when(idle, |row| row.child(
-                        button("server-resources", "管理本机资源", false, idle)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))),
-                    )),
-            ))
+            .when(running, |page| page.child(self.server_metrics()))
+            .when(!running && self.server_watch.choices.is_empty(), |page| page
+                .when_some(release, |page, r| page.child(div().text_sm().text_color(p.muted)
+                    .child(format!("启动资源  ·  PC {}  ·  {}", r.client, r.assets)))))
+            .child(links)
+    }
+
+    fn open_service_console(&self, section: &'static str, cx: &mut Context<Self>) {
+        if let Some(server) = self.service.as_ref().filter(|s| !s.stopping) {
+            cx.open_url(&format!("http://127.0.0.1:{}/console#{section}", server.manage_port));
+        }
+    }
+
+    fn server_metrics(&self) -> Div {
+        let p = self.appearance.palette();
+        let sample = self.visible_server_sample();
+        let uptime = sample.and_then(|s| s.uptime).map(|seconds| match seconds {
+            0..60 => format!("{seconds} 秒"),
+            60..3600 => format!("{} 分钟", seconds / 60),
+            _ => format!("{} 小时 {} 分", seconds / 3600, seconds / 60 % 60),
+        });
+        let memory = sample.and_then(|s| s.memory_mib).map(|n| format!("{n} MiB"));
+        let resource = sample.and_then(|s| s.resource.as_deref());
+        let metric = |icon, title: &'static str, value: Option<&str>, wide: bool| {
+            div().flex_grow().flex_basis(px(if wide { 310. } else { 168. })).flex().flex_col().gap_3()
+                .p_5().rounded(px(22.)).bg(p.panel)
+                .child(div().flex().items_center().gap_2()
+                    .child(glyph(icon, p.accent, 20.))
+                    .child(div().text_sm().text_color(p.muted).child(title)))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(if wide { 16. } else { 22. }))
+                    .child(value.unwrap_or("—").to_owned()))
+        };
+        div().flex().flex_wrap().gap_2()
+            .child(metric("game-ui/clock.svg", "运行时长", uptime.as_deref(), false))
+            .child(metric("game-ui/memory.svg", "内存占用", memory.as_deref(), false))
+            .child(metric(Page::Releases.icon(), "资源版本", resource, true))
     }
 
     fn render_server_logs(&self, cx: &mut Context<Self>) -> Div {

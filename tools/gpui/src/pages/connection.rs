@@ -428,14 +428,6 @@ impl Desktop {
             "configure-official" => "客户端已配置为连接官服。".into(),
             _ => anyhow::bail!("未知的客户端操作 {action}"),
         };
-        if matches!(action, "private" | "configure-private") {
-            if let Some(service) = self.service.as_ref().filter(|service| !service.stopping) {
-                self.service_status = format!(
-                    "已验证连接与版本 · 游戏端口 {} · 管理端口 {}",
-                    service.game_port, service.manage_port
-                );
-            }
-        }
         self.launch.status = message.clone();
         self.launch.job = Some(ClientJob::Receipt(message));
         self.launch.retry = None;

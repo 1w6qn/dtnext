@@ -29,13 +29,13 @@ struct Group {
 }
 
 const MAIN: &[Group] = &[
-    Group { name: "游戏", pages: &[Page::Launch, Page::History, Page::Story] },
+    Group { name: "游戏", pages: &[Page::Launch, Page::History, Page::Story, Page::Server] },
     Group { name: "存档与账号", pages: &[Page::SaveLibrary, Page::Backups, Page::Official, Page::Friends] },
     Group { name: "规划与回放", pages: &[Page::Planner, Page::Solve, Page::Replay] },
 ];
 const SETTINGS: &[Group] = &[
     Group { name: "常规", pages: &[Page::Install, Page::Connections, Page::Appearance] },
-    Group { name: "本机管理", pages: &[Page::Client, Page::Releases, Page::Server, Page::Maintenance] },
+    Group { name: "本机管理", pages: &[Page::Client, Page::Releases, Page::Maintenance] },
 ];
 const MANAGEMENT: &[Group] = &[
     Group { name: "本机管理", pages: &[Page::Releases, Page::Server] },
@@ -100,7 +100,7 @@ impl Workspace {
         let size = window.viewport_size();
         let w = f32::from(size.width);
         self.height = f32::from(size.height);
-        self.rail = w >= 948. && self.height >= 580.;
+        self.rail = w >= 948. && self.height >= 630.;
         let w = if self.rail { w - SIDEBAR_WIDTH } else { w };
         self.header_width = w.min(MAX_PAGE_WIDTH);
         let cap: f32 = match page {
@@ -164,18 +164,26 @@ impl Desktop {
         self.workspace.trail.iter().rev().copied().find(|page| !page.in_settings()).unwrap_or(Page::Launch)
     }
 
-    fn sidebar_link(&self, page: Page, cx: &Context<Self>) -> Button {
+    fn open_menu_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page == Page::Server {
+            self.open_server_overview(cx);
+        } else {
+            self.navigate(page, cx);
+        }
+    }
+
+    fn sidebar_link(&self, page: Page, dense: bool, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
         let selected = page == self.page.navigation_page() && !self.finder.open && !self.workspace.ledger.open;
         let ink = if selected { p.accent } else { p.text };
         Button::new(("destination", page as usize)).ghost().compact().rounded_full().border_0()
-            .w_full().justify_start().h(px(if self.workspace.height < 680. { 36. } else { 42. })).px_4()
+            .w_full().justify_start().h(px(if dense { 36. } else { 42. })).px_4()
             .when(selected, |b| b.bg(p.selected))
             .child(glyph(page.icon(), if selected { ink } else { p.muted }, 21.))
             .child(div().ml_1().text_sm().text_color(ink)
                 .when(selected, |label| label.font_weight(FontWeight::BOLD))
                 .child(page.title()))
-            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
+            .on_click(cx.listener(move |ui, _, _, cx| ui.open_menu_page(page, cx)))
     }
 
     pub(crate) fn navigation(&self, cx: &Context<Self>) -> Div {
@@ -197,7 +205,7 @@ impl Desktop {
                 .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.text).child(brand))
                 .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(home, cx)))
         };
-        let dense = self.workspace.height < 680.;
+        let dense = self.workspace.height < 720.;
         div().flex().flex_none().flex_col().w(px(SIDEBAR_WIDTH)).px_3().py_3()
             .child(title)
             .child(div().flex_1().min_h_0()
@@ -206,7 +214,7 @@ impl Desktop {
                         div().flex_none().flex().flex_col().gap(px(2.))
                             .child(div().px_4().py_1().text_xs().font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.muted).child(group.name))
-                            .children(group.pages.iter().map(|&page| self.sidebar_link(page, cx)))
+                            .children(group.pages.iter().map(|&page| self.sidebar_link(page, dense, cx)))
                     })))
                 .overflow_y_scrollbar())
             .when(!self.management_only && !settings, |bar| bar.child(
@@ -230,7 +238,13 @@ impl Desktop {
                 let destination = |label: &'static str, page| {
                     let owner = owner.clone();
                     PopupMenuItem::new(label).checked(current == page).on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |ui, cx| ui.navigate(page, cx));
+                        let _ = owner.update(cx, |ui, cx| {
+                            if exit == Some(page) {
+                                ui.navigate(page, cx);
+                            } else {
+                                ui.open_menu_page(page, cx);
+                            }
+                        });
                     })
                 };
                 if let Some(page) = exit {
