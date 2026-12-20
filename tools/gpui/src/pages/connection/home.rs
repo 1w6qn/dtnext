@@ -1,13 +1,35 @@
-use gpui::{Context, Div, FontWeight, ParentElement, Styled, Window, div, prelude::FluentBuilder, px};
+use gpui::{
+    Context, Div, FontWeight, ParentElement, Styled, Transformation, Window, div, point,
+    prelude::FluentBuilder, px, size,
+};
 use gpui_component::{Disableable, Sizable, button::{Button, ButtonVariants}};
 
 use super::{Bridge, Client, Inspection, Next};
 use crate::{
-    Desktop, Field, Page,
+    Desktop, Field, Page, appearance::Palette,
     game_ui::glyph,
     pages::{remote_launch::LaunchTarget, saves::Section},
     window::button,
 };
+
+const ART_WIDTH: f32 = 564.;
+
+fn launch_art(width: f32, p: Palette) -> Div {
+    // GPUI 按布局尺寸缓存 SVG。保持纹理尺寸不变，拖动窗口时只缩放绘制结果。
+    let scale = width / ART_WIDTH;
+    let layer = |path: &'static str, color, w, h, right, bottom| {
+        // 以图层中心缩放，补偿中心偏移以固定右下角。小数偏移也放在变换里，避免布局取整产生不同缓存键。
+        let offset = point(px(w * (1. - scale) * 0.5 - right), px(h * (1. - scale) * 0.5 - bottom));
+        gpui::svg().absolute().right_0().bottom_0().w(px(w)).h(px(h))
+            .path(path).text_color(color)
+            .with_transformation(Transformation::scale(size(scale, scale)).with_translation(offset))
+    };
+    let height = ART_WIDTH * 0.5;
+    div().absolute().right_0().bottom_0().w(px(ART_WIDTH)).h(px(height))
+        .child(layer("game-ui/bloom.svg", p.tertiary_container, 242., 242., width * 0.19, width * 0.045))
+        .child(layer("game-ui/valley.svg", p.secondary_container, ART_WIDTH, height, 0., 0.))
+        .child(layer("game-ui/horizon.svg", p.accent, ART_WIDTH, height, 0., 0.))
+}
 
 impl Desktop {
     fn launch_heading(&self, cx: &Context<Self>) -> Div {
@@ -223,17 +245,9 @@ impl Desktop {
 
         let width = self.workspace.content_width();
         let compact = width < 720. || self.workspace.height < 560.;
-        let art_width = (width * 0.52).min(564.);
+        let art_width = (width * 0.52).min(ART_WIDTH);
         let hero = div().relative().min_w_0().overflow_hidden().bg(p.selected).rounded(px(32.))
-            .when(!compact, |d| d
-                .child(glyph("game-ui/bloom.svg", p.tertiary_container, art_width * 0.43)
-                    .absolute().right(px(art_width * 0.19)).bottom(px(art_width * 0.045)))
-                .child(gpui::svg().absolute().right_0().bottom_0()
-                    .w(px(art_width)).h(px(art_width * 0.5))
-                    .path("game-ui/valley.svg").text_color(p.secondary_container))
-                .child(gpui::svg().absolute().right_0().bottom_0()
-                    .w(px(art_width)).h(px(art_width * 0.5))
-                    .path("game-ui/horizon.svg").text_color(p.accent)))
+            .when(!compact, |d| d.child(launch_art(art_width, p)))
             .child(div().relative().flex().flex_col().min_w_0()
                 .when(compact, |d| d.gap_3().p_4())
                 .when(!compact, |d| d.gap_4().p_8().min_h(px(286.)).justify_center().mr(px(art_width * 0.92)))
