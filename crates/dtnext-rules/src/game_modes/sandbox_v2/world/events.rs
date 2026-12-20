@@ -136,9 +136,7 @@ pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         });
     if let Some(scene) = next_scene {
         ctx.save[sel.dungeon]["event"]["node"][sel.node][sel.index]["scene"] = json!(scene);
-    } else if sel.choice.ends_with("_leave") {
-        // 暂时离开 keeps the current scene available to revisit later.
-    } else {
+    } else if !sel.choice.ends_with("_leave") {
         remove_event(ctx, &sel);
     }
     if completed_choice && sel.dungeon == "main" {

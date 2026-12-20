@@ -23,9 +23,7 @@ pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
 
 #[derive(Debug, Clone)]
 pub enum RuleError {
-    /// 客户端可纠正的错误（物品不足、参数非法等）→ HTTP 400 + BAD_REQUEST
     BadRequest(String),
-    /// 服务端内部错误（数据损坏等）→ HTTP 500 + INTERNAL_ERROR
     Internal(String),
 }
 

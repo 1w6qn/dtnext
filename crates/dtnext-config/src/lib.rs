@@ -8,31 +8,20 @@ use serde::Deserialize;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub listen: String,
-    /// ArkHub TCP 监听地址。未指定时使用游戏 HTTP 监听 IP 和端口 30000 起的可用端口。
     pub arkhub_listen: Option<String>,
-    /// 客户端可达的 ArkHub 主机名。未指定时取游戏 HTTP 请求的 Host。
     pub arkhub_host: Option<String>,
-    /// 画像审核服务的独立 Bearer 凭据，通过环境变量注入；缺省不开放审核入口。
     pub arkhub_pixel_review_token_env: Option<String>,
-    /// 反代后的画像下载源站；不设置时回落到当前 HTTP 请求。
     pub arkhub_pixel_public_origin: Option<String>,
     pub autochess_listen: Option<String>,
     pub autochess_host: Option<String>,
-    /// 历史卫戍协议使用的同版本 activity_table JSON。
     pub autochess_season_path: Option<String>,
     pub autochess_regulation_path: Option<String>,
-    /// 争锋频道 TCP 监听地址。默认使用游戏 HTTP 监听 IP 和 8543 端口。
     pub enemy_duel_listen: Option<String>,
-    /// 争锋频道 TCP 服务对外主机名。默认使用游戏 HTTP 请求的 Host。
     pub enemy_duel_host: Option<String>,
-    /// 罗德岛防御协议 TCP 监听地址。默认沿用 HTTP 监听 IP，使用一个可用端口。
     pub multiplay_listen: Option<String>,
-    /// 客户端可达的主机名。缺省取游戏 HTTP 请求的 Host。
     pub multiplay_host: Option<String>,
     pub multiplay_policy: MultiplayPolicy,
-    /// TCP 网关监听地址。缺省沿用 HTTP 的监听 IP 并优先使用 8544。
     pub multiplay_v3_listen: Option<String>,
-    /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
     pub multiplay_v3_host: Option<String>,
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub shards: usize,
@@ -40,7 +29,6 @@ pub struct Config {
     pub auth_mode: String,
     pub user_accounts: Option<UserAccountsConfig>,
     pub seed_save: Option<String>,
-    /// 仅本机：按已验证资源发布 ID 隔离并首次创建满养测试账号。
     pub version_test_account_dir: Option<std::path::PathBuf>,
     pub version_test_account_shared: bool,
     pub server_uid: String,
@@ -50,29 +38,21 @@ pub struct Config {
     pub package: Option<String>,
     pub custom_content_path: Option<std::path::PathBuf>,
     pub rule_data_dir: Option<std::path::PathBuf>,
-    /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
     pub stage_drop_patterns_path: Option<String>,
-    /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
     pub rlv2_map_path: Option<String>,
-    /// 集成战略候选池权重配置（JSON）；相对进程工作目录，缺省所有候选等权。
     pub rlv2_pool_path: Option<String>,
     pub resource_update: Option<ResourceUpdateConfig>,
     pub asset_distribution: Option<AssetDistributionConfig>,
     pub plugin_delivery: Option<PluginDeliveryConfig>,
-    /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
     pub max_players_per_shard: usize,
-    /// 每分片保留解析槽树与同步响应缓存的玩家数，0 表示不限制。
     pub max_hot_players_per_shard: usize,
-    /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
     pub snapshot_interval_ms: u64,
     pub specialization_time_zero: bool,
     pub social_path: Option<String>,
-    /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
     pub mail_seed_file: Option<String>,
     pub survey_urls: std::collections::BTreeMap<String, String>,
     pub voucher_path: Option<String>,
     pub shop_path: Option<String>,
-    /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
     pub shop_free_cash_purchase: bool,
     /// 按 UID 或 "*" 配置暂停销售的商品 ID 和寻访池 ID。
     pub purchase_restrictions: std::collections::BTreeMap<String, PurchaseRestrictions>,
@@ -80,24 +60,19 @@ pub struct Config {
     pub crisis_v2_path: Option<String>,
     pub crisis_v1_season: Option<String>,
     pub crisis_v2_season: Option<String>,
-    /// 危机合约 V2 归档赛季重开的 Unix 秒；缺省沿用原始赛期。
     pub crisis_v2_start_ts: Option<i64>,
-    /// 初代危机合约归档日。第 1～14 日作战与商店开放，第 15～21 日仅开放商店。
     pub rune_archive_day: Option<u8>,
     pub gacha_detail_path: Option<String>,
     /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
     pub external_pay: Option<ExternalPayConfig>,
     /// 基建客户端表情 ID 映射到解锁物品；空列表代表基础表情。
     pub building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
-    /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
-    /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
     pub config_path: Option<String>,
     pub storage: StorageConfig,
     pub capture: CaptureConfig,
     pub system_content: SystemContentConfig,
     pub log: LogConfig,
     pub manage: ManageConfig,
-    /// 允许已连接本机私服的游戏客户端加载内置 Lua 诊断台。
     pub client_lua_console: bool,
 }
 
@@ -128,9 +103,7 @@ impl Default for StorageConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptureConfig {
-    /// 0 = 停用本服抓包与外部记录入环。
     pub capacity: usize,
-    /// 0 = 仅元数据，不保留请求/响应正文。
     pub max_body_bytes: usize,
 }
 
@@ -247,17 +220,13 @@ pub struct AssetPatch {
     pub bundles: Vec<String>,
 }
 
-/// 启动前资源更新。相对路径均按进程工作目录解析。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResourceUpdateConfig {
     pub config: String,
     pub root: String,
-    /// 是否在启动时先调用更新器；false 仍会读取并校验现有 current。
     pub on_start: bool,
-    /// 更新器程序；None 使用服务端可执行文件同目录的 data-package（Windows 为 .exe）。
     pub updater: Option<String>,
-    /// true 时更新失败或没有已发布 current 均拒绝启动。
     pub required: bool,
 }
 
@@ -275,7 +244,6 @@ impl Default for ResourceUpdateConfig {
 
 pub use dtnext_log::Config as LogConfig;
 
-/// 管理面默认不监听且只读。路径相对于进程工作目录。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManageConfig {
@@ -283,10 +251,8 @@ pub struct ManageConfig {
     pub readonly: bool,
     pub token_file: Option<String>,
     pub session_ttl_sec: u64,
-    /// 允许的浏览器 Origin（逗号分隔）；空 = 只做同源/Host 校验。
     pub allowed_origins: String,
     pub enable_console: bool,
-    /// 允许管理员为本机 Lua 控制台签发限定用途的临时授权码。
     pub lua_console_write: bool,
     pub max_body_bytes: usize,
     pub health_public: bool,
@@ -311,7 +277,7 @@ impl Default for ManageConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            listen: default_listen(),
+            listen: "127.0.0.1:8443".to_string(),
             arkhub_listen: None,
             arkhub_host: None,
             arkhub_pixel_review_token_env: None,
@@ -328,16 +294,16 @@ impl Default for Config {
             multiplay_v3_listen: None,
             multiplay_v3_host: None,
             autochess_hidden_boss: None,
-            shards: default_shards(),
+            shards: 0,
             frozen_time: None,
-            auth_mode: default_auth_mode(),
+            auth_mode: "single".to_string(),
             user_accounts: None,
             seed_save: None,
             version_test_account_dir: None,
             version_test_account_shared: false,
-            server_uid: default_server_uid(),
-            dev_secret: default_dev_secret(),
-            major_version: default_major_version(),
+            server_uid: "1".to_string(),
+            dev_secret: "1".to_string(),
+            major_version: "446".to_string(),
             log_dir: None,
             package: None,
             custom_content_path: None,
@@ -348,9 +314,9 @@ impl Default for Config {
             resource_update: None,
             asset_distribution: None,
             plugin_delivery: None,
-            max_players_per_shard: default_max_players_per_shard(),
+            max_players_per_shard: 512,
             max_hot_players_per_shard: 0,
-            snapshot_interval_ms: default_snapshot_interval_ms(),
+            snapshot_interval_ms: 60_000,
             specialization_time_zero: false,
             social_path: None,
             mail_seed_file: None,
@@ -414,12 +380,6 @@ impl Config {
     }
 }
 
-fn default_listen() -> String {
-    "127.0.0.1:8443".to_string()
-}
-fn default_shards() -> usize {
-    0
-}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UserAccountsConfig {
@@ -436,25 +396,6 @@ pub struct UserAccountsConfig {
     pub require_identity: bool,
 }
 fn managed_identity_required() -> bool { true }
-
-fn default_auth_mode() -> String {
-    "single".to_string()
-}
-fn default_server_uid() -> String {
-    "1".to_string()
-}
-fn default_dev_secret() -> String {
-    "1".to_string()
-}
-fn default_major_version() -> String {
-    "446".to_string()
-}
-fn default_max_players_per_shard() -> usize {
-    512
-}
-fn default_snapshot_interval_ms() -> u64 {
-    60_000
-}
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

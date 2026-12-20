@@ -138,9 +138,7 @@ struct Mapping {
     path: String,
     request: Option<TypeRef>,
     response: Option<TypeRef>,
-    /// Envelope inferred from the response base chain: delta / init / plain.
     envelope: &'static str,
-    /// Set for manual overrides: why the heuristic could not find this mapping.
     #[serde(skip_serializing_if = "Option::is_none")]
     evidence: Option<String>,
 }

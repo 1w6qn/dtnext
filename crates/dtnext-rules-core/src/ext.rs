@@ -31,7 +31,6 @@ pub fn ext_set(
     Ok(with_ext_path(path, |keys| state.set_value(keys, value))?)
 }
 
-/// 缺失时返回 None，已有记录解码失败则上报存档错误。
 pub fn ext_read<T: DeserializeOwned>(
     state: &mut PlayerState,
     path: &[&str],

@@ -59,7 +59,7 @@ fn squads(troop: &Value) -> Vec<Value> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .take(12)
+                .take(save::SQUAD_SLOTS)
                 .map(save::instance)
                 .collect();
             let members: Vec<_> = instances
@@ -71,7 +71,7 @@ fn squads(troop: &Value) -> Vec<Value> {
                 .collect();
             // 防止异常成员被当作空位回写。
             json!({"id":key, "name":squad["name"], "members":members,
-            "memberInstances":save::valid_slots(slots, false).then_some(instances)})
+            "memberInstances":save::readable_slots(slots).then_some(instances)})
         })
         .collect()
 }

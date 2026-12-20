@@ -241,7 +241,7 @@ impl OperatorPool {
     pub fn load(pkg: &Package, roster: Roster) -> Result<Self> {
         let table = pkg
             .table("range_table")
-            .and_then(|t| t.json.as_ref())
+            .and_then(|table| table.json())
             .context("missing_range_table")?;
         let ranges: BTreeMap<String, Range> = dtnext_json::from_slice(table)?;
         let max_base = matches!(roster, Roster::MaxBase);

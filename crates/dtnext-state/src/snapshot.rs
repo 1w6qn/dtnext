@@ -1,5 +1,3 @@
-//! 玩家的公开投影与持久化快照分别编码。
-
 use crate::slots::write_key_json;
 use crate::{EXT_PARTITION, Partition, PlayerState};
 
@@ -8,63 +6,54 @@ pub(super) const STORED_PRESET_RANDOM: &str = "presetRandomized";
 pub(super) const CLIENT_PRESET_RANDOM: &str = "presetRandom";
 
 impl Partition {
-    // Only the native appearance contract differs from the saved JSON.
     fn write_client_into(&mut self, out: &mut Vec<u8>) {
-        if self.key.name == CHAR_ROTATION {
-            if let Ok(tree) = self.tree_ref() {
-                if tree.get(STORED_PRESET_RANDOM).is_some() {
-                    out.push(b'{');
-                    let mut first = true;
-                    for (key, value) in tree.entries() {
-                        if key == CLIENT_PRESET_RANDOM {
-                            continue; // if both are present, the live local setting wins
-                        }
-                        if !first {
-                            out.push(b',');
-                        }
-                        first = false;
-                        if key == STORED_PRESET_RANDOM {
-                            out.extend_from_slice(br#""presetRandom""#);
-                        } else {
-                            write_key_json(out, key);
-                        }
-                        out.push(b':');
-                        value.encode(out);
-                    }
-                    out.push(b'}');
-                    return;
-                }
-            }
+        if self.key.name != CHAR_ROTATION {
+            return self.write_into(out);
         }
-        self.write_into(out);
+        let Ok(tree) = self.tree_ref() else {
+            return self.write_into(out);
+        };
+        if tree.get(STORED_PRESET_RANDOM).is_none() {
+            return self.write_into(out);
+        }
+
+        // 存档同时含有新旧键时，以本地设置为准，客户端只接收一次 presetRandom。
+        let entries = tree.entries().filter(|(key, _)| *key != CLIENT_PRESET_RANDOM);
+        out.push(b'{');
+        for (index, (key, value)) in entries.enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            let client_key = if key == STORED_PRESET_RANDOM { CLIENT_PRESET_RANDOM } else { key };
+            write_key_json(out, client_key);
+            out.push(b':');
+            value.encode(out);
+        }
+        out.push(b'}');
     }
 
-    // Older saves can omit the native PlayerMainlineRecord dictionary.
-    // Project it on full sync without adding any claim markers to the save.
+    // 旧档可能缺少 PlayerMainlineRecord，只在全量同步时补空字典，不能写入领奖标记。
     fn write_mainline_sync_into(&self, out: &mut Vec<u8>) {
         let mut view = self.clone();
-        if let Ok(tree) = view.tree_ref() {
-            let needs_record = match tree.get("record") {
-                None => true,
-                Some(crate::slots::Val::Raw(value)) => value.as_ref() == b"null",
-                _ => false,
-            };
-            if needs_record {
-                out.extend_from_slice(br#"{"record":{}"#);
-                for (key, value) in tree.entries() {
-                    if key == "record" {
-                        continue;
-                    }
-                    out.push(b',');
-                    write_key_json(out, key);
-                    out.push(b':');
-                    value.encode(out);
-                }
-                out.push(b'}');
-                return;
+        let Ok(tree) = view.tree_ref() else {
+            return self.write_into(out);
+        };
+        match tree.get("record") {
+            None => {}
+            Some(crate::slots::Val::Raw(value)) if value.as_ref() == b"null" => {}
+            Some(_) => return self.write_into(out),
+        }
+
+        out.extend_from_slice(br#"{"record":{}"#);
+        for (key, value) in tree.entries() {
+            if key != "record" {
+                out.push(b',');
+                write_key_json(out, key);
+                out.push(b':');
+                value.encode(out);
             }
         }
-        self.write_into(out);
+        out.push(b'}');
     }
 
     pub(super) fn client_encoded(&mut self) -> Vec<u8> {
@@ -83,51 +72,48 @@ impl PlayerState {
     }
 
     pub fn write_user_into(&mut self, out: &mut Vec<u8>) {
-        self.write_user_projection_into(out, false);
-    }
-
-    /// Client-only user projection; does not change save imports, storage, or full save cache.
-    pub fn write_client_user_into(&mut self, out: &mut Vec<u8>) {
-        self.write_user_projection_into(out, true);
-    }
-
-    fn write_user_projection_into(&mut self, out: &mut Vec<u8>, client: bool) {
-        if !client {
-            if let Some(full) = self.full.take() {
-                out.extend_from_slice(&full);
-                return;
-            }
+        if let Some(full) = self.cached_user_bytes.take() {
+            out.extend_from_slice(&full);
+            return;
         }
-        out.push(b'{');
-        let mut first = true;
-        for part in &mut self.parts {
-            if part.key.name == EXT_PARTITION {
-                continue;
-            }
-            if !first {
-                out.push(b',');
-            }
-            first = false;
-            out.extend_from_slice(&part.key.json);
-            out.push(b':');
-            if client && part.key.name == CHAR_ROTATION {
-                part.write_client_into(out);
-            } else if client && part.key.name == "mainline" {
+        self.write_public_partitions(out, |part, out| part.write_into(out));
+    }
+
+    pub fn write_client_user_into(&mut self, out: &mut Vec<u8>) {
+        self.write_public_partitions(out, |part, out| {
+            if part.key.name == "mainline" {
                 part.write_mainline_sync_into(out);
             } else {
-                part.write_into(out);
+                part.write_client_into(out);
             }
+        });
+    }
+
+    fn write_public_partitions(
+        &mut self,
+        out: &mut Vec<u8>,
+        encode: impl Fn(&mut Partition, &mut Vec<u8>),
+    ) {
+        out.push(b'{');
+        let public = self.parts.iter_mut().filter(|part| part.key.name != EXT_PARTITION);
+        for (index, part) in public.enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(&part.key.json);
+            out.push(b':');
+            encode(part, out);
         }
         out.push(b'}');
     }
 
     pub fn user_bytes(&mut self) -> &[u8] {
-        if self.full.is_none() {
+        if self.cached_user_bytes.is_none() {
             let mut out = Vec::with_capacity(self.user_size_hint());
             self.write_user_into(&mut out);
-            self.full = Some(out);
+            self.cached_user_bytes = Some(out);
         }
-        self.full.as_deref().unwrap_or(b"{}")
+        self.cached_user_bytes.as_deref().expect("cached public partitions")
     }
 
     pub fn user_json(&mut self) -> String {

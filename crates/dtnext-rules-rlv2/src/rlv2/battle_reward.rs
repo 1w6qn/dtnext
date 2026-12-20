@@ -630,7 +630,7 @@ pub(super) fn grant_reward_item(
                 json!(remaining.saturating_add(count).max(0));
         }
         "LOCKED_TREASURE" => {
-            // 缺少 _actual_id 时秘匣留在背包。骰子开匣尚未实现。
+            // 缺少 _actual_id 时秘匣留在背包。
             if let Some(relic_id) = actual {
                 let consts = detail.table("GameConst");
                 let key_id = consts

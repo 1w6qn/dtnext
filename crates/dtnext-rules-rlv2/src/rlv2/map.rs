@@ -982,7 +982,6 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
         assign_shop_stage(&mut grid, detail, "rogue_3", 1, 3, y);
     }
     grid.build_edges(false, Vertical::From(1), rules);
-    // 隐藏战斗节点的关卡在生成时预分配（shadow）：finishBattleReward 只做拷贝，
     for x in 1..=2 {
         for y in 0..grid.heights[x] {
             list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);

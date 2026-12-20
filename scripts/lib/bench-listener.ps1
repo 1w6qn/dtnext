@@ -1,13 +1,20 @@
 function Test-DesktopListener([int]$Port, [int]$ProcessId) {
     if ($Port -lt 1 -or $Port -gt 65535 -or $ProcessId -le 0) { return $false }
-    # The CIM provider used by Get-NetTCPConnection can stall on startup. Read
-    # the local kernel's IPv4 table directly, preserving the exact PID/address check.
+    # Get-NetTCPConnection 依赖的 CIM 提供程序可能在启动时阻塞。
     if (-not ('Dtnext.Desktop.NativeTcp' -as [type])) {
         Add-Type -ErrorAction Stop -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 namespace Dtnext.Desktop {
     public static class NativeTcp {
+        private const uint AF_INET = 2;
+        private const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+        private const uint ERROR_INSUFFICIENT_BUFFER = 122;
+        private const int MIB_TCP_STATE_LISTEN = 2;
+        private const int LoopbackAddress = 0x0100007f;
+        private const int HeaderBytes = sizeof(uint);
+        private const int RowBytes = 6 * sizeof(uint);
+
         [DllImport("iphlpapi.dll", ExactSpelling = true)]
         private static extern uint GetExtendedTcpTable(IntPtr table, ref uint size,
             [MarshalAs(UnmanagedType.Bool)] bool ordered, uint addressFamily, int tableClass, uint reserved);
@@ -19,19 +26,18 @@ namespace Dtnext.Desktop {
                 int capacity = (int)size;
                 IntPtr table = capacity == 0 ? IntPtr.Zero : Marshal.AllocHGlobal(capacity);
                 try {
-                    // AF_INET, TCP_TABLE_OWNER_PID_LISTENER.
-                    uint result = GetExtendedTcpTable(table, ref size, false, 2, 3, 0);
-                    if (result == 122) continue;
-                    if (result != 0 || capacity < 4) return false;
+                    uint result = GetExtendedTcpTable(table, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+                    if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+                    if (result != 0 || capacity < HeaderBytes) return false;
                     int count = Marshal.ReadInt32(table, 0);
-                    if (count < 0 || count > (capacity - 4) / 24) return false;
+                    if (count < 0 || count > (capacity - HeaderBytes) / RowBytes) return false;
                     for (int i = 0; i < count; i++) {
-                        int offset = 4 + i * 24;
-                        if (Marshal.ReadInt32(table, offset) != 2 ||
-                            Marshal.ReadInt32(table, offset + 4) != 0x0100007f ||
+                        int offset = HeaderBytes + i * RowBytes;
+                        if (Marshal.ReadInt32(table, offset) != MIB_TCP_STATE_LISTEN ||
+                            Marshal.ReadInt32(table, offset + 4) != LoopbackAddress ||
                             Marshal.ReadInt32(table, offset + 20) != pid) continue;
-                        int bytes = Marshal.ReadInt32(table, offset + 8);
-                        if ((((bytes & 0xff) << 8) | ((bytes >> 8) & 0xff)) == port) return true;
+                        short networkPort = Marshal.ReadInt16(table, offset + 8);
+                        if ((ushort)System.Net.IPAddress.NetworkToHostOrder(networkPort) == port) return true;
                     }
                     return false;
                 } finally {

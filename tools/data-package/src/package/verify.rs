@@ -677,7 +677,7 @@ impl Probe {
     fn run(&self, pkg: &Package) -> Result<()> {
         let t = pkg.table(&self.table).context("内容包未加载目标表")?;
         if let Some(ptr) = &self.pointer {
-            let bytes = t.json.as_deref().context("目标表不是 JSON")?;
+            let bytes = t.json().context("目标表不是 JSON")?;
             let value: Value = dtnext_json::from_slice(bytes)?;
             let field = value.pointer(ptr).context("JSON 路径不存在")?;
             let actual = match field {
@@ -696,7 +696,7 @@ impl Probe {
             );
             return Ok(());
         }
-        ensure!(t.decode == "fbo", "目标表不是 FBO");
+        ensure!(t.fbo().is_some(), "目标表不是 FBO");
         let field = self.field.as_deref().context("未选择字段")?;
         let row = if let (Some(container), Some(key)) = (&self.container, &self.key) {
             let def = t.containers.get(container).context("未登记索引容器")?;

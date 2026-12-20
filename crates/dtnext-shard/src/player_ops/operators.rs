@@ -1,4 +1,5 @@
 use crate::{anyhow_to_shard, persist};
+use dtnext_contract::response;
 
 player_operation! {
     SetDefaultSkill { char_inst_id: i64, default_skill_index: i64 }
@@ -75,13 +76,15 @@ player_operation! {
 player_operation! {
     LockChar { char_inst_ids: Vec<i64> }
     [Skip] |worker, uid, _now|
-        worker.player_mut(uid).map_err(anyhow_to_shard)?.lock_char_response(&char_inst_ids)
+        worker.player_mut(uid).map_err(anyhow_to_shard)?
+            .validated_char_delta(&char_inst_ids, response::lock_char_body)
 }
 
 player_operation! {
     SellChar { char_inst_ids: Vec<i64> }
     [Skip] |worker, uid, _now|
-        worker.player_mut(uid).map_err(anyhow_to_shard)?.sell_char_response(&char_inst_ids)
+        worker.player_mut(uid).map_err(anyhow_to_shard)?
+            .validated_char_delta(&char_inst_ids, response::sell_char_body)
 }
 
 player_operation! {

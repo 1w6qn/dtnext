@@ -164,8 +164,7 @@ impl PlayerWorker {
     }
 }
 
-/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
-pub(super) fn delta_part(json: &str) -> Option<&str> {
+pub(super) fn delta_fields_from_envelope(json: &str) -> Option<&str> {
     const PREFIX: &str = "{\"playerDataDelta\":{";
     json.strip_prefix(PREFIX)?
         .strip_suffix("}}")

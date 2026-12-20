@@ -60,7 +60,7 @@ pub(crate) async fn upgrade_char(
     ctx: PostContext<'_>,
     req: request::UpgradeCharRequest,
 ) -> PlayerResponse {
-    let exp_mats = match parse_exp_mats(&req.exp_mats) {
+    let exp_mats = match aggregate_exp_materials(&req.exp_mats) {
         Some(mats) => mats,
         None => return bad_request(),
     };
@@ -150,8 +150,7 @@ crate::bindings::player_commands! {
         };
 }
 
-/// 解析 upgradeChar 的 expMats（`[{id,count}]`；非数组视为畸形，返回 None）。
-fn parse_exp_mats(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
+fn aggregate_exp_materials(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
     if value.is_null() {
         return Some(Vec::new());
     }

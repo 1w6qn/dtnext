@@ -588,7 +588,6 @@ pub fn remove_all_received(
     before - list.len()
 }
 
-/// 种子里的 type 可能是序号或枚举名。
 pub fn normalize_type(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

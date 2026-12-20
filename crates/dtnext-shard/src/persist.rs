@@ -1,5 +1,5 @@
 //! 操作号仅标识提交来源，WAL 统一记录实际分区变更。
-//! 已退役的 3、126、134..=145、170、178、280、377、378、388 保留，不再分配。
+//! 已退役的 3、88、126、134..=145、170、178、280、377、378、388 保留，不再分配。
 
 use dtnext_state::{ChangedPartitions, PlayerState};
 
@@ -137,7 +137,6 @@ pub const OP_DELETE_ORDER: u16 = 35;
 
 pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;
 
-pub const OP_GRANT_MAIL_ITEMS: u16 = 88;
 
 pub const OP_SQUAD_FORMATION: u16 = 89;
 

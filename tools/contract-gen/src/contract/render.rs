@@ -86,7 +86,7 @@ impl Contracts {
             writeln!(
                 out,
                 "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {:?}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, route: {}, auth: {}, client_surface: {}, client_types: {} }},",
-                r.service, r.path, r.method.rust(), r.request, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, route, r.auth, r.client_surface, r.type_source == "client"
+                r.service, r.path, r.method.rust(), r.request, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, route, r.auth, r.client_surface, r.client_types
             ).unwrap();
         }
         out.push_str("];\n\n");

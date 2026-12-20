@@ -5,7 +5,7 @@ use redb::{Database, DatabaseError, Durability, ReadableDatabase, ReadableTable,
 
 use crate::aux_store::AuxStore;
 
-use super::decode_seq;
+use super::{decode_seq, PlayerSnapshot};
 
 pub const PLAYER_DB_FILE: &str = "state.redb";
 
@@ -13,7 +13,6 @@ pub const PLAYER_DB_FILE: &str = "state.redb";
 const PARTS: TableDefinition<&str, &[u8]> = TableDefinition::new("parts");
 /// 玩家元数据行：value = 8 字节 LE base_seq。
 const PLAYER_META: TableDefinition<&str, &[u8]> = TableDefinition::new("player_meta");
-/// 分片级元数据（"snapshot_seq" 等）。
 const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_meta");
 /// 非玩家数据（订单/社交/邮件…）。
 pub(super) const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
@@ -220,7 +219,6 @@ impl RedbPlayer {
         Ok(max)
     }
 
-    /// 只查玩家序号行，不读取所有存档分区。
     pub fn has_player(&self, uid: &str) -> Result<bool> {
         let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
@@ -230,9 +228,7 @@ impl RedbPlayer {
             .is_some())
     }
 
-    /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。
-    /// 该玩家不在库中时返回 None（调用方回退到种子）。
-    pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
+    pub fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
         let txn = self.aux.db.begin_read()?;
         let schema = txn.open_table(SHARD_META)?;
         anyhow::ensure!(

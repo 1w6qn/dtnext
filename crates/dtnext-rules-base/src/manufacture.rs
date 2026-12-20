@@ -644,12 +644,10 @@ fn collect_room(
     }
     if batches > 0 {
         if let Some(entry) = prepaid.as_mut() {
-            // 预付计划在排产时已经扣款。
             entry.ready = 0;
             reservation::write(state, slot_id, entry)?;
             set_field(state, slot_id, "outputSolutionCnt", 0)?;
         } else {
-            // 没有预付标记的在制计划仍在收货时扣款。
             crate::item::pay_materials(
                 state, None,
                 costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),

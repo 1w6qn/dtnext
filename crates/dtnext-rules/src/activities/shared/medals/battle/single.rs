@@ -311,7 +311,6 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
             battle_info_stat(stats.extra_info, key) >= param_num(param, 4, 1).max(1)
         }
         "PassStageWithLessDeploy" => {
-            // 部署上限按严格小于判定。
             let key = param.get(2).map(String::as_str).unwrap_or("");
             battle_info_stat(stats.extra_info, key) < param_num(param, 3, 0)
         }

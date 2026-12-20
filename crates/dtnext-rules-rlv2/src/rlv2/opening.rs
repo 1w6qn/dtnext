@@ -632,7 +632,6 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
     total
 }
 
-/// 开局支援场景 id：rogue_1 没有 ro 前缀（scene_startbuff_enter），其余 scene_ro<N>_startbuff_enter。
 pub(super) fn startbuff_scene(theme: &str) -> String {
     let num = theme.strip_prefix("rogue_").unwrap_or("1");
     if num == "1" {

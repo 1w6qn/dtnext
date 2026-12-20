@@ -1,20 +1,3 @@
-/// 邮件附件入账条目（reactor → shard；与 rules::RewardBundle 同形）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MailGrantItem {
-    pub id: String,
-    pub count: i64,
-    pub item_type: String,
-}
-
-player_operation! {
-    MailGrantItems {
-        items: Vec<MailGrantItem>,
-        /// receiveAllMail 省略响应中的 result 字段。
-        all: bool,
-    }
-    [Ordinary] |worker, uid, now| worker.mail_grant_items(uid, now, &items, all)
-}
-
 player_operation! {
     MailMeta {}
     [Ordinary] |worker, uid, now| worker.mail_meta(uid, now)

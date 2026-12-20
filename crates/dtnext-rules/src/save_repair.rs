@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use anyhow::{bail, Context, Result};
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
 use serde_json::{json, Map, Value};
 
 // 空字典不携带条目模板，不能用默认值生成资产、任务或通关记录。
@@ -491,17 +491,16 @@ fn plan(
     }
     if let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) {
         let count = troop["curSquadCount"].as_u64().unwrap_or(0);
-        if count < dtnext_state::STANDARD_SQUAD_COUNT as u64 {
-            troop.insert("curSquadCount".into(), json!(dtnext_state::STANDARD_SQUAD_COUNT));
+        if count < STANDARD_SQUAD_COUNT as u64 {
+            troop.insert("curSquadCount".into(), json!(STANDARD_SQUAD_COUNT));
         }
         if let Some(squads) = troop.get_mut("squads").and_then(Value::as_object_mut) {
-            if let Value::Object(defaults) = dtnext_state::standard_squads() {
-                for (id, squad) in defaults {
-                    squads.entry(id).or_insert(squad);
-                }
+            for (id, squad) in standard_squads() {
+                squads.entry(id).or_insert(squad);
             }
+            let empty_squad = json!({"name": "", "slots": vec![Value::Null; STANDARD_SQUAD_SLOTS]});
             for squad in squads.values_mut() {
-                normalize(squad, &json!({"name":"","slots":vec![Value::Null; 12]}));
+                normalize(squad, &empty_squad);
             }
         }
     }

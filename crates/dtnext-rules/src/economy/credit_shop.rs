@@ -329,7 +329,6 @@ pub(crate) fn contract_spend_plan(
     }
 }
 
-/// 单个物资的折扣力度（0.5/0.75 主档，允许特价的物资约 3%/6% 概率 -99%/-95%）。
 fn discount(rng: &mut Rng, entry: &CreditEntry) -> f64 {
     let roll = rng.next();
     if entry.allow99 && roll < 0.03 {

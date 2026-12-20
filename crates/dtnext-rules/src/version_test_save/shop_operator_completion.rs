@@ -149,7 +149,7 @@ pub(super) fn seed(
                 )?;
                 out.credit_contracts += 1;
             }
-            let Some((threshold, reserve)) =
+            let Some((threshold, contract_reserve)) =
                 credit_shop::contract_spend_plan(&mut draft, package, time)
             else {
                 // Today's sold-out row remains native until the next daily refresh.
@@ -168,7 +168,7 @@ pub(super) fn seed(
                     break;
                 }
                 let wallet = draft.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-                // Keep enough credit for the actual contract.
+                let spending_limit = wallet.saturating_sub(contract_reserve);
                 let Some((id, _)) = goods
                     .iter()
                     .filter_map(|good| {
@@ -180,7 +180,7 @@ pub(super) fn seed(
                         }
                         let id = good["goodId"].as_str()?;
                         let price = good["price"].as_i64().filter(|price| {
-                            *price > 0 && *price <= wallet.saturating_sub(reserve)
+                            *price > 0 && *price <= spending_limit
                         })?;
                         (bought_count(&mut draft, "SOCIAL", id) == 0).then_some((id, price))
                     })

@@ -197,8 +197,7 @@ pub struct PlayerState {
     index: Arc<HashMap<String, usize>>,
     version: u64,
     client_stamp: Option<ClientStamp>,
-    /// 全量 user 对象字节缓存（None = 需要重建）。
-    full: Option<Vec<u8>>,
+    cached_user_bytes: Option<Vec<u8>>,
     deleted: Vec<DeletedValue>,
 }
 
@@ -293,7 +292,7 @@ impl PlayerState {
             index: Arc::new(index),
             version: 0,
             client_stamp: None,
-            full: None,
+            cached_user_bytes: None,
             deleted: Vec::new(),
         })
     }
@@ -310,7 +309,7 @@ impl PlayerState {
             index: Arc::new(index),
             version: 0,
             client_stamp: None,
-            full: None,
+            cached_user_bytes: None,
             deleted: Vec::new(),
         })
     }
@@ -334,12 +333,12 @@ impl PlayerState {
 
     fn invalidate_public(&mut self) {
         self.client_stamp = None;
-        self.full = None;
+        self.cached_user_bytes = None;
     }
 
     /// 释放派生缓存和解析树，保留分区内容、版本及两类脏位。
     pub fn compact_memory(&mut self) {
-        self.full = None;
+        self.cached_user_bytes = None;
         for part in &mut self.parts {
             if let Some(tree) = part.tree.take() {
                 if part.raw.is_some() {
@@ -502,18 +501,21 @@ impl PlayerState {
     }
 }
 
-/// 最小可登录状态：保留真实协议必需的顶层分区与 pushFlags。
 pub const STANDARD_SQUAD_COUNT: usize = 4;
+pub const STANDARD_SQUAD_SLOTS: usize = 12;
 
-/// The native game's four regular squad presets, with their stable IDs and empty slots.
-pub fn standard_squads() -> Value {
-    let squads = (0..STANDARD_SQUAD_COUNT)
+pub fn standard_squads() -> serde_json::Map<String, Value> {
+    (0..STANDARD_SQUAD_COUNT)
         .map(|id| {
             let id = id.to_string();
-            (id.clone(), serde_json::json!({"squadId": id, "name": "", "slots": vec![Value::Null; 12]}))
+            let squad = serde_json::json!({
+                "squadId": id,
+                "name": "",
+                "slots": vec![Value::Null; STANDARD_SQUAD_SLOTS],
+            });
+            (id, squad)
         })
-        .collect();
-    Value::Object(squads)
+        .collect()
 }
 
 const MINIMAL_SAVE: &str = r#"{

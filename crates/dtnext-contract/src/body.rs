@@ -59,16 +59,12 @@ impl Body {
         }
     }
 
-    // 普通字段跳过 null，继续查找后面的别名。
-    fn lookup(&self, aliases: &[&'static str]) -> Option<&'_ Value> {
+    fn first_non_null(&self, aliases: &[&'static str]) -> Option<&Value> {
         let object = self.object.as_ref()?;
-        aliases.iter().find_map(|name| match object.get(*name) {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(value),
-        })
+        aliases.iter().find_map(|name| object.get(*name).filter(|value| !value.is_null()))
     }
 
-    fn take(&mut self, aliases: &[&'static str]) -> Option<Value> {
+    fn take_first_non_null(&mut self, aliases: &[&'static str]) -> Option<Value> {
         let object = self.object.as_mut()?;
         aliases.iter().find_map(|name| {
             object.get_mut(*name).map(Value::take).filter(|value| !value.is_null())
@@ -85,20 +81,20 @@ impl Body {
     }
 
     pub(crate) fn project_i64(&self, aliases: &[&'static str]) -> Option<i64> {
-        self.lookup(aliases)?.as_i64()
+        self.first_non_null(aliases)?.as_i64()
     }
 
     pub(crate) fn project_i64_list(&self, aliases: &[&'static str]) -> Option<Vec<i64>> {
-        self.lookup(aliases)?.as_array()?.iter().map(Value::as_i64).collect()
+        self.first_non_null(aliases)?.as_array()?.iter().map(Value::as_i64).collect()
     }
 
     pub(crate) fn project_i64_items(&self, aliases: &[&'static str]) -> Option<Vec<Option<i64>>> {
-        let items = self.lookup(aliases)?.as_array()?;
+        let items = self.first_non_null(aliases)?.as_array()?;
         Some(items.iter().map(Value::as_i64).collect())
     }
 
     pub(crate) fn project_string_items(&mut self, aliases: &[&'static str]) -> Option<Vec<Option<String>>> {
-        let Value::Array(items) = self.take(aliases)? else { return None };
+        let Value::Array(items) = self.take_first_non_null(aliases)? else { return None };
         Some(items.into_iter().map(|item| match item {
             Value::String(text) => Some(text),
             _ => None,
@@ -106,7 +102,7 @@ impl Body {
     }
 
     pub fn string(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.take(aliases) {
+        match self.take_first_non_null(aliases) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text)),
             Some(_) => Err(BodyError::FieldType(Self::primary_name(aliases))),
@@ -134,7 +130,7 @@ impl Body {
 
     /// 可选"字符串或数字"字段（客户端旧版本会把 id 发成数字）。
     pub fn string_or_number(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.take(aliases) {
+        match self.take_first_non_null(aliases) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text)),
             Some(Value::Number(number)) => Ok(Some(number.to_string())),
@@ -144,7 +140,7 @@ impl Body {
 
     /// HGSDK 的平台字段兼容枚举名与有符号整数。
     pub fn string_or_integer(&mut self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
-        match self.take(aliases) {
+        match self.take_first_non_null(aliases) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text)),
             Some(value) => value.as_i64().map(|n| Some(n.to_string()))
@@ -158,7 +154,7 @@ impl Body {
 
     /// 可选整数字段（数字或数字字符串）。
     pub fn i64(&self, aliases: &[&'static str]) -> Result<Option<i64>, BodyError> {
-        self.lookup(aliases)
+        self.first_non_null(aliases)
             .map(|value| parse_i64(value).ok_or_else(|| BodyError::FieldType(Self::primary_name(aliases))))
             .transpose()
     }
@@ -169,7 +165,7 @@ impl Body {
 
     /// 可选整数数组（元素可为数字或数字字符串）。
     pub fn i64_list(&self, aliases: &[&'static str]) -> Result<Option<Vec<i64>>, BodyError> {
-        match self.lookup(aliases) {
+        match self.first_non_null(aliases) {
             None => Ok(None),
             Some(Value::Array(items)) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -194,17 +190,17 @@ impl Body {
     }
 
     pub fn json(&mut self, aliases: &[&'static str]) -> Result<Value, BodyError> {
-        Ok(self.take(aliases).unwrap_or(Value::Null))
+        Ok(self.take_first_non_null(aliases).unwrap_or(Value::Null))
     }
 
     pub fn required_json(&mut self, aliases: &[&'static str]) -> Result<Value, BodyError> {
-        self.take(aliases)
+        self.take_first_non_null(aliases)
             .ok_or_else(|| BodyError::MissingField(Self::primary_name(aliases)))
     }
 
     /// 可选布尔字段（客户端版本差异可能发 0/1）。
     pub fn bool(&self, aliases: &[&'static str]) -> Result<Option<bool>, BodyError> {
-        match self.lookup(aliases) {
+        match self.first_non_null(aliases) {
             None => Ok(None),
             Some(Value::Bool(value)) => Ok(Some(*value)),
             Some(Value::Number(number)) => match number.as_i64() {
@@ -222,7 +218,7 @@ impl Body {
 
     pub fn string_list(&mut self, aliases: &[&'static str]) -> Result<Option<Vec<String>>, BodyError> {
         let invalid = || BodyError::FieldType(Self::primary_name(aliases));
-        match self.take(aliases) {
+        match self.take_first_non_null(aliases) {
             None => Ok(None),
             Some(Value::Array(items)) => items.into_iter().map(|item| match item {
                 Value::String(text) => Ok(text),
@@ -239,7 +235,7 @@ pub fn require_i64_in(
     min: Option<i64>,
     max: Option<i64>,
 ) -> Result<i64, BodyError> {
-    if min.map_or(false, |lower| value < lower) || max.map_or(false, |upper| value > upper) {
+    if min.is_some_and(|lower| value < lower) || max.is_some_and(|upper| value > upper) {
         return Err(BodyError::OutOfRange(field));
     }
     Ok(value)
@@ -251,20 +247,16 @@ pub fn require_i64_in_opt(
     min: Option<i64>,
     max: Option<i64>,
 ) -> Result<Option<i64>, BodyError> {
-    match value {
-        None => Ok(None),
-        Some(value) => require_i64_in(field, value, min, max).map(Some),
-    }
+    value.map(|value| require_i64_in(field, value, min, max)).transpose()
 }
 
-/// 契约声明的字符串约束：`non_empty` 禁止空串，`max_len` 按字符数封顶。
 pub fn require_string(
     field: &'static str,
     value: String,
     non_empty: bool,
     max_len: Option<usize>,
 ) -> Result<String, BodyError> {
-    let too_long = max_len.map_or(false, |limit| value.chars().count() > limit);
+    let too_long = max_len.is_some_and(|limit| value.chars().count() > limit);
     if (non_empty && value.is_empty()) || too_long {
         return Err(BodyError::BadLength(field));
     }
@@ -277,10 +269,7 @@ pub fn require_string_opt(
     non_empty: bool,
     max_len: Option<usize>,
 ) -> Result<Option<String>, BodyError> {
-    match value {
-        None => Ok(None),
-        Some(value) => require_string(field, value, non_empty, max_len).map(Some),
-    }
+    value.map(|value| require_string(field, value, non_empty, max_len)).transpose()
 }
 
 fn parse_i64(value: &Value) -> Option<i64> {

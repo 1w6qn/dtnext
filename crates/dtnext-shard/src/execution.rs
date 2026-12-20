@@ -56,7 +56,6 @@ mod sealed {
     impl<C: super::Operation> Sealed for C {}
 }
 
-/// 调用方只需提供领域参数，返回类型由操作确定。
 pub trait PlayerOperation: sealed::Sealed + Send + 'static {
     type Output: Send + 'static;
 

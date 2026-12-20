@@ -542,7 +542,6 @@ pub fn choose_initial_relic(
                     }
                 }
                 "level_limitation_up" => {
-                    // 内容包 blackboard 键是 up（不是 delta）。
                     let up = buff.num("up").unwrap_or(0.0) as i64;
                     let cur = property
                         .get("maxLevel")
@@ -700,7 +699,6 @@ pub fn choose_initial_explore_tool(
     Ok(true)
 }
 
-/// 准备阶段可直接取消，正式探索放弃时生成 GAME_SETTLE。
 pub fn give_up_game(
     state: &mut PlayerState,
     pkg: &Package,

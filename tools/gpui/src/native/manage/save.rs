@@ -182,14 +182,19 @@ pub(super) fn instance(slot: &Value) -> Option<u64> {
         .filter(|id| (1..=i32::MAX as u64).contains(id))
 }
 
-pub(super) fn valid_slots(slots: &Value, full: bool) -> bool {
-    slots.as_array().is_some_and(|slots| {
-        slots.len() <= 12
-            && (!full || slots.len() == 12)
-            && slots
-                .iter()
-                .all(|slot| slot.is_null() || instance(slot).is_some())
-    })
+pub(super) const SQUAD_SLOTS: usize = 12;
+
+fn valid_members(slots: &[Value]) -> bool {
+    slots.iter().all(|slot| slot.is_null() || instance(slot).is_some())
+}
+
+pub(super) fn readable_slots(slots: &Value) -> bool {
+    slots.as_array().is_some_and(|slots| slots.len() <= SQUAD_SLOTS && valid_members(slots))
+}
+
+fn full_squad(slots: &Value) -> Option<&[Value]> {
+    let slots = slots.as_array()?;
+    (slots.len() == SQUAD_SLOTS).then_some(slots)
 }
 
 fn squad_request(
@@ -216,7 +221,7 @@ fn squad_request(
             == 1;
         let mut troop = session.partition("troop")?;
         ensure!(
-            valid_slots(&troop["squads"][id]["slots"], false),
+            readable_slots(&troop["squads"][id]["slots"]),
             "未找到可读的编队成员。"
         );
         return Ok((troop["squads"][id]["slots"].take(), committed));
@@ -225,11 +230,7 @@ fn squad_request(
     request["operationId"] = json!(operation);
     request["packageHash"] = json!(hash);
     ensure!(
-        ["slots", "expectedMemberIds"].iter().all(|field| {
-            request[*field]
-                .as_array()
-                .is_some_and(|items| items.len() == 12)
-        }),
+        full_squad(&request["slots"]).is_some() && full_squad(&request["expectedMemberIds"]).is_some(),
         "提交缺少完整的原编队或目标编队。"
     );
     let reply = session.post(&format!("players/1/squads/{id}"), &request)?;
@@ -239,7 +240,7 @@ fn squad_request(
                 .as_u64()
                 .is_some_and(|n| n.to_string() == id)
             && reply["changed"] == true
-            && valid_slots(&reply["slots"], true),
+            && full_squad(&reply["slots"]).is_some_and(valid_members),
         "编队回执结构不正确。"
     );
     Ok((reply, true))

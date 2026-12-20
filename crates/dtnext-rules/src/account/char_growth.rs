@@ -601,11 +601,8 @@ pub fn evolve_char(
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let current_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
-    if dest_evolve_phase <= current_phase || dest_evolve_phase < 1 {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
     // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
-    if dest_evolve_phase != current_phase + 1 {
+    if current_phase.checked_add(1) != Some(dest_evolve_phase) {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {

@@ -302,8 +302,7 @@ fn declarations(path: &Path) -> Result<HashMap<String, Declaration>> {
     Ok(types)
 }
 
-// 只在最外层按逗号拆分，保留嵌套字典及列表中的类型参数。
-fn split_type(s: &str) -> (&str, Option<&str>) {
+fn split_at_top_level_comma(s: &str) -> (&str, Option<&str>) {
     let mut depth = 0;
     for (i, c) in s.char_indices() {
         match c {
@@ -372,9 +371,9 @@ impl Schema<'_> {
         if let Some(args) = generic("System.Collections.Generic.Dictionary<")
             .or_else(|| generic("Torappu.ListDict<"))
         {
-            let (key, value) = split_type(args);
+            let (key, value) = split_at_top_level_comma(args);
             let value = value
-                .filter(|s| split_type(s).1.is_none())
+                .filter(|s| split_at_top_level_comma(s).1.is_none())
                 .with_context(|| format!("字典类型无效 {ty}"))?;
             let key = self.convert(key, true)?;
             let value = self.convert(value, false)?;
@@ -398,7 +397,7 @@ impl Schema<'_> {
                 self.data["enums"][format!("enum__{id}")] = Value::Object(items.clone());
                 return Ok("enum".to_owned());
             }
-            Declaration::Class { base, fields } => (split_type(base).0, fields),
+            Declaration::Class { base, fields } => (split_at_top_level_comma(base).0, fields),
         };
         if fields.is_empty()
             && (base.starts_with("System.Collections.Generic.List<")

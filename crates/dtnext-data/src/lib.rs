@@ -44,16 +44,20 @@ pub struct ContainerMeta {
     pub class: Option<String>,
 }
 
+enum TablePayload {
+    Fbo(Mmap),
+    Json(Vec<u8>),
+}
+
 pub struct Table {
     pub name: String,
-    pub decode: String,        // "fbo" | "aes-json"
-    pub fbo: Option<Mmap>,     // decode=fbo
-    pub json: Option<Vec<u8>>, // decode=aes-json 的明文 JSON
+    payload: TablePayload,
     pub indexes: HashMap<String, Index>,
     pub containers: HashMap<String, ContainerMeta>,
 }
 
 pub struct RecordRef<'a> {
+    fbo: &'a [u8],
     pub table: &'a Table,
     pub field: String,
     pub key: Vec<u8>,
@@ -108,19 +112,19 @@ impl Package {
             if selected.is_some_and(|wanted| !wanted.contains(&table.name.as_str())) {
                 continue;
             }
-            let decode = table.encoding().to_owned();
-            let path = root.join(table.file);
-            let (fbo, json_bytes) = if decode == "fbo" {
-                let file = std::fs::File::open(&path)
-                    .with_context(|| format!("open {}", path.display()))?;
-                let mmap = unsafe { Mmap::map(&file) }
-                    .with_context(|| format!("mmap {}", path.display()))?;
-                (Some(mmap), None)
-            } else {
-                (
-                    None,
-                    Some(std::fs::read(&path).with_context(|| format!("read {}", path.display()))?),
-                )
+            let path = root.join(&table.file);
+            let payload = match table.encoding() {
+                "fbo" => {
+                    let file = std::fs::File::open(&path)
+                        .with_context(|| format!("open {}", path.display()))?;
+                    let mmap = unsafe { Mmap::map(&file) }
+                        .with_context(|| format!("mmap {}", path.display()))?;
+                    TablePayload::Fbo(mmap)
+                }
+                "aes-json" => TablePayload::Json(
+                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
+                ),
+                other => bail!("table {}: unknown payload encoding {other}", table.name),
             };
 
             let mut indexes = HashMap::new();
@@ -157,9 +161,7 @@ impl Package {
                 name.clone(),
                 Table {
                     name,
-                    decode,
-                    fbo,
-                    json: json_bytes,
+                    payload,
                     indexes,
                     containers,
                 },
@@ -172,10 +174,10 @@ impl Package {
             Schema::default()
         };
 
-        if let Some(fbo) = tables.get("gamedata_const").and_then(|table| table.fbo.as_deref()) {
+        if let Some(fbo) = tables.get("gamedata_const").and_then(Table::fbo) {
             schema.resolve_game_data_consts_layout(fbo);
         }
-        if let Some(fbo) = tables.get("medal_table").and_then(|table| table.fbo.as_deref()) {
+        if let Some(fbo) = tables.get("medal_table").and_then(Table::fbo) {
             schema.resolve_medal_layout(fbo);
         }
         Ok(Package {
@@ -251,42 +253,33 @@ impl Package {
         let custom = self.custom_content.as_ref()
             .and_then(|content| content.fields(table, field, key));
         let table = self.table(table)?;
-        if table.decode != "fbo" {
-            return None;
-        }
+        let buf = table.fbo()?;
         let class_name = table.containers.get(field)?.class.as_deref()?;
         let class = self.schema.class(class_name)?;
         if let Some(value) = custom {
             return Record::from_json(value, class, &self.schema);
         }
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        let buf: &[u8] = table.fbo.as_ref()?;
         Record::new(buf, offset, class, &self.schema)
     }
 
     /// 字典中的列表索引指向向量起点，不能按单条记录解析。
     pub fn record_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
         let table = self.table(table)?;
-        if table.decode != "fbo" {
-            return None;
-        }
+        let buf = table.fbo()?;
         let class_name = table.containers.get(field)?.class.as_deref()?;
         let class = self.schema.class(class_name)?;
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        let buf: &[u8] = table.fbo.as_ref()?.as_ref();
         List::from_vector(buf, offset, class, &self.schema)
     }
 
-    /// 按有索引的「字典值是字符串列表」容器读数据。
     pub fn record_string_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
         let table = self.table(table)?;
-        if table.decode != "fbo"
-            || table.containers.get(field)?.value_type != "dict__string__list_string"
-        {
+        let buf = table.fbo()?;
+        if table.containers.get(field)?.value_type != "dict__string__list_string" {
             return None;
         }
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        let buf: &[u8] = table.fbo.as_ref()?.as_ref();
         List::from_string_vector(buf, offset, &self.schema)
     }
 
@@ -298,7 +291,7 @@ impl Package {
     ) -> impl Iterator<Item = (&'a [u8], Record<'a>)> {
         let source = self.table(table).and_then(|table| {
             let class = self.schema.class(table.containers.get(field)?.class.as_deref()?)?;
-            Some((table.indexes.get(field)?, table.fbo.as_ref()?, class))
+            Some((table.indexes.get(field)?, table.fbo()?, class))
         });
         source.into_iter().flat_map(move |(index, buf, class)| {
             index.iter().filter_map(move |(key, offset)| {
@@ -326,11 +319,8 @@ impl Package {
     /// manifest 未登记根记录的类名，调用方必须显式传入。
     pub fn root_record(&self, table: &str, class_name: &str) -> Option<Record<'_>> {
         let table = self.table(table)?;
-        if table.decode != "fbo" {
-            return None;
-        }
+        let buf = table.fbo()?;
         let class = self.schema.class(class_name)?;
-        let buf: &[u8] = table.fbo.as_ref()?;
         let head: [u8; 4] = buf.get(0..4)?.try_into().ok()?;
         let root = u32::from_le_bytes(head) as usize;
         Record::new(buf, root, class, &self.schema)
@@ -350,6 +340,20 @@ impl Package {
 }
 
 impl Table {
+    pub fn fbo(&self) -> Option<&[u8]> {
+        match &self.payload {
+            TablePayload::Fbo(bytes) => Some(bytes),
+            TablePayload::Json(_) => None,
+        }
+    }
+
+    pub fn json(&self) -> Option<&[u8]> {
+        match &self.payload {
+            TablePayload::Json(bytes) => Some(bytes),
+            TablePayload::Fbo(_) => None,
+        }
+    }
+
     pub fn get(&self, field: &str, key: &str) -> Result<Option<RecordRef<'_>>> {
         let Some(index) = self.indexes.get(field) else {
             return Ok(None);
@@ -357,10 +361,9 @@ impl Table {
         let Some(record_offset) = index.find(key.as_bytes()) else {
             return Ok(None);
         };
-        if self.decode != "fbo" {
-            bail!("table {} is not fbo; use json()", self.name);
-        }
+        let fbo = self.fbo().with_context(|| format!("table {} is not fbo; use json()", self.name))?;
         Ok(Some(RecordRef {
+            fbo,
             table: self,
             field: field.to_string(),
             key: key.as_bytes().to_vec(),
@@ -371,7 +374,7 @@ impl Table {
 
 impl<'a> RecordRef<'a> {
     pub fn fbo(&self) -> &'a [u8] {
-        self.table.fbo.as_ref().expect("fbo").as_ref()
+        self.fbo
     }
 
     pub fn record_offset(&self) -> usize {
@@ -380,11 +383,6 @@ impl<'a> RecordRef<'a> {
 
     /// 返回记录起点至文件末尾的切片，FlatBuffers 子对象可能位于表外。
     pub fn as_bytes(&self) -> &'a [u8] {
-        let fbo = self.fbo();
-        let start = self.record_offset() as usize;
-        if start >= fbo.len() {
-            return &fbo[0..0];
-        }
-        &fbo[start..]
+        self.fbo.get(self.record_offset()..).unwrap_or_default()
     }
 }

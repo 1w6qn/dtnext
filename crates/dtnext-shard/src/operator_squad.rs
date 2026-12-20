@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::{persist, ShardWorker};
 use dtnext_ops::squad::{EditError, EditResult, EditSquad};
+use dtnext_state::STANDARD_SQUAD_SLOTS;
 use serde_json::{json, Map, Value};
 
 fn form_settings(source: &Value) -> Value {
@@ -51,7 +52,7 @@ impl ShardWorker {
     ) -> EditResult {
         if crate::validate_control_token(uid, "uid").is_err()
             || squad_id < 0
-            || edit.slots.len() > 12
+            || edit.slots.len() > STANDARD_SQUAD_SLOTS
         {
             return Err(EditError::Invalid);
         }
@@ -59,8 +60,8 @@ impl ShardWorker {
             (None, None) => None,
             (Some(id), Some(package)) if id.len() == 32
                 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                && edit.expected_member_ids.as_ref().is_some_and(|v| v.len()==12)
-                && edit.slots.len() == 12 => {
+                && edit.expected_member_ids.as_ref().is_some_and(|ids| ids.len() == STANDARD_SQUAD_SLOTS)
+                && edit.slots.len() == STANDARD_SQUAD_SLOTS => {
                 if !self.resources.package.as_ref().is_some_and(|p| p.content_hash == *package) {
                     return Err(EditError::Conflict);
                 }
@@ -94,7 +95,7 @@ impl ShardWorker {
             .map(Vec::as_slice)
             .unwrap_or_default();
         if let Some(expected) = edit.expected_member_ids {
-            if expected.len() > 12 || expected.iter().flatten().any(|id| *id <= 0) {
+            if expected.len() > STANDARD_SQUAD_SLOTS || expected.iter().flatten().any(|id| *id <= 0) {
                 return Err(EditError::Invalid);
             }
             let actual = previous_slots

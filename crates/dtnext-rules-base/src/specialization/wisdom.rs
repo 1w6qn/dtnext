@@ -106,7 +106,7 @@ pub(super) fn validate_plan(
     room: &Value,
 ) -> Result<(), RuleError> {
     if let Some(plan) = ext_get(state, &plan_path(slot)) {
-        if super::trainee_state(room) != 1 || qualified(state, package, slot, room, &plan).is_none() {
+        if super::trainee_state(room) != super::SEAT_TRAINING || qualified(state, package, slot, room, &plan).is_none() {
             cancel_plan(state, slot)?;
         }
     }

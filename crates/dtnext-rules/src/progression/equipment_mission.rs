@@ -1122,7 +1122,6 @@ pub fn record_battle_progress(
     let stats = StatView::parse(input.stats, &ctx.inst_by_char);
     let mut advances: Vec<EquipMissionAdvance> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    // 按 charId 排序，避免依赖 HashSet 的迭代顺序。
     let mut own_members: Vec<_> = ctx.inst_by_char.iter().collect();
     own_members.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     for (char_id, inst) in own_members {

@@ -1,6 +1,6 @@
 # DoctorateNext 本机开发样例。
 # 从仓库根目录启动。个人实例请另存 config/dtnext.local.toml；相对路径按服务工作目录解析。
-# 顶层键必须放在第一个 [表名] 之前。删掉可选段可关闭对应功能。
+# 顶层键必须放在第一个 [表名] 之前。
 
 # 1. 游戏服务与本机测试账号
 listen = "127.0.0.1:8443"
@@ -10,36 +10,53 @@ dev_secret = "1"           # 测试值，不是 WebUI token
 major_version = "446"      # 登录响应字段，不是客户端或资源版本门禁
 client_lua_console = true  # IPv4 回环上的只读客户端诊断台；不会自动启用写入
 
-# 2. 状态与资源
+# 2. TCP 服务默认沿用游戏 HTTP 的监听 IP，各 *_host 省略时取请求的主机名。
+# arkhub_listen = "127.0.0.1:30000"     # 省略时依次尝试 30000 至 30049
+# arkhub_host = "127.0.0.1"
+# autochess_listen = "127.0.0.1:30050"  # 省略时依次尝试 30050 至 30099
+# autochess_host = "127.0.0.1"
+# enemy_duel_listen = "127.0.0.1:8543"  # 省略时优先 8543，占用时由系统分配
+# enemy_duel_host = "127.0.0.1"
+# multiplay_listen = "127.0.0.1:0"      # 由系统分配端口
+# multiplay_host = "127.0.0.1"
+# multiplay_v3_listen = "127.0.0.1:8544" # 省略时优先 8544，占用时由系统分配
+# multiplay_v3_host = "127.0.0.1"
+# arkhub_pixel_review_token_env = "ARKHUB_PIXEL_REVIEW_TOKEN" # 独立审核凭据的环境变量名，省略则不开放审核
+# arkhub_pixel_public_origin = "https://example.com" # 反代后的画像下载源站，省略则沿用当前请求
+
+# 3. 状态与资源
 log_dir = "run/logs"       # 玩家分片、恢复日志与快照
-shards = 0                 # 按系统可用并行度自动设置
-max_players_per_shard = 512
-max_hot_players_per_shard = 1   # 0 不限制热缓存数量
-# snapshot_interval_ms = 60000  # 0 仅停用周期快照
-# config_path = "data/config.redb"
+shards = 0                 # 0 沿用已保存的分片数，新库按系统可用并行度设置
+max_players_per_shard = 512     # 每片驻留上限，超出时淘汰最久未访问的玩家
+max_hot_players_per_shard = 1   # 每片保留解析树和同步缓存的玩家数，默认 0 不限
+# snapshot_interval_ms = 60000  # 0 关闭周期快照，正常关停仍写最终快照
+# config_path = "data/config.redb" # 首次导入商店、危机、凭证、寻访详情与邮件种子后以库为准
 # social_path = "data/social.redb"
 # seed_save = "run/player-seed.json"  # 只为新建玩家提供初始状态
-# version_test_account_dir = "D:/develop/DoctorateNext/run/version-test" # 与 seed_save / package 互斥
+# version_test_account_dir = "D:/develop/DoctorateNext/run/version-test" # 本机按资源发布 ID 隔离满养测试账号，与 seed_save / package 互斥
 # package = "data/pkg/<content_hash>" # 如要固定独立包，请移除下面整个 [resource_update]
 # custom_content_path = "config/custom-content.json" # 可选，要求已选定基础内容包
 # rule_data_dir = "config/rule-data" # 可选，覆盖历史玩法 JSON；要求已选定基础内容包
 
-# 3. 按需玩法数据（省略使用内置规则或默认数据源）
-# stage_drop_patterns_path = "data/stage-drops-cn.json"
-# rlv2_map_path = "config/rlv2-map.local.json"
-# rlv2_pool_path = "config/rlv2-pools.local.json"
-# autochess_season_path = "data/autochess-season/activity_table.json"
+# 4. 按需玩法数据
+# stage_drop_patterns_path = "data/stage-drops-cn.json" # 国服逐局掉落快照，省略时用估算值
+# rlv2_map_path = "config/rlv2-map.local.json"          # 省略时使用内置地图
+# rlv2_pool_path = "config/rlv2-pools.local.json"       # 省略时所有候选等权
+# autochess_season_path = "data/autochess-season/activity_table.json" # 历史卫戍协议同版本活动表
 # autochess_regulation_path = "data/autochess-regulation/activity_table.json"
 # crisis_v2_season = "cc5"
-# crisis_v2_start_ts = 1782460800
-# rune_archive_day = 1
+# crisis_v2_start_ts = 1782460800  # 归档赛季重开的 Unix 秒，省略时沿用原赛期
+# rune_archive_day = 1             # 第 1 至 14 日开放作战与商店，第 15 至 21 日仅开放商店
+# mail_seed_file = "data/mail.json" # 接受模板数组或 {"mails":[...]}，默认不发种子邮件
+# shop_free_cash_purchase = false  # 仅供本地验证无支付凭证的商品发货
 # frozen_time = 1700000000    # 正常服应省略；历史活动用启动器独立切换时钟和存档
 
 [resource_update]
 config = "config/resources.toml"
 root = "data/resources"
-on_start = false             # 先在 resources.toml 配置信任公钥与签名源，再按需设为 true
-required = false              # 更新失败可继续用更新前已验证的发布；已损坏指针仍报错
+on_start = false              # 本段存在时默认 true。关闭后仍校验已有发布
+# updater = "data-package"    # 默认使用服务端同目录下的 data-package，Windows 下带 .exe
+required = false              # true 时更新失败或缺少当前发布均拒绝启动，false 可沿用更新前已验证的发布
 
 # 可选模块。省略各段时沿用代码默认值。
 # [storage]
@@ -66,8 +83,8 @@ filter = "info"
 listen = "127.0.0.1:8444"     # 注释此行关闭管理监听；不影响游戏端
 readonly = true
 token_file = "run/admin-token"  # 缺失时生成，内容不能提交
-session_ttl_sec = 3600
-allowed_origins = ""          # 不添加跨源许可；仍检查同源和 Host
+session_ttl_sec = 3600        # 最短 60 秒
+allowed_origins = ""          # 额外允许的 Origin 用逗号分隔，留空仍检查同源和 Host
 enable_console = true
 max_body_bytes = 65536        # 常规管理请求上限；存档导入另行限额
 # health_public = true

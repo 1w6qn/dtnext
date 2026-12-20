@@ -369,8 +369,7 @@ fn reduce(c: &Catalog, e: &Entry, config: &Polish) -> Result<Reduction> {
     let before = [p.actions.len(), p.skills.len()];
     let parent = p.fingerprint.clone();
     let s = c.verify(&p, &b)?;
-    // Never remove a command on one branch and present it as a universal policy.
-    // A branch plan is already trimmed by robust(); renew its original proof.
+    // 单个分支删减后的指令未必适用于其他分支，因此保留原指令并复验所有分支。
     let (warnings, certificate) = if p.identity.variant.is_some() {
         let cert = crate::variants::verify_all(c, &p, &b)?;
         ensure!(

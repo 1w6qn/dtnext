@@ -172,7 +172,7 @@ impl ShardWorker {
                     receipt::cached_delta_current(&mut player.player, &body["playerDataDelta"])
                 })
             })
-            .and_then(player::delta_part)
+            .and_then(player::delta_fields_from_envelope)
             .map(std::borrow::Cow::Borrowed)
             .unwrap_or_else(|| std::borrow::Cow::Owned(player.take_delta_part()))
     }

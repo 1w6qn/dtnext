@@ -55,7 +55,7 @@ pub(crate) async fn refresh(
         .unwrap_or(Mode::Other)
     {
         Mode::AutoChess(id) => {
-            let phase_now = ctx.clock.for_realtime_phases().server_time_seconds();
+            let phase_now = ctx.clock.phase_time_seconds();
             autochess::invite(state, uid, id, now, "inviteRefresh", json!({"phaseNow":phase_now})).await
         }
         Mode::TeamQuest(id) => {
@@ -102,7 +102,7 @@ pub(crate) async fn send(ctx: PostContext<'_>, req: request::InviteRequest) -> P
                 id,
                 now,
                 "inviteReceive",
-                json!({"fromUid":uid, "phaseNow":ctx.clock.for_realtime_phases().server_time_seconds()}),
+                json!({"fromUid":uid, "phaseNow":ctx.clock.phase_time_seconds()}),
             )
             .await
         }
@@ -156,7 +156,7 @@ pub(crate) async fn process(
                 "inviteProcess",
                 json!({
                     "fromUid":from, "fromIdx":index, "operate":operate, "canAccept":can_accept(),
-                    "phaseNow":ctx.clock.for_realtime_phases().server_time_seconds(),
+                    "phaseNow":ctx.clock.phase_time_seconds(),
                 }),
             )
             .await
@@ -193,7 +193,7 @@ pub(crate) async fn switch_accept(
                 id,
                 now,
                 "inviteSwitch",
-                json!({"operate":req.operate, "phaseNow":ctx.clock.for_realtime_phases().server_time_seconds()}),
+                json!({"operate":req.operate, "phaseNow":ctx.clock.phase_time_seconds()}),
             )
             .await;
         }

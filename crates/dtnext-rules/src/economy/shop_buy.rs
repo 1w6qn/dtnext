@@ -1,5 +1,3 @@
-// 直接领取 GP 仅限明确零价且有限购的礼包，月卡须由已付款订单发货。
-
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE as CHAR_TABLE, CHARS_CONTAINER as CHAR_CONTAINER};
@@ -1365,7 +1363,6 @@ fn buy_gacha_skin_good(
     Ok(BuyOutcome { accepted: true, items, reward_items: Vec::new(), selected_char: None, skin_id })
 }
 
-/// 仅显式零价、有限购的非月卡礼包可免收据领取。
 pub fn gp_good_can_buy_without_payment(tables: &ShopTables, good_id: &str) -> bool {
     find_gp_pack(tables.table(ShopListKind::Gp), good_id)
         .is_some_and(|(pack, sub)| sub != "monthlySub"

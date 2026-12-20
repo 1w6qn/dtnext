@@ -791,8 +791,9 @@ pub(crate) async fn get_name_card_with_status(
     let Some((_, name_card)) = profiles.first() else {
         return service_unavailable();
     };
+    const FRIEND_STATUS_NONE: i64 = -1;
     let friend_status = if req.uid == uid {
-        -1 // FriendStatus.NONE：自己没有好友关系。
+        FRIEND_STATUS_NONE
     } else {
         state
             .social
@@ -998,7 +999,7 @@ async fn social_profiles_for<'a>(
     nickname: Option<Arc<(String, String)>>,
 ) -> Result<Vec<(&'a str, Bytes)>, PlayerResponse> {
     let now = clock.server_time_seconds();
-    let phase_now = clock.for_realtime_phases().server_time_seconds();
+    let phase_now = clock.phase_time_seconds();
     let context = Arc::new(social_query(state, viewer, now, player_ops::social::SocialContext { phase_now }).await?);
     let mut profiles = Vec::with_capacity(if nickname.is_some() { 0 } else { uids.len() });
     let fetch = |uid: &'a String| send_to_shard(state, uid, now, player_ops::social::SocialProfile {

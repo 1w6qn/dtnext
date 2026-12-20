@@ -44,8 +44,6 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         let Some(level) = definition.list("Phases").and_then(|phases| phases.table(1))
             .and_then(|phase| phase.i64("MaxLevel")).filter(|&level| level > 0) else { continue; };
         let Some(profession) = assist_char_profession(package, &id) else { continue; };
-        // Keep these loans at the first promotion, with a normal initial skill
-        // and without a module. They are not copies of any player's build.
         let grade = Map::from_iter([("evolvePhase".to_owned(), json!(1)), ("level".to_owned(), json!(level))]);
         let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
         let Some(index) = build.get("defaultSkillIndex").and_then(Value::as_i64)

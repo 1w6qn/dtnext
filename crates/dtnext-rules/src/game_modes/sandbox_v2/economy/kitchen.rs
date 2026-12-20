@@ -87,7 +87,7 @@ pub(super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let legacy_json = ctx
         .package
         .table("sandbox_perm_table")
-        .is_some_and(|table| table.json.is_some());
+        .is_some_and(|table| table.json().is_some());
     match ctx.data["basicConst"].get("specialMatWater") {
         None if legacy_json => {}
         water => {

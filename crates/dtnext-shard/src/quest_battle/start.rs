@@ -194,7 +194,7 @@ impl ShardWorker {
             // 回执只写 dnExt，缓存和本次响应可以共用同一份客户端增量。
             let reply = if let Some(key) = start_key {
                 let delta = prepared.take_delta_json();
-                let part = delta.as_deref().and_then(player::delta_part)
+                let part = delta.as_deref().and_then(player::delta_fields_from_envelope)
                     .unwrap_or(r#""modified":{},"deleted":{}"#);
                 let reply = Self::start_reply(&outcome, &battle_id, act24_id.is_some(), part);
                 for (name, value) in [

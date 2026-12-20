@@ -177,7 +177,7 @@ fn content(package: &Package) -> Result<Arc<Value>, RuleError> {
     let bytes = package
         .tables
         .get("roguelike_table")
-        .and_then(|table| table.json.as_deref())
+        .and_then(|table| table.json())
         .ok_or_else(|| RuleError::internal("缺少 roguelike_table"))?;
     let table: Value = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("读取 roguelike_table：{err}")))?;

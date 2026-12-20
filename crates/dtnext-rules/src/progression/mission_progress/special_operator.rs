@@ -106,7 +106,6 @@ pub(super) fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec
         .collect()
 }
 
-// 任务板解锁后还要拥有特勤干员才会开放周任务。
 pub(super) fn seed_special_operator_weekly(
     state: &mut PlayerState,
     pkg: &Package,

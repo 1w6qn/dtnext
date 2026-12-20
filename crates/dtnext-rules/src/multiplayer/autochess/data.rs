@@ -34,7 +34,7 @@ pub struct AutoChessData {
 impl AutoChessData {
     // 包内 schema 缺少枚举类型信息，沿用原生 JSON 的整数表示。
     pub fn load(package: &Package) -> Option<Self> {
-        if let Some(bytes) = package.tables.get(TABLE)?.json.as_deref() {
+        if let Some(bytes) = package.tables.get(TABLE)?.json() {
             return Self::load_regulation_json(package, package.content_hash.clone(), bytes)
                 .or_else(|| Self::load_legacy_json(package.content_hash.clone(), bytes));
         }

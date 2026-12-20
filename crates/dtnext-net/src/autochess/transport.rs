@@ -110,7 +110,7 @@ async fn next_peer_notice(
 }
 
 struct Ticket<'a> {
-    business_clock: Clock,
+    clock: Clock,
     join: JoinRequest<'a>,
     team: bool,
     cooperative: bool,
@@ -196,7 +196,6 @@ impl Ticket<'_> {
     async fn command(
         &self,
         state: &ServerState,
-        clock: Clock,
         command: &str,
         mut args: Value,
     ) -> io::Result<Value> {
@@ -209,7 +208,7 @@ impl Ticket<'_> {
         if command == "connect" && self.team {
             args["releaseHint"] = json!(state.observed_build(self.join.uid));
         }
-        args["businessNow"] = json!(self.business_clock.server_time_seconds());
+        args["businessNow"] = json!(self.clock.server_time_seconds());
         if self.cooperative && self.team && command == "tick" {
             args["teamTick"] = json!(true);
         }
@@ -219,7 +218,7 @@ impl Ticket<'_> {
         let deadline = time::Instant::now() + JOIN_TIMEOUT;
         let admission = state
             .router.handle_for(self.join.uid)
-            .enqueue_operation(self.join.uid, clock.server_time_seconds(), AutoChess {
+            .enqueue_operation(self.join.uid, self.clock.phase_time_seconds(), AutoChess {
                 action: "socket",
                 args,
             });
@@ -338,7 +337,7 @@ async fn connection(
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit());
     let mut ticket = Ticket {
-        business_clock: clock,
+        clock,
         join,
         team,
         cooperative: room_code || room_scene,
@@ -348,10 +347,9 @@ async fn connection(
         subscriptions,
         subscribed: false,
     };
-    let clock = clock.for_realtime_phases();
     let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
     let joined = if valid_shape && valid_uid {
-        match ticket.command(state, clock, "connect", json!({})).await {
+        match ticket.command(state, "connect", json!({})).await {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
                 tracing::warn!(kind = ?error.kind(), team, room_code, "AutoChess join refused by player shard");
@@ -374,7 +372,7 @@ async fn connection(
         Frame {
             message_id: wire::JOIN_DN,
             body: codec::encode_join_response(
-                clock.server_time_seconds(),
+                clock.phase_time_seconds(),
                 i32::from(joined.is_none()),
                 error,
             )?,
@@ -433,7 +431,7 @@ async fn connection(
                             let target = catch_up.take()
                                 .filter(|(round, _)| *round == frame_round)
                                 .map_or(next_step, |(_, step)| step.max(next_step));
-                            let mut updated = ticket.command(state, clock, "tick", json!({
+                            let mut updated = ticket.command(state, "tick", json!({
                                 "observer":snapshot["observer"], "frameSequence":target, "frameRound":frame_round,
                                 "catchUp":target > next_step,
                             })).await?;
@@ -475,7 +473,7 @@ async fn connection(
                             if reduce_time > 0 && elapsed_ms >= reduce_time * 1000 && elapsed_ms % 1000 == 0
                                 && i64::from(next_step) >= number(&snapshot["boss"], "lastSavedStep")
                             {
-                                snapshot = ticket.command(state, clock, "bossAdvance", json!({
+                                snapshot = ticket.command(state, "bossAdvance", json!({
                                     "step":next_step, "frameRound":frame_round,
                                 })).await?;
                             }
@@ -498,8 +496,10 @@ async fn connection(
                     }
                     _ = ticks.tick() => {
                         let end = number(&snapshot, "deadline");
-                        if (ticket.cooperative && !ticket.boss_active(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
-                            let mut updated = match ticket.command(state, clock, "tick", json!({"observer":snapshot["observer"]})).await {
+                        if (ticket.cooperative && !ticket.boss_active(&snapshot))
+                            || (end > 0 && snapshot["phase"] != "battle" && clock.phase_time_seconds() >= end)
+                        {
+                            let mut updated = match ticket.command(state, "tick", json!({"observer":snapshot["observer"]})).await {
                                 Ok(updated) if updated["left"] != true => updated,
                                 Ok(updated) => {
                                     if ticket.team { send(&mut writer, departure(&updated)).await?; }
@@ -556,7 +556,7 @@ async fn connection(
             let Some((command, args)) = team_command(request) else {
                 continue;
             };
-            match ticket.command(state, clock, command, args).await {
+            match ticket.command(state, command, args).await {
                 Ok(updated) if updated["left"] == true => {
                     send(&mut writer, departure(&updated)).await?;
                     return Ok(());
@@ -601,7 +601,7 @@ async fn connection(
             }
             let capture_report = (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
                 .then(|| capture.map(|capture| (capture.clone(), args.clone()))).flatten();
-            match ticket.command(state, clock, command, args).await {
+            match ticket.command(state, command, args).await {
                 Ok(mut updated) => {
                     ticket.send_pending_chats(&mut writer, &mut updated).await?;
                     if trace_solo_resume {

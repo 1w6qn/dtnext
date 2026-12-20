@@ -1,16 +1,12 @@
-//! 管理 token：首次启动生成 32 字节随机数（64 hex），之后从文件读取。
-
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// 管理 token 文件。
 pub struct TokenFile {
     path: PathBuf,
     token: String,
 }
 
 impl TokenFile {
-    /// 读取 token 文件；不存在则生成并写入。文件内容为 64 个 hex 字符（允许换行）。
     pub fn load_or_create(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref().to_path_buf();
         if let Ok(text) = std::fs::read_to_string(&path) {

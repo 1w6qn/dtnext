@@ -1227,7 +1227,6 @@ fn conditional_speed_value(
     None
 }
 
-/// 杜林族术语（`trade_ord_line_durin` 的计数口径）。
 const DURIN_TERM: &str = "cc.tag.durin";
 
 fn durin_provider_lines(buffs: &[ActiveBuff], durin_count: i64) -> i64 {
@@ -1374,7 +1373,6 @@ fn capacity_points(description: &str) -> Option<i64> {
     first_signed_number(rest)
 }
 
-/// 每格仓库容量 → 生产力（`manu_prod_spd_variable` / `_variable3`）。
 fn warehouse_capacity_speed_value(buff_id: &str, description: &str, capacity: i64) -> Option<f64> {
     let capacity = capacity.max(0) as f64;
     if capacity <= 0.0 {

@@ -77,7 +77,6 @@ impl<'stage> DungeonStageEntry<'stage> {
         self.fields.insert(field.wire().into(), Value::from(value));
     }
 
-    /// Export a row when constructing a new save snapshot.
     pub fn into_wire(self) -> Value {
         Value::Object(self.fields)
     }

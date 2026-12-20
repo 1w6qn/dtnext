@@ -10,6 +10,7 @@ const VERSION: u16 = 1;
 const VERSION_FIELD: Range<usize> = 4..6;
 const KEY_KIND: usize = 6;
 const FLAGS: usize = 7;
+const SORTED_KEYS: u8 = 1;
 const COUNT: Range<usize> = 8..12;
 const KEY_BYTES: Range<usize> = 12..16;
 const FBO_BYTES: Range<usize> = 16..24;
@@ -67,7 +68,7 @@ impl Layout {
         bytes[..MAGIC.len()].copy_from_slice(MAGIC);
         bytes[VERSION_FIELD].copy_from_slice(&VERSION.to_le_bytes());
         bytes[KEY_KIND] = self.key_kind;
-        bytes[FLAGS] = 1; // keys are sorted
+        bytes[FLAGS] = SORTED_KEYS;
         bytes[COUNT].copy_from_slice(&(self.count as u32).to_le_bytes());
         let key_bytes = (self.len - self.key_pool_start) as u32;
         bytes[KEY_BYTES].copy_from_slice(&key_bytes.to_le_bytes());

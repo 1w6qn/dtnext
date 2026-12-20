@@ -33,7 +33,6 @@ const SAVE_IMPORT_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 2_000;
 const DEFAULT_PLAYER_LIMIT: usize = 50;
 const MAX_PLAYER_LIMIT: usize = 200;
-/// 会话 Cookie 名。
 const COOKIE_NAME: &str = "dn_admin";
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
                    connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -432,7 +431,7 @@ async fn route<B: Backend>(
                 };
                 let result = timed(state.ctx.backend.stronghold_save(
                     uid, state.ctx.clock.server_time_seconds(),
-                    state.ctx.clock.for_realtime_phases().server_time_seconds(), edit, rid,
+                    state.ctx.clock.phase_time_seconds(), edit, rid,
                 )).await?.map_err(|error| match error {
                     SaveError::Missing => ApiError::not_found("未找到玩家存档"),
                     SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
@@ -596,7 +595,7 @@ async fn stronghold<B: Backend>(
         }
         _ => return Err(ApiError::not_found("unknown Stronghold admin endpoint")),
     };
-    let phase_now = state.ctx.clock.for_realtime_phases().server_time_seconds();
+    let phase_now = state.ctx.clock.phase_time_seconds();
     let value = timed(state.ctx.backend.stronghold_admin(phase_now, command)).await?
         .map_err(|error| match error {
             Error::Missing => ApiError::not_found("Stronghold room not found"),
@@ -993,7 +992,6 @@ async fn session_logout<B: Backend>(
     Ok(resp)
 }
 
-/// 已认证调用者：Bearer 或会话 Cookie。
 struct Caller {
     bearer: bool,
     session: Option<Session>,
@@ -1226,8 +1224,8 @@ fn with_security(mut resp: Response<Full<Bytes>>, cache: &'static str) -> Respon
 }
 
 fn session_ttl(cfg: &dtnext_config::ManageConfig) -> Duration {
-    // 下限 60s，避免配置成 0 导致会话立刻过期。
-    Duration::from_secs(cfg.session_ttl_sec.max(60))
+    const MIN_SESSION_TTL_SECONDS: u64 = 60;
+    Duration::from_secs(cfg.session_ttl_sec.max(MIN_SESSION_TTL_SECONDS))
 }
 
 fn cookie_header(sid: &str, max_age: u64) -> HeaderValue {

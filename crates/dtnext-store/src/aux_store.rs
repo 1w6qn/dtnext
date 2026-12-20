@@ -66,8 +66,7 @@ impl AuxStore {
         Ok(())
     }
 
-    /// 按前缀枚举非玩家数据（如 "pay:"、"social:"）。
-    /// Resolve an index row and its target from the same read snapshot.
+    /// 索引和目标行必须来自同一个读事务。
     pub fn aux_follow(&self, index: &str, target_prefix: &str) -> Result<Option<Vec<u8>>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(AUX)?;

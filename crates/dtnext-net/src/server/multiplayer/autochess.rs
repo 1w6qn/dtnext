@@ -356,7 +356,7 @@ async fn execute(
     if matches!(action, "createTeam" | "joinTeam" | "startMatch") {
         args["releaseHint"] = json!(ctx.state.observed_build(&ctx.uid));
     }
-    args["phaseNow"] = json!(ctx.clock.for_realtime_phases().server_time_seconds());
+    args["phaseNow"] = json!(ctx.clock.phase_time_seconds());
     let out = send_to_shard(&ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
     shard_reply(out, 200)
 }

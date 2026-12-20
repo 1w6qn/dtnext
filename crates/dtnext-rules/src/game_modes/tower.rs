@@ -720,7 +720,6 @@ fn ensure_tower_value(mut root: Value) -> Value {
     root
 }
 
-/// Capture only the client-visible unlock flags, not the active run or its rewards.
 pub struct UnlockSnapshot(Value);
 
 impl UnlockSnapshot {

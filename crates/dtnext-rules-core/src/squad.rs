@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::RuleError;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,8 +59,8 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
     let Some(items) = slots.as_array() else {
         return Err(RuleError::bad_request("slots 必须是数组"));
     };
-    if items.len() > 12 {
-        return Err(RuleError::bad_request("编队最多包含 12 个槽位"));
+    if items.len() > STANDARD_SQUAD_SLOTS {
+        return Err(RuleError::bad_request(format!("编队最多包含 {STANDARD_SQUAD_SLOTS} 个槽位")));
     }
     let mut out = Vec::with_capacity(items.len());
     for item in items {

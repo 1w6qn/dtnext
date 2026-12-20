@@ -1,4 +1,3 @@
-//! Build the same verified content release from the PC client's installed table bundles.
 use super::*;
 
 pub(super) struct Installed {

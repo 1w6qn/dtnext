@@ -350,9 +350,9 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
             Some("generic") => false,
             Some(other) => bail!("endpoint {} has unsupported surface class: {other}", e.path),
         };
-        let type_source = match e.type_source.as_deref() {
-            None | Some("client") => "client".to_string(),
-            Some("internal") => "internal".to_string(),
+        let client_types = match e.type_source.as_deref() {
+            None | Some("client") => true,
+            Some("internal") => false,
             Some(other) => bail!("endpoint {} has unsupported type source: {other}", e.path),
         };
         if !matches!(e.status, 200 | 202) {
@@ -386,7 +386,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
             handler,
             auth: e.auth,
             client_surface,
-            type_source,
+            client_types,
         });
     }
     for row in &rows {
@@ -598,7 +598,6 @@ pub(super) fn build_surface(codes: Vec<SurfaceCodeDef>, rows: &[Row]) -> Result<
     Ok(out)
 }
 
-// 客户端类型没有的字段必须显式标注 source = compat。
 fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
     let Some(body) = row.body.as_ref() else {
         return Ok(());
@@ -743,7 +742,7 @@ pub(super) fn validate_types(rows: &[Row], type_map: &TypeMapFile) -> Result<()>
         .map(|entry| (entry.path.as_str(), entry))
         .collect();
     for row in rows {
-        if row.type_source == "internal" {
+        if !row.client_types {
             continue;
         }
         if !row.client_surface {

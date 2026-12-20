@@ -1088,8 +1088,7 @@ pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) 
     best
 }
 
-/// The local service cannot create external payment orders. Keep the native list
-/// shape, but omit cash-only offers; free and owned-ticket GP stay visible.
+/// 未接入外部支付时，保留客户端货架结构，隐藏只能现金购买的商品。
 pub fn project_shop_without_payment(
     kind: ShopListKind,
     body: &mut Value,

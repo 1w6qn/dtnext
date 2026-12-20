@@ -1,5 +1,3 @@
-//! 生成 Rust 契约，或从反编译客户端提取类型映射。
-
 mod contract;
 mod type_map;
 

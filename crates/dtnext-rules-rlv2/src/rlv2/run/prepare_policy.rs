@@ -1,4 +1,3 @@
-//! Data-backed cancellation for the three B3-audited normal opening flows.
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;

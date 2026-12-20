@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""同步和检索 PRTS Wiki 机制快照。"""
 
 from __future__ import annotations
 

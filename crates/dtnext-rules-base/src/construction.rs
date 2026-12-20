@@ -8,10 +8,6 @@ pub const ROOM_TYPE_FUNCTIONAL: i64 = 3710;
 pub const ELEVATOR_ROOM: &str = "ELEVATOR";
 pub const CORRIDOR_ROOM: &str = "CORRIDOR";
 
-/// Torappu.BuildingData.RoomType 是位标志而非枚举序号
-/// （CONTROL=1 / POWER=2 / MANUFACTURE=4 / SHOP=8 / DORMITORY=16 / MEETING=32 /
-/// HIRE=64 / ELEVATOR=128 / CORRIDOR=256 / TRADING=512 / WORKSHOP=1024 /
-/// TRAINING=2048 / PRIVATE=4096 / RECYCLE=8192 / FUNCTIONAL=3710 / ALL=8191）。
 pub fn room_type_flag(room_id: &str) -> Option<i64> {
     Some(match room_id {
         "NONE" => 0,

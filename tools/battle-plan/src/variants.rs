@@ -223,8 +223,7 @@ fn certify(
         digest: None,
         failed: None,
     };
-    // Screen the cheapest known counterexamples first. The certificate is
-    // hashed in the original canonical order, independent of the search.
+    // 优先检查边界分支和已知反例，摘要始终按分支编号排列。
     let mut evidence = plan.fingerprint.as_bytes().to_vec();
     let base = evidence.len();
     evidence.resize(base + 64 * total as usize, 0);

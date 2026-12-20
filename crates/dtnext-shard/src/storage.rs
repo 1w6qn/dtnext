@@ -357,16 +357,12 @@ impl ShardStore {
             || (self.has_snapshot_work() && self.last_snapshot_at.elapsed() >= interval)
     }
 
-    /// 固定本轮检查点和成员，避免持续写入的玩家让检查点永远追不上。
-    /// 周期轮次最多写四个玩家或工作两毫秒；单玩家事务和最终刷盘仍不可拆分。
-    fn snapshot_some(
+    /// 固定检查点和成员，避免持续写入推迟快照。单玩家事务和刷盘不可拆分。
+    fn advance_snapshot(
         &mut self,
         players: &mut HashMap<String, PlayerWorker>,
-        incremental: bool,
-    ) -> Result<bool> {
-        if !self.has_snapshot_work() {
-            return Ok(true);
-        }
+        mode: SnapshotMode,
+    ) -> Result<()> {
         anyhow::ensure!(!self.wal_failed, "snapshot disabled after WAL failure; recovery required");
         if self.snapshot_cycle.is_none() {
             let todo = self.dirty.iter().chain(self.pending.keys()).cloned()
@@ -414,17 +410,18 @@ impl ShardStore {
             cycle.written.partitions += written.partitions;
             cycle.written.bytes += written.bytes;
             processed += 1;
-            if incremental && (processed >= 4 || turn.elapsed() >= Duration::from_millis(2)) {
+            if mode == SnapshotMode::Periodic
+                && (processed >= SNAPSHOT_PLAYERS_PER_TURN || turn.elapsed() >= SNAPSHOT_TURN_BUDGET)
+            {
                 break;
             }
         }
         let cycle = self.snapshot_cycle.as_ref().expect("snapshot cycle");
         if !cycle.todo.is_empty() {
-            return Ok(false);
+            return Ok(());
         }
 
-        // 所有初始成员都已保存；新玩家/新写入仍保留 dirty/pending。先强制落盘
-        // cutoff，再回收仅被该检查点覆盖的日志段，绝不按当前 writer.seq 回收。
+        // 新写入留在下一轮，不能按当前 WAL 尾部回收日志。
         let seq = cycle.cutoff;
         self.sync_wal()?;
         self.db.flush_durable(seq)?;
@@ -441,7 +438,7 @@ impl ShardStore {
             elapsed_ms = cycle.started.elapsed().as_millis() as u64,
             "shard state store snapshot written"
         );
-        Ok(true)
+        Ok(())
     }
 
     fn snapshot(
@@ -450,7 +447,7 @@ impl ShardStore {
     ) -> Result<()> {
         // 先完成进行中的周期，再覆盖该周期开始后的写入。
         while self.has_snapshot_work() {
-            self.snapshot_some(players, false)?;
+            self.advance_snapshot(players, SnapshotMode::Drain)?;
         }
         Ok(())
     }
@@ -562,6 +559,15 @@ impl ShardStore {
     }
 }
 
+const SNAPSHOT_PLAYERS_PER_TURN: usize = 4;
+const SNAPSHOT_TURN_BUDGET: Duration = Duration::from_millis(2);
+
+#[derive(PartialEq, Eq)]
+enum SnapshotMode {
+    Periodic,
+    Drain,
+}
+
 struct SnapshotCycle {
     cutoff: u64,
     todo: VecDeque<String>,
@@ -645,7 +651,7 @@ impl ShardWorker {
         if !store.snapshot_due(interval) {
             return;
         }
-        if let Err(err) = store.snapshot_some(&mut self.players, true) {
+        if let Err(err) = store.advance_snapshot(&mut self.players, SnapshotMode::Periodic) {
             tracing::warn!(error = %err, "shard snapshot failed");
         }
     }

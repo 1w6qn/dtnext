@@ -1,6 +1,5 @@
 mod operator;
 
-use crate::player_ops::mail::MailGrantItem;
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 use dtnext_rules::mail::{self, MailItem};
@@ -13,7 +12,8 @@ struct ReceiptInbox<T> {
     version: u8,
     inbox: T,
 }
-/// 邮件 id 计数器（跨账号单调，起始 1000000）。
+
+const FIRST_MAIL_ID: i64 = 1_000_000;
 const MAIL_SEQ_KEY: &str = "mail:seq";
 
 pub(super) struct CachedMailMeta {
@@ -154,7 +154,7 @@ impl ShardWorker {
         let sequence = store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)?
             .map(|bytes| dtnext_json::from_slice::<i64>(&bytes))
             .transpose().map_err(|err| ShardError::internal(format!("decode mail sequence: {err}")))?;
-        Ok(sequence.unwrap_or(999_999).max(999_999))
+        Ok(sequence.unwrap_or_default().max(FIRST_MAIL_ID - 1))
     }
 
     fn mail_prepare_seed(
@@ -411,7 +411,7 @@ impl ShardWorker {
         entries
     }
 
-    /// 邮件与玩家奖励必须落在一个 redb Immediate 事务里，不能靠“标记后回滚”补偿。
+    /// 邮箱与玩家奖励必须在同一事务中落盘，避免中途退出导致重复领取。
     fn mail_commit(
         &mut self,
         uid: &str,
@@ -525,19 +525,6 @@ impl ShardWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    pub(super) fn mail_grant_items(
-        &mut self,
-        uid: &str,
-        now: i64,
-        items: &[MailGrantItem],
-        all: bool,
-    ) -> ShardResult {
-        let rewards: Vec<dtnext_rules::RewardBundle> = items.iter().map(|item| {
-            dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
-        }).collect();
-        self.commit_event_request(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
-    }
-
     pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
         let inbox = self.mail_row(uid)?.unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -552,29 +539,5 @@ impl ShardWorker {
         }))
         .map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply::plain(body))
-    }
-}
-
-impl PlayerWorker {
-    pub(super) fn mail_grant_items_response(
-        &mut self,
-        now: i64,
-        items: &[dtnext_rules::RewardBundle],
-        all: bool,
-    ) -> ShardResult {
-        let mut prepared = self.player.fork();
-        let granted =
-            dtnext_rules::grant_rewards(&mut prepared, self.package.as_deref(), now, items)
-                .map_err(ShardError::from)?;
-        tracing::info!(items = granted.len(), all, "mailGrantItems");
-        let items = serde_json::to_vec(&granted)?;
-        self.player = prepared;
-        let part = self.take_delta_part();
-        let bytes = if all {
-            response::receive_all_mail_body(&items, part.as_bytes())
-        } else {
-            response::receive_mail_body(0, &items, part.as_bytes())
-        };
-        Ok(ShardReply::plain(bytes))
     }
 }

@@ -70,7 +70,7 @@ impl Content {
             return Ok(None);
         };
         let racing = RacingBoxRule::load(package)?;
-        if let Some(bytes) = &table.json {
+        if let Some(bytes) = table.json() {
             let root: Value = dtnext_json::from_slice(bytes)?;
             return Ok(Some(Self {
                 topics: root["detail"]["sandboxV2TemplateData"].clone(),

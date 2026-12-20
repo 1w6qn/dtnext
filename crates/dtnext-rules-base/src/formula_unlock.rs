@@ -50,7 +50,6 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
             }
         }
     }
-    // 服务端扩展字段：施工完工时记录的「曾达最高等级」（降级不回退）。
     for room_id in ext_object_keys(state, &["building", "maxLevelReached"]) {
         let Some(flag) = room_type_flag(&room_id) else {
             continue;

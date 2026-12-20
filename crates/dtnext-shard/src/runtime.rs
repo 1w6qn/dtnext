@@ -7,6 +7,8 @@ use std::thread;
 use std::time::Instant;
 use tokio::sync::mpsc::Receiver;
 
+const CONTROL_REQUESTS_PER_PLAYER_TASK: usize = 2;
+
 pub(super) fn run_shard(
     id: usize,
     shards: usize,
@@ -28,7 +30,7 @@ pub(super) fn run_shard(
         match wait_for_player(&mut rx, &mut ctx_rx, &mut worker, &waker, maintenance) {
             Ok(ShardMessage::Player(task)) => {
                 task.run(&mut worker);
-                drain_control(&mut worker, &mut ctx_rx, 2);
+                drain_control(&mut worker, &mut ctx_rx);
             }
             Ok(ShardMessage::Shutdown) => break,
             Err(RecvTimeoutError::Timeout) => {}
@@ -47,14 +49,10 @@ pub(super) fn run_shard(
     Ok(())
 }
 
-/// 玩家队列繁忙时仍为控制面保留有限的处理机会。
-fn drain_control(worker: &mut ShardWorker, rx: &mut Receiver<ControlRequest>, max: usize) {
-    for _ in 0..max {
-        match rx.try_recv() {
-            Ok(req) => worker.handle_control(req),
-            // 没有命令，或路由器已销毁（关停中）：立即停手。
-            Err(_) => break,
-        }
+fn drain_control(worker: &mut ShardWorker, rx: &mut Receiver<ControlRequest>) {
+    for _ in 0..CONTROL_REQUESTS_PER_PLAYER_TASK {
+        let Ok(request) = rx.try_recv() else { break };
+        worker.handle_control(request);
     }
 }
 

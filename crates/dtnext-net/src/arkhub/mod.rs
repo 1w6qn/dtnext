@@ -445,9 +445,9 @@ async fn handle_frame(
 }
 
 async fn login(context: &Context, session: &mut Session, frame: &Frame) -> io::Result<Vec<Packet>> {
-    let is_login = match frame.sub_id {
-        LOGIN_REQ => true,
-        RECONNECT_REQ => false,
+    let (is_login, sub_id) = match frame.sub_id {
+        USER_LOGIN_REQ => (true, USER_LOGIN_RESP),
+        USER_RECONNECT_REQ => (false, USER_RECONNECT_RESP),
         _ => return Err(invalid()),
     };
     let body = fields(&frame.body)?;
@@ -468,7 +468,6 @@ async fn login(context: &Context, session: &mut Session, frame: &Frame) -> io::R
     } else {
         response.varint(1, 101);
     }
-    let sub_id = if is_login { LOGIN_RESP } else { RECONNECT_RESP };
     let mut output = vec![Packet {
         main_id: LOGIN_MAIN_ID,
         sub_id,

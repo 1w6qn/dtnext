@@ -36,7 +36,6 @@ pub(super) fn run(
             } else {
                 let mut options = load_options(Some(path), args.preset.as_deref())?;
                 args.apply_overrides(&mut options);
-                // 比较各自的日程时共用基准起点和时长。
                 options.start = reference_options.start;
                 options.hours = reference_options.hours;
                 options

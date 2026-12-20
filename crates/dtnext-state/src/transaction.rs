@@ -71,7 +71,7 @@ impl PlayerState {
             index: Arc::clone(&self.index),
             version: self.version,
             client_stamp: self.client_stamp.clone(),
-            full: None,
+            cached_user_bytes: None,
             deleted: self.deleted.clone(),
         }
     }

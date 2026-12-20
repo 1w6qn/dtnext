@@ -380,17 +380,13 @@ impl PlayerWorker {
         )))
     }
 
-    /// /charBuild/lockChar 的校验（空操作，恒空增量）。
-    pub(crate) fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
+    pub(crate) fn validated_char_delta(
+        &mut self,
+        char_inst_ids: &[i64],
+        encode: fn(&[u8]) -> Vec<u8>,
+    ) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
             .map_err(ShardError::from)?;
-        Ok(self.delta_reply(response::lock_char_body))
-    }
-
-    /// /charBuild/sellChar 的校验（空操作，恒空增量）。
-    pub(crate) fn sell_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
-        dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
-            .map_err(ShardError::from)?;
-        Ok(self.delta_reply(response::sell_char_body))
+        Ok(self.delta_reply(encode))
     }
 }

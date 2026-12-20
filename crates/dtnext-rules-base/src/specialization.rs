@@ -35,6 +35,11 @@ pub fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Opti
 pub const TRAINING_ROOMS_FIELD: &str = "TRAINING";
 pub const TRAINING_ROOM_TYPE: &str = "TRAINING";
 
+const SEAT_EMPTY: i64 = 0;
+const SEAT_TRAINING: i64 = 1;
+const SEAT_COMPLETE: i64 = 2;
+const SEAT_WAITING: i64 = 3;
+
 /// 武道（train_spd_bd&reduceTime）累计上限（官方 gamedata_const：3 点）。
 pub const WISDOM_CAP: i64 = 3;
 const DEFAULT_ROOM_LEVEL: i64 = 3;
@@ -222,16 +227,8 @@ fn is_special_trainee(state: &mut PlayerState, package: &Package, inst: i64) -> 
         .is_some_and(|char_id| crate::special_operator::is_special_operator(package, &char_id))
 }
 
-fn path_refs(segments: &[String]) -> Vec<&str> {
-    segments.iter().map(String::as_str).collect()
-}
-
-fn set_scalar(
-    state: &mut PlayerState,
-    segments: &[String],
-    value: Value,
-) -> Result<bool, RuleError> {
-    Ok(state.set_value(&path_refs(segments), value)?)
+fn seat_path<'a>(slot: &'a str, seat: &'a str, field: &'a str) -> [&'a str; 6] {
+    ["building", "rooms", TRAINING_ROOMS_FIELD, slot, seat, field]
 }
 
 fn training_rooms(state: &mut PlayerState) -> Option<Map<String, Value>> {
@@ -256,7 +253,7 @@ fn trainee_state(room: &Value) -> i64 {
     room_trainee(room)
         .and_then(|trainee| trainee.get("state"))
         .and_then(Value::as_i64)
-        .unwrap_or(0)
+        .unwrap_or(SEAT_EMPTY)
 }
 
 fn find_room<'a>(
@@ -281,7 +278,7 @@ fn find_room<'a>(
             }
             continue;
         }
-        if waiting_only && trainee_state(room) != 3 {
+        if waiting_only && trainee_state(room) != SEAT_WAITING {
             continue;
         }
         let stored = room_trainee(room)
@@ -434,57 +431,21 @@ fn set_wisdom(
     reset: bool,
     fulltime: Option<bool>,
 ) -> Result<(), RuleError> {
-    let base = vec![
-        "building".to_string(),
-        "rooms".to_string(),
-        TRAINING_ROOMS_FIELD.to_string(),
-        slot_id.to_string(),
-        "buff".to_string(),
-        "reduceTimeBd".to_string(),
-    ];
-    let mut cnt_path = base.clone();
-    cnt_path.push("cnt".to_string());
-    set_scalar(state, &cnt_path, Value::from(cnt))?;
-    let mut activated_path = base.clone();
-    activated_path.push("activated".to_string());
-    set_scalar(state, &activated_path, Value::from(activated))?;
-    let mut reset_path = base.clone();
-    reset_path.push("reset".to_string());
-    set_scalar(state, &reset_path, Value::from(reset))?;
+    let path = |field| ["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "buff", "reduceTimeBd", field];
+    state.set_i64(&path("cnt"), cnt)?;
+    state.set_value(&path("activated"), Value::from(activated))?;
+    state.set_value(&path("reset"), Value::from(reset))?;
     if let Some(fulltime) = fulltime {
-        let mut fulltime_path = base;
-        fulltime_path.push("fulltime".to_string());
-        set_scalar(state, &fulltime_path, Value::from(fulltime))?;
+        state.set_value(&path("fulltime"), Value::from(fulltime))?;
     }
     Ok(())
 }
 
-fn reset_trainee_waiting(
-    state: &mut PlayerState,
-    slot_id: &str,
-    char_inst_id: i64,
-    now: i64,
-) -> Result<(), RuleError> {
-    let base = vec![
-        "building".to_string(),
-        "rooms".to_string(),
-        TRAINING_ROOMS_FIELD.to_string(),
-        slot_id.to_string(),
-    ];
-    let mut trainee_state = base.clone();
-    trainee_state.extend(["trainee".to_string(), "state".to_string()]);
-    set_scalar(state, &trainee_state, Value::from(3))?;
-    let mut trainee_target = base.clone();
-    trainee_target.extend(["trainee".to_string(), "targetSkill".to_string()]);
-    set_scalar(state, &trainee_target, Value::from(-1))?;
-    // 训练的干员应与 trainee 一致才复位教官（防御：越界目标不破坏别人在训）。
-    let mut trainer_state = base.clone();
-    trainer_state.extend(["trainer".to_string(), "state".to_string()]);
-    set_scalar(state, &trainer_state, Value::from(3))?;
-    let mut last_update = base;
-    last_update.push("lastUpdateTime".to_string());
-    set_scalar(state, &last_update, Value::from(now))?;
-    let _ = char_inst_id;
+fn reset_training_room_waiting(state: &mut PlayerState, slot: &str, now: i64) -> Result<(), RuleError> {
+    state.set_i64(&seat_path(slot, "trainee", "state"), SEAT_WAITING)?;
+    state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
+    state.set_i64(&seat_path(slot, "trainer", "state"), SEAT_WAITING)?;
+    state.set_i64(&["building", "rooms", TRAINING_ROOMS_FIELD, slot, "lastUpdateTime"], now)?;
     Ok(())
 }
 
@@ -495,7 +456,7 @@ pub(crate) fn clear_stale_completed_training(
     room: &Value,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if trainee_state(room) != 2 {
+    if trainee_state(room) != SEAT_COMPLETE {
         return Ok(false);
     }
     let inst = trainee_inst(room);
@@ -505,7 +466,7 @@ pub(crate) fn clear_stale_completed_training(
         .and_then(|skill| skill.get("specializeLevel").and_then(Value::as_i64))
         .filter(|level| *level >= 3) else { return Ok(false) };
     settle_skill(state, inst, index, level)?;
-    reset_trainee_waiting(state, slot, inst, now)?;
+    reset_training_room_waiting(state, slot, now)?;
     crate::ext::ext_remove(state, &["building", "trainingMaxPoint", slot])?;
     wisdom::cancel_plan(state, slot)?;
     Ok(true)
@@ -527,7 +488,7 @@ pub(crate) fn translate_training_deadline(
     let Some(room) = state.get(&["building", "rooms", "TRAINING", slot]) else {
         return Ok(());
     };
-    if !matches!(trainee_state(&room), 1 | 2) {
+    if !matches!(trainee_state(&room), SEAT_TRAINING | SEAT_COMPLETE) {
         return Ok(());
     }
     let inst = trainee_inst(&room);
@@ -662,7 +623,7 @@ fn choose_room<'a>(
             continue;
         };
         let inst = trainee_inst(room);
-        if inst <= 0 || trainee_state(room) == 0 {
+        if inst <= 0 || trainee_state(room) == SEAT_EMPTY {
             return Some((key, room));
         }
     }
@@ -693,7 +654,7 @@ pub(crate) fn refresh_training_speeds(
     };
     let mut changed = 0;
     for (slot_id, room) in rooms {
-        if trainee_state(&room) != 1 {
+        if trainee_state(&room) != SEAT_TRAINING {
             continue;
         }
         let speed = effective_training_speed(state, &slot_id).max(0.01);
@@ -703,15 +664,7 @@ pub(crate) fn refresh_training_speeds(
             .and_then(Value::as_f64)
             .unwrap_or(f64::NAN);
         if (current - speed).abs() > 1e-9 {
-            let path = vec![
-                "building".to_string(),
-                "rooms".to_string(),
-                TRAINING_ROOMS_FIELD.to_string(),
-                slot_id.clone(),
-                "trainee".to_string(),
-                "speed".to_string(),
-            ];
-            set_scalar(state, &path, Value::from(speed))?;
+            state.set_value(&seat_path(&slot_id, "trainee", "speed"), Value::from(speed))?;
             changed += 1;
         }
         if now > 0 {
@@ -806,25 +759,24 @@ fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> Re
     let ids = room_chars(state, slot);
     let trainer = ids.first().copied().filter(|id| *id > 0).unwrap_or(-1);
     let trainee = ids.get(1).copied().filter(|id| *id > 0).unwrap_or(-1);
-    let running = trainee_state(room);
-    let path = |actor, field| ["building", "rooms", TRAINING_ROOMS_FIELD, slot, actor, field];
-    state.set_i64(&path("trainer", "charInstId"), trainer)?;
-    state.set_i64(
-        &path("trainer", "state"),
-        if trainer <= 0 {
-            0
-        } else if matches!(running, 1 | 2) {
-            running
-        } else {
-            3
-        },
-    )?;
-    if !matches!(running, 1 | 2) && trainee != trainee_inst(room) {
-        state.set_i64(&path("trainee", "charInstId"), trainee)?;
-        state.set_i64(&path("trainee", "state"), if trainee > 0 { 3 } else { 0 })?;
-        state.set_i64(&path("trainee", "targetSkill"), -1)?;
-        state.set_f64(&path("trainee", "processPoint"), 0.0)?;
-        state.set_f64(&path("trainee", "speed"), 1.0)?;
+    let current = trainee_state(room);
+    let keep_plan = matches!(current, SEAT_TRAINING | SEAT_COMPLETE);
+    let trainer_state = if trainer <= 0 {
+        SEAT_EMPTY
+    } else if keep_plan {
+        current
+    } else {
+        SEAT_WAITING
+    };
+    state.set_i64(&seat_path(slot, "trainer", "charInstId"), trainer)?;
+    state.set_i64(&seat_path(slot, "trainer", "state"), trainer_state)?;
+    if !keep_plan && trainee != trainee_inst(room) {
+        let new_state = if trainee > 0 { SEAT_WAITING } else { SEAT_EMPTY };
+        state.set_i64(&seat_path(slot, "trainee", "charInstId"), trainee)?;
+        state.set_i64(&seat_path(slot, "trainee", "state"), new_state)?;
+        state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
+        state.set_f64(&seat_path(slot, "trainee", "processPoint"), 0.0)?;
+        state.set_f64(&seat_path(slot, "trainee", "speed"), 1.0)?;
     }
     Ok(())
 }
@@ -837,54 +789,22 @@ fn write_training_start(
     now: i64,
     training_seconds: i64,
 ) -> Result<(), RuleError> {
-    let base = vec![
-        "building".to_string(),
-        "rooms".to_string(),
-        TRAINING_ROOMS_FIELD.to_string(),
-        slot_id.to_string(),
-    ];
-    let mut trainee = base.clone();
-    trainee.push("trainee".to_string());
-    let fields: [(&str, Value); 5] = [
-        ("charInstId", Value::from(char_inst_id)),
-        ("state", Value::from(1)),
-        ("targetSkill", Value::from(target_skill)),
-        ("processPoint", Value::from(0.0)),
-        (
-            "speed",
-            Value::from(effective_training_speed(state, slot_id)),
-        ),
-    ];
-    for (field, value) in fields {
-        let mut path = trainee.clone();
-        path.push(field.to_string());
-        set_scalar(state, &path, value)?;
-    }
+    let speed = effective_training_speed(state, slot_id);
+    state.set_i64(&seat_path(slot_id, "trainee", "charInstId"), char_inst_id)?;
+    state.set_i64(&seat_path(slot_id, "trainee", "state"), SEAT_TRAINING)?;
+    state.set_i64(&seat_path(slot_id, "trainee", "targetSkill"), target_skill)?;
+    state.set_value(&seat_path(slot_id, "trainee", "processPoint"), Value::from(0.0))?;
+    state.set_value(&seat_path(slot_id, "trainee", "speed"), Value::from(speed))?;
     crate::ext::ext_set_i64(
         state,
         &["building", "trainingMaxPoint", slot_id],
         training_seconds,
     )?;
-    let has_trainer = state
-        .get(&[
-            "building",
-            "rooms",
-            TRAINING_ROOMS_FIELD,
-            slot_id,
-            "trainer",
-        ])
-        .is_some();
-    if !has_trainer {
-        let mut trainer_inst = base.clone();
-        trainer_inst.extend(["trainer".to_string(), "charInstId".to_string()]);
-        set_scalar(state, &trainer_inst, Value::from(-1))?;
+    if !state.contains(&["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "trainer"]) {
+        state.set_i64(&seat_path(slot_id, "trainer", "charInstId"), -1)?;
     }
-    let mut trainer_state = base.clone();
-    trainer_state.extend(["trainer".to_string(), "state".to_string()]);
-    set_scalar(state, &trainer_state, Value::from(1))?;
-    let mut last_update = base;
-    last_update.push("lastUpdateTime".to_string());
-    set_scalar(state, &last_update, Value::from(now))?;
+    state.set_i64(&seat_path(slot_id, "trainer", "state"), SEAT_TRAINING)?;
+    state.set_i64(&["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "lastUpdateTime"], now)?;
     Ok(())
 }
 
@@ -1019,16 +939,16 @@ pub fn upgrade_specialization(
         .unwrap_or(-1);
     let matching_plan = trainee_inst(room) == char_inst_id
         && stored_skill == target_skill
-        && matches!(room_state, 1 | 2);
+        && matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE);
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
         finish_training(state, package, char_inst_id, target_skill, target_level)?;
-        if training_assist_enabled(state) && room_state == 1 {
+        if training_assist_enabled(state) && room_state == SEAT_TRAINING {
             assistance::clear(state, &slot_id)?;
             if training_wisdom_enabled(state) {
                 wisdom::cancel_plan(state, &slot_id)?;
             }
         }
-        reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
+        reset_training_room_waiting(state, &slot_id, now)?;
         out.applied = true;
         out.instant = true;
         out.complete_time = now;
@@ -1036,7 +956,7 @@ pub fn upgrade_specialization(
     }
     // 包括重复发起自己的训练和覆盖待领取结果：都不能再次扣费或重置进度。
     // 孤立的 skill.state=1 也不能被当成新的免费／付费训练计划。
-    if matches!(room_state, 1 | 2) || skill_state != 0 || complete_at > 0 {
+    if matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE) || skill_state != 0 || complete_at > 0 {
         out.reject = Some(SpecReject::TrainerBusy);
         return Ok(out);
     }
@@ -1087,7 +1007,7 @@ pub fn upgrade_specialization(
                 } else {
                     set_wisdom(state, &slot_id, 0, false, true, None)?;
                 }
-                reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
+                reset_training_room_waiting(state, &slot_id, now)?;
                 out.applied = true;
                 out.instant = true;
                 out.complete_time = now;
@@ -1098,7 +1018,7 @@ pub fn upgrade_specialization(
 
     if instant {
         finish_training(state, package, char_inst_id, target_skill, target_level)?;
-        reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
+        reset_training_room_waiting(state, &slot_id, now)?;
         out.applied = true;
         out.instant = true;
         out.complete_time = now;
@@ -1210,7 +1130,7 @@ fn complete_upgrade_specialization_prepared(
         .and_then(|trainee| trainee.get("targetSkill"))
         .and_then(Value::as_i64)
         .unwrap_or(-1);
-    if trained_inst != inst || trainee_state(&room) != 2 {
+    if trained_inst != inst || trainee_state(&room) != SEAT_COMPLETE {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     }
@@ -1252,7 +1172,7 @@ fn complete_upgrade_specialization_prepared(
     }
     let settled_level = specialize_level + 1;
     finish_training(state, package, inst, skill_index, settled_level)?;
-    reset_trainee_waiting(state, &slot_id, inst, now)?;
+    reset_training_room_waiting(state, &slot_id, now)?;
     out.settled_level = settled_level;
     // 新记录在实际完训时已结算武道；旧记录仍按领取时的教官累计。
     let slot_chars = room_chars(state, &slot_id);

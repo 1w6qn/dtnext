@@ -118,7 +118,7 @@ impl CustomContent {
             .context("基础包缺容器定义")?;
         let class_name = meta.class.as_deref().context("容器值缺记录类型")?;
         ensure!(
-            table.decode == "fbo"
+            table.fbo().is_some()
                 && meta.key_kind == "utf8"
                 && meta.value_type.strip_prefix("dict__string__") == Some(class_name),
             "容器必须是带索引的字符串键记录字典",

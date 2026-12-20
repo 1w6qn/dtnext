@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
-use super::super::has_relic;
+use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
     RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
@@ -592,7 +592,7 @@ pub(in crate::rlv2) fn on_zone_revealed(
 /// PRTS 拟造物质编目 r450947 的已观测类别；同名的剧情节点只算一类。
 fn geology_node_kind(pkg: &Package, node_type: i64) -> Option<i64> {
     match pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
-        Some("STORY_HIDDEN") => Some(32_768), // STORY
+        Some("STORY_HIDDEN") => Some(EV_STORY),
         Some(
             "BATTLE_NORMAL" | "BATTLE_ELITE" | "BATTLE_SAVAGE" | "BATTLE_BOSS" | "SCRAP_SHOP"
             | "BATTLE_SHOP" | "EMPLOY" | "DOOR" | "LIGHT" | "FINAL" | "EVACUATE" | "EMPTY"

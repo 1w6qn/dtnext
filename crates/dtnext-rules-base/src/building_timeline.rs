@@ -9,6 +9,7 @@ use crate::{next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormu
 mod activation;
 pub use activation::{CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
 
+const NO_COUNTDOWN: i64 = -1;
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
@@ -143,7 +144,7 @@ pub fn refresh_events(
                     )?;
                 }
                 let next = if full {
-                    -1
+                    NO_COUNTDOWN
                 } else {
                     refreshed_cwt(player, &rtype, &slot_id, ts)
                 };
@@ -167,8 +168,7 @@ pub fn refresh_events(
             let Some(cwt) = cwt else {
                 continue;
             };
-            if cwt == -1 {
-                // 官方语义：-1 = 无倒计时（待收取/停摆），保持原值。
+            if cwt == NO_COUNTDOWN {
                 continue;
             }
             if cwt > ts {
@@ -221,7 +221,7 @@ pub fn tick_manufacture(
 ) -> Result<Option<(i64, bool)>> {
     let staffing_changed = crate::manufacture::refresh_staffing_state(player, slot_id, ts)?;
     if crate::manufacture::paused_for_staffing(player, slot_id) {
-        return Ok(Some((-1, staffing_changed)));
+        return Ok(Some((NO_COUNTDOWN, staffing_changed)));
     }
     if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
@@ -252,8 +252,7 @@ pub fn tick_manufacture(
         let seconds = crate::room_speed::work_ratio(left, speed).ceil().max(1.0) as i64;
         ts.saturating_add(seconds.clamp(1, MAX_REFRESH_SECONDS))
     } else {
-        // 计划耗尽：-1 = 待收取，客户端不会因过期事件无限 sync。
-        -1
+        NO_COUNTDOWN
     };
     Ok(Some((next, changed || staffing_changed)))
 }
@@ -279,7 +278,7 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
                 .get_i64(&["building", "rooms", rtype, slot_id, "remainSolutionCnt"])
                 .unwrap_or(0);
             if remain <= 0 {
-                return -1;
+                return NO_COUNTDOWN;
             }
             let remaining = player
                 .get_i64(&["building", "rooms", rtype, slot_id, "completeWorkTime"])

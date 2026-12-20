@@ -67,7 +67,7 @@ impl Content {
         let Some(table) = package.table(TABLE) else {
             return Ok(None);
         };
-        let (topics, basic, mut items) = if let Some(bytes) = &table.json {
+        let (topics, basic, mut items) = if let Some(bytes) = table.json() {
             let mut root: Value = dtnext_json::from_slice(bytes)?;
             (
                 root["detail"]["sandboxV3TemplateData"].take(),

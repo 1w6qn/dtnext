@@ -144,7 +144,6 @@ struct SurfaceCodeDef {
     /// 原始字面量：可能无前导 /、带尾随空格（归一化前的证据）。
     #[serde(default)]
     raw_path: String,
-    /// exact | segment | loose | missing
     #[serde(rename = "match", default = "default_match_kind")]
     match_kind: String,
     #[serde(default)]
@@ -252,7 +251,6 @@ struct FieldInfoDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct BodyDef {
-    /// lenient | nullable-object | optional-object | strict-object | json-object
     mode: String,
     #[serde(default)]
     fields: Vec<FieldDef>,
@@ -263,7 +261,6 @@ struct FieldDef {
     name: String,
     /// JSON 线名：第一个是主名，其余是客户端版本差异的兼容别名。
     wire: Vec<String>,
-    /// string | string-or-number | i64 | i64-list | string-list
     ty: String,
     #[serde(default)]
     required: bool,
@@ -318,7 +315,6 @@ struct ResponseFieldDef {
     /// JSON 顶层字段名；与参数名不同时用它（例如 Rust 关键字 "box"）。
     #[serde(default)]
     wire: Option<String>,
-    /// i64 | bool | json | optional-json | delta
     kind: String,
     /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
     #[serde(default)]
@@ -598,7 +594,6 @@ struct ErrorRow {
     status: u16,
     body: String,
     wire_code: String,
-    /// body 含 `{msg}` 时为模板（否则 None）。
     template: Option<String>,
     note: String,
 }
@@ -705,8 +700,6 @@ struct Row {
     encoder: Option<String>,
     handler: Option<HandlerDecl>,
     auth: bool,
-    /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。
     client_surface: bool,
-    /// client | internal：类型名是否必须是客户端契约类。
-    type_source: String,
+    client_types: bool,
 }

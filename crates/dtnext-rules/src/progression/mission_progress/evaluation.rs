@@ -21,7 +21,6 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
     }
 }
 
-// HasChar 的精英阶段和等级须同时满足，进度按实际人数计算。
 fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     if meta.param.len() < 5 {
         return -1;
@@ -46,7 +45,7 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
             .get_i64(&["troop", "chars", inst.as_str(), "evolvePhase"])
             .unwrap_or(0);
         // 精英化后等级归 1；更高阶段已跨过低阶段的等级门槛。
-        if phase < need_phase || (phase == need_phase && level < need_level) {
+        if (phase, level) < (need_phase, need_level) {
             continue;
         }
         let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {

@@ -340,8 +340,6 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     Ok(())
 }
 
-// Report raw standard-partition progress for this in-memory template, without
-// materializing a player database or producing a separate template file.
 fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
     let object_size = |pointer: &str| {
         seed.pointer(pointer).and_then(Value::as_object).map(|rows| rows.len())
@@ -638,13 +636,11 @@ fn project(
         })
         .take(4096)
         .collect();
-    let squad_defaults =
-        troop.is_object() && troop["squads"].as_object().is_none_or(|map| map.is_empty());
-    let defaults = squad_defaults.then(dtnext_state::standard_squads);
-    let squads: Vec<_> = defaults
-        .as_ref()
-        .unwrap_or(&troop["squads"])
-        .as_object()
+    let saved_squads = troop["squads"].as_object().filter(|squads| !squads.is_empty());
+    let default_squads = (troop.is_object() && saved_squads.is_none())
+        .then(dtnext_state::standard_squads);
+    let squads: Vec<_> = saved_squads
+        .or(default_squads.as_ref())
         .into_iter()
         .flatten()
         .take(32)
@@ -653,7 +649,7 @@ fn project(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .take(12)
+                .take(dtnext_state::STANDARD_SQUAD_SLOTS)
                 .map(|slot| instance(&slot["charInstId"]))
                 .collect();
             let members: Vec<_> = member_instances
@@ -726,7 +722,7 @@ fn project(
             "socialPoint": status["socialPoint"].as_i64(), "recruitLicense": status["recruitLicense"].as_i64(),
             "items": if inventory.is_object() { Some(items) } else { None },
             "squads": if troop.is_object() { Some(squads) } else { None },
-            "squadDefaults": squad_defaults,
+            "squadDefaults": default_squads.is_some(),
             "replays": [],
     })
 }

@@ -313,8 +313,7 @@ fn teams_with_capacity(workers: &[(i64, bool)], seats: usize) -> Vec<Team> {
     out
 }
 
-fn can_pack(teams: &[Team], hunters: Option<usize>) -> bool {
-    // Every listed triple of teams represents disjoint positive IDs.
+fn can_pack_three_disjoint_teams(teams: &[Team], hunters: Option<usize>) -> bool {
     for (i, a) in teams.iter().enumerate() {
         for (j, b) in teams.iter().enumerate().skip(i) {
             let used = a.used | b.used;
@@ -374,7 +373,7 @@ pub(super) fn necessary(
         .into_iter()
         .filter(|t| base.saturating_add(t.gain) >= rate)
         .collect();
-    if can_pack(&ordinary, None) {
+    if can_pack_three_disjoint_teams(&ordinary, None) {
         return None;
     }
     clip(&mut hunters);
@@ -397,7 +396,7 @@ pub(super) fn necessary(
                 bound.base.saturating_add(controller).saturating_add(t.gain) >= rate
             })
             .collect();
-        can_pack(&qualifying, Some(count))
+        can_pack_three_disjoint_teams(&qualifying, Some(count))
     })?;
     let mut ranked: [Vec<(i64, i64)>; 2] = [Vec::new(), Vec::new()];
     for &id in pool.iter().filter(|&&id| id > 0 && id != bound.hunt_holder) {
