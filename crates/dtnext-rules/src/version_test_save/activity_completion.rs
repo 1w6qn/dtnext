@@ -25,6 +25,7 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     let Some(data) = autochess::AutoChessData::load(package) else {
         return Ok(());
     };
+    seed_released_special_terminal_themes(state, package, &data, now)?;
     let Some((activity, version)) = data.active_version(now) else {
         return Ok(());
     };
@@ -103,6 +104,79 @@ fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     }
     autochess::shop::settle_authored_terminal_themes(state, package, &data, now)?;
     Ok(())
+}
+
+/// Author visual test entitlements directly in a newly generated local maxed
+/// save. The native list makes an owned, limited theme visible after its sale
+/// ends; no purchase, shop counter, currency, notice or order is fabricated.
+fn seed_released_special_terminal_themes(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &autochess::AutoChessData,
+    now: i64,
+) -> Result<(), RuleError> {
+    if data.is_legacy() {
+        return Ok(());
+    }
+    let Some(catalog) = data.shared["skinDataDict"].as_object() else {
+        return Ok(());
+    };
+    for (id, row) in catalog {
+        let Some(kind) = row.get("type") else { continue; };
+        let kind = kind.as_str().or_else(|| {
+            package.enum_name("enum__Torappu_AutoChessSkinType", kind.as_i64()?)
+        });
+        if kind != Some("SPECIAL")
+            || row["id"].as_str() != Some(id)
+            || !row["skinStartTime"].as_i64().is_some_and(|start| start > 0 && start <= now)
+            || state.contains(&["autochessPerm", "skins", id])
+        {
+            continue;
+        }
+        state.set_value(&["autochessPerm", "skins", id],
+            serde_json::json!({"unlockTs": now, "voiceLan": 0}))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod terminal_theme_fixture_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    #[ignore = "requires the real CN 2.8.01 e79 package"]
+    fn e79_special_theme_fixture_only_authors_released_native_ownership() {
+        let package = Package::open_tables(
+            std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap(), &["activity_table"],
+        ).unwrap();
+        let data = autochess::AutoChessData::load(&package).unwrap();
+        let id = "ac_s_closur";
+        let theme = &data.shared["skinDataDict"][id];
+        let now = 1_797_664_200;
+        let mut state = PlayerState::default_minimal();
+        let before = state.storage_bytes();
+        seed_released_special_terminal_themes(
+            &mut state, &package, &data, theme["skinStartTime"].as_i64().unwrap() - 1,
+        ).unwrap();
+        assert_eq!(state.storage_bytes(), before);
+        assert!(autochess::appearance::execute(
+            &mut state, &package, &data, now, "chooseSkin", &json!({"skinId":id}),
+        ).is_err());
+        assert_eq!(state.storage_bytes(), before);
+
+        seed_released_special_terminal_themes(&mut state, &package, &data, now).unwrap();
+        let mut expected = PlayerState::default_minimal();
+        expected.set_value(&["autochessPerm", "skins", id],
+            json!({"unlockTs":now, "voiceLan":0})).unwrap();
+        assert_eq!(state.storage_bytes(), expected.storage_bytes());
+        seed_released_special_terminal_themes(&mut state, &package, &data, now + 1).unwrap();
+        assert_eq!(state.storage_bytes(), expected.storage_bytes());
+        autochess::appearance::execute(
+            &mut state, &package, &data, now, "chooseSkin", &json!({"skinId":id}),
+        ).unwrap();
+        assert_eq!(state.get_str(&["autochessPerm", "skinSelect"]).as_deref(), Some(id));
+    }
 }
 
 fn seed_side_stories(

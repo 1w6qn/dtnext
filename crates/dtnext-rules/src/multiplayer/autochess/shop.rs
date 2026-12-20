@@ -832,7 +832,7 @@ mod authored_terminal_theme_tests {
         assert_eq!(shop_state["coin"], 0);
         assert_eq!(shop_state["mainRewardRecv"].as_array().unwrap().iter()
             .filter(|item| *item == "act3autochess_prize_1").count(), 1);
-        assert!(!full.contains(&[ROOT,"skins","ac_s_closur"]));
+        assert_eq!(full.get_i64(&[ROOT,"skins","ac_s_closur","unlockTs"]), Some(now));
         assert!(full.contains(&[ROOT,"skins","ac_n_initial"]));
         assert_eq!(full.get_i64(&[ROOT,"skins","ac_n_iron","unlockTs"]), Some(now));
         assert_eq!(full.get_str(&[ROOT,"skinSelect"]).as_deref(), Some("ac_n_initial"));
@@ -848,6 +848,7 @@ mod authored_terminal_theme_tests {
         assert_eq!(full.get_str(&[ROOT,"skinSelect"]).as_deref(), Some("ac_n_iron"));
         let mut beginner = crate::save_template(crate::SaveTemplate::NewPlayer, Some(&package), now).unwrap();
         assert!(!beginner.contains(&[ROOT,"skins","ac_n_iron"]));
-        eprintln!("native spend {price_sum}; regular theme received once; paid theme absent; all 61 strategies individually present");
+        assert!(!beginner.contains(&[ROOT,"skins","ac_s_closur"]));
+        eprintln!("native spend {price_sum}; regular theme received once; visual test theme authored; all 61 strategies individually present");
     }
 }
