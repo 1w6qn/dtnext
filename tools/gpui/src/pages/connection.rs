@@ -5,7 +5,7 @@ mod status;
 mod settings;
 
 pub(crate) use server::{ServerPage, ServerTab};
-pub(crate) use settings::{SettingsTab, preferred_game_directory};
+pub(crate) use settings::preferred_game_directory;
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Window};
@@ -119,6 +119,7 @@ enum Guided {
 
 #[derive(Default)]
 pub(crate) struct LaunchPage {
+    checks_open: bool,
     plugins: plugins::PluginPage,
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,

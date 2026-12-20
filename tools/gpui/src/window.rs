@@ -188,15 +188,6 @@ impl Desktop {
 }
 
 impl Page {
-    pub(crate) fn section(self) -> Self {
-        match self {
-            Self::Launch | Self::SaveLibrary | Self::Friends | Self::Story | Self::History => Self::Launch,
-            Self::Planner | Self::Solve => Self::Planner,
-            Self::Replay | Self::Official | Self::Backups => Self::Replay,
-            _ => Self::Settings,
-        }
-    }
-
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Launch => "启动游戏",
@@ -204,7 +195,6 @@ impl Page {
             Self::Backups => "备份与导入",
             Self::SaveLibrary => "我的存档",
             Self::Official => "官服账号",
-            Self::Tools => "工具箱",
             Self::Solve => "战斗规划",
             Self::Replay => "回放",
             Self::Planner => "基建规划",
@@ -212,7 +202,9 @@ impl Page {
             Self::Friends => "好友",
             Self::Client => "客户端与插件",
             Self::Server => "服务端",
-            Self::Settings => "设置",
+            Self::Connections => "服务器列表",
+            Self::Install => "游戏安装",
+            Self::Appearance => "外观",
             Self::Releases => "本机资源",
             Self::Maintenance => "项目维护",
             Self::Versions => "构建版本",
@@ -490,7 +482,6 @@ impl Desktop {
         }
         match self.page {
             Page::Launch => self.render_launch(window, cx),
-            Page::Tools => self.render_toolkit(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
             Page::History => self.render_history(window, cx),
@@ -505,7 +496,9 @@ impl Desktop {
             Page::Official => self.render_official(cx),
             Page::Client => self.render_client_workspace(cx),
             Page::Server => self.render_server(cx),
-            Page::Settings => self.render_settings(cx),
+            Page::Connections => self.render_connections(cx),
+            Page::Install => self.render_install_settings(cx),
+            Page::Appearance => self.appearance_picker(cx),
         }
     }
 }
@@ -531,7 +524,7 @@ impl Render for Desktop {
                 .child(div().id(("workspace-page", key)).size_full().flex().flex_col()
                     .overflow_y_scroll().track_scroll(&scroll)
                     .child(div().w_full().min_w_0().flex_none().flex().flex_col().px(px(inset))
-                        .pt(px(if header.is_some() { 3. } else { inset }))
+                        .pt(px(3.))
                         .pb(px(inset)).when(fill, |view| view.h_full()).child(main)))
                 .vertical_scrollbar(&scroll)
         };
@@ -540,16 +533,15 @@ impl Render for Desktop {
             && (self.task_details || self.tasks.status != crate::reports::REPORT_READY));
         let body = div().flex_1().flex().flex_col().min_w_0().min_h_0()
             .child(div().flex().flex_col().items_center().flex_1().min_w_0().min_h_0()
-                .when_some(header, |body, title| body.child(title))
+                .child(header)
                 .child(div().w_full().flex_1().min_h_0().max_w(px(self.workspace.width)).flex().flex_col()
                     .child(component)))
             .when(show_task, |ui| ui.child(self.task_bar((window.viewport_size().height * 0.28).min(px(180.)), cx)));
         div().track_focus(&self.workspace_focus)
             .capture_key_down(cx.listener(Self::workspace_keys))
             .size_full().flex().justify_center().bg(p.background).text_color(p.text)
-            .child(div().size_full().max_w(px(1280.)).flex()
-                .when(!self.workspace.rail, |ui| ui.flex_col())
-                .child(self.navigation(cx))
+            .child(div().size_full().max_w(px(crate::workspace::SHELL_WIDTH)).flex()
+                .when(self.workspace.rail, |ui| ui.child(self.navigation(cx)))
                 .child(body))
     }
 }

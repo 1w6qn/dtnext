@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, Styled, div,
+    Context, Div, ParentElement, Styled, div,
     prelude::FluentBuilder,
 };
 use gpui_component::Disableable;
@@ -14,17 +14,8 @@ use gpui_component::Disableable;
 use super::{Bridge, Inspection};
 use crate::{
     Desktop, Field, Page,
-    window::{button, card, page_tabs, page_title},
+    window::{button, card},
 };
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum SettingsTab {
-    #[default]
-    Connections,
-    Install,
-    Appearance,
-    Maintenance,
-}
 
 const GAME_DIRECTORY: &str = "game-directory.json";
 
@@ -68,8 +59,7 @@ pub(super) fn save_game_directory(repo: &Path, selection: Option<&str>) -> anyho
 
 impl Desktop {
     pub(crate) fn open_game_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_tab = SettingsTab::Install;
-        self.navigate(Page::Settings, cx);
+        self.navigate(Page::Install, cx);
     }
 
     pub(crate) fn render_game_source(&self, cx: &mut Context<Self>) -> Div {
@@ -85,10 +75,6 @@ impl Desktop {
             ))
     }
 
-    pub(crate) fn open_maintenance_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_tab = SettingsTab::Maintenance;
-        self.navigate(Page::Settings, cx);
-    }
 
     pub(crate) fn bridge_controls(&self, cx: &mut Context<Self>) -> Div {
         let input = self.value(Field::GameDir, cx);
@@ -139,58 +125,11 @@ impl Desktop {
         .child(self.bridge_controls(cx))
     }
 
-    pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
-        let tab = self.settings_tab;
-        let panel = match tab {
-            SettingsTab::Connections => self.render_connections(cx),
-            SettingsTab::Install => div().flex().flex_col().gap_3()
-                .child(card(cx, "游戏安装", "启动游戏、剧情阅读、活动和图片共用此安装目录。")
-                    .child(self.render_game_directory(cx))
-                    .child(
-                        div().flex().child(
-                            button("launch-client-options", "客户端与插件", false, true)
-                                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Client, cx))),
-                        ),
-                    ))
-                .child(self.render_bridge_section(cx)),
-            SettingsTab::Appearance => self.appearance_picker(cx),
-            SettingsTab::Maintenance => div().grid().grid_cols(self.workspace.columns(226., 2)).gap_2()
-                .children([
-                    ("maint-server", "运行状态、启停与日志", Page::Server),
-                    ("maint-releases", "匹配版本与整理资源", Page::Releases),
-                    ("maint-backups", "预览替换、恢复与备份", Page::Backups),
-                    ("maint-client", "运行状态、插件与画面", Page::Client),
-                    ("maint-versions", "切换或归档本机工具", Page::Versions),
-                    ("maint-project", "本机构建与检查", Page::Maintenance),
-                ].map(|(id, hint, page)| self.shortcut_tile(id, page.title(), hint, page.icon(), cx,
-                    move |ui, cx| ui.navigate(page, cx)))),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w(gpui::px(0.))
-            .gap_3()
-            .child(page_title("设置"))
-            .child(page_tabs(
-                [
-                    (SettingsTab::Connections, "settings-connections", "服务器"),
-                    (SettingsTab::Install, "settings-install", "游戏安装"),
-                    (SettingsTab::Appearance, "settings-appearance", "外观"),
-                    (SettingsTab::Maintenance, "settings-maintenance", "维护"),
-                ],
-                tab, true, cx, |ui, item, cx| {
-                    ui.settings_tab = item;
-                    cx.notify();
-                },
-            ))
-            .child(
-                div()
-                    .id(("settings-panel", tab as usize))
-                    .w_full()
-                    .min_w(gpui::px(0.))
-                    .child(panel),
-            )
+    pub(crate) fn render_install_settings(&self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_col().gap_3()
+            .child(card(cx, "游戏安装", "启动游戏、剧情阅读、活动和图片共用此安装目录。")
+                .child(self.render_game_directory(cx)))
+            .child(self.render_bridge_section(cx))
     }
 
     pub(super) fn render_service_controls(&self, cx: &mut Context<Self>) -> Div {

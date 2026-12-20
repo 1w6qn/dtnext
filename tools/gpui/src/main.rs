@@ -55,7 +55,6 @@ use tasks::{TaskCommand, Tasks, Update};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Launch,
-    Tools,
     Releases,
     History,
     Solve,
@@ -70,7 +69,9 @@ enum Page {
     Official,
     Client,
     Server,
-    Settings,
+    Connections,
+    Install,
+    Appearance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -143,7 +144,6 @@ struct Desktop {
     game_dir: Entity<InputState>,
     remote_name: Entity<InputState>,
     remote_origin: Entity<InputState>,
-    settings_tab: pages::connection::SettingsTab,
     connections: pages::remote_launch::Connections,
     release_root: Entity<InputState>,
     asset_profile: Entity<InputState>,
@@ -267,7 +267,6 @@ impl Desktop {
             game_dir: input(window, cx, "", game_directory),
             remote_name: input(window, cx, "例如：朋友的测试服", empty.clone()),
             remote_origin: input(window, cx, "https://server.example.com:8443", empty.clone()),
-            settings_tab: Default::default(),
             release_root: input(
                 window,
                 cx,
@@ -314,6 +313,7 @@ impl Desktop {
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if !self.page_available(page) { return; }
         self.search_select.close();
         self.finder.close();
         self.workspace.enter(self.page, page);
@@ -744,7 +744,7 @@ impl Desktop {
                 self.saves.invalidate_preview();
                 self.set_service_log(&service);
                 self.service_status = format!(
-                    "正在核对服务 · 游戏端口 {} · 管理端口 {}。关闭工具箱后仍将托管。",
+                    "正在核对服务 · 游戏端口 {} · 管理端口 {}。关闭桌面端后仍将托管。",
                     service.game_port, service.manage_port,
                 );
                 self.external_server = None;

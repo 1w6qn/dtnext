@@ -442,7 +442,7 @@ impl Desktop {
                 .slot
                 .as_deref()
                 .is_some_and(|s| s != self.profiles.active().id)
-            || (self.management_only && !self.sections().contains(&row.page))
+            || !self.page_available(row.page)
         {
             return;
         }
@@ -531,7 +531,7 @@ impl Desktop {
             .is_some_and(|id| id != self.profiles.active().id);
         let allowed = !mismatch
             && !self.tasks.busy()
-            && (!self.management_only || self.sections().contains(&row.page));
+            && self.page_available(row.page);
         let time = chrono::DateTime::from_timestamp(row.at, 0)
             .map(|t| {
                 t.with_timezone(&chrono::Local)

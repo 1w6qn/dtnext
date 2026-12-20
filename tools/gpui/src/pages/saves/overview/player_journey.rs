@@ -296,7 +296,7 @@ impl Desktop {
         view.child(div().flex().flex_wrap().gap_2()
             .child(button("journey-refresh","刷新存档",false,!self.tasks.busy())
                 .on_click(cx.listener(|ui,_,_,cx| ui.read_save_overview(true,cx))))
-            .child(button("journey-game","回工作台",false,true)
-                .on_click(cx.listener(|ui,_,_,cx| ui.navigate(Page::Launch,cx)))))
+            .when(!self.management_only, |row| row.child(button("journey-game","前往启动页",false,true)
+                .on_click(cx.listener(|ui,_,_,cx| ui.navigate(Page::Launch,cx))))))
     }
 }

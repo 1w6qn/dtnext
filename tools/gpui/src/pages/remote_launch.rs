@@ -306,8 +306,7 @@ impl Desktop {
                         ui.select_launch_target(target, cx);
                     }
                 } else {
-                    ui.settings_tab = crate::pages::connection::SettingsTab::Connections;
-                    ui.navigate(Page::Settings, cx);
+                    ui.navigate(Page::Connections, cx);
                 }
             },
         ))

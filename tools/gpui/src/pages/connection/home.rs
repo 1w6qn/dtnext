@@ -142,7 +142,7 @@ impl Desktop {
                             ui.navigate(Page::Releases, cx);
                         }
                     }))))
-            .child(status("home-bridge", Page::Settings, "客户端桥", bridge, color(official || client.is_some_and(|c|
+            .child(status("home-bridge", Page::Install, "客户端桥", bridge, color(official || client.is_some_and(|c|
                 c.bridge_status == Bridge::Registered && !c.bridge_version_mismatch)), "核对版本、查看修复或还原影响")
                 .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
             .when_some(slot_notice.filter(|_| local), |row, slot| row.child(
@@ -151,7 +151,7 @@ impl Desktop {
             .child(status("launch-server-details", Page::Server, "服务连接", server, ink, "查看服务设置")
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     if local { ui.open_server_overview(cx); }
-                    else { ui.navigate(Page::Settings, cx); }
+                    else { ui.navigate(Page::Connections, cx); }
                 })))
     }
 
@@ -255,6 +255,14 @@ impl Desktop {
                 .child(buttons)
                 .child(div().flex().flex_col().min_w_0().gap_1()
                     .child(feedback)
+                    .child(div().flex().child(
+                        button("launch-checks", if self.launch.checks_open { "收起启动检查" } else { "查看启动检查" }, false, true)
+                            .small().ghost().px_0().text_color(p.accent)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.launch.checks_open = !ui.launch.checks_open;
+                                cx.notify();
+                            })),
+                    ))
                     .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
                         d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
                             .child(self.launch.status.clone()))
@@ -273,7 +281,7 @@ impl Desktop {
                 }));
         let play = div().flex().flex_col().min_w_0().gap_3()
             .child(hero)
-            .child(self.launch_checks(client, local, next, cx));
+            .when(self.launch.checks_open, |d| d.child(self.launch_checks(client, local, next, cx)));
         div().flex().flex_col().min_w_0().gap_5()
             .child(play)
             .child(self.shortcuts(cx))

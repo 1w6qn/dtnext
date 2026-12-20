@@ -89,7 +89,7 @@ impl Desktop {
             }))));
         if !ready || data["id"].as_str() != Some(id) { return panel.child("尚未取得当前档的开战信息。"); }
         if data["contentHash"].as_str().is_none() || data["contentHash"].as_str() != lib.catalog.content_hash.as_deref() {
-            return panel.child(div().text_color(p.warning).child("存档服务和关卡目录的版本不一致。到工作台核对内容包，再刷新。"));
+            return panel.child(div().text_color(p.warning).child("存档服务和关卡目录的版本不一致。请在「本机资源」核对内容包，再刷新。"));
         }
         let warn = |value: String| div().text_color(p.warning).child(value);
         let mut rows = div().flex().flex_col().gap_1();

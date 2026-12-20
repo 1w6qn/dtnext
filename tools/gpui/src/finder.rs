@@ -15,7 +15,7 @@ use gpui_component::{
 use crate::{
     Desktop, Page, appearance, game_ui::glyph, input,
     pages::{
-        client_live::ClientPanel, connection::{ServerTab, SettingsTab},
+        client_live::ClientPanel, connection::ServerTab,
         releases::ResourceTab, saves::Section,
     },
 };
@@ -25,46 +25,11 @@ const PIN_LIMIT: usize = 4;
 
 pub(crate) struct Finder {
     pub(crate) open: bool,
-    directory: Shelf,
     query: Entity<InputState>,
     selected: usize,
     scroll: ScrollHandle,
     pins: Vec<String>,
     notice: Option<&'static str>,
-}
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Shelf {
-    #[default]
-    Play, Records, Archive, Install, Operations,
-}
-
-impl Shelf {
-    const ALL: [(Self, &'static str, &'static str); 5] = [
-        (Self::Play, "tools-play", "玩法与规划"),
-        (Self::Records, "tools-records", "队伍与记录"),
-        (Self::Archive, "tools-archive", "账号与存档"),
-        (Self::Install, "tools-install", "客户端与插件"),
-        (Self::Operations, "tools-ops", "服务与资源"),
-    ];
-
-    fn contains(self, target: Target) -> bool {
-        let shelf = match target {
-            Target::Page(Page::Tools) => return false,
-            Target::Save(Section::Base | Section::Stronghold | Section::Rogue)
-                | Target::Page(Page::History | Page::Planner | Page::Solve | Page::Story) => Self::Play,
-            Target::Save(Section::Status)
-                | Target::Page(Page::Backups | Page::Official | Page::Friends | Page::SaveLibrary | Page::Launch)
-                | Target::Setting(SettingsTab::Connections) => Self::Archive,
-            Target::Save(_) | Target::Page(Page::Replay) => Self::Records,
-            Target::Client(_) | Target::Setting(SettingsTab::Install | SettingsTab::Appearance)
-                | Target::Page(Page::Client) => Self::Install,
-            Target::Resource(_) | Target::Setting(SettingsTab::Maintenance)
-                | Target::Server(_) | Target::Page(Page::Maintenance | Page::Server | Page::Releases
-                    | Page::Versions | Page::Settings) => Self::Operations,
-        };
-        self == shelf
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +39,6 @@ enum Target {
     Client(ClientPanel),
     Server(ServerTab),
     Resource(ResourceTab),
-    Setting(SettingsTab),
 }
 
 #[derive(Clone, Copy)]
@@ -94,7 +58,6 @@ impl Entry {
             Target::Server(_) => Page::Server,
             Target::Client(_) => Page::Client,
             Target::Resource(_) => Page::Releases,
-            Target::Setting(_) => Page::Settings,
         }
     }
 
@@ -107,16 +70,16 @@ impl Entry {
             Target::Save(Section::Replays) => "game-ui/replay.svg",
             Target::Save(Section::Stronghold | Section::Rogue) => "game-ui/battle.svg",
             Target::Save(Section::Base) => "game-ui/base.svg",
-            Target::Setting(SettingsTab::Appearance) => "game-ui/appearance.svg",
+            Target::Save(Section::Journey) => "game-ui/history.svg",
             _ => self.page().icon(),
         }
     }
 }
 
 fn entries() -> impl Iterator<Item = Entry> {
-    use Target::{Client, Resource, Save, Server, Setting};
+    use Target::{Client, Resource, Save, Server};
     [
-        ("start", "开始游戏", "选服与选档 · 领邮件、刷关在游戏内操作", "启动 play launch 换服 切服 选服 登录游戏 刷关 领邮件 收邮件 邮箱", Target::Page(Page::Launch)),
+        ("start", "启动游戏", "选择服务器和存档", "开始游戏 play launch 换服 切服 选服 登录游戏 刷关 领邮件 收邮件 邮箱", Target::Page(Page::Launch)),
         ("save", "存档概览", "状态与进度", "玩家 档位 新建 重命名 回收 status", Save(Section::Status)),
         ("operators", "干员", "职业、练度与技能", "角色 精英 模组 operator", Save(Section::Operators)),
         ("items", "仓库", "物品与数量", "材料 道具 inventory", Save(Section::Items)),
@@ -124,22 +87,21 @@ fn entries() -> impl Iterator<Item = Entry> {
         ("draws", "寻访记录", "查询本机抽卡记录", "卡池 历史 抽卡 gacha", Save(Section::DrawHistory)),
         ("recordings", "保存的录像", "按关卡提取录像", "代理 回放 journal 找录像 上一局", Save(Section::Replays)),
         ("shop", "商店", "查看各类商店状态", "采购 shop", Save(Section::Shop)),
+        ("journey", "出战与收支", "查看关卡进度与收支记录", "任务 作战 进度 资源 收入 支出", Save(Section::Journey)),
         ("base", "基建", "设施与进驻干员", "房间 制造 电力 building", Save(Section::Base)),
         ("rogue", "集成战略", "当前地图与节点", "肉鸽 rlv2 rogue", Save(Section::Rogue)),
         ("stronghold", "卫戍协议", "赛季与策略", "卫戌 自走棋 奖杯 autochess", Save(Section::Stronghold)),
         ("history", "历史活动", "漫游往期与复刻", "历史存档 sidestory", Target::Page(Page::History)),
-        ("tools", "工具箱", "浏览全部功能", "工作台 首页 全部工具 玩法工具 tools", Target::Page(Page::Tools)),
         ("planner", "基建规划", "比较排班与收益", "换班 无人机 planner 排班 搓玉 缺钱", Target::Page(Page::Planner)),
         ("solver", "战斗规划", "静态求解与限时推演", "作战 关卡 solver 求解器 预算 planner", Target::Page(Page::Solve)),
-        ("replay", "本机回放", "播放录屏或浏览事件", "replay journal 录像 录屏 视频 复盘", Target::Page(Page::Replay)),
+        ("replay", "回放", "播放录屏或浏览事件", "本机回放 replay journal 录像 录屏 视频 复盘", Target::Page(Page::Replay)),
         ("story", "剧情阅读", "本机故事与章节", "story avg", Target::Page(Page::Story)),
         ("friends", "好友", "本机服好友与申请", "社交 friend", Target::Page(Page::Friends)),
         ("official", "官服账号", "读取账号、同步与导出", "登录 导入 卡池 录像 同步账号", Target::Page(Page::Official)),
         ("backups", "备份与导入", "本机玩家与恢复", "存档 还原 backup 恢复存档 回档", Target::Page(Page::Backups)),
-        ("targets", "管理服务器", "本机、官服与第三方服", "连接 地址 添加 加服 服务器地址", Setting(SettingsTab::Connections)),
-        ("install", "游戏安装", "定位游戏目录", "自动检测 路径", Setting(SettingsTab::Install)),
-        ("appearance", "外观", "主题与自定义配色", "深色 浅色 高对比 颜色", Setting(SettingsTab::Appearance)),
-        ("maintenance", "维护", "管理服务与工具", "设置 诊断", Setting(SettingsTab::Maintenance)),
+        ("targets", "服务器列表", "本机、官服与第三方服", "管理服务器 连接 地址 添加 加服 服务器地址", Target::Page(Page::Connections)),
+        ("install", "游戏安装", "定位游戏目录", "自动检测 路径", Target::Page(Page::Install)),
+        ("appearance", "外观", "主题与自定义配色", "深色 浅色 高对比 颜色", Target::Page(Page::Appearance)),
         ("resources", "本机资源", "自动匹配或固定版本", "内容包 发布 资源版本", Resource(ResourceTab::Versions)),
         ("library", "资源库", "目录与导入", "本机资源 路径", Resource(ResourceTab::Library)),
         ("audit", "分发检查", "检查资源配置", "离线 分发", Resource(ResourceTab::Audit)),
@@ -159,7 +121,7 @@ fn entries() -> impl Iterator<Item = Entry> {
 
 impl Finder {
     pub(crate) fn new(repo: &Path, window: &mut Window, cx: &mut Context<Desktop>) -> Self {
-        let query = input(window, cx, "搜功能、玩法或设置，例如「仓库」「日志」", String::new());
+        let query = input(window, cx, "搜索功能或分组，例如「仓库」「日志」", String::new());
         cx.subscribe(&query, |ui, _, event: &InputEvent, cx| {
             if !ui.finder.open { return; }
             match event {
@@ -177,15 +139,15 @@ impl Finder {
             }
         }).detach();
         let mut pins: Vec<String> = appearance::read_preference(repo.join(PINS))
-            .unwrap_or_else(|| ["operators", "solver", "planner", "recordings"].map(str::to_owned).into());
-        pins.retain(|id| entries().any(|e| e.id == id && e.page() != Page::Tools));
+            .unwrap_or_else(|| ["operators", "items", "squads"].map(str::to_owned).into());
         let mut seen = std::collections::BTreeSet::new();
-        pins.retain(|id| seen.insert(id.clone()));
+        pins.retain_mut(|id| {
+            if id.as_str() == "maintenance" { *id = "project".to_owned(); }
+            entries().any(|e| e.id == id.as_str()) && seen.insert(id.clone())
+        });
         pins.truncate(PIN_LIMIT);
-        Self { open: false, directory: Shelf::default(), query, selected: 0, scroll: ScrollHandle::new(), pins, notice: None }
+        Self { open: false, query, selected: 0, scroll: ScrollHandle::new(), pins, notice: None }
     }
-
-    pub(crate) fn directory_key(&self) -> usize { self.directory as usize }
 
     pub(crate) fn close(&mut self) { self.open = false; }
 }
@@ -193,15 +155,14 @@ impl Finder {
 impl Desktop {
     fn finder_matches(&self, cx: &App) -> Vec<Entry> {
         let raw = self.finder.query.read(cx).value().trim().to_lowercase();
-        let allowed = self.sections();
         let mut rows: Vec<_> = entries().filter(|e| {
-            if self.management_only && !allowed.contains(&e.page()) { return false; }
-            let terms = [e.title, e.hint, e.aliases, e.page().title()];
+            let page = e.page();
+            if !self.page_available(page) { return false; }
+            let root = if !self.management_only && page.in_settings() { "设置" } else { "" };
+            let terms = [e.title, e.hint, e.aliases, page.title(), self.group_name(page), root];
             raw.split_whitespace().all(|word| terms.iter().any(|term| term.to_lowercase().contains(word)))
         }).collect();
-        if !raw.is_empty() {
-            rows.sort_by_key(|e| (!e.title.starts_with(&raw), !e.title.contains(&raw)));
-        }
+        rows.sort_by_key(|e| (!e.title.starts_with(&raw), !e.title.contains(&raw), self.navigation_order(e.page())));
         rows
     }
 
@@ -253,7 +214,7 @@ impl Desktop {
     }
 
     fn visit(&mut self, entry: Entry, cx: &mut Context<Self>) {
-        if self.management_only && !self.sections().contains(&entry.page()) { return; }
+        if !self.page_available(entry.page()) { return; }
         self.finder.close();
         self.workspace.ledger.close();
         self.workspace.report = None;
@@ -263,11 +224,6 @@ impl Desktop {
             Target::Client(panel) => {
                 self.navigate(Page::Client, cx);
                 self.choose_client_panel(panel, cx);
-            }
-            Target::Setting(SettingsTab::Maintenance) => self.open_maintenance_settings(cx),
-            Target::Setting(tab) => {
-                self.settings_tab = tab;
-                self.navigate(Page::Settings, cx);
             }
             Target::Resource(tab) => {
                 self.resource_tab = tab;
@@ -334,13 +290,20 @@ impl Desktop {
                     .children(rows.into_iter().enumerate().map(|(i, entry)| {
                         let chosen = i == f.selected;
                         let pinned = f.pins.iter().any(|id| id == entry.id);
+                        let page = entry.page();
+                        let root = if !self.management_only && page.in_settings() { "设置 › " } else { "" };
+                        let context = if page.title() == entry.title {
+                            format!("{root}{} · {}", self.group_name(page), entry.hint)
+                        } else {
+                            format!("{root}{} › {} · {}", self.group_name(page), page.title(), entry.hint)
+                        };
                         div().flex_none().flex().min_w_0().items_center().rounded(px(18.)).gap_1()
                             .when(chosen, |row| row.rounded(px(28.)))
                             .bg(if chosen { p.selected } else { p.panel })
                             .child(div().flex_1().min_w_0().child(
                                 Button::new(("jump", i)).ghost().px_3().w_full().justify_start()
                                     .rounded(px(if chosen { 28. } else { 18. }))
-                                    .h(px(if wide { 56. } else { 64. })).tooltip(format!("{} › {} · {}", entry.page().title(), entry.title, entry.hint))
+                                    .h(px(if wide { 56. } else { 64. })).tooltip(format!("{} · {context}", entry.title))
                                     .child(div().size(px(36.)).flex_none().rounded_full().flex().items_center().justify_center()
                                         .bg(if chosen { p.primary } else { p.surface })
                                         .child(glyph(entry.icon(), if chosen { p.on_primary } else { p.muted }, 21.)))
@@ -349,10 +312,10 @@ impl Desktop {
                                         .when(wide, |row| row.items_center())
                                         .child(div().w(px(110.)).text_base().text_color(p.text)
                                             .font_weight(FontWeight::SEMIBOLD).child(entry.title))
-                                        .child(div().min_w_0().truncate().text_sm().text_color(p.muted).child(entry.hint)))
+                                        .child(div().min_w_0().truncate().text_sm().text_color(p.muted).child(context)))
                                     .on_click(cx.listener(move |ui, _, _, cx| ui.visit(entry, cx))),
                             ))
-                            .when(!self.management_only && entry.page() != Page::Tools, |row| {
+                            .when(!self.management_only, |row| {
                                 let (color, action) = if pinned {
                                     (p.on_secondary_container, "从首页移除")
                                 } else if at_limit {
@@ -373,87 +336,6 @@ impl Desktop {
             ).vertical_scrollbar(&f.scroll))
             .child(div().flex_none().px_2().text_xs().text_color(p.muted).truncate()
                 .child(format!("当前游戏目标：{}　/　{}", self.connections.label(), scope)))
-    }
-
-    pub(crate) fn render_toolkit(&self, cx: &Context<Self>) -> Div {
-        let p = self.appearance.palette();
-        let shelf = self.finder.directory;
-        let columns = self.workspace.columns(246., 3);
-        let short = self.workspace.height < 555.;
-        let wide = self.workspace.content_width() >= 690.;
-        let section = crate::window::page_tabs(Shelf::ALL, shelf, true, cx, |ui, shelf, cx| {
-            ui.finder.directory = shelf;
-            cx.notify();
-        });
-        let slot = if self.profile_error.is_some() {
-            "本机存档暂不可读".to_string()
-        } else {
-            let s = self.profiles.active();
-            format!("{} · {}", s.name, s.template.label())
-        };
-        let resources = self.release().map_or_else(
-            |_| "选择本机资源".to_owned(),
-            |release| format!("PC {} · {}", release.client, release.assets),
-        );
-        let badge = |id: &'static str, icon: &'static str, title: String| {
-            Button::new(id).ghost().rounded_full().bg(p.panel).px_3().min_w_0().max_w_full()
-                .tooltip(title.clone())
-                .child(glyph(icon, p.accent, 18.))
-                .child(div().min_w_0().max_w(px(if wide { 248. } else { 216. })).truncate()
-                    .text_sm().text_color(p.text).child(title))
-        };
-        let context = div().relative().flex().flex_col().gap_3().min_w_0().rounded(px(28.))
-            .overflow_hidden().bg(p.selected).p_4()
-            .when(wide && !short, |row| row.child(gpui::svg().absolute().right_0().bottom_0()
-                .w(px(320.)).h(px(133.)).path("game-ui/orbit.svg").text_color(p.accent.opacity(0.45))))
-            .child(div().relative().flex().flex_wrap().items_center().gap_3().min_w_0()
-                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("工具箱"))
-                .child(div().flex_1().min_w(px(128.)).max_w(px(420.)).child(
-                    Button::new("hub-search").ghost().w_full().min_w_0().h(px(44.)).rounded_full()
-                        .justify_start().bg(p.panel)
-                        .child(glyph("icons/search.svg", p.accent, 20.))
-                        .child(div().text_sm().text_color(p.muted).truncate().child(if wide {
-                            "找工具、玩法或设置     Ctrl + K"
-                        } else { "查找功能" }))
-                        .on_click(cx.listener(|ui, _, w, cx| ui.open_finder(w, cx))),
-                ))
-                .when(wide, |row| row.child(div().flex_1().min_w_0()))
-                .child(crate::window::button("hub-launch", "启动与选服", true, true).h(px(44.)).px_4()
-                    .child(glyph("game-ui/play.svg", p.on_primary, 18.))
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx)))))
-            .when(!short, |row| row.child(div().relative().flex().items_center().flex_wrap().gap_2()
-                .child(badge("hub-save", Page::SaveLibrary.icon(), slot)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Status, cx))))
-                .child(badge("hub-resources", Page::Releases.icon(), resources)
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        ui.resource_tab = ResourceTab::Versions;
-                        ui.navigate(Page::Releases, cx);
-                    })))));
-        let current = self.tasks.origin.filter(|page| {
-            matches!(page, Page::Solve | Page::Replay | Page::Planner) && !self.tasks.busy()
-                && self.tasks.results.get(page).is_some_and(|result| result.visual.is_some())
-        });
-        div().flex().flex_col().min_w_0().gap_4()
-            .child(context)
-            .child(self.shortcuts(cx))
-            .when_some(current, |pane, page| pane.child(
-                Button::new("hub-result").ghost().rounded_full().h(px(44.)).justify_start().w_full()
-                    .bg(p.secondary_container)
-                    .child(glyph(page.icon(), p.on_secondary_container, 20.))
-                    .child(div().text_sm().text_color(p.on_secondary_container).child(format!("继续查看 · {}结果", page.title())))
-                    .child(glyph("game-ui/forward.svg", p.on_secondary_container, 18.))
-                    .on_click(cx.listener(move |ui, _, _, cx| {
-                        ui.navigate(page, cx);
-                        if ui.report_available() { ui.workspace.report = Some(page); }
-                        cx.notify();
-                    })),
-            ))
-            .child(section)
-            .child(div().grid().grid_cols(columns).gap(px(10.))
-                .children(entries().filter(|e| shelf.contains(e.target)).map(|entry| {
-                    self.shortcut_tile(entry.id, entry.title, entry.hint, entry.icon(), cx,
-                        move |ui, cx| ui.visit(entry, cx))
-                })))
     }
 
     pub(crate) fn shortcuts(&self, cx: &Context<Self>) -> Div {

@@ -1444,7 +1444,7 @@ impl Desktop {
         if !v.found {
             return card(cx, "尚未开始", "这个存档还没有玩家进度。首次进入游戏后即可查看。")
                 .when(!self.management_only, |panel| panel.child(div().flex().child(
-                    button("save-launch", "去工作台", true, !self.tasks.busy())
+                    button("save-launch", "前往启动页", true, !self.tasks.busy())
                         .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
                 )));
         }

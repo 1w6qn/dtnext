@@ -279,7 +279,7 @@ impl Desktop {
                 .child(div().text_sm().child(if self.tasks.busy() {
                     "仍有任务在运行，等操作回执后再确认。"
                 } else {
-                    "工具箱没有待提交的编队改动。游戏内未结算的操作无法核实，建议先在游戏内保存或暂离。"
+                    "桌面端没有待提交的编队改动。游戏内未结算的操作无法核实，建议先在游戏内保存或暂离。"
                 }))
                 .child(div().flex().flex_wrap().gap_2()
                     .child(button("confirm-local-stop", "保存并停止", true, !self.tasks.busy())
@@ -449,7 +449,7 @@ impl Desktop {
                     p.text,
                 ))
         };
-        card(cx, "本机服务", "关闭工具箱不会停止本机服务。接回同档同版本的实例后，可单独确认停服。")
+        card(cx, "本机服务", "关闭桌面端不会停止本机服务。接回同档同版本的实例后，可单独确认停服。")
             .child(self.render_local_status_details())
             .child(summary)
             .when_some(service, |d, s| {

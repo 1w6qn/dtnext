@@ -307,9 +307,9 @@ impl Desktop {
                 .child(div().flex().flex_wrap().gap_2()
                     .child(button("saved-replay-export", "提取 Journal", true, !busy && row.status == "unchecked")
                         .on_click(cx.listener(|ui, _, _, cx| ui.export_saved_replay(cx))))
-                    .child(button("saved-replay-open", "打开回放检查", false,
+                    .when(!self.management_only, |row| row.child(button("saved-replay-open", "打开回放检查", false,
                         !busy && self.replay_scope().ok().is_some_and(|scope| browser.ready(&scope).is_ok()))
-                        .on_click(cx.listener(|ui, _, window, cx| ui.open_saved_replay_report(window, cx)))));
+                        .on_click(cx.listener(|ui, _, window, cx| ui.open_saved_replay_report(window, cx))))));
         } else {
             panel = panel.child("选择一条录像查看来源并提取。不会启动游戏。");
         }

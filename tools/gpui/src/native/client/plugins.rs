@@ -9,7 +9,7 @@ use std::{fs, io::Write, path::Path};
 
 const MAX: u64 = 512 << 10;
 const GAME: &str = "请在游戏内插件面板调整。";
-const CONNECTION: &str = "请在「设置 → 服务器」修改连接配置。";
+const CONNECTION: &str = "请在「设置 → 服务器列表」修改连接配置。";
 type Options = &'static [(&'static str, &'static str)];
 // 仅列出允许离线编辑的字段。默认值与取值范围由当前桥工具提供。
 const PLUGINS: &[(&str, &str, &str, Options)] = &[

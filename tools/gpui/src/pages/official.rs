@@ -621,7 +621,7 @@ impl Desktop {
         let view = view.when(matches!(tab, OfficialTab::Account | OfficialTab::Save), |v|
             v.child(self.render_snapshot_sources(cx)));
         if tab == OfficialTab::Account {
-            let mut login = card(cx, "先用原客户端", "扫码或短信登录请在官方客户端内完成。当前没有受支持的登录结果传回接口，工具箱不读取客户端凭据。")
+            let mut login = card(cx, "先用原客户端", "扫码或短信登录请在官方客户端内完成。当前没有受支持的登录结果传回接口，桌面端不读取客户端凭据。")
                 .child(div().flex().flex_wrap().gap_2()
                     .when(!self.management_only, |row| row.child(
                         button("official-go-launch", "切到官服启动页", !signed_in, !busy)
