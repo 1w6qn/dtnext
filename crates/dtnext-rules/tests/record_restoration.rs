@@ -1,7 +1,7 @@
 //! Exercise the public repair and template entry points using same-version content.
 use dtnext_data::Package;
 use dtnext_rules::{SaveTemplate, claim_earned_retro_trails, retro_trail_reward, save_template};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 
 #[test]
 #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real e79 data"]
@@ -17,7 +17,9 @@ fn existing_record_restoration_claims_earned_rewards_once() {
     assert!(!stages.is_empty());
     for index in 0..stages.len() {
         let stage = stages.str(index).unwrap();
-        existing.set_value(&["dungeon", "stages", stage, "state"], 3.into()).unwrap();
+        let mut entry = DungeonStageEntry::new(stage);
+        entry.set(DungeonStageField::State, 3);
+        existing.put_dungeon_stage_entry(entry).unwrap();
     }
     // A completed but closed archive is not opened as a side effect of repair.
     assert_eq!(claim_earned_retro_trails(&mut existing, &package, now).unwrap(), 0);
