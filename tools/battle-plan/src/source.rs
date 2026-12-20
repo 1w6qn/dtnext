@@ -652,46 +652,40 @@ impl Catalog {
         inventory.levels = levels.len();
         let (layout, layout_name) = detect_layout(&pkg, &levels)?;
         inventory.route_layout = layout_name;
-        let mut entries = BTreeMap::new();
-        for id in pkg.keys("stage_table", "Stages").context("缺少关卡表")? {
-            let row = pkg
-                .record("stage_table", "Stages", &id)
-                .context("关卡记录无效")?;
+        let mut stage_entry = |id: &str, row: Record<'_>, topic: Option<&str>| {
             let level = row.str("LevelId").unwrap_or_default();
             let script_only = row.bool("IsStoryOnly").unwrap_or_default() || level.is_empty();
-            let asset = level
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
+            let asset = level.rsplit_once('/').map_or(level, |(_, file)| file).to_ascii_lowercase();
             let available = levels.contains_key(&asset);
             let difficulty = row.i64("Difficulty").unwrap_or(0);
             inventory.story_only += usize::from(script_only);
             inventory.playable_records += usize::from(!script_only);
             inventory.indexed_records += usize::from(available && !script_only);
+            inventory.rogue_records += usize::from(topic.is_some() && !script_only);
             inventory.challenges += usize::from(difficulty > 1);
-            let slot_limit = row.i64("MaxSlot").unwrap_or(-1);
-            let e = Entry {
-                id: id.clone(),
+            Entry {
+                id: id.to_owned(),
                 code: row.str("Code").unwrap_or_default().to_string(),
                 name: row.str("Name").unwrap_or_default().to_string(),
                 asset,
                 difficulty,
-                slots: if slot_limit > 0 {
-                    slot_limit.min(12) as usize
-                } else {
-                    12
-                },
+                slots: row.i64("MaxSlot").filter(|v| *v > 0).unwrap_or(12).min(12) as usize,
                 predefined: row.bool("IsPredefined").unwrap_or_default()
-                    || row.bool("IsHardPredefined").unwrap_or_default() && difficulty > 1,
+                    || difficulty > 1 && row.bool("IsHardPredefined").unwrap_or_default(),
                 available,
                 script_only,
-                topic: None,
-            };
-            entries.insert(id, e);
+                topic: topic.map(str::to_owned),
+            }
+        };
+        let mut entries = BTreeMap::new();
+        for id in pkg.keys("stage_table", "Stages").context("缺少关卡表")? {
+            let row = pkg
+                .record("stage_table", "Stages", &id)
+                .context("关卡记录无效")?;
+            let entry = stage_entry(&id, row, None);
+            entries.insert(id, entry);
         }
-        // Roguelike variants use their own resource records, independent of
-        // stage_table. Never infer an encounter by translating its display code.
+        // 集成战略关卡独立于 stage_table，不能从显示编号推断资源。
         if settings.rogue {
             const TOPIC: &str = "roguelike_topic_table";
             for theme in pkg.keys(TOPIC, "Details").context("缺少主题数据")? {
@@ -701,40 +695,11 @@ impl Catalog {
                 for rec in cfg.records("Stages") {
                     let id = rec.str("Key").context("缺少主题关卡 ID")?;
                     let row = rec.table("Value").context("主题关卡记录缺失")?;
-                    let level = row.str("LevelId").unwrap_or_default();
-                    let asset = level
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    let difficulty = row.i64("Difficulty").unwrap_or_default();
-                    let available = levels.contains_key(&asset);
-                    let script_only =
-                        level.is_empty() || row.bool("IsStoryOnly").unwrap_or_default();
-                    let slots =
-                        row.i64("MaxSlot").filter(|v| *v > 0).unwrap_or(12).min(12) as usize;
-                    let e = Entry {
-                        id: id.to_owned(),
-                        code: row.str("Code").unwrap_or_default().into(),
-                        name: row.str("Name").unwrap_or_default().into(),
-                        asset,
-                        difficulty,
-                        slots,
-                        predefined: row.bool("IsPredefined").unwrap_or_default()
-                            || difficulty > 1 && row.bool("IsHardPredefined").unwrap_or_default(),
-                        available,
-                        script_only,
-                        topic: Some(theme.clone()),
-                    };
+                    let entry = stage_entry(id, row, Some(&theme));
                     ensure!(
-                        entries.insert(id.to_string(), e).is_none(),
+                        entries.insert(id.to_owned(), entry).is_none(),
                         "主题关卡键冲突: {id}"
                     );
-                    inventory.story_only += usize::from(script_only);
-                    inventory.playable_records += usize::from(!script_only);
-                    inventory.indexed_records += usize::from(available && !script_only);
-                    inventory.rogue_records += usize::from(!script_only);
-                    inventory.challenges += usize::from(difficulty > 1);
                 }
             }
         }

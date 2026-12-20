@@ -5,6 +5,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::activity::stage_cleared;
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
@@ -86,7 +87,7 @@ pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> 
             let target = int_or(param_at(meta, 2), 1).max(1);
             let mut times = 0;
             for stage in stages.split('^') {
-                if stage_state(state, stage) >= 2 {
+                if stage_cleared(state, stage) {
                     times += stage_complete_times(state, stage);
                 }
             }

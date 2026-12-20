@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::record::{rows, strings};
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::boss_rush::{
     fixed_team_chars, season, seasons, wave_rewards, Season, TYPE,
 };
@@ -76,10 +77,7 @@ pub struct Claim {
 pub use dtnext_rules_core::activity::{boss_rush::rewarding, is_boss_rush as is_activity};
 
 fn entry_open(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn stage_open(

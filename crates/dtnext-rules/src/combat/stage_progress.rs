@@ -1,5 +1,6 @@
 use dtnext_data::Package;
-use dtnext_rules_core::stage::{stage_conditions_satisfied, UnlockIndex, DUNGEON};
+use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::stage::{stage_conditions_satisfied, UnlockIndex};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -25,19 +26,12 @@ fn advance_main_stage_progress(
     now: i64,
     stage_id: &str,
 ) -> Result<bool, RuleError> {
-    if state
-        .get_i64(&[DUNGEON, "stages", stage_id, "state"])
-        .unwrap_or(0)
-        < 2
-    {
+    if !stage_cleared(state, stage_id) {
         return Ok(false);
     }
     if year5::chapter_stage(package, stage_id)
         && year5::active(package, now)
-        && state
-            .get_i64(&[DUNGEON, "stages", year5::PERMANENT_ENTRY, "state"])
-            .unwrap_or(0)
-            < 2
+        && !stage_cleared(state, year5::PERMANENT_ENTRY)
     {
         return Ok(false);
     }

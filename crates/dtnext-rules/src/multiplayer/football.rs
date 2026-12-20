@@ -4,6 +4,7 @@ pub(crate) mod training;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, report_fields,
 };
@@ -75,10 +76,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
 }
 
 fn entry_open(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn initialize(state: &mut PlayerState, cup: &Cup<'_>) -> Result<(), RuleError> {

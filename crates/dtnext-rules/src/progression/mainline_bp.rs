@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
@@ -165,18 +166,11 @@ fn path(key: &str) -> [&str; 4] {
     ["activity", KIND, ID, key]
 }
 
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
-}
-
 fn passed_standard(state: &mut PlayerState, stage: &str) -> bool {
-    passed(state, stage)
+    stage_cleared(state, stage)
         || stage
             .strip_prefix("main_")
-            .is_some_and(|suffix| passed(state, &format!("tough_{suffix}")))
+            .is_some_and(|suffix| stage_cleared(state, &format!("tough_{suffix}")))
 }
 
 fn point_buff(state: &mut PlayerState, content: &Content) -> i64 {
@@ -208,7 +202,7 @@ fn refresh_missions(state: &mut PlayerState, missions: &[MissionDef]) -> Result<
             .ok_or_else(|| RuleError::internal(format!("战备支援任务缺少关卡：{}", mission.id)))?;
         let completed = match mission.template.as_str() {
             "CompleteMainStage" => passed_standard(state, stage),
-            "CompleteAnyStage" => passed(state, stage),
+            "CompleteAnyStage" => stage_cleared(state, stage),
             other => {
                 return Err(RuleError::internal(format!(
                     "未知战备支援任务模板：{other}"
@@ -381,14 +375,14 @@ pub(crate) fn settle_battle(
         ..Default::default()
     };
     if eligible {
-        if phase_two && three_stars && ap > 0 && passed(state, ENTRY_STAGE) {
+        if phase_two && three_stars && ap > 0 && stage_cleared(state, ENTRY_STAGE) {
             bonus.points = ap.saturating_mul(100 + point_buff(state, &content)) / 10;
             add_points(state, bonus.points)?;
         }
-        if passed(state, EP11_FAVOR_STAGE) {
+        if stage_cleared(state, EP11_FAVOR_STAGE) {
             bonus.favor_all = if phase_two { 50 } else { 30 };
         }
-        if phase_two && passed(state, EP13_FAVOR_STAGE) {
+        if phase_two && stage_cleared(state, EP13_FAVOR_STAGE) {
             bonus.favor_all += 30;
         }
         bonus.favored = if phase_two {

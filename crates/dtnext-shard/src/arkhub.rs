@@ -1,6 +1,6 @@
 use serde_json::to_vec as encode;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use dtnext_contract::encode::{body as encode_body, Part};
+use crate::reply::required_i64;
 use md5::{Digest, Md5};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
@@ -137,7 +137,7 @@ impl ShardWorker {
                         "enterHall" => response::arkhub_enter_hall_body(
                             0,
                             &encode(&args["endpoint"])?,
-                            args["port"].as_i64().unwrap_or(0),
+                            required_i64(&args, action, "port")?,
                             delta,
                         ),
                         "syncInfo" => response::arkhub_sync_info_body(&encode(&args)?, delta),
@@ -152,10 +152,9 @@ impl ShardWorker {
                         "setSquad" => response::arkhub_set_squad_body(delta),
                         "report" => response::arkhub_report_body(delta),
                         "refreshHallInvites" => response::invite_refresh_list_body(delta),
-                        "processHallInvite" => encode_body(&[
-                            ("result", Part::I64(value["result"].as_i64().unwrap_or(2))),
-                            ("playerDataDelta", Part::Delta(delta)),
-                        ]),
+                        "processHallInvite" => response::invite_process_body(
+                            required_i64(&value, action, "result")?, delta,
+                        ),
                         _ => return Err(ShardError::internal("unknown ArkHub HTTP command")),
                     };
                     Ok(ShardReply::plain(bytes))

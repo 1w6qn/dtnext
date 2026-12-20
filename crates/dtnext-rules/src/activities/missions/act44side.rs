@@ -9,7 +9,7 @@ pub(crate) fn is_edition(id: &str) -> bool {
 }
 
 pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
-    stage_state(state, MAIN_ENTRY) >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn refresh_informant(

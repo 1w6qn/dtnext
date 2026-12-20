@@ -35,10 +35,7 @@ fn progress_value(state: &mut PlayerState, id: &str) -> i64 {
 }
 
 pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 pub fn refresh_wolumonde(

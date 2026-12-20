@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -46,14 +47,11 @@ pub(crate) fn build_from_bundles(
         script: Vec<u8>,
     }
 
-    let mut best: std::collections::HashMap<&'static str, Best> = std::collections::HashMap::new();
+    let mut best = BTreeMap::<&'static str, Best>::new();
     let mut scanned = 0usize;
     for (dat, cid) in bundles {
         let cid = *cid;
-        let dat_name = dat
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let dat_name = dat.file_name().context("bundle has no file name")?.to_string_lossy();
         let bundle_bytes = match read_bundle(dat) {
             Ok(b) => b,
             Err(err) => {
@@ -70,37 +68,22 @@ pub(crate) fn build_from_bundles(
         };
         scanned += 1;
         for asset in assets {
-            if let Some(table) = canonical_table(&asset.name) {
-                let replace = match best.get(table) {
-                    Some(prev) => prev.cid < cid,
-                    None => true,
-                };
-                if replace {
-                    best.insert(
-                        table,
-                        Best {
-                            cid,
-                            dat: dat_name.clone(),
-                            raw_name: asset.name,
-                            script: asset.script,
-                        },
-                    );
-                }
+            let Some(table) = canonical_table(&asset.name) else { continue };
+            if best.get(table).is_some_and(|prev| prev.cid >= cid) {
+                continue;
             }
+            best.insert(table, Best {
+                cid,
+                dat: dat_name.to_string(),
+                raw_name: asset.name,
+                script: asset.script,
+            });
         }
     }
 
-    if best.is_empty() {
-        bail!("no table assets found; check --input and --hot-update");
-    }
-
-    let mut entries: Vec<(&'static str, Best)> = best.into_iter().collect();
-    entries.sort_by_key(|(table, _)| *table);
-
-    let mut written = Vec::with_capacity(entries.len());
     let mut hasher_all = Sha256::new();
-    let mut pending = Vec::with_capacity(entries.len());
-    for (table, mut best) in entries {
+    let mut pending = Vec::with_capacity(best.len());
+    for (table, mut best) in best {
         if best.script.len() <= 128 {
             dtnext_log::diagnostic!("{table}: too short ({} B), skipped", best.script.len());
             continue;
@@ -123,35 +106,36 @@ pub(crate) fn build_from_bundles(
         hasher_all.update(b":");
         hasher_all.update(payload_sha256.as_bytes());
         hasher_all.update(b"\n");
-        let payload_bytes = range.len();
-        pending.push((best.script, range));
-        written.push(PackageTable {
+        let entry = PackageTable {
             name: table.to_string(),
             raw_name: Some(best.raw_name),
             source_dat: Some(best.dat),
             cid: Some(best.cid),
             decode: Some(decode.to_owned()),
-            payload_bytes: Some(payload_bytes),
+            payload_bytes: Some(range.len()),
             payload_sha256: Some(payload_sha256),
             file: format!("tables/{table}.{ext}"),
             ..Default::default()
-        });
+        };
+        pending.push((entry, best.script, range));
+    }
+    if pending.is_empty() {
+        bail!("no usable table assets found; check --input and --hot-update");
     }
 
     let content_hash = hex::encode(&hasher_all.finalize());
     let pkg_dir = output.join("pkg").join(&content_hash);
     fs::create_dir_all(pkg_dir.join("tables"))?;
-    for (table, (script, range)) in written.iter().zip(pending) {
+    let mut written = Vec::with_capacity(pending.len());
+    for (table, script, range) in pending {
         fs::write(pkg_dir.join(&table.file), &script[range])?;
+        written.push(table);
     }
 
     let manifest = PackageManifest {
         tool: Some("data-package".to_owned()),
         version: Some("0.1.0-m0".to_owned()),
-        hot_update: Some(hot_update
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default()),
+        hot_update: hot_update.file_name().map(|s| s.to_string_lossy().into_owned()),
         content_hash: content_hash.clone(),
         expected_tables: Some(TABLE_NAMES.len()),
         table_count: Some(written.len()),

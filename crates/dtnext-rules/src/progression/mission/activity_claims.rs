@@ -405,7 +405,7 @@ pub(super) fn confirm_loaded_activity_mission(
     }
     if !claimable_progress(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
-        || ((siracusano || is_act29side) && stage_state(state, "main_01-10") < 2)
+        || ((siracusano || is_act29side) && !stage_cleared(state, "main_01-10"))
         || (lone_trail
             && !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE))
     {

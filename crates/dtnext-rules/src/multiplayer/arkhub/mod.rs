@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::tables::{
     MEDAL_CONTAINER, MEDAL_TABLE, ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT,
 };
@@ -286,11 +287,7 @@ fn check_entry(
     now: i64,
     reward_period: bool,
 ) -> Result<(), RuleError> {
-    if state
-        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .unwrap_or_default()
-        < 3
-    {
+    if stage_state(state, "main_01-10") < 3 {
         return Err(RuleError::bad_request("奇象巡展需要通关主线 1-10"));
     }
     let entries = package

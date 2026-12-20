@@ -112,7 +112,7 @@ impl Edition {
             | "act6collection" | "act7collection" => "main_00-11",
             _ => return true,
         };
-        stage_state(state, gate) >= 2
+        stage_cleared(state, gate)
     }
 
     fn counts(&self, now: i64) -> bool {

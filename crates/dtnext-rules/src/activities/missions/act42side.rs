@@ -3,7 +3,7 @@ use crate::act42side::content::{self, ORIGINAL, RERUN};
 use crate::act42side::economy::{ORIGINAL_COIN, RERUN_COIN};
 
 fn unlocked(state: &mut PlayerState) -> bool {
-    stage_state(state, "main_01-10") >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 pub(crate) fn claim_open(state: &mut PlayerState, pkg: &Package, now: i64, edition: &str) -> bool {

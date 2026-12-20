@@ -185,9 +185,7 @@ pub(crate) fn seed_template_completion(
 fn entry_unlocked(state: &mut PlayerState, tables: &TrainingGroundTables) -> bool {
     let unlock_stage = tables.unlock_stage_id();
     unlock_stage.is_empty()
-        || state
-            .get_i64(&["dungeon", "stages", unlock_stage, "state"])
-            .is_some_and(|value| value >= 2)
+        || dtnext_rules_core::activity::stage_cleared(state, unlock_stage)
 }
 
 fn stage_cleared(root: &Value, stage_id: &str) -> bool {

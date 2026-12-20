@@ -1,5 +1,32 @@
 use serde::Serialize;
 
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct CaptureIngestItem {
+    /// 单条来源（空则用批次缺省来源）。
+    pub source: String,
+    pub at_ms: Option<u64>,
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub status: u16,
+    pub duration_ms: u64,
+    pub uid: Option<String>,
+    pub user_agent: Option<String>,
+    /// 已按 UTF-8 解码的 body；非文本 body 由上报方丢弃并写 `note`。
+    pub req_body: Option<String>,
+    pub resp_body: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct CaptureIngest {
+    /// 缺省来源（单条 `item.source` 可覆盖）。
+    pub source: String,
+    pub items: Vec<CaptureIngestItem>,
+}
+
 pub const MAX_LIST_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
@@ -117,12 +118,7 @@ impl Catalog {
     }
 
     pub(crate) fn entry_unlocked(&self, state: &mut PlayerState) -> bool {
-        self.entry_stages.iter().all(|stage| {
-            state
-                .get_i64(&["dungeon", "stages", stage, "state"])
-                .unwrap_or(0)
-                >= 2
-        })
+        self.entry_stages.iter().all(|stage| stage_cleared(state, stage))
     }
 }
 

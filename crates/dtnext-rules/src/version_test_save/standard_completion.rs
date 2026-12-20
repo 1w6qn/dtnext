@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::{
     mission::{
         MISSION_STATE_ACTIVE, RewardPeriod, load_group, mission_index, period_rewards_for_group,
@@ -668,14 +669,11 @@ fn settle_welcome_voucher_exchange(
 }
 
 fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str) -> bool {
-    use dtnext_rules_core::stage::{FAIL_STATE, STAGE_TABLE, STAGES_CONTAINER};
+    use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
     package
         .record(STAGE_TABLE, STAGES_CONTAINER, id)
         .is_some_and(|stage| stage.str("StageId") == Some(id))
-        && state
-            .get_i64(&["dungeon", "stages", id, "state"])
-            .unwrap_or(0)
-            > FAIL_STATE
+        && stage_cleared(state, id)
 }
 
 fn settle_ordinary_check_in(

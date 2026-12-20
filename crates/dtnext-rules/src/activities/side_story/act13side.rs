@@ -15,7 +15,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::stage_state;
+use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::reset::game_day_key;
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
@@ -122,7 +122,7 @@ pub(crate) fn stage_available(
             } else {
                 "act13side_token_key"
             };
-            Some(state.inventory_count(key) > 0 || stage_state(state, stage) >= 2)
+            Some(state.inventory_count(key) > 0 || stage_cleared(state, stage))
         }
         "act13side_s03" | "act13side_s04" | "act13side_s05" => {
             let id = playing_id(package, now)?;
@@ -165,7 +165,7 @@ fn prepare(
         let path = ["activity", TYPE, id, field];
         state.set_if_missing(&path, || value)?;
     }
-    if now <= activity.end && stage_state(state, &activity.unlock_stage) >= 2 {
+    if now <= activity.end && stage_cleared(state, &activity.unlock_stage) {
         let day = game_day_key(now);
         let day_path = ["dnExt", EXT, id, "agendaDay"];
         let previous = state
@@ -211,7 +211,7 @@ pub fn apply(
         return Err(RuleError::bad_request("长夜临光不在开放期"));
     }
     let activity = content::load(package, activity_id)?;
-    if stage_state(state, &activity.unlock_stage) < 2 {
+    if !stage_cleared(state, &activity.unlock_stage) {
         return Err(RuleError::bad_request("博士的办公桌尚未解锁"));
     }
     if now > end

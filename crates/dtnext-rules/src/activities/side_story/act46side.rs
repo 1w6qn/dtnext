@@ -9,6 +9,7 @@ pub use battle::{stage_belongs, TRAP_DOMAIN};
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -105,11 +106,7 @@ fn refresh_activity(
     let was_open = previous == Some(Value::Bool(true));
     let entry_passed = [MAIN_ENTRY, &activity.entry_requirement]
         .iter()
-        .all(|stage| {
-            state
-                .get_i64(&["dungeon", "stages", stage, "state"])
-                .is_some_and(|value| value >= 2)
-        });
+        .all(|stage| stage_cleared(state, stage));
     let open = was_open || entry_passed;
     match state.get(&base) {
         None | Some(Value::Null) => {

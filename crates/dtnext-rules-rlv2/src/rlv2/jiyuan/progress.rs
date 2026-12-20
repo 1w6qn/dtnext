@@ -290,8 +290,8 @@ pub(crate) fn settle_normal(
     brief: &Value,
     success: bool,
     now: i64,
-) {
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else { return };
+) -> Result<(), RuleError> {
+    let detail = common::theme_detail(pkg, THEME)?;
     if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
         for (stage, count) in stages {
             let slot = &mut outer["record"]["stageCnt"][stage];
@@ -340,16 +340,10 @@ pub(crate) fn settle_normal(
         let unlocked = outer.pointer("/buff/unlocked");
         let bonus = [("rogue_5_outbuff_21", 5), ("rogue_5_outbuff_51", 15)].into_iter()
             .filter(|(id, _)| buff_unlocked(unlocked, id)).map(|(_, amount)| amount).sum::<i64>();
-        if bonus > 0 {
-            let cap = detail.table("GameConst").and_then(|rows| rows.i64("BankMaxGold")).unwrap_or(999);
-            let current = outer["bank"]["current"].as_i64().unwrap_or(0);
-            let after = current.saturating_add(bonus).min(cap).max(current);
-            outer["bank"]["current"] = json!(after);
-            let record = outer["bank"]["record"].as_i64().unwrap_or(0);
-            outer["bank"]["record"] = json!(record.max(after));
-        }
+        trader::credit_bank_bonus(outer, &detail, bonus)?;
     }
     sync_modes(outer, &detail, now);
+    Ok(())
 }
 
 pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {

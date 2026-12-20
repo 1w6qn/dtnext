@@ -2,7 +2,7 @@
 
 use super::{
     activity_missions, activity_reward_window_open, conditions_met, group_unlocked, param_at, saved_value,
-    set_node, stage_progress, stage_state, state_of, target_of, GroupDef, MissionDef, MISSION_STATE_ACTIVE,
+    set_node, stage_progress, stage_cleared, state_of, target_of, GroupDef, MissionDef, MISSION_STATE_ACTIVE,
     MISSION_STATE_CLAIMED,
 };
 use crate::{act38side, act46side, RuleError};
@@ -36,7 +36,7 @@ impl StageMissionActivity {
                 act38side::edition_at(pkg, now, include_reward).filter(|_| act38side::entry_unlocked(state))
             }
             Self::Rebuild => act46side::edition_at(pkg, now, include_reward)
-                .filter(|_| stage_state(state, act46side::MAIN_ENTRY) >= 2),
+                .filter(|_| stage_cleared(state, act46side::MAIN_ENTRY)),
         }
     }
 

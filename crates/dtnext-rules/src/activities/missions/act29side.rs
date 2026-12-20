@@ -18,7 +18,7 @@ pub(crate) fn is_edition(id: &str) -> bool {
 }
 
 fn unlocked(state: &mut PlayerState) -> bool {
-    stage_state(state, "main_01-10") >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 pub(crate) fn claim_open(

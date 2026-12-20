@@ -8,6 +8,7 @@ use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
@@ -834,10 +835,7 @@ impl Rng {
 
 fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailConst) -> bool {
     let cleared = detail.unlock_stage.is_empty()
-        || state
-            .get_i64(&["dungeon", "stages", &detail.unlock_stage, "state"])
-            .unwrap_or_default()
-            >= 2;
+        || stage_cleared(state, &detail.unlock_stage);
     if !cleared || detail.unlock_modules == 0 {
         return cleared;
     }

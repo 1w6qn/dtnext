@@ -184,7 +184,7 @@ fn battle_group(
     };
     let zone = place_zone(&group, place)?;
     let ready = zone_ready(state, &group, package, now, zone)
-        && (stage_state(state, stage) >= 2
+        && (stage_cleared(state, stage)
             || (step(state, "places", place) == DONE
                 && node_unlockable(state, &group, node, group.nodes[node])));
     Ok(ready.then(|| group.id.to_owned()))

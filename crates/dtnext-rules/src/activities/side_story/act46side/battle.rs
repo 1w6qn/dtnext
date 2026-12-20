@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
@@ -55,9 +56,7 @@ pub(crate) fn carry_archive_unlock(
         .iter()
         .filter(|id| stage_belongs(id))
         .any(|id| {
-            state
-                .get_i64(&["dungeon", "stages", id, "state"])
-                .is_some_and(|status| status >= 1)
+            stage_state(state, id) >= 1
                 && package.record(RETRO_TABLE, RETRO_STAGE_LIST, id).is_some()
         });
     if participated {

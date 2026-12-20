@@ -4,6 +4,7 @@ pub mod teams;
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::reward::RewardBundle;
@@ -195,9 +196,7 @@ pub fn load(package: &Package, id: &str) -> Result<Content, RuleError> {
 }
 
 pub fn eligible(state: &mut PlayerState, content: &Content) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", content.entry_stage, "state"])
-        .is_some_and(|rank| rank >= 2)
+    stage_cleared(state, content.entry_stage)
 }
 
 fn root(id: &str) -> [&str; 3] {

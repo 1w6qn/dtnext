@@ -4,6 +4,7 @@ mod content;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -50,10 +51,7 @@ pub fn has_open_rewards(package: &Package, now: i64) -> bool {
 }
 
 fn accessible(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 fn available<'a>(

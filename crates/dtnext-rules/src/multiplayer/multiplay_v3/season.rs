@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -13,9 +14,7 @@ pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
 }
 
 fn entry_unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", crate::team_quest::MAIN_ENTRY, "state"])
-        .is_some_and(|value| value >= 2)
+    stage_cleared(state, crate::team_quest::MAIN_ENTRY)
 }
 
 pub(super) fn refresh(

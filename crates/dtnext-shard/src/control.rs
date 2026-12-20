@@ -1,4 +1,5 @@
 use crate::*;
+use dtnext_ops::control::{PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, ShardStat};
 
 const MAX_CONTROL_TOKEN_CHARS: usize = 64;
 const MAX_RAW_PARTITION_BYTES: usize = 1024 * 1024;
@@ -16,14 +17,11 @@ pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Re
 impl ShardWorker {
     pub(super) fn handle_control(&mut self, req: ControlRequest) {
         match req {
-            ControlRequest::Ping { reply } => {
-                let _ = reply.send(Ok(ControlReply::Pong));
-            }
             ControlRequest::Stats { reply } => {
-                let _ = reply.send(Ok(ControlReply::Stats(self.control_stats())));
+                let _ = reply.send(self.control_stats());
             }
             ControlRequest::ListPlayers { prefix, limit, reply } => {
-                let _ = reply.send(Ok(self.control_list_players(&prefix, limit)));
+                let _ = reply.send(self.control_list_players(&prefix, limit));
             }
             ControlRequest::PlayerMeta { uid, reply } => {
                 let _ = reply.send(self.control_player_meta(&uid));
@@ -45,12 +43,10 @@ impl ShardWorker {
                         database = ?timing.database, rules = ?timing.rules,
                         ok = result.is_ok(), "desktop save partition"
                     );
-                    result.map(|reply| match reply {
-                        ControlReply::Partition(bytes) => ControlReply::TimedPartition { bytes, timing },
-                        reply => reply,
-                    })
+                    result.map(|bytes| PartitionRead { bytes, timing: Some(timing) })
                 } else {
                     self.control_read_partition(&uid, &key, now, None)
+                        .map(|bytes| PartitionRead { bytes, timing: None })
                 };
                 let _ = reply.send(response);
             }
@@ -121,28 +117,22 @@ impl ShardWorker {
         }
     }
 
-    /// 分片概要：只做计数/元数据读取，不动玩家状态。
-    fn control_stats(&self) -> ControlStats {
-        let (store_ok, wal_bytes, log_dir) = match self.store.as_ref() {
+    fn control_stats(&self) -> ControlResult<ShardStat> {
+        let (store_ok, wal_bytes) = match &self.store {
             Some(store) => {
-                let status = store.status();
-                (status.usable, status.wal_bytes, Some(status.log_dir))
+                let bytes = store.wal_bytes().map_err(|err| {
+                    ControlError::new(format!("read shard {} WAL size: {err:#}", self.shard_id))
+                })?;
+                (store.wal_usable(), bytes)
             }
-            None => (false, 0, None),
+            None => (false, 0),
         };
-        ControlStats {
-            players: self.players.len(),
-            max_players: self.max_players,
-            store_ok,
-            wal_bytes,
-            log_dir,
-        }
+        Ok(ShardStat { id: self.shard_id, players: self.players.len(), store_ok, wal_bytes })
     }
 
     /// 统计所有驻留匹配项，只保留字典序最小的一页。
-    fn control_list_players(&self, prefix: &str, limit: usize) -> ControlReply {
-        let limit = limit.clamp(1, 10_000);
-        let mut matches = std::collections::BinaryHeap::with_capacity(limit);
+    fn control_list_players(&self, prefix: &str, limit: usize) -> PlayerList {
+        let mut matches = std::collections::BinaryHeap::with_capacity(limit.min(self.players.len()));
         let mut total = 0;
         for uid in self.players.keys().filter(|uid| uid.starts_with(prefix)) {
             total += 1;
@@ -154,44 +144,46 @@ impl ShardWorker {
                 }
             }
         }
-        let uids = matches.into_sorted_vec().into_iter().cloned().collect();
-        ControlReply::Players { uids, total }
+        let entries = matches.into_sorted_vec().into_iter()
+            .map(|uid| PlayerListEntry { uid: uid.clone(), shard: self.shard_id })
+            .collect();
+        PlayerList { entries, total }
     }
 
     /// 单个玩家详情允许物化存档，列表查询不能借此批量改变 LRU。
-    fn control_player_meta(&mut self, uid: &str) -> ControlResult {
+    fn control_player_meta(&mut self, uid: &str) -> ControlResult<Option<PlayerMeta>> {
         validate_control_token(uid, "uid")?;
         if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
-            return Ok(ControlReply::PlayerMeta(None));
+            return Ok(None);
         }
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
         let version = player.player.version();
         let partitions = player.player.partition_keys().map(str::to_owned).collect();
-        Ok(ControlReply::PlayerMeta(Some(ControlPlayerMeta {
+        Ok(Some(PlayerMeta {
+            shard: self.shard_id,
             uid: uid.to_owned(),
             version,
             partitions,
-        })))
+        }))
     }
 
     fn control_read_partition(
         &mut self, uid: &str, key: &str, now: Option<i64>, timing: Option<&mut PartitionTiming>,
-    ) -> ControlResult {
+    ) -> ControlResult<Option<Vec<u8>>> {
         validate_control_token(uid, "uid")?;
         validate_control_token(key, "partition key")?;
-        let (database, rules) = match timing {
+        let (mut database, rules) = match timing {
             Some(timing) => (Some(&mut timing.database), Some(&mut timing.rules)),
             None => (None, None),
         };
-        let mut database = database;
         if !self.known_player_timed(uid, database.as_deref_mut())
             .map_err(|err| ControlError::new(err.to_string()))?
         {
-            return Ok(ControlReply::Partition(None));
+            return Ok(None);
         }
-        if let Some(now) = now.filter(|_| key.starts_with("journey")) {
+        if let Some(now) = now {
             return self.read_player_journey(uid, key, now, database, rules);
         }
         if key == "basePlanSnapshot" {
@@ -200,7 +192,7 @@ impl ShardWorker {
                 .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
             let bytes = base_plan_snapshot::read(&mut player.player, &resources)
                 .map_err(|err| ControlError::new(err.to_string()))?;
-            return Ok(ControlReply::Partition(bytes));
+            return Ok(bytes);
         }
         let package = matches!(key, "buildingOverview" | "rlv2Overview").then(|| self.resources.package.clone()).flatten();
         let player = self
@@ -210,10 +202,10 @@ impl ShardWorker {
         if key == "gachaHistory" {
             let bytes = serde_json::to_vec(&advanced_gacha::read_history(&mut player.player))
                 .map_err(|error| ControlError::new(error.to_string()))?;
-            if bytes.len() > 1024 * 1024 {
+            if bytes.len() > MAX_RAW_PARTITION_BYTES {
                 return Err(ControlError::new("gacha history too large"));
             }
-            return Ok(ControlReply::Partition(Some(bytes)));
+            return Ok(Some(bytes));
         }
         if key == "buildingOverview" {
             let building = player.player.get(&["building"]).unwrap_or_default();
@@ -225,7 +217,7 @@ impl ShardWorker {
             if bytes.len() > 240 * 1024 {
                 return Err(ControlError::new("building overview too large"));
             }
-            return Ok(ControlReply::Partition(Some(bytes)));
+            return Ok(Some(bytes));
         }
         if key == "rlv2Overview" {
             let current = player.player.get(&["rlv2", "current"]).unwrap_or_default();
@@ -236,18 +228,18 @@ impl ShardWorker {
             ));
             let bytes = serde_json::to_vec(&view)
                 .map_err(|error| ControlError::new(error.to_string()))?;
-            return Ok(ControlReply::Partition(Some(bytes)));
+            return Ok(Some(bytes));
         }
         if key == "replayIndex" {
-            return operator_replay::replay_index(&mut player.player, uid, rules);
+            return operator_replay::replay_index(&mut player.player, uid, rules).map(Some);
         }
         let mut out = Vec::new();
         if !player.player.append_partition_json(key, &mut out) {
-            return Ok(ControlReply::Partition(None));
+            return Ok(None);
         }
         if out.len() > MAX_RAW_PARTITION_BYTES {
             return Err(ControlError::new("partition too large"));
         }
-        Ok(ControlReply::Partition(Some(out)))
+        Ok(Some(out))
     }
 }

@@ -125,8 +125,8 @@ pub(in crate::rlv2) fn filter_options(
         .as_str()
         .is_some_and(|id| id.starts_with("scene_ro6_sacrifice"))
     {
-        let marked = cursor_node_with_index(current).is_some_and(|(_, _, _, _, _, node)| {
-            node["attach"].as_array().is_some_and(|ids| {
+        let marked = cursor_node(current).is_some_and(|cursor| {
+            cursor.node["attach"].as_array().is_some_and(|ids| {
                 ids.iter()
                     .any(|id| id.as_str() == Some("rogue_6_bubble_06"))
             })
@@ -450,8 +450,8 @@ pub(in crate::rlv2) fn queue_battle(
     if scrap::row(detail, "Stages", stage).is_none() {
         return Err(RuleError::internal("命运节点关卡不在内容包中"));
     }
-    let (zone, node, ..) =
-        cursor_node_with_index(current).ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
+    let CursorNode { zone_key: zone, index: node, .. } =
+        cursor_node(current).ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
     let map_node = &mut current["map"]["zones"][&zone]["nodes"][&node];
     map_node["stage"] = json!(stage);
     map_node["visibility"] = json!(0);
@@ -558,7 +558,7 @@ pub(in crate::rlv2) fn resolve(
                 out.pushes.extend(notify_ending(player, "ro6_ending_2"));
             }
             "choice_ro6_end2_2" | "choice_ro6_end4_2" => {
-                let (zone, node, ..) = cursor_node_with_index(current)
+                let CursorNode { zone_key: zone, index: node, .. } = cursor_node(current)
                     .ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
                 let zone_id = current["map"]["zones"][&zone]["id"].as_str()
                     .ok_or_else(|| RuleError::internal("命运区域缺少 ID"))?.to_owned();

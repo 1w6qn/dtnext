@@ -1,6 +1,7 @@
 //! EP15 至 EP17 的限时与常驻关卡共用同一份通关存档。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::RETRO_TABLE;
@@ -89,15 +90,8 @@ pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
     basic(package, id).is_some_and(|record| in_window(&record, "RewardEndTime", now))
 }
 
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
-}
-
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    passed(state, ENTRY)
+    stage_cleared(state, ENTRY)
 }
 
 pub(crate) fn permanent_missions_open(
@@ -118,7 +112,7 @@ pub(crate) fn permanent_missions_open(
     if in_window(&record, "EndTime", now) {
         entered(state)
     } else {
-        passed(state, chapter.permanent_unlock)
+        stage_cleared(state, chapter.permanent_unlock)
     }
 }
 
@@ -243,7 +237,7 @@ fn chapter_stage_open(
     } else {
         ENTRY
     };
-    passed(state, prerequisite)
+    stage_cleared(state, prerequisite)
         && dtnext_rules_core::stage::has_milestone_access(state, package, chapter.simulation_group, stage)
         && (!chapter.special_stories.contains(&stage)
             || special_story_requirements(state, package, stage, now))
@@ -293,7 +287,7 @@ fn special_story_requirements(
                     && condition
                         .list("UnlockParam")
                         .and_then(|params| params.str(0))
-                        .is_some_and(|required_stage| passed(state, required_stage))
+                        .is_some_and(|required_stage| stage_cleared(state, required_stage))
             })
     })
 }
@@ -428,7 +422,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         let times = entries.0.get(stage);
         let stage_open_now = times.is_some_and(|times| times.open(now));
         if stage_open_now && times.is_some_and(|times| times.permanent_at(now)) {
-            let open = passed(state, chapter.permanent_unlock);
+            let open = stage_cleared(state, chapter.permanent_unlock);
             state.set_value(
                 &["retro", "block", chapter.retro, "locked"],
                 Value::Bool(!open),
@@ -552,7 +546,7 @@ pub(crate) fn repeat_rewards(
             continue;
         };
         let gate = timing.str("StageUnlock").unwrap_or(ENTRY);
-        if passed(state, gate) && timely_stage(package, group, &stage.stage_id, chapter.token) {
+        if stage_cleared(state, gate) && timely_stage(package, group, &stage.stage_id, chapter.token) {
             rewards.push(RewardBundle::new(chapter.token, ap, "ACTIVITY_ITEM"));
         }
     }

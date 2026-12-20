@@ -10,7 +10,7 @@ use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use super::content::{ORIGINAL, TYPE, charm, constants, random_stage_charms};
 use super::{
     EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize, random_seed,
-    read_list, stage_state, validate_squad,
+    read_list, stage_cleared, validate_squad,
 };
 
 pub(crate) fn stage_available(
@@ -53,7 +53,7 @@ pub(crate) fn stage_available(
             return row.i64("FogUnlockTs").is_some_and(|start| now >= start)
                 && row
                     .str("FogUnlockStageId")
-                    .is_some_and(|pre| stage_state(state, pre) >= 2);
+                    .is_some_and(|pre| stage_cleared(state, pre));
         }
     }
     match fog_config(package, base) {

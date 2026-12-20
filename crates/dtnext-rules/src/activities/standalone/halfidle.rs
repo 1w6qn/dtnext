@@ -6,6 +6,7 @@ mod production;
 mod roster;
 mod tech;
 
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ITEM_TABLE};
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
@@ -182,10 +183,7 @@ pub struct Claim {
 }
 
 fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn load(state: &mut PlayerState) -> Result<Progress, RuleError> {

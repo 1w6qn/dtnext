@@ -152,7 +152,7 @@ fn pass_stages_and_ride(
         .filter(|stage| !stage.is_empty())
     {
         target += 1;
-        let passed = stage_state(state, stage) >= 2
+        let passed = stage_cleared(state, stage)
             || battle.is_some_and(|battle| battle.stage == stage && battle.rank >= 2);
         value += i64::from(passed);
     }

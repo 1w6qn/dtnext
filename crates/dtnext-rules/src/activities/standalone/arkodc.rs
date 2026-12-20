@@ -18,6 +18,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -63,7 +64,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         return Ok(());
     };
     activity::initialize(state, package)?;
-    if cleared(state, &activity.entry_stage_id) {
+    if stage_cleared(state, &activity.entry_stage_id) {
         initialize_topic(state, &activity)?;
     }
     crate::activities::missions::refresh_arkodc_missions(state, package, now, &activity.id, &activity.topic_id)?;
@@ -96,13 +97,6 @@ fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> Result<(), 
     Ok(())
 }
 
-fn cleared(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
-}
-
 fn open(
     state: &mut PlayerState,
     package: &Package,
@@ -115,7 +109,7 @@ fn open(
         .ok_or_else(|| RuleError::bad_request("未知的旅行小记活动或主题"))?;
     if !(activity.start_ts..=activity.end_ts).contains(&now)
         || !entered(state)
-        || !cleared(state, &activity.entry_stage_id)
+        || !stage_cleared(state, &activity.entry_stage_id)
     {
         return Err(RuleError::bad_request("旅行小记尚未开放"));
     }
@@ -172,9 +166,7 @@ fn visible(state: &mut PlayerState, topic_id: &str, actor: &Actor) -> bool {
             let value = match condition.kind.as_str() {
                 "VARSEQ" => variable(state, topic_id, key),
                 "ARKODC_REWARD" => i64::from(has_reward(state, topic_id, key)),
-                _ => state
-                    .get_i64(&["dungeon", "stages", key, "state"])
-                    .unwrap_or_default(),
+                _ => stage_state(state, key),
             };
             total.saturating_add(value)
         });
@@ -247,10 +239,7 @@ pub fn interact(
         return Err(RuleError::bad_request("旅行小记互动条件未满足"));
     }
     if let Some(stage) = story::reward_stage(actor_id) {
-        let rank = state
-            .get_i64(&["dungeon", "stages", stage, "state"])
-            .unwrap_or(0);
-        if rank < 3 {
+        if stage_state(state, stage) < 3 {
             return Err(RuleError::bad_request("物资箱需三星通关对应的剧情作战"));
         }
     }

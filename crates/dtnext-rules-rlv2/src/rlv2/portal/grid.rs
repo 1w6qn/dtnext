@@ -1,4 +1,4 @@
-use crate::rlv2::push;
+use crate::rlv2::{cursor_node, CursorNode, push};
 use crate::rlv2::blackstream_bands as bands;
 use crate::rlv2::common::seed;
 use crate::rlv2::event_kind::{
@@ -338,7 +338,7 @@ fn is_revisitable(kind: i64) -> bool {
 }
 
 pub(in crate::rlv2) fn resolve_scene_node(current: &mut Value) {
-    let Some((zone, node, _, _, _, map_node)) = super::super::choice::cursor_node_with_index(current) else {
+    let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(current) else {
         return;
     };
     if map_node.get("fts").is_none() {
@@ -348,6 +348,7 @@ pub(in crate::rlv2) fn resolve_scene_node(current: &mut Value) {
         return;
     };
     let path = format!("/module/gridZone/zones/{zone_id}/nodes/{node}");
+    let map_node = map_node.clone();
     let Some(grid_node) = current.pointer_mut(&path) else {
         return;
     };
@@ -385,7 +386,7 @@ pub fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) -> bool {
     {
         return false;
     }
-    let Some((zone_key, node, zone, _, _, map_node)) = super::super::cursor_node_with_index(current)
+    let Some(CursorNode { zone_key, index: node, zone, node: map_node, .. }) = cursor_node(current)
     else {
         return false;
     };
@@ -1933,7 +1934,7 @@ fn reopen_current_merchant(
     {
         return Ok(None);
     }
-    let Some((zone, node, _, _, _, map_node)) = super::super::cursor_node_with_index(&current) else {
+    let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(&current) else {
         return Ok(None);
     };
     let Some(kind) = map_node["type"].as_i64().filter(|&kind| shop::is_rl06_merchant(kind)) else {

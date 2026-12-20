@@ -166,21 +166,25 @@ pub(super) fn admission(
     if stages.is_empty() {
         return Err(RuleError::bad_request("没有可参与的罗德岛促融共竞项目"));
     }
+    let mut response = json!({"result": 0});
     if action == Action::StartMatch {
         let option = &args["option"];
         let modes = option["modeList"]
             .as_array()
             .ok_or_else(|| RuleError::bad_request("缺少匹配项目"))?;
+        let mentor = option["beMentor"].as_i64().unwrap_or(0);
         if modes.is_empty()
             || modes.iter().any(|mode| {
                 mode.as_str()
                     .is_none_or(|mode| !stages.keys().any(|id| id.as_str() == mode))
             })
-            || !matches!(option["beMentor"].as_i64(), None | Some(0 | 1))
+            || !matches!(mentor, 0 | 1)
         {
             return Err(RuleError::bad_request("所选罗德岛促融共竞项目未开放"));
         }
-        if option["beMentor"] == 1 {
+        stages.retain(|mode, _| modes.iter().any(|selected| selected == mode.as_str()));
+        response["matchOptions"] = json!({"mentor": mentor, "reverse": false});
+        if mentor == 1 {
             let eligible = data
                 .map_type_datas
                 .get("mode_normal_difficulty")
@@ -211,7 +215,9 @@ pub(super) fn admission(
     profile["tempCharMax"] = json!(2);
     profile["tempChars"] = temporary_operators(package, data);
     profile["nameCard"] = state.get(&["nameCardStyle"]).unwrap_or(json!({}));
-    Ok(json!({"result":0, "profile":profile, "stages":stages}))
+    response["profile"] = profile;
+    response["stages"] = json!(stages);
+    Ok(response)
 }
 
 pub(super) fn banned(state: &mut PlayerState, now: i64) -> bool {

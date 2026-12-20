@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::activity::{act13d5, act25side as lone_trail};
+use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleared};
 use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{
@@ -484,10 +484,7 @@ impl TemplateShopTables {
         {
             if package.and_then(|package| crate::act46side::edition_at(package, now, true))
                 != Some(edition)
-                || state
-                    .get_i64(&["dungeon", "stages", crate::act46side::MAIN_ENTRY, "state"])
-                    .unwrap_or_default()
-                    < 2
+                || !stage_cleared(state, crate::act46side::MAIN_ENTRY)
             {
                 return Err(purchase_rejected());
             }
@@ -536,10 +533,7 @@ impl TemplateShopTables {
                 | act44side::ORIGINAL_SHOP
                 | act44side::RERUN_SHOP
                 | act45side::SHOP_ID
-        ) && state
-            .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-            .unwrap_or_default()
-            < 2
+        ) && !stage_cleared(state, "main_01-10")
         {
             return Err(purchase_rejected());
         }

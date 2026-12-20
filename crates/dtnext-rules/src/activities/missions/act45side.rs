@@ -52,7 +52,7 @@ pub(crate) fn update(
         ("CompleteStageAct", "0") => param_at(meta, 1)
             .split('^')
             .filter_map(|stage| {
-                (stage_state(state, stage) >= 2).then(|| stage_complete_times(state, stage).max(0))
+                stage_cleared(state, stage).then(|| stage_complete_times(state, stage).max(0))
             })
             .fold(0_i64, i64::saturating_add),
         _ => return Ok(false),

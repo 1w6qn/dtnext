@@ -76,7 +76,7 @@ pub(super) fn build_shop_content(
     event_index: i64,
     round: ShopRound,
     pool_config: Option<&RunPoolConfig>,
-) -> Value {
+) -> Result<Value, RuleError> {
     let (refresh_generation, high_roll) = match round {
         ShopRound::Direct(n) => (n, false),
         ShopRound::Dice(roll) => (1, roll >= 7),
@@ -375,9 +375,8 @@ pub(super) fn build_shop_content(
     let mode = current["game"]["mode"].as_str();
     let open = theme_no != 1 && investment && mode != Some("MONTH_TEAM")
         && (!sarkaz || mode == Some("NORMAL"));
-    let bank_max = detail.table("GameConst").and_then(|row| row.i64("BankMaxGold"))
-        .filter(|value| *value > 0).unwrap_or(999);
-    let can_put = open && state.get_i64(&["rlv2", "outer", theme, "bank", "current"]).unwrap_or(0) < bank_max;
+    let can_put = open && state.get_i64(&["rlv2", "outer", theme, "bank", "current"]).unwrap_or(0)
+        < super::trader::bank_capacity(detail)?;
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = theme_no != 1 && has("bank_reward_2");
     let refresh_count = match theme_no {
@@ -425,7 +424,7 @@ pub(super) fn build_shop_content(
         shop["recycleCount"] = json!(if enabled { 5 } else { 0 });
         sync_sarkaz_recycle(&mut shop, current, detail);
     }
-    shop
+    Ok(shop)
 }
 
 const CAERULA_DISCOUNT_RELIC: &str = "rogue_2_relic_grace_49";
@@ -707,6 +706,7 @@ fn append_rl06_relic_goods(
     gold: &str,
     zone: &str,
     rng: &mut SeededRng,
+    config: Option<&RunPoolConfig>,
 ) {
     let zone = zone.parse::<i64>().unwrap_or(0);
     let code = if (1000..1005).contains(&zone) {
@@ -718,7 +718,6 @@ fn append_rl06_relic_goods(
         } else { "node_battle_shop_merchant".into() }
     } else { "node_battle_shop_merchant".into() };
     let mut pool = relics::pool(state, detail, current, &code);
-    let config = active_pool_config(state, "rogue_6").ok().flatten();
     let rewards = (!investment_suspended("rogue_6", current))
         .then(|| state.get(&["rlv2", "outer", "rogue_6", "bank", "reward"]))
         .flatten();
@@ -727,7 +726,7 @@ fn append_rl06_relic_goods(
         .filter(|id| rewards.as_ref().is_some_and(|rows| rows.get(*id).is_some()))
         .count();
     for _ in 0..(3 + extra) {
-        let Some(index) = pool_index(rng, &pool, config.as_ref(), PoolKind::ItemRelic) else {
+        let Some(index) = pool_index(rng, &pool, config, PoolKind::ItemRelic) else {
             if pool.is_empty() {
                 if let Some(id) = relics::fallback(current) {
                     append_rl06_relic_good(detail, goods, gold, &id);
@@ -798,7 +797,7 @@ pub fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
     if current["game"]["theme"] != "rogue_6" {
         return;
     }
-    let Some((zone, node, _, _, _, map_node)) = cursor_node_with_index(current) else {
+    let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(current) else {
         return;
     };
     if !map_node["type"].as_i64().is_some_and(is_rl06_merchant) {
@@ -836,6 +835,7 @@ pub(super) fn configure_rl06_shop(
     now: i64,
     event_index: i64,
     refresh_generation: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> usize {
     let theme = "rogue_6";
     let secret = node_type == RL06_SCRAP_SHOP;
@@ -871,7 +871,7 @@ pub(super) fn configure_rl06_shop(
                 theme,
                 &format!("shopRelics|{event_index}|{refresh_generation}"),
             ));
-            append_rl06_relic_goods(state, current, detail, goods, &gold_id, zone, &mut relic_rng);
+            append_rl06_relic_goods(state, current, detail, goods, &gold_id, zone, &mut relic_rng, pool_config);
             let effects = super::blackstream_bands::recruit_effect(pkg, current, 0);
             if let Some(ticket) = ["pool_recruit_2", "pool_shop_upgrade_1"].into_iter()
                 .find_map(|slot| effects.shop_slot_pool(slot))
@@ -1482,14 +1482,11 @@ pub(super) fn rebuild_shop_for_event(
     current: &Value,
     event_index: i64,
     round: ShopRound,
-) -> Option<Value> {
-    let player = current.get("player")?;
-    let zone = player
-        .get("cursor")
-        .and_then(|cursor| cursor.get("zone"))
-        .and_then(Value::as_i64)?;
-    let (_, node) = cursor_node(current)?;
-    let pool_config = active_pool_config(state, theme).ok().flatten();
+    pool_config: Option<&RunPoolConfig>,
+) -> Result<Option<Value>, RuleError> {
+    let Some(CursorNode { zone, node, .. }) = cursor_node(current) else {
+        return Ok(None);
+    };
     let reward_keys = state
         .get(&["rlv2", "outer", theme, "bank", "reward"])
         .and_then(|value| {
@@ -1505,16 +1502,16 @@ pub(super) fn rebuild_shop_for_event(
         current,
         theme,
         zone,
-        &node,
+        node,
         &reward_keys,
         now,
         event_index,
         round,
-        pool_config.as_ref(),
-    );
+        pool_config,
+    )?;
     shop["refreshCnt"] = json!(0);
     shop["showRefresh"] = json!(true);
-    Some(shop)
+    Ok(Some(shop))
 }
 
 /// 2.7.91 将 2.7.71 的 shopAction 拆为 buyGoods 和 leaveShop。
@@ -1573,7 +1570,7 @@ fn apply_shop_action(
     };
     let rl06_node_type = if theme == "rogue_6" {
         let node_type = cursor_node(&current)
-            .and_then(|(_, node)| node["type"].as_i64())
+            .and_then(|cursor| cursor.node["type"].as_i64())
             .unwrap_or(0);
         if !(is_rl06_merchant(node_type) || node_type == super::mercenary::NODE
             || (node_type == super::event_kind::EMPTY_GLADE && pending[shop_position]["type"] == "BATTLE_SHOP"))
@@ -1609,7 +1606,7 @@ fn apply_shop_action(
         return Ok((false, Vec::new()));
     }
     let sky_shop = theme == "rogue_5"
-        && cursor_node_with_index(&current).is_some_and(|(zone, node, ..)| {
+        && cursor_node(&current).is_some_and(|CursorNode { zone_key: zone, index: node, .. }| {
             super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node)
         });
 
@@ -1695,7 +1692,7 @@ fn apply_shop_action(
     }
 
     if theme == "rogue_6" && !loot && !closed {
-        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+        if let Some(CursorNode { zone_key: zone, index: node, .. }) = cursor_node(&current) {
             project_rl06_shelf(&mut current, &zone, &node, &shop);
             if leave {
                 crate::ext::ext_set(
@@ -1711,7 +1708,7 @@ fn apply_shop_action(
         if bought > 0 && (sky_shop || shop["hasBoss"] == true) {
             super::jiyuan_mechanics::on_purchase(&current, &mut shop);
         }
-        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+        if let Some(CursorNode { zone_key: zone, index: node, .. }) = cursor_node(&current) {
             if super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node) {
                 super::jiyuan_mechanics::save_sky_shop(state, &zone, &node, &shop)?;
                 super::jiyuan_mechanics::project_sky_shelf(&mut current, &zone, &node, &shop);
@@ -1949,7 +1946,7 @@ pub(super) fn refresh_rl06_shelf(
     now: i64,
     seq: i64,
 ) -> Result<bool, RuleError> {
-    let Some((zone, node, _, _, _, map_node)) = cursor_node_with_index(current) else {
+    let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(current) else {
         return Ok(false);
     };
     let node_type = map_node["type"].as_i64().unwrap_or(0);
@@ -1965,9 +1962,10 @@ pub(super) fn refresh_rl06_shelf(
         shop["refreshCost"] = json!(next_price);
         return Ok(true);
     }
-    let mut rebuilt =
-        rebuild_shop_for_event(state, pkg, now, "rogue_6", detail, current, seq, ShopRound::Direct(generation))
-            .ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
+    let pool_config = active_pool_config(state, "rogue_6")?;
+    let mut rebuilt = rebuild_shop_for_event(
+        state, pkg, now, "rogue_6", detail, current, seq, ShopRound::Direct(generation), pool_config.as_ref(),
+    )?.ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
     configure_rl06_shop(
         state,
         pkg,
@@ -1980,6 +1978,7 @@ pub(super) fn refresh_rl06_shelf(
         now,
         seq,
         generation,
+        pool_config.as_ref(),
     );
     let lost = crate::ext::ext_get_i64(state, &["rlv2", "run", "storeroomShops", &zone, &node])
         .unwrap_or(0);
@@ -2006,7 +2005,6 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
 
 fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
     let theme = common::require_theme(state)?;
-    let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
@@ -2033,7 +2031,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     };
     if theme == "rogue_6" {
         let mut shop = shop;
-        let Some((zone, node, _, _, _, map_node)) = cursor_node_with_index(&current) else {
+        let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(&current) else {
             return Ok(false);
         };
         let node_type = map_node["type"].as_i64().unwrap_or(0);
@@ -2054,8 +2052,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(true);
     }
+    let pool_config = active_pool_config(state, &theme)?;
     if theme == "rogue_5" {
-        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+        if let Some(CursorNode { zone_key: zone, index: node, .. }) = cursor_node(&current) {
             if super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node) {
                 let count = shop["refreshCnt"].as_i64().unwrap_or(0);
                 let Some(cost) = super::jiyuan_mechanics::refresh_quote(state, &current, &shop, true) else {
@@ -2173,9 +2172,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     {
         return Ok(false);
     }
-    let Some(mut rebuilt) =
-        rebuild_shop_for_event(state, pkg, now, &theme, &detail, &current, event_index, ShopRound::Direct(generation))
-    else {
+    let Some(mut rebuilt) = rebuild_shop_for_event(
+        state, pkg, now, &theme, &detail, &current, event_index, ShopRound::Direct(generation), pool_config.as_ref(),
+    )? else {
         return Ok(false);
     };
     if !investment_suspended(&theme, &current) {
@@ -2259,7 +2258,7 @@ pub fn shop_battle_start(
         };
         add_exclude_list.push(item_id.to_string());
     }
-    let Some((_zone_key, node_index, zone, x, y, node)) = cursor_node_with_index(&current) else {
+    let Some(CursorNode { index: node_index, zone, x, y, node, .. }) = cursor_node(&current) else {
         return Ok(false);
     };
     let Some(stage) = node

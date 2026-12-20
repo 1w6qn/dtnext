@@ -204,7 +204,7 @@ async fn route<B: Backend>(
             "overview" | "metrics" | "shards" => {
                 only_get(method)?;
                 require_read(state, &headers)?;
-                let stats = timed(state.ctx.backend.shard_stats()).await?;
+                let stats = backend_call(state.ctx.backend.shard_stats()).await?;
                 if one == "shards" {
                     return Ok(json_ok(rid, json!({ "shards": stats })));
                 }
@@ -716,7 +716,7 @@ async fn health<B: Backend>(
     if !state.ctx.cfg.health_public && authenticate(state, headers).is_none() {
         return Err(ApiError::unauthorized());
     }
-    let shards = timed(state.ctx.backend.shard_count()).await?;
+    let shards = state.ctx.backend.shard_count();
     Ok(json_ok(
         rid,
         json!({

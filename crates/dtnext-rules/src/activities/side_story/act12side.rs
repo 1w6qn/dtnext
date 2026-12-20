@@ -14,7 +14,7 @@ use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::activities::shared::sidestory::stage_state;
+use crate::activities::shared::sidestory::stage_cleared;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
@@ -158,7 +158,7 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<()
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    if stage_state(state, MAIN_ENTRY) < 2 {
+    if !stage_cleared(state, MAIN_ENTRY) {
         return Ok(());
     }
     if let Some(id) = reward_id(package, now) {
@@ -183,7 +183,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 fn repo_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> bool {
     content::constants(package, id)
         .and_then(|row| row.str("CharmRepoUnlockStageId"))
-        .is_some_and(|stage| stage_state(state, stage) >= 2)
+        .is_some_and(|stage| stage_cleared(state, stage))
 }
 
 pub(crate) fn grant_tutorial_charm(
@@ -512,7 +512,7 @@ pub fn apply(
         | Action::ClaimMilestone { activity_id, .. } => activity_id,
         _ => unreachable!(),
     };
-    if reward_id(package, now) != Some(id.as_str()) || stage_state(state, MAIN_ENTRY) < 2 {
+    if reward_id(package, now) != Some(id.as_str()) || !stage_cleared(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("多索雷斯假日领奖尚未开放"));
     }
     initialize(state, package, id)?;
@@ -545,7 +545,7 @@ fn unlock_fog(
         .ok_or_else(|| RuleError::bad_request("多索雷斯假日隐藏关卡尚未开放"))?;
     if !row
         .str("PreposedStageId")
-        .is_some_and(|pre| stage_state(state, pre) >= 2)
+        .is_some_and(|pre| stage_cleared(state, pre))
         || !dtnext_rules_core::stage::stage_conditions_satisfied(state, &stage.unlock_conditions)
     {
         return Err(RuleError::bad_request(

@@ -1,5 +1,5 @@
 //! Read-only player views. Never seed an inbox, refresh a shop or settle a battle here.
-use crate::{ControlError, ControlReply, ControlResult, ShardWorker};
+use crate::{ControlError, ControlResult, ShardWorker};
 use dtnext_ops::read_timing::Phase;
 use dtnext_rules::battle::journey;
 use serde_json::json;
@@ -7,7 +7,7 @@ use serde_json::json;
 impl ShardWorker {
     pub(super) fn read_player_journey(
         &mut self, uid: &str, key: &str, now: i64, database: Option<&mut Phase>, rules: Option<&mut Phase>,
-    ) -> ControlResult {
+    ) -> ControlResult<Option<Vec<u8>>> {
         let resources = self.resources.clone();
         let package = resources.package.clone();
         let catalog = package.as_deref();
@@ -85,13 +85,13 @@ impl ShardWorker {
                     let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
                     journey::gate(state, catalog, now, &stage)
                 }
-                _ => return Ok(ControlReply::Partition(None)),
+                _ => return Ok(None),
             }
         };
         let bytes = serde_json::to_vec(&data).map_err(|_| ControlError::new("invalid player view"))?;
         if bytes.len() > 240 * 1024 {
             return Err(ControlError::new("player view too large"));
         }
-        Ok(ControlReply::Partition(Some(bytes)))
+        Ok(Some(bytes))
     }
 }

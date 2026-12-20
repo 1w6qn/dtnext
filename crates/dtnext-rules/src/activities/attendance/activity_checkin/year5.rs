@@ -1,5 +1,6 @@
 pub(crate) mod stages;
 
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::{
@@ -77,10 +78,7 @@ pub fn chapter_ready(state: &mut PlayerState, package: &Package, now: i64) -> bo
     } else {
         PERMANENT_ENTRY
     };
-    state
-        .get_i64(&["dungeon", "stages", prerequisite, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, prerequisite)
 }
 
 pub(crate) fn lift_prerequisite(package: &Package, now: i64, prerequisite: &str) -> bool {
@@ -292,7 +290,5 @@ pub(crate) fn hidden_story_open(state: &mut PlayerState) -> bool {
     state
         .get_i64(&["dungeon", "cowLevel", EG6, "rts"])
         .is_some_and(|ts| ts > 0)
-        || state
-            .get_i64(&["dungeon", "stages", EG6, "state"])
-            .is_some_and(|rank| rank >= 2)
+        || stage_cleared(state, EG6)
 }

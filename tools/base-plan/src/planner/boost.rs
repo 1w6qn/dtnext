@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 use dtnext_rules_base as rules;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
 use super::{
-    collect_action, current_formula, delivery_action, free_formula, gold_order, DronePriority,
-    Model, GOLD_BAR,
+    collect_action, current_formula, delivery_action, drone_balance, free_formula, gold_order,
+    DronePriority, Model, GOLD_BAR,
 };
 
 const MAX_BOOST_STEPS: usize = 8;
@@ -94,15 +94,11 @@ impl Model<'_> {
         budget: i64,
         allow_setup: bool,
     ) -> Result<Vec<Boost>> {
-        let budget = budget.min(
-            state
-                .get_i64(&["building", "status", "labor", "value"])
-                .unwrap_or_default(),
-        );
+        let budget = budget.min(drone_balance(state));
         if budget <= 0 {
             return Ok(Vec::new());
         }
-        let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
+        let before = state.wallet_balance(WalletCurrency::Gold);
         let available = state
             .inventory_count(GOLD_BAR)
             .saturating_sub(self.delivery_floor);
@@ -207,10 +203,7 @@ impl Model<'_> {
             return Ok(None);
         }
         let deliveries = self.deliver(&mut state, now)?;
-        let gain = state
-            .get_i64(&["status", "gold"])
-            .unwrap_or_default()
-            .saturating_sub(before);
+        let gain = state.wallet_balance(WalletCurrency::Gold).saturating_sub(before);
         if gain < 0 || (!allow_no_gain && gain == 0) {
             return Ok(None);
         }
@@ -348,7 +341,7 @@ impl Model<'_> {
         let mut tail = Boost::initial(state);
         while tail.cost < budget {
             let left = budget - tail.cost;
-            let before = tail.state.get_i64(&["status", "gold"]).unwrap_or_default();
+            let before = tail.state.wallet_balance(WalletCurrency::Gold);
             let exp_only = self.options.drone_priority == DronePriority::ExperienceOnly;
             let mut trades = Vec::new();
             for room in self

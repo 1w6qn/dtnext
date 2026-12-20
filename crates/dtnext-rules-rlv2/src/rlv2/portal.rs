@@ -115,7 +115,8 @@ pub fn grid_move_and_battle_start(
         == Some(0);
     if hunt || queued {
         let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        let (_, node, ..) = cursor_node_with_index(&current).ok_or_else(|| RuleError::internal("待战斗节点位置缺失"))?;
+        let node = cursor_node(&current).map(|cursor| cursor.index)
+            .ok_or_else(|| RuleError::internal("待战斗节点位置缺失"))?;
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
         if !same_node { return Err(RuleError::bad_request("待战斗事件不能移动至其它节点")); }

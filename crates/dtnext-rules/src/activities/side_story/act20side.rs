@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::stages::resolve_stage_at;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
@@ -194,12 +195,7 @@ pub(crate) fn retro_unlocked(state: &mut PlayerState) -> bool {
 fn workshop_unlocked(state: &mut PlayerState, package: &Package) -> bool {
     content::car_constants(package)
         .and_then(|row| row.str("CarItemUnlockStageId"))
-        .is_some_and(|stage| {
-            state
-                .get_i64(&["dungeon", "stages", stage, "state"])
-                .unwrap_or_default()
-                >= 2
-        })
+        .is_some_and(|stage| stage_cleared(state, stage))
 }
 
 fn require_workshop(
@@ -394,10 +390,7 @@ fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> Result<(), Ru
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     for id in [ORIGINAL, RERUN] {
         if content::edition_open(package, id, now, true)
-            && state
-                .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-                .unwrap_or_default()
-                >= 2
+            && stage_cleared(state, "main_01-10")
         {
             initialize(state, package, id)?;
             if content::edition_open(package, id, now, false) {

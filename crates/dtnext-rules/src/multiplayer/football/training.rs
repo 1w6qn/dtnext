@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -40,10 +41,7 @@ pub(super) fn refresh(
         let Some(id) = stage.str("UnlockBuffId").filter(|id| !id.is_empty()) else {
             continue;
         };
-        if state
-            .get_i64(&["dungeon", "stages", stage_id, "state"])
-            .unwrap_or(0)
-            < 2
+        if !stage_cleared(state, stage_id)
             || traps
                 .get(id)
                 .and_then(|row| row["count"].as_i64())

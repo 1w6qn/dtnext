@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::{item_type_name, RewardBundle};
 use dtnext_state::PlayerState;
@@ -245,18 +246,9 @@ fn passed(state: &mut PlayerState, stage_id: &str) -> bool {
     if let Some(suffix) = stage_id.strip_prefix("easy_14-") {
         return ["easy_14-", "main_14-", "tough_14-"]
             .into_iter()
-            .any(|prefix| {
-                let id = format!("{prefix}{suffix}");
-                state
-                    .get_i64(&["dungeon", "stages", &id, "state"])
-                    .unwrap_or(0)
-                    >= 2
-            });
+            .any(|prefix| stage_cleared(state, &format!("{prefix}{suffix}")));
     }
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, stage_id)
 }
 
 fn refresh_explore(

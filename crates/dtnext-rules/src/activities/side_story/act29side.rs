@@ -7,6 +7,7 @@ use crate::medal_progress::settle_activity_medals;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -51,10 +52,7 @@ pub struct DailyAnswer {
 }
 
 fn unlocked(state: &mut PlayerState, activity: &Activity) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", &activity.unlock_stage, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, &activity.unlock_stage)
 }
 
 pub(crate) fn on_battle_clear(

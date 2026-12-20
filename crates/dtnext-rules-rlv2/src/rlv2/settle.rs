@@ -10,7 +10,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
-use super::common::{default_ending, mode_id};
+use super::common::{self, default_ending, mode_id};
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
@@ -83,12 +83,7 @@ fn game_settle_inner(
         return Err(no_run());
     }
     let player = current.get("player").ok_or_else(no_run)?;
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let settle = pending
+    let settle = common::pending_slice(player)
         .iter()
         .find(|event| event.get("type").and_then(Value::as_str) == Some("GAME_SETTLE"))
         .ok_or_else(|| RuleError::bad_request("当前没有待结算的集成战略对局"))?;
@@ -157,7 +152,7 @@ fn game_settle_inner(
         }
     }
     if theme == "rogue_5" && mode == "NORMAL" {
-        crate::rlv2::jiyuan::progress::settle_normal(state, pkg, &mut outer, &brief, success == 1, now);
+        crate::rlv2::jiyuan::progress::settle_normal(state, pkg, &mut outer, &brief, success == 1, now)?;
     }
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
@@ -220,12 +215,11 @@ fn game_settle_inner(
     if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let growth_left =
             crate::rlv2::development::remaining_growth_cost(pkg, &theme, outer.pointer("/buff/unlocked"), now);
-        let ratio = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
-            .and_then(|detail| detail.table("GameConst"))
+        let detail = common::theme_detail(pkg, &theme)?;
+        let ratio = detail.table("GameConst")
             .and_then(|constants| constants.i64("GpScoreRatio"))
-            .filter(|ratio| *ratio > 0)
-            .unwrap_or(200);
+            .filter(|&ratio| ratio > 0)
+            .ok_or_else(|| RuleError::internal("集成战略 GameConst.GpScoreRatio 缺失或无效"))?;
         let path = ["rlv2", "progress", &theme, "operatorRemainder"];
         let saved = if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4") {
             buff_score_before.max(0) % ratio
@@ -259,15 +253,7 @@ fn game_settle_inner(
                 unlocked.and_then(|rows| rows.get(format!("rogue_6_outbuff_{i}")))
                     .is_some_and(|value| value.as_i64().unwrap_or(0) > 0 || value.as_bool() == Some(true))
             }).count() as i64 * 5;
-            if bonus != 0 {
-                let cap = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-                    .and_then(|detail| detail.table("GameConst"))
-                    .and_then(|row| row.i64("BankMaxGold")).unwrap_or(999);
-                let current = outer_get_i64(&outer, "bank", "current");
-                let after = current.saturating_add(bonus).min(cap).max(current);
-                outer["bank"]["current"] = json!(after);
-                outer["bank"]["record"] = json!(outer_get_i64(&outer, "bank", "record").max(after));
-            }
+            super::trader::credit_bank_bonus(&mut outer, &detail, bonus)?;
         }
     }
     let mut final_points = bp_to;
@@ -366,8 +352,7 @@ fn game_settle_inner(
     crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
 
     let mut game = Map::new();
-    game.insert("brief".into(), brief.clone());
-    game.insert("record".into(), record.clone());
+    game.insert("record".into(), record);
     if ordinary_rewards && !(theme == "rogue_3" && mode != "NORMAL")
         && !(matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_4" | "rogue_6") && mode == "MONTH_TEAM"
         || theme == "rogue_4" && mode == "CHALLENGE")
@@ -393,6 +378,7 @@ fn game_settle_inner(
         );
     }
 
+    game.insert("brief".into(), brief);
     clear_current(state)?;
 
     Ok(GameSettleOutcome {
@@ -474,7 +460,7 @@ fn jiyuan_passed_with_sky_return(
         return None;
     }
     if success == 1 {
-        let (_, _, _, _, _, node) = super::choice::cursor_node_with_index(current)?;
+        let node = super::cursor_node(current)?.node;
         if node["zone_end"].as_bool() != Some(true)
             || super::jiyuan_mechanics::continues(current, zone)
             || super::training::jiyuan_ending(pkg, node["stage"].as_str()?)?.as_str()

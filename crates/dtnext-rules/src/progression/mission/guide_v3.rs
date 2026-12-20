@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{
-    binary_progress, mission_node, stage_state, state_path, write_mission_node, MissionOutcome,
+    binary_progress, mission_node, stage_cleared, state_path, write_mission_node, MissionOutcome,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
@@ -259,7 +259,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
                     && row.get_i64("state").is_some_and(|rank| rank >= 2)
             })
         }
-        1 => stage_state(state, place) >= 2,
+        1 => stage_cleared(state, place),
         2 => character_done(state, package, description),
         3 => resource_done(state, package, description),
         4 => place == "LQCSHOP" && exchange_done(state),

@@ -4,7 +4,7 @@ mod squad;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
-use dtnext_rules_core::activity::stage_state;
+use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
 use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
@@ -102,7 +102,7 @@ fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, n
         .min()
         .is_some_and(|(_, id)| {
             if let Some(stage) = season.original_stage(id) {
-                return stage_state(state, &stage.prerequisite) >= 2;
+                return stage_cleared(state, &stage.prerequisite);
             }
             unlocked_stage(state, package, id, now).is_some()
         })
@@ -258,7 +258,7 @@ fn stage_open(
     now: i64,
 ) -> bool {
     if let Some(stage) = season.original_stage(id) {
-        return now >= stage.start && stage_state(state, &stage.prerequisite) >= 2;
+        return now >= stage.start && stage_cleared(state, &stage.prerequisite);
     }
     if package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)

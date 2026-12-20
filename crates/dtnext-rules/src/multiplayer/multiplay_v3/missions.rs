@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::window::mission_reward_open;
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
 use dtnext_rules_core::medal::stat_number;
@@ -167,10 +168,7 @@ pub(crate) fn prepare_claim(
 ) -> Result<Option<bool>, RuleError> {
     let id = meta.mission_group.as_str();
     if !state.contains(&["activity", FAMILY, id])
-        || state
-            .get_i64(&["dungeon", "stages", crate::team_quest::MAIN_ENTRY, "state"])
-            .unwrap_or(0)
-            < 2
+        || !stage_cleared(state, crate::team_quest::MAIN_ENTRY)
         || !group.mission_ids.contains(&meta.id)
         || !group_unlocked(state, group)
         || !mission_reward_open(pkg, id, now)

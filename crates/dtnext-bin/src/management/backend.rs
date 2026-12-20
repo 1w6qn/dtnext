@@ -2,16 +2,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dtnext_manage::{
-    Backend, BackendError, CaptureIngest, CaptureIngestItem,
-    PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
-    ShardStat,
+    Backend, BackendError, CaptureIngest, PartitionRead, PlayerList, PlayerMeta, SaveImport,
+    SaveImportError, SaveImportMode, ShardStat,
 };
-use dtnext_net::capture::{Capture, IngestItem};
+use dtnext_net::capture::Capture;
 use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
-use dtnext_shard::{
-    ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
-    ShardRouter,
-};
+use dtnext_shard::{ControlHandle, ControlRequest, ControlResult, ControlRouter, ShardRouter};
 use dtnext_social::{EditError, SocialStore};
 
 mod friends;
@@ -52,93 +48,43 @@ async fn control<T>(
     .map_err(|_| BackendError("shard control timeout".into()))?
 }
 
-async fn query(
+async fn query<T>(
     handle: &ControlHandle,
-    make: impl FnOnce(tokio::sync::oneshot::Sender<ControlResult>) -> ControlRequest,
-) -> Result<ControlReply, BackendError> {
+    make: impl FnOnce(tokio::sync::oneshot::Sender<ControlResult<T>>) -> ControlRequest,
+) -> Result<T, BackendError> {
     control(handle, make).await?.map_err(|err| BackendError(format!("shard control error: {err}")))
 }
 
 async fn stats(handle: &ControlHandle) -> Result<ShardStat, BackendError> {
-    match query(handle, |reply| ControlRequest::Stats { reply }).await? {
-        ControlReply::Stats(stats) => Ok(ShardStat {
-            id: handle.id,
-            players: stats.players,
-            store_ok: stats.store_ok,
-            wal_bytes: stats.wal_bytes,
-        }),
-        _ => Err(BackendError("unexpected stats reply".to_string())),
-    }
-}
-
-async fn list_players(
-    handle: &ControlHandle,
-    prefix: String,
-    limit: usize,
-) -> Result<PlayerList, BackendError> {
-    match query(handle, |reply| ControlRequest::ListPlayers { prefix, limit, reply }).await? {
-        ControlReply::Players { uids, total } => Ok(PlayerList {
-            entries: uids.into_iter().map(|uid| PlayerListEntry { uid, shard: handle.id }).collect(),
-            total,
-        }),
-        _ => Err(BackendError("unexpected players reply".to_string())),
-    }
-}
-
-async fn player_meta(
-    handle: &ControlHandle,
-    uid: &str,
-) -> Result<Option<dtnext_shard::ControlPlayerMeta>, BackendError> {
-    match query(handle, |reply| ControlRequest::PlayerMeta { uid: uid.to_string(), reply }).await? {
-        ControlReply::PlayerMeta(meta) => Ok(meta),
-        _ => Err(BackendError("unexpected meta reply".to_string())),
-    }
-}
-
-async fn read_partition(
-    handle: &ControlHandle,
-    uid: &str,
-    key: &str,
-) -> Result<Option<Vec<u8>>, BackendError> {
-    Ok(read_partition_control(handle, uid, key, None, None).await?.bytes)
+    query(handle, |reply| ControlRequest::Stats { reply }).await
 }
 
 async fn read_partition_control(
     handle: &ControlHandle, uid: &str, key: &str, now: Option<i64>, trace_id: Option<&str>,
 ) -> Result<PartitionRead, BackendError> {
-    match query(handle, |reply| ControlRequest::ReadPartition {
+    query(handle, |reply| ControlRequest::ReadPartition {
         uid: uid.to_string(), key: key.to_string(), now,
         trace: trace_id.map(|id| (id.to_owned(), Instant::now())),
         reply,
-    }).await? {
-        ControlReply::Partition(bytes) => Ok(PartitionRead { bytes, timing: None }),
-        ControlReply::TimedPartition { bytes, timing } => Ok(PartitionRead { bytes, timing: Some(timing) }),
-        _ => Err(BackendError("unexpected partition reply".to_string())),
-    }
+    }).await
 }
 
-#[allow(async_fn_in_trait)]
 impl Backend for RouterBackend {
-    async fn shard_count(&self) -> usize {
+    fn shard_count(&self) -> usize {
         self.controls.len()
     }
 
-    async fn shard_stats(&self) -> Vec<ShardStat> {
+    async fn shard_stats(&self) -> Result<Vec<ShardStat>, BackendError> {
         let mut reads = tokio::task::JoinSet::new();
-        let mut out = Vec::with_capacity(self.controls.len());
-        for handle in self.controls.iter() {
-            out.push(ShardStat { id: handle.id, ..ShardStat::default() });
-            let handle = handle.clone();
-            reads.spawn(async move { (handle.id, stats(&handle).await) });
+        for handle in self.controls.iter().cloned() {
+            reads.spawn(async move { stats(&handle).await });
         }
+        let mut out = Vec::with_capacity(reads.len());
         while let Some(result) = reads.join_next().await {
-            match result {
-                Ok((id, Ok(stat))) => out[id] = stat,
-                Ok((id, Err(err))) => tracing::warn!(shard = id, error = %err, "admin shard stats failed"),
-                Err(err) => tracing::warn!(error = %err, "admin shard stats task failed"),
-            }
+            out.push(result.map_err(|err| BackendError(err.to_string()))??);
         }
-        out
+        out.sort_unstable_by_key(|stat| stat.id);
+        Ok(out)
     }
 
     async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError> {
@@ -150,10 +96,11 @@ impl Backend for RouterBackend {
 
     async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError> {
         let mut reads = tokio::task::JoinSet::new();
-        for handle in self.controls.iter() {
-            let handle = handle.clone();
+        for handle in self.controls.iter().cloned() {
             let prefix = prefix.to_owned();
-            reads.spawn(async move { list_players(&handle, prefix, limit).await });
+            reads.spawn(async move {
+                control(&handle, |reply| ControlRequest::ListPlayers { prefix, limit, reply }).await
+            });
         }
         let mut page = PlayerList::default();
         while let Some(result) = reads.join_next().await {
@@ -167,13 +114,9 @@ impl Backend for RouterBackend {
     }
 
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError> {
-        let handle = self.controls.handle_for(uid);
-        Ok(player_meta(handle, uid).await?.map(|meta| PlayerMeta {
-            uid: meta.uid,
-            shard: handle.id,
-            version: meta.version,
-            partitions: meta.partitions,
-        }))
+        query(self.controls.handle_for(uid), |reply| ControlRequest::PlayerMeta {
+            uid: uid.to_owned(), reply,
+        }).await
     }
 
     async fn read_partition(
@@ -226,12 +169,9 @@ impl Backend for RouterBackend {
     }
 
     async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError> {
-        match query(self.controls.handle_for(uid), |reply| ControlRequest::ReadReplay {
+        query(self.controls.handle_for(uid), |reply| ControlRequest::ReadReplay {
             uid: uid.to_owned(), stage_id: stage_id.to_owned(), reply,
-        }).await? {
-            ControlReply::Replay(replay) => Ok(replay),
-            _ => Err(BackendError("unexpected replay reply".to_owned())),
-        }
+        }).await
     }
 
     async fn edit_squad(
@@ -344,12 +284,7 @@ impl Backend for RouterBackend {
         body: bytes::Bytes,
         mode: SaveImportMode,
     ) -> Result<SaveImport, SaveImportError> {
-        use dtnext_shard::{SaveImportError as ShardError, SaveImportMode as ShardMode};
-        let mode = match mode {
-            SaveImportMode::Preview => ShardMode::Preview,
-            SaveImportMode::Create => ShardMode::Create,
-            SaveImportMode::Replace => ShardMode::Replace,
-        };
+        use dtnext_shard::SaveImportError as ShardError;
         let (reply, result) = tokio::sync::oneshot::channel();
         self.controls
             .handle_for(uid)
@@ -362,12 +297,7 @@ impl Backend for RouterBackend {
             .map_err(|err| SaveImportError::Unavailable(BackendError(err)))?;
         // 提交成功与否由分片确认。读路径的短超时会让客户误以为可重试覆盖。
         match result.await {
-            Ok(Ok(import)) => Ok(SaveImport {
-                source_uid: import.source_uid,
-                nickname: import.nickname,
-                level: import.level,
-                existed: import.existed,
-            }),
+            Ok(Ok(import)) => Ok(import),
             Ok(Err(ShardError::Invalid(message))) => Err(SaveImportError::Invalid(message)),
             Ok(Err(ShardError::Conflict(message))) => Err(SaveImportError::Conflict(message)),
             Ok(Err(ShardError::Storage(err))) => Err(SaveImportError::Unavailable(BackendError(
@@ -394,38 +324,6 @@ impl Backend for RouterBackend {
     }
 
     async fn capture_ingest(&self, batch: CaptureIngest) -> usize {
-        let fallback = if batch.source.trim().is_empty() {
-            "external".to_string()
-        } else {
-            batch.source
-        };
-        let items = batch
-            .items
-            .into_iter()
-            .map(|item| ingest_item(item, &fallback))
-            .collect();
-        self.capture.ingest(items)
-    }
-}
-
-fn ingest_item(item: CaptureIngestItem, fallback_source: &str) -> IngestItem {
-    let source = if item.source.trim().is_empty() {
-        fallback_source.to_string()
-    } else {
-        item.source
-    };
-    IngestItem {
-        source,
-        at_ms: item.at_ms,
-        method: item.method,
-        path: item.path,
-        query: item.query,
-        status: item.status,
-        duration_ms: item.duration_ms,
-        uid: item.uid,
-        user_agent: item.user_agent,
-        req_body: item.req_body.map(String::into_bytes),
-        resp_body: item.resp_body.map(String::into_bytes),
-        note: item.note,
+        self.capture.ingest(batch)
     }
 }

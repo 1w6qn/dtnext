@@ -447,10 +447,10 @@ fn effect_buffs<'a>(pkg: &'a Package, node: &'a Value) -> impl Iterator<Item = R
 }
 
 pub(in crate::rlv2) fn temporary_recruit_rarities(pkg: &Package, current: &Value) -> BTreeSet<i64> {
-    let Some((_, node)) = cursor_node(current) else {
+    let Some(CursorNode { node, .. }) = cursor_node(current) else {
         return BTreeSet::new();
     };
-    effect_buffs(pkg, &node)
+    effect_buffs(pkg, node)
         .filter(|buff| buff.key == "recruit_extra_temp_prob")
         .filter_map(|buff| buff.num("rarity").map(|rarity| rarity as i64))
         .collect()

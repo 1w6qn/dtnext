@@ -3,6 +3,7 @@ use crate::execution::PlayerTask;
 use super::runtime::run_shard;
 use super::storage::PreparedStore;
 use super::*;
+use dtnext_ops::control::{PartitionRead, PlayerList, PlayerMeta, SaveImport, SaveImportMode, ShardStat};
 use tokio::sync::mpsc;
 
 mod layout;
@@ -82,17 +83,17 @@ impl ShardHandle {
 /// 管理线程通过独立的有界队列交给所属分片执行，不持有玩家状态。
 pub enum ControlRequest {
     Stats {
-        reply: tokio::sync::oneshot::Sender<ControlResult>,
+        reply: oneshot::Sender<ControlResult<ShardStat>>,
     },
     /// 列出当前驻留内存的玩家 uid；不会为了列表去物化新玩家。
     ListPlayers {
         prefix: String,
         limit: usize,
-        reply: tokio::sync::oneshot::Sender<ControlResult>,
+        reply: oneshot::Sender<PlayerList>,
     },
     PlayerMeta {
         uid: String,
-        reply: tokio::sync::oneshot::Sender<ControlResult>,
+        reply: oneshot::Sender<ControlResult<Option<PlayerMeta>>>,
     },
     ReadPartition {
         uid: String,
@@ -100,7 +101,7 @@ pub enum ControlRequest {
         /// Only supplied for business-time player projections by the authenticated read handler.
         now: Option<i64>,
         trace: Option<(String, std::time::Instant)>,
-        reply: tokio::sync::oneshot::Sender<ControlResult>,
+        reply: oneshot::Sender<ControlResult<PartitionRead>>,
     },
     StrongholdAdmin {
         now: i64,
@@ -124,7 +125,7 @@ pub enum ControlRequest {
     ReadReplay {
         uid: String,
         stage_id: String,
-        reply: oneshot::Sender<ControlResult>,
+        reply: oneshot::Sender<ControlResult<Option<String>>>,
     },
     EditSquad {
         uid: String,
@@ -182,43 +183,10 @@ pub enum ControlRequest {
         now: i64,
         reply: oneshot::Sender<anyhow::Result<usize>>,
     },
-    Ping {
-        reply: tokio::sync::oneshot::Sender<ControlResult>,
-    },
 }
 
-pub enum ControlReply {
-    Pong,
-    Stats(ControlStats),
-    Players { uids: Vec<String>, total: usize },
-    PlayerMeta(Option<ControlPlayerMeta>),
-    Partition(Option<Vec<u8>>),
-    TimedPartition {
-        bytes: Option<Vec<u8>>,
-        timing: dtnext_ops::read_timing::PartitionTiming,
-    },
-    Replay(Option<String>),
-}
+pub type ControlResult<T> = std::result::Result<T, ControlError>;
 
-pub type ControlResult = std::result::Result<ControlReply, ControlError>;
-
-#[derive(Debug, Clone)]
-pub struct ControlStats {
-    pub players: usize,
-    pub max_players: usize,
-    pub store_ok: bool,
-    pub wal_bytes: u64,
-    pub log_dir: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ControlPlayerMeta {
-    pub uid: String,
-    pub version: u64,
-    pub partitions: Vec<String>,
-}
-
-/// 控制命令错误：管理面据此区分 4xx（参数非法）与 5xx（分片内部失败）。
 #[derive(Debug, Clone)]
 pub struct ControlError {
     message: String,

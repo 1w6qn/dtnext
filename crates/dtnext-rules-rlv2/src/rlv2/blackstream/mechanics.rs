@@ -680,8 +680,8 @@ pub(in crate::rlv2) fn storeroom_at(current: &Value, zone: &str, node: &str) -> 
 }
 
 pub(in crate::rlv2) fn scrap_sale_value(current: &Value, value: i64) -> i64 {
-    let percent = cursor_node_with_index(current)
-        .and_then(|(zone, node, ..)| storeroom_at(current, &zone, &node))
+    let percent = cursor_node(current)
+        .and_then(|CursorNode { zone_key: zone, index: node, .. }| storeroom_at(current, &zone, &node))
         .map_or(100, |(_, percent)| percent);
     value.max(0).saturating_mul(percent) / 100
 }

@@ -1,4 +1,6 @@
 use dtnext_data::{List, Package};
+use crate::activity::stage_state;
+use crate::stage::required_state;
 use crate::favor::{FAVOR_CLASS, FAVOR_TABLE};
 use crate::{RuleError, reward::ITEM_TYPE_ENUM};
 use dtnext_state::PlayerState;
@@ -115,10 +117,10 @@ pub fn char_object(
     char_inst_id: i64,
 ) -> Option<Map<String, Value>> {
     let key = char_key(char_inst_id);
-    state
-        .get(&["troop", "chars", key.as_str()])?
-        .as_object()
-        .cloned()
+    match state.get(&["troop", "chars", &key])? {
+        Value::Object(operator) => Some(operator),
+        _ => None,
+    }
 }
 
 pub fn char_id_of(char: &Map<String, Value>) -> Option<String> {
@@ -295,10 +297,13 @@ pub fn initial_template_profile(
     } else { None }.or_else(|| equips.iter()
         .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
         .map(|(id, _)| id.clone()));
-    Some(json!({
-        "skinId": skin_id, "defaultSkillIndex": default_skill, "skills": initial_skills,
-        "currentEquip": selected_equip, "equip": equips,
-    }).as_object()?.clone())
+    Some(Map::from_iter([
+        ("skinId".into(), Value::String(skin_id)),
+        ("defaultSkillIndex".into(), Value::from(default_skill)),
+        ("skills".into(), Value::Array(initial_skills)),
+        ("currentEquip".into(), Value::from(selected_equip)),
+        ("equip".into(), Value::Object(equips)),
+    ]))
 }
 
 /// 2.7.71 中仅阿米娅有升变条件，近卫和医疗分别要求 main_08-16 和 main_14-20 达到 PASS(2)。
@@ -321,18 +326,9 @@ pub fn template_unlocked(
             continue;
         };
         let raw = cond.i64("CompleteState").unwrap_or(0);
-        let need = match package.enum_name("enum__Torappu_PlayerBattleRank", raw) {
-            Some("PASS") | Some("COMPLETE") => raw,
-            Some(_) => 0,
-            None => raw.max(0),
-        };
-        if need <= 0 {
-            continue;
-        }
-        let saved = state
-            .get_i64(&["dungeon", "stages", stage_id, "state"])
-            .unwrap_or(0);
-        if saved < need {
+        if required_state(package, raw)
+            .is_some_and(|need| need > 0 && stage_state(state, stage_id) < need)
+        {
             return false;
         }
     }

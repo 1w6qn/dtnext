@@ -498,7 +498,7 @@ pub fn scrap_change_vehicle(
 }
 
 fn at_shop(current: &Value) -> Option<(String, String, i64)> {
-    let (zone, node, _, _, _, map_node) = cursor_node_with_index(current)?;
+    let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(current)?;
     let node_type = map_node.get("type").and_then(Value::as_i64)?;
     let pending = current
         .pointer("/player/pending")

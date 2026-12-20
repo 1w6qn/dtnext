@@ -1,6 +1,12 @@
 use crate::*;
 use serde_json::Value;
 
+pub(super) fn required_i64(value: &Value, action: &str, field: &str) -> ShardResult<i64> {
+    value[field].as_i64().ok_or_else(|| {
+        ShardError::internal(format!("{action} requires an integer {field}"))
+    })
+}
+
 impl ShardReply {
     pub(super) fn json_with_delta(
         body: &Value,

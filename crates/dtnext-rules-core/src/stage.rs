@@ -2,6 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activity::stage_state;
 use crate::reward::{item_type_name, RewardBundle};
 use crate::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE};
 use crate::RuleError;
@@ -91,7 +92,7 @@ pub fn unlock_activity_stages<'a>(
 pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
 
 /// PlayerBattleRank 与关卡 state 同尺度，PRTS 的 1-2 前置为二星通关 1-1，对应 PASS(2)。
-fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
+pub(crate) fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
     match package.enum_name(UNLOCK_RANK_ENUM, complete_state) {
         Some("PASS") | Some("COMPLETE") => Some(complete_state),
         Some(_) => None,
@@ -100,13 +101,9 @@ fn required_state(package: &Package, complete_state: i64) -> Option<i64> {
 }
 
 pub fn stage_conditions_satisfied(state: &mut PlayerState, conditions: &[(String, i64)]) -> bool {
-    conditions.iter().all(|(stage_id, need)| {
-        *need <= 0
-            || state
-                .get_i64(&[DUNGEON, "stages", stage_id, "state"])
-                .unwrap_or(0)
-                >= *need
-    })
+    conditions
+        .iter()
+        .all(|(stage_id, need)| *need <= 0 || stage_state(state, stage_id) >= *need)
 }
 
 pub fn prerequisites<'a>(

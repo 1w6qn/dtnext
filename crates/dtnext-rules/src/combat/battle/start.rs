@@ -1,4 +1,5 @@
 use super::*;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::DungeonStageEntry;
 use super::activity::Start as FrozenActivities;
 use super::stage::{owns_paradox_char, power_score_not_enough};
@@ -151,7 +152,7 @@ pub fn six_star_battle_start(
     let Some(package) = package else { return Ok(rejected); };
     if options.use_practice_ticket || options.is_replay
         || !crate::six_star::valid_simulation_selection(package, stage, tags)
-        || state.get_i64(&[DUNGEON, "stages", stage, "state"]).unwrap_or(0) < 2
+        || !stage_cleared(state, stage)
     {
         return Ok(rejected);
     }
@@ -387,10 +388,7 @@ fn battle_start_checked(
     }
     // 8-16 等关卡要求编队中有精二阿米娅，普通前置关卡条件无法表达。
     if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
-        let cleared = state
-            .get_i64(&[DUNGEON, "stages", stage.stage_id.as_str(), "state"])
-            .unwrap_or(0);
-        if !(cond.is_not_pass && cleared >= 2) {
+        if !(cond.is_not_pass && stage_cleared(state, &stage.stage_id)) {
             let stats = squad_char_stats(state, squad);
             let satisfied = cond.require_chars.iter().all(|(char_id, need)| {
                 stats

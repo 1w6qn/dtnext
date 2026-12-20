@@ -3,6 +3,7 @@ use rand::RngCore;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::reply::required_i64;
 use dtnext_rules::autochess::{self, data::is_legacy_activity};
 
 #[path = "autochess/rooms.rs"]
@@ -514,7 +515,7 @@ impl ShardWorker {
                 if action == "getGoodList" {
                     return Ok(ShardReply::plain(response::auto_chess_get_good_list_body(
                         &encode(&value["data"])?,
-                        value["nextSyncTime"].as_i64().unwrap_or(0),
+                        required_i64(&value, action, "nextSyncTime")?,
                     )));
                 }
                 if action == "syncInfo" {
@@ -548,136 +549,7 @@ impl ShardWorker {
                 } else {
                     player.take_delta_part()
                 };
-                let delta = delta.as_bytes();
-                let bytes = match action {
-                    "syncInfo" if legacy => response::auto_chess_season_sync_info_body(
-                        &encode(&value["changed"])?,
-                        &encode(&value["battleInfo"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "syncInfo" => response::auto_chess_sync_info_body(
-                        &encode(&value["changed"])?,
-                        &encode(&value["diyChanged"])?,
-                        &encode(&value["battleInfo"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "createTeam" => response::auto_chess_create_team_body(
-                        value["result"].as_i64().unwrap_or(3),
-                        &encode(&value["team"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "joinTeam" => response::auto_chess_join_team_body(
-                        value["result"].as_i64().unwrap_or(4),
-                        &encode(&value["team"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "startMatch" => response::auto_chess_start_match_body(
-                        value["result"].as_i64().unwrap_or(3),
-                        b"[]",
-                        delta,
-                    ),
-                    "queryMatch" => response::auto_chess_query_match_body(
-                        value["result"].as_i64().unwrap_or(2),
-                        &encode(&value["team"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "getSceneInfo" => response::auto_chess_get_scene_info_body(
-                        value["result"].as_i64().unwrap_or(6),
-                        &encode(&value["sceneId"])?,
-                        &encode(&value["address"])?,
-                        &encode(&value["token"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "quitGame" => response::auto_chess_quit_game_body(
-                        value["result"].as_i64().unwrap_or(6),
-                        &encode(&value["battleInfo"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "quitSingleGame" => response::auto_chess_quit_single_game_body(
-                        value["result"].as_i64().unwrap_or(1),
-                        &encode(&value["battleInfo"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "report" => response::auto_chess_season_report_body(b"[]", delta),
-                    "multiBattleStart" => response::auto_chess_multi_battle_start_body(
-                        value["result"].as_i64().unwrap_or(1),
-                        &encode(&value["battleId"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "multiBattleFinish" => response::auto_chess_multi_battle_finish_body(
-                        value["result"].as_i64().unwrap_or(1),
-                        value["apFailReturn"].as_i64().unwrap_or(0),
-                        &encode(&value["itemReturn"])?,
-                        &encode(&value["rewards"])?,
-                        &encode(&value["unusualRewards"])?,
-                        &encode(&value["overrideRewards"])?,
-                        &encode(&value["additionalRewards"])?,
-                        &encode(&value["diamondMaterialRewards"])?,
-                        &encode(&value["furnitureRewards"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "settleGame" => response::auto_chess_settle_game_body(
-                        value["result"].as_i64().unwrap_or(6),
-                        &encode(&value["gameSettleData"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "settleLike" => response::auto_chess_settle_like_body(b"[]", delta),
-                    "setChessPoolDeploy" => {
-                        response::auto_chess_set_chess_pool_deploy_body(b"[]", delta)
-                    }
-                    "setChessPoolDiyChar" => {
-                        response::auto_chess_set_chess_pool_diy_char_body(b"[]", delta)
-                    }
-                    "setChessPoolAssist" => {
-                        response::auto_chess_set_chess_pool_assist_body(b"[]", delta)
-                    }
-                    "removeChessPoolChar" => {
-                        response::auto_chess_remove_chess_pool_char_body(b"[]", delta)
-                    }
-                    "chooseSkin" => response::auto_chess_choose_skin_body(b"[]", delta),
-                    "chooseSkinVoice" => response::auto_chess_choose_skin_voice_body(b"[]", delta),
-                    "buyGood" => response::auto_chess_buy_good_body(
-                        &encode(&value["itemList"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "recvAccumulativePrize" => response::auto_chess_recv_accumulative_prize_body(
-                        &encode(&value["itemList"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "startGuideBattle" => response::auto_chess_start_guide_battle_body(
-                        value["result"].as_i64().unwrap_or(1),
-                        &encode(&value["battleId"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    "finishGuideBattle" => response::auto_chess_finish_guide_battle_body(
-                        value["result"].as_i64().unwrap_or(1),
-                        value["apFailReturn"].as_i64().unwrap_or(0),
-                        &encode(&value["itemReturn"])?,
-                        &encode(&value["rewards"])?,
-                        &encode(&value["unusualRewards"])?,
-                        &encode(&value["overrideRewards"])?,
-                        &encode(&value["additionalRewards"])?,
-                        &encode(&value["diamondMaterialRewards"])?,
-                        &encode(&value["furnitureRewards"])?,
-                        b"[]",
-                        delta,
-                    ),
-                    _ => return Err(RuleError::bad_request("无效的卫戍协议命令").into()),
-                };
+                let bytes = command_body(action, legacy, &value, delta.as_bytes())?;
                 let messages = notices.take(&mut player.player)?;
                 let bytes = if messages.is_empty() {
                     bytes
@@ -707,4 +579,103 @@ impl ShardWorker {
         }
         result
     }
+}
+
+fn command_body(action: &str, legacy: bool, value: &Value, delta: &[u8]) -> ShardResult<Vec<u8>> {
+    let result = || required_i64(value, action, "result");
+    Ok(match action {
+        "syncInfo" if legacy => response::auto_chess_season_sync_info_body(
+            &encode(&value["changed"])?,
+            &encode(&value["battleInfo"])?,
+            b"[]",
+            delta,
+        ),
+        "syncInfo" => response::auto_chess_sync_info_body(
+            &encode(&value["changed"])?,
+            &encode(&value["diyChanged"])?,
+            &encode(&value["battleInfo"])?,
+            b"[]",
+            delta,
+        ),
+        "createTeam" => response::auto_chess_create_team_body(
+            result()?, &encode(&value["team"])?, b"[]", delta,
+        ),
+        "joinTeam" => response::auto_chess_join_team_body(
+            result()?, &encode(&value["team"])?, b"[]", delta,
+        ),
+        "startMatch" => response::auto_chess_start_match_body(result()?, b"[]", delta),
+        "queryMatch" => response::auto_chess_query_match_body(
+            result()?, &encode(&value["team"])?, b"[]", delta,
+        ),
+        "getSceneInfo" => response::auto_chess_get_scene_info_body(
+            result()?,
+            &encode(&value["sceneId"])?,
+            &encode(&value["address"])?,
+            &encode(&value["token"])?,
+            b"[]",
+            delta,
+        ),
+        "quitGame" => response::auto_chess_quit_game_body(
+            result()?, &encode(&value["battleInfo"])?, b"[]", delta,
+        ),
+        "quitSingleGame" => response::auto_chess_quit_single_game_body(
+            result()?, &encode(&value["battleInfo"])?, b"[]", delta,
+        ),
+        "report" => response::auto_chess_season_report_body(b"[]", delta),
+        "multiBattleStart" => response::auto_chess_multi_battle_start_body(
+            result()?, &encode(&value["battleId"])?, b"[]", delta,
+        ),
+        "multiBattleFinish" | "finishGuideBattle" => {
+            let finish = if action == "multiBattleFinish" {
+                response::auto_chess_multi_battle_finish_body
+            } else {
+                response::auto_chess_finish_guide_battle_body
+            };
+            finish(
+                result()?,
+                required_i64(value, action, "apFailReturn")?,
+                &encode(&value["itemReturn"])?,
+                &encode(&value["rewards"])?,
+                &encode(&value["unusualRewards"])?,
+                &encode(&value["overrideRewards"])?,
+                &encode(&value["additionalRewards"])?,
+                &encode(&value["diamondMaterialRewards"])?,
+                &encode(&value["furnitureRewards"])?,
+                b"[]",
+                delta,
+            )
+        }
+        "settleGame" => response::auto_chess_settle_game_body(
+            result()?, &encode(&value["gameSettleData"])?, b"[]", delta,
+        ),
+        "settleLike" => response::auto_chess_settle_like_body(b"[]", delta),
+        "setChessPoolDeploy" => {
+            response::auto_chess_set_chess_pool_deploy_body(b"[]", delta)
+        }
+        "setChessPoolDiyChar" => {
+            response::auto_chess_set_chess_pool_diy_char_body(b"[]", delta)
+        }
+        "setChessPoolAssist" => {
+            response::auto_chess_set_chess_pool_assist_body(b"[]", delta)
+        }
+        "removeChessPoolChar" => {
+            response::auto_chess_remove_chess_pool_char_body(b"[]", delta)
+        }
+        "chooseSkin" => response::auto_chess_choose_skin_body(b"[]", delta),
+        "chooseSkinVoice" => response::auto_chess_choose_skin_voice_body(b"[]", delta),
+        "buyGood" => response::auto_chess_buy_good_body(
+            &encode(&value["itemList"])?,
+            b"[]",
+            delta,
+        ),
+        "recvAccumulativePrize" => response::auto_chess_recv_accumulative_prize_body(
+            &encode(&value["itemList"])?,
+            b"[]",
+            delta,
+        ),
+        "startGuideBattle" => response::auto_chess_start_guide_battle_body(
+            result()?, &encode(&value["battleId"])?, b"[]", delta,
+        ),
+        _ => return Err(RuleError::bad_request("无效的卫戍协议命令").into()),
+    })
 }

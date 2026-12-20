@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use std::time::{Duration, Instant};
 use dtnext_ops::read_timing::Phase;
@@ -18,7 +18,6 @@ use crate::{PlayerSeed, PlayerWorker, ShardWorker};
 pub(super) struct ShardStore {
     // 分片生命周期内种子和内容包固定；只供无存档且无 WAL 的新账号使用。
     seed_template: Option<SeedTemplate>,
-    dir: PathBuf,
     shard_id: u32,
     db: PlayerDb,
     /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
@@ -36,12 +35,6 @@ pub(super) struct ShardStore {
     /// 需要写入完整基线的玩家，包括新账号和整档导入。
     full_save: HashSet<String>,
     delete_epoch: [u8; 16],
-}
-
-pub(super) struct StorageStatus {
-    pub(super) usable: bool,
-    pub(super) wal_bytes: u64,
-    pub(super) log_dir: String,
 }
 
 impl ShardStore {
@@ -92,7 +85,6 @@ impl ShardStore {
 
 pub(super) struct PreparedStore {
     db: PlayerDb,
-    dir: PathBuf,
     shard_id: u32,
     snapshot_seq: u64,
     plan: wal::RecoveryPlan,
@@ -116,7 +108,7 @@ impl PreparedStore {
             .unwrap_or(0);
         let max_player_seq = db.max_player_seq().context("read player baseline sequences")?;
         let plan = wal::RecoveryPlan::scan(&dir, snapshot_seq, max_player_seq)?;
-        Ok(Self { db, dir, shard_id: shard_id as u32, snapshot_seq, plan })
+        Ok(Self { db, shard_id: shard_id as u32, snapshot_seq, plan })
     }
 
     pub(super) fn player_ids(&self) -> Result<Vec<String>> {
@@ -126,7 +118,7 @@ impl PreparedStore {
     }
 
     pub(super) fn activate(self) -> Result<ShardStore> {
-        let Self { db, dir, shard_id, snapshot_seq, plan } = self;
+        let Self { db, shard_id, snapshot_seq, plan } = self;
         let recovery = plan.activate().with_context(|| format!("activate WAL for shard {shard_id}"))?;
         tracing::info!(
             shard = shard_id,
@@ -136,7 +128,6 @@ impl PreparedStore {
         );
         Ok(ShardStore {
             seed_template: None,
-            dir,
             shard_id,
             db,
             pending: recovery.pending,
@@ -167,12 +158,8 @@ impl ShardStore {
         self.wal.sync_pending().inspect_err(|_| self.wal_failed = true)
     }
 
-    pub(super) fn status(&self) -> StorageStatus {
-        StorageStatus {
-            usable: self.wal_usable(),
-            wal_bytes: store_log_bytes(&self.dir),
-            log_dir: self.dir.to_string_lossy().into_owned(),
-        }
+    pub(super) fn wal_bytes(&self) -> Result<u64> {
+        self.wal.segment_bytes()
     }
 
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
@@ -584,25 +571,6 @@ struct SnapshotStats {
     players: usize,
     partitions: usize,
     bytes: usize,
-}
-
-fn store_log_bytes(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut total = 0u64;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
-            continue;
-        }
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                total = total.saturating_add(meta.len());
-            }
-        }
-    }
-    total
 }
 
 impl ShardWorker {

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use dtnext_data::{Package, Record};
 pub(crate) use dtnext_rules_core::backflow::open_server::lookup;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::backflow::open_server::{force_open_at, force_open_periods};
 use dtnext_rules_core::item::pack_rewards;
 use dtnext_rules_core::reward::{GrantOutcome, RewardBundle};
@@ -58,7 +59,7 @@ impl ResourceRules {
 
     fn eligible(&self, state: &mut PlayerState, now: i64) -> bool {
         now >= START_TS
-            && passed(state, &self.unlock_stage)
+            && stage_cleared(state, &self.unlock_stage)
             && ext_get_i64(state, FULL_OPEN_DAY).is_none_or(|prev| prev <= game_day_key(now))
     }
 }
@@ -67,10 +68,6 @@ pub fn diagnostic_resource_config(package: &Package) -> Option<(String, i64)> {
     let rules = ResourceRules::load(package);
     let rules = rules.as_ref().as_ref()?;
     Some((rules.unlock_stage.clone(), rules.duration))
-}
-
-fn passed(state: &mut PlayerState, stage_id: &str) -> bool {
-    state.get_i64(&["dungeon", "stages", stage_id, "state"]).unwrap_or(0) >= 2
 }
 
 fn weekly_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a str> {
@@ -95,7 +92,7 @@ pub(crate) fn available_data<'a>(
     now: i64,
 ) -> Option<Record<'a>> {
     if now < START_TS
-        || !passed(state, UNLOCK_STAGE)
+        || !stage_cleared(state, UNLOCK_STAGE)
         || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
         return None;
@@ -286,8 +283,8 @@ pub(crate) fn resource_zone_available(
         // 老角色及导入档的普通/回归资格沿用原逻辑。
         match zone_type {
             Some("MATERIAL" | "SPECIAL") if !rules.as_ref().as_ref()
-                .is_some_and(|rules| passed(state, &rules.unlock_stage)) => return false,
-            Some("EVOLVE") if !passed(state, UNLOCK_STAGE) => return false,
+                .is_some_and(|rules| stage_cleared(state, &rules.unlock_stage)) => return false,
+            Some("EVOLVE") if !stage_cleared(state, UNLOCK_STAGE) => return false,
             _ => {}
         }
     }
@@ -306,7 +303,7 @@ pub(crate) fn resource_zone_available(
             rules.eligible(state, now)
                 && (match zone_type {
                     Some("MATERIAL" | "SPECIAL") => true,
-                    Some("EVOLVE") => passed(state, UNLOCK_STAGE),
+                    Some("EVOLVE") => stage_cleared(state, UNLOCK_STAGE),
                     _ => false,
                 })
                 && full_open_remaining(state, rules.duration, day, &rules.force_open)

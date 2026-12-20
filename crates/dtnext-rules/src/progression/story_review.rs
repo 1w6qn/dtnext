@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_rules_core::activity::{april_fool, window::ActivityPeriod};
+use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPeriod};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE, HANDBOOK_TABLE};
 use dtnext_rules_core::reward::{merge_items, RewardBundle};
 use dtnext_state::PlayerState;
@@ -238,9 +238,7 @@ fn story_stage_conditions_met(state: &mut PlayerState, story: &Record<'_>) -> bo
         let Some(stage_id) = condition.str("StageId").filter(|id| !id.is_empty()) else {
             continue;
         };
-        let current = state
-            .get_i64(&["dungeon", "stages", stage_id, "state"])
-            .unwrap_or(0);
+        let current = stage_state(state, stage_id);
         let min = condition.i64("MinState").unwrap_or(0);
         let max = condition.i64("MaxState").unwrap_or(0);
         if min <= current && current <= max {
@@ -1113,7 +1111,7 @@ fn story_condition_met(
             let Some(id) = stage.str("StageId").filter(|id| !id.is_empty()) else {
                 return false;
             };
-            let current = state.get_i64(&["dungeon", "stages", id, "state"]).unwrap_or(0);
+            let current = stage_state(state, id);
             if current < stage.i64("MinState").unwrap_or(0)
                 || current > stage.i64("MaxState").unwrap_or(0)
             {

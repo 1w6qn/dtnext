@@ -27,6 +27,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ROOMS: usize = 1024;
 const VERIFY2_TOKEN_PREFIX: &str = "v2.";
 
+#[derive(serde::Deserialize)]
+pub(crate) struct MatchOptions {
+    mentor: i64,
+    reverse: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct BattleStart {
     pub scene_id: String,
@@ -91,7 +97,7 @@ impl Gateway {
                 team_reply(1, Value::Null)
             };
         }
-        if rooms.len() >= MAX_ROOMS || !stages.values().any(|stages| !stages.is_empty()) {
+        if rooms.len() >= MAX_ROOMS {
             return team_reply(3, Value::Null);
         }
         let room = Room::new(uid, activity, address, profile, stages, false, 0, false);
@@ -139,8 +145,8 @@ impl Gateway {
         activity: &str,
         address: String,
         profile: Value,
-        mut stages: BTreeMap<String, Vec<String>>,
-        option: &Value,
+        stages: BTreeMap<String, Vec<String>>,
+        MatchOptions { mentor, reverse }: MatchOptions,
     ) -> Value {
         let mut rooms = self.rooms();
         let verify2 = activity == multiplay_verify2::ID;
@@ -153,17 +159,6 @@ impl Gateway {
         if let Some(room) = rooms.values().find(|room| room.members.contains_key(uid)) {
             return json!({"result": if room.matching && room.activity == activity {0} else {1}});
         }
-        let Some(modes) = option["modeList"].as_array() else {
-            return json!({"result":1});
-        };
-        stages.retain(|mode, candidates| {
-            !candidates.is_empty() && modes.iter().any(|value| value == mode.as_str())
-        });
-        if stages.is_empty() {
-            return json!({"result":1});
-        }
-        let mentor = option["mentorType"].as_i64().unwrap_or(0);
-        let reverse = option["reverse"].as_i64() == Some(1);
         for room in rooms.values_mut().filter(|room| {
             room.matching
                 && room.activity == activity

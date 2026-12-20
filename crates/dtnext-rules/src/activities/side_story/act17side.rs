@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::stage_state;
+use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
@@ -171,7 +171,7 @@ fn options(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
 }
 
 fn available(state: &mut PlayerState, group: &Group<'_>, now: i64, rewards: bool) -> bool {
-    if stage_state(state, "main_01-10") < 2 {
+    if !stage_cleared(state, "main_01-10") {
         return false;
     }
     match group.source {
@@ -190,7 +190,7 @@ fn cleared_node(state: &mut PlayerState, group: &Group<'_>, node: &str) -> bool 
     if let Some(battle) = group.battles.get(node) {
         return battle
             .str("StageId")
-            .is_some_and(|stage| stage_state(state, stage) >= 2);
+            .is_some_and(|stage| stage_cleared(state, stage));
     }
     step(state, "nodes", node) == DONE
 }
@@ -239,7 +239,7 @@ fn node_unlockable(
                 ) && mission
                     .list("Param")
                     .and_then(|params| params.str(1))
-                    .is_some_and(|stage| stage_state(state, stage) >= 2)
+                    .is_some_and(|stage| stage_cleared(state, stage))
             })
         })
     }) {
@@ -612,7 +612,7 @@ fn current_group<'a>(
     package: &'a Package,
     now: i64,
 ) -> Result<Option<Group<'a>>, RuleError> {
-    if stage_state(state, "main_01-10") < 2 {
+    if !stage_cleared(state, "main_01-10") {
         return Ok(None);
     }
     if let Some(id) = medal_group(package, now) {

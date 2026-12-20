@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -76,13 +77,7 @@ pub(super) fn full_unlock(now: i64) -> bool {
 
 pub(super) fn entered(state: &mut PlayerState, now: i64) -> bool {
     let [event_stage, main_stage] = &history().entry_stages;
-    let mut passed = |id: &str| {
-        state
-            .get_i64(&["dungeon", "stages", id, "state"])
-            .unwrap_or_default()
-            >= 2
-    };
-    passed(main_stage) && (full_unlock(now) || passed(event_stage))
+    stage_cleared(state, main_stage) && (full_unlock(now) || stage_cleared(state, event_stage))
 }
 
 pub(super) fn refresh(

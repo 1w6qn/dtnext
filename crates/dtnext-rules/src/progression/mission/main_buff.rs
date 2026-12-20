@@ -131,14 +131,14 @@ fn refresh_mission(
         ("CompleteAnyStage", "0") => evaluate_value(state, package, mission),
         ("CompleteMainStage", "1") => {
             let stage = param_at(mission, 1);
-            let passed = stage_state(state, stage) >= 2
+            let passed = stage_cleared(state, stage)
                 || stage
                     .strip_prefix("easy_")
-                    .is_some_and(|suffix| stage_state(state, &format!("main_{suffix}")) >= 2)
+                    .is_some_and(|suffix| stage_cleared(state, &format!("main_{suffix}")))
                 || stage
                     .strip_prefix("easy_")
                     .or_else(|| stage.strip_prefix("main_"))
-                    .is_some_and(|suffix| stage_state(state, &format!("tough_{suffix}")) >= 2);
+                    .is_some_and(|suffix| stage_cleared(state, &format!("tough_{suffix}")));
             i64::from(passed)
         }
         _ => {
@@ -267,7 +267,7 @@ pub(crate) fn battle_bonus(
     let all = records(period, "StepDataList")
         .filter(|step| !step.bool("IsBlock").unwrap_or(false))
         .filter_map(|step| {
-            (stage_state(state, step.str("BindStageId")?) >= 2).then_some(())?;
+            stage_cleared(state, step.str("BindStageId")?).then_some(())?;
             percent(step.str("FavorUpDesc")?)
         })
         .sum();

@@ -125,9 +125,7 @@ pub(crate) fn prepare(
         let model = Model::from_building(package, &historical, tick, &mut state, bars, false)?;
         options.gold_reserve.get_or_insert(bars);
         prior_settings = serde_json::to_value(&*options)?;
-        let initial_orundum = orundum::balance(&mut state);
-        let initial_lmd = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let initial_exp = model.exact_experience(&mut state)?;
+        let [initial_lmd, initial_exp, initial_orundum] = model.balances(&mut state)?;
         let initial_materials = options
             .orundum
             .iter()
@@ -176,10 +174,9 @@ pub(crate) fn prepare(
         if let Some(cap) = &mut options.max_total_staff_room_changes {
             *cap = cap.saturating_sub(room_changes);
         }
+        let [lmd, exp, orundum] = model.balances(&mut state)?;
         if let Some(plan) = &mut options.orundum {
-            let earned = orundum::balance(&mut state)
-                .saturating_sub(initial_orundum)
-                .max(0);
+            let earned = orundum.saturating_sub(initial_orundum).max(0);
             plan.min = plan.min.saturating_sub(earned);
             for (id, cap) in &mut plan.material_budget {
                 let used = initial_materials[id]
@@ -193,13 +190,8 @@ pub(crate) fn prepare(
                 options.daily.compare_regular = false;
             }
         }
-        let gain = state
-            .get_i64(&["status", "gold"])
-            .unwrap_or_default()
-            .saturating_sub(initial_lmd);
-        let exp = model
-            .exact_experience(&mut state)?
-            .saturating_sub(initial_exp);
+        let gain = lmd.saturating_sub(initial_lmd);
+        let exp = exp.saturating_sub(initial_exp);
         options.min_lmd = options.min_lmd.saturating_sub(gain);
         if options.orundum.is_none() {
             options.min_lmd = options.min_lmd.max(0);

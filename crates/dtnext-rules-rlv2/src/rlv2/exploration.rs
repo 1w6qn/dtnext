@@ -692,7 +692,7 @@ pub(super) fn move_to_event(
                 event_index,
                 super::shop::ShopRound::Direct(0),
                 pool_config.as_ref(),
-            );
+            )?;
             if theme == "rogue_1" {
                 super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
                 super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
@@ -710,6 +710,7 @@ pub(super) fn move_to_event(
                     now,
                     event_index,
                     0,
+                    pool_config.as_ref(),
                 );
                 if lost != 0 {
                     crate::ext::ext_set_i64(
@@ -1102,10 +1103,7 @@ fn generate_run_zone_inner(
         .as_ref()
         .map(|snapshot| crate::rlv2::map::RunMapConfig::from_snapshot(theme, snapshot))
         .transpose()?;
-    let pool_config = crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
-        .as_ref()
-        .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
-        .transpose()?;
+    let pool_config = active_pool_config(state, theme)?;
     let investigation = (theme == super::sami_story::THEME)
         .then(|| state.get(&["rlv2", "current"]))
         .flatten();

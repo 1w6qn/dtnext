@@ -1,6 +1,7 @@
 mod materials;
 pub use materials::target;
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
 use crate::ext::{ext_get, ext_get_i64};
@@ -199,7 +200,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         Some(_) if !super::continuous::eligible_stage(package, id, now) => {
             "本关或当前活动期不支持连续代理".to_owned()
         }
-        Some(_) if state.get_i64(&["dungeon", "stages", "tr_06", "state"]).unwrap_or(0) < 2 => {
+        Some(_) if !stage_cleared(state, "tr_06") => {
             "请先完成 TR-6 教学".to_owned()
         }
         Some(_) if rank != super::COMPLETE_STATE => "需要三星通关".to_owned(),

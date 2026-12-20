@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod building;
 pub mod capture;
+pub mod control;
 pub mod gold;
 pub mod mail;
 pub mod read_timing;

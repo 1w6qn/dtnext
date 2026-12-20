@@ -26,7 +26,7 @@ pub(in crate::rlv2) fn finish_after_reward(state: &mut PlayerState, choice: &str
 }
 
 fn exchange_node(current: &Value) -> Option<String> {
-    let (_, index, _, _, _, node) = cursor_node_with_index(current)?;
+    let CursorNode { index, node, .. } = cursor_node(current)?;
     (current["game"]["theme"].as_str() == Some(THEME)
         && current["player"]["state"].as_str() == Some("PENDING")
         && node["type"].as_i64() == Some(EV_SACRIFICE))

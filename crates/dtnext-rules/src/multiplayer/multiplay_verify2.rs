@@ -5,6 +5,7 @@ pub(crate) mod missions;
 mod progression;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -43,9 +44,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
 }
 
 pub fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", crate::team_quest::MAIN_ENTRY, "state"])
-        .is_some_and(|value| value >= 2)
+    stage_cleared(state, crate::team_quest::MAIN_ENTRY)
 }
 
 pub fn reward_open(package: &Package, now: i64) -> bool {

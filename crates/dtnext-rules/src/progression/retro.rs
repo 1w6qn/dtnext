@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE, RETRO_ACT_LIST};
@@ -113,9 +114,7 @@ pub fn unlock_retro_block(
 
 /// 官方 StageList 中 NORMAL 最高 3 星、FOUR_STAR 最高 1 星；失败过的 PLAYED=1 不计星。
 fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i64 {
-    let progress = state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0);
+    let progress = stage_state(state, stage_id);
     if progress < 2 {
         return 0;
     }

@@ -936,7 +936,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
         event_index,
         super::super::shop::ShopRound::Direct(round),
         pool_config.as_ref(),
-    );
+    )?;
     let hp = detail.table("GameConst")
         .and_then(|row| row.str("HpItemId"))
         .filter(|id| !id.is_empty())

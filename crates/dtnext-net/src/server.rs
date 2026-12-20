@@ -71,6 +71,7 @@ mod multiplayer {
     pub(super) mod interlock;
     pub(super) mod invite;
     pub(super) mod multiplay;
+    mod lobby;
     pub(super) mod multiplay_v3;
     pub(super) mod multiplay_verify2;
     pub(super) mod team_quest;

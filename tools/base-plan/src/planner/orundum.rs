@@ -16,12 +16,6 @@ pub struct OrundumPlan {
     pub material_budget: BTreeMap<String, i64>,
 }
 
-pub(super) fn balance(state: &mut PlayerState) -> i64 {
-    state
-        .get_i64(&["status", "diamondShard"])
-        .unwrap_or_default()
-}
-
 pub(super) fn validate(
     plan: &OrundumPlan,
     options: &Options,
@@ -210,7 +204,7 @@ impl Model<'_> {
                     stock.min(limit.saturating_sub(spent.get(id).copied().unwrap_or(0)))
                 })
             } else {
-                state.get_i64(&["status", "gold"]).unwrap_or_default()
+                state.wallet_balance(WalletCurrency::Gold)
             };
             budget_runs = budget_runs.min(available.max(0) / cost);
         }
@@ -321,7 +315,9 @@ impl Model<'_> {
         };
         let slot = &plan.trade_slot;
         let mut spent = 0;
-        while spent < budget && balance(state).saturating_sub(opening_orundum) < plan.min {
+        while spent < budget
+            && state.wallet_balance(WalletCurrency::DiamondShard).saturating_sub(opening_orundum) < plan.min
+        {
             let Some(id) = state.get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
             else {
                 break;
@@ -446,7 +442,7 @@ impl Model<'_> {
         json!({
             "factories":factories, "trades":trades, "recipes":recipes, "prepaidBatches":prepaid,
             "openingShards":start.inventory_count(SHARD), "closingShards":end.inventory_count(SHARD),
-            "openingLmd":start.get_i64(&["status","gold"]).unwrap_or_default()
+            "openingLmd":start.wallet_balance(WalletCurrency::Gold)
         })
     }
 }

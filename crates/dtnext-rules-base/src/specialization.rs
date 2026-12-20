@@ -1,7 +1,9 @@
 //! 客户端直接读取 trainee.charInstId，空位也必须保留 trainee 对象。
 //! 训练室按标量字段写入，避免整条记录成为不可按子路径更新的 Raw 叶子。
 
-use dtnext_rules_core::character::{CHAR_PATCH_TABLE, profession_from_mask, PATCH_CHARS_CONTAINER};
+use dtnext_rules_core::character::{
+    active_profile_ref, char_key, profession_from_mask, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
+};
 use serde_json::{Map, Value};
 
 use dtnext_data::Package;
@@ -156,17 +158,6 @@ pub fn spec_cond(
     })
 }
 
-fn number(value: &Value) -> Option<f64> {
-    match value {
-        Value::Number(number) => number.as_f64(),
-        _ => None,
-    }
-}
-
-fn char_key(inst: i64) -> String {
-    inst.to_string()
-}
-
 fn has_max_main_skill(package: &Package, operator: &Map<String, Value>) -> bool {
     let Some(char_id) = operator.get("charId").and_then(Value::as_str) else {
         return false;
@@ -197,15 +188,15 @@ pub(crate) fn can_select_trainee(
     if !has_max_main_skill(package, &operator) {
         return false;
     }
-    let Some((char_id, _, profile)) = crate::character::active_profile(&operator) else {
+    let Some((char_id, _, profile)) = active_profile_ref(&operator) else {
         return false;
     };
-    if crate::special_operator::is_special_operator(package, &char_id) {
+    if crate::special_operator::is_special_operator(package, char_id) {
         return false;
     }
     let Some(definitions) = package
-        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
-        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id))
+        .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, char_id)
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
         .and_then(|character| character.list("Skills"))
     else {
         return false;
@@ -232,10 +223,10 @@ fn seat_path<'a>(slot: &'a str, seat: &'a str, field: &'a str) -> [&'a str; 6] {
 }
 
 fn training_rooms(state: &mut PlayerState) -> Option<Map<String, Value>> {
-    state
-        .get(&["building", "rooms", TRAINING_ROOMS_FIELD])?
-        .as_object()
-        .cloned()
+    match state.get(&["building", "rooms", TRAINING_ROOMS_FIELD])? {
+        Value::Object(rooms) => Some(rooms),
+        _ => None,
+    }
 }
 
 fn room_trainee(room: &Value) -> Option<&Map<String, Value>> {
@@ -247,6 +238,10 @@ fn trainee_inst(room: &Value) -> i64 {
         .and_then(|trainee| trainee.get("charInstId"))
         .and_then(Value::as_i64)
         .unwrap_or(-1)
+}
+
+fn trainee_skill(room: &Value) -> Option<i64> {
+    room["trainee"]["targetSkill"].as_i64()
 }
 
 fn trainee_state(room: &Value) -> i64 {
@@ -262,37 +257,18 @@ fn find_room<'a>(
     target_skill: Option<i64>,
     waiting_only: bool,
 ) -> Option<(&'a String, &'a Value)> {
-    let mut keys: Vec<&String> = rooms.keys().collect();
-    keys.sort();
-    for key in keys {
-        let Some(room) = rooms.get(key) else {
-            continue;
-        };
-        let inst = trainee_inst(room);
-        if inst <= 0 {
-            continue;
-        }
-        if let Some(wanted) = char_inst_id {
-            if inst == wanted {
-                return Some((key, room));
+    rooms.iter()
+        .filter(|(_, room)| {
+            let inst = trainee_inst(room);
+            if let Some(wanted) = char_inst_id {
+                return inst > 0 && inst == wanted;
             }
-            continue;
-        }
-        if waiting_only && trainee_state(room) != SEAT_WAITING {
-            continue;
-        }
-        let stored = room_trainee(room)
-            .and_then(|trainee| trainee.get("targetSkill"))
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
-        if let Some(wanted) = target_skill {
-            if stored != -1 && stored != wanted {
-                continue;
-            }
-        }
-        return Some((key, room));
-    }
-    None
+            let stored = trainee_skill(room).unwrap_or(-1);
+            inst > 0
+                && (!waiting_only || trainee_state(room) == SEAT_WAITING)
+                && target_skill.is_none_or(|wanted| stored == -1 || stored == wanted)
+        })
+        .min_by_key(|(slot, _)| *slot)
 }
 
 fn room_level(state: &mut PlayerState, slot_id: &str) -> i64 {
@@ -378,8 +354,7 @@ fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) 
 fn is_dispersed(state: &mut PlayerState, inst: i64) -> bool {
     let key = char_key(inst);
     state
-        .get(&["building", "chars", key.as_str(), "ap"])
-        .and_then(|value| number(&value))
+        .get_f64(&["building", "chars", key.as_str(), "ap"])
         .is_some_and(|ap| ap <= 0.0)
 }
 
@@ -460,8 +435,7 @@ pub(crate) fn clear_stale_completed_training(
         return Ok(false);
     }
     let inst = trainee_inst(room);
-    let target = room_trainee(room).and_then(|t| t.get("targetSkill")).and_then(Value::as_i64);
-    let Some(index) = target.filter(|index| *index >= 0) else { return Ok(false) };
+    let Some(index) = trainee_skill(room).filter(|index| *index >= 0) else { return Ok(false) };
     let Some(level) = read_skill(state, inst, index)
         .and_then(|skill| skill.get("specializeLevel").and_then(Value::as_i64))
         .filter(|level| *level >= 3) else { return Ok(false) };
@@ -474,84 +448,61 @@ pub(crate) fn clear_stale_completed_training(
 
 pub(crate) fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Option<Value> {
     let char = crate::character::char_object(state, inst)?;
-    let (_, _, profile) = crate::character::active_profile(&char)?;
-    let list = profile.get("skills")?.as_array()?;
-    list.get(index as usize).cloned()
+    let (_, _, profile) = active_profile_ref(&char)?;
+    profile_skill(profile, index).cloned()
 }
 
-/// Translate only the active room's skill deadline, not other troop timestamps.
+fn profile_skill(profile: &Map<String, Value>, index: i64) -> Option<&Value> {
+    profile.get("skills")?.get(index as usize)
+}
+
+fn next_specialization_level(skill: &Map<String, Value>) -> Option<i64> {
+    let level = skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0).max(0);
+    (level < 3).then(|| level + 1)
+}
+
+fn update_skill(
+    state: &mut PlayerState,
+    inst: i64,
+    index: usize,
+    update: impl FnOnce(&mut Map<String, Value>) -> bool,
+) -> Result<bool, RuleError> {
+    let Some(char) = crate::character::char_object(state, inst) else { return Ok(false) };
+    let Some((_, template, profile)) = active_profile_ref(&char) else { return Ok(false) };
+    let Some(mut skills) = profile.get("skills").cloned() else { return Ok(false) };
+    let Some(skill) = skills.get_mut(index).and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    if !update(skill) {
+        return Ok(false);
+    }
+    crate::character::set_profile_value(state, inst, &char, template, "skills", skills)
+}
+
 pub(crate) fn translate_training_deadline(
     state: &mut PlayerState,
     slot: &str,
     seconds: i64,
 ) -> Result<(), RuleError> {
-    let Some(room) = state.get(&["building", "rooms", "TRAINING", slot]) else {
+    let Some(room) = state.get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot]) else {
         return Ok(());
     };
     if !matches!(trainee_state(&room), SEAT_TRAINING | SEAT_COMPLETE) {
         return Ok(());
     }
     let inst = trainee_inst(&room);
-    let Some(index) = room_trainee(&room)
-        .and_then(|t| t.get("targetSkill"))
-        .and_then(Value::as_u64)
-        .and_then(|v| usize::try_from(v).ok())
-    else {
+    let Some(index) = trainee_skill(&room).and_then(|v| usize::try_from(v).ok()) else {
         return Ok(());
     };
-    let Some(char) = crate::character::char_object(state, inst) else { return Ok(()) };
-    let Some((_, template, profile)) = crate::character::active_profile(&char) else {
-        return Ok(());
-    };
-    let Some(mut skills) = profile.get("skills").cloned() else { return Ok(()) };
-    if let Some(skill) = skills.as_array_mut().and_then(|skills| skills.get_mut(index)) {
-        if let Some(ts) = skill["completeUpgradeTime"].as_i64().filter(|&ts| ts > 0) {
-            skill["completeUpgradeTime"] = Value::from(ts.saturating_sub(seconds).max(1));
-            crate::character::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)?;
-        }
-    }
+    update_skill(state, inst, index, |skill| {
+        let Some(ts) = skill.get("completeUpgradeTime").and_then(Value::as_i64).filter(|&ts| ts > 0)
+        else {
+            return false;
+        };
+        skill.insert("completeUpgradeTime".into(), Value::from(ts.saturating_sub(seconds).max(1)));
+        true
+    })?;
     Ok(())
-}
-
-fn write_skill(
-    state: &mut PlayerState,
-    inst: i64,
-    index: i64,
-    now: i64,
-    training_seconds: Option<i64>,
-) -> Result<bool, RuleError> {
-    let Some(char) = crate::character::char_object(state, inst) else {
-        return Ok(false);
-    };
-    let Some((_, template, profile)) = crate::character::active_profile(&char) else {
-        return Ok(false);
-    };
-    let Some(mut skills) = profile.get("skills").cloned() else {
-        return Ok(false);
-    };
-    let Some(list) = skills.as_array_mut() else {
-        return Ok(false);
-    };
-    let Some(skill) = list.get_mut(index as usize) else {
-        return Ok(false);
-    };
-    let Some(skill) = skill.as_object_mut() else {
-        return Ok(false);
-    };
-    match training_seconds {
-        Some(seconds) => {
-            skill.insert("state".to_string(), Value::from(1));
-            skill.insert(
-                "completeUpgradeTime".to_string(),
-                Value::from(now.saturating_add(seconds)),
-            );
-        }
-        None => {
-            skill.insert("state".to_string(), Value::from(0));
-            skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
-        }
-    }
-    crate::character::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
 fn settle_skill(
@@ -560,28 +511,12 @@ fn settle_skill(
     index: i64,
     target_level: i64,
 ) -> Result<bool, RuleError> {
-    let Some(char) = crate::character::char_object(state, inst) else {
-        return Ok(false);
-    };
-    let Some((_, template, profile)) = crate::character::active_profile(&char) else {
-        return Ok(false);
-    };
-    let Some(mut skills) = profile.get("skills").cloned() else {
-        return Ok(false);
-    };
-    let Some(list) = skills.as_array_mut() else {
-        return Ok(false);
-    };
-    let Some(skill) = list.get_mut(index as usize) else {
-        return Ok(false);
-    };
-    let Some(skill) = skill.as_object_mut() else {
-        return Ok(false);
-    };
-    skill.insert("specializeLevel".to_string(), Value::from(target_level));
-    skill.insert("state".to_string(), Value::from(0));
-    skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
-    crate::character::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
+    update_skill(state, inst, index as usize, |skill| {
+        skill.insert("specializeLevel".into(), Value::from(target_level));
+        skill.insert("state".into(), Value::from(0));
+        skill.insert("completeUpgradeTime".into(), Value::from(-1));
+        true
+    })
 }
 
 /// 仅真实升级推进任务。清理已满专精的旧训练记录仍只复位技能状态。
@@ -598,37 +533,11 @@ fn finish_training(
     Ok(())
 }
 
-fn choose_room<'a>(
-    rooms: &'a Map<String, Value>,
-    char_inst_id: i64,
-    found: Option<&'a String>,
-) -> Option<(&'a String, &'a Value)> {
-    if let Some(slot) = found {
-        if let Some(room) = rooms.get(slot) {
-            return Some((slot, room));
-        }
-    }
-    let mut keys: Vec<&String> = rooms.keys().collect();
-    keys.sort();
-    for key in &keys {
-        let Some(room) = rooms.get(*key) else {
-            continue;
-        };
-        if trainee_inst(room) == char_inst_id {
-            return Some((key, room));
-        }
-    }
-    for key in &keys {
-        let Some(room) = rooms.get(*key) else {
-            continue;
-        };
-        let inst = trainee_inst(room);
-        if inst <= 0 || trainee_state(room) == SEAT_EMPTY {
-            return Some((key, room));
-        }
-    }
-    keys.first()
-        .and_then(|key| rooms.get(*key).map(|room| (*key, room)))
+fn first_training_room(rooms: &Map<String, Value>) -> Option<(&String, &Value)> {
+    rooms.iter().min_by_key(|(slot, room)| {
+        let occupied = trainee_inst(room) > 0 && trainee_state(room) != SEAT_EMPTY;
+        (occupied, *slot)
+    })
 }
 
 /// 房间 speed 已包含在岗训练技能与中枢加成。
@@ -668,14 +577,8 @@ pub(crate) fn refresh_training_speeds(
             changed += 1;
         }
         if now > 0 {
-            let inst = trainee
-                .and_then(|trainee| trainee.get("charInstId"))
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
-            let skill = trainee
-                .and_then(|trainee| trainee.get("targetSkill"))
-                .and_then(Value::as_i64)
-                .unwrap_or(-1);
+            let inst = trainee_inst(&room);
+            let skill = trainee_skill(&room).unwrap_or(-1);
             let process = trainee
                 .and_then(|trainee| trainee.get("processPoint"))
                 .and_then(Value::as_f64)
@@ -687,36 +590,14 @@ pub(crate) fn refresh_training_speeds(
             if inst > 0 && skill >= 0 && max_point > 0.0 {
                 let remaining = (max_point - process).max(0.0);
                 let eta = now.saturating_add((remaining / speed).ceil() as i64);
-                let Some(char) = crate::character::char_object(state, inst) else {
-                    continue;
-                };
-                let Some((_, template, profile)) = crate::character::active_profile(&char) else {
-                    continue;
-                };
-                let Some(mut skills) = profile.get("skills").cloned() else {
-                    continue;
-                };
-                let current_eta = skills
-                    .as_array()
-                    .and_then(|skills| skills.get(skill as usize))
-                    .and_then(|entry| entry.get("completeUpgradeTime"))
-                    .and_then(Value::as_i64);
-                if current_eta != Some(eta) {
-                    if let Some(entry) = skills
-                        .as_array_mut()
-                        .and_then(|skills| skills.get_mut(skill as usize))
-                    {
-                        entry["completeUpgradeTime"] = Value::from(eta);
-                        crate::character::set_profile_value(
-                            state,
-                            inst,
-                            &char,
-                            template.as_deref(),
-                            "skills",
-                            skills,
-                        )?;
-                        changed += 1;
+                if update_skill(state, inst, skill as usize, |entry| {
+                    if entry.get("completeUpgradeTime").and_then(Value::as_i64) == Some(eta) {
+                        return false;
                     }
+                    entry.insert("completeUpgradeTime".into(), Value::from(eta));
+                    true
+                })? {
+                    changed += 1;
                 }
             }
         }
@@ -856,9 +737,7 @@ pub fn upgrade_specialization(
     }
     if target_skill.is_none() {
         target_skill = derived
-            .and_then(|(_, room)| room_trainee(room))
-            .and_then(|trainee| trainee.get("targetSkill"))
-            .and_then(Value::as_i64)
+            .and_then(|(_, room)| trainee_skill(room))
             .filter(|value| *value >= 0);
     }
     let Some(target_skill) = target_skill else {
@@ -877,7 +756,7 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
     };
-    let Some((char_id, _, _)) = crate::character::active_profile(troop_char) else {
+    let Some((char_id, _, profile)) = active_profile_ref(troop_char) else {
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
     };
@@ -885,11 +764,7 @@ pub fn upgrade_specialization(
         .get("evolvePhase")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let Some(skill) = read_skill(state, char_inst_id, target_skill) else {
-        out.reject = Some(SpecReject::NoSkill);
-        return Ok(out);
-    };
-    let Some(skill) = skill.as_object() else {
+    let Some(skill) = profile_skill(profile, target_skill).and_then(Value::as_object) else {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
     };
@@ -897,16 +772,10 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::SkillLocked);
         return Ok(out);
     }
-    let specialize_level = skill
-        .get("specializeLevel")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    if specialize_level >= 3 {
+    let Some(target_level) = next_specialization_level(skill) else {
         out.reject = Some(SpecReject::MaxLevel);
         return Ok(out);
-    }
-    let target_level = specialize_level + 1;
+    };
     if request.target_level.is_some_and(|quoted| quoted != target_level) {
         out.reject = Some(SpecReject::TargetLevelMismatch);
         return Ok(out);
@@ -926,19 +795,14 @@ pub fn upgrade_specialization(
         .get("completeUpgradeTime")
         .and_then(Value::as_i64)
         .unwrap_or(-1);
-    let Some((slot_id, room)) = choose_room(&rooms, char_inst_id, derived.map(|(slot, _)| slot))
-    else {
+    let Some((slot_id, room)) = derived.or_else(|| first_training_room(&rooms)) else {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     };
     let slot_id = slot_id.clone();
     let room_state = trainee_state(room);
-    let stored_skill = room_trainee(room)
-        .and_then(|trainee| trainee.get("targetSkill"))
-        .and_then(Value::as_i64)
-        .unwrap_or(-1);
-    let matching_plan = trainee_inst(room) == char_inst_id
-        && stored_skill == target_skill
+    let matching_plan = derived.is_some()
+        && trainee_skill(room) == Some(target_skill)
         && matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE);
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
         finish_training(state, package, char_inst_id, target_skill, target_level)?;
@@ -960,7 +824,7 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::TrainerBusy);
         return Ok(out);
     }
-    let Some(cond) = spec_cond(package, &char_id, target_skill, target_level) else {
+    let Some(cond) = spec_cond(package, char_id, target_skill, target_level) else {
         out.reject = Some(SpecReject::NoCondition);
         return Ok(out);
     };
@@ -990,7 +854,7 @@ pub fn upgrade_specialization(
         if let Some(profession) = wisdom {
             let matches = match profession {
                 Some(wanted) => char_profession(
-                    package, &char_id, crate::building_skills::skill_data_fixes_enabled(state),
+                    package, char_id, crate::building_skills::skill_data_fixes_enabled(state),
                 ).is_some_and(|own| own == wanted),
                 None => true,
             };
@@ -1029,13 +893,12 @@ pub fn upgrade_specialization(
     let max_point = ((cond.lvl_up_time as f64 * (1.0 - reduction)).round() as i64).max(1);
     let effective_speed = effective_training_speed(state, &slot_id).max(0.01);
     let completion_seconds = (max_point as f64 / effective_speed).ceil() as i64;
-    write_skill(
-        state,
-        char_inst_id,
-        target_skill,
-        now,
-        Some(completion_seconds.max(1)),
-    )?;
+    let deadline = now.saturating_add(completion_seconds.max(1));
+    update_skill(state, char_inst_id, target_skill as usize, |skill| {
+        skill.insert("state".into(), Value::from(1));
+        skill.insert("completeUpgradeTime".into(), Value::from(deadline));
+        true
+    })?;
     write_training_start(state, &slot_id, char_inst_id, target_skill, now, max_point)?;
     if track_wisdom {
         wisdom::start_plan(state, package, &slot_id, room, char_inst_id, target_level)?;
@@ -1047,7 +910,7 @@ pub fn upgrade_specialization(
     out.applied = true;
     out.complete_time = read_skill(state, char_inst_id, target_skill)
         .and_then(|skill| skill.get("completeUpgradeTime")?.as_i64())
-        .unwrap_or_else(|| now.saturating_add(completion_seconds.max(1)));
+        .unwrap_or(deadline);
     Ok(out)
 }
 
@@ -1106,9 +969,7 @@ fn complete_upgrade_specialization_prepared(
     let mut skill_index = target_skill.filter(|value| *value >= 0);
     if skill_index.is_none() {
         skill_index = derived
-            .and_then(|(_, room)| room_trainee(room))
-            .and_then(|trainee| trainee.get("targetSkill"))
-            .and_then(Value::as_i64)
+            .and_then(|(_, room)| trainee_skill(room))
             .filter(|value| *value >= 0);
     }
     let Some(skill_index) = skill_index else {
@@ -1117,24 +978,16 @@ fn complete_upgrade_specialization_prepared(
     };
     out.char_inst_id = inst;
     out.target_skill = skill_index;
-    let (slot_id, room) = match choose_room(&rooms, inst, derived.map(|(slot, _)| slot)) {
-        Some(found) => (found.0.clone(), found.1.clone()),
-        None => {
-            out.reject = Some(SpecReject::NoTrainee);
-            return Ok(out);
-        }
+    let Some((slot_id, room)) = derived else {
+        out.reject = Some(SpecReject::NoTrainee);
+        return Ok(out);
     };
     // 官服导入档没有私有训练上限，须以本室待领计划和技能下标为准。
-    let trained_inst = trainee_inst(&room);
-    let trained_skill = room_trainee(&room)
-        .and_then(|trainee| trainee.get("targetSkill"))
-        .and_then(Value::as_i64)
-        .unwrap_or(-1);
-    if trained_inst != inst || trainee_state(&room) != SEAT_COMPLETE {
+    if trainee_state(room) != SEAT_COMPLETE {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     }
-    if trained_skill < 0 || trained_skill != skill_index {
+    if trainee_skill(room) != Some(skill_index) {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
     }
@@ -1153,37 +1006,30 @@ fn complete_upgrade_specialization_prepared(
         out.reject = Some(SpecReject::SpecialOperator);
         return Ok(out);
     }
-    let Some(skill) = read_skill(state, inst, skill_index) else {
+    let Some(skill) = active_profile_ref(troop_char)
+        .and_then(|(_, _, profile)| profile_skill(profile, skill_index))
+        .and_then(Value::as_object)
+    else {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
     };
-    let Some(skill) = skill.as_object() else {
-        out.reject = Some(SpecReject::NoSkill);
-        return Ok(out);
-    };
-    let specialize_level = skill
-        .get("specializeLevel")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    if specialize_level >= 3 {
+    let Some(settled_level) = next_specialization_level(skill) else {
         out.reject = Some(SpecReject::MaxLevel);
         return Ok(out);
-    }
-    let settled_level = specialize_level + 1;
+    };
     finish_training(state, package, inst, skill_index, settled_level)?;
-    reset_training_room_waiting(state, &slot_id, now)?;
+    reset_training_room_waiting(state, slot_id, now)?;
     out.settled_level = settled_level;
     // 新记录在实际完训时已结算武道；旧记录仍按领取时的教官累计。
-    let slot_chars = room_chars(state, &slot_id);
-    let trainer = trainer_inst(&room, &slot_chars);
+    let slot_chars = room_chars(state, slot_id);
+    let trainer = trainer_inst(room, &slot_chars);
     if training_wisdom_enabled(state) {
         out.wisdom_points = wisdom::points(state, trainer);
     } else if trainer > 0 && !is_dispersed(state, trainer) {
         if let Some(_profession) = wisdom_profession(state, package, trainer) {
-            let current = wisdom_points(&room);
+            let current = wisdom_points(room);
             let next = (current + settled_level).min(WISDOM_CAP);
-            set_wisdom(state, &slot_id, next, next >= WISDOM_CAP, false, Some(true))?;
+            set_wisdom(state, slot_id, next, next >= WISDOM_CAP, false, Some(true))?;
             out.wisdom_points = next;
         }
     }

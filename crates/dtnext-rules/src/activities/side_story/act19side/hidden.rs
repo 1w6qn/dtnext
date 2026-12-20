@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
@@ -51,11 +52,7 @@ pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), 
         let Some(show_stage) = definition.str("ShowStageId") else {
             continue;
         };
-        if state
-            .get_i64(&["dungeon", "stages", show_stage, "state"])
-            .unwrap_or(0)
-            >= 2
-        {
+        if stage_cleared(state, show_stage) {
             update_missions(state, hidden_id, None)?;
         }
     }
@@ -184,12 +181,7 @@ pub(crate) fn record_battle(
     else {
         return Ok(());
     };
-    let prerequisite_cleared = mission.str("UnlockStageId").is_some_and(|stage| {
-        state
-            .get_i64(&["dungeon", "stages", stage, "state"])
-            .unwrap_or(0)
-            >= 2
-    });
+    let prerequisite_cleared = mission.str("UnlockStageId").is_some_and(|stage| stage_cleared(state, stage));
     if mission.str("MissionStageId") == Some(stage_id) && prerequisite_cleared {
         update_missions(state, hidden_id, Some(slot))?;
     }

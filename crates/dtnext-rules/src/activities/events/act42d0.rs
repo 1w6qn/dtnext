@@ -4,6 +4,7 @@ use crate::grant::grant_rewards_with_chars;
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -86,10 +87,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
 }
 
 fn unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Result<(), RuleError> {

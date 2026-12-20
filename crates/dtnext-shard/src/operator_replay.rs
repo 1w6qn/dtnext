@@ -1,8 +1,8 @@
-use crate::{ControlError, ControlReply, ControlResult, PlayerState, ShardWorker};
+use crate::{ControlError, ControlResult, PlayerState, ShardWorker};
 use dtnext_ops::read_timing::Phase;
 use dtnext_rules::battle::archive;
 
-pub(super) fn replay_index(player: &mut PlayerState, uid: &str, rules: Option<&mut Phase>) -> ControlResult {
+pub(super) fn replay_index(player: &mut PlayerState, uid: &str, rules: Option<&mut Phase>) -> ControlResult<Vec<u8>> {
     let dungeon = player.get(&["dungeon"]).unwrap_or_default();
     let battle = player
         .get(&[dtnext_state::EXT_PARTITION, "battle"])
@@ -18,11 +18,11 @@ pub(super) fn replay_index(player: &mut PlayerState, uid: &str, rules: Option<&m
             "replay index too large; inspect a stopped snapshot",
         ));
     }
-    Ok(ControlReply::Partition(Some(data)))
+    Ok(data)
 }
 
 impl ShardWorker {
-    pub(super) fn control_read_replay(&mut self, uid: &str, selector: &str) -> ControlResult {
+    pub(super) fn control_read_replay(&mut self, uid: &str, selector: &str) -> ControlResult<Option<String>> {
         crate::validate_control_token(uid, "uid")?;
         let (stage, record) = selector
             .split_once('~')
@@ -34,7 +34,7 @@ impl ShardWorker {
             .known_player(uid)
             .map_err(|_| ControlError::new("could not load replay player"))?
         {
-            return Ok(ControlReply::Replay(None));
+            return Ok(None);
         }
         let player = &mut self
             .player_mut(uid)
@@ -46,12 +46,12 @@ impl ShardWorker {
             .unwrap_or_default();
         let records = archive::recordings(&dungeon, &battle, "live", uid, Some(stage));
         if records.is_empty() {
-            return Ok(ControlReply::Replay(None));
+            return Ok(None);
         }
         let selected =
             archive::select(records, record).map_err(|e| ControlError::new(e.to_string()))?;
         archive::decode(selected.encoded, Some(stage))
             .map_err(|e| ControlError::new(e.to_string()))?;
-        Ok(ControlReply::Replay(Some(selected.encoded.to_owned())))
+        Ok(Some(selected.encoded.to_owned()))
     }
 }

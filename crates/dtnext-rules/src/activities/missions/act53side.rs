@@ -54,7 +54,7 @@ pub(crate) fn refresh_mission(
             let count = param_at(meta, 1)
                 .split('^')
                 .filter_map(|stage| {
-                    (stage_state(state, stage) >= 2)
+                    stage_cleared(state, stage)
                         .then(|| stage_complete_times(state, stage).max(0))
                 })
                 .fold(0_i64, i64::saturating_add);

@@ -153,7 +153,7 @@ pub fn execute(
             missions::refresh(state, package, now, activity_id)?;
             Ok(json!({}))
         }
-        Action::QueryMatch => Ok(json!({})),
+        Action::QueryMatch => Ok(json!({"result": 0})),
         Action::SetSquads => collection::set_squads(state, package, &season, args),
         Action::SetBuff => collection::set_buff(state, &season, args),
         Action::UnlockBuff => collection::unlock_buff(state, &season, args),
@@ -418,6 +418,7 @@ fn admission(
         return Err(RuleError::bad_request("请为可参赛项目配置足够的干员"));
     }
     let reverse_unlocked = reverse_open(state, season);
+    let mut response = json!({"result": 0});
     if action == Action::StartMatch {
         let option = &args["option"];
         let selected = list(option, "modeList")?;
@@ -445,6 +446,8 @@ fn admission(
         )?;
         state.set_i64(&["activity", FAMILY, id, "match", "lastMentorType"], mentor)?;
         state.set_i64(&["activity", FAMILY, id, "match", "lastReverse"], reverse)?;
+        stages.retain(|mode, _| modes.contains(*mode));
+        response["matchOptions"] = json!({"mentor": mentor, "reverse": reverse == 1});
     }
     let mut profile = crate::social_profile(state, uid);
     if let Some(profile) = profile.as_object_mut() {
@@ -479,7 +482,9 @@ fn admission(
             state.get(&["nameCardStyle"]).unwrap_or(json!({})),
         );
     }
-    Ok(json!({"result":0,"profile":profile,"stages":stages}))
+    response["profile"] = profile;
+    response["stages"] = json!(stages);
+    Ok(response)
 }
 
 fn temporary_operators(package: &Package, season: &Season) -> Value {

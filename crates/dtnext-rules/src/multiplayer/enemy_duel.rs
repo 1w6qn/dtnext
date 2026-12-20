@@ -3,6 +3,7 @@ pub mod live;
 mod settle;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -126,10 +127,7 @@ fn activity<'a>(package: Option<&'a Package>, id: &str) -> Result<Activity<'a>, 
 }
 
 fn entry_unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn wire_bool(value: &Value) -> bool {

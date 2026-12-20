@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::report::report_fields;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::merge_items;
@@ -199,11 +200,8 @@ pub fn start(
         || options.assist_friend.is_some()
         || options.use_practice_ticket
         || !eligible_stage(package, stage_id, now)
-        || state
-            .get_i64(&[DUNGEON, "stages", "tr_06", "state"])
-            .unwrap_or(0)
-            < 2
-        || state.get_i64(&[DUNGEON, "stages", stage_id, "state"]) != Some(COMPLETE_STATE)
+        || !stage_cleared(state, "tr_06")
+        || stage_state(state, stage_id) != COMPLETE_STATE
         || state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1)
     {
         return Ok(rejected());

@@ -193,7 +193,7 @@ pub use battle::{
 };
 pub use battle_reward::{choose_battle_reward, finish_battle_reward};
 use choice::{
-    advance_after_node_leave, cursor_node, cursor_node_with_index, dice_event_content,
+    advance_after_node_leave, cursor_node, CursorNode, dice_event_content,
     merge_generated_zones,
 };
 pub use choice::{select_choice, SelectChoiceOutcome};

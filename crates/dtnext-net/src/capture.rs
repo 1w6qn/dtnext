@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dtnext_ops::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
+use dtnext_ops::capture::{CaptureIngest, CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
 
 /// 需要脱敏的字段名（大小写不敏感；JSON key 与 urlencoded 字段共用）。
 const SENSITIVE_KEYS: &[&str] = &[
@@ -29,23 +29,6 @@ const SENSITIVE_KEYS: &[&str] = &[
     "old_password",
     "oldpassword",
 ];
-
-/// 外部抓包上报的一条记录：body 是原始字节，入库时统一走脱敏/截断规则。
-#[derive(Clone, Debug, Default)]
-pub struct IngestItem {
-    pub source: String,
-    pub at_ms: Option<u64>,
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub status: u16,
-    pub duration_ms: u64,
-    pub uid: Option<String>,
-    pub user_agent: Option<String>,
-    pub req_body: Option<Vec<u8>>,
-    pub resp_body: Option<Vec<u8>>,
-    pub note: Option<String>,
-}
 
 pub struct CaptureDraft {
     seq: u64,
@@ -285,18 +268,23 @@ impl Capture {
 
     /// body 仍走与本地抓包相同的处理（超限只记长度、gzip 有界解压、敏感字段脱敏）；
     /// 序号与时间由本函数分配（`at_ms` 可由上报方给出时钟，缺省用本机时间）。
-    pub fn ingest(&self, items: Vec<IngestItem>) -> usize {
+    pub fn ingest(&self, batch: CaptureIngest) -> usize {
         if !self.enabled {
             return 0;
         }
+        let default_source = if batch.source.trim().is_empty() {
+            "external"
+        } else {
+            &batch.source
+        };
         let mut accepted = 0usize;
-        for item in items {
+        for item in batch.items {
             // Importers can report a relative request target or an absolute URL.
             // Exclude these routes completely so query, note, and malformed bodies
             // cannot leak credentials or identity data into the management ring.
             let uri = item.path.parse::<http::Uri>();
             let path = uri.as_ref().map_or_else(
-                |_| item.path.split('?').next().unwrap_or(""),
+                |_| item.path.split_once('?').map_or(item.path.as_str(), |(path, _)| path),
                 http::Uri::path,
             );
             let path = path.trim_end_matches('/');
@@ -307,24 +295,12 @@ impl Capture {
             {
                 continue;
             }
-            let req = item
-                .req_body
-                .as_deref()
-                .map(|bytes| view_body(bytes, self.body_limit))
-                .unwrap_or(BodyView {
-                    text: None,
-                    truncated: false,
-                    note: None,
-                });
-            let resp = item
-                .resp_body
-                .as_deref()
-                .map(|bytes| view_body(bytes, self.body_limit))
-                .unwrap_or(BodyView {
-                    text: None,
-                    truncated: false,
-                    note: None,
-                });
+            let view = |body: &Option<String>| {
+                let bytes = body.as_deref().unwrap_or_default().as_bytes();
+                (bytes.len(), view_body(bytes, self.body_limit))
+            };
+            let (req_bytes, req) = view(&item.req_body);
+            let (resp_bytes, resp) = view(&item.resp_body);
             let mut note = item.note;
             for (prefix, view) in [("请求体", &req), ("响应体", &resp)] {
                 if let Some(extra) = view.note.as_ref() {
@@ -335,8 +311,6 @@ impl Capture {
                     });
                 }
             }
-            let req_bytes = item.req_body.as_ref().map(|b| b.len()).unwrap_or(0);
-            let resp_bytes = item.resp_body.as_ref().map(|b| b.len()).unwrap_or(0);
             let mut inner = self.lock();
             let seq = inner.next_seq;
             inner.next_seq = inner.next_seq.saturating_add(1);
@@ -344,7 +318,11 @@ impl Capture {
                 summary: CaptureSummary {
                     seq,
                     cursor: 0,
-                    source: item.source,
+                    source: if item.source.trim().is_empty() {
+                        default_source.to_owned()
+                    } else {
+                        item.source
+                    },
                     at_ms: item.at_ms.unwrap_or_else(now_ms),
                     method: item.method,
                     path: item.path,

@@ -217,14 +217,8 @@ impl Model<'_> {
         }
         let mut staff_rooms = 0;
         let mut materials = BTreeMap::<String, i64>::new();
-        let balances = |s: &mut PlayerState| {
-            [
-                s.get_i64(&["status", "gold"]).unwrap_or_default(),
-                self.experience(s),
-                orundum::balance(s),
-            ]
-        };
-        let initial = balances(&mut state);
+        let initial = self.balances(&mut state)?;
+        let mut balances = initial;
         for step in plan.steps.iter() {
             let shift = step.shift;
             let index = stats.shifts + 1;
@@ -238,7 +232,6 @@ impl Model<'_> {
                 "shift {index}: offline settlement"
             );
             let mut changed = BTreeSet::new();
-            let before = balances(&mut state);
             let inputs = self
                 .options
                 .orundum
@@ -334,10 +327,11 @@ impl Model<'_> {
                     costs.insert(id, cost);
                 }
             }
+            let before = balances;
+            balances = self.balances(&mut state)?;
             if let Some(detail) = &step.details {
-                let after = balances(&mut state);
                 ensure!(
-                    (0..3).all(|i| after[i].saturating_sub(before[i])
+                    (0..3).all(|i| balances[i].saturating_sub(before[i])
                         == [detail.net_lmd, detail.net_exp, detail.net_orundum][i])
                         && detail.gold_bars == state.inventory_count(GOLD_BAR)
                         && detail.drones_spent == used
@@ -349,9 +343,8 @@ impl Model<'_> {
             }
             stats.shifts += 1;
         }
-        let final_balances = balances(&mut state);
         ensure!(
-            (0..3).all(|i| final_balances[i].saturating_sub(initial[i])
+            (0..3).all(|i| balances[i].saturating_sub(initial[i])
                 == [plan.lmd, plan.exp, plan.orundum][i])
                 && state.inventory_count(GOLD_BAR) == plan.bars
                 && stats.deliveries == plan.orders

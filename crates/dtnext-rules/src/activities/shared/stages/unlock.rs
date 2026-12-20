@@ -1,5 +1,6 @@
 //! 活动开放与解锁链补建。开战准入和自动补建有各自的例外，不能直接互换。
 
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{UnlockIndex, DUNGEON};
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
 
@@ -25,23 +26,11 @@ pub(crate) fn scan_unlock_chain(
         if !can_unlock(state, package, stage_id, now, in_year5_chapter) {
             continue;
         }
-        if conditions.is_empty() {
-            continue;
-        }
-        let mut passed = true;
-        for (prerequisite, need) in conditions {
-            if in_year5_chapter && year5::lift_prerequisite(package, now, prerequisite) {
-                continue;
-            }
-            let saved = state
-                .get_i64(&[DUNGEON, "stages", prerequisite.as_str(), "state"])
-                .unwrap_or(0);
-            let anchor_hit = prerequisite == anchor_stage && anchor_state >= *need;
-            if saved < *need && !anchor_hit {
-                passed = false;
-                break;
-            }
-        }
+        let passed = conditions.iter().all(|(prerequisite, need)| {
+            (in_year5_chapter && year5::lift_prerequisite(package, now, prerequisite))
+                || (prerequisite == anchor_stage && anchor_state >= *need)
+                || stage_state(state, prerequisite) >= *need
+        });
         if !passed {
             continue;
         }

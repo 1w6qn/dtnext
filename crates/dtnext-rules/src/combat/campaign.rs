@@ -1,6 +1,7 @@
 // BreakFeeAdd 提高周上限，不计入当周合成玉收益。训练场景不产出合成玉。
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
@@ -528,10 +529,7 @@ fn check_campaign_unlock(
     for field in fields {
         let required_stage = constants.str(field).unwrap_or("");
         if required_stage.is_empty()
-            || state
-                .get_i64(&["dungeon", "stages", required_stage, "state"])
-                .unwrap_or(0)
-                < 2
+            || !stage_cleared(state, required_stage)
         {
             return Err(RuleError::bad_request("剿灭前置主线尚未通关"));
         }

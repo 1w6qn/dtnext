@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE, UNIEQUIP_TABLE};
 use dtnext_state::PlayerState;
 
@@ -83,10 +84,8 @@ impl Capabilities {
             upgraded_module,
             furniture: state.object_keys(&["building", "furniture"]).is_some_and(|keys| !keys.is_empty()),
             credit: state.get_i64(&["status", "socialPoint"]).is_some() && rooms.get("DORMITORY").is_some(),
-            mainline: state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
-                .is_some_and(|state| state >= 2),
-            episode_ten: state.get_i64(&["dungeon", "stages", "main_10-01", "state"])
-                .is_some_and(|state| state >= 2),
+            mainline: stage_cleared(state, "main_01-10"),
+            episode_ten: stage_cleared(state, "main_10-01"),
             rooms,
         }
     }
@@ -170,9 +169,7 @@ fn published_mode_entries(state: &mut PlayerState, package: &Package, now: i64) 
     let released = |value: Option<i64>| value.is_some_and(|start| start > 0 && start <= now);
     let rogue_unlocked = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
         .and_then(|root| root.table("Constant")?.str("RogueSystemUnlockStage"))
-        .is_some_and(|stage| {
-            state.get_i64(&["dungeon", "stages", stage, "state"]).is_some_and(|rank| rank >= 2)
-        });
+        .is_some_and(|stage| stage_cleared(state, stage));
     if rogue_unlocked {
         for topic in package.keys(RLV2_TABLE, "Topics").unwrap_or_default() {
             let Some(number) = topic.strip_prefix("rogue_").filter(|n| {

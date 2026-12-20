@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -291,12 +292,7 @@ impl RecalRuneTables {
         if now < season.start_ts {
             return Err(RuleError::bad_request("全息作战矩阵批次尚未开放"));
         }
-        if !self.unlock_level_ids.iter().any(|id| {
-            state
-                .get_i64(&["dungeon", "stages", id, "state"])
-                .unwrap_or_default()
-                >= 2
-        }) {
+        if !self.unlock_level_ids.iter().any(|id| stage_cleared(state, id)) {
             return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
         }
         Ok(season)

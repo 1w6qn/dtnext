@@ -443,6 +443,14 @@ impl WalWriter {
         Ok(())
     }
 
+    pub fn segment_bytes(&self) -> Result<u64> {
+        let mut bytes = self.path.metadata()?.len();
+        for (_, path) in &self.previous {
+            bytes += path.metadata()?.len();
+        }
+        Ok(bytes)
+    }
+
     pub fn seq(&self) -> u64 {
         self.seq
     }

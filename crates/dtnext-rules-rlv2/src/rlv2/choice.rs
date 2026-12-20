@@ -678,8 +678,8 @@ fn grant_choice_item(
         item["id"] = json!(variant);
     }
     if theme == super::sami_story::THEME {
-        if let (Some((_, node)), Some(id), Some(count)) = (cursor_node(current), item["id"].as_str(), item["count"].as_i64()) {
-            item["count"] = json!(super::sami_totem::scale_node_reward(pkg, &node, id, count));
+        if let (Some(CursorNode { node, .. }), Some(id), Some(count)) = (cursor_node(current), item["id"].as_str(), item["count"].as_i64()) {
+            item["count"] = json!(super::sami_totem::scale_node_reward(pkg, node, id, count));
         }
     }
     let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
@@ -814,7 +814,7 @@ fn portal_scene_destination(
     current: &Value,
     choice: &str,
 ) -> Option<(String, i64)> {
-    let (_, node) = cursor_node(current)?;
+    let node = cursor_node(current)?.node;
     if node.get("type").and_then(Value::as_i64) != Some(EV_PORTAL) {
         return None;
     }
@@ -858,50 +858,24 @@ fn incident_battle_stage(
     }
 }
 
-pub(super) fn cursor_node_with_index(
-    current: &Value,
-) -> Option<(String, String, i64, i64, i64, Value)> {
-    let player = current.get("player")?;
-    let cursor = player.get("cursor")?;
-    let zone = cursor.get("zone").and_then(Value::as_i64)?;
-    let position = cursor.get("position")?;
-    let x = position.get("x").and_then(Value::as_i64)?;
-    let y = position.get("y").and_then(Value::as_i64)?;
-    let zone_key = zone.to_string();
-    let nodes = current
-        .get("map")?
-        .get("zones")?
-        .get(&zone_key)?
-        .get("nodes")?
-        .as_object()?;
-    for (index, node) in nodes {
-        if node_position_is(node, x, y) {
-            return Some((zone_key.clone(), index.clone(), zone, x, y, node.clone()));
-        }
-    }
-    None
+pub(super) struct CursorNode<'a> {
+    pub zone_key: String,
+    pub index: String,
+    pub zone: i64,
+    pub x: i64,
+    pub y: i64,
+    pub node: &'a Value,
 }
 
-pub(super) fn cursor_node(current: &Value) -> Option<(String, Value)> {
-    let player = current.get("player")?;
-    let cursor = player.get("cursor")?;
-    let zone = cursor.get("zone").and_then(Value::as_i64)?;
-    let position = cursor.get("position")?;
-    let x = position.get("x").and_then(Value::as_i64)?;
-    let y = position.get("y").and_then(Value::as_i64)?;
+pub(super) fn cursor_node(current: &Value) -> Option<CursorNode<'_>> {
+    let cursor = &current["player"]["cursor"];
+    let zone = cursor["zone"].as_i64()?;
+    let x = cursor["position"]["x"].as_i64()?;
+    let y = cursor["position"]["y"].as_i64()?;
     let zone_key = zone.to_string();
-    let nodes = current
-        .get("map")?
-        .get("zones")?
-        .get(&zone_key)?
-        .get("nodes")?
-        .as_object()?;
-    for (_, node) in nodes {
-        if node_position_is(node, x, y) {
-            return Some((zone_key.clone(), node.clone()));
-        }
-    }
-    None
+    let nodes = current["map"]["zones"][&zone_key]["nodes"].as_object()?;
+    let (index, node) = nodes.iter().find(|(_, node)| node_position_is(node, x, y))?;
+    Some(CursorNode { zone_key, index: index.clone(), zone, x, y, node })
 }
 
 pub(super) fn merge_generated_zones(map: &mut Value, generated: &Value) {
@@ -1042,58 +1016,36 @@ fn advance_after_exit(
         }
         return Ok(unchanged);
     }
-    let Some((zone_key, node)) = cursor_node(current) else {
+    let Some(CursorNode { zone_key, index, zone, x: cursor_x, node, .. }) = cursor_node(current) else {
         return Ok(unchanged);
     };
+    let node_type = node["type"].as_i64();
+    let beaten_boss = node_type == Some(4) && node["zone_end"] == true;
     if theme == super::sarkaz_mechanics::THEME {
-        if let Some((_, index, zone, ..)) = cursor_node_with_index(current) {
-            if let Some(pushes) = super::sarkaz_rescue::enter_after_node(
-                state, pkg, detail, current, player, zone, &index, now,
-            )? {
-                unchanged.pushes = pushes;
-                unchanged.map_changed = true;
-                return Ok(unchanged);
-            }
-            unchanged.pushes = super::sarkaz_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
+        if let Some(pushes) = super::sarkaz_rescue::enter_after_node(
+            state, pkg, detail, current, player, zone, &index, now,
+        )? {
+            unchanged.pushes = pushes;
+            unchanged.map_changed = true;
+            return Ok(unchanged);
         }
+        unchanged.pushes = super::sarkaz_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
     }
-    let cursor_x = node
-        .get("pos")
-        .and_then(|pos| pos.get("x"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let last_column = current
-        .get("map")
-        .and_then(|map| map.get("zones"))
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("nodes"))
-        .and_then(Value::as_object)
-        .map(|nodes| {
-            nodes
-                .values()
-                .filter_map(|node| {
-                    node.get("pos")
-                        .and_then(|pos| pos.get("x"))
-                        .and_then(Value::as_i64)
-                })
-                .max()
-                .unwrap_or(cursor_x)
-        })
+    let last_column = current["map"]["zones"][&zone_key]["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter_map(|node| node["pos"]["x"].as_i64())
+        .max()
         .unwrap_or(cursor_x);
-    let zone = player
-        .get("cursor")
-        .and_then(|cursor| cursor.get("zone"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let zone = player["cursor"]["zone"].as_i64()
+        .ok_or_else(|| RuleError::internal("离开节点时玩家游标缺少区域编号"))?;
     let mut chased = false;
     if theme == "rogue_6" {
         if super::portal::in_grid_portal(state, zone) {
             return Ok(unchanged);
         }
         chased = super::blackstream_mechanics::take_hunt_clear(state, zone)?;
-        let node_type = node.get("type").and_then(Value::as_i64);
-        let beaten_boss =
-            node_type == Some(4) && node.get("zone_end").and_then(Value::as_bool) == Some(true);
         if !quiet_room && !chased && !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
             return Ok(unchanged);
         }
@@ -1159,7 +1111,7 @@ fn advance_after_exit(
     if theme == "rogue_6" {
         let remain = current.pointer("/module/gridZone/stepRemain").and_then(Value::as_i64).unwrap_or(0).max(0);
         let unlocked = super::development::run_unlocked(state);
-        if !chased && matches!(node["type"].as_i64(), Some(8_388_608 | 16_777_216))
+        if !chased && matches!(node_type, Some(8_388_608 | 16_777_216))
             && super::development::difficulty_active(pkg, current, unlocked.as_ref(), super::development::VIVIPAROUS)
         {
             add_hp(player, "max", 2);
@@ -1169,7 +1121,7 @@ fn advance_after_exit(
             0
         } else if chased {
             -1
-        } else if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
+        } else if node_type == Some(16_777_216) {
             remain
         } else {
             let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
@@ -1497,7 +1449,7 @@ fn select_choice_inner(
         && scene["id"].as_str().is_some_and(super::phantom_endings::route_scene);
     let is_incident = event_type == "SCENE"
         && (phantom_route
-            || cursor_node(&current).is_some_and(|(_, node)| node["type"] == event_kind::INCIDENT));
+            || cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == event_kind::INCIDENT));
     let Some(choices) = scene.get("choices").and_then(Value::as_object) else {
         return Err(RuleError::bad_request("当前场景没有可选选项"));
     };
@@ -1693,7 +1645,7 @@ fn select_choice_inner(
     };
     let grid_scene = theme == "rogue_6" && event_type == "SCENE";
     let duel_scene = grid_scene
-        && cursor_node(&current).is_some_and(|(_, node)| node["type"] == 262_144);
+        && cursor_node(&current).is_some_and(|cursor| cursor.node["type"] == 262_144);
     if grid_scene && !duel_scene {
         super::portal::resolve_scene_node(&mut current);
     }
@@ -1714,7 +1666,7 @@ fn select_choice_inner(
         additional_rewards.clear();
     }
     let phantom_node = if theme == "rogue_1" {
-        cursor_node(&current).and_then(|(_, node)| node["type"].as_i64()).unwrap_or(0)
+        cursor_node(&current).and_then(|cursor| cursor.node["type"].as_i64()).unwrap_or(0)
     } else {
         0
     };
@@ -2106,7 +2058,7 @@ fn select_choice_inner(
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
             } else if let Some(target) = hidden_target.as_deref() {
-                if let Some((_, index, zone, ..)) = cursor_node_with_index(&current) {
+                if let Some(CursorNode { index, zone, .. }) = cursor_node(&current) {
                     push_messages.extend(super::sarkaz_era::on_node_leave(
                         state, pkg, &mut current, now, zone, &index, target != "zone_portal_travel_1",
                     )?);
@@ -2311,14 +2263,14 @@ fn select_choice_inner(
                     if !stage_exists(&detail, &stage) {
                         return Err(RuleError::internal("萨米遭遇战关卡不在内容包中"));
                     }
-                    let (zone, node, ..) = cursor_node_with_index(&current)
+                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
                         .ok_or_else(|| RuleError::bad_request("萨米遭遇战缺少节点"))?;
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 }
                 if terminal_battle {
-                    let (zone, node, ..) = cursor_node_with_index(&current)
-                        .filter(|(zone, _, _, _, _, _)| current["map"]["zones"][zone]["id"] == super::sarkaz_rescue::TERMINAL_ZONE)
+                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
+                        .filter(|cursor| current["map"]["zones"][&cursor.zone_key]["id"] == super::sarkaz_rescue::TERMINAL_ZONE)
                         .ok_or_else(|| RuleError::bad_request("当前不在败北断章"))?;
                     let stage = super::sarkaz_rescue::TERMINAL_STAGE;
                     if !stage_exists(&detail, stage) {
@@ -2331,14 +2283,14 @@ fn select_choice_inner(
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("遭遇战关卡不在内容包中"));
                     }
-                    let (zone, node, ..) = cursor_node_with_index(&current)
+                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
                         .ok_or_else(|| RuleError::bad_request("遭遇战节点位置缺失"))?;
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
                 }
                 if let Some(stage) = duel_stage {
-                    let (zone, node, _, _, _, map_node) = cursor_node_with_index(&current)
-                        .filter(|(_, _, _, _, _, node)| node["type"].as_i64() == Some(262_144))
+                    let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(&current)
+                        .filter(|cursor| cursor.node["type"].as_i64() == Some(262_144))
                         .ok_or_else(|| RuleError::bad_request("当前不在狭路相逢节点"))?;
                     if map_node["stage"].as_str() != Some(stage) {
                         current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
@@ -2349,8 +2301,8 @@ fn select_choice_inner(
                     .then(|| super::phantom_endings::event_battle(choice, now, &event_index))
                     .flatten()
                 {
-                    let (zone, node, ..) = cursor_node_with_index(&current)
-                        .filter(|(_, _, _, _, _, node)| node["type"].as_i64() == Some(32))
+                    let CursorNode { zone_key: zone, index: node, .. } = cursor_node(&current)
+                        .filter(|cursor| cursor.node["type"].as_i64() == Some(32))
                         .ok_or_else(|| RuleError::bad_request("当前不在傀影事件节点"))?;
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("傀影事件关卡不在内容包中"));
@@ -2362,10 +2314,10 @@ fn select_choice_inner(
                     && jiyuan_stage.is_none()
                 {
                     // 黑流树海的场景使用 e_N 编号，是否位于不期而遇节点由游标确定。
-                    if let (Some(stage), Some((zone, node, ..))) = (
+                    if let (Some(stage), Some(CursorNode { zone_key: zone, index: node, .. })) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),
-                        cursor_node_with_index(&current)
-                            .filter(|(_, _, _, _, _, node)| is_incident || node["type"].as_i64() == Some(32)),
+                        cursor_node(&current)
+                            .filter(|cursor| is_incident || cursor.node["type"].as_i64() == Some(32)),
                     ) {
                         current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                         map_changed = true;

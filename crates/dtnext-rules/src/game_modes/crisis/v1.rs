@@ -1,3 +1,4 @@
+use dtnext_rules_core::activity::stage_cleared;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -50,11 +51,7 @@ fn check_season(requested: &str, current: &str) -> Result<(), RuleError> {
 }
 
 pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
-    if state
-        .get_i64(&["dungeon", "stages", "main_02-10", "state"])
-        .unwrap_or(0)
-        < 2
-    {
+    if !stage_cleared(state, "main_02-10") {
         return Err(RuleError::bad_request("危机合约 V1 需要先通关主线 2-10"));
     }
     Ok(())

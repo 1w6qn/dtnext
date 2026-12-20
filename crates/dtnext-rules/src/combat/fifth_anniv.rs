@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
@@ -96,9 +97,7 @@ fn late_claim(state: &mut PlayerState, package: &Package, now: i64, command: &Co
             row.i64("EndTime").is_some_and(|end| now > end)
                 && row.i64("RewardEndTime").is_some_and(|end| now <= end)
         })
-        && state
-            .get_i64(&["dungeon", "stages", year5::LIMITED_ENTRY, "state"])
-            .is_some_and(|rank| rank >= 2)
+        && stage_cleared(state, year5::LIMITED_ENTRY)
 }
 
 pub(crate) fn on_battle_clear(
@@ -197,9 +196,7 @@ fn refresh_hidden_story(
                     return Err(RuleError::internal("慈悲遗愿的剧情条件无效"));
                 };
                 let read = i64::from(
-                    state
-                        .get_i64(&["dungeon", "stages", stage, "state"])
-                        .is_some_and(|rank| rank >= 2)
+                    stage_cleared(state, stage)
                         || prev.and_then(|pair| pair.get(0)).and_then(Value::as_i64) == Some(1),
                 );
                 *slot = json!([read, target]);
@@ -212,9 +209,7 @@ fn refresh_hidden_story(
     progress.insert("type".into(), json!("STAGE"));
     progress.insert("val".into(), Value::Array(values));
     let stage_path = ["dungeon", "stages", EG6];
-    let watched = state
-        .get_i64(&["dungeon", "stages", EG6, "state"])
-        .is_some_and(|rank| rank >= 2);
+    let watched = stage_cleared(state, EG6);
     let unlocked = progress.get("fts").and_then(Value::as_i64).unwrap_or(-1);
     if (ready || watched) && unlocked <= 0 {
         progress.insert("fts".into(), json!(now));

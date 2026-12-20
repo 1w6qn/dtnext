@@ -1,3 +1,4 @@
+use dtnext_rules_core::activity::stage_cleared;
 use super::*;
 use serde::Deserialize;
 
@@ -300,10 +301,7 @@ fn refresh_runes(season: &mut Value, details: &Value, map_id: &str, schedule: &S
 }
 
 fn unlocked(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", "main_02-10", "state"])
-        .unwrap_or_default()
-        >= 2
+    stage_cleared(state, "main_02-10")
 }
 
 pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> Vec<(String,String,String,Vec<String>)> {

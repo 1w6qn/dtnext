@@ -1,3 +1,5 @@
+use dtnext_rules_core::activity::stage_cleared;
+use dtnext_rules_core::mission::stage_complete_times;
 use dtnext_rules_core::tables::{RLV2_TABLE, SPECIAL_OPERATOR_TABLE};
 use super::*;
 
@@ -14,13 +16,7 @@ pub(super) fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Pac
     let Some(stage_id) = weekly_board_stage(pkg) else {
         return true;
     };
-    let stage_state = state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0);
-    let times = state
-        .get_i64(&["dungeon", "stages", stage_id, "completeTimes"])
-        .unwrap_or(0);
-    times > 0 || stage_state >= 2
+    stage_cleared(state, stage_id) || stage_complete_times(state, stage_id) > 0
 }
 
 struct SpecialOperatorIds(HashSet<String>);

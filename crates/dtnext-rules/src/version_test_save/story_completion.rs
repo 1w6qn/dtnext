@@ -1,4 +1,5 @@
 use dtnext_data::Package;
+use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_state::PlayerState;
 
 use crate::{
@@ -67,7 +68,7 @@ fn settle_mainline_archives(
                 story.list("RequiredStages").is_some_and(|stages| {
                     let count = stages.records().filter(|stage| {
                         let Some(id) = stage.str("StageId") else { return false; };
-                        let clear = state.get_i64(&["dungeon", "stages", id, "state"]).unwrap_or(0);
+                        let clear = stage_state(state, id);
                         clear >= 2 && clear >= stage.i64("MinState").unwrap_or(0)
                             && clear <= stage.i64("MaxState").unwrap_or(0)
                     }).count();
@@ -75,8 +76,7 @@ fn settle_mainline_archives(
                 })
             } else {
                 story.str("StoryTxt").is_some_and(|script| script.starts_with("obt/guide/beg/"))
-                    && state.get_i64(&["dungeon", "stages", "main_00-01", "state"])
-                        .is_some_and(|clear| clear >= 2)
+                    && stage_cleared(state, "main_00-01")
             };
             if eligible {
                 story_review::read_template_archive_once(state, package, now, group, id)?;

@@ -1,4 +1,5 @@
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_state::PlayerState;
@@ -109,11 +110,7 @@ pub fn prepare_unlock(
             return Err(RuleError::bad_request("前置关卡迷雾尚未解锁"));
         }
     }
-    if state
-        .get_i64(&["dungeon", "stages", prerequisite, "state"])
-        .unwrap_or(0)
-        < 2
-    {
+    if !stage_cleared(state, prerequisite) {
         return Err(RuleError::bad_request("迷雾关卡的前置关卡尚未通关"));
     }
 

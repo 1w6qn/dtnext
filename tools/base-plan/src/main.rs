@@ -1,6 +1,7 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::planner::{proof, Options};
@@ -363,8 +364,8 @@ fn main_inner() -> Result<()> {
     } else {
         load_snapshot(&args)?
     };
-    let bytes = serde_json::to_vec(&user)?;
-    let state = PlayerState::from_save_json(&bytes).context("load player state")?;
+    let bytes = Arc::new(serde_json::to_vec(&user)?);
+    let state = PlayerState::from_save_shared(Arc::clone(&bytes)).context("load player state")?;
     let dir = args
         .package
         .as_deref()
@@ -375,7 +376,7 @@ fn main_inner() -> Result<()> {
         ensure!(hash.as_str() == Some(package.content_hash.as_str()), "本机服务与所选资源版本不一致，请切换到正在使用的资源");
     }
     let mut resumed = None;
-    let input_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes));
+    let input_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes.as_slice()));
     let mut report = if args.compare.is_empty() {
         let mut options = match &verification {
             Some(report) => report.configuration.clone(),

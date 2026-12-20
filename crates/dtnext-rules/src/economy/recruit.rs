@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
@@ -669,11 +670,7 @@ fn check_recruit_slot_unlock(
 ) -> Result<(), RuleError> {
     match gate {
         slot_rules::Gate::StagePassed { id } => {
-            if state
-                .get_i64(&["dungeon", "stages", id, "state"])
-                .unwrap_or(0)
-                <= dtnext_rules_core::stage::FAIL_STATE
-            {
+            if !stage_cleared(state, id) {
                 let code = package.record(STAGE_TABLE, STAGES_CONTAINER, id)
                     .and_then(|stage| stage.str("Code"))
                     .unwrap_or(id);

@@ -1,3 +1,4 @@
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -52,10 +53,7 @@ impl Economy {
 }
 
 fn gate_passed(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {

@@ -1,16 +1,15 @@
-use std::collections::BTreeMap;
-
+use super::lobby::{Lobby::V3, Request};
 use dtnext_contract::request;
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_shard::ShardResult;
 use dtnext_shard::player_ops::multiplay::MultiplayV3;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
 use crate::multiplay_v3::BattleStart;
 use crate::server::PostContext;
 use crate::server::{
-    bad_request, json_ok, json_value, send_to_shard, service_unavailable, shard_reply, social,
+    bad_request, json_ok, send_to_shard, shard_reply, social,
 };
 use crate::state::ServerState;
 
@@ -158,28 +157,28 @@ pub(crate) async fn create_team(
     ctx: PostContext<'_>,
     request: request::ActMultiV3CreateTeamRequest,
 ) -> PlayerResponse {
-    lobby(&ctx, &request.activity_id, LobbyRequest::Create).await
+    V3.handle(&ctx, &request.activity_id, Request::Create).await
 }
 
 pub(crate) async fn join_team(
     ctx: PostContext<'_>,
     request: request::ActMultiV3JoinTeamRequest,
 ) -> PlayerResponse {
-    lobby(&ctx, &request.activity_id, LobbyRequest::Join(request.team_id)).await
+    V3.handle(&ctx, &request.activity_id, Request::Join(request.team_id)).await
 }
 
 pub(crate) async fn start_match(
     ctx: PostContext<'_>,
     request: request::ActMultiV3StartMatchRequest,
 ) -> PlayerResponse {
-    lobby(&ctx, &request.activity_id, LobbyRequest::Match(request.option)).await
+    V3.handle(&ctx, &request.activity_id, Request::Match(request.option)).await
 }
 
 pub(crate) async fn query_match(
     ctx: PostContext<'_>,
     request: request::ActMultiV3QueryMatchRequest,
 ) -> PlayerResponse {
-    lobby(&ctx, &request.activity_id, LobbyRequest::Query(request.need_leave == Some(1))).await
+    V3.handle(&ctx, &request.activity_id, Request::Query(request.need_leave == Some(1))).await
 }
 
 pub(crate) async fn battle_start(
@@ -315,90 +314,6 @@ async fn command(
     .await
 }
 
-async fn command_json(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    action: Action,
-    args: Value,
-) -> Result<Map<String, Value>, PlayerResponse> {
-    let result = command(state, uid, now, action, args).await;
-    super::decode_reply(result, Some("无效的促融共竞分片响应"))
-}
-
-pub(super) enum LobbyRequest {
-    Create,
-    Join(String),
-    Match(Value),
-    Query(bool),
-}
-
-impl LobbyRequest {
-    pub(super) fn shard_args(&self, activity: &str) -> Value {
-        match self {
-            Self::Match(option) => json!({"activityId": activity, "option": option}),
-            _ => json!({"activityId": activity}),
-        }
-    }
-}
-
-async fn lobby(ctx: &PostContext<'_>, activity: &str, request: LobbyRequest) -> PlayerResponse {
-    let state = ctx.state.as_ref();
-    let uid = ctx.uid.as_str();
-    let now = ctx.clock.server_time_seconds();
-    let action = match request {
-        LobbyRequest::Create => Action::CreateTeam,
-        LobbyRequest::Join(_) => Action::JoinTeam,
-        LobbyRequest::Match(_) => Action::StartMatch,
-        LobbyRequest::Query(_) => Action::QueryMatch,
-    };
-    let gateway = &state.multiplay_v3;
-    let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
-        let Some(address) = gateway.address(ctx.host) else {
-            return service_unavailable();
-        };
-        address
-    } else {
-        String::new()
-    };
-
-    let mut fields = match command_json(state, uid, now, action, request.shard_args(activity)).await {
-        Ok(fields) => fields,
-        Err(response) => return response,
-    };
-    let rejection = fields
-        .get("result")
-        .and_then(Value::as_i64)
-        .filter(|code| *code != 0);
-    let mut packet = if let Some(result) = rejection {
-        json!({"result": result, "team": null})
-    } else if let LobbyRequest::Query(leave) = request {
-        gateway.query(uid, activity, leave)
-    } else {
-        let Some(profile) = fields.remove("profile") else {
-            return service_unavailable();
-        };
-        let Some(stages) = fields.remove("stages").and_then(|stages| {
-            serde_json::from_value::<BTreeMap<String, Vec<String>>>(stages).ok()
-        }) else {
-            return service_unavailable();
-        };
-        match request {
-            LobbyRequest::Join(team) => gateway.join(uid, activity, &team, profile, stages),
-            LobbyRequest::Create => gateway.create(uid, activity, address, profile, stages),
-            LobbyRequest::Match(option) => gateway.queue(uid, activity, address, profile, stages, &option),
-            LobbyRequest::Query(_) => unreachable!(),
-        }
-    };
-
-    fields.retain(|key, _| matches!(key.as_str(), "playerDataDelta" | "pushMessage"));
-    fields.insert("result".into(), packet["result"].take());
-    if action != Action::StartMatch {
-        fields.insert("team".into(), packet["team"].take());
-    }
-    json_value(Value::Object(fields))
-}
-
 pub(super) async fn refresh_invites(
     state: &ServerState,
     uid: &str,
@@ -438,8 +353,13 @@ pub(super) async fn send_invite(
         return result(2);
     }
     let args = json!({"activityId": activity, "fromUid": uid, "teamId": team_id});
-    match command_json(state, target, now, Action::InviteReceive, args).await {
-        Ok(fields) => result(fields.get("result").and_then(Value::as_i64).unwrap_or(3)),
+    #[derive(serde::Deserialize)]
+    struct InviteReply {
+        result: i64,
+    }
+    let out = command(state, target, now, Action::InviteReceive, args).await;
+    match super::decode_reply::<InviteReply>(out, Some("invalid invite reply")) {
+        Ok(reply) => result(reply.result),
         Err(response) => response,
     }
 }

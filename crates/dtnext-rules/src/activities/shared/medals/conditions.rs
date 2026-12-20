@@ -1,3 +1,4 @@
+use dtnext_rules_core::activity::stage_state;
 use super::*;
 
 impl Editions<'_> {
@@ -297,12 +298,7 @@ impl Editions<'_> {
                 }
                 let progress = wanted
                     .iter()
-                    .filter(|id| {
-                        state
-                            .get_i64(&["dungeon", "stages", id.as_str(), "state"])
-                            .unwrap_or(0)
-                            >= gate
-                    })
+                    .filter(|id| stage_state(state, id) >= gate)
                     .count() as i64;
                 Some((progress, wanted.len() as i64))
             }

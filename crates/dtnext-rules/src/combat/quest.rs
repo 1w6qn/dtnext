@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM, RewardBundle};
 use dtnext_rules_core::squad::{parse_slots, slot_json, SquadSlot};
 use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ACTIVITY_TABLE};
@@ -142,10 +143,7 @@ pub fn unlock_hide_stage(
     if show_stage.is_empty()
         || crate::act19side::stage_open(package, stage_id, now) == Some(false)
         || !crate::act19side::player_stage_open(state, package, show_stage, now)
-        || state
-            .get_i64(&["dungeon", "stages", show_stage, "state"])
-            .unwrap_or(0)
-            < 2
+        || !stage_cleared(state, show_stage)
     {
         return Err(RuleError::bad_request("隐藏关入口尚未开放"));
     }
@@ -312,9 +310,7 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     }
-    let current = state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0);
+    let current = stage_state(state, stage_id);
     if current == 3 {
         let changed = crate::mainss::record_special_story(state, package, stage_id, now)?;
         return Ok(FinishStoryOutcome { changed, ..Default::default() });
@@ -490,11 +486,7 @@ pub(crate) fn record_zone_mission(
 }
 
 fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_id: &str) -> bool {
-    if state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
-        < 2
-    {
+    if !stage_cleared(state, stage_id) {
         return false;
     }
     let Some(meta) = package

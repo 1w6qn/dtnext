@@ -1,0 +1,102 @@
+use std::collections::BTreeMap;
+
+use dtnext_rules::{multiplay_v3::Action as V3, multiplay_verify2::Action as Verify2};
+use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
+use serde_json::{Map, Value, json};
+
+use crate::bindings::PlayerResponse;
+use crate::multiplay_v3::MatchOptions;
+use crate::server::{PostContext, json_value, send_to_shard, service_unavailable};
+
+pub(super) enum Lobby {
+    V3,
+    Verify2,
+}
+
+pub(super) enum Request {
+    Create,
+    Join(String),
+    Match(Value),
+    Query(bool),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LobbyReply {
+    result: i64,
+    profile: Option<Value>,
+    stages: Option<BTreeMap<String, Vec<String>>>,
+    match_options: Option<MatchOptions>,
+    player_data_delta: Option<Value>,
+    push_message: Option<Value>,
+}
+
+enum Destination {
+    Create(String),
+    Join(String),
+    Match(String),
+    Query(bool),
+}
+
+impl Lobby {
+    pub(super) async fn handle(
+        self, ctx: &PostContext<'_>, activity: &str, request: Request,
+    ) -> PlayerResponse {
+        let state = ctx.state.as_ref();
+        let uid = ctx.uid.as_str();
+        let now = ctx.clock.server_time_seconds();
+        let gateway = &state.multiplay_v3;
+        let mut args = json!({"activityId": activity});
+        let (v3, verify2, destination) = match request {
+            Request::Create => {
+                let Some(host) = gateway.address(ctx.host) else { return service_unavailable() };
+                (V3::CreateTeam, Verify2::CreateTeam, Destination::Create(host))
+            }
+            Request::Join(team) => (V3::JoinTeam, Verify2::JoinTeam, Destination::Join(team)),
+            Request::Match(option) => {
+                let Some(host) = gateway.address(ctx.host) else { return service_unavailable() };
+                args["option"] = option;
+                (V3::StartMatch, Verify2::StartMatch, Destination::Match(host))
+            }
+            Request::Query(leave) => (V3::QueryMatch, Verify2::QueryMatch, Destination::Query(leave)),
+        };
+        let out = match self {
+            Self::V3 => send_to_shard(state, uid, now, MultiplayV3 { action: v3, args }).await,
+            Self::Verify2 => send_to_shard(state, uid, now, MultiplayVerify2 { action: verify2, args }).await,
+        };
+        let reply: LobbyReply = match super::decode_reply(out, Some("invalid lobby reply")) {
+            Ok(reply) => reply,
+            Err(response) => return response,
+        };
+        let mut response = Map::new();
+        if !matches!((&self, &destination), (Self::Verify2, Destination::Query(_))) {
+            let Some(delta) = reply.player_data_delta else { return service_unavailable() };
+            response.insert("playerDataDelta".into(), delta);
+        }
+        if let Some(messages) = reply.push_message {
+            response.insert("pushMessage".into(), messages);
+        }
+        let mut packet = if reply.result != 0 {
+            json!({"result": reply.result, "team": null})
+        } else {
+            match (destination, reply.profile, reply.stages, reply.match_options) {
+                (Destination::Query(leave), ..) => gateway.query(uid, activity, leave),
+                (Destination::Join(team), Some(profile), Some(stages), _) => {
+                    gateway.join(uid, activity, &team, profile, stages)
+                }
+                (Destination::Create(host), Some(profile), Some(stages), _) => {
+                    gateway.create(uid, activity, host, profile, stages)
+                }
+                (Destination::Match(host), Some(profile), Some(stages), Some(options)) => {
+                    gateway.queue(uid, activity, host, profile, stages, options)
+                }
+                _ => return service_unavailable(),
+            }
+        };
+        response.insert("result".into(), packet["result"].take());
+        if !matches!(v3, V3::StartMatch) {
+            response.insert("team".into(), packet["team"].take());
+        }
+        json_value(Value::Object(response))
+    }
+}

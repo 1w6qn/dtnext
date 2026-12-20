@@ -1,5 +1,6 @@
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
@@ -9,7 +10,7 @@ use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stag
 use crate::RuleError;
 
 use super::{
-    cleared, content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
+    content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
     SECOND_BATTLE, SHOP_ID,
 };
 
@@ -43,7 +44,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    cleared(state, MAIN_STAGE)
+    stage_cleared(state, MAIN_STAGE)
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {

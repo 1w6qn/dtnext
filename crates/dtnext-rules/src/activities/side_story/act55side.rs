@@ -5,6 +5,7 @@ mod drops;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
+use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
@@ -149,9 +150,7 @@ fn refresh_activity(
     let base = ["activity", TYPE, id];
     state.set_if_missing_or_null(&base, || json!({}))?;
     let was_open = state.get(&["activity", TYPE, id, "outerOpen"]) == Some(Value::Bool(true));
-    let entry_completed = state
-        .get_i64(&["dungeon", "stages", &activity.entry_stage, "state"])
-        .is_some_and(|rank| rank >= COMPLETE_STATE);
+    let entry_completed = stage_state(state, &activity.entry_stage) >= COMPLETE_STATE;
     let open = was_open || (entered(state) && entry_completed);
     let mut unlocks = Unlocks {
         activity_id: id.clone(),

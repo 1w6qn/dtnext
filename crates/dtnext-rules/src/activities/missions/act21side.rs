@@ -11,7 +11,7 @@ pub(crate) struct SiracusanoBattle<'a> {
 }
 
 pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
-    stage_state(state, "main_01-10") >= 2
+    stage_cleared(state, "main_01-10")
 }
 
 pub fn refresh_siracusano(

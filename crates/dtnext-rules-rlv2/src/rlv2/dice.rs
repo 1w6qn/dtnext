@@ -14,12 +14,8 @@ pub fn dice_choice(
     common::ensure_active(&player)?;
     let pending = common::pending_slice(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
-    let Some(mut event) = pending.first().cloned() else {
-        return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
-    };
-    if event.get("type").and_then(Value::as_str) != Some("DICE") {
-        return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
-    }
+    let mut event = pending.first().filter(|event| event["type"] == "DICE").cloned()
+        .ok_or_else(|| RuleError::bad_request("当前没有待处理的骰子事件"))?;
     let event_index = event
         .get("index")
         .and_then(Value::as_str)
@@ -136,7 +132,8 @@ pub fn dice_choice(
                         &current,
                         shop_event_index,
                         super::shop::ShopRound::Dice(roll),
-                    ) {
+                        pool_config.as_ref(),
+                    )? {
                         if theme == "rogue_2" {
                             super::shop::offer_caerula_refresh_relic(pkg, &detail, &current, &mut rebuilt,
                                 roll, now, &refresh_target, pool_config.as_ref());

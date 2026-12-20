@@ -9,6 +9,7 @@ pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
@@ -355,10 +356,7 @@ fn unlock_courses(
 }
 
 fn entry_unlocked(state: &mut PlayerState, activity: &Activity) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", &activity.entry_requirement, "state"])
-        .unwrap_or(0)
-        >= 2
+    stage_cleared(state, &activity.entry_requirement)
 }
 
 fn record(state: &mut PlayerState, activity_id: &str, challenge_id: &str) -> i64 {

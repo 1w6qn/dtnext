@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Result, bail, ensure};
 use dtnext_data::Package;
 use dtnext_rules_base as rules;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, WalletCurrency};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -375,17 +375,15 @@ impl Model<'_> {
         })
     }
 
-    fn exact_experience(&self, state: &mut PlayerState) -> Result<i64> {
-        self.exp_items.iter().try_fold(0_i64, |sum, (id, value)| {
+    fn balances(&self, state: &mut PlayerState) -> Result<[i64; 3]> {
+        let exp = self.exp_items.iter().try_fold(0_i64, |sum, (id, value)| {
             sum.checked_add(state.inventory_count(id).checked_mul(*value)?)
-        }).ok_or_else(|| anyhow::anyhow!("经验库存超出精确验证的数值范围"))
-    }
-
-    fn experience(&self, state: &mut PlayerState) -> i64 {
-        self.exp_items
-            .iter()
-            .map(|(id, exp)| state.inventory_count(id).saturating_mul(*exp))
-            .fold(0_i64, i64::saturating_add)
+        }).ok_or_else(|| anyhow::anyhow!("经验库存超出精确验证的数值范围"))?;
+        Ok([
+            state.wallet_balance(WalletCurrency::Gold),
+            exp,
+            state.wallet_balance(WalletCurrency::DiamondShard),
+        ])
     }
 
     fn score(&self, lmd: i64, exp: i64) -> (i128, i64, i64) {
@@ -887,9 +885,7 @@ impl Model<'_> {
         let manage_orundum = enforce_production && self.options.orundum.is_some();
         let mut next = parent.fork();
         let state = &mut next.state;
-        let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let exp_before = self.exact_experience(state)?;
-        let orundum_before = orundum::balance(state);
+        let [lmd_before, exp_before, orundum_before] = self.balances(state)?;
         let orundum_inputs = self
             .options
             .orundum
@@ -1047,16 +1043,14 @@ impl Model<'_> {
             (Vec::new(), Vec::new(), 0, 0)
         };
         next.drones += used;
-        let delta = state
-            .get_i64(&["status", "gold"])
-            .unwrap_or_default()
-            .saturating_sub(before);
-        next.lmd = next.lmd.saturating_add(delta);
-        let exp_delta = self.exact_experience(state)?.checked_sub(exp_before)
+        let [lmd, exp, orundum] = self.balances(state)?;
+        let lmd_delta = lmd.saturating_sub(lmd_before);
+        next.lmd = next.lmd.saturating_add(lmd_delta);
+        let exp_delta = exp.checked_sub(exp_before)
             .ok_or_else(|| anyhow::anyhow!("班次经验差额超出精确验证的数值范围"))?;
         next.exp = next.exp.checked_add(exp_delta)
             .ok_or_else(|| anyhow::anyhow!("累计经验差额超出精确验证的数值范围"))?;
-        let orundum_delta = orundum::balance(state).saturating_sub(orundum_before);
+        let orundum_delta = orundum.saturating_sub(orundum_before);
         next.orundum = next.orundum.saturating_add(orundum_delta);
         let orundum_materials_spent: BTreeMap<_, _> = orundum_inputs
             .into_iter()
@@ -1091,7 +1085,7 @@ impl Model<'_> {
         next.orders += deliveries.len();
         next.changes += applied.len();
         let details = self.with_details.then(|| ShiftDetail {
-            net_lmd: delta,
+            net_lmd: lmd_delta,
             net_exp: exp_delta,
             net_orundum: orundum_delta,
             gold_bars: next.bars,

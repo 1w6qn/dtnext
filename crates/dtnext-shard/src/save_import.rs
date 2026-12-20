@@ -1,21 +1,8 @@
 use anyhow::ensure;
+use dtnext_ops::control::{SaveImport, SaveImportMode};
 use serde_json::Value;
 
 use crate::{PlayerState, ShardWorker};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SaveImportMode {
-    Preview,
-    Create,
-    Replace,
-}
-
-pub struct SaveImport {
-    pub source_uid: Option<String>,
-    pub nickname: Option<String>,
-    pub level: Option<i64>,
-    pub existed: bool,
-}
 
 pub enum SaveImportError {
     Invalid(&'static str),

@@ -6,7 +6,7 @@ use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{content::Activity, give_rewards, long_term, stage_available, stage_state, EXT, TYPE};
+use super::{content::Activity, give_rewards, long_term, stage_available, stage_cleared, EXT, TYPE};
 use crate::RuleError;
 
 #[derive(Default, Deserialize, Serialize)]
@@ -182,7 +182,7 @@ fn build_pool(
     let mut rng = StdRng::seed_from_u64(seed);
     let mut pool = Vec::new();
     for (mission_id, daily) in &activity.daily {
-        if stage_state(state, &daily.stage_id) < 2
+        if !stage_cleared(state, &daily.stage_id)
             || stage_available(state, package, now, &daily.stage_id) == Some(false)
             || desk
                 .board

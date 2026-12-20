@@ -1,6 +1,7 @@
 use std::{borrow::Cow, sync::OnceLock};
 
 use dtnext_data::{Package, Record};
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
@@ -51,10 +52,7 @@ pub fn rewarding(package: &Package, now: i64) -> bool {
 }
 
 pub fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or_default()
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn stage_belongs(stage: &str) -> bool {

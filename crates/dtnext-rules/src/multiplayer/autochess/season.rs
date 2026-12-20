@@ -3,6 +3,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::{Arc, Weak};
 
 use dtnext_data::Package;
+use dtnext_rules_core::activity::stage_cleared;
 use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -56,8 +57,7 @@ pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), R
 }
 
 pub(in crate::multiplayer) fn has_entry_clear(state: &mut PlayerState) -> bool {
-    state.get_i64(&["dungeon", "stages", "main_01-10", "state"])
-        .is_some_and(|rank| rank > dtnext_rules_core::stage::FAIL_STATE)
+    stage_cleared(state, "main_01-10")
 }
 
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {

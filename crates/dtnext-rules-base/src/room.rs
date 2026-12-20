@@ -98,10 +98,7 @@ pub fn assign_char(
     room_slot_id: &str,
     char_inst_ids: &[i64],
 ) -> Result<AssignOutcome, RuleError> {
-    let slots = state
-        .get(&["building", "roomSlots"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let slots = room_slots(state);
     let Some(target) = slots.get(room_slot_id).filter(|value| value.is_object()) else {
         tracing::warn!(slot = room_slot_id, "assignChar: unknown room slot");
         return Ok(AssignOutcome {
@@ -134,10 +131,9 @@ pub fn assign_char(
         });
     }
 
-    let wanted: HashSet<i64> = char_inst_ids.iter().copied().filter(|id| *id > 0).collect();
-    let target_same = slots
-        .get(room_slot_id)
-        .and_then(|slot| slot.get("charInstIds"))
+    let wanted = working_members(char_inst_ids);
+    let target_same = target
+        .get("charInstIds")
         .and_then(Value::as_array)
         .is_some_and(|ids| {
             ids.iter()
@@ -165,39 +161,15 @@ pub fn assign_char(
 
     if !wanted.is_empty() {
         for (slot_key, slot_value) in &slots {
-            // 目标房间随后整体覆盖，不需要先清（避免同值重复写入导致非幂等）。
-            if slot_key == room_slot_id {
-                continue;
-            }
-            let Some(ids) = slot_value.get("charInstIds").and_then(Value::as_array) else {
-                continue;
-            };
-            let mut next: Vec<Value> = Vec::with_capacity(ids.len());
-            let mut slot_changed = false;
-            for id in ids {
-                if let Some(n) = id.as_i64() {
-                    if wanted.contains(&n) {
-                        next.push(Value::from(-1));
-                        slot_changed = true;
-                        continue;
-                    }
-                }
-                next.push(id.clone());
-            }
-            if slot_changed {
-                state.set_value(
-                    &["building", "roomSlots", slot_key.as_str(), "charInstIds"],
-                    Value::Array(next),
-                )?;
-                changed = true;
+            if slot_key != room_slot_id {
+                changed |= clear_ids_from_slot(state, slot_key, slot_value, &wanted)?;
             }
         }
     }
 
-    let list: Vec<Value> = char_inst_ids.iter().map(|id| Value::from(*id)).collect();
     if state.set_value(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
-        Value::Array(list),
+        Value::from(char_inst_ids),
     )? {
         changed = true;
     }
@@ -207,7 +179,7 @@ pub fn assign_char(
     }
 
     if room_id == DORMITORY_ROOM {
-        let previous = slot_members(slots.get(room_slot_id));
+        let previous = slot_members(Some(target));
         count_dorm_entries(state, package, now, &previous, char_inst_ids)?;
         if dorm_entry_order_enabled(state) {
             changed |= apply_dorm_entries(
@@ -539,28 +511,19 @@ fn apply_batch_change_work_char(
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
             continue;
         }
-        let wanted: HashSet<i64> = target.iter().copied().filter(|id| *id > 0).collect();
+        let wanted = working_members(&target);
         let current_slots = room_slots(state);
-        for other in current_slots.keys() {
-            if other == &sid {
-                continue;
+        for (other, slot) in &current_slots {
+            if other != &sid {
+                clear_ids_from_slot(state, other, slot, &wanted)?;
             }
-            clear_ids_from_slot(state, other, &wanted)?;
         }
-        let list: Vec<serde_json::Value> = target
-            .iter()
-            .map(|id| serde_json::Value::from(*id))
-            .collect();
         state.set_value(
             &["building", "roomSlots", sid.as_str(), "charInstIds"],
-            serde_json::Value::Array(list),
+            Value::from(target.as_slice()),
         )?;
         if slots[&sid]["roomId"].as_str() == Some(DORMITORY_ROOM) {
-            let old: Vec<_> = current_slots.get(&sid)
-                .and_then(|slot| slot["charInstIds"].as_array())
-                .into_iter().flatten()
-                .map(|value| value.as_i64().unwrap_or(-1))
-                .collect();
+            let old = slot_members(current_slots.get(&sid));
             count_dorm_entries(state, package, now, &old, &target)?;
             if dorm_entry_order_enabled(state) {
                 apply_dorm_entries(state, package, &sid, &old, &target)?;
@@ -583,45 +546,33 @@ fn apply_batch_change_work_char(
 }
 
 fn room_slots(state: &mut PlayerState) -> serde_json::Map<String, serde_json::Value> {
-    state
-        .get(&["building", "roomSlots"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+    match state.get(&["building", "roomSlots"]) {
+        Some(Value::Object(slots)) => slots,
+        _ => Default::default(),
+    }
 }
 
 fn clear_ids_from_slot(
     state: &mut PlayerState,
     room_slot_id: &str,
+    slot: &Value,
     wanted: &HashSet<i64>,
 ) -> Result<bool, RuleError> {
-    if wanted.is_empty() {
-        return Ok(false);
-    }
-    let Some(ids) = state
-        .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-    else {
+    let Some(ids) = slot["charInstIds"].as_array() else {
         return Ok(false);
     };
-    let mut next = Vec::with_capacity(ids.len());
-    let mut changed = false;
-    for id in &ids {
-        if let Some(n) = id.as_i64() {
-            if wanted.contains(&n) {
-                next.push(serde_json::Value::from(-1));
-                changed = true;
-                continue;
-            }
+    let mut next = None;
+    for (index, id) in ids.iter().enumerate() {
+        if id.as_i64().is_some_and(|id| wanted.contains(&id)) {
+            next.get_or_insert_with(|| ids.clone())[index] = Value::from(-1);
         }
-        next.push(id.clone());
     }
-    if changed {
-        state.set_value(
-            &["building", "roomSlots", room_slot_id, "charInstIds"],
-            serde_json::Value::Array(next),
-        )?;
-    }
-    Ok(changed)
+    let Some(next) = next else { return Ok(false) };
+    state.set_value(
+        &["building", "roomSlots", room_slot_id, "charInstIds"],
+        Value::Array(next),
+    )?;
+    Ok(true)
 }
 
 fn positional_changes(before: &[serde_json::Value], after: &[i64]) -> usize {
@@ -677,9 +628,13 @@ fn preset_exclusions(state: &mut PlayerState) -> HashSet<i64> {
 }
 
 /// PRTS《罗德岛基建》r440697：工作成员相同即视为已应用，座次和空位不参与比较。
-fn already_working(state: &mut PlayerState, slot: &str, members: &[i64]) -> bool {
-    current_assignment(state, slot).into_iter().filter(|id| *id > 0).collect::<HashSet<_>>()
-        == members.iter().copied().filter(|id| *id > 0).collect()
+fn working_members(ids: &[i64]) -> HashSet<i64> {
+    ids.iter().copied().filter(|id| *id > 0).collect()
+}
+
+fn preset_members(group: &Value) -> Option<Vec<i64>> {
+    // 保留座次，损坏的条目不能使后续干员前移。
+    group.as_array()?.iter().map(Value::as_i64).collect()
 }
 
 fn pick_highest_ap_preset(
@@ -688,37 +643,27 @@ fn pick_highest_ap_preset(
     training: &HashSet<i64>,
     package: Option<&Package>,
 ) -> Option<Vec<i64>> {
-    let room_id = state
-        .get(&["building", "roomSlots", room_slot_id, "roomId"])
-        .and_then(|value| value.as_str().map(str::to_string))?;
-    let queue = state
-        .get(&[
-            "building",
-            "rooms",
-            room_id.as_str(),
-            room_slot_id,
-            "presetQueue",
-        ])
-        .and_then(|value| value.as_array().cloned())?;
+    let slot = state.get(&["building", "roomSlots", room_slot_id])?;
+    let room_id = slot["roomId"].as_str()?;
+    let Value::Array(queue) = state.get(&["building", "rooms", room_id, room_slot_id, "presetQueue"])?
+    else {
+        return None;
+    };
+    let working = working_members(&slot_members(Some(&slot)));
     let mut best: Option<Vec<i64>> = None;
     let mut best_ratio = -1.0_f64;
     let limit = match package {
-        Some(package) => preset_limit(package, &room_id)?,
+        Some(package) => preset_limit(package, room_id)?,
         None => queue.len(),
     };
-    for group in queue.iter().take(limit) {
-        let Some(values) = group.as_array() else {
-            continue;
-        };
-        let Some(ids) = values.iter().map(Value::as_i64).collect::<Option<Vec<_>>>() else {
-            continue;
-        };
-        let slot = state.get(&["building", "roomSlots", room_slot_id])?;
+    for ids in queue.iter().take(limit).filter_map(preset_members) {
         if validate_assignment(state, package, &slot, &ids).is_some() {
             continue;
         }
-        let members: Vec<i64> = ids.into_iter().filter(|id| *id > 0).collect();
-        if members.is_empty() || already_working(state, room_slot_id, &members) {
+        let members: Vec<i64> = ids.iter().copied().filter(|id| *id > 0).collect();
+        if members.is_empty()
+            || (members.len() == working.len() && members.iter().all(|id| working.contains(id)))
+        {
             continue;
         }
         if members.iter().any(|id| training.contains(id)) {
@@ -744,12 +689,7 @@ fn pick_highest_ap_preset(
         let ratio = sum / members.len() as f64;
         if ratio > best_ratio {
             best_ratio = ratio;
-            best = Some(
-                values
-                    .iter()
-                    .filter_map(serde_json::Value::as_i64)
-                    .collect(),
-            );
+            best = Some(ids);
         }
     }
     best
@@ -987,36 +927,23 @@ pub fn use_one_preset_queue_at(
     let Ok(index) = usize::try_from(index) else {
         return Ok(UsePresetOutcome::default());
     };
-    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+    let Some((room_type, queue)) = read_preset_queue(state, room_slot_id) else {
         return Ok(UsePresetOutcome::default());
     };
-    let Some(queue) = read_preset_queue(state, &room_type, room_slot_id) else {
-        return Ok(UsePresetOutcome::default());
-    };
-    let Some(values) = queue.get(index).and_then(Value::as_array) else {
-        return Ok(UsePresetOutcome::default());
-    };
-    // 不用 filter_map，避免损坏条目被静默删掉后把后续干员向前移位。
-    let Some(group) = values.iter().map(Value::as_i64).collect::<Option<Vec<_>>>() else {
+    let Some(group) = queue.get(index).and_then(preset_members) else {
         return Ok(UsePresetOutcome::default());
     };
     if package.is_some_and(|pkg| preset_limit(pkg, &room_type).is_none_or(|n| index >= n)) {
         return Ok(UsePresetOutcome::default());
     }
-    let training = locked_dorm_members(state);
-    let mut members = HashSet::new();
-    for inst_id in group.iter().copied().filter(|id| *id > 0) {
-        let inst_key = inst_id.to_string();
-        if !members.insert(inst_id)
-            || training.contains(&inst_id)
-            || !state
-                .get(&["building", "chars", inst_key.as_str()])
-                .is_some_and(|value| value.is_object())
-        {
-            return Ok(UsePresetOutcome::default());
-        }
-    }
-    if members.is_empty() || already_working(state, room_slot_id, &group) {
+    let members = working_members(&group);
+    if members.is_empty()
+        || members == working_members(&current_assignment(state, room_slot_id))
+        || !members.is_disjoint(&locked_dorm_members(state))
+        || group.iter().filter(|id| **id > 0).any(|id| {
+            !state.object_row(&["building", "chars", &id.to_string()]).is_some_and(|row| row.is_object())
+        })
+    {
         return Ok(UsePresetOutcome::default());
     }
     let outcome = assign_char(state, package, now, room_slot_id, &group)?;
@@ -1061,7 +988,7 @@ fn apply_auto_preset_queue(
     {
         return Ok(UsePresetOutcome::default());
     }
-    let wanted: HashSet<i64> = group.iter().copied().filter(|id| *id > 0).collect();
+    let wanted = working_members(&group);
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let slots = room_slots(state);
     let mut slot_ids: Vec<String> = slots.keys().cloned().collect();
@@ -1070,11 +997,11 @@ fn apply_auto_preset_queue(
         if slot_id == room_slot_id {
             continue;
         }
-        clear_ids_from_slot(state, slot_id, &wanted)?;
+        clear_ids_from_slot(state, slot_id, &slots[slot_id], &wanted)?;
     }
     state.set_value(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
-        serde_json::Value::Array(group.iter().copied().map(serde_json::Value::from).collect()),
+        Value::from(group.as_slice()),
     )?;
     let original = slots.get(room_slot_id);
     if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
@@ -1097,8 +1024,6 @@ fn apply_auto_preset_queue(
     })
 }
 
-// 官服 presetQueue 只存干员组数组，不含名称或锁定标记。
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PresetQueueOutcome {
     pub applied: bool,
@@ -1112,45 +1037,39 @@ pub fn add_preset_queue(
     room_slot_id: &str,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<PresetQueueOutcome, RuleError> {
-    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+    let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
-    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
-        return Ok(PresetQueueOutcome::default());
-    };
-    if package.is_none_or(|pkg| preset_limit(pkg, &room_type).is_none_or(|limit| groups.len() >= limit)) {
+    if package.and_then(|pkg| preset_limit(pkg, &room_type)).is_none_or(|limit| groups.len() >= limit) {
         return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
     }
-    let ids: Vec<i64> = match char_inst_ids {
-        Some(list) => list.to_vec(),
-        None => {
-            let assigned = current_assignment(state, room_slot_id);
-            // 原生新增空槽时，只复制尚未加入过本房预设的当前班组。
-            let has_member = assigned.iter().any(|id| *id > 0);
-            let overlaps = groups
-                .iter()
-                .filter_map(serde_json::Value::as_array)
-                .flatten()
-                .filter_map(serde_json::Value::as_i64)
-                .any(|id| id > 0 && assigned.contains(&id));
-            if has_member && !overlaps {
-                assigned
-            } else {
-                Vec::new()
-            }
+    let assigned;
+    let ids = if let Some(list) = char_inst_ids {
+        list
+    } else {
+        assigned = current_assignment(state, room_slot_id);
+        // 原生新增空槽时，只复制尚未加入过本房预设的当前班组。
+        let overlaps = groups
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(Value::as_i64)
+            .any(|id| id > 0 && assigned.contains(&id));
+        if assigned.iter().any(|id| *id > 0) && !overlaps {
+            assigned.as_slice()
+        } else {
+            &[]
         }
     };
-    if !valid_preset_members(state, package, room_slot_id, &ids) {
+    if !valid_preset_members(state, package, room_slot_id, ids) {
         return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
     }
-    let old = groups.clone();
-    groups.push(ids_to_json(&ids));
-    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
-    Ok(PresetQueueOutcome {
-        applied: true,
-        changed,
-        queue_len: groups.len(),
-    })
+    groups.push(Value::from(ids));
+    write_preset_queue(state, &room_type, room_slot_id, groups)
+}
+
+fn preset_index(index: Option<i64>, len: usize) -> Option<usize> {
+    usize::try_from(index.unwrap_or(0)).ok().filter(|&index| index < len)
 }
 
 pub fn delete_preset_queue(
@@ -1158,29 +1077,14 @@ pub fn delete_preset_queue(
     room_slot_id: &str,
     index: Option<i64>,
 ) -> Result<PresetQueueOutcome, RuleError> {
-    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+    let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
-    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
-        return Ok(PresetQueueOutcome::default());
+    let Some(index) = preset_index(index, groups.len()) else {
+        return Ok(PresetQueueOutcome { queue_len: groups.len(), ..Default::default() });
     };
-    let idx = index.unwrap_or(0);
-    let len = groups.len();
-    if idx < 0 || idx as usize >= len {
-        return Ok(PresetQueueOutcome {
-            applied: false,
-            changed: false,
-            queue_len: len,
-        });
-    }
-    let old = groups.clone();
-    groups.remove(idx as usize);
-    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
-    Ok(PresetQueueOutcome {
-        applied: true,
-        changed,
-        queue_len: groups.len(),
-    })
+    groups.remove(index);
+    write_preset_queue(state, &room_type, room_slot_id, groups)
 }
 
 fn valid_preset_members(
@@ -1203,93 +1107,60 @@ pub fn edit_preset_queue(
     let Some(list) = queue else {
         return Ok(PresetQueueOutcome::default());
     };
-    let Some(room_type) = preset_room_type(state, room_slot_id) else {
+    let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
-    let Some(mut groups) = read_preset_queue(state, &room_type, room_slot_id) else {
-        return Ok(PresetQueueOutcome::default());
+    let queue_len = groups.len();
+    let Some(index) = preset_index(index, queue_len) else {
+        return Ok(PresetQueueOutcome { queue_len, ..Default::default() });
     };
-    let idx = index.unwrap_or(0);
-    let len = groups.len();
-    if idx < 0 || idx as usize >= len {
-        return Ok(PresetQueueOutcome {
-            applied: false,
-            changed: false,
-            queue_len: len,
-        });
-    }
-    if package.is_none_or(|pkg| preset_limit(pkg, &room_type).is_none_or(|n| idx as usize >= n))
+    if package.and_then(|pkg| preset_limit(pkg, &room_type)).is_none_or(|limit| index >= limit)
         || !valid_preset_members(state, package, room_slot_id, list)
     {
-        return Ok(PresetQueueOutcome { queue_len: len, ..Default::default() });
+        return Ok(PresetQueueOutcome { queue_len, ..Default::default() });
     }
-    let old = groups.clone();
-    groups[idx as usize] = ids_to_json(list);
-    let changed = write_preset_queue(state, &room_type, room_slot_id, &old, &groups)?;
-    Ok(PresetQueueOutcome {
-        applied: true,
-        changed,
-        queue_len: groups.len(),
-    })
-}
-
-fn preset_room_type(state: &mut PlayerState, room_slot_id: &str) -> Option<String> {
-    let room_id = state
-        .get(&["building", "roomSlots", room_slot_id, "roomId"])?
-        .as_str()
-        .map(str::to_string)?;
-    if room_id.is_empty() {
-        return None;
+    let group = Value::from(list);
+    if groups[index] == group {
+        return Ok(PresetQueueOutcome { applied: true, changed: false, queue_len });
     }
-    Some(room_id)
+    groups[index] = group;
+    write_preset_queue(state, &room_type, room_slot_id, groups)
 }
 
 fn read_preset_queue(
     state: &mut PlayerState,
-    room_type: &str,
     room_slot_id: &str,
-) -> Option<Vec<serde_json::Value>> {
-    let room = state.get(&["building", "rooms", room_type, room_slot_id])?;
-    if !room.is_object() {
-        return None;
-    }
-    Some(
-        room.get("presetQueue")
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default(),
-    )
+) -> Option<(String, Vec<Value>)> {
+    let room_type = state
+        .get_str(&["building", "roomSlots", room_slot_id, "roomId"])
+        .filter(|id| !id.is_empty())?;
+    let room = state
+        .object_row(&["building", "rooms", &room_type, room_slot_id])
+        .filter(|room| room.is_object())?;
+    let groups = match room.get_value("presetQueue") {
+        Some(Value::Array(groups)) => groups,
+        _ => Vec::new(),
+    };
+    Some((room_type, groups))
 }
 
 fn write_preset_queue(
     state: &mut PlayerState,
     room_type: &str,
     room_slot_id: &str,
-    old: &[serde_json::Value],
-    new: &[serde_json::Value],
-) -> Result<bool, RuleError> {
-    if old == new {
-        return Ok(false);
-    }
-    state.set_value(
+    groups: Vec<Value>,
+) -> Result<PresetQueueOutcome, RuleError> {
+    let queue_len = groups.len();
+    let changed = state.set_value(
         &["building", "rooms", room_type, room_slot_id, "presetQueue"],
-        serde_json::Value::Array(new.to_vec()),
+        Value::Array(groups),
     )?;
-    Ok(true)
+    Ok(PresetQueueOutcome { applied: true, changed, queue_len })
 }
 
 fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
-    state
-        .get(&["building", "roomSlots", room_slot_id, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(serde_json::Value::as_i64)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn ids_to_json(ids: &[i64]) -> serde_json::Value {
-    serde_json::Value::Array(ids.iter().map(|id| serde_json::Value::from(*id)).collect())
+    match state.get(&["building", "roomSlots", room_slot_id, "charInstIds"]) {
+        Some(Value::Array(ids)) => ids.iter().filter_map(Value::as_i64).collect(),
+        _ => Vec::new(),
+    }
 }
