@@ -209,13 +209,14 @@ fn collect(args: &Args, manifest: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
             }
             cached(&path, entry, &stamps).with_context(|| format!("读取 {}", path.display()))?
         };
-        let file = dtnext_unityfs::unityfs_to_serialized_file(&bytes)?;
-        let mut paths = level_paths(&file).with_context(|| format!("读取包路径 {hash}"))?;
+        let bundle = dtnext_unityfs::open(&bytes)?;
+        let file = bundle.serialized_file()?;
+        let mut paths = level_paths(file).with_context(|| format!("读取包路径 {hash}"))?;
         if paths.is_empty() {
             continue;
         }
         let before = levels.len();
-        for asset in dtnext_unityfs::parse_serialized_file(&file)? {
+        for asset in dtnext_unityfs::parse_serialized_file(file)? {
             let Some(key) = paths.remove(&asset.name.to_ascii_lowercase()) else {
                 continue;
             };

@@ -60,7 +60,6 @@ async function loadBackups() {
     if (!current()) return;
     backups.entries = result.entries;
     const rows = result.entries.map((entry) => {
-      const row = document.createElement("tr");
       const actions = document.createElement("td");
       const group = document.createElement("div");
       group.className = "actions";
@@ -73,10 +72,10 @@ async function loadBackups() {
       const hash = document.createElement("code");
       hash.textContent = entry.packageHash ?? "无内容包";
       pack.append(hash);
-      row.append(cell(entry.label || "手动备份"), cell(catalogTime(entry.createdAt)), cell(formatBytes(entry.size)), pack, actions);
-      return row;
+      return tableRow(cell(entry.label || "手动备份"), cell(catalogTime(entry.createdAt)),
+        cell(formatBytes(entry.size)), pack, actions);
     });
-    $("backupRows").replaceChildren(...(rows.length ? rows : [rowMessage(5, "暂无备份")]));
+    renderRows("backupRows", rows, "暂无备份");
     setText("backupStatus", result.entries.length + " / " + result.limit + " 个备份位。恢复需要一个空位留作自动备份。");
     syncBackupControls();
   } catch (error) {

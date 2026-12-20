@@ -1,4 +1,5 @@
-use super::super::{buff_unlocked, common, development, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
+use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, scrap, RLV2_DETAILS, RLV2_TABLE};
+use common::increment;
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use dtnext_rules_core::{character::{CHARACTER_TABLE, CHARS_CONTAINER}, RuleError};
 use dtnext_data::{Package, Record};
@@ -150,19 +151,10 @@ pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, pkg: &Package, curren
     }
 }
 
-fn grade_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail.records("Difficulties")
-}
-
 fn highest_clear(outer: &Value) -> Option<i64> {
-    outer["record"]["bandGrade"]
-        .as_object()
-        .into_iter()
-        .flat_map(|bands| bands.values())
-        .filter_map(Value::as_object)
-        .flat_map(|endings| endings.iter())
+    common::band_grades(outer)
         .filter(|(id, _)| id.starts_with("ro3_ending_") && *id != "ro3_ending_c")
-        .filter_map(|(_, grade)| grade.as_i64())
+        .map(|(_, grade)| grade)
         .max()
 }
 
@@ -175,9 +167,9 @@ fn normal_played(state: &mut PlayerState, outer: &Value) -> bool {
         || outer["buff"]["score"].as_i64().unwrap_or(0) > 0
 }
 
-fn normal_available(outer: &Value, grade: i64) -> bool {
+fn normal_available(outer: &Value, grade: i64, highest: Option<i64>) -> bool {
     grade == 0
-        || highest_clear(outer).is_some_and(|clear| grade <= clear.saturating_add(1))
+        || highest.is_some_and(|clear| grade <= clear.saturating_add(1))
         || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
             .as_i64()
             .unwrap_or(0)
@@ -196,19 +188,14 @@ pub(in crate::rlv2) fn check_entry(
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
     let grade = args.mode_grade;
-    if !grade_rows(detail).any(|row| {
-        row.i64("ModeDifficulty") == Some(mode_id(mode))
-            && row.i64("Grade").unwrap_or(0) == grade
-            && common::enrollment_open(detail, row.str("EnrollId"), now)
-    }) {
+    if !common::difficulty_open(detail, mode, grade, now) {
         return Err(RuleError::bad_request("该行动难度尚未开放"));
     }
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    if mode == "NORMAL" && !normal_available(&outer, grade) {
+    if mode == "NORMAL" && !normal_available(&outer, grade, highest_clear(&outer)) {
         return Err(RuleError::bad_request("请先完成上一级挑战自然"));
     }
-    // A previously projected native unlock is permanent, including when
-    // importing a save whose detailed old run journal was not retained.
+    // 导入的存档可能缺少旧对局记录，已解锁的模式仍然有效。
     if mode != "NORMAL" && !normal_played(state, &outer)
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
     {
@@ -222,31 +209,21 @@ pub(in crate::rlv2) fn check_entry(
         args.predefined_id.as_deref().unwrap_or_default(),
         now,
     )?;
-    let field = match mode {
-        "NORMAL" => "OrdiModeReOpenCoolDown",
-        "MONTH_TEAM" => "MonthModeReOpenCoolDown",
-        _ => return Ok(()),
-    };
-    let cooldown = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
-        .and_then(|root| root.table("Constant")?.i64(field))
-        .unwrap_or(0);
-    let last = outer["record"]["last"].as_i64().unwrap_or(0);
-    if cooldown > 0 && last > 0 && now < last.saturating_add(cooldown) {
+    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("萨米探索尚在开局冷却中"));
     }
     Ok(())
 }
 
-fn project_grades(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
-    let played = normal_played(state, outer);
-    for (mode, name) in [("NORMAL", 2), ("MONTH_TEAM", 5), ("CHALLENGE", 6)] {
-        for row in grade_rows(detail).filter(|row| {
-            row.i64("ModeDifficulty") == Some(name) && common::enrollment_open(detail, row.str("EnrollId"), now)
-        }) {
-            let grade = row.i64("Grade").unwrap_or(0);
+fn project_grades(outer: &mut Value, detail: &Record<'_>, played: bool, now: i64) {
+    let highest = highest_clear(outer);
+    for mode in ["NORMAL", "MONTH_TEAM", "CHALLENGE"] {
+        for (grade, row) in common::mode_grades(detail, mode) {
+            if !common::enrollment_open(detail, row.str("EnrollId"), now) {
+                continue;
+            }
             let known = if mode == "NORMAL" {
-                normal_available(outer, grade)
+                normal_available(outer, grade, highest)
             } else {
                 played
             };
@@ -333,8 +310,8 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), Rule
             unlock_band(&mut outer, band);
         }
     }
-    project_grades(state, &mut outer, &detail, now);
     let played = normal_played(state, &outer);
+    project_grades(&mut outer, &detail, played, now);
     super::super::sami_modes::sync_outer(pkg, &detail, &mut outer, played, now);
     for section in ["collect", "monthTeam", "challenge"] {
         if outer[section] != before[section] {
@@ -387,12 +364,6 @@ pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) ->
             ])
             .unwrap_or(0)
             > 0
-}
-
-fn increment(value: &mut Value, count: i64) -> i64 {
-    let next = value.as_i64().unwrap_or(0).saturating_add(count);
-    *value = json!(next);
-    next
 }
 
 fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64) {
@@ -469,14 +440,7 @@ pub(crate) fn settle(
         // 失败的正式探索也会开放后续模式；modeCnt 只记录成功结局。
         ext_set(state, &["rlv2", "progress", THEME, "played"], json!(1))?;
     }
-    if let Some(Value::Object(stages)) = ext_get(state, &["rlv2", "run", "wonStages"]) {
-        for (stage, count) in stages {
-            increment(
-                &mut outer["record"]["stageCnt"][&stage],
-                count.as_i64().unwrap_or(0),
-            );
-        }
-    }
+    common::record_won_stages(state, outer);
     let zone = current
         .pointer("/player/cursor/zone")
         .and_then(Value::as_i64)
@@ -539,7 +503,7 @@ pub(crate) fn settle(
             progress_band(outer, band, count, 5, false);
         }
     }
-    project_grades(state, outer, &detail, now);
+    project_grades(outer, &detail, true, now);
     super::super::sami_modes::sync_outer(pkg, &detail, outer, true, now);
     Ok(())
 }

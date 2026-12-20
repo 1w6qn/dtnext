@@ -1,6 +1,7 @@
 //! 原生 TradingGainOrderSnapshot 用剩余工作量除以有效速度计算倒计时。
 //! 官服存档中交付 2、3、4 赤金对应的 maxPoint 分别为 8640、12600、16560 秒。
 
+use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap};
 
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
@@ -45,37 +46,11 @@ const PEPE_ORDER_SECONDS: i64 = 16200;
 const PEPE_FIXED_GAIN: i64 = 1000;
 const CLOSURE_FIXED_GAIN: i64 = 1200;
 const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
-const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
-const LONG_ORDER_MOOD: &[&str] = &["building", "tradeLongOrderMood"];
-const TRADE_ORDER_RARITY: &[&str] = &["building", "tradeOrderRarity"];
-const TRADE_ORDER_DURATION_SCOPE: &[&str] = &["building", "tradeOrderDurationScope"];
-
-pub fn order_rarity_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TRADE_ORDER_RARITY).is_some()
-}
-
-pub fn enable_order_rarity(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, TRADE_ORDER_RARITY, now)?;
-    Ok(())
-}
-
-pub fn order_duration_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TRADE_ORDER_DURATION_SCOPE).is_some()
-}
-
-pub fn enable_order_duration_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, TRADE_ORDER_DURATION_SCOPE, now)?;
-    Ok(())
-}
-
-pub fn long_order_mood_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, LONG_ORDER_MOOD).is_some()
-}
-
-pub fn enable_long_order_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, LONG_ORDER_MOOD, now)?;
-    Ok(())
-}
+pub const TRADE_INIT: ActivationFlag = ActivationFlag(&["building", "initTradeOrders"]);
+pub const LONG_ORDER_MOOD: ActivationFlag = ActivationFlag(&["building", "tradeLongOrderMood"]);
+pub const TRADE_ORDER_RARITY: ActivationFlag = ActivationFlag(&["building", "tradeOrderRarity"]);
+pub const TRADE_ORDER_DURATION_SCOPE: ActivationFlag =
+    ActivationFlag(&["building", "tradeOrderDurationScope"]);
 
 pub fn fixed_orders_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, PENDING_ORDER_ENABLED).is_some()
@@ -85,15 +60,6 @@ pub fn enable_fixed_orders(state: &mut PlayerState, now: i64) -> Result<(), Rule
     if !fixed_orders_enabled(state) {
         crate::ext::ext_set_i64(state, PENDING_ORDER_ENABLED, now)?;
     }
-    Ok(())
-}
-
-pub fn trade_init_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TRADE_INIT_ENABLED).is_some()
-}
-
-pub fn enable_trade_init(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, TRADE_INIT_ENABLED, now)?;
     Ok(())
 }
 
@@ -427,8 +393,8 @@ fn trade_order_traits(
         return TradeOrderTraits::default();
     };
     let mut traits = TradeOrderTraits {
-        use_order_rarity: order_rarity_enabled(state),
-        duration_uses_final_count: order_duration_scope_enabled(state),
+        use_order_rarity: TRADE_ORDER_RARITY.enabled(state),
+        duration_uses_final_count: TRADE_ORDER_DURATION_SCOPE.enabled(state),
         ..TradeOrderTraits::default()
     };
     let Some(members) = state
@@ -702,16 +668,7 @@ pub(crate) fn long_order_mood_applies(state: &mut PlayerState, slot: &str) -> bo
     })
 }
 
-const PRODUCTION_IDLE: &[&str] = &["building", "productionIdleSince"];
-
-pub fn production_idle_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, PRODUCTION_IDLE).is_some()
-}
-
-pub fn enable_production_idle(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, PRODUCTION_IDLE, now)?;
-    Ok(())
-}
+pub const PRODUCTION_IDLE: ActivationFlag = ActivationFlag(&["building", "productionIdleSince"]);
 
 // PRTS《贸易站》：进驻后才开始获取订单。换班前按旧速率推进，换班后
 // 只改变计时状态与时间锚，保留已确定的订单、剩余工作量和已有库存。
@@ -766,9 +723,9 @@ pub fn prepare_fixed_orders(
         .object_keys(&["building", "rooms", "TRADING"])
         .unwrap_or_default();
     slots.sort_unstable();
-    let initialize = now > 0 && trade_init_enabled(state);
+    let initialize = now > 0 && TRADE_INIT.enabled(state);
     let mut started = Vec::new();
-    let staffing = production_idle_enabled(state);
+    let staffing = PRODUCTION_IDLE.enabled(state);
     for slot in slots {
         let switched = staffing && refresh_staffing(state, &slot, now)?;
         if switched {
@@ -1077,7 +1034,7 @@ pub fn accrue_trading_with_package(
         slots.sort_unstable();
     }
     let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
-    let staffing = production_idle_enabled(state);
+    let staffing = PRODUCTION_IDLE.enabled(state);
     for slot_id in slots {
         let slot = slot_id.as_str();
         if staffing && refresh_staffing(state, slot, now)? {

@@ -764,7 +764,7 @@ impl LongOrderBound {
 
     /// 分段内不能从时钟推断订单号的分配时刻，按班组能使用最有利抽取分布的时刻放开整段编号。
     pub fn crew_order_clock(&self, state: &mut PlayerState, start: i64, seconds: i64) -> Option<CrewOrderClock> {
-        if !fixed_orders_enabled(state) || !production_idle_enabled(state)
+        if !fixed_orders_enabled(state) || !PRODUCTION_IDLE.enabled(state)
             || crate::accrue::building_clock(state) != Some(start) || seconds <= 0 || self.speed.curve.len() < 2
         { return None; }
         let limit = self.speed.curve.len() - 1;
@@ -841,7 +841,7 @@ impl LongOrderBound {
         let (slot, cap, _) = self.legacy_premium_terminal_cap.as_ref()?;
         if terminal_start != start || terminal_end != end || crate::accrue::building_clock(state) != Some(start)
             || self.first_synchronized_ids.is_none()
-            || !fixed_orders_enabled(state) || !production_idle_enabled(state)
+            || !fixed_orders_enabled(state) || !PRODUCTION_IDLE.enabled(state)
         { return None; }
         let room = state.get(&["building", "rooms", "TRADING", slot])?;
         let next = &room["next"];
@@ -1257,7 +1257,7 @@ impl LongOrderBound {
         consecutive_anchored_visits: bool,
     ) -> Option<Self> {
         if !fixed_orders_enabled(state)
-            || !production_idle_enabled(state)
+            || !PRODUCTION_IDLE.enabled(state)
             || durations.is_empty()
             || limit <= 0
         {
@@ -1715,7 +1715,7 @@ mod tests {
         }}}}"#).unwrap();
         crate::ext::ext_set_i64(&mut state, &["building", "elapsedThrough"], 100).unwrap();
         enable_fixed_orders(&mut state, 100).unwrap();
-        enable_production_idle(&mut state, 100).unwrap();
+        PRODUCTION_IDLE.activate(&mut state, 100).unwrap();
         crate::ext::ext_set(&mut state, &pending_path("trade"), json!({"instId":10,"type":"O_GOLD"})).unwrap();
         let mut bound = LongOrderBound {
             holder: 1, max_orders: 1, full_orders: vec![1], rates: vec![3 * SCALE],

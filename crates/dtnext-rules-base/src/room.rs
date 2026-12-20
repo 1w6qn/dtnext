@@ -1,3 +1,4 @@
+use crate::building_timeline::ActivationFlag;
 use std::collections::HashSet;
 
 use dtnext_data::Package;
@@ -115,7 +116,7 @@ pub fn assign_char(
         return Ok(AssignOutcome { changed: false, reject: Some(reject) });
     }
 
-    let tracked = crate::specialization::training_assist_enabled(state);
+    let tracked = crate::specialization::TRAINING_ASSIST.enabled(state);
     let conflict = if tracked {
         tracked_training_conflict(state, room_slot_id, char_inst_ids)
     } else if room_id != TRAINING_ROOM {
@@ -181,7 +182,7 @@ pub fn assign_char(
     if room_id == DORMITORY_ROOM {
         let previous = slot_members(Some(target));
         count_dorm_entries(state, package, now, &previous, char_inst_ids)?;
-        if dorm_entry_order_enabled(state) {
+        if DORM_ENTRY_ORDER.enabled(state) {
             changed |= apply_dorm_entries(
                 state, package, room_slot_id, &previous, char_inst_ids,
             )?;
@@ -301,17 +302,8 @@ fn sync_training_room(
 // 仅指定槽位时自动选组，空请求覆盖全基建。平均心情比例相同取靠前的组。
 
 pub const FULL_AP: i64 = 8_640_000;
-const TIMED_AUTO_PRESET: &[&str] = &["building", "timedAutoPresetSince"];
-const DORM_ENTRY_ORDER: &[&str] = &["building", "dormEntryOrderSince"];
-
-pub fn dorm_entry_order_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, DORM_ENTRY_ORDER).is_some()
-}
-
-pub fn enable_dorm_entry_order(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, DORM_ENTRY_ORDER, now)?;
-    Ok(())
-}
+pub const TIMED_AUTO_PRESET: ActivationFlag = ActivationFlag(&["building", "timedAutoPresetSince"]);
+pub const DORM_ENTRY_ORDER: ActivationFlag = ActivationFlag(&["building", "dormEntryOrderSince"]);
 
 fn slot_members(slot: Option<&Value>) -> Vec<i64> {
     slot.and_then(|slot| slot["charInstIds"].as_array())
@@ -389,15 +381,6 @@ fn apply_dorm_entries(
     Ok(exchanged)
 }
 
-pub fn timed_auto_preset_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TIMED_AUTO_PRESET).is_some()
-}
-
-pub fn enable_timed_auto_preset(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, TIMED_AUTO_PRESET, now)?;
-    Ok(())
-}
-
 fn with_current_preset_mood<T>(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -405,7 +388,7 @@ fn with_current_preset_mood<T>(
     apply: impl FnOnce(&mut PlayerState) -> Result<(T, bool), RuleError>,
 ) -> Result<T, RuleError> {
     if package.is_none()
-        || !timed_auto_preset_enabled(state)
+        || !TIMED_AUTO_PRESET.enabled(state)
         || !crate::accrue::building_clock(state).is_some_and(|clock| clock < now)
     {
         return apply(state).map(|(outcome, _)| outcome);
@@ -505,7 +488,7 @@ fn apply_batch_change_work_char(
         auto: room_slot_id.is_none(),
         ..BatchOutcome::default()
     };
-    let tracked = crate::specialization::training_assist_enabled(state);
+    let tracked = crate::specialization::TRAINING_ASSIST.enabled(state);
     let mut applied_slots = Vec::with_capacity(targets.len());
     for (sid, target) in targets {
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
@@ -525,7 +508,7 @@ fn apply_batch_change_work_char(
         if slots[&sid]["roomId"].as_str() == Some(DORMITORY_ROOM) {
             let old = slot_members(current_slots.get(&sid));
             count_dorm_entries(state, package, now, &old, &target)?;
-            if dorm_entry_order_enabled(state) {
+            if DORM_ENTRY_ORDER.enabled(state) {
                 apply_dorm_entries(state, package, &sid, &old, &target)?;
             }
         }
@@ -724,7 +707,7 @@ pub fn batch_rest_char(
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
     let modern = super::historical::dorm_lock_active(package, now);
-    let locked: HashSet<i64> = if crate::specialization::training_assist_enabled(state) {
+    let locked: HashSet<i64> = if crate::specialization::TRAINING_ASSIST.enabled(state) {
         locked_trainees(state).into_iter().map(|(_, inst)| inst).collect()
     } else {
         HashSet::new()
@@ -889,7 +872,7 @@ pub fn batch_rest_char(
                     Value::Array(list),
                 )?;
                 count_dorm_entries(state, package, now, &ids, &next)?;
-                if dorm_entry_order_enabled(state) {
+                if DORM_ENTRY_ORDER.enabled(state) {
                     apply_dorm_entries(state, package, &sid, &ids, &next)?;
                 }
             }
@@ -983,7 +966,7 @@ fn apply_auto_preset_queue(
         );
         return Ok(UsePresetOutcome::default());
     };
-    if crate::specialization::training_assist_enabled(state)
+    if crate::specialization::TRAINING_ASSIST.enabled(state)
         && tracked_training_conflict(state, room_slot_id, &group).is_some()
     {
         return Ok(UsePresetOutcome::default());
@@ -1007,7 +990,7 @@ fn apply_auto_preset_queue(
     if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
         let previous = slot_members(original);
         count_dorm_entries(state, package, now, &previous, &group)?;
-        if dorm_entry_order_enabled(state) {
+        if DORM_ENTRY_ORDER.enabled(state) {
             apply_dorm_entries(state, package, room_slot_id, &previous, &group)?;
         }
     }

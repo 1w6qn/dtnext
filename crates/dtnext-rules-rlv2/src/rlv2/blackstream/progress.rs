@@ -15,35 +15,8 @@ pub(super) fn saved_records(state: &mut PlayerState) -> Value {
     outer
 }
 
-fn normal_grades<'a>(detail: &Record<'a>) -> impl Iterator<Item = (i64, Record<'a>)> {
-    detail.list("Difficulties").into_iter().flat_map(|list| {
-        (0..list.len()).filter_map(move |i| {
-            let row = list.table(i)?;
-            (row.i64("ModeDifficulty") == Some(mode_id("NORMAL")))
-                .then(|| (row.i64("Grade").unwrap_or(0), row))
-        })
-    })
-}
-
 fn highest_clear(outer: &Value) -> Option<i64> {
-    let medals = outer
-        .pointer("/record/bandGrade")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|bands| bands.values())
-        .filter_map(Value::as_object)
-        .flat_map(|grades| grades.iter())
-        .filter(|(ending, _)| ending.starts_with("ro6_ending_"))
-        .filter_map(|(_, grade)| grade.as_i64().filter(|grade| *grade >= 0))
-        .max();
-    let history = outer["record"]["history"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
-        .filter_map(|row| row["modeGrade"].as_i64().filter(|grade| *grade >= 0))
-        .max();
-    medals.into_iter().chain(history).max()
+    common::best_grade_with_history(outer, "ro6_ending_").filter(|grade| *grade >= 0)
 }
 
 pub(in crate::rlv2) fn check_entry(
@@ -57,9 +30,7 @@ pub(in crate::rlv2) fn check_entry(
         || highest_clear(&outer).is_some_and(|cleared| grade <= cleared.saturating_add(1))
         || state.get_i64(&["rlv2", "outer", THEME, "collect", "modeGrade", "NORMAL", &grade.to_string(), "state"])
             .is_some_and(|s| s > 0);
-    if !normal_grades(detail)
-        .any(|(id, row)| id == grade && common::enrollment_open(detail, row.str("EnrollId"), now))
-    {
+    if !common::difficulty_open(detail, "NORMAL", grade, now) {
         return Err(RuleError::bad_request("该保密等级尚未开放"));
     }
     if !unlocked {
@@ -71,7 +42,7 @@ pub(in crate::rlv2) fn check_entry(
 fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let clear = highest_clear(outer);
     let mode = &mut outer["collect"]["modeGrade"]["NORMAL"];
-    for (grade, row) in normal_grades(detail) {
+    for (grade, row) in common::mode_grades(detail, "NORMAL") {
         let entry = &mut mode[grade.to_string()];
         if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
@@ -426,26 +397,11 @@ pub(crate) fn settle(
     if mode != "NORMAL" {
         return Ok(());
     }
-    if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
-        for (stage, count) in stages {
-            let slot = &mut outer["record"]["stageCnt"][stage];
-            *slot = json!(
-                slot.as_i64()
-                    .unwrap_or(0)
-                    .saturating_add(count.as_i64().unwrap_or(0))
-            );
-        }
-    }
+    common::record_won_stages(state, outer);
     if success && !ending.is_empty() && !band.is_empty() {
-        let root = band_ref_rows(&detail)
-            .into_iter()
-            .find(|(id, _)| id == band)
-            .map(|(_, row)| row.normal_band_id)
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| band.to_owned());
-        let slot = &mut outer["record"]["bandCnt"][&root][ending];
-        *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(1));
-        let slot = &mut outer["record"]["bandGrade"][&root][ending];
+        let root = content::normal_band_id(&detail, band);
+        common::increment(&mut outer["record"]["bandCnt"][root][ending], 1);
+        let slot = &mut outer["record"]["bandGrade"][root][ending];
         *slot = json!(slot.as_i64().unwrap_or(grade).max(grade));
         unlock_professions(pkg, outer, current);
     }

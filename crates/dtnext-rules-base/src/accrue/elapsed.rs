@@ -65,7 +65,7 @@ fn advance_interval(
     let mut recovered = 0;
     for segment in 0..MAX_SEGMENTS {
         let next = if let Some(package) = package.filter(|_| cursor < now) {
-            let stop = if crate::trading::production_idle_enabled(state) {
+            let stop = if crate::trading::PRODUCTION_IDLE.enabled(state) {
                 crate::manufacture::next_stop(state, formulas, cursor)?.unwrap_or(now)
             } else {
                 now

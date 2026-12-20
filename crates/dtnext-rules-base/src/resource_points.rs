@@ -1,5 +1,6 @@
 //! 资源点按产出者所在房间写入 buff.point。跨房间转化按依赖顺序计算，源资源仍可供其他技能使用。
 
+use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dtnext_data::Package;
@@ -10,7 +11,7 @@ use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
 
-const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
+pub const LOCAL_DORM_POINTS: ActivationFlag = ActivationFlag(&["building", "localDormPointsSince"]);
 const FACILITY_LEVEL_SCOPE: &[&str] = &["building", "facilityLevelScopeSince"];
 
 pub fn facility_level_scope_enabled(state: &mut PlayerState) -> bool {
@@ -21,15 +22,6 @@ pub fn enable_facility_level_scope(state: &mut PlayerState, now: i64) -> Result<
     if !facility_level_scope_enabled(state) {
         crate::ext::ext_set_i64(state, FACILITY_LEVEL_SCOPE, now)?;
     }
-    Ok(())
-}
-
-pub fn local_dorm_points_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, LOCAL_DORM_POINTS).is_some()
-}
-
-pub fn enable_local_dorm_points(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, LOCAL_DORM_POINTS, now)?;
     Ok(())
 }
 
@@ -251,7 +243,7 @@ fn for_each_producer(
     mut visit: impl FnMut(&str, &str, &[ActiveBuff], HashMap<String, i64>),
 ) {
     let ctx = ctx_from_active(state, slots, active, package);
-    let local = local_dorm_points_enabled(state);
+    let local = LOCAL_DORM_POINTS.enabled(state);
     for (slot, room, level, members) in slots {
         let dorm = (local && room == "DORMITORY").then_some(DormRoom {
             level: *level,
@@ -312,7 +304,7 @@ pub(crate) fn production_pool_with_frozen_crew(
     package: &Package, state: &mut PlayerState, frozen: &[(String, Vec<i64>)],
 ) -> Option<(HashMap<String, i64>, BTreeMap<i64, i64>)> {
     if package.content_hash != "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3"
-        || !local_dorm_points_enabled(state)
+        || !LOCAL_DORM_POINTS.enabled(state)
         || !facility_level_scope_enabled(state)
     {
         return None;

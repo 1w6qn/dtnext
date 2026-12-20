@@ -152,19 +152,7 @@ pub(in crate::rlv2) fn check_entry(
     if current_theme(state).is_some() {
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
-    let cooldown_field = match mode {
-        "NORMAL" => "OrdiModeReOpenCoolDown",
-        "MONTH_TEAM" => "MonthModeReOpenCoolDown",
-        _ => "",
-    };
-    let last = state
-        .get_i64(&["rlv2", "outer", THEME, "record", "last"])
-        .unwrap_or(0);
-    let cooldown = pkg
-        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
-        .and_then(|root| root.table("Constant")?.i64(cooldown_field))
-        .unwrap_or(0);
-    if last > 0 && cooldown > 0 && now < last.saturating_add(cooldown) {
+    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("黑流树海尚在重新开局冷却中"));
     }
     match mode {

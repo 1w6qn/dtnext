@@ -44,6 +44,33 @@ fn help() {
     );
 }
 
+fn git(args: &[&str]) -> Result<Vec<u8>> {
+    let root = env::current_dir()?.to_string_lossy().replace('\\', "/");
+    let output = Command::new("git")
+        .args([
+            "-c",
+            &format!("safe.directory={root}"),
+            "-c",
+            "core.safecrlf=false",
+        ])
+        .args(args)
+        .output()
+        .context("无法启动 Git")?;
+    ensure!(
+        output.status.success(),
+        "Git {} 失败，{}",
+        args[0],
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+fn git_head() -> Result<String> {
+    Ok(String::from_utf8(git(&["rev-parse", "--verify", "HEAD"])?)?
+        .trim()
+        .to_owned())
+}
+
 fn cargo() -> Result<Command> {
     let repo = env::current_dir()?;
     let workspace = Workspace::discover(&repo);

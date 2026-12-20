@@ -9,7 +9,7 @@ mod runtime;
 #[cfg(feature = "runtime")]
 mod sink;
 #[cfg(feature = "runtime")]
-pub use runtime::{cli, diagnostic, init, report_error, validate_config, Guard};
+pub use runtime::{cli, init, report_error, validate_config, Guard};
 #[cfg(feature = "runtime")]
 pub use tracing::{debug, error, info, trace, warn};
 #[cfg(feature = "runtime")]

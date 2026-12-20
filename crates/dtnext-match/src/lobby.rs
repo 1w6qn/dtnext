@@ -15,7 +15,7 @@ const PRIVATE_ROOM_TIME: Duration = Duration::from_secs(180);
 const MATCH_CONNECTION_TIME: Duration = Duration::from_secs(15);
 const MATCH_ROOM_TIME: Duration = Duration::from_secs(120);
 
-/// Network effects are drained under the same lock before the next command.
+/// 网络层在处理下一条命令前取走同一把锁下产生的事件。
 pub enum Effect {
     Status,
     StatusFor(String),
@@ -100,6 +100,24 @@ impl Member {
     }
     pub fn connection(&self) -> Option<u64> {
         self.connection
+    }
+
+    fn squad_index(&self, index: i8, squad: &str) -> Option<usize> {
+        if squad.is_empty() {
+            let index = usize::try_from(index).ok()?;
+            self.squads.get(index)?.as_ref()?;
+            return Some(index);
+        }
+        let requested = dtnext_json::from_str::<Squad>(squad).ok()?;
+        self.squads.iter().position(|saved| {
+            saved.as_ref().is_some_and(|saved| {
+                saved
+                    .squad
+                    .iter()
+                    .map(|item| item.inst_id)
+                    .eq(requested.squad.iter().map(|item| item.inst_id))
+            })
+        })
     }
 
     pub fn owner_info(&self) -> String {
@@ -222,8 +240,7 @@ impl Room {
             "uid":self.owner,"level":profile["level"],"multiplayerTeam":self.brief()})
     }
 
-    /// Authorization precedes the network acknowledgement. Attach only after
-    /// that acknowledgement was queued successfully.
+    /// 网络层成功排入接入回执后才能绑定连接。
     pub fn authorize(&mut self, uid: &str, token: &str, now: i64) -> bool {
         if self.closed {
             return false;
@@ -296,30 +313,11 @@ impl Room {
                 index,
                 squad,
             } if !self.in_scene => {
-                let selection = usize::try_from(index).ok();
                 if operation == 1 {
                     member.confirmed = None;
                     member.ready = false;
                 } else if operation == 2 {
-                    let index = if squad.is_empty() {
-                        selection
-                            .filter(|&index| member.squads.get(index).is_some_and(Option::is_some))
-                    } else {
-                        dtnext_json::from_str::<Squad>(&squad)
-                            .ok()
-                            .and_then(|requested| {
-                                member.squads.iter().position(|saved| {
-                                    saved.as_ref().is_some_and(|saved| {
-                                        saved
-                                            .squad
-                                            .iter()
-                                            .map(|item| item.inst_id)
-                                            .eq(requested.squad.iter().map(|item| item.inst_id))
-                                    })
-                                })
-                            })
-                    };
-                    if let Some(index) = index {
+                    if let Some(index) = member.squad_index(index, &squad) {
                         member.confirmed = Some(index);
                         member.ready = false;
                     }
@@ -620,7 +618,7 @@ impl Lobby {
         else {
             return team_reply(3, Value::Null);
         };
-        if room.contains(uid) {
+        if room.members.contains_key(uid) {
             return team_reply(0, room.ticket_for(uid));
         }
         if room.in_scene || room.members.len() != 1 {
@@ -644,21 +642,11 @@ impl Lobby {
         activity: &str,
         address: String,
         profile: Value,
-        pairs: &Value,
+        mut choices: Vec<(String, i32)>,
     ) -> Value {
-        let mut choices: Vec<_> = pairs
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|pair| {
-                let stage = pair["stage"].as_str()?.to_owned();
-                let pos = pair["position"].as_i64()?;
-                matches!(pos, 1 | 2).then_some((stage, pos as i32))
-            })
-            .collect();
         choices.sort_unstable();
         choices.dedup();
-        if activity != ID || choices.is_empty() {
+        if activity != ID {
             return json!({"result":1});
         }
         if let Some(room) = self.rooms.values().find(|room| room.contains(uid)) {
@@ -667,10 +655,11 @@ impl Lobby {
         if self.rooms.len() >= MAX_ROOMS || self.queue.len() >= MAX_ROOMS {
             return json!({"result":2});
         }
+        let now = Instant::now();
         let opponent = self
             .queue
             .iter()
-            .filter(|(other, entry)| other.as_str() != uid && Instant::now() < entry.expires)
+            .filter(|(other, entry)| other.as_str() != uid && now < entry.expires)
             .filter_map(|(other, entry)| {
                 let common: Vec<_> = choices
                     .iter()
@@ -680,12 +669,12 @@ impl Lobby {
                         })
                     })
                     .collect();
-                common
-                    .choose(&mut OsRng)
-                    .map(|pair| (entry.expires, other.clone(), (*pair).clone()))
+                (!common.is_empty()).then_some((entry.expires, other, common))
             })
             .min_by_key(|(expires, _, _)| *expires);
-        if let Some((_, other, (stage, pos))) = opponent {
+        if let Some((_, other, common)) = opponent {
+            let (stage, pos) = *common.choose(&mut OsRng).expect("compatible match");
+            let other = other.clone();
             let opponent = self
                 .queue
                 .remove(&other)
@@ -696,8 +685,8 @@ impl Lobby {
                 id.clone(),
                 &other,
                 opponent.address,
-                stage,
-                3 - pos,
+                stage.clone(),
+                3 - *pos,
                 opponent.profile,
                 false,
                 true,
@@ -711,7 +700,7 @@ impl Lobby {
                     profile,
                     address,
                     choices,
-                    expires: Instant::now() + MATCH_WAIT,
+                    expires: now + MATCH_WAIT,
                 },
             );
         }
@@ -745,21 +734,24 @@ impl Lobby {
     }
 
     pub fn friend_teams(&self, activity: &str, friends: &[String]) -> Value {
-        json!(self
+        if activity != ID {
+            return Value::Array(Vec::new());
+        }
+        Value::Array(self
             .rooms
             .values()
-            .filter(|room| activity == ID
-                && !room.closed
+            .filter(|room| !room.closed
                 && room.public
                 && !room.in_scene
                 && room.members.len() == 1
                 && friends.contains(&room.owner))
             .map(Room::friend_item)
-            .collect::<Vec<_>>())
+            .collect())
     }
 
     pub fn expire_queue(&mut self) {
-        self.queue.retain(|_, entry| Instant::now() < entry.expires);
+        let now = Instant::now();
+        self.queue.retain(|_, entry| now < entry.expires);
     }
 
     fn room_id(&self) -> String {

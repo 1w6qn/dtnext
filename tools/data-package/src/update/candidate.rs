@@ -381,7 +381,6 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
         }
     }
     for (key, mut value) in configs {
-        resources::validate_key(&key)?;
         // 官服响应信封中的玩家 delta 不能成为资源库的一部分。
         if let Some(obj) = value.as_object_mut() {
             obj.remove("playerDataDelta");

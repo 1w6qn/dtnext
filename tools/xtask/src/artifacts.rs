@@ -10,30 +10,11 @@ use std::{
 use tempfile::NamedTempFile;
 
 fn source() -> (Option<String>, bool) {
-    let git = |args: &[&str]| -> Option<String> {
-        let root = std::env::current_dir()
-            .ok()?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let out = Command::new("git")
-            .args([
-                "-c",
-                &format!("safe.directory={root}"),
-                "-c",
-                "core.safecrlf=false",
-            ])
-            .args(args)
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    };
-    let commit = git(&["rev-parse", "--verify", "HEAD"]);
-    let dirty = commit.is_none()
-        || git(&["status", "--porcelain", "--untracked-files=normal"])
-            .is_none_or(|s| !s.is_empty());
-    (commit, dirty)
+    let commit = crate::git_head().ok();
+    let clean = commit.is_some()
+        && crate::git(&["status", "--porcelain", "--untracked-files=normal"])
+            .is_ok_and(|status| status.is_empty());
+    (commit, !clean)
 }
 
 fn stamp(id: &str, path: &Path, version: &str, commit: Option<&str>, dirty: bool) -> Result<()> {

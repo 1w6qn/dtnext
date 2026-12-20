@@ -1,9 +1,10 @@
+use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::*;
 
-const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
-const DORM_MEASURE_SCOPE: &[&str] = &["building", "dormMeasureScopeAt"];
-const DORM_SELF_COUNT_FIX: &[&str] = &["building", "dormSelfCountFixAt"];
+pub const DORM_SCOPE_FIX: ActivationFlag = ActivationFlag(&["building", "dormSkillScopeFixAt"]);
+pub const DORM_MEASURE_SCOPE: ActivationFlag = ActivationFlag(&["building", "dormMeasureScopeAt"]);
+pub const DORM_SELF_COUNT_FIX: ActivationFlag = ActivationFlag(&["building", "dormSelfCountFixAt"]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DormScope {
@@ -504,33 +505,6 @@ pub fn dorm_lock_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some()
 }
 
-pub fn dorm_skill_scope_fix_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some()
-}
-
-pub fn enable_dorm_skill_scope_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, DORM_SCOPE_FIX, now)?;
-    Ok(())
-}
-
-pub fn dorm_measure_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, DORM_MEASURE_SCOPE).is_some()
-}
-
-pub fn enable_dorm_measure_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, DORM_MEASURE_SCOPE, now)?;
-    Ok(())
-}
-
-pub fn dorm_self_count_fix_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, DORM_SELF_COUNT_FIX).is_some()
-}
-
-pub fn enable_dorm_self_count_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, DORM_SELF_COUNT_FIX, now)?;
-    Ok(())
-}
-
 pub fn enable_dorm_lock(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !dorm_lock_enabled(state) {
         crate::ext::ext_set_i64(state, DORM_LOCK_ENABLED, now)?;
@@ -695,7 +669,7 @@ pub fn exchange_dorm_pair(
     let prev_ap = read_building_ap(state, &prev_key).unwrap_or(MAX_AP as f64);
     let ap_path = ["building", "chars", &key, "ap"];
     let prev_path = ["building", "chars", &prev_key, "ap"];
-    if building_ap_fix_enabled(state) {
+    if BUILDING_AP_FIX.enabled(state) {
         state.set_f64(&ap_path, prev_ap)?;
         state.set_f64(&prev_path, my_ap)?;
     } else {
@@ -832,9 +806,9 @@ pub(super) fn dorm_bonuses(
         stationed, room_counts, mut entity_counts, mut meta_cache,
     } = census;
     let dorm_lock = crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some_and(|at| now >= at);
-    let dorm_scope_fix = crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some_and(|at| now >= at);
-    let dorm_measure_scope = crate::ext::ext_get_i64(state, DORM_MEASURE_SCOPE).is_some_and(|at| now >= at);
-    let dorm_self_count_fix = crate::ext::ext_get_i64(state, DORM_SELF_COUNT_FIX).is_some_and(|at| now >= at);
+    let dorm_scope_fix = DORM_SCOPE_FIX.enabled_at(state).is_some_and(|at| now >= at);
+    let dorm_measure_scope = DORM_MEASURE_SCOPE.enabled_at(state).is_some_and(|at| now >= at);
+    let dorm_self_count_fix = DORM_SELF_COUNT_FIX.enabled_at(state).is_some_and(|at| now >= at);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {

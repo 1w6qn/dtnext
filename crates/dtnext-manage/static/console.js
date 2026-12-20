@@ -138,7 +138,7 @@ function resetWorkspace() {
   setHealth("连接中");
   setText("shardCount", "");
   setText("overviewUpdated", "每 10 秒自动刷新");
-  $("shardRows").replaceChildren(rowMessage(4, "正在读取分片…"));
+  renderRows("shardRows", [], "正在读取分片…");
 }
 
 function showPage(focus = false) {
@@ -262,12 +262,21 @@ function cell(value, className = "") {
   return td;
 }
 
-function rowMessage(columns, message) {
+function tableRow(...cells) {
   const tr = document.createElement("tr");
-  const td = cell(message, "empty-cell");
-  td.colSpan = columns;
-  tr.append(td);
+  tr.append(...cells);
   return tr;
+}
+
+function renderRows(id, rows, emptyMessage) {
+  const body = $(id);
+  if (rows.length) {
+    body.replaceChildren(...rows);
+    return;
+  }
+  const td = cell(emptyMessage, "empty-cell");
+  td.colSpan = body.parentElement.tHead.rows[0].cells.length;
+  body.replaceChildren(tableRow(td));
 }
 
 function badgeCell(text, color) {
@@ -292,14 +301,12 @@ function actionCell(value, controls, className = "") {
 }
 
 function renderShards(shards) {
-  const rows = shards.map((shard) => {
-    const tr = document.createElement("tr");
-    tr.append(cell(shard.id, "mono"), cell(numberFormat.format(shard.players), "number"),
-      badgeCell(shard.storeOk ? "正常" : "降级", shard.storeOk ? "ok" : "warn"),
-      cell(formatBytes(shard.walBytes), "mono number"));
-    return tr;
-  });
-  $("shardRows").replaceChildren(...(rows.length ? rows : [rowMessage(4, "暂无分片")]));
+  const rows = shards.map((shard) => tableRow(
+    cell(shard.id, "mono"), cell(numberFormat.format(shard.players), "number"),
+    badgeCell(shard.storeOk ? "正常" : "降级", shard.storeOk ? "ok" : "warn"),
+    cell(formatBytes(shard.walBytes), "mono number"),
+  ));
+  renderRows("shardRows", rows, "暂无分片");
 }
 
 function selectRow(id, key, selected) {

@@ -14,7 +14,7 @@ use crate::RuleError;
 
 mod assistance;
 mod wisdom;
-pub use assistance::{enable_training_assist, training_assist_enabled};
+pub use assistance::TRAINING_ASSIST;
 pub(crate) use assistance::accrue_assistance;
 pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
 pub(crate) use wisdom::settle_assistance;
@@ -309,7 +309,7 @@ fn training_time_reduction(
     slot_id: &str,
     trainee: i64,
 ) -> Result<f64, RuleError> {
-    if training_assist_enabled(state) {
+    if TRAINING_ASSIST.enabled(state) {
         return assistance::consume_reduction(state, package, slot_id, room, trainee);
     }
     let slot_chars = room_chars(state, slot_id);
@@ -609,7 +609,7 @@ pub(crate) fn reconcile_training_staffing(
     state: &mut PlayerState,
     package: &Package,
 ) -> Result<(), RuleError> {
-    if training_assist_enabled(state) {
+    if TRAINING_ASSIST.enabled(state) {
         let track_wisdom = training_wisdom_enabled(state);
         for (slot, room) in training_rooms(state).into_iter().flatten() {
             assistance::invalidate_changed_pair(state, &slot, &room)?;
@@ -709,7 +709,7 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::SpecialOperator);
         return Ok(out);
     }
-    let now = if training_assist_enabled(state) {
+    let now = if TRAINING_ASSIST.enabled(state) {
         now.max(crate::accrue::building_clock(state).unwrap_or(now))
     } else {
         now
@@ -806,7 +806,7 @@ pub fn upgrade_specialization(
         && matches!(room_state, SEAT_TRAINING | SEAT_COMPLETE);
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
         finish_training(state, package, char_inst_id, target_skill, target_level)?;
-        if training_assist_enabled(state) && room_state == SEAT_TRAINING {
+        if TRAINING_ASSIST.enabled(state) && room_state == SEAT_TRAINING {
             assistance::clear(state, &slot_id)?;
             if training_wisdom_enabled(state) {
                 wisdom::cancel_plan(state, &slot_id)?;
@@ -854,7 +854,7 @@ pub fn upgrade_specialization(
         if let Some(profession) = wisdom {
             let matches = match profession {
                 Some(wanted) => char_profession(
-                    package, char_id, crate::building_skills::skill_data_fixes_enabled(state),
+                    package, char_id, crate::building_skills::SKILL_DATA_FIXES.enabled(state),
                 ).is_some_and(|own| own == wanted),
                 None => true,
             };
@@ -943,7 +943,7 @@ fn complete_upgrade_specialization_prepared(
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
 ) -> Result<SpecCompleteOutcome, RuleError> {
-    let now = if training_assist_enabled(state) {
+    let now = if TRAINING_ASSIST.enabled(state) {
         now.max(crate::accrue::building_clock(state).unwrap_or(now))
     } else {
         now

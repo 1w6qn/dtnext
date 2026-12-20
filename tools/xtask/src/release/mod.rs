@@ -3,13 +3,13 @@ mod build;
 mod desktop;
 mod licenses;
 
+use crate::git;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use regex::Regex;
 use std::{
     env,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Parser)]
@@ -118,27 +118,6 @@ fn components(platform: &str, desktop_only: bool) -> Result<Vec<Component>> {
     Ok(components)
 }
 
-fn git(args: &[&str]) -> Result<Vec<u8>> {
-    let root = env::current_dir()?.to_string_lossy().replace('\\', "/");
-    let output = Command::new("git")
-        .args([
-            "-c",
-            &format!("safe.directory={root}"),
-            "-c",
-            "core.safecrlf=false",
-        ])
-        .args(args)
-        .output()
-        .context("无法启动 Git")?;
-    ensure!(
-        output.status.success(),
-        "Git {} 失败，{}",
-        args[0],
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(output.stdout)
-}
-
 fn validate_tag(tag: &str) -> Result<()> {
     ensure!(
         Regex::new(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")?.is_match(tag),
@@ -147,8 +126,7 @@ fn validate_tag(tag: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate(tag: &str, commit: &str) -> Result<()> {
-    validate_tag(tag)?;
+fn validate_commit(commit: &str) -> Result<()> {
     ensure!(
         Regex::new("^[0-9a-f]{40}$")?.is_match(commit),
         "无效的 Git 提交哈希"
@@ -157,18 +135,13 @@ fn validate(tag: &str, commit: &str) -> Result<()> {
 }
 
 fn provenance() -> Result<(String, String, bool)> {
-    let commit = String::from_utf8(git(&["rev-parse", "--verify", "HEAD"])?)?
-        .trim()
-        .to_owned();
-    ensure!(
-        Regex::new("^[0-9a-f]{40}$")?.is_match(&commit),
-        "无效的 Git 提交哈希"
-    );
+    let commit = crate::git_head()?;
+    validate_commit(&commit)?;
     let label = if env::var("GITHUB_ACTIONS").as_deref() == Ok("true")
         && env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag")
     {
         let tag = env::var("GITHUB_REF_NAME")?;
-        validate(&tag, &commit)?;
+        validate_tag(&tag)?;
         tag
     } else {
         format!("git-{}", &commit[..12])
@@ -218,7 +191,8 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             tag,
             commit,
         } => {
-            validate(&tag, &commit)?;
+            validate_tag(&tag)?;
+            validate_commit(&commit)?;
             archive::verify(&directory, &tag, &commit)
         }
         Action::Notes { repository, tag } => {

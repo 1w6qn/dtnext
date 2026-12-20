@@ -1,5 +1,6 @@
 //! 回收站按已完成房间的业务时间累计。线格式见 2.7.91 PlayerBuildingRecycle。
 
+use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::tables::{BUILDING_TABLE as TABLE, BUILDING_ROOT_CLASS as BEAN};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::building_skills::ActiveBuff;
@@ -26,7 +27,7 @@ pub fn enable_mood_cost_projection(state: &mut PlayerState, now: i64) -> Result<
 
 const ROOM: &str = "RECYCLE";
 const ACTIVE: &[&str] = &["building", "recycleEnabledAt"];
-const COMPLETION_FIX: &[&str] = &["building", "recycleCompletionFixedAt"];
+pub const COMPLETION_FIX: ActivationFlag = ActivationFlag(&["building", "recycleCompletionFixedAt"]);
 const POOLS: &str = "RecycleRoomOutputPoolDatas";
 const ITEMS: &str = "RecycleRoomOutputPoolContentDatas";
 
@@ -48,15 +49,6 @@ pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !enabled(state) {
         ext_set_i64(state, ACTIVE, now)?;
     }
-    Ok(())
-}
-
-pub fn completion_fix_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, COMPLETION_FIX).is_some()
-}
-
-pub fn enable_completion_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, COMPLETION_FIX, now)?;
     Ok(())
 }
 
@@ -293,7 +285,7 @@ pub(crate) fn advance(
     let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
         return Ok(());
     };
-    let fixed = completion_fix_enabled(state);
+    let fixed = COMPLETION_FIX.enabled(state);
     for slot in slots(state) {
         let last = state
             .get_i64(&room_path(&slot, "lastUpdateTime"))
@@ -417,7 +409,7 @@ pub(crate) fn project(
     if now < enabled_at {
         return Ok(());
     }
-    let fixed = completion_fix_enabled(state);
+    let fixed = COMPLETION_FIX.enabled(state);
     let pool = pool(package, now);
     for slot in slots(state) {
         let Some(phase) = phase(state, package, &slot) else {

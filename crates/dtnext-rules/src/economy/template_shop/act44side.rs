@@ -2,14 +2,10 @@
 
 use serde_json::{json, Map, Value};
 
+use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_200};
+
 pub(super) const ORIGINAL_SHOP: &str = "shop_act44side";
 pub(super) const RERUN_SHOP: &str = "shop_act44sre";
-
-const PROGRESS_ID: &str = "char_makiri_progress";
-const TOKEN_PRICES: [i64; 5] = [200, 240, 280, 320, 360];
-
-// 物品 ID、类型、每次兑换数量、价格、库存（-1 为不限购）。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 
 const ORIGINAL_GROUPS: [&[Offer]; 4] = [
     &[
@@ -95,10 +91,9 @@ const FURNITURE: &[Offer] = &[
 ];
 
 pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
-    for (shop, edition, coin, start, end, offers) in [
+    for (shop, coin, start, end, offers) in [
         (
             ORIGINAL_SHOP,
-            "act44side",
             "act44side_token_ticket",
             1_754_107_200_i64,
             1_756_497_599_i64,
@@ -106,87 +101,29 @@ pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
         ),
         (
             RERUN_SHOP,
-            "act44sre",
             "act44side_token_ticket_rep_1",
             1_787_342_400_i64,
             1_788_551_999_i64,
             RERUN_GROUPS,
         ),
     ] {
-        shops.entry(shop.to_owned()).or_insert_with(|| {
-            let mut catalog = catalog(edition, coin, start, end, offers);
+        shops.entry(shop).or_insert_with(|| {
+            let mut groups = offers.map(Group::new);
+            groups[0].tokens = &[Token {
+                progress_id: "char_makiri_progress",
+                item: "p_char_4199_makiri",
+                name: "松桐的信物",
+                prices: PRICES_200,
+            }];
+            groups[0].furniture = FURNITURE;
+            let mut catalog =
+                rarity_shop(shop, "特典中古市场", coin, start, end, Some(start), &groups);
             if shop == RERUN_SHOP {
                 catalog["iconColorCodes"] = json!("ca8d43");
                 catalog["buttonColorCodes"] = json!("ca8d43");
                 catalog["allPriceDict"] = json!([{"startTime": start, "maxPrice": 2913}]);
             }
-            super::normalize_shop(shop, &catalog)
+            catalog
         });
     }
-}
-
-fn catalog(edition: &str, coin: &str, start: i64, end: i64, offers: [&[Offer]; 4]) -> Value {
-    let mut next_good = 1;
-    let groups: Vec<_> = offers
-        .into_iter()
-        .enumerate()
-        .map(|(index, offers)| {
-            let group = index + 1;
-            let mut goods = Vec::new();
-            let mut progress = Map::new();
-            let furniture = if group == 1 {
-                let tiers: Vec<_> = TOKEN_PRICES
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, price)| {
-                        json!({
-                            "order": index + 1,
-                            "price": price,
-                            "displayName": "松桐的信物",
-                            "item": {"id": "p_char_4199_makiri", "type": "MATERIAL", "count": 1},
-                        })
-                    })
-                    .collect();
-                progress.insert(PROGRESS_ID.to_owned(), json!(tiers));
-                goods.push(json!({
-                    "goodId": format!("{edition}_1"),
-                    "sortId": 1,
-                    "goodType": "PROGRESS",
-                    "progressGoodId": PROGRESS_ID,
-                    "price": 0,
-                    "availCount": 0,
-                }));
-                next_good += 1;
-                FURNITURE
-            } else {
-                &[]
-            };
-            for &(id, kind, count, price, stock) in offers.iter().chain(furniture) {
-                goods.push(json!({
-                    "goodId": format!("{edition}_{next_good}"),
-                    "sortId": next_good,
-                    "goodType": "NORMAL",
-                    "item": {"id": id, "type": kind, "count": count},
-                    "price": price,
-                    "availCount": stock,
-                }));
-                next_good += 1;
-            }
-            json!({
-                "shopGroupId": format!("{edition}_tag_{group}"),
-                "sortId": group,
-                "startTime": start,
-                "shopGood": goods,
-                "progressGoods": progress,
-            })
-        })
-        .collect();
-    json!({
-        "shopName": "特典中古市场",
-        "type": "SHOP_RARITY_GROUP",
-        "price": {"id": coin, "type": "ACTIVITY_ITEM", "count": 1},
-        "startTime": start,
-        "endTime": end,
-        "shopGroup": groups,
-    })
 }

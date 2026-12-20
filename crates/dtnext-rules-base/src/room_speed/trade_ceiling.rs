@@ -86,7 +86,7 @@ pub(crate) struct TradeRates {
 pub fn conditioned_trade_opening_base(
     package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], frozen: &[(String, Vec<i64>)],
 ) -> Option<i64> {
-    if !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state) { return None; }
+    if !multi_resource_speed_enabled(state) || !crate::trading::PRODUCTION_IDLE.enabled(state) { return None; }
     let slots = room_slots_of(state);
     let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
     let (id, _, level, old) = centers.next()?;
@@ -107,7 +107,7 @@ pub fn trade_opening_base_with_required_center(
     package: &Package, state: &mut PlayerState, allowed: &[i64], mandatory: i64,
 ) -> Option<i64> {
     if mandatory <= 0 || !allowed.contains(&mandatory) || !multi_resource_speed_enabled(state)
-        || !crate::trading::production_idle_enabled(state)
+        || !crate::trading::PRODUCTION_IDLE.enabled(state)
     { return None; }
     let slots = room_slots_of(state);
     let mut centers = slots.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
@@ -129,7 +129,7 @@ pub(crate) fn long_order_rate_bound(
 ) -> Option<TradeRates> {
     if !(1..=256).contains(&limit)
         || !multi_resource_speed_enabled(state)
-        || !crate::trading::production_idle_enabled(state)
+        || !crate::trading::PRODUCTION_IDLE.enabled(state)
     {
         return None;
     }

@@ -477,13 +477,17 @@ pub(super) fn join_duel(
     }
     let creatures = members.into_iter().map(brief).collect::<Vec<_>>();
     let seed = (rng.next_f64() * f64::from(i32::MAX)) as u32;
-    let constants = content.module.table("DexConstData");
-    let seconds = |field| {
-        constants
-            .and_then(|row| row.i64(field))
-            .filter(|&value| value > 0)
-            .unwrap_or(60)
-    };
+    let max_rounds = mode_config
+        .i64("MaxRoundNumber")
+        .filter(|&rounds| rounds > 0)
+        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少有效轮数"))?;
+    let character_limit = mode_config
+        .i64("CharacterLimit")
+        .filter(|&limit| limit >= 0)
+        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少有效上场人数"))?;
+    let loading_ms = millis(content.limit("MaxLoadingTime")? as i64);
+    let prepare_ms = millis(content.limit("DeployPhaseTime")? as i64);
+    let battle_ms = millis(content.limit("BattlePhaseTimeMax")? as i64);
     if !multiplayer {
         dex.sequence = sequence;
         dex.pending_duel = Some(PendingDuel {
@@ -492,15 +496,15 @@ pub(super) fn join_duel(
             npc_battle_id,
         });
     }
-    Ok(
-        json!({"code": OK, "duelId": format!("{uid}:{battle_id}"), "battleId": battle_id, "stageId": stage, "modeType": mode,
-        "maxRounds": mode_config.i64("MaxRoundNumber").unwrap_or(1).max(1), "randSeed": seed,
+    Ok(json!({
+        "code": OK, "duelId": format!("{uid}:{battle_id}"), "battleId": battle_id,
+        "stageId": stage, "modeType": mode, "maxRounds": max_rounds, "randSeed": seed,
         "players": [{"uid": uid, "nickname": nickname, "creatures": creatures}],
-        "loadingMs": millis(seconds("MaxLoadingTime")), "prepareMs": millis(seconds("DeployPhaseTime")),
-        "battleMs": millis(seconds("BattlePhaseTimeMax")), "npcInfo": opponents,
-        "multiplayer": multiplayer, "matching": mode_config.bool("IsMatching").unwrap_or_default(),
-        "playersRequired": mode_config.i64("NumMax"), "characterLimit": mode_config.i64("CharacterLimit")}),
-    )
+        "loadingMs": loading_ms, "prepareMs": prepare_ms, "battleMs": battle_ms,
+        "npcInfo": opponents, "multiplayer": multiplayer,
+        "matching": mode_config.bool("IsMatching").unwrap_or_default(),
+        "playersRequired": mode_config.i64("NumMax"), "characterLimit": character_limit,
+    }))
 }
 
 pub(super) fn settle_duel(

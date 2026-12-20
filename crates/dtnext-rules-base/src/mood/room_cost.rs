@@ -31,8 +31,8 @@ pub(super) fn write_room_ap_cost(
     package: Option<&Package>,
 ) -> Result<usize, RuleError> {
     let mut changed = 0;
-    let scoped_manufacture = package.filter(|_| crate::building_skills::skill_data_fixes_enabled(state));
-    let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
+    let scoped_manufacture = package.filter(|_| crate::building_skills::SKILL_DATA_FIXES.enabled(state));
+    let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);
     let self_cost_elimination_fix = manufacture_self_cost_elimination_fix_enabled(state);
     for (slot_id, room_type, members) in slots {
         let long_cost = allows_long_order_cost(state, slot_id, room_type, scoped_trade_mood);

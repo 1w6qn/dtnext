@@ -1,16 +1,13 @@
 //! 复刻货单取 PRTS r451253 和客户端物品表。协议商品、分组编号沿用首开命名规则推定。
 
-use dtnext_rules_core::activity::act46side::RERUN;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
+use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_250};
 pub(super) use crate::act46side::currency::{CURRENCIES, RERUN_SHOP};
 
 const START: i64 = 1_795_291_200;
 const END: i64 = 1_796_500_799;
-const PROGRESS_ID: &str = "char_halo2_progress";
 
-// 道具、道具类型、每次兑换数量、单价、库存。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 const GROUPS: [&[Offer]; 4] = [
     &[
         ("7003", "TKT_GACHA", 1, 150, 3),
@@ -50,65 +47,23 @@ const GROUPS: [&[Offer]; 4] = [
 ];
 
 pub(super) fn rerun_catalog() -> Value {
-    let mut next_good = 1;
-    let groups: Vec<_> = GROUPS
-        .into_iter()
-        .enumerate()
-        .map(|(index, offers)| {
-            let group = index + 1;
-            let mut goods = Vec::new();
-            let mut progress = Map::new();
-            if group == 1 {
-                let tiers: Vec<_> = [250, 300, 350, 400, 450]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, price)| {
-                        json!({
-                            "order": index + 1,
-                            "price": price,
-                            "displayName": "溯光星源的信物",
-                            "item": {"id": "p_char_1047_halo2", "type": "MATERIAL", "count": 1},
-                        })
-                    })
-                    .collect();
-                progress.insert(PROGRESS_ID.to_owned(), json!(tiers));
-                goods.push(json!({
-                    "goodId": format!("{RERUN}_1"),
-                    "sortId": 1,
-                    "goodType": "PROGRESS",
-                    "progressGoodId": PROGRESS_ID,
-                    "price": 0,
-                    "availCount": 0,
-                }));
-                next_good += 1;
-            }
-            for &(id, kind, count, price, stock) in offers {
-                goods.push(json!({
-                    "goodId": format!("{RERUN}_{next_good}"),
-                    "sortId": next_good,
-                    "goodType": "NORMAL",
-                    "item": {"id": id, "type": kind, "count": count},
-                    "price": price,
-                    "availCount": stock,
-                }));
-                next_good += 1;
-            }
-            json!({
-                "shopGroupId": format!("{RERUN}_tag_{group}"),
-                "sortId": group,
-                "shopGood": goods,
-                "progressGoods": progress,
-            })
-        })
-        .collect();
-    json!({
-        "shopName": "观测站后勤处",
-        "type": "SHOP_RARITY_GROUP",
-        "price": {"id": CURRENCIES[1].2, "type": "ACTIVITY_ITEM", "count": 1},
-        "iconColorCodes": "a42626",
-        "buttonColorCodes": "a42626",
-        "startTime": START,
-        "endTime": END,
-        "shopGroup": groups,
-    })
+    let mut groups = GROUPS.map(Group::new);
+    groups[0].tokens = &[Token {
+        progress_id: "char_halo2_progress",
+        item: "p_char_1047_halo2",
+        name: "溯光星源的信物",
+        prices: PRICES_250,
+    }];
+    let mut shop = rarity_shop(
+        RERUN_SHOP,
+        "观测站后勤处",
+        CURRENCIES[1].2,
+        START,
+        END,
+        None,
+        &groups,
+    );
+    shop["iconColorCodes"] = json!("a42626");
+    shop["buttonColorCodes"] = json!("a42626");
+    shop
 }

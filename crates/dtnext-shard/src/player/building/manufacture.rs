@@ -42,7 +42,7 @@ impl PlayerWorker {
     ) -> Result<(), RuleError> {
         dtnext_rules::recompute_char_scales_at(&mut self.player, self.package.as_deref(), now)?;
         if let Some(package) = self.package.as_deref()
-            .filter(|_| dtnext_rules::trading::production_idle_enabled(&mut self.player))
+            .filter(|_| dtnext_rules::trading::PRODUCTION_IDLE.enabled(&mut self.player))
         {
             let trading = dtnext_rules::load_trading_constants(package);
             return dtnext_rules::building_timeline::refresh_events(
@@ -78,7 +78,7 @@ impl PlayerWorker {
             |outcome| outcome.accepted,
         )?;
         if outcome.accepted && dtnext_rules::accrue::building_clock(&mut self.player).is_some()
-            && !dtnext_rules::trading::production_idle_enabled(&mut self.player)
+            && !dtnext_rules::trading::PRODUCTION_IDLE.enabled(&mut self.player)
         {
             self.refresh_manufacture_action(formulas, &[room_slot_id.to_owned()], ts)?;
         }

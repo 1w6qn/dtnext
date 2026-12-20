@@ -31,7 +31,7 @@ async function loadCatalog() {
     return th;
   });
   $("catalogColumns").replaceChildren(...headings);
-  $("catalogRows").replaceChildren(rowMessage(headings.length, "正在读取…"));
+  renderRows("catalogRows", [], "正在读取…");
   $("catalogPrev").disabled = $("catalogNext").disabled = true;
   setText("catalogMeta", "");
   try {
@@ -42,13 +42,9 @@ async function loadCatalog() {
       const values = [item.name || "—", item.id, item.kind || "—"];
       if (module !== "items") values.push(catalogPhase(item, data.serverTime), catalogTime(item.startsAt), catalogTime(item.endsAt));
       if (module === "activities") values.push(catalogTime(item.rewardsUntil));
-      const row = document.createElement("tr");
-      row.append(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
-      return row;
+      return tableRow(...values.map((value, i) => cell(value, i === 1 ? "mono" : "")));
     });
-    $("catalogRows").replaceChildren(...(rows.length ? rows : [
-      rowMessage(headings.length, data.contentHash ? "没有符合条件的记录" : "服务端未加载内容包"),
-    ]));
+    renderRows("catalogRows", rows, data.contentHash ? "没有符合条件的记录" : "服务端未加载内容包");
     const range = rows.length ? (offset + 1) + "–" + (offset + rows.length) + " / " + data.total : "0 条";
     setText("catalogMeta", range + (data.contentHash ? " · 内容包 " + data.contentHash : ""));
     $("catalogPrev").disabled = offset === 0;
@@ -56,7 +52,7 @@ async function loadCatalog() {
   } catch (error) {
     if (revision !== catalogView.revision || error.name === "AbortError") return;
     if (error.auth) handle(error);
-    else $("catalogRows").replaceChildren(rowMessage(headings.length, error.message));
+    else renderRows("catalogRows", [], error.message);
   }
 }
 

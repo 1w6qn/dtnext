@@ -7,7 +7,7 @@ use dtnext_state::PlayerState;
 use crate::{next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormula, TradingConstants};
 
 mod activation;
-pub use activation::{CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
+pub use activation::{ActivationFlag, CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
 
 const NO_COUNTDOWN: i64 = -1;
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
@@ -195,7 +195,7 @@ pub fn refresh_events(
     if let Some(next) = crate::accrue::next_skill_boundary(player, ts, package) {
         target = target.min(next);
     }
-    if crate::clue::elapsed_idle_enabled(player) {
+    if crate::clue::ELAPSED_IDLE.enabled(player) {
         if let Some(package) = package {
             let constants = crate::clue::load_clue_constants(package);
             if let Some(next) =

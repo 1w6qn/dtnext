@@ -369,7 +369,7 @@ pub fn conditioned_manufacture_opening_base(
     package: &Package, state: &mut PlayerState, slot: &str, chosen: &[i64], factory_seats: usize, frozen: &[(String, Vec<i64>)],
 ) -> Option<i64> {
     if !(1..=3).contains(&factory_seats) || !manufacture_formula_speed_scope_enabled(state)
-        || !multi_resource_speed_enabled(state) || !crate::trading::production_idle_enabled(state)
+        || !multi_resource_speed_enabled(state) || !crate::trading::PRODUCTION_IDLE.enabled(state)
     { return None; }
     let rooms = room_slots_of(state);
     let mut centers = rooms.iter().filter(|(_, kind, _, _)| kind == "CONTROL");
@@ -405,7 +405,7 @@ pub fn manufacture_speed_ceiling(
         || !(1..=3).contains(&seats)
         || !multi_resource_speed_enabled(state)
         || !manufacture_formula_speed_scope_enabled(state)
-        || !crate::trading::production_idle_enabled(state)
+        || !crate::trading::PRODUCTION_IDLE.enabled(state)
     {
         return Err("需要当前生产时钟、1–9 间制造站和每站 1–3 座".into());
     }

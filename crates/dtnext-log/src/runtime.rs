@@ -1,7 +1,7 @@
 use crate::{
     config::invalid,
     record::{safe_value, Span},
-    sink::{FileSink, Message},
+    sink::{FileQueue, FileSink},
     Color, Config, Console, Format, Level, Record,
 };
 use serde_json::Value;
@@ -21,25 +21,27 @@ use tracing_subscriber::{
     Layer,
 };
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct Fields(BTreeMap<String, Value>);
 impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         self.record_str(field, &format!("{value:?}"));
     }
     fn record_str(&mut self, field: &Field, value: &str) {
-        if self.0.len() < 64 { self.0.insert(field.name().into(), safe_value(field.name(), Value::String(value.into()))); }
+        self.insert(field, value);
     }
-    fn record_i64(&mut self, field: &Field, value: i64) { self.number(field, value.into()); }
-    fn record_u64(&mut self, field: &Field, value: u64) { self.number(field, value.into()); }
-    fn record_bool(&mut self, field: &Field, value: bool) { self.number(field, Value::Bool(value)); }
+    fn record_i64(&mut self, field: &Field, value: i64) { self.insert(field, value); }
+    fn record_u64(&mut self, field: &Field, value: u64) { self.insert(field, value); }
+    fn record_bool(&mut self, field: &Field, value: bool) { self.insert(field, value); }
     fn record_f64(&mut self, field: &Field, value: f64) {
-        self.number(field, serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number));
+        self.insert(field, value);
     }
 }
 impl Fields {
-    fn number(&mut self, field: &Field, value: Value) {
-        if self.0.len() < 64 { self.0.insert(field.name().into(), safe_value(field.name(), value)); }
+    fn insert(&mut self, field: &Field, value: impl Into<Value>) {
+        if self.0.len() < 64 {
+            self.0.insert(field.name().into(), safe_value(field.name(), value.into()));
+        }
     }
 }
 
@@ -48,8 +50,7 @@ struct EventLayer {
     format: Format,
     console: bool,
     color: bool,
-    file: Option<std::sync::mpsc::SyncSender<Message>>,
-    dropped: Arc<std::sync::atomic::AtomicU64>,
+    file: Option<FileQueue>,
     active: Arc<AtomicBool>,
 }
 
@@ -85,19 +86,15 @@ impl<S> Layer<S> for EventLayer where S: Subscriber + for<'a> LookupSpan<'a> {
                 fields: span.extensions().get::<Fields>().map(|v| v.0.clone()).unwrap_or_default(),
             }
         }).collect()).unwrap_or_default();
-        let mut record = Record { timestamp, level, component: self.component.clone(),
+        let record = Record { timestamp, level, component: self.component.clone(),
             target: crate::sanitize(event.metadata().target()), message, fields: fields.0, spans };
-        let encode = |record: &Record| match self.format {
-            Format::Text => record.text(),
-            Format::Json => serde_json::to_string(record).unwrap_or_else(|_| "{\"level\":\"ERROR\",\"message\":\"log encoding failed\"}".into()),
+        let mut line = match record.encode(self.format) {
+            Ok(line) => line,
+            Err(error) => {
+                report_error("dtnext-log", &error);
+                return;
+            }
         };
-        let mut line = encode(&record);
-        if line.len() > 32 * 1024 {
-            record.fields.clear();
-            record.fields.insert("truncated".into(), Value::Bool(true));
-            record.spans.clear();
-            line = encode(&record);
-        }
         if self.console {
             let mut stderr = io::stderr().lock();
             if self.color {
@@ -107,9 +104,7 @@ impl<S> Layer<S> for EventLayer where S: Subscriber + for<'a> LookupSpan<'a> {
         }
         if let Some(file) = &self.file {
             line.push('\n');
-            if file.try_send(Message::Line(line.into_bytes())).is_err() {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            file.enqueue(line.into_bytes());
         }
     }
 }
@@ -124,16 +119,12 @@ pub struct Guard {
 impl Guard {
     pub fn flush(&self) -> io::Result<()> { self.file.as_ref().map_or(Ok(()), FileSink::flush) }
     pub fn dropped(&self) -> u64 {
-        self.file.as_ref().map_or(0, |sink| sink.dropped.load(Ordering::Relaxed))
+        self.file.as_ref().map_or(0, |file| file.queue.dropped())
     }
 }
 impl Drop for Guard {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
-        if let Some(file) = &self.file {
-            if let Err(error) = file.flush() { eprintln!("ERROR dtnext-log: flush failed: {}", crate::sanitize(&error.to_string())); }
-        }
-        self.file.take();
     }
 }
 
@@ -171,8 +162,7 @@ pub fn init(config: Config, component: &str) -> io::Result<Guard> {
             Color::Auto => io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
             Color::Always => true, Color::Never => false,
         },
-        file: file.as_ref().map(|sink| sink.sender.clone()),
-        dropped: file.as_ref().map(|sink| sink.dropped.clone()).unwrap_or_default(),
+        file: file.as_ref().map(|file| file.queue.clone()),
         active: active.clone(),
     };
     tracing_subscriber::registry().with(filter).with(layer).try_init()
@@ -204,14 +194,4 @@ pub(crate) fn timestamp() -> String {
     let mut text = String::new();
     let _ = SystemTime.format_time(&mut Writer::new(&mut text));
     text
-}
-pub fn diagnostic(message: &str) {
-    let message = crate::sanitize(message);
-    match crate::level(&message) {
-        Some(Level::Error) => tracing::error!("{message}"),
-        Some(Level::Warn) => tracing::warn!("{message}"),
-        Some(Level::Debug) => tracing::debug!("{message}"),
-        Some(Level::Trace) => tracing::trace!("{message}"),
-        _ => tracing::info!("{message}"),
-    }
 }

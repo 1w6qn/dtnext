@@ -1,17 +1,12 @@
 // 价格与库存取 PRTS 2023 首开和 2024 复刻货单，商品按货单顺序编号。
 
-use serde_json::{json, Map, Value};
-
 use dtnext_rules_core::activity::act25side::{
-    ORIGINAL, ORIGINAL_COIN, ORIGINAL_SHOP, RERUN, RERUN_COIN, RERUN_SHOP,
+    ORIGINAL_COIN, ORIGINAL_SHOP, RERUN_COIN, RERUN_SHOP,
 };
+use serde_json::{Map, Value};
 
-const PROGRESS_ID: &str = "char_slent2_progress";
-const POTENTIAL_ITEM: &str = "p_char_1031_slent2";
-const POTENTIAL_PRICES: [i64; 5] = [250, 300, 350, 400, 450];
+use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_250};
 
-// 每次兑换的数量、单价和库存。库存 -1 表示不限购。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 const ORIGINAL_GROUPS: [&[Offer]; 3] = [
     &[
         ("7003", "TKT_GACHA", 1, 150, 3),
@@ -85,10 +80,9 @@ const FURNITURE: &[Offer] = &[
 ];
 
 pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
-    for (shop, edition, coin, start, end, offers) in [
+    for (shop, coin, start, end, offers) in [
         (
             ORIGINAL_SHOP,
-            ORIGINAL,
             ORIGINAL_COIN,
             1_682_913_600_i64,
             1_685_303_999_i64,
@@ -96,79 +90,22 @@ pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
         ),
         (
             RERUN_SHOP,
-            RERUN,
             RERUN_COIN,
             1_716_537_600_i64,
             1_717_703_999_i64,
             RERUN_GROUPS,
         ),
     ] {
-        shops.entry(shop.to_owned()).or_insert_with(|| {
-            super::normalize_shop(shop, &catalog(edition, coin, start, end, offers))
+        shops.entry(shop).or_insert_with(|| {
+            let mut groups = offers.map(Group::new);
+            groups[0].tokens = &[Token {
+                progress_id: "char_slent2_progress",
+                item: "p_char_1031_slent2",
+                name: "淬羽赫默的信物",
+                prices: PRICES_250,
+            }];
+            groups[0].furniture = FURNITURE;
+            rarity_shop(shop, "专案联络处", coin, start, end, Some(start), &groups)
         });
     }
-}
-
-fn catalog(edition: &str, coin: &str, start: i64, end: i64, offers: [&[Offer]; 3]) -> Value {
-    let tiers: Vec<_> = POTENTIAL_PRICES
-        .into_iter()
-        .enumerate()
-        .map(|(index, price)| {
-            json!({
-                "order": index + 1,
-                "price": price,
-                "displayName": "淬羽赫默的信物",
-                "item": {"id": POTENTIAL_ITEM, "type": "MATERIAL", "count": 1},
-            })
-        })
-        .collect();
-    let mut next_good = 1;
-    let groups: Vec<_> = offers
-        .into_iter()
-        .enumerate()
-        .map(|(index, offers)| {
-            let mut goods = Vec::new();
-            let mut progress = Map::new();
-            if index == 0 {
-                progress.insert(PROGRESS_ID.to_owned(), json!(tiers));
-                goods.push(json!({
-                    "goodId": format!("{edition}_1"),
-                    "sortId": 1,
-                    "goodType": "PROGRESS",
-                    "progressGoodId": PROGRESS_ID,
-                    "price": 0,
-                    "availCount": 0,
-                }));
-                next_good += 1;
-            }
-            let furniture = if index == 0 { FURNITURE } else { &[] };
-            for &(id, kind, count, price, stock) in offers.iter().chain(furniture) {
-                goods.push(json!({
-                    "goodId": format!("{edition}_{next_good}"),
-                    "sortId": next_good,
-                    "goodType": "NORMAL",
-                    "item": {"id": id, "type": kind, "count": count},
-                    "price": price,
-                    "availCount": stock,
-                }));
-                next_good += 1;
-            }
-            let group = index + 1;
-            json!({
-                "shopGroupId": format!("{edition}_tag_{group}"),
-                "sortId": group,
-                "startTime": start,
-                "shopGood": goods,
-                "progressGoods": progress,
-            })
-        })
-        .collect();
-    json!({
-        "shopName": "专案联络处",
-        "type": "SHOP_RARITY_GROUP",
-        "price": {"id": coin, "type": "ACTIVITY_ITEM", "count": 1},
-        "startTime": start,
-        "endTime": end,
-        "shopGroup": groups,
-    })
 }

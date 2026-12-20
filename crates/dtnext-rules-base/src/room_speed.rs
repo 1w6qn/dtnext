@@ -1,5 +1,6 @@
 //! 官服贸易站 slot_14 的加成为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
+use crate::building_timeline::ActivationFlag;
 use std::collections::{HashMap, HashSet};
 
 use dtnext_rules_core::character::{
@@ -31,7 +32,9 @@ pub use trade_ceiling::{conditioned_trade_opening_base, trade_opening_base_with_
 pub(crate) use trade_ceiling::{long_order_rate_bound, TradeRates};
 pub use ceiling::{conditioned_manufacture_opening_base, manufacture_speed_ceiling, GoldCrewBound, ManufactureSpeedCeiling};
 
-const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
+pub const MANUFACTURE_PARTNER_PRESENCE: ActivationFlag =
+    ActivationFlag(&["building", "manufacturePartnerPresence"]);
+pub const TRADE_PARTNER_PRESENCE: ActivationFlag = ActivationFlag(&["building", "tradePartnerPresence"]);
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
 const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];
 const MANUFACTURE_TRADE_GOLD_SCOPE: &[&str] = &["building", "manufactureTradeGoldScopeSince"];
@@ -86,15 +89,6 @@ pub fn enable_trade_gold_line_global(state: &mut PlayerState, now: i64) -> Resul
     if !trade_gold_line_global_enabled(state) {
         crate::ext::ext_set_i64(state, TRADE_GOLD_LINE_GLOBAL, now)?;
     }
-    Ok(())
-}
-
-pub fn trade_partner_presence_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TRADE_PARTNER_PRESENCE).is_some()
-}
-
-pub fn enable_trade_partner_presence(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, TRADE_PARTNER_PRESENCE, now)?;
     Ok(())
 }
 
@@ -488,7 +482,7 @@ fn training_target(
         .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &char_id)
         .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id));
     let profession = crate::specialization::char_profession(
-        package, &char_id, crate::building_skills::skill_data_fixes_enabled(state),
+        package, &char_id, crate::building_skills::SKILL_DATA_FIXES.enabled(state),
     );
     let branch = record
         .and_then(|record| record.str("SubProfessionId"))
@@ -1290,7 +1284,7 @@ fn gold_context(
     });
     let base = gold_line_base(state, package, slots);
     let activity_room_exclusion =
-        crate::building_skills::activity_room_exclusion_enabled(state);
+        crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
     let durin_excludes_activity = slots
         .iter()
         .filter(|(_, room, _, _)| room == "TRADING")
@@ -2255,12 +2249,12 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次建立基建游标前仍按原规则投影。
     let elapsed = crate::accrue::building_clock(state).is_some();
-    let hire_tired_work = crate::accrue::hire_tired_work_enabled(state);
-    let trade_partner_presence = trade_partner_presence_enabled(state);
+    let hire_tired_work = crate::accrue::HIRE_TIRED_WORK.enabled(state);
+    let trade_partner_presence = TRADE_PARTNER_PRESENCE.enabled(state);
     let manufacture_trade_gold_scope = manufacture_trade_gold_scope_enabled(state);
     let manufacture_formula_speed_scope = manufacture_formula_speed_scope_enabled(state);
     let manufacture_partner_presence =
-        crate::ext::ext_get_i64(state, &["building", "manufacturePartnerPresence"]).is_some();
+        MANUFACTURE_PARTNER_PRESENCE.enabled(state);
     let power_links = package
         .filter(|_| elapsed)
         .map(|package| power_links(slots, active, char_ids, package))
@@ -2355,7 +2349,7 @@ pub(crate) fn write_from_active(
                 .unwrap_or(&[]);
             let elapsed_training = elapsed && room == "TRAINING";
             let reset_production = matches!(room, "MANUFACTURE" | "TRADING" | "POWER")
-                && crate::trading::production_idle_enabled(state);
+                && crate::trading::PRODUCTION_IDLE.enabled(state);
             if members.is_empty() && !elapsed_training && !reset_production {
                 continue;
             }
@@ -2471,7 +2465,7 @@ pub(crate) fn write_from_active(
                 package,
                 elapsed,
                 activity_room_exclusion:
-                    crate::building_skills::activity_room_exclusion_enabled(state),
+                    crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state),
                 multi_resource_speed: multi_resource_speed_enabled(state),
                 manufacture_trade_gold_scope,
                 manufacture_formula_speed_scope,

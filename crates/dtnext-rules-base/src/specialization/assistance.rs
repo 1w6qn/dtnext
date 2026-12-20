@@ -1,12 +1,13 @@
+use crate::building_timeline::ActivationFlag;
 use super::{has_time_reduction, room_chars, trainee_inst, trainer_inst};
-use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
+use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const ENABLED: &[&str] = &["building", "trainingAssistSince"];
+pub const TRAINING_ASSIST: ActivationFlag = ActivationFlag(&["building", "trainingAssistSince"]);
 const QUALIFY_SECONDS: f64 = 5.0 * 3600.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -14,15 +15,6 @@ struct Assistance {
     trainer: i64,
     trainee: i64,
     seconds: f64,
-}
-
-pub fn training_assist_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, ENABLED).is_some()
-}
-
-pub fn enable_training_assist(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, ENABLED, now)?;
-    Ok(())
 }
 
 fn path(slot: &str) -> [&str; 3] {
@@ -69,7 +61,7 @@ pub(crate) fn accrue_assistance(
     room: &Value,
     (from, through): (f64, f64),
 ) -> Result<(), RuleError> {
-    let Some(enabled_at) = ext_get_i64(state, ENABLED) else {
+    let Some(enabled_at) = TRAINING_ASSIST.enabled_at(state) else {
         return Ok(());
     };
     let elapsed = through - from.max(enabled_at as f64);

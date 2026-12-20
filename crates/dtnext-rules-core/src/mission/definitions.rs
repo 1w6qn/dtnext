@@ -45,32 +45,19 @@ pub struct PeriodRewardDef {
     pub rewards: Vec<RewardBundle>,
 }
 
-fn enum_name(pkg: &Package, enum_name: &str, value: i64) -> String {
-    pkg.enum_name(enum_name, value)
-        .unwrap_or("NONE")
-        .to_string()
+pub(super) fn mission_type<'a>(pkg: &'a Package, rec: &Record<'_>) -> &'a str {
+    pkg.enum_name(MISSION_TYPE_ENUM, rec.i64("Type").unwrap_or(0)).unwrap_or("NONE")
 }
 
 pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
-    let mut out = Vec::new();
-    let Some(list) = rec.list("Rewards") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(item) = list.table(i) else { continue };
-        let item_type = enum_name(pkg, ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0));
-        let id = item.str("Id").unwrap_or("").to_string();
-        let count = item.i64("Count").unwrap_or(0);
-        if id.is_empty() || count <= 0 {
-            continue;
-        }
-        out.push(RewardBundle {
-            id,
-            count,
-            item_type,
-        });
-    }
-    out
+    rec.records("Rewards")
+        .filter_map(|item| {
+            let id = item.str("Id").filter(|id| !id.is_empty())?;
+            let count = item.i64("Count").filter(|&count| count > 0)?;
+            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0)).unwrap_or("NONE");
+            Some(RewardBundle::new(id, count, ty))
+        })
+        .collect()
 }
 
 pub fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
@@ -88,9 +75,7 @@ pub fn meta_from_record(
 ) -> MissionDef {
     MissionDef {
         id: mission_id.to_string(),
-        ty: bucket
-            .map(str::to_string)
-            .unwrap_or_else(|| enum_name(pkg, MISSION_TYPE_ENUM, rec.i64("Type").unwrap_or(0))),
+        ty: bucket.unwrap_or_else(|| mission_type(pkg, rec)).to_owned(),
         template: rec.str("Template").unwrap_or("").to_string(),
         template_type: rec.str("TemplateType").unwrap_or("").to_string(),
         param: str_list(rec, "Param"),
@@ -119,7 +104,7 @@ pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
         return act3d0_daily::group(group_id);
     };
     Some(GroupDef {
-        ty: enum_name(pkg, MISSION_TYPE_ENUM, rec.i64("Type").unwrap_or(0)),
+        ty: mission_type(pkg, &rec).to_owned(),
         pre_mission_group: rec.str("PreMissionGroup").unwrap_or("").to_string(),
         mission_ids: str_list(&rec, "MissionIds"),
         rewards: rewards_of(pkg, &rec),
@@ -128,114 +113,90 @@ pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     })
 }
 
+impl PeriodRewardDef {
+    fn from_record(pkg: &Package, rec: &Record<'_>, id: String, is_weekly: bool) -> Self {
+        Self {
+            id,
+            is_weekly,
+            cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
+            group_id: rec.str("GroupId").unwrap_or_default().to_owned(),
+            begin: rec.i64("BeginTime").unwrap_or(0),
+            end: rec.i64("EndTime").unwrap_or(0),
+            rewards: rewards_of(pkg, rec),
+        }
+    }
+}
+
 pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodRewardDef> {
     if let Some(rec) = pkg.record(MISSION_TABLE, "PeriodicalRewards", reward_id) {
-        return Some(PeriodRewardDef {
-            is_weekly: false,
-            id: reward_id.to_string(),
-            cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
-            group_id: rec.str("GroupId").unwrap_or("").to_string(),
-            begin: 0,
-            end: 0,
-            rewards: rewards_of(pkg, &rec),
-        });
+        return Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), false));
     }
     if let Some((_, def)) = act3d0_daily::rewards().find(|(_, def)| def.id == reward_id) {
         return Some(def);
     }
     let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", reward_id)?;
-    Some(PeriodRewardDef {
-        is_weekly: true,
-        id: reward_id.to_string(),
-        cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
-        group_id: rec.str("GroupId").unwrap_or("").to_string(),
-        begin: rec.i64("BeginTime").unwrap_or(0),
-        end: rec.i64("EndTime").unwrap_or(0),
-        rewards: rewards_of(pkg, &rec),
-    })
+    Some(PeriodRewardDef::from_record(pkg, &rec, reward_id.to_owned(), true))
 }
 
 /// Period 以周一为 1，任务组和奖励组使用不同的 ID。
-fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
+fn daily_period_groups(pkg: &Package, now: i64) -> Option<(&str, &str)> {
     if act3d0_daily::in_period(now) {
-        return (act3d0_daily::GROUP.to_owned(), act3d0_daily::REWARD_GROUP.to_owned());
+        return Some((act3d0_daily::GROUP, act3d0_daily::REWARD_GROUP));
     }
-    let Some(root) = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable") else {
-        return (String::new(), String::new());
-    };
-    let Some(list) = root.list("DailyMissionPeriodInfo") else {
-        return (String::new(), String::new());
-    };
+    let root = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable")?;
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
     let weekday = weekday_from_game_day(game_day_key(now));
     let mut next_period = None;
-    for i in 0..list.len() {
-        let Some(period) = list.table(i) else {
-            continue;
-        };
+    for period in root.records("DailyMissionPeriodInfo") {
         let start = period.i64("StartTime").unwrap_or(0);
         let end = period.i64("EndTime").unwrap_or(0);
         if (start..=end).contains(&now) {
-            if let Some(groups) = daily_groups_for_weekday(&period, weekday) {
-                return groups;
+            if let Some(groups) = daily_groups_for_weekday(period, weekday) {
+                return Some(groups);
             }
         } else if now < start && next_period.as_ref().is_none_or(|(next, _)| start < *next) {
             next_period = Some((start, period));
         }
     }
-    if let Some((_, period)) = next_period {
-        if collection::historical_daily_point(pkg, now).is_some() {
-            return daily_groups_for_weekday(&period, weekday).unwrap_or_default();
-        }
-    }
-    (String::new(), String::new())
+    let (_, period) = next_period?;
+    collection::historical_daily_point(pkg, now)?;
+    daily_groups_for_weekday(period, weekday)
 }
 
-fn daily_groups_for_weekday(period: &Record<'_>, weekday: i64) -> Option<(String, String)> {
-    let entries = period.list("PeriodList")?;
-    for j in 0..entries.len() {
-        let Some(entry) = entries.table(j) else { continue };
-        let Some(days) = entry.list("Period") else { continue };
-        if (0..days.len()).any(|k| days.i64(k) == Some(weekday)) {
-            return Some((
-                entry.str("MissionGroupId").unwrap_or("").to_string(),
-                entry.str("RewardGroupId").unwrap_or("").to_string(),
-            ));
-        }
-    }
-    None
+fn daily_groups_for_weekday(period: Record<'_>, weekday: i64) -> Option<(&str, &str)> {
+    let entry = period.records("PeriodList").find(|entry| {
+        entry.list("Period").is_some_and(|days| {
+            (0..days.len()).any(|index| days.i64(index) == Some(weekday))
+        })
+    })?;
+    Some((
+        entry.str("MissionGroupId").unwrap_or_default(),
+        entry.str("RewardGroupId").unwrap_or_default(),
+    ))
 }
 
 pub fn daily_mission_group(pkg: &Package, now: i64) -> String {
-    daily_period_groups(pkg, now).0
+    daily_period_groups(pkg, now).map(|(mission, _)| mission.to_owned()).unwrap_or_default()
 }
 
 pub fn daily_reward_group(pkg: &Package, now: i64) -> String {
-    daily_period_groups(pkg, now).1
+    daily_period_groups(pkg, now).map(|(_, reward)| reward.to_owned()).unwrap_or_default()
 }
-/// 历史窗口可能重叠，按生效时间取最新组。
+
+/// 历史窗口可能重叠，按生效时间取最新组，同一时刻取索引中第一组。
 pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "WeeklyRewards") else {
-        return String::new();
-    };
-    let mut best: Option<(i64, String)> = None;
-    for key in keys {
-        let Some(rec) = pkg.record(MISSION_TABLE, "WeeklyRewards", &key) else {
-            continue;
-        };
-        let begin = rec.i64("BeginTime").unwrap_or(0);
-        let end = rec.i64("EndTime").unwrap_or(0);
-        if now < begin || now > end {
-            continue;
-        }
-        let Some(group) = rec.str("GroupId") else {
-            continue;
-        };
-        if best.as_ref().map(|(b, _)| begin > *b).unwrap_or(true) {
-            best = Some((begin, group.to_string()));
-        }
-    }
-    best.map(|(_, group)| group).unwrap_or_default()
+    pkg.keys(MISSION_TABLE, "WeeklyRewards")
+        .into_iter()
+        .flatten()
+        .filter_map(|key| {
+            let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", &key)?;
+            let begin = rec.i64("BeginTime").unwrap_or(0);
+            let end = rec.i64("EndTime").unwrap_or(0);
+            (begin..=end).contains(&now).then_some((begin, rec.str("GroupId")?))
+        })
+        .min_by_key(|(begin, _)| std::cmp::Reverse(*begin))
+        .map(|(_, group)| group.to_owned())
+        .unwrap_or_default()
 }
 
 pub struct RewardPeriod {
@@ -293,19 +254,11 @@ pub fn period_rewards_for_group(
         let Some(rec) = pkg.record(MISSION_TABLE, container, &key) else {
             continue;
         };
-        let def = PeriodRewardDef {
-            is_weekly,
-            id: key.clone(),
-            cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
-            group_id: rec.str("GroupId").unwrap_or("").to_string(),
-            begin: rec.i64("BeginTime").unwrap_or(0),
-            end: rec.i64("EndTime").unwrap_or(0),
-            rewards: rewards_of(pkg, &rec),
-        };
-        if !group.is_empty() && def.group_id != group {
+        if !group.is_empty() && rec.str("GroupId") != Some(group) {
             continue;
         }
-        if group.is_empty() && is_weekly && (now < def.begin || now > def.end) {
+        let def = PeriodRewardDef::from_record(pkg, &rec, key, is_weekly);
+        if group.is_empty() && is_weekly && !(def.begin..=def.end).contains(&now) {
             continue;
         }
         let sort = rec.i64("SortIndex").unwrap_or(0);
@@ -334,8 +287,6 @@ pub fn target_of(meta: &MissionDef) -> i64 {
     let param = |index: usize| -> i64 { int_or(param_at(meta, index), 0) };
     let branch = param_at(meta, 0);
     let target = match meta.template.as_str() {
-        // 主线任务：Param[1] 是关卡、Param[2] 是次数（分支 0 的 Param[1] 是星数）。
-        "CompleteMainStage" => param(2),
         // 通关指定关卡：分支 0 与 2 的次数在 Param[2]；分支 3（演习）/4（突袭）在 Param[1]。
         "CompleteStage" => match branch {
             "3" | "4" => param(1),
@@ -343,7 +294,9 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         },
         // 「任意一关达成即完成」：Param[2] 是星数门槛，target 恒 1。
         "CompleteAnyStage" => 1,
-        "CompleteStageAct" | "EnemyKill" => param(2),
+        "CompleteMainStage" | "CompleteStageAct" | "EnemyKill" | "BattleWithEnemyKill"
+        | "StageWithAssistChar" | "NormalGacha" | "SquadFormation" | "CostETStageItem"
+        | "Rlv2ShopRecycle" => param(2),
         "CompleteStageAnyType"
         | "EnemyKillInAnyStage"
         | "CompleteCampaign"
@@ -358,21 +311,16 @@ pub fn target_of(meta: &MissionDef) -> i64 {
                 param(1)
             }
         }
-        "BattleWithEnemyKill" => param(2),
-        "StageWithAssistChar" | "NormalGacha" | "SquadFormation"
-        | "CostETStageItem" => param(2),
-        "HasEquipment" => param(3),
         // 专精分支 1 是「等级达到即完成 1 次」，target 恒 1。
         "UpgradeSpecialization" if branch == "1" => 1,
         "Rlv2PassZoneSpec" | "Rlv2CandleTimes" | "Rlv2SpZoneSteps" | "Rlv2MeetBandit"
         | "Rlv2MoveCostAp" => param(4),
         "Rlv2PassNodeSpec" => param(5),
-        "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt" | "Rlv2RecruitSpecificChar"
+        "HasEquipment" | "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt" | "Rlv2RecruitSpecificChar"
         | "Rlv2UpgradeSpecificChar" => param(3),
         "Rlv2StageSimpleEventMore" => param(6),
         "Rlv2GainItem" if branch == "1" => param(1),
-        "Rlv2ShopRecycle" => param(2),
-        "Rlv2SettleGameTimes" => 1,
+        "Rlv2SettleGameTimes" | "GainTeamChar" => 1,
         "Act3d0GainPoint"
         | "Act3d0Gacha"
         | "BuyShopItem"
@@ -405,5 +353,5 @@ pub fn target_of(meta: &MissionDef) -> i64 {
         | "BoostNormalGacha" => param(1),
         _ => 1,
     };
-    MissionTarget::new(meta, target.max(1)).display
+    target.max(1)
 }

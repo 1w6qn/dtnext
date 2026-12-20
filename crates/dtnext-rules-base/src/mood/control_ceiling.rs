@@ -9,7 +9,7 @@ pub(crate) fn trade_control_ceiling(
     allowed: Option<&[i64]>,
     mandatory: Option<i64>,
 ) -> Option<f64> {
-    if !control_trade_threshold_enabled(state) {
+    if !CONTROL_TRADE_THRESHOLD.enabled(state) {
         return None;
     }
     let slots = crate::room_speed::room_slots_of(state);
@@ -275,7 +275,7 @@ pub(crate) fn manufacture_control_ceiling(
     let mut factory_seats = 0;
     let mut power_staff = HashSet::new();
     let mut occupancy = RoomOccupancy {
-        faction_roster: control_faction_roster_enabled(state),
+        faction_roster: CONTROL_FACTION_ROSTER.enabled(state),
         ..RoomOccupancy::default()
     };
     let layout = crate::room_speed::room_slots_of(state);

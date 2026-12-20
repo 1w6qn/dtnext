@@ -131,8 +131,7 @@ impl Obj {
                 bail!("expected json object key");
             }
             let key_start = *i;
-            scan_string_end(b, i)?;
-            let raw_key = &b[key_start..*i];
+            let raw_key = scan_string(b, i)?;
             let escaped = raw_key.contains(&b'\\');
             let key: Arc<str> = if escaped {
                 Arc::from(dtnext_json::from_slice::<String>(raw_key)?)
@@ -178,30 +177,17 @@ impl Obj {
 
     fn parse_value_at(b: &[u8], i: &mut usize) -> Result<Val> {
         match b.get(*i) {
-            Some(b'{') => Ok(Val::Obj(Arc::new(Self::parse_object_at(b, i)?))),
-            Some(b'"') => {
-                let start = *i;
-                scan_string_end(b, i)?;
-                Ok(Val::Raw(Arc::from(&b[start..*i])))
-            }
-            Some(b'[') => {
-                let start = *i;
-                let mut info = ScanInfo::default();
-                scan_value(b, i, &mut info)?;
-                Ok(Val::Raw(Arc::from(&b[start..*i])))
-            }
-            Some(_) => {
-                let start = *i;
-                let mut info = ScanInfo::default();
-                scan_literal(b, i, &mut info)?;
-                let token = &b[start..*i];
-                match parse_int_token(token) {
-                    Some(n) => Ok(Val::Int(n)),
-                    None => Ok(Val::Raw(Arc::from(token))),
-                }
-            }
-            None => bail!("unexpected end of json"),
+            Some(b'{') => return Ok(Val::Obj(Arc::new(Self::parse_object_at(b, i)?))),
+            Some(b'"') => return Ok(Val::Raw(Arc::from(scan_string(b, i)?))),
+            _ => {}
         }
+        let start = *i;
+        scan_value(b, i, &mut ScanInfo::default())?;
+        let token = &b[start..*i];
+        Ok(match parse_int_token(token) {
+            Some(n) => Val::Int(n),
+            None => Val::Raw(Arc::from(token)),
+        })
     }
 
     /// 仅追加已确认不存在的键。
@@ -746,9 +732,7 @@ pub(crate) fn split_top_object(bytes: &[u8]) -> Result<Vec<SplitPart>> {
             if bytes.get(i) != Some(&b'"') {
                 bail!("expected partition key");
             }
-            let key_start = i;
-            scan_string_end(bytes, &mut i)?;
-            let raw_key = &bytes[key_start..i];
+            let raw_key = scan_string(bytes, &mut i)?;
             let key: String = dtnext_json::from_slice(raw_key)?;
             skip_ws(bytes, &mut i);
             if bytes.get(i) != Some(&b':') {
@@ -812,13 +796,14 @@ fn skip_ws_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) {
     }
 }
 
-fn scan_string_end(b: &[u8], i: &mut usize) -> Result<usize> {
-    let mut j = *i + 1;
+fn scan_string<'a>(b: &'a [u8], i: &mut usize) -> Result<&'a [u8]> {
+    let start = *i;
+    let mut j = start + 1;
     while let Some(offset) = b.get(j..).and_then(|rest| memchr::memchr2(b'"', b'\\', rest)) {
         j += offset;
         if b[j] == b'"' {
             *i = j + 1;
-            return Ok(j + 1);
+            return Ok(&b[start..*i]);
         }
         j += 2;
     }
@@ -826,9 +811,7 @@ fn scan_string_end(b: &[u8], i: &mut usize) -> Result<usize> {
 }
 
 fn scan_string_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) -> Result<()> {
-    let start = *i;
-    let end = scan_string_end(b, i)?;
-    let token = &b[start..end];
+    let token = scan_string(b, i)?;
     if !info.string_exotic && memchr::memchr_iter(b'\\', token)
         .any(|pos| matches!(token.get(pos + 1), Some(b'u' | b'/')))
     {
@@ -839,60 +822,44 @@ fn scan_string_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) -> Result<()> 
 
 fn scan_value(b: &[u8], i: &mut usize, info: &mut ScanInfo) -> Result<()> {
     skip_ws_info(b, i, info);
-    match b.get(*i) {
-        Some(b'"') => scan_string_info(b, i, info),
-        Some(b'{') => {
-            *i += 1;
-            skip_ws_info(b, i, info);
-            if b.get(*i) == Some(&b'}') {
-                *i += 1;
-                return Ok(());
-            }
-            loop {
-                skip_ws_info(b, i, info);
-                if b.get(*i) != Some(&b'"') {
-                    bail!("expected json object key");
-                }
-                scan_string_info(b, i, info)?;
-                skip_ws_info(b, i, info);
-                if b.get(*i) != Some(&b':') {
-                    bail!("expected ':' in json object");
-                }
-                *i += 1;
-                scan_value(b, i, info)?;
-                skip_ws_info(b, i, info);
-                match b.get(*i) {
-                    Some(b',') => *i += 1,
-                    Some(b'}') => {
-                        *i += 1;
-                        return Ok(());
-                    }
-                    _ => bail!("expected ',' or '}}' in json object"),
-                }
-            }
-        }
-        Some(b'[') => {
-            *i += 1;
-            skip_ws_info(b, i, info);
-            if b.get(*i) == Some(&b']') {
-                *i += 1;
-                return Ok(());
-            }
-            loop {
-                scan_value(b, i, info)?;
-                skip_ws_info(b, i, info);
-                match b.get(*i) {
-                    Some(b',') => *i += 1,
-                    Some(b']') => {
-                        *i += 1;
-                        return Ok(());
-                    }
-                    _ => bail!("expected ',' or ']' in json array"),
-                }
-            }
-        }
-        Some(_) => scan_literal(b, i, info),
+    let end = match b.get(*i) {
+        Some(b'{') => b'}',
+        Some(b'[') => b']',
+        Some(b'"') => return scan_string_info(b, i, info),
+        Some(_) => return scan_literal(b, i, info),
         None => bail!("unexpected end of json"),
+    };
+    *i += 1;
+    skip_ws_info(b, i, info);
+    if b.get(*i) == Some(&end) {
+        *i += 1;
+        return Ok(());
+    }
+    loop {
+        if end == b'}' {
+            if b.get(*i) != Some(&b'"') {
+                bail!("expected json object key");
+            }
+            scan_string_info(b, i, info)?;
+            skip_ws_info(b, i, info);
+            if b.get(*i) != Some(&b':') {
+                bail!("expected ':' in json object");
+            }
+            *i += 1;
+        }
+        scan_value(b, i, info)?;
+        skip_ws_info(b, i, info);
+        match b.get(*i) {
+            Some(b',') => {
+                *i += 1;
+                skip_ws_info(b, i, info);
+            }
+            Some(&byte) if byte == end => {
+                *i += 1;
+                return Ok(());
+            }
+            _ => bail!("expected ',' or '{}' in json", char::from(end)),
+        }
     }
 }
 

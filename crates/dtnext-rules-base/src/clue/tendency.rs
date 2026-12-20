@@ -1,5 +1,6 @@
 //! 定时线索的倾向。技能作用域和触发取内容包；权重换算是本服策略，不是官服概率表。
 
+use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 const ENABLED: &[&str] = &["clue", "tendencySince"];
 const RUNS: &[&str] = &["clue", "tendencyRuns"];
-const SCOPE: &[&str] = &["clue", "tendencyScopeSince"];
+pub const TENDENCY_SCOPE: ActivationFlag = ActivationFlag(&["clue", "tendencyScopeSince"]);
 // 2024 年抓包只观察到附加权重 0.3；普通派系倾向的时间暖机和未命中累积
 // 仍沿用本仓已有口径。
 const STEP: f64 = 0.30;
@@ -148,15 +149,6 @@ pub fn enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, ENABLED, now)?;
-    Ok(())
-}
-
-pub fn scope_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, SCOPE).is_some()
-}
-
-pub fn enable_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, SCOPE, now)?;
     Ok(())
 }
 
@@ -380,7 +372,7 @@ fn choose(
     let meeting = workers(state, package, "MEETING", slot);
     let control = all_workers(state, package, "CONTROL");
     let offices = all_workers(state, package, "HIRE");
-    let revised_scope = scope_enabled(state);
+    let revised_scope = TENDENCY_SCOPE.enabled(state);
     let mut runs = read_runs(state)?;
     let in_share = room["infoShare"]["ts"]
         .as_i64()

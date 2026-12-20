@@ -45,7 +45,7 @@ pub(crate) enum RoomCommand {
         activity: String,
         address: String,
         profile: Value,
-        pairs: Value,
+        choices: Vec<(String, i32)>,
     },
     Query {
         uid: String,
@@ -267,8 +267,8 @@ impl Lobby {
                         activity,
                         address,
                         profile,
-                        pairs,
-                    } => runtime.queue(&uid, &activity, address, profile, &pairs),
+                        choices,
+                    } => runtime.queue(&uid, &activity, address, profile, choices),
                     Query {
                         uid,
                         activity,

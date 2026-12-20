@@ -282,6 +282,12 @@ struct Context {
     clock: Clock,
 }
 
+impl Context {
+    fn now_millis(&self) -> u64 {
+        self.clock.server_time_seconds().max(0).saturating_mul(1000) as u64
+    }
+}
+
 #[derive(Clone)]
 struct Session {
     uid: String,
@@ -511,10 +517,20 @@ fn packet(sub_id: u64, body: ProtoBuilder) -> Packet {
     }
 }
 
-fn error_packet(code: u64) -> Packet {
+fn sequenced(sub_id: u64, sequence: &[u8], body: ProtoBuilder) -> Packet {
+    let mut reply = packet(sub_id, body);
+    reply.body.splice(..0, sequence.iter().copied());
+    reply
+}
+
+fn code_body(code: u64) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     body.varint(1, code);
-    packet(NOTIFY_ERROR_MESSAGE_NOTIFY, body)
+    body
+}
+
+fn error_packet(code: u64) -> Packet {
+    packet(NOTIFY_ERROR_MESSAGE_NOTIFY, code_body(code))
 }
 
 async fn command(context: &Context, uid: &str, action: &'static str, args: Value) -> Option<Value> {

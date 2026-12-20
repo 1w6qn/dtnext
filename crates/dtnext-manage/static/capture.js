@@ -28,7 +28,7 @@ const capturePage = (() => {
     $("captureFilters").reset();
     capture.listRequest++;
     setText("captureMeta", "环形缓冲区");
-    $("captureRows").replaceChildren(rowMessage(8, "正在读取抓包记录…"));
+    renderRows("captureRows", [], "正在读取抓包记录…");
     capture.query = captureQuery();
     capture.loaded = false;
     capture.loading = false;
@@ -58,21 +58,20 @@ const capturePage = (() => {
     setText("captureMeta", "缓冲区 " + numberFormat.format(stats.stored) + " / " + numberFormat.format(stats.capacity) +
       " · 已淘汰 " + numberFormat.format(stats.dropped));
     const rows = items.map((item) => {
-      const tr = document.createElement("tr");
-      tr.dataset.seq = String(item.seq);
       const path = cell("", "mono path");
       const pathText = document.createElement("span");
       pathText.textContent = pathText.title = item.path;
       path.append(pathText);
-      tr.append(actionCell("#" + item.seq, "captureDetail"),
+      const tr = tableRow(actionCell("#" + item.seq, "captureDetail"),
         cell(captureSource(item.source), "wide-col"), cell(timeFormat.format(item.atMs), "wide-col mono"),
         cell(item.method, "mono"), path,
         badgeCell(item.status, item.status < 400 ? "ok" : item.status < 500 ? "warn" : "err"),
         cell(item.durationMs + " ms", "number wide-col"), cell(formatBytes(item.reqBytes) + " / " + formatBytes(item.respBytes), "mono number wide-col"));
+      tr.dataset.seq = String(item.seq);
       return tr;
     });
     const message = capture.query === "limit=100" ? "暂无抓包记录" : "没有符合筛选条件的请求";
-    tbody.replaceChildren(...(rows.length ? rows : [rowMessage(8, message)]));
+    renderRows("captureRows", rows, message);
     selectRow("captureRows", "seq", capture.seq);
     if (focusedSeq) {
       const previous = rows.find((row) => row.dataset.seq === focusedSeq);
@@ -92,7 +91,7 @@ const capturePage = (() => {
     } catch (error) {
       if (selection !== capture.listRequest) return;
       if (!capture.loaded && !error.auth && error.name !== "AbortError") {
-        $("captureRows").replaceChildren(rowMessage(8, "读取失败，请刷新重试"));
+        renderRows("captureRows", [], "读取失败，请刷新重试");
       }
       if (force || error.auth) handle(error);
     } finally {

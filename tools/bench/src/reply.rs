@@ -10,7 +10,7 @@ use serde_json::Value;
 
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Assertion {
     Equals { pointer: String, value: Value },
@@ -30,9 +30,8 @@ impl Assertion {
     }
 
     pub(super) fn validate(&self) -> bool {
-        self.pointer().starts_with('/')
-            && self.pointer().len() <= 256
-            && !self.pointer().chars().any(char::is_control)
+        let pointer = self.pointer();
+        pointer.starts_with('/') && pointer.len() <= 256 && !pointer.chars().any(char::is_control)
     }
 
     fn matches(&self, doc: &Value) -> bool {
@@ -88,7 +87,6 @@ impl Failures {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Encoding {
     Identity,
     Gzip,
@@ -96,7 +94,7 @@ enum Encoding {
 }
 
 pub(super) struct Received {
-    pub(super) body_received_at: Instant,
+    body_received_at: Instant,
     encoding: Encoding,
     body: Option<Bytes>,
 }
@@ -131,9 +129,9 @@ impl Received {
         })
     }
 
-    pub(super) fn verify(&self, checks: &[Assertion]) -> Result<(), Failure> {
+    pub(super) fn verify(self, checks: &[Assertion]) -> Result<Instant, Failure> {
         let Some(raw) = &self.body else {
-            return Ok(());
+            return Ok(self.body_received_at);
         };
         let decoded;
         let data: &[u8] = match self.encoding {
@@ -160,6 +158,6 @@ impl Received {
         {
             return Err(Failure::Business);
         }
-        Ok(())
+        Ok(self.body_received_at)
     }
 }

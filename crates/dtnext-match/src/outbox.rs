@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use dtnext_rules::multiplay::ID;
 use dtnext_store::AuxStore;
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,7 @@ struct Record {
 
 impl Record {
     fn key(&self) -> String {
-        // The native UID need not be numeric in development mode. Encode it
-        // rather than letting a delimiter create ambiguous receipt identities.
+        // 开发环境的 UID 可能包含分隔符。
         let mut key = String::with_capacity(PREFIX.len() + self.scene.len() + 1 + self.uid.len() * 2);
         write!(key, "{PREFIX}{}:", self.scene).unwrap();
         for byte in self.uid.bytes() {
@@ -101,12 +100,16 @@ struct Pending {
     phase: Phase,
 }
 
-/// I/O work is executed outside the service lock. Preparation persists both
-/// players atomically in this journal, not atomically in their separate shards.
+struct PendingPreparation {
+    retry_at: Option<Instant>,
+    rows: Arc<[(String, Vec<u8>)]>,
+}
+
+/// 同场两名玩家的结算先在日志中原子落盘，再分别投递到分片。
 #[derive(Clone)]
 pub struct Preparation {
     pub scene: String,
-    rows: Vec<(String, Vec<u8>)>,
+    rows: Arc<[(String, Vec<u8>)]>,
     store: Option<Arc<AuxStore>>,
 }
 
@@ -137,7 +140,7 @@ pub enum Work {
 pub(crate) struct Outbox {
     store: Option<Arc<AuxStore>>,
     pending: BTreeMap<String, Pending>,
-    preparations: BTreeMap<String, (Instant, bool)>,
+    preparations: BTreeMap<String, PendingPreparation>,
     next_attempt: u64,
     last_presence: Option<Instant>,
 }
@@ -271,7 +274,7 @@ impl Outbox {
         self.pending.values().any(|row| row.record.scene == scene)
     }
 
-    pub fn enqueue(&mut self, scene: &str, outcomes: Vec<(String, Value)>) -> Result<()> {
+    pub fn enqueue(&mut self, scene: &str, outcomes: &[(String, Value)]) -> Result<()> {
         if self.contains_scene(scene) {
             return Ok(());
         }
@@ -279,23 +282,20 @@ impl Outbox {
             outcomes.len() == 2 && self.pending.len() + outcomes.len() <= MAX_OUTCOMES,
             "Multiplay outcome journal is full"
         );
+        ensure!(outcomes[0].0 != outcomes[1].0, "duplicate Multiplay participant");
+        let mut pending = Vec::with_capacity(outcomes.len());
         let mut rows = Vec::with_capacity(outcomes.len());
         for (uid, args) in outcomes {
             let record = Record {
                 version: 1,
                 scene: scene.to_owned(),
-                uid,
-                args,
+                uid: uid.clone(),
+                args: args.clone(),
             };
             record.validate()?;
             let key = record.key();
-            if rows
-                .iter()
-                .any(|(other, _): &(String, Pending)| other == &key)
-            {
-                bail!("duplicate Multiplay participant");
-            }
-            rows.push((
+            rows.push((key.clone(), serde_json::to_vec(&record)?));
+            pending.push((
                 key,
                 Pending {
                     record,
@@ -303,37 +303,30 @@ impl Outbox {
                 },
             ));
         }
-        // Validation precedes any publication. No partial pair is admitted.
-        self.pending.extend(rows);
-        self.preparations
-            .insert(scene.to_owned(), (Instant::now(), false));
+        self.pending.extend(pending);
+        self.preparations.insert(scene.to_owned(), PendingPreparation {
+            retry_at: Some(Instant::now()),
+            rows: rows.into(),
+        });
         Ok(())
     }
 
     pub fn work(&mut self, limit: usize) -> Vec<Work> {
         let now = Instant::now();
         let mut work = Vec::new();
-        for (scene, (retry, in_flight)) in &mut self.preparations {
+        for (scene, preparation) in &mut self.preparations {
             if work.len() >= limit {
                 break;
             }
-            if *in_flight || now < *retry {
+            if preparation.retry_at.is_none_or(|retry| now < retry) {
                 continue;
             }
-            let rows = self
-                .pending
-                .iter()
-                .filter(|(_, row)| row.record.scene == *scene)
-                .map(|(key, row)| Ok((key.clone(), serde_json::to_vec(&row.record)?)))
-                .collect::<Result<Vec<_>>>();
-            if let Ok(rows) = rows {
-                *in_flight = true;
-                work.push(Work::Prepare(Preparation {
-                    scene: scene.clone(),
-                    rows,
-                    store: self.store.clone(),
-                }));
-            }
+            preparation.retry_at = None;
+            work.push(Work::Prepare(Preparation {
+                scene: scene.clone(),
+                rows: Arc::clone(&preparation.rows),
+                store: self.store.clone(),
+            }));
         }
         for (key, row) in &mut self.pending {
             if work.len() >= limit {
@@ -356,25 +349,22 @@ impl Outbox {
     }
 
     pub fn prepared(&mut self, preparation: &Preparation, success: bool) {
-        let Some((retry, in_flight)) = self.preparations.get_mut(&preparation.scene) else {
+        let Some(pending) = self.preparations.get_mut(&preparation.scene) else {
             return;
         };
-        if !*in_flight {
+        if pending.retry_at.is_some() {
             return;
         }
         if !success {
-            *in_flight = false;
-            *retry = Instant::now() + RETRY;
+            pending.retry_at = Some(Instant::now() + RETRY);
             return;
         }
-        self.preparations.remove(&preparation.scene);
-        for row in self
-            .pending
-            .values_mut()
-            .filter(|row| row.record.scene == preparation.scene)
-        {
-            row.phase = Phase::Ready(Instant::now());
+        let now = Instant::now();
+        for (key, _) in pending.rows.iter() {
+            let row = self.pending.get_mut(key).expect("preparing outcome exists");
+            row.phase = Phase::Ready(now);
         }
+        self.preparations.remove(&preparation.scene);
     }
 
     pub fn delivered(&mut self, delivery: &Delivery, success: bool) -> bool {

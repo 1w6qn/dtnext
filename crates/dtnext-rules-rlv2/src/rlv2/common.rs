@@ -28,6 +28,57 @@ pub(super) fn enrollment_open(detail: &Record<'_>, enroll: Option<&str>, now: i6
     })
 }
 
+pub(super) fn mode_grades<'a>(
+    detail: &Record<'a>,
+    mode: &str,
+) -> impl Iterator<Item = (i64, Record<'a>)> {
+    let mode = mode_id(mode);
+    detail.records("Difficulties").filter_map(move |row| {
+        (row.i64("ModeDifficulty") == Some(mode)).then(|| (row.i64("Grade").unwrap_or(0), row))
+    })
+}
+
+pub(super) fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> bool {
+    mode_grades(detail, mode).any(|(id, row)| {
+        id == grade && enrollment_open(detail, row.str("EnrollId"), now)
+    })
+}
+
+pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
+    outer["record"]["bandGrade"]
+        .as_object()
+        .into_iter()
+        .flat_map(|bands| bands.values())
+        .filter_map(Value::as_object)
+        .flat_map(|grades| grades.iter())
+        .filter_map(|(ending, grade)| Some((ending.as_str(), grade.as_i64()?)))
+}
+
+pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Option<i64> {
+    let bands = band_grades(outer)
+        .filter(|(ending, _)| ending.starts_with(ending_prefix))
+        .map(|(_, grade)| grade);
+    let history = outer["record"]["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
+        .filter_map(|row| row["modeGrade"].as_i64());
+    bands.chain(history).max()
+}
+
+pub(super) fn increment(value: &mut Value, delta: i64) {
+    *value = json!(value.as_i64().unwrap_or(0).saturating_add(delta));
+}
+
+pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {
+    if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
+        for (stage, count) in stages {
+            increment(&mut outer["record"]["stageCnt"][stage], count.as_i64().unwrap_or(0));
+        }
+    }
+}
+
 pub(super) fn challenge_completed(outer: &Value, id: &str) -> bool {
     outer["challenge"]["grade"][id].as_i64() == Some(2)
         || outer["challenge"]["reward"][id].as_i64() == Some(1)

@@ -138,8 +138,7 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
             // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
             state_of(state, &meta.ty, pre)
         } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
-            let bucket = pkg.enum_name(MISSION_TYPE_ENUM, row.i64("Type").unwrap_or(0)).unwrap_or("NONE");
-            state_of(state, bucket, pre)
+            state_of(state, definitions::mission_type(pkg, &row), pre)
         } else {
             let Some(pre_meta) = act3d0_daily::mission(pre) else {
                 return false;

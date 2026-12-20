@@ -112,7 +112,15 @@ pub(crate) async fn start_match(
     let Value::Array(pairs) = request.match_pair_list else {
         return bad_request();
     };
-    admission(&ctx, now, request.activity_id, Admission::Match(pairs)).await
+    let choices = pairs
+        .into_iter()
+        .filter_map(|mut pair| {
+            let position @ (1 | 2) = pair["position"].as_i64()? else { return None };
+            let Value::String(stage) = pair.get_mut("stage")?.take() else { return None };
+            Some((stage, position as i32))
+        })
+        .collect();
+    admission(&ctx, now, request.activity_id, Admission::Match(choices)).await
 }
 
 pub(crate) async fn query_match(
@@ -226,7 +234,7 @@ async fn command_fields(
 enum Admission {
     Create { stage: String, position: i32, public: bool },
     Join(String),
-    Match(Vec<Value>),
+    Match(Vec<(String, i32)>),
 }
 
 async fn admission(ctx: &PostContext<'_>, now: i64, activity: String, request: Admission) -> PlayerResponse {
@@ -272,70 +280,42 @@ async fn admission(ctx: &PostContext<'_>, now: i64, activity: String, request: A
             let Some(eligible) = fields.remove("eligible") else {
                 return service_unavailable();
             };
-            match request {
+            let command = match request {
                 Admission::Create { stage, position, public } => {
-                    if stage_eligible(&eligible[&stage]) {
-                        match room_command(
-                            gateway,
-                            RoomCommand::Create {
-                                uid: uid.to_owned(),
-                                activity,
-                                address,
-                                profile,
-                                stage,
-                                position,
-                                public,
-                            },
-                        )
-                        .await
-                        {
-                            Ok(packet) => packet,
-                            Err(response) => return response,
-                        }
-                    } else {
-                        json!({"result": 3, "team": null})
-                    }
-                }
-                Admission::Join(team) => match room_command(
-                    gateway,
-                    RoomCommand::Join {
+                    stage_eligible(&eligible[&stage]).then(|| RoomCommand::Create {
                         uid: uid.to_owned(),
                         activity,
-                        team,
+                        address,
                         profile,
-                        eligible,
-                    },
-                )
-                .await
-                {
+                        stage,
+                        position,
+                        public,
+                    })
+                }
+                Admission::Join(team) => Some(RoomCommand::Join {
+                    uid: uid.to_owned(),
+                    activity,
+                    team,
+                    profile,
+                    eligible,
+                }),
+                Admission::Match(mut choices) => {
+                    choices.retain(|(stage, _)| stage_eligible(&eligible[stage]));
+                    (!choices.is_empty()).then(|| RoomCommand::Queue {
+                        uid: uid.to_owned(),
+                        activity,
+                        address,
+                        profile,
+                        choices,
+                    })
+                }
+            };
+            match command {
+                Some(command) => match room_command(gateway, command).await {
                     Ok(packet) => packet,
                     Err(response) => return response,
                 },
-                Admission::Match(mut pairs) => {
-                    pairs.retain(|pair| {
-                        matches!(pair["position"].as_i64(), Some(1 | 2))
-                            && pair["stage"].as_str().is_some_and(|stage| stage_eligible(&eligible[stage]))
-                    });
-                    if pairs.is_empty() {
-                        json!({"result": 3})
-                    } else {
-                        match room_command(
-                            gateway,
-                            RoomCommand::Queue {
-                                uid: uid.to_owned(),
-                                activity,
-                                address,
-                                profile,
-                                pairs: Value::Array(pairs),
-                            },
-                        )
-                        .await
-                        {
-                            Ok(packet) => packet,
-                            Err(response) => return response,
-                        }
-                    }
-                }
+                None => json!({"result": 3, "team": null}),
             }
         }
         None => return service_unavailable(),

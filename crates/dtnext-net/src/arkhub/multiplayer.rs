@@ -5,14 +5,13 @@ use std::time::{Duration, Instant};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 
-use super::duel_round::{Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
+use super::duel_round::{DuelConfig, DuelStage, Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
 use super::messages::*;
-use super::play::{
-    code_body, joined_packet, now_millis, number, player_alter, response, reward_items,
-    settlement_items,
-};
+use super::play::{joined_packet, player_alter, reward_items, settlement_items};
 use super::wire::{Frame, ProtoBuilder};
-use super::{command, error_packet, fields, packet, with_sequence, Context, Packet, Session};
+use super::{
+    code_body, command, error_packet, fields, packet, sequenced, with_sequence, Context, Packet, Session,
+};
 
 const MATCHING: u64 = 0x200;
 const DUEL_BATTLE: u64 = 0x800;
@@ -44,12 +43,8 @@ struct Game {
     info: Value,
     id: String,
     battle_id: u64,
-    mode: u64,
-    seed: u64,
-    round: u64,
-    stage: u64,
-    until: Instant,
-    end_time: u64,
+    config: DuelConfig,
+    stage: DuelStage,
     players: BTreeMap<String, Player>,
     rounds: Vec<RoundResult>,
     winner: Option<String>,
@@ -69,10 +64,10 @@ impl Duels {
     pub(super) fn battle_expire(&self, uid: &str, now: i64) -> Option<i64> {
         let instant = Instant::now();
         self.games.values()
-            .filter(|game| game.stage != SETTLE
+            .filter(|game| game.stage.kind != SETTLE
                 && !game.terminated
                 && game.players.get(uid).is_some_and(|player| !player.finished))
-            .filter_map(|game| game.until.checked_duration_since(instant))
+            .filter_map(|game| game.stage.deadline.checked_duration_since(instant))
             .filter(|remaining| !remaining.is_zero())
             .map(|remaining| now.saturating_add(remaining.as_secs().max(1) as i64))
             .max()
@@ -80,20 +75,15 @@ impl Duels {
 }
 
 impl Game {
-    fn new(context: &Context, mode: u64, mut info: Value, entries: Vec<Waiting>) -> Self {
-        let battle_id = ((OsRng.next_u64() & ((1 << 40) - 1)) | (1 << 51)).max(1);
+    fn new(context: &Context, config: DuelConfig, mut info: Value, entries: Vec<Waiting>) -> Self {
+        let battle_id = (OsRng.next_u64() & ((1 << 40) - 1)) | (1 << 51);
         let players = entries
             .iter()
             .map(|entry| {
-                let available = entry.player["creatures"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|creature| creature["uniqueId"].as_u64());
                 (
                     entry.uid.clone(),
                     Player {
-                        lineup: Lineup::new(available, number(&info, "characterLimit") as usize),
+                        lineup: Lineup::from_player(&entry.player, config.character_limit),
                         started: false,
                         loaded: false,
                         prepared: false,
@@ -104,48 +94,28 @@ impl Game {
             })
             .collect();
         info["players"] = Value::Array(entries.into_iter().map(|entry| entry.player).collect());
-        let mut game = Self {
+        let seed = u64::from(OsRng.next_u32() & i32::MAX as u32);
+        Self {
             info,
             id: format!("arkhub:{battle_id}"),
             battle_id,
-            mode,
-            seed: u64::from(OsRng.next_u32() & i32::MAX as u32),
-            round: 1,
-            stage: LOADING,
-            until: Instant::now(),
-            end_time: 0,
+            stage: DuelStage::loading(context, seed, config.loading_ms),
+            config,
             players,
             rounds: Vec::new(),
             winner: None,
             terminated: false,
-        };
-        game.stage(context, LOADING, number(&game.info, "loadingMs"));
-        game
-    }
-
-    fn stage(&mut self, context: &Context, stage: u64, ms: u64) {
-        self.stage = stage;
-        self.until = Instant::now() + Duration::from_millis(ms);
-        self.end_time = now_millis(context).saturating_add(ms);
-    }
-
-    fn body(&self) -> ProtoBuilder {
-        let mut body = ProtoBuilder::new();
-        body.varint(1, self.stage)
-            .varint(2, self.round)
-            .varint(3, self.end_time)
-            .varint(4, self.seed);
-        body
+        }
     }
 
     fn stage_packet(&self, uid: &str, reward: &Value) -> Packet {
-        let mut body = self.body();
-        if self.stage == BATTLE {
+        let mut body = self.stage.body();
+        if self.stage.kind == BATTLE {
             for (uid, player) in &self.players {
                 body.bytes(5, player.lineup.battle_entry(uid).as_slice());
             }
         }
-        if self.stage == SETTLE {
+        if self.stage.kind == SETTLE {
             let mut result = code_body(if self.terminated {
                 2
             } else {
@@ -164,13 +134,13 @@ impl Game {
     }
 
     fn advance(&mut self, context: &Context) {
-        let expired = Instant::now() >= self.until;
-        match self.stage {
+        let expired = Instant::now() >= self.stage.deadline;
+        match self.stage.kind {
             LOADING if self.players.values().all(|player| player.loaded) => {
-                self.stage(context, PREPARE, number(&self.info, "prepareMs"));
+                self.stage.change(context, PREPARE, self.config.prepare_ms);
             }
             PREPARE if expired || self.players.values().all(|player| player.prepared) => {
-                self.stage(context, BATTLE, number(&self.info, "battleMs"));
+                self.stage.change(context, BATTLE, self.config.battle_ms);
             }
             BATTLE if self.players.values().all(|player| player.report.is_some()) => {
                 let mut claims = self
@@ -193,7 +163,7 @@ impl Game {
 
     fn terminate(&mut self, context: &Context) {
         self.terminated = true;
-        self.stage(context, SETTLE, 300_000);
+        self.stage.change(context, SETTLE, 300_000);
     }
 
     fn finish_round(&mut self, context: &Context, winner: Option<String>) {
@@ -203,7 +173,7 @@ impl Game {
                 .iter()
                 .map(|(uid, player)| (uid.as_str(), &player.lineup)),
         ));
-        let max_rounds = number(&self.info, "maxRounds").max(1);
+        let max_rounds = self.config.max_rounds;
         let mut wins = BTreeMap::<&str, u64>::new();
         for winner in self
             .rounds
@@ -218,17 +188,17 @@ impl Game {
             .first()
             .copied()
             .filter(|&(_, wins)| ranks.get(1).is_none_or(|&(_, second)| wins > second));
-        if self.round >= max_rounds || lead.is_some_and(|(_, wins)| wins > max_rounds / 2) {
+        if self.stage.round >= max_rounds || lead.is_some_and(|(_, wins)| wins > max_rounds / 2) {
             self.winner = lead.map(|(uid, _)| uid.to_owned());
-            self.stage(context, SETTLE, 300_000);
+            self.stage.change(context, SETTLE, 300_000);
         } else {
-            self.round += 1;
+            self.stage.round += 1;
             for player in self.players.values_mut() {
                 player.prepared = false;
                 player.lineup.next_round();
                 player.report = None;
             }
-            self.stage(context, PREPARE, number(&self.info, "prepareMs"));
+            self.stage.change(context, PREPARE, self.config.prepare_ms);
         }
     }
 }
@@ -236,11 +206,12 @@ impl Game {
 pub(super) fn join(
     session: &mut Session,
     context: &Context,
+    config: DuelConfig,
     info: Value,
     target: u64,
 ) -> Option<Packet> {
-    let mode = number(&info, "modeType");
-    let count = number(&info, "playersRequired") as usize;
+    let mode = config.mode;
+    let count = info["playersRequired"].as_u64()? as usize;
     if session.map_id != super::scene::HALL_MAP_ID || !matches!(count, 2 | 4) {
         return None;
     }
@@ -250,7 +221,7 @@ pub(super) fn join(
     if duels
         .games
         .values()
-        .any(|game| game.stage != SETTLE && game.players.contains_key(&session.uid))
+        .any(|game| game.stage.kind != SETTLE && game.players.contains_key(&session.uid))
     {
         return None;
     }
@@ -288,7 +259,7 @@ pub(super) fn join(
             .extract_if(.., |waiting| available.contains(&waiting.uid))
             .collect::<Vec<_>>();
         entries.push(entry);
-        let game = Game::new(context, mode, info, entries);
+        let game = Game::new(context, config, info, entries);
         duels.games.insert(game.battle_id, game);
     } else {
         duels.waiting.push(entry);
@@ -303,9 +274,11 @@ impl Duels {
         let now = Instant::now();
         self.waiting.retain(|entry| entry.until > now);
         self.games.retain(|_, game| {
-            !(game.stage == SETTLE
-                && (game.until <= now || game.players.values().all(|player| player.finished)))
-                && (game.stage == SETTLE || game.until + Duration::from_secs(300) > now)
+            if game.stage.kind == SETTLE {
+                game.stage.deadline > now && game.players.values().any(|player| !player.finished)
+            } else {
+                game.stage.deadline + Duration::from_secs(300) > now
+            }
         });
     }
 }
@@ -327,7 +300,7 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
         let mut duels = context.state.arkhub.duels.lock().expect("ArkHub duels");
         duels.clean();
         let candidate = duels.games.values_mut().find(|game| {
-            game.mode == mode
+            game.config.mode == mode
                 && game.players.get(uid).is_some_and(|player| !player.finished)
                 && session
                     .play
@@ -346,17 +319,17 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
             return vec![clear(session)];
         };
         game.advance(context);
-        let revision = (game.stage, game.round);
-        if session.play.multiplayer_id.is_none() && game.stage == LOADING {
+        let revision = (game.stage.kind, game.stage.round);
+        if session.play.multiplayer_id.is_none() && game.stage.kind == LOADING {
             session.play.multiplayer_id = Some(game.battle_id);
             session.play.multiplayer_revision = Some(revision);
             session.state_mask &= !MATCHING;
             return vec![
-                joined_packet(&game.info, &game.id, game.battle_id, mode, game.body()),
+                joined_packet(&game.info, &game.id, game.battle_id, &game.config, &game.stage),
                 player_alter(Some(session.state_mask), None, None),
             ];
         }
-        if game.stage != SETTLE {
+        if game.stage.kind != SETTLE {
             if session.play.multiplayer_revision.replace(revision) == Some(revision) {
                 return Vec::new();
             }
@@ -431,7 +404,7 @@ pub(super) async fn dispatch(
             if let Some(game) = duels
                 .games
                 .values_mut()
-                .find(|game| game.stage == LOADING && game.players.contains_key(uid))
+                .find(|game| game.stage.kind == LOADING && game.players.contains_key(uid))
             {
                 game.terminate(context);
             }
@@ -448,22 +421,22 @@ pub(super) async fn dispatch(
         let expected = req.num(1) == Some(game.battle_id);
         let player = game.players.get_mut(uid).expect("registered duelist");
         match frame.sub_id {
-            START_DUEL_REQ if battle && game.stage == LOADING => {
+            START_DUEL_REQ if battle && game.stage.kind == LOADING => {
                 player.started = true;
                 session.state_mask |= DUEL_BATTLE;
-                output.push(response(START_DUEL_RESP, sequence, code_body(OK)));
+                output.push(sequenced(START_DUEL_RESP, sequence, code_body(OK)));
                 output.push(player_alter(Some(session.state_mask), None, None));
             }
             START_DUEL_REQ => {
-                return Ok(vec![response(
+                return Ok(vec![sequenced(
                     START_DUEL_RESP,
                     sequence,
                     code_body(FINISHED),
                 )])
             }
             LOADING_FINISH_REQ if battle && player.started => player.loaded = true,
-            LEAVE_DUEL_REQ if battle && game.stage != SETTLE => game.terminate(context),
-            ROUND_PREPARE_REQ if expected && game.stage == PREPARE => {
+            LEAVE_DUEL_REQ if battle && game.stage.kind != SETTLE => game.terminate(context),
+            ROUND_PREPARE_REQ if expected && game.stage.kind == PREPARE => {
                 if !player.lineup.prepare(&req)? {
                     return Ok(vec![error_packet(UNAVAILABLE)]);
                 }
@@ -480,7 +453,7 @@ pub(super) async fn dispatch(
                 }
             }
             DUEL_ROUND_RESULT_REPORT_REQ
-                if expected && game.stage == BATTLE && req.num(2) == Some(game.round) =>
+                if expected && game.stage.kind == BATTLE && req.num(2) == Some(game.stage.round) =>
             {
                 let winner = req.string(3).filter(|winner| !winner.is_empty());
                 if winner.is_some_and(|winner| !game.players.contains_key(winner))

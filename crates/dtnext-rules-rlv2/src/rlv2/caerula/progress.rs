@@ -1,4 +1,5 @@
 use super::super::*;
+use common::increment;
 
 pub(crate) const THEME: &str = "rogue_2";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -244,26 +245,14 @@ fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
         *random = json!({"state":i64::from(normal_started),"progress":[0,1]});
     }
     collect["modeGrade"]["EASY"]["0"] = json!({"state":2,"progress":null});
-    if let Some(rows) = detail.list("Difficulties") {
-        for i in 0..rows.len() {
-            let Some(row) = rows
-                .table(i)
-                .filter(|row| row.i64("ModeDifficulty") == Some(mode_id("NORMAL")))
-            else {
-                continue;
-            };
-            let grade = row.i64("Grade").unwrap_or(0);
-            if common::enrollment_open(detail, row.str("EnrollId"), now) {
-                let progress = if grade == 0 {
-                    Value::Null
-                } else {
-                    json!([0, 1])
-                };
-                let state = if grade <= available { 2 } else { 1 };
-                collect["modeGrade"]["NORMAL"][grade.to_string()] =
-                    json!({"state":state,"progress":progress});
-            }
+    for (grade, row) in common::mode_grades(detail, "NORMAL") {
+        if !common::enrollment_open(detail, row.str("EnrollId"), now) {
+            continue;
         }
+        let progress = if grade == 0 { Value::Null } else { json!([0, 1]) };
+        let state = if grade <= available { 2 } else { 1 };
+        collect["modeGrade"]["NORMAL"][grade.to_string()] =
+            json!({"state":state,"progress":progress});
     }
 }
 
@@ -417,15 +406,7 @@ pub(crate) fn settle(
         new_collectibles = settle_archive(state, &detail, outer, current);
     }
     if matches!(mode, "NORMAL" | "MONTH_TEAM") {
-        if let Some(Value::Object(wins)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"])
-        {
-            for (stage, count) in wins {
-                increment(
-                    &mut outer["record"]["stageCnt"][stage],
-                    count.as_i64().unwrap_or(0),
-                );
-            }
-        }
+        common::record_won_stages(state, outer);
         let visited = record["cntArrivedNode"]
             .as_i64()
             .unwrap_or(0)
@@ -468,19 +449,10 @@ pub fn best_normal_grade(outer: &Value) -> Option<i64> {
         .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
         .filter_map(|(grade, _)| grade.parse::<i64>().ok())
         .max();
-    let band_grade = outer["record"]["bandGrade"]
-        .as_object()
+    grade_count
         .into_iter()
-        .flatten()
-        .filter_map(|(_, endings)| endings.as_object())
-        .flat_map(|endings| endings.values())
-        .filter_map(Value::as_i64)
-        .max();
-    grade_count.into_iter().chain(band_grade).max()
-}
-
-fn increment(value: &mut Value, delta: i64) {
-    *value = json!(value.as_i64().unwrap_or(0).saturating_add(delta));
+        .chain(common::band_grades(outer).map(|(_, grade)| grade))
+        .max()
 }
 
 fn settle_bands(

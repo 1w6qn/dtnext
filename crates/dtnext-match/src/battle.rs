@@ -70,8 +70,6 @@ struct End {
     reason: u32,
 }
 
-/// Authority for one shared scene. Rejoin tokens, connection generations,
-/// readiness, withdrawal and report agreement do not depend on TCP bindings.
 #[derive(Deserialize, Serialize)]
 pub struct Battle {
     id: String,
@@ -172,9 +170,7 @@ impl Battle {
 
     pub fn start_for(&self, uid: &str) -> Option<BattleStart> {
         self.players.get(uid).filter(|p| !p.withdrawn)?;
-        // Native rejoin may repeat BattleStart while a sealed result is waiting
-        // for its receipt. Preserve that same-scene handshake, never resurrect
-        // an already detached transport projection.
+        // 等待结算回执时客户端仍会重发 BattleStart，直到场景解绑才停止响应。
         if !self.attached {
             return None;
         }
@@ -265,29 +261,22 @@ impl Battle {
     }
 
     fn check_settlements(&mut self, now: i64) {
-        if !self
-            .players
-            .values()
-            .all(|p| p.settlement.is_some() || p.withdrawn)
-        {
-            return;
+        let mut agreed = None;
+        for player in self.players.values().filter(|p| !p.withdrawn) {
+            let Some(report) = &player.settlement else {
+                return;
+            };
+            let summary = (report.result, report.hp, report.checksum);
+            if agreed.is_some_and(|first| first != summary) {
+                self.finish(5, now);
+                return;
+            }
+            agreed = Some(summary);
         }
-        let reports: Vec<_> = self
-            .players
-            .values()
-            .filter(|p| !p.withdrawn)
-            .filter_map(|p| p.settlement.as_ref())
-            .collect();
-        let reason = match reports.as_slice() {
-            [] => 3,
-            [a, b] if (a.result, a.hp, a.checksum) != (b.result, b.hp, b.checksum) => 5,
-            _ => 0,
-        };
-        self.finish(reason, now);
+        self.finish(if agreed.is_some() { 0 } else { 3 }, now);
     }
 
-    /// Only the trusted lockstep adapter may report a desync/overflow. First
-    /// decision wins; later client frames cannot change an enqueued outcome.
+    /// 首次结束时冻结结算结果，后续帧不得覆盖已入队的结果。
     pub fn finish(&mut self, reason: u32, now: i64) {
         if self.ended.is_none() {
             self.ended = Some(End {
@@ -296,7 +285,7 @@ impl Battle {
                 reason,
             });
             self.frozen = Some(self.compute_outcomes(reason));
-            // Counters are frozen; retain only the small terminal summary for rejoin.
+            // 重连只需要结算摘要。
             for member in self.players.values_mut() {
                 if let Some(report) = &mut member.settlement {
                     report.battle_stats = Value::Null;
@@ -369,13 +358,13 @@ impl Battle {
         self.players.iter().filter_map(|(uid, player)| {
             let partner = self.players.keys().find(|other| *other != uid)?;
             let report = player.settlement.as_ref();
-            let eligible = reason == 0 && !player.withdrawn && report.is_some();
+            let eligible = report.filter(|_| reason == 0 && !player.withdrawn);
             let abandoned = player.withdrawn || (self.started() && matches!(reason, 2 | 4 | 6) && !player.connected() && report.is_none());
-            let counters = report.filter(|_| eligible).map_or_else(BattleCounters::default, |r| battle_counters(&r.battle_stats));
+            let counters = eligible.map_or_else(BattleCounters::default, |r| battle_counters(&r.battle_stats));
             Some((uid.clone(), json!({
                 "activityId": ID, "sceneId": self.id, "stageId": self.stage, "partnerUid": partner,
                 "startedAt": self.created_at, "floor": if player.position == 1 { Floor::Upper } else { Floor::Lower },
-                "eligible": eligible, "won": eligible && report.is_some_and(|r| r.result == 0),
+                "eligible": eligible.is_some(), "won": eligible.is_some_and(|r| r.result == 0),
                 "abandoned": abandoned, "matched": self.matched, "counters": counters,
             })))
         }).collect()
@@ -536,9 +525,9 @@ impl Battles {
     pub fn work(&mut self, now: i64, limit: usize) -> Result<Vec<Work>> {
         for battle in self.scenes.values_mut() {
             battle.advance_time(now);
-            if battle.ended() && !battle.enqueued && !battle.all_stored() {
+            if battle.ended() && !battle.enqueued {
                 let outcomes = battle.frozen.as_ref().context("missing sealed Multiplay outcomes")?;
-                self.outbox.enqueue(&battle.id, outcomes.clone())?;
+                self.outbox.enqueue(&battle.id, outcomes)?;
                 battle.enqueued = true;
             }
         }

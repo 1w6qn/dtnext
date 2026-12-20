@@ -1,13 +1,65 @@
 use std::collections::BTreeSet;
 use std::io;
+use std::time::{Duration, Instant};
 
 use super::wire::ProtoBuilder;
-use super::{fields, Fields};
+use super::{fields, Context, Fields};
 
 pub(super) const LOADING: u64 = 1;
 pub(super) const PREPARE: u64 = 2;
 pub(super) const BATTLE: u64 = 3;
 pub(super) const SETTLE: u64 = 5;
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DuelConfig {
+    pub stage_id: String,
+    #[serde(rename = "modeType")]
+    pub mode: u64,
+    pub max_rounds: u64,
+    pub loading_ms: u64,
+    pub prepare_ms: u64,
+    pub battle_ms: u64,
+    pub character_limit: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct DuelStage {
+    pub kind: u64,
+    pub round: u64,
+    pub deadline: Instant,
+    end_time: u64,
+    seed: u64,
+}
+
+impl DuelStage {
+    pub(super) fn loading(context: &Context, seed: u64, duration: u64) -> Self {
+        Self::new(context, LOADING, 1, seed, duration)
+    }
+
+    fn new(context: &Context, kind: u64, round: u64, seed: u64, duration: u64) -> Self {
+        Self {
+            kind,
+            round,
+            seed,
+            deadline: Instant::now() + Duration::from_millis(duration),
+            end_time: context.now_millis().saturating_add(duration),
+        }
+    }
+
+    pub(super) fn change(&mut self, context: &Context, kind: u64, duration: u64) {
+        *self = Self::new(context, kind, self.round, self.seed, duration);
+    }
+
+    pub(super) fn body(&self) -> ProtoBuilder {
+        let mut body = ProtoBuilder::new();
+        body.varint(1, self.kind)
+            .varint(2, self.round)
+            .varint(3, self.end_time)
+            .varint(4, self.seed);
+        body
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Lineup {
@@ -18,9 +70,15 @@ pub(super) struct Lineup {
 }
 
 impl Lineup {
-    pub(super) fn new(available: impl Iterator<Item = u64>, limit: usize) -> Self {
+    pub(super) fn from_player(player: &serde_json::Value, limit: usize) -> Self {
+        let available = player["creatures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|creature| creature["uniqueId"].as_u64())
+            .collect();
         Self {
-            available: available.collect(),
+            available,
             used: BTreeSet::new(),
             deployed: Vec::new(),
             limit,

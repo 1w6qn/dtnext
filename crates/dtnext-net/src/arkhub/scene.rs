@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use super::messages::*;
 use super::wire::{Frame, ProtoBuilder, HEADER_LEN, MAX_FRAME_LEN};
 use super::{
-    command, error_packet, fields, packet, pixel, with_sequence, Context, Packet, Session,
+    code_body, command, error_packet, fields, packet, pixel, sequenced, with_sequence, Context, Packet,
+    Session,
 };
 
 pub(super) const HALL_MAP_ID: i32 = -1_520_665_757;
@@ -174,7 +175,7 @@ pub(super) async fn dispatch(
                 session.map_id = HALL_MAP_ID;
                 session.state_mask &= !SCENE_MASK;
                 session.scene = SceneState::default();
-                vec![packet(LEAVE_SCENE_NOTIFY, code(1))]
+                vec![packet(LEAVE_SCENE_NOTIFY, code_body(1))]
             } else {
                 vec![error_packet(SCENE_NOT_FOUND)]
             }
@@ -194,7 +195,7 @@ pub(super) async fn dispatch(
                         request.num(3).unwrap_or_default() as i32,
                         sequence,
                     )
-                    .await,
+                    .await?,
                 ));
             }
             let target = request
@@ -205,7 +206,7 @@ pub(super) async fn dispatch(
             } else {
                 SCENE_NOT_FOUND
             };
-            vec![sequenced(INTERACT_WITH_UNIT_RESP, sequence, code(result))]
+            vec![sequenced(INTERACT_WITH_UNIT_RESP, sequence, code_body(result))]
         }
         SUBMIT_ACTOR_OP_REQ => submit_actor_op(session, context, &frame.body).await?,
         GET_BUSINESS_CARD_REQ => business_card(session, context, &frame.body).await?,
@@ -219,7 +220,7 @@ pub(super) async fn dispatch(
             role.varint(1, request.num(3).unwrap_or_default())
                 .string(2, request.string(1).unwrap_or_default())
                 .string(3, request.string(2).unwrap_or_default());
-            let mut step = code(unit_id(&session.uid));
+            let mut step = code_body(unit_id(&session.uid));
             step.bytes(7, role.as_slice());
             let mut sync = ProtoBuilder::new();
             sync.bytes(1, step.as_slice());
@@ -238,7 +239,7 @@ pub(super) async fn dispatch(
 
 fn check_version(bytes: &[u8]) -> io::Result<Packet> {
     let request = fields(bytes)?;
-    let mut body = code(SERVER_INTERNAL);
+    let mut body = code_body(SERVER_INTERNAL);
     // ArkHub versions are supplied by the operator for the client data and schema served.
     if let (Ok(pb), Ok(data)) = (
         std::env::var("DTNEXT_ARKHUB_PB_VERSION"),
@@ -249,23 +250,11 @@ fn check_version(bytes: &[u8]) -> io::Result<Packet> {
             && request.string(1) == Some(pb.as_str())
             && request.string(2) == Some(data.as_str())
         {
-            body = code(OK);
+            body = code_body(OK);
             body.string(2, &pb).string(3, &data);
         }
     }
     Ok(packet(CHECK_VERSION_RESP, body))
-}
-
-fn code(value: u64) -> ProtoBuilder {
-    let mut body = ProtoBuilder::new();
-    body.varint(1, value);
-    body
-}
-
-fn sequenced(sub_id: u64, sequence: &[u8], body: ProtoBuilder) -> Packet {
-    let mut reply = packet(sub_id, body);
-    reply.body.splice(..0, sequence.iter().copied());
-    reply
 }
 
 fn signed(value: i32) -> u64 {
@@ -364,11 +353,11 @@ async fn enter_scene(
 
     let mut output = Vec::with_capacity(3);
     if let Some(reason) = leave_reason {
-        output.push(packet(LEAVE_SCENE_NOTIFY, code(reason)));
+        output.push(packet(LEAVE_SCENE_NOTIFY, code_body(reason)));
     }
     output.push(packet(SYNC_ENTER_SCENE_RESULT_NOTIFY, body));
     if previous_mask != 0 {
-        output.push(packet(SYNC_ALTER_DATA_NOTIFY, code(session.state_mask)));
+        output.push(packet(SYNC_ALTER_DATA_NOTIFY, code_body(session.state_mask)));
     }
     output
 }
@@ -412,7 +401,7 @@ fn modify_action(session: &mut Session, bytes: &[u8]) -> io::Result<Vec<Packet>>
     }
     Ok(vec![packet(
         SYNC_ALTER_DATA_NOTIFY,
-        code(session.state_mask),
+        code_body(session.state_mask),
     )])
 }
 
@@ -430,9 +419,9 @@ async fn update_settings(
             entry.num(2).unwrap_or_default() as i32,
         );
     }
-    let mut body = code(SCENE_NOT_FOUND);
+    let mut body = code_body(SCENE_NOT_FOUND);
     if session.entered {
-        body = code(SERVER_INTERNAL);
+        body = code_body(SERVER_INTERNAL);
         let args = settings
             .iter()
             .map(|(key, value)| (key.to_string(), json!(value)))
@@ -441,7 +430,7 @@ async fn update_settings(
             .await
             .is_some()
         {
-            body = code(OK);
+            body = code_body(OK);
             for (key, value) in settings {
                 body.bytes(2, int_pair(signed(key), signed(value)).as_slice());
             }
@@ -456,9 +445,9 @@ async fn change_outlook(
     bytes: &[u8],
 ) -> io::Result<Vec<Packet>> {
     let request = fields(bytes)?;
-    let mut body = code(SCENE_NOT_FOUND);
+    let mut body = code_body(SCENE_NOT_FOUND);
     if session.entered {
-        body = code(SERVER_INTERNAL);
+        body = code_body(SERVER_INTERNAL);
         if let (Some(character), Some(skin)) = (request.string(1), request.string(2)) {
             let special = request.num(3).unwrap_or_default() != 0;
             if !character.is_empty()
@@ -474,7 +463,7 @@ async fn change_outlook(
                 .await
                 .is_some_and(|result| result["result"] == 0)
             {
-                body = code(OK);
+                body = code_body(OK);
                 if let Some(profile) = command(context, &session.uid, "profile", json!({})).await {
                     session.scene.brief = player_brief(&session.uid, &profile).into_bytes();
                     session.scene.avatar = avatar(&profile["hub"]).into_bytes();
@@ -555,7 +544,7 @@ async fn submit_actor_op(
     let (sequence, request) = with_sequence(bytes)?;
     let actor = request.string(1).unwrap_or_default();
     let option = request.string(2).unwrap_or_default();
-    let response = |result| sequenced(SUBMIT_ACTOR_OP_RESP, sequence, code(result));
+    let response = |result| sequenced(SUBMIT_ACTOR_OP_RESP, sequence, code_body(result));
     if !session.entered {
         return Ok(vec![response(SCENE_NOT_FOUND)]);
     }
@@ -578,7 +567,7 @@ async fn submit_actor_op(
         }
         return Ok(vec![response(result)]);
     }
-    let mut alter = code(session.state_mask);
+    let mut alter = code_body(session.state_mask);
     let mut output = vec![response(OK)];
     let mut tasks = ProtoBuilder::new();
     let reward = match (session.map_id, actor, option) {
@@ -607,7 +596,7 @@ async fn submit_actor_op(
         let Some(coin) = result["coin"].as_u64() else {
             return Ok(vec![response(SERVER_INTERNAL)]);
         };
-        let mut items = code(coin);
+        let mut items = code_body(coin);
         for row in rows(&result["itemChanges"]) {
             if let (Some(id), Some(count)) = (row["itemId"].as_u64(), row["count"].as_u64()) {
                 items.bytes(2, int_pair(id, count).as_slice());
@@ -615,7 +604,7 @@ async fn submit_actor_op(
         }
         alter.bytes(2, items.as_slice());
         if let Some(reset_time) = result["dailyTaskTs"].as_u64() {
-            let mut daily = code(reset_time);
+            let mut daily = code_body(reset_time);
             daily.varint(2, 1);
             tasks.bytes(3, daily.as_slice());
         }
@@ -628,7 +617,7 @@ async fn submit_actor_op(
                 alter.bytes(6, feature_flags([4, 5, 6, 8], true).as_slice());
             }
         }
-        let mut rewards = code(1);
+        let mut rewards = code_body(1);
         super::play::reward_items(&mut rewards, 2, &result);
         if result["rewards"]
             .as_array()
@@ -676,7 +665,7 @@ async fn submit_actor_op(
 }
 
 pub(super) fn guide_change(session: &mut Session, flag: &str, status: u64) -> Packet {
-    let mut alter = code(session.state_mask);
+    let mut alter = code_body(session.state_mask);
     let mut tasks = ProtoBuilder::new();
     write_guide_change(session, &mut tasks, flag, status);
     alter.bytes(5, tasks.as_slice());
@@ -739,7 +728,7 @@ fn task(key: &str, status: u64) -> ProtoBuilder {
 }
 
 fn int_pair(key: u64, value: u64) -> ProtoBuilder {
-    let mut body = code(key);
+    let mut body = code_body(key);
     body.varint(2, value);
     body
 }
@@ -816,7 +805,7 @@ fn scene_hello(
         .bytes(1, brief.as_slice())
         .bytes(2, avatar(hub).as_slice());
     player_documents(&mut player, [3, 4, 5, 6, 7, 8, 9], profile, guide, now);
-    let mut location = code(unit_id(&session.uid));
+    let mut location = code_body(unit_id(&session.uid));
     location.bytes(2, vector(position).as_slice());
     let mut result = ProtoBuilder::new();
     result
@@ -830,7 +819,7 @@ pub(super) async fn reconnect(session: &Session, context: &Context) -> Packet {
     let Some(profile) = command(context, &session.uid, "profile", json!({})).await else {
         return error_packet(SERVER_INTERNAL);
     };
-    let mut data = code(session.state_mask);
+    let mut data = code_body(session.state_mask);
     player_documents(
         &mut data,
         [2, 3, 4, 5, 6, 7, 8],
@@ -853,7 +842,7 @@ pub(super) async fn reconnect(session: &Session, context: &Context) -> Packet {
 }
 
 fn appearance(peer: &Session) -> ProtoBuilder {
-    let mut body = code(unit_id(&peer.uid));
+    let mut body = code_body(unit_id(&peer.uid));
     body.varint(2, 0)
         .varint(4, peer.state_mask)
         .bytes(6, vector(peer.scene.position).as_slice())
@@ -906,7 +895,7 @@ pub(super) fn sync_peers(
             following_template: peer.scene.following_template,
         };
         if previous.is_some_and(|entry| *entry != current) {
-            let mut step = code(id);
+            let mut step = code_body(id);
             step.varint(2, current.mask)
                 .varint(3, current.shrink)
                 .bytes(4, vector(current.position).as_slice())
@@ -973,7 +962,7 @@ fn player_documents(
         }
     }
 
-    let mut items = code(dex["coin"].as_u64().unwrap_or_default());
+    let mut items = code_body(dex["coin"].as_u64().unwrap_or_default());
     for row in rows(&dex["items"]) {
         if let (Some(id), Some(count)) = (row["itemId"].as_u64(), row["count"].as_u64()) {
             items.bytes(2, int_pair(id, count).as_slice());
@@ -1015,7 +1004,7 @@ fn creature_doc(dex: &Value) -> ProtoBuilder {
         let Some(id) = row["uniqueId"].as_u64() else {
             continue;
         };
-        let mut creature = code(id);
+        let mut creature = code_body(id);
         put_number(&mut creature, 2, &row["templateId"]);
         put_number(&mut creature, 3, &row["persona"]);
         creature.varint(4, flag(&row["liked"]));
@@ -1039,7 +1028,7 @@ fn creature_doc(dex: &Value) -> ProtoBuilder {
         }
     }
     for row in rows(&dex["squads"]) {
-        let mut squad = code(row["squadIdx"].as_u64().unwrap_or_default());
+        let mut squad = code_body(row["squadIdx"].as_u64().unwrap_or_default());
         for slot in rows(&row["slot"]) {
             if let (Some(index), Some(id)) =
                 (slot["slotIdx"].as_u64(), slot["creatureUniqueId"].as_u64())

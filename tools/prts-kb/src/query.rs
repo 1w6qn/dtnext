@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use regex::{Regex, RegexBuilder};
 
@@ -68,8 +68,12 @@ fn hits<'a>(
         })
 }
 
-fn section_key(number: &str) -> impl Iterator<Item = i64> + '_ {
-    number.split('.').map(|part| part.parse().unwrap_or(0))
+fn section_key(number: &str) -> Result<Vec<u64>> {
+    number
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("无效的章节号：{number}"))
 }
 
 fn select_section<'a>(
@@ -83,19 +87,21 @@ fn select_section<'a>(
         .find(|s| s.number == spec)
         .or_else(|| sections.iter().find(|s| s.number.starts_with(&prefix)))
         .ok_or_else(|| anyhow!("没有匹配的章节号：{spec}"))?;
-    let level = if section.level.is_empty() {
-        2
-    } else {
-        section.level.parse::<usize>()?
-    };
-    let occurrence = sections
-        .iter()
-        .filter(|s| {
-            s.level == section.level
-                && s.line == section.line
-                && section_key(&s.number).lt(section_key(&section.number))
-        })
-        .count();
+    let level = section
+        .level
+        .parse::<usize>()
+        .with_context(|| format!("章节 {} 的层级无效：{}", section.number, section.level))?;
+    let key = section_key(&section.number)?;
+    let mut occurrence = 0;
+    for s in sections {
+        if s.level == section.level
+            && s.line == section.line
+            && s.number != section.number
+            && section_key(&s.number)? < key
+        {
+            occurrence += 1;
+        }
+    }
 
     let mut headings = lines.iter().enumerate().filter_map(|(i, line)| {
         let text = line.trim_start_matches('#');
@@ -107,13 +113,12 @@ fn select_section<'a>(
         ))
     });
     let (start, _, _) = headings
-        .clone()
+        .by_ref()
         .filter(|&(_, depth, text)| depth == level && text == section.line)
-        .take(occurrence + 1)
-        .last()
-        .ok_or_else(|| anyhow!("正文中找不到章节标题：{}", section.line))?;
+        .nth(occurrence)
+        .ok_or_else(|| anyhow!("正文中找不到章节标题：{} {}", section.number, section.line))?;
     let end = headings
-        .find(|&(i, depth, _)| i > start && depth <= level)
+        .find(|&(_, depth, _)| depth <= level)
         .map_or(lines.len(), |(i, _, _)| i);
     Ok(&lines[start..end])
 }

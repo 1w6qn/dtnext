@@ -1,5 +1,6 @@
 //! changeScale 以 raw AP/秒计，1 点/时对应 100。官服三人制造站实测为 -55，扣除人数减免 +10 后基础值为 -65。
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
+use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtnext_data::Package;
@@ -25,21 +26,16 @@ use control::{
     write_control_projection, write_i64_count,
 };
 pub use control::{
-    control_expansion_enabled, control_faction_mood_enabled, control_faction_roster_enabled,
-    control_static_skill_scope_enabled, control_trade_threshold_enabled,
-    control_training_scope_enabled, ControlProjection, enable_control_expansion,
-    enable_control_faction_mood, enable_control_faction_roster,
-    enable_control_static_skill_scope, enable_control_trade_threshold,
-    enable_control_training_scope, parse_percent_values,
+    control_static_skill_scope_enabled, control_training_scope_enabled, ControlProjection,
+    enable_control_static_skill_scope, enable_control_training_scope, parse_percent_values,
+    CONTROL_EXPANSION, CONTROL_FACTION_MOOD, CONTROL_FACTION_ROSTER, CONTROL_TRADE_THRESHOLD,
 };
 pub use control::matches_described_faction;
 pub(super) use control::control_trade_limit;
 pub use dorm::{
-    apply_dorm_mood_exchange, classify_dorm_scope, dorm_lock_enabled,
-    dorm_measure_scope_enabled, dorm_self_count_fix_enabled, dorm_skill_scope_fix_enabled,
+    apply_dorm_mood_exchange, classify_dorm_scope, dorm_lock_enabled, enable_dorm_lock,
     DormBuffEntry, DormBuffSplit, DormConditional, DormConditionKind, DormScope,
-    enable_dorm_lock, enable_dorm_measure_scope, enable_dorm_self_count_fix,
-    enable_dorm_skill_scope_fix, sub_profession_keyword, sum_by_group_max,
+    sub_profession_keyword, sum_by_group_max, DORM_MEASURE_SCOPE, DORM_SELF_COUNT_FIX, DORM_SCOPE_FIX,
 };
 use dorm::{dorm_bonuses, dorm_census, dorm_control, dorm_scale, keyword_text, write_dorm_projection};
 pub use dorm::exchange_dorm_pair;
@@ -49,17 +45,9 @@ mod control_ceiling;
 pub(crate) use control_ceiling::{manufacture_control_ceiling, trade_control_ceiling};
 
 pub const MAX_AP: i64 = 8_640_000;
-const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];
+pub const BUILDING_AP_FIX: ActivationFlag = ActivationFlag(&["building", "preciseApReadSince"]);
 const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] = &["building", "manufactureSelfCostEliminationFixAt"];
 
-pub fn building_ap_fix_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, BUILDING_AP_FIX).is_some()
-}
-
-pub fn enable_building_ap_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, BUILDING_AP_FIX, now)?;
-    Ok(())
-}
 pub fn manufacture_self_cost_elimination_fix_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, MANUFACTURE_SELF_COST_ELIMINATION_FIX).is_some()
 }
@@ -79,7 +67,7 @@ pub fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
     let path = ["building", "chars", key, "ap"];
     if let Some(ap) = state.get_i64(&path) {
         Some(ap as f64)
-    } else if building_ap_fix_enabled(state) {
+    } else if BUILDING_AP_FIX.enabled(state) {
         state.get_f64(&path)
     } else {
         None
@@ -424,7 +412,7 @@ fn project_mood(
         }
     }
 
-    let activity_room_exclusion = crate::building_skills::activity_room_exclusion_enabled(state);
+    let activity_room_exclusion = crate::building_skills::ACTIVITY_ROOM_EXCLUSION.enabled(state);
     let census = dorm_census(activity_room_exclusion, &slots, &char_ids, &active, highest_per_slot);
     let room_slots: Vec<(String, String, i64, Vec<i64>)> = slots
         .iter()
@@ -492,7 +480,7 @@ fn project_mood(
     )?;
 
     let mut occupancy = RoomOccupancy {
-        faction_roster: control_faction_roster_enabled(state),
+        faction_roster: CONTROL_FACTION_ROSTER.enabled(state),
         ..RoomOccupancy::default()
     };
     for (slot_id, info) in slots.iter() {
@@ -544,7 +532,7 @@ fn project_mood(
     let has_reset_partner = control_members
         .iter()
         .any(|(_, id)| id == "char_4182_oblvns");
-    let local_trade_threshold = control_trade_threshold_enabled(state);
+    let local_trade_threshold = CONTROL_TRADE_THRESHOLD.enabled(state);
     let mut control_projection = slots
         .iter()
         .find(|(_, info)| info.room_type == "CONTROL")
@@ -562,8 +550,8 @@ fn project_mood(
                     control_static_skill_scope,
                     &resource_pool,
                     highest_per_slot,
-                    control_expansion_enabled(state),
-                    control_faction_mood_enabled(state),
+                    CONTROL_EXPANSION.enabled(state),
+                    CONTROL_FACTION_MOOD.enabled(state),
                     local_trade_threshold,
                 ),
             )
@@ -604,7 +592,7 @@ fn project_mood(
         }
         Ok(())
     };
-    let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
+    let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);
     if scoped_trade_mood {
         // 先锁定下一单，再据其内容计算下一段心情费率。
         refresh_outputs(state)?;
@@ -612,10 +600,10 @@ fn project_mood(
     let trade_long_costs: Vec<bool> = slots.iter().map(|(slot, info)| {
         allows_long_order_cost(state, slot, &info.room_type, scoped_trade_mood)
     }).collect();
-    let hire_idle_mood = crate::accrue::hire_idle_mood_enabled(state);
+    let hire_idle_mood = crate::accrue::HIRE_IDLE_MOOD.enabled(state);
     // PRTS《罗德岛基建》：停止工作的设施不再消耗基础心情。
     let mut production_idle = vec![false; slots.len()];
-    if crate::trading::production_idle_enabled(state) {
+    if crate::trading::PRODUCTION_IDLE.enabled(state) {
         for (index, (slot, info)) in slots.iter().enumerate() {
             production_idle[index] = match info.room_type.as_str() {
                 "MANUFACTURE" => crate::manufacture::idle(state, package, slot, now)?,

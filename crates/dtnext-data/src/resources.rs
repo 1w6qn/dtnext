@@ -60,14 +60,11 @@ pub fn safe_relative(value: &str) -> Result<&Path> {
 
 pub fn validate_key(key: &str) -> Result<()> {
     safe_relative(key)?;
-    let parts: Vec<_> = key.split('/').collect();
-    if parts.len() != 2
-        || !matches!(parts[0], "shop" | "gacha" | "crisis" | "crisisV2" | "depot")
-        || !parts[1].ends_with(".json")
-    {
-        bail!("unsupported resource config key: {key}");
+    match key.split_once('/') {
+        Some(("shop" | "gacha" | "crisis" | "crisisV2" | "depot", file))
+            if !file.contains('/') && file.ends_with(".json") => Ok(()),
+        _ => bail!("unsupported resource config key: {key}"),
     }
-    Ok(())
 }
 
 /// 发布与启动共用的辅助资源形状校验；只约束规则实际读取的容器，不绑定当前赛季或商品数量。
@@ -101,11 +98,17 @@ fn config_id<'a>(value: &'a serde_json::Value, field: &str) -> Result<&'a str> {
         .with_context(|| format!("{field} must be a nonempty string"))
 }
 
-fn config_object_list(value: &serde_json::Value, field: &str, id: Option<&str>) -> Result<()> {
+fn config_object_list(value: &serde_json::Value, field: &str, id: &str) -> Result<()> {
     for entry in config_array(value, field)? {
-        config_object(entry, field)?;
-        if let Some(id) = id {
-            config_id(&entry[id], id)?;
+        config_id(&entry[id], id)?;
+    }
+    Ok(())
+}
+
+fn optional_objects(value: &serde_json::Value, fields: &[&str]) -> Result<()> {
+    for &field in fields {
+        if let Some(map) = value.get(field) {
+            config_object(map, field)?;
         }
     }
     Ok(())
@@ -171,8 +174,8 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
             config_object(entry, "voucher entry")?;
             let items = config_array(&entry["itemList"], "itemList")?;
             has_items |= !items.is_empty();
-            config_object_list(&entry["itemList"], "itemList", Some("id"))?;
             for item in items {
+                config_id(&item["id"], "voucher item id")?;
                 if item.get("count").is_some_and(|v| v.as_i64().is_none()) {
                     bail!("voucher item count must be an integer");
                 }
@@ -214,21 +217,13 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
         }
         if let Some(training) = data.get("trainingInfo") {
             config_object(training, "trainingInfo")?;
-            for field in ["stages", "runeInfo"] {
-                if let Some(map) = training.get(field) {
-                    config_object(map, field)?;
-                }
-            }
+            optional_objects(training, &["stages", "runeInfo"])?;
         }
-        for field in ["runeInfoList", "stageRune"] {
-            if let Some(map) = data.get(field) {
-                config_object(map, field)?;
-            }
-        }
+        optional_objects(data, &["runeInfoList", "stageRune"])?;
         if seasons.is_empty()
             && data["trainingInfo"]["stages"]
                 .as_object()
-                .map_or(true, |stages| stages.is_empty())
+                .is_none_or(|stages| stages.is_empty())
         {
             bail!("crisis data has neither seasons nor training stages");
         }
@@ -244,17 +239,13 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
         for map in stages.values().chain(details.values()) {
             config_object(map, "crisisV2 map entry")?;
         }
-        for field in ["seasonConst", "achievementDataMap"] {
-            if let Some(map) = info.get(field) {
-                config_object(map, field)?;
-            }
-        }
+        optional_objects(info, &["seasonConst", "achievementDataMap"])?;
     } else if key == "shop/GPGoodList.json" {
         config_object(value, "GP shop")?;
-        config_object_list(&value["monthlySub"], "monthlySub", Some("goodId"))?;
+        config_object_list(&value["monthlySub"], "monthlySub", "goodId")?;
         for field in ["levelGP", "oneTimeGP"] {
             if let Some(list) = value.get(field) {
-                config_object_list(list, field, Some("goodId"))?;
+                config_object_list(list, field, "goodId")?;
             }
         }
         for field in ["weeklyGroup", "monthlyGroup"] {
@@ -284,7 +275,7 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
         } else {
             "goodList"
         };
-        config_object_list(&value[field], field, Some("goodId"))?;
+        config_object_list(&value[field], field, "goodId")?;
     } else if key == "shop/AllProductList.json" {
         for product in config_array(&value["productList"], "productList")? {
             config_object(product, "product")?;
@@ -296,7 +287,7 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
         crate::shop_schedule::ShopSchedule::deserialize(value)?;
     } else if key == "shop/credit-shop-rows.json" {
         for row in config_array(&value["rows"], "rows")? {
-            config_object_list(row, "credit row", Some("id"))?;
+            config_object_list(row, "credit row", "id")?;
         }
     } else if key == "shop/templateShop.json" {
         let shops = config_object(value, "template shops")?;
@@ -397,7 +388,7 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
     let workers = std::thread::available_parallelism()
         .map_or(1, |count| count.get())
         .min(4)
-        .min(entries.len().div_ceil(24).max(1));
+        .min(entries.len().div_ceil(24));
     let next = AtomicUsize::new(0);
     let verify = || {
         let mut scratch = vec![0u8; 128 * 1024];
@@ -407,7 +398,7 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
                 return None;
             };
             let result = (|| -> Result<()> {
-                let mut file = fs::File::open(root.join(safe_relative(name)?))
+                let mut file = fs::File::open(root.join(name))
                     .with_context(|| format!("read resource {name}"))?;
                 let mut hash = Sha256::new();
                 loop {
@@ -517,14 +508,11 @@ fn load_release_dir(
 ) -> Result<OpenedRelease> {
     let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
-        let mut references = vec![package_manifest.schema_file()];
-        for table in &package_manifest.tables {
-            references.push(&table.file);
-            for index in table.indexes.iter().flatten() {
-                references.push(&index.file);
-            }
-        }
-        for file in references {
+        let table_files = package_manifest.tables.iter().flat_map(|table| {
+            let indexes = table.indexes.iter().flatten().map(|index| index.file.as_str());
+            std::iter::once(table.file.as_str()).chain(indexes)
+        });
+        for file in std::iter::once(package_manifest.schema_file()).chain(table_files) {
             safe_relative(file)?;
             if !manifest.files.contains_key(&format!("{package}/{file}")) {
                 bail!("unlisted file referenced by resource package: {file}");
@@ -544,7 +532,7 @@ fn load_release_dir(
     for key in &manifest.config_keys {
         let bytes = fs::read(root.join(format!("configs/{key}")))?;
         let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
-        validate_config(key, &value)?;
+        validate_config_shape(key, &value).with_context(|| format!("invalid resource config {key}"))?;
         configs.insert(key.clone(), bytes);
     }
     Ok(OpenedRelease {

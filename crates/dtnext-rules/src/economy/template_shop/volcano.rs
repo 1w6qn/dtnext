@@ -1,10 +1,9 @@
 use serde_json::{json, Value};
 
+use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_200};
 use crate::act27side::event::ORIGINAL_SHOP;
 
 // 首开货单取自 PRTS《火山旅梦》“纯白火山”，商品编号与官服历史购买记录对照。
-// 各项依次为物品 ID、类型、每份数量、单价和限购数。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 const GOLD: &[Offer] = &[
     ("7003", "TKT_GACHA", 1, 150, 3),
     ("mod_unlock_token", "MATERIAL", 1, 75, 3),
@@ -47,67 +46,23 @@ const GRAY: &[Offer] = &[
 
 pub(super) fn catalog() -> Value {
     const START: i64 = 1690862400;
-    const PROGRESS: &str = "char_bryota_progress";
-    let tiers: Vec<_> = [200, 240, 280, 320, 360]
-        .into_iter()
-        .enumerate()
-        .map(|(index, price)| {
-            json!({
-                "order": index + 1,
-                "price": price,
-                "displayName": "苍苔的信物",
-                "item": {"id": "p_char_4106_bryota", "type": "MATERIAL", "count": 1},
-            })
-        })
-        .collect();
-    let mut groups = Vec::new();
-    let mut next_id = 2;
-    for (index, offers) in [GOLD, PURPLE, GRAY].into_iter().enumerate() {
-        let mut goods = Vec::new();
-        let mut progress = serde_json::Map::new();
-        if index == 0 {
-            progress.insert(PROGRESS.to_owned(), json!(tiers));
-            goods.push(json!({
-                "goodId": "act27side_1",
-                "sortId": 1,
-                "goodType": "PROGRESS",
-                "progressGoodId": PROGRESS,
-                "price": 0,
-                "availCount": 0,
-            }));
-        }
-        for &(item, ty, count, price, limit) in offers {
-            goods.push(json!({
-                "goodId": format!("act27side_{next_id}"),
-                "sortId": next_id,
-                "goodType": "NORMAL",
-                "item": {"id": item, "type": ty, "count": count},
-                "price": price,
-                "availCount": limit,
-            }));
-            next_id += 1;
-        }
-        let stage = index + 1;
-        groups.push(json!({
-            "shopGroupId": format!("act27side_tag_{stage}"),
-            "sortId": stage,
-            "startTime": START,
-            "shopGood": goods,
-            "progressGoods": progress,
-        }));
-    }
-    super::normalize_shop(
+    let mut groups = [GOLD, PURPLE, GRAY].map(Group::new);
+    groups[0].tokens = &[Token {
+        progress_id: "char_bryota_progress",
+        item: "p_char_4106_bryota",
+        name: "苍苔的信物",
+        prices: PRICES_200,
+    }];
+    let mut shop = rarity_shop(
         ORIGINAL_SHOP,
-        &json!({
-            "shopId": ORIGINAL_SHOP,
-            "shopName": "“纯白火山”",
-            "type": "SHOP_RARITY_GROUP",
-            "price": {"id": "act27side_token_fur", "type": "ACTIVITY_ITEM", "count": 1},
-            "iconColorCodes": "6a0f15",
-            "buttonColorCodes": "da4d55",
-            "startTime": START,
-            "endTime": 1693252799,
-            "shopGroup": groups,
-        }),
-    )
+        "“纯白火山”",
+        "act27side_token_fur",
+        START,
+        1693252799,
+        Some(START),
+        &groups,
+    );
+    shop["iconColorCodes"] = json!("6a0f15");
+    shop["buttonColorCodes"] = json!("da4d55");
+    shop
 }

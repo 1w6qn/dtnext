@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::messages::*;
 use super::wire::{Frame, ProtoBuilder};
 use super::{
-    command, error_packet, fields, packet, request, with_sequence, Context, Packet, Session,
+    command, error_packet, fields, packet, request, sequenced, with_sequence, Context, Packet, Session,
 };
 
 const OK: u64 = 100;
@@ -319,10 +319,4 @@ fn num(row: &Value, name: &str) -> u64 {
 }
 fn text<'a>(row: &'a Value, name: &str) -> &'a str {
     row[name].as_str().unwrap_or_default()
-}
-
-fn sequenced(sub_id: u64, seq: &[u8], body: ProtoBuilder) -> Packet {
-    let mut result = packet(sub_id, body);
-    result.body.splice(..0, seq.iter().copied());
-    result
 }

@@ -170,20 +170,20 @@ struct PhaseStats {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct OperationStats {
     name: String,
     ok: u64,
     failed: u64,
     failures: Failures,
-    #[serde(rename = "jsonAssertions")]
     json_assertions: usize,
     missed: u64,
     rps: f64,
     #[serde(flatten)]
     latency: Option<Latency>,
-    #[serde(rename = "dispatchDelay", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     dispatch_delay: Option<Latency>,
-    #[serde(rename = "requestLatency", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     request_latency: Option<Latency>,
 }
 
@@ -224,7 +224,7 @@ async fn main_inner() -> anyhow::Result<()> {
             Arc::clone(&ops),
             Arc::clone(&schedule),
             args.json_out.is_some(),
-            Duration::from_secs(args.warmup),
+            args.warmup,
         )
         .await?;
         println!(
@@ -235,15 +235,7 @@ async fn main_inner() -> anyhow::Result<()> {
     } else {
         None
     };
-    let stats = run_phase(
-        &args,
-        &client,
-        Arc::clone(&ops),
-        Arc::clone(&schedule),
-        true,
-        Duration::from_secs(args.duration),
-    )
-    .await?;
+    let stats = run_phase(&args, &client, ops, schedule, true, args.duration).await?;
 
     println!(
         "ok={} failed={} missed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
@@ -252,7 +244,7 @@ async fn main_inner() -> anyhow::Result<()> {
         stats.missed,
         stats.elapsed_seconds,
         stats.rps,
-        ops.len(),
+        stats.operations.len(),
         args.uid_count
     );
     for op in &stats.operations {
@@ -281,7 +273,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     let Some(path) = &args.mix else {
         let body = match &args.body_file {
             Some(path) => Bytes::from(std::fs::read(path)?),
-            None => Bytes::from(args.body.clone().unwrap_or_default().into_bytes()),
+            None => Bytes::from(args.body.clone().unwrap_or_default()),
         };
         let method = args.method.to_uppercase();
         let op = Op {
@@ -299,7 +291,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     let base = args.base_url.trim_end_matches('/');
     let mut ops = Vec::with_capacity(spec.requests.len());
     let mut schedule = Vec::new();
-    for (idx, req) in spec.requests.iter().enumerate() {
+    for (idx, req) in spec.requests.into_iter().enumerate() {
         anyhow::ensure!(req.weight > 0, "request weight must be > 0");
         anyhow::ensure!(req.assertions.len() <= 16 && req.assertions.iter().all(Assertion::validate),
             "invalid response assertions for operation {}", req.name);
@@ -309,7 +301,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
             Bytes::from(serde_json::to_vec(&req.body)?)
         };
         ops.push(Op {
-            name: req.name.clone(),
+            name: req.name,
             template: request_template(
                 &req.method.to_uppercase(),
                 &format!("{base}{}", req.path),
@@ -317,11 +309,9 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
                 body,
             ),
             auth: req.auth,
-            assertions: req.assertions.clone(),
+            assertions: req.assertions,
         });
-        for _ in 0..req.weight {
-            schedule.push(idx);
-        }
+        schedule.extend(std::iter::repeat_n(idx, req.weight as usize));
     }
     Ok((ops, schedule))
 }
@@ -454,7 +444,7 @@ async fn run_phase(
     ops: Arc<Vec<Op>>,
     schedule: Arc<Vec<usize>>,
     record: bool,
-    duration: Duration,
+    seconds: u64,
 ) -> anyhow::Result<PhaseStats> {
     let metrics = Arc::new(Mutex::new(
         (0..ops.len())
@@ -473,10 +463,10 @@ async fn run_phase(
     let secret = HeaderValue::try_from(args.secret.as_str()).ok();
     let start = Instant::now();
     let scheduled = (args.rate > 0).then(|| {
-        let count = duration.as_nanos().saturating_mul(args.rate as u128).div_ceil(1_000_000_000);
-        count.min(if args.requests > 0 { args.requests as u128 } else { u64::MAX as u128 }) as u64
+        let count = seconds.saturating_mul(args.rate);
+        if args.requests == 0 { count } else { count.min(args.requests) }
     });
-    let deadline = start + duration;
+    let deadline = start + Duration::from_secs(seconds);
     let timeout = Duration::from_millis(args.timeout_ms);
     let requests = Arc::new(PhaseRequests {
         deadline,
@@ -520,7 +510,7 @@ async fn run_phase(
                     let resp = client.request(req).await.map_err(|_| Failure::Transport)?;
                     Received::read(resp, !op.assertions.is_empty()).await
                 }).await.unwrap_or(Err(Failure::Timeout));
-                match received.and_then(|reply| reply.verify(&op.assertions).map(|_| reply.body_received_at)) {
+                match received.and_then(|reply| reply.verify(&op.assertions)) {
                     Ok(end) => {
                         local.counts[op_idx].ok += 1;
                         if record {

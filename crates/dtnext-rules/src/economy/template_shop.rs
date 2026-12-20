@@ -2,6 +2,7 @@
 // 八月集市按 PRTS 两期货单顺序补编号，甜梦会堂首开按 PRTS「众生行记」r448226 和复刻编号恢复。
 
 mod authored;
+mod catalog;
 mod act13side;
 mod act19side;
 mod act25side;
@@ -95,7 +96,7 @@ impl TemplateShopTables {
             .or_insert_with(act45side::catalog);
         shops
             .entry(act46side::RERUN_SHOP.to_owned())
-            .or_insert_with(|| normalize_shop(act46side::RERUN_SHOP, &act46side::rerun_catalog()));
+            .or_insert_with(act46side::rerun_catalog);
         shops
             .entry(crate::act55side::SHOP)
             .or_insert_with(act55side::catalog);

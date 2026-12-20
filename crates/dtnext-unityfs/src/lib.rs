@@ -1,4 +1,5 @@
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
+use std::{borrow::Cow, ffi::CStr};
 
 /// Extracted TextAsset (m_Name / m_Script).
 pub struct TextAsset {
@@ -16,77 +17,52 @@ impl<'a> Reader<'a> {
         Self { buf, pos: 0 }
     }
 
-    fn ensure(&self, n: usize) -> Result<()> {
-        if n > self.buf.len().saturating_sub(self.pos) {
-            bail!(
-                "unexpected EOF at {} (need {}, len {})",
-                self.pos,
-                n,
-                self.buf.len()
-            );
-        }
-        Ok(())
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+        let bytes = self.buf[self.pos..].get(..n).with_context(|| {
+            format!("unexpected EOF at {} (need {n}, len {})", self.pos, self.buf.len())
+        })?;
+        self.pos += n;
+        Ok(bytes)
     }
 
     fn skip(&mut self, n: usize) -> Result<()> {
-        self.ensure(n)?;
-        self.pos += n;
+        self.bytes(n)?;
         Ok(())
     }
 
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        Ok(self.bytes(N)?.try_into()?)
+    }
+
     fn u8(&mut self) -> Result<u8> {
-        self.ensure(1)?;
-        let v = self.buf[self.pos];
-        self.pos += 1;
-        Ok(v)
+        Ok(self.array::<1>()?[0])
+    }
+
+    fn u16be(&mut self) -> Result<u16> {
+        Ok(u16::from_be_bytes(self.array()?))
     }
 
     fn u32be(&mut self) -> Result<u32> {
-        self.ensure(4)?;
-        let v = u32::from_be_bytes(self.buf[self.pos..self.pos + 4].try_into().unwrap());
-        self.pos += 4;
-        Ok(v)
+        Ok(u32::from_be_bytes(self.array()?))
     }
 
     fn i32le(&mut self) -> Result<i32> {
-        self.ensure(4)?;
-        let v = i32::from_le_bytes(self.buf[self.pos..self.pos + 4].try_into().unwrap());
-        self.pos += 4;
-        Ok(v)
+        Ok(i32::from_le_bytes(self.array()?))
     }
 
-    fn i64be(&mut self) -> Result<u64> {
-        self.ensure(8)?;
-        let v = u64::from_be_bytes(self.buf[self.pos..self.pos + 8].try_into().unwrap());
-        self.pos += 8;
-        Ok(v)
+    fn u64be(&mut self) -> Result<u64> {
+        Ok(u64::from_be_bytes(self.array()?))
     }
 
-    fn i64le(&mut self) -> Result<u64> {
-        self.ensure(8)?;
-        let v = u64::from_le_bytes(self.buf[self.pos..self.pos + 8].try_into().unwrap());
-        self.pos += 8;
-        Ok(v)
+    fn u64le(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.array()?))
     }
 
-    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        self.ensure(n)?;
-        let s = &self.buf[self.pos..self.pos + n];
-        self.pos += n;
-        Ok(s)
-    }
-
-    fn cstr(&mut self) -> Result<String> {
-        let start = self.pos;
-        while self.pos < self.buf.len() && self.buf[self.pos] != 0 {
-            self.pos += 1;
-        }
-        if self.pos >= self.buf.len() {
-            bail!("unterminated cstring at {}", start);
-        }
-        let s = String::from_utf8_lossy(&self.buf[start..self.pos]).to_string();
-        self.pos += 1;
-        Ok(s)
+    fn cstr(&mut self) -> Result<&'a CStr> {
+        let value = CStr::from_bytes_until_nul(&self.buf[self.pos..])
+            .with_context(|| format!("unterminated cstring at {}", self.pos))?;
+        self.pos += value.to_bytes_with_nul().len();
+        Ok(value)
     }
 
     fn align(&mut self, n: usize) {
@@ -101,73 +77,46 @@ fn lz4_block_decompress(src: &[u8], expected: usize) -> Result<Vec<u8>> {
         .map_err(|e| anyhow::anyhow!("lz4 block decompress failed: {e}"))
 }
 
-/// Arknights custom LZ4 variant ("LZ4AK"): nibbles swapped, offset big-endian.
-/// Transform the stream in place (tracking the decode position), then run standard LZ4 block decode.
+fn lz4_length(data: &[u8], cursor: &mut usize, nibble: u8) -> Result<usize> {
+    let mut length = usize::from(nibble);
+    if nibble == 15 {
+        loop {
+            let extra = *data.get(*cursor).context("lz4ak: length extension eof")?;
+            *cursor += 1;
+            length += usize::from(extra);
+            if extra != 255 {
+                break;
+            }
+        }
+    }
+    Ok(length)
+}
+
+// LZ4AK swaps the token nibbles and stores match offsets in big-endian order.
 fn decompress_lz4ak(compressed: &[u8], expected: usize) -> Result<Vec<u8>> {
     let mut data = compressed.to_vec();
-    let c_size = data.len();
-    let mut ip = 0usize;
-    let mut op = 0usize;
-    while ip < c_size {
-        let literal_length = (data[ip] & 0x0f) as usize;
-        let match_length = ((data[ip] >> 4) & 0x0f) as usize;
-        data[ip] = ((literal_length << 4) | match_length) as u8;
-        ip += 1;
-
-        let mut lit = literal_length;
-        if literal_length == 0x0f {
-            loop {
-                let b = *data
-                    .get(ip)
-                    .ok_or_else(|| anyhow::anyhow!("lz4ak: literal ext eof"))?
-                    as usize;
-                ip += 1;
-                lit += b;
-                if b != 0xff {
-                    break;
-                }
-            }
-        }
-        ip += lit;
-        op += lit;
-        if op >= expected {
+    let mut cursor = 0;
+    let mut decoded = 0;
+    while cursor < data.len() {
+        let token = data[cursor];
+        data[cursor] = token.rotate_left(4);
+        cursor += 1;
+        let literals = lz4_length(&data, &mut cursor, token & 0x0f)?;
+        cursor += literals;
+        decoded += literals;
+        if decoded >= expected {
             break;
         }
-
-        let hi = *data
-            .get(ip)
-            .ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
-        let lo = *data
-            .get(ip + 1)
-            .ok_or_else(|| anyhow::anyhow!("lz4ak: offset eof"))? as usize;
-        let offset = (hi << 8) | lo;
-        data[ip] = (offset & 0xff) as u8;
-        data[ip + 1] = ((offset >> 8) & 0xff) as u8;
-        ip += 2;
-
-        let mut m = match_length;
-        if match_length == 0x0f {
-            loop {
-                let b = *data
-                    .get(ip)
-                    .ok_or_else(|| anyhow::anyhow!("lz4ak: match ext eof"))?
-                    as usize;
-                ip += 1;
-                m += b;
-                if b != 0xff {
-                    break;
-                }
-            }
-        }
-        m += 4;
-        op += m;
+        let offset = data.get_mut(cursor..cursor + 2).context("lz4ak: offset eof")?;
+        offset.reverse();
+        cursor += 2;
+        decoded += 4 + lz4_length(&data, &mut cursor, token >> 4)?;
     }
     lz4_block_decompress(&data, expected)
 }
 
 pub fn extract_text_assets(unityfs: &[u8]) -> Result<Vec<TextAsset>> {
-    let sf = unityfs_to_serialized_file(unityfs)?;
-    parse_serialized_file(&sf)
+    parse_serialized_file(open(unityfs)?.serialized_file()?)
 }
 
 /// A bounded, decompressed UnityFS archive.
@@ -182,17 +131,10 @@ impl Bundle {
             .iter()
             .map(|(off, len, name)| (name.as_str(), &self.data[*off..*off + *len]))
     }
-}
 
-pub fn unityfs_to_serialized_file(unityfs: &[u8]) -> Result<Vec<u8>> {
-    let bundle = open(unityfs)?;
-    let data = bundle
-        .files()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("empty UnityFS"))?
-        .1
-        .to_vec();
-    Ok(data)
+    pub fn serialized_file(&self) -> Result<&[u8]> {
+        self.files().next().map(|(_, data)| data).context("empty UnityFS")
+    }
 }
 
 pub fn open(unityfs: &[u8]) -> Result<Bundle> {
@@ -200,13 +142,13 @@ pub fn open(unityfs: &[u8]) -> Result<Bundle> {
     let mut r = Reader::new(unityfs);
 
     let sig = r.cstr()?;
-    if sig != "UnityFS" {
-        bail!("not a UnityFS bundle: {sig}");
+    if sig.to_bytes() != b"UnityFS" {
+        bail!("not a UnityFS bundle: {}", sig.to_string_lossy());
     }
     let version = r.u32be()?;
     let _unity_version = r.cstr()?;
     let _unity_revision = r.cstr()?;
-    let _size = r.i64be()?;
+    let _size = r.u64be()?;
     let c_size = r.u32be()? as usize;
     let u_size = r.u32be()? as usize;
     let flags = r.u32be()?;
@@ -214,28 +156,23 @@ pub fn open(unityfs: &[u8]) -> Result<Bundle> {
     if version >= 7 {
         r.align(16);
     }
-    let header_end = r.pos;
 
     ensure!(u_size <= 8 * 1024 * 1024, "UnityFS directory too large");
-    let bi_bytes: &[u8] = if flags & 0x80 != 0 {
-        if c_size > unityfs.len() {
-            bail!("blocks-info size out of bounds");
-        }
-        &unityfs[unityfs.len() - c_size..]
+    let directory = if flags & 0x80 != 0 {
+        let start = unityfs.len().checked_sub(c_size).context("blocks-info size out of bounds")?;
+        &unityfs[start..]
     } else {
-        if header_end + c_size > unityfs.len() {
-            bail!("blocks-info size out of bounds");
-        }
-        &unityfs[header_end..header_end + c_size]
+        r.bytes(c_size)?
     };
+    if flags & 0x200 != 0 {
+        r.align(16);
+    }
 
-    let info_mode = flags & 0x3f;
-    let bi: Vec<u8> = match info_mode {
-        0 => bi_bytes.to_vec(),
-        2 | 3 => lz4_block_decompress(bi_bytes, u_size)?,
+    let bi = match flags & 0x3f {
+        0 => Cow::Borrowed(directory),
+        2 | 3 => Cow::Owned(lz4_block_decompress(directory, u_size)?),
         other => bail!("unsupported blocks-info compression mode {other}"),
     };
-
     let mut br = Reader::new(&bi);
     br.skip(16)?; // uncompressed data hash
     let block_count = br.u32be()? as usize;
@@ -244,51 +181,33 @@ pub fn open(unityfs: &[u8]) -> Result<Bundle> {
     for _ in 0..block_count {
         let u = br.u32be()? as usize;
         let c = br.u32be()? as usize;
-        let hi = br.u8()? as u16;
-        let lo = br.u8()? as u16;
-        let fl = (hi << 8) | lo;
-        blocks.push((u, c, fl & 0x3f));
+        let mode = br.u16be()? & 0x3f;
+        blocks.push((u, c, mode));
     }
 
     let node_count = br.u32be()? as usize;
     ensure!(node_count <= bi.len() / 21, "invalid UnityFS node count");
     let mut nodes = Vec::with_capacity(node_count);
     for _ in 0..node_count {
-        let offset = br.i64be()? as usize;
-        let size = br.i64be()? as usize;
+        let offset = br.u64be()? as usize;
+        let size = br.u64be()? as usize;
         br.skip(4)?; // flags
-        let path = br.cstr()?;
+        let path = br.cstr()?.to_string_lossy().into_owned();
         nodes.push((offset, size, path));
     }
 
-    let mut data_off = if flags & 0x80 == 0 {
-        header_end + c_size
-    } else {
-        header_end
-    };
-    if flags & 0x200 != 0 {
-        while data_off % 16 != 0 {
-            data_off += 1;
-        }
-    }
-
-    let mut cursor = data_off;
     let total = blocks
         .iter()
         .try_fold(0usize, |n, (u, _, _)| n.checked_add(*u))
         .filter(|n| *n <= MAX_DATA)
-        .ok_or_else(|| anyhow::anyhow!("UnityFS data too large"))?;
+        .context("UnityFS data too large")?;
     let mut cab = Vec::with_capacity(total);
-    for (u, c, mode) in &blocks {
-        if cursor > unityfs.len() || *c > unityfs.len() - cursor {
-            bail!("data block out of bounds");
-        }
-        let raw = &unityfs[cursor..cursor + c];
-        cursor += c;
+    for (u, c, mode) in blocks {
+        let raw = r.bytes(c)?;
         match mode {
             0 if u == c => cab.extend_from_slice(raw),
-            2 | 3 => cab.extend(lz4_block_decompress(raw, *u)?),
-            4 => cab.extend(decompress_lz4ak(raw, *u)?),
+            2 | 3 => cab.extend(lz4_block_decompress(raw, u)?),
+            4 => cab.extend(decompress_lz4ak(raw, u)?),
             other => bail!("unsupported data-block compression mode {other}"),
         }
     }
@@ -302,11 +221,6 @@ pub fn open(unityfs: &[u8]) -> Result<Bundle> {
     }
     Ok(Bundle { data: cab, nodes })
 }
-struct ObjectEntry {
-    start: usize,
-    size: usize,
-    type_id: i32,
-}
 
 /// Borrow the object payloads for a class in a little-endian SerializedFile.
 pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
@@ -315,19 +229,16 @@ pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
     let _metadata_size = r.u32be()?;
     let _file_size = r.u32be()?;
     let version = r.u32be()?;
-    let _data_offset_u32 = r.u32be()?;
+    let mut data_offset = r.u32be()? as usize;
     ensure!(r.u8()? == 0, "unsupported big-endian SerializedFile");
     r.skip(3)?;
 
-    let data_offset: usize = if version >= 22 {
+    if version >= 22 {
         let _metadata_size = r.u32be()?;
-        let _file_size = r.i64be()?;
-        let off = r.i64be()? as usize;
-        let _unknown = r.i64be()?;
-        off
-    } else {
-        0
-    };
+        let _file_size = r.u64be()?;
+        data_offset = r.u64be()? as usize;
+        let _unknown = r.u64be()?;
+    }
 
     let _unity_version = r.cstr()?;
     r.skip(4)?; // target platform
@@ -365,7 +276,7 @@ pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
             let nodes = node_count
                 .checked_mul(32)
                 .and_then(|n| n.checked_add(sb_size))
-                .ok_or_else(|| anyhow::anyhow!("invalid type tree"))?;
+                .context("invalid type tree")?;
             r.skip(nodes)?;
         }
         if version >= 21 {
@@ -374,7 +285,7 @@ pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
             r.skip(4 * dep_count)?;
         }
     }
-    if version >= 7 && version < 14 {
+    if (7..14).contains(&version) {
         r.skip(4)?; // bigIdEnabled
     }
 
@@ -385,45 +296,24 @@ pub fn objects(sf: &[u8], class: i32) -> Result<Vec<&[u8]>> {
         object_count <= sf.len() / 12,
         "invalid SerializedFile object count"
     );
-    let mut objs = Vec::new();
+    let mut objects = Vec::new();
     for _ in 0..object_count {
-        if version >= 14 {
-            r.i64le()?; // pathId
-        } else {
-            r.i32le()?;
-        }
+        r.skip(if version >= 14 { 8 } else { 4 })?; // pathId
         let relative = if version >= 22 {
-            r.i64le()? as usize
+            r.u64le()? as usize
         } else {
             r.i32le()? as usize
         };
-        let start = relative
-            .checked_add(data_offset)
-            .ok_or_else(|| anyhow::anyhow!("invalid object offset"))?;
+        let start = relative.checked_add(data_offset).context("invalid object offset")?;
         let size = r.i32le()? as usize;
-        let type_id = r.i32le()?;
-        objs.push(ObjectEntry {
-            start,
-            size,
-            type_id,
-        });
+        let type_id = r.i32le()? as usize;
+        if class_ids.get(type_id) == Some(&class) {
+            let payload = sf.get(start..).and_then(|bytes| bytes.get(..size))
+                .context("SerializedFile object out of bounds")?;
+            objects.push(payload);
+        }
     }
-
-    objs.into_iter()
-        .filter(|o| {
-            usize::try_from(o.type_id)
-                .ok()
-                .and_then(|i| class_ids.get(i))
-                == Some(&class)
-        })
-        .map(|o| {
-            ensure!(
-                o.start <= sf.len() && o.size <= sf.len() - o.start,
-                "SerializedFile object out of bounds"
-            );
-            Ok(&sf[o.start..o.start + o.size])
-        })
-        .collect()
+    Ok(objects)
 }
 
 pub fn parse_serialized_file(sf: &[u8]) -> Result<Vec<TextAsset>> {

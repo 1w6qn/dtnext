@@ -1,3 +1,4 @@
+use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_TABLE};
 use super::*;
 
@@ -242,48 +243,16 @@ const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
 /// 「魔王」关键词对应的干员（阿米娅本体与近卫形态）。
 const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
-const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
-const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
-const CONTROL_TRADE_THRESHOLD: &[&str] = &["building", "controlTradeThresholdSince"];
+pub const CONTROL_EXPANSION: ActivationFlag = ActivationFlag(&["building", "controlMoodExpansionSince"]);
+pub const CONTROL_FACTION_MOOD: ActivationFlag =
+    ActivationFlag(&["building", "controlFactionMoodSince"]);
+pub const CONTROL_TRADE_THRESHOLD: ActivationFlag =
+    ActivationFlag(&["building", "controlTradeThresholdSince"]);
 const CONTROL_TRAINING_SCOPE: &[&str] = &["building", "controlTrainingScopeSince"];
 const CONTROL_STATIC_SKILL_SCOPE: &[&str] = &["building", "controlStaticSkillScopeSince"];
-const CONTROL_FACTION_ROSTER: &[&str] = &["building", "controlFactionRosterSince"];
+pub const CONTROL_FACTION_ROSTER: ActivationFlag =
+    ActivationFlag(&["building", "controlFactionRosterSince"]);
 
-pub fn control_faction_roster_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, CONTROL_FACTION_ROSTER).is_some()
-}
-
-pub fn enable_control_faction_roster(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, CONTROL_FACTION_ROSTER, now)?;
-    Ok(())
-}
-
-pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
-}
-
-pub fn enable_control_expansion(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, CONTROL_EXPANSION, now)?;
-    Ok(())
-}
-
-pub fn control_faction_mood_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, CONTROL_FACTION_MOOD).is_some()
-}
-
-pub fn enable_control_faction_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, CONTROL_FACTION_MOOD, now)?;
-    Ok(())
-}
-
-pub fn control_trade_threshold_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, CONTROL_TRADE_THRESHOLD).is_some()
-}
-
-pub fn enable_control_trade_threshold(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, CONTROL_TRADE_THRESHOLD, now)?;
-    Ok(())
-}
 pub fn control_training_scope_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_TRAINING_SCOPE).is_some()
 }
@@ -306,7 +275,7 @@ pub fn enable_control_static_skill_scope(
     if !control_static_skill_scope_enabled(state) {
         crate::ext::ext_set_i64(state, CONTROL_STATIC_SKILL_SCOPE, now)?;
     }
-    crate::building_skills::enable_activity_room_exclusion(state, now)?;
+    crate::building_skills::ACTIVITY_ROOM_EXCLUSION.activate(state, now)?;
     Ok(())
 }
 

@@ -12,15 +12,32 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) enum Message {
+enum Message {
     Line(Vec<u8>),
     Flush(mpsc::Sender<Result<(), String>>),
     Stop,
 }
 
+#[derive(Clone)]
+pub(crate) struct FileQueue {
+    sender: SyncSender<Message>,
+    dropped: Arc<AtomicU64>,
+}
+
+impl FileQueue {
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    pub fn enqueue(&self, line: Vec<u8>) {
+        if self.sender.try_send(Message::Line(line)).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 pub(crate) struct FileSink {
-    pub sender: SyncSender<Message>,
-    pub dropped: Arc<AtomicU64>,
+    pub queue: FileQueue,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -66,9 +83,17 @@ impl RotatingFile {
         let lease = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(PathBuf::from(lock))?;
         fs2::FileExt::try_lock_exclusive(&lease)
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "log file already has a writer"))?;
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let bytes = file.metadata()?.len();
-        Ok(Self { file: Some(file), _lease: lease, path, bytes, limit: config.rotate_bytes, keep: config.keep_files, retry_rotation: None })
+        let mut log = Self {
+            file: None,
+            _lease: lease,
+            path,
+            bytes: 0,
+            limit: config.rotate_bytes,
+            keep: config.keep_files,
+            retry_rotation: None,
+        };
+        log.active_file()?;
+        Ok(log)
     }
 
     fn archive(&self, index: usize) -> PathBuf {
@@ -77,13 +102,15 @@ impl RotatingFile {
         name.into()
     }
 
-    fn reopen(&mut self) -> io::Result<()> {
-        if self.file.is_none() {
-            let file = OpenOptions::new().create(true).append(true).open(&self.path)?;
-            self.bytes = file.metadata()?.len();
-            self.file = Some(file);
+    fn active_file(&mut self) -> io::Result<&mut File> {
+        match &mut self.file {
+            Some(file) => Ok(file),
+            slot @ None => {
+                let file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+                self.bytes = file.metadata()?.len();
+                Ok(slot.insert(file))
+            }
         }
-        Ok(())
     }
 
     fn rotate(&mut self) -> io::Result<()> {
@@ -100,28 +127,24 @@ impl RotatingFile {
             // Never unlink the active file. A failed rename remains appendable.
             fs::rename(&self.path, self.archive(1))
         })();
-        self.reopen()?;
+        self.active_file()?;
         result
     }
 
     fn write(&mut self, line: &[u8]) -> io::Result<()> {
-        self.reopen()?;
+        self.active_file()?;
         if self.bytes > 0 && self.bytes.saturating_add(line.len() as u64) > self.limit
-            && self.retry_rotation.map_or(true, |deadline| Instant::now() >= deadline)
+            && self.retry_rotation.is_none_or(|deadline| Instant::now() >= deadline)
         {
             match self.rotate() {
                 Ok(()) => self.retry_rotation = None,
                 Err(error) => {
                     eprintln!("WARN dtnext-log: rotation deferred; active log retained: {}", sanitize(&error.to_string()));
                     self.retry_rotation = Some(Instant::now() + Duration::from_secs(30));
-                    // Rotation failure does not discard an otherwise writable
-                    // record. If reopening failed, retry it on the next write.
-                    self.reopen()?;
                 }
             }
         }
-        let file = self.file.as_mut().ok_or_else(|| io::Error::other("log file unavailable"))?;
-        if let Err(error) = file.write_all(line) {
+        if let Err(error) = self.active_file()?.write_all(line) {
             self.file.take();
             return Err(error);
         }
@@ -130,8 +153,7 @@ impl RotatingFile {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.reopen()?;
-        self.file.as_mut().unwrap().flush()
+        self.active_file()?.flush()
     }
 }
 
@@ -143,12 +165,12 @@ impl FileSink {
         let count = dropped.clone();
         let thread = thread::Builder::new().name("dtnext-log".into())
             .spawn(move || worker(file, receiver, count))?;
-        Ok(Self { sender, dropped, thread: Some(thread) })
+        Ok(Self { queue: FileQueue { sender, dropped }, thread: Some(thread) })
     }
 
     pub fn flush(&self) -> io::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.sender.send(Message::Flush(tx)).map_err(|_| io::Error::other("log writer stopped"))?;
+        self.queue.sender.send(Message::Flush(tx)).map_err(|_| io::Error::other("log writer stopped"))?;
         rx.recv().map_err(|_| io::Error::other("log writer stopped"))?
             .map_err(io::Error::other)
     }
@@ -156,13 +178,13 @@ impl FileSink {
 
 impl Drop for FileSink {
     fn drop(&mut self) {
-        let _ = self.sender.send(Message::Stop);
+        let _ = self.queue.sender.send(Message::Stop);
         if let Some(thread) = self.thread.take() { let _ = thread.join(); }
     }
 }
 
 fn worker(mut file: RotatingFile, receiver: Receiver<Message>, dropped: Arc<AtomicU64>) {
-    let mut last_error: Option<String> = None;
+    let mut reported_failure = false;
     let mut reported = 0;
     let mut last_report = Instant::now() - Duration::from_secs(30);
     loop {
@@ -173,7 +195,7 @@ fn worker(mut file: RotatingFile, receiver: Receiver<Message>, dropped: Arc<Atom
             Ok(Message::Line(line)) => file.write(&line),
             Ok(Message::Flush(reply)) => {
                 let result = file.flush().map_err(|error| sanitize(&error.to_string()));
-                if result.is_ok() { last_error = None; }
+                if result.is_ok() { reported_failure = false; }
                 let _ = reply.send(result);
                 continue;
             }
@@ -181,10 +203,10 @@ fn worker(mut file: RotatingFile, receiver: Receiver<Message>, dropped: Arc<Atom
         };
         if let Err(error) = outcome {
             if was_line { dropped.fetch_add(1, Ordering::Relaxed); }
-            if last_error.is_none() {
+            if !reported_failure || stopping {
                 let message = sanitize(&error.to_string());
                 eprintln!("ERROR dtnext-log: file logging failed: {message}");
-                last_error = Some(message);
+                reported_failure = true;
             }
         }
         let count = dropped.load(Ordering::Relaxed);
@@ -218,10 +240,7 @@ impl Appender {
             component: self.component.clone(), target: sanitize(target), message: sanitize(message),
             fields: Default::default(), spans: Vec::new(),
         };
-        let mut line = match self.format {
-            crate::Format::Text => record.text(),
-            crate::Format::Json => serde_json::to_string(&record).map_err(io::Error::other)?,
-        };
+        let mut line = record.encode(self.format)?;
         line.push('\n');
         self.file.write(line.as_bytes())?;
         self.file.flush()

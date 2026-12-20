@@ -77,6 +77,16 @@ pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
     out
 }
 
+pub(super) fn normal_band_id<'a>(detail: &Record<'a>, band: &'a str) -> &'a str {
+    detail
+        .records("BandRef")
+        .filter_map(|row| row.table("Value"))
+        .find(|row| row.str("ItemId") == Some(band))
+        .and_then(|row| row.str("NormalBandId"))
+        .filter(|id| !id.is_empty())
+        .unwrap_or(band)
+}
+
 pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> Option<Record<'a>> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
     let relics = detail.list("Relics")?;

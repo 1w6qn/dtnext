@@ -1,5 +1,6 @@
 //! 上板线索仍在库存中，以 inUse 标记。定时搜集受技能影响，每日线索均匀抽取。
 
+use crate::building_timeline::ActivationFlag;
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
@@ -15,10 +16,7 @@ use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
 pub(crate) mod tendency;
-pub use tendency::{
-    enable as enable_tendency, enable_scope as enable_tendency_scope, enabled as tendency_enabled,
-    scope_enabled as tendency_scope_enabled,
-};
+pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDENCY_SCOPE};
 
 pub use dtnext_rules_core::tables::CLUE_TABLE;
 
@@ -233,7 +231,7 @@ pub const MEETING_PHASE_EFFICIENCY: [f64; 3] = [1.07, 1.09, 1.11];
 
 const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
 const GUARANTEE_ENABLED_AT: &[&str] = &["clue", "guaranteeEnabledAt"];
-const ELAPSED_IDLE: &[&str] = &["clue", "elapsedIdleSince"];
+pub const ELAPSED_IDLE: ActivationFlag = ActivationFlag(&["clue", "elapsedIdleSince"]);
 
 pub fn guarantee_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, GUARANTEE_ENABLED_AT).is_some()
@@ -244,15 +242,6 @@ pub fn enable_guarantee(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
     if !guarantee_enabled(state) {
         ext_set_i64(state, GUARANTEE_ENABLED_AT, now)?;
     }
-    Ok(())
-}
-
-pub fn elapsed_idle_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, ELAPSED_IDLE).is_some()
-}
-
-pub fn enable_elapsed_idle(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    ext_set_i64(state, ELAPSED_IDLE, now)?;
     Ok(())
 }
 
@@ -1050,7 +1039,7 @@ pub(crate) fn accrue_meeting_interval(
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
     let use_tendency = tendency_enabled(state);
-    let earliest_work = ext_get_i64(state, ELAPSED_IDLE).map(|since| {
+    let earliest_work = ELAPSED_IDLE.enabled_at(state).map(|since| {
         crate::accrue::building_clock(state).unwrap_or(since).max(since)
     });
     for slot_id in slot_keys {

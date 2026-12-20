@@ -11,7 +11,7 @@ const ROOM: &str = "HIRE";
 // 办公室机制：基准 12 小时一次，100 点/秒。ResSpeed 只改变推进速度。
 const CONTACT_POINTS: i64 = 12 * 3600 * 100;
 
-use super::{hire_idle_mood_enabled, hire_tired_work_enabled};
+use super::{HIRE_IDLE_MOOD, HIRE_TIRED_WORK};
 
 struct Contact {
     speed: i64,
@@ -31,7 +31,7 @@ pub(super) fn next_hire_full(
     package: &Package,
     cursor: i64,
 ) -> Result<Option<i64>, RuleError> {
-    if !hire_idle_mood_enabled(state) {
+    if !HIRE_IDLE_MOOD.enabled(state) {
         return Ok(None);
     }
     let mut next = None;
@@ -69,7 +69,7 @@ fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Con
     let base_speed = phase.i64("ResSpeed").filter(|speed| *speed > 0)?;
     let cap = phase.i64("RefreshTimes").filter(|cap| *cap > 0)?;
     let room = state.get(&["building", "rooms", ROOM, slot])?;
-    let tired_work = hire_tired_work_enabled(state);
+    let tired_work = HIRE_TIRED_WORK.enabled(state);
     let staffed = room["state"].as_i64() == Some(1)
         && state
             .get(&["building", "roomSlots", slot, "charInstIds"])

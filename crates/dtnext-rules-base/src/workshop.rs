@@ -1,5 +1,6 @@
 //! 加工站 buff 只供显示，条件技能在合成时求值。客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
 //! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
+use crate::building_timeline::ActivationFlag;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -14,16 +15,7 @@ use crate::workshop_synth::{
 use crate::{ActiveBuff, RuleError};
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
-const FORMULA_WIRE: &[&str] = &["building", "workshopFormulaWireSince"];
-
-pub fn formula_wire_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, FORMULA_WIRE).is_some()
-}
-
-pub fn enable_formula_wire(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, FORMULA_WIRE, now)?;
-    Ok(())
-}
+pub const FORMULA_WIRE: ActivationFlag = ActivationFlag(&["building", "workshopFormulaWireSince"]);
 
 pub fn neutral_workshop_buff() -> Value {
     json!({
@@ -378,7 +370,7 @@ pub fn apply_workshop_projection(
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let decode_bonus = crate::workshop_synth::workshop_bonus_decode_enabled(state);
     let charge_projection = fixed_workshop_charge_enabled(state) || decode_bonus;
-    let formula_wire = formula_wire_enabled(state);
+    let formula_wire = FORMULA_WIRE.enabled(state);
     let mut any_charge_skill = false;
     let mut changed = 0_usize;
     for slot_id in slot_keys {

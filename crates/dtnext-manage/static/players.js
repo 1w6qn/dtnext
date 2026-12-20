@@ -25,7 +25,7 @@ const playerPage = (() => {
     if (!active) {
       if ($("searchBtn").disabled) {
         $("searchBtn").disabled = false;
-        $("playerRows").replaceChildren(rowMessage(2, "可重新搜索此 UID"));
+        renderRows("playerRows", [], "可重新搜索此 UID");
       }
       return;
     }
@@ -64,7 +64,7 @@ const playerPage = (() => {
     $("saveImportStatus").hidden = true;
     setImportOpen(false);
     setText("playerCount", "");
-    $("playerRows").replaceChildren(rowMessage(2, "输入 UID 以查找玩家"));
+    renderRows("playerRows", [], "输入 UID 以查找玩家");
   }
 
   async function searchPlayers(event) {
@@ -75,25 +75,23 @@ const playerPage = (() => {
     const query = new URLSearchParams({ q: $("qInput").value.trim(), limit: "50" });
     closePlayer();
     setText("playerCount", "");
-    $("playerRows").replaceChildren(rowMessage(2, "正在搜索…"));
+    renderRows("playerRows", [], "正在搜索…");
     button.disabled = true;
     try {
       const result = await request("/players?" + query);
       if (visit !== view.visit) return;
       const rows = result.items.map((player) => {
-        const tr = document.createElement("tr");
+        const tr = tableRow(actionCell(player.uid, "detailPanel"), cell(player.shard, "number"));
         tr.dataset.uid = player.uid;
-        tr.append(actionCell(player.uid, "detailPanel"), cell(player.shard, "number"));
         return tr;
       });
-      $("playerRows").replaceChildren(...(rows.length ? rows : [rowMessage(2, "没有匹配的玩家")]));
-      setText("playerCount", result.truncated
-        ? "显示 " + rows.length + " 条，共 " + numberFormat.format(result.total) + " 条"
-        : "共 " + numberFormat.format(result.total) + " 条");
+      renderRows("playerRows", rows, "没有匹配的玩家");
+      const shown = result.truncated ? "显示 " + rows.length + " 条，" : "";
+      setText("playerCount", shown + "共 " + numberFormat.format(result.total) + " 条");
     } catch (error) {
       if (visit !== view.visit) return;
       if (!error.auth && error.name !== "AbortError") {
-        $("playerRows").replaceChildren(rowMessage(2, "搜索失败，请重试"));
+        renderRows("playerRows", [], "搜索失败，请重试");
       }
       handle(error);
     } finally {

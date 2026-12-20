@@ -1317,7 +1317,7 @@ impl Envelope {
         // when this crew actually reaches that visit before another shift.
         if let Some(selection) = opening_actions.filter(|c| {
             c.fixed_traders && shifts[0].can_plan() && shifts[0].visit_at_end
-                && rules::trading::production_idle_enabled(&mut top.state)
+                && rules::trading::PRODUCTION_IDLE.enabled(&mut top.state)
         }) {
             let actions = selection.actions;
             let opening_clock = rules::accrue::building_clock(&mut top.state);

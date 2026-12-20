@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use crate::construction::ITEM_TYPE_GOLD;
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 use crate::mood::{
-    building_ap_fix_enabled, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
+    BUILDING_AP_FIX, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
 use crate::workshop::to_buff_type;
 use crate::RuleError;
@@ -24,7 +24,7 @@ const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"]
 const WORKSHOP_BONUS_DECODED: &[&str] = &["building", "workshopBonusDecodedSince"];
 
 pub fn workshop_bonus_decode_enabled(state: &mut PlayerState) -> bool {
-    crate::building_skills::skill_data_fixes_enabled(state)
+    crate::building_skills::SKILL_DATA_FIXES.enabled(state)
         || crate::ext::ext_get_i64(state, WORKSHOP_BONUS_DECODED).is_some()
 }
 
@@ -1249,7 +1249,7 @@ pub fn apply_workshop_synthesis(
         let cost = plan.ap_cost_per * plan.applied;
         let key = inst.to_string();
         let path = ["building", "chars", &key, "ap"];
-        if building_ap_fix_enabled(state) {
+        if BUILDING_AP_FIX.enabled(state) {
             if cost > 0 {
                 let ap = state.get_f64(&path).unwrap_or(0.0);
                 state.set_f64(&path, (ap - cost as f64).max(0.0))?;

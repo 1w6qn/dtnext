@@ -1,5 +1,5 @@
 use super::super::*;
-use dtnext_rules_core::reward::{RewardBundle};
+use dtnext_rules_core::reward::RewardBundle;
 use std::sync::{Arc, Weak};
 
 const THEME: &str = "rogue_4";
@@ -23,22 +23,7 @@ fn normal_cleared(outer: &Value) -> bool {
 }
 
 pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    let bands = outer
-        .pointer("/record/bandGrade")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flat_map(|bands| bands.values())
-        .filter_map(Value::as_object)
-        .flat_map(|grades| grades.iter())
-        .filter(|(ending, _)| ending.starts_with("ro4_ending_"))
-        .filter_map(|(_, grade)| grade.as_i64());
-    let history = outer["record"]["history"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
-        .filter_map(|row| row["modeGrade"].as_i64());
-    bands.chain(history).max()
+    common::best_grade_with_history(outer, "ro4_ending_")
 }
 
 fn has_explored(outer: &Value) -> bool {
@@ -59,7 +44,9 @@ fn challenge_rows<'a>(detail: &Record<'a>) -> Vec<Record<'a>> {
 
 fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let has_saved_access = outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64() == Some(1);
-    if !(normal_cleared(outer) || has_saved_access) || !difficulty_open(detail, "CHALLENGE", 0, now) {
+    if !(normal_cleared(outer) || has_saved_access)
+        || !common::difficulty_open(detail, "CHALLENGE", 0, now)
+    {
         return;
     }
     let mut completed_groups = std::collections::BTreeSet::new();
@@ -79,16 +66,6 @@ fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
     }
 }
 
-fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> bool {
-    detail.list("Difficulties").is_some_and(|rows| {
-        rows.records().any(|row| {
-            row.i64("ModeDifficulty") == Some(mode_id(mode))
-                && row.i64("Grade").unwrap_or(0) == grade
-                && common::enrollment_open(detail, row.str("EnrollId"), now)
-        })
-    })
-}
-
 pub(in crate::rlv2) fn check_entry(
     state: &mut PlayerState,
     pkg: &Package,
@@ -101,7 +78,7 @@ pub(in crate::rlv2) fn check_entry(
         return Err(RuleError::bad_request("请先结算当前集成战略对局"));
     }
     let constants = constant(pkg);
-    if !difficulty_open(detail, mode, args.mode_grade, now) {
+    if !common::difficulty_open(detail, mode, args.mode_grade, now) {
         return Err(RuleError::bad_request("该探索难度尚未开放"));
     }
 
@@ -146,7 +123,7 @@ pub(in crate::rlv2) fn check_entry(
 fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64) {
     let completed = best_normal_grade(outer);
     let month_open = has_explored(outer);
-    let challenge_open = normal_cleared(outer) && difficulty_open(detail, "CHALLENGE", 0, now);
+    let challenge_open = normal_cleared(outer) && common::difficulty_open(detail, "CHALLENGE", 0, now);
     outer["collect"]["mode"]["NORMAL"] = json!({"state":1,"progress":null});
     if month_open {
         let monthly_grade = &mut outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"];
@@ -162,23 +139,18 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
         }
     }
     let grades = &mut outer["collect"]["modeGrade"]["NORMAL"];
-    if let Some(rows) = detail.list("Difficulties") {
-        for row in rows.records() {
-            if row.i64("ModeDifficulty") != Some(mode_id("NORMAL"))
-                || !common::enrollment_open(detail, row.str("EnrollId"), now)
-            {
-                continue;
-            }
-            let grade = row.i64("Grade").unwrap_or(0);
-            let entry = &mut grades[grade.to_string()];
-            let unlock = match completed {
-                Some(best) if grade <= best => 2,
-                Some(best) if grade <= best.saturating_add(1) => 1,
-                _ => i64::from(grade == 0),
-            };
-            if entry.is_null() || entry["state"].as_i64().unwrap_or(0) < unlock {
-                *entry = json!({"state":unlock,"progress":null});
-            }
+    for (grade, row) in common::mode_grades(detail, "NORMAL") {
+        if !common::enrollment_open(detail, row.str("EnrollId"), now) {
+            continue;
+        }
+        let entry = &mut grades[grade.to_string()];
+        let unlock = match completed {
+            Some(best) if grade <= best => 2,
+            Some(best) if grade <= best.saturating_add(1) => 1,
+            _ => i64::from(grade == 0),
+        };
+        if entry.is_null() || entry["state"].as_i64().unwrap_or(0) < unlock {
+            *entry = json!({"state":unlock,"progress":null});
         }
     }
     let teams = detail.records("MonthSquad").filter_map(|row| row.str("Key"))
@@ -326,20 +298,15 @@ pub(crate) fn settle(
             );
         }
     }
-    if success && scrap::row(&detail, "Endings", ending).is_some() {
+    if let Some(row) = success.then(|| scrap::row(&detail, "Endings", ending)).flatten() {
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
-        if let Some(cg) = scrap::row(&detail, "Endings", ending).and_then(|row| row.str("BgId")) {
+        if let Some(cg) = row.str("BgId") {
             outer["collect"]["pic"][cg] = json!(1);
         }
         if mode == "NORMAL" && !band.is_empty() {
-            let root = band_ref_rows(&detail)
-                .into_iter()
-                .find(|(id, _)| id == band)
-                .map(|(_, row)| row.normal_band_id)
-                .filter(|id| !id.is_empty())
-                .unwrap_or_else(|| band.to_owned());
-            increment(&mut outer["record"]["bandCnt"][&root][ending], 1);
-            let mark = &mut outer["record"]["bandGrade"][&root][ending];
+            let root = content::normal_band_id(&detail, band);
+            increment(&mut outer["record"]["bandCnt"][root][ending], 1);
+            let mark = &mut outer["record"]["bandGrade"][root][ending];
             *mark = json!(mark.as_i64().unwrap_or(0).max(grade));
         }
     }

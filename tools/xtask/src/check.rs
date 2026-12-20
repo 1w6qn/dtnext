@@ -9,30 +9,15 @@ use std::{
 };
 
 fn changed_files() -> Result<Vec<String>> {
-    let repo = env::current_dir()?.to_string_lossy().replace('\\', "/");
     let mut files = Vec::new();
     // 重命名按删除和新增处理，跨包移动时两端都要检查。
     for args in [
         &["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"][..],
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
-        let output = Command::new("git")
-            .args([
-                "-c",
-                &format!("safe.directory={repo}"),
-                "-c",
-                "core.safecrlf=false",
-            ])
-            .args(args)
-            .output()
-            .context("无法运行 Git，请显式指定检查目标。")?;
-        ensure!(
-            output.status.success(),
-            "无法读取 Git 改动，请显式指定检查目标。\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let output = crate::git(args).context("无法读取 Git 改动，请显式指定检查目标。")?;
         files.extend(
-            String::from_utf8(output.stdout)?
+            String::from_utf8(output)?
                 .split_terminator('\0')
                 .map(str::to_owned),
         );

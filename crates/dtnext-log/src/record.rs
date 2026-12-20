@@ -96,7 +96,7 @@ fn sensitive_text(text: &str) -> bool {
             return true;
         }
     }
-    lower.split("://").skip(1).any(|part| part.split('/').next().unwrap_or("").contains('@'))
+    lower.split("://").skip(1).any(|part| part.split_once('/').map_or(part, |(host, _)| host).contains('@'))
 }
 
 /// Strip terminal control sequences, including OSC hyperlinks, rather than
@@ -154,6 +154,22 @@ pub(crate) fn safe_value(key: &str, value: Value) -> Value {
 }
 
 impl Record {
+    #[cfg(feature = "runtime")]
+    pub(crate) fn encode(mut self, format: crate::Format) -> io::Result<String> {
+        let render = |record: &Record| match format {
+            crate::Format::Text => Ok(record.text()),
+            crate::Format::Json => serde_json::to_string(record).map_err(io::Error::other),
+        };
+        let line = render(&self)?;
+        if line.len() <= 32 * 1024 || (self.fields.is_empty() && self.spans.is_empty()) {
+            return Ok(line);
+        }
+        self.fields.clear();
+        self.fields.insert("truncated".into(), Value::Bool(true));
+        self.spans.clear();
+        render(&self)
+    }
+
     pub fn text(&self) -> String {
         let mut line = format!("{} {} {} {}: {}", self.timestamp, self.level,
             self.component, self.target, self.message);
@@ -175,16 +191,18 @@ impl Record {
         self.component = sanitize(&self.component);
         self.target = sanitize(&self.target);
         self.message = sanitize(&self.message);
-        self.fields = std::mem::take(&mut self.fields).into_iter().map(|(key, value)| {
-            (sanitize(&key), safe_value(&key, value))
-        }).collect();
+        sanitize_fields(&mut self.fields);
         for span in &mut self.spans {
             span.name = sanitize(&span.name);
-            span.fields = std::mem::take(&mut span.fields).into_iter().map(|(key, value)| {
-                (sanitize(&key), safe_value(&key, value))
-            }).collect();
+            sanitize_fields(&mut span.fields);
         }
     }
+}
+
+fn sanitize_fields(fields: &mut BTreeMap<String, Value>) {
+    *fields = std::mem::take(fields).into_iter()
+        .map(|(key, value)| (sanitize(&key), safe_value(&key, value)))
+        .collect();
 }
 
 pub fn level(line: &str) -> Option<Level> {

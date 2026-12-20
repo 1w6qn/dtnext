@@ -78,11 +78,33 @@ struct Milestone {
     activate: fn(&mut PlayerState, &Package, i64) -> Result<()>,
 }
 
-fn manufacture_partner_presence_enabled(player: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(player, &["building", "manufacturePartnerPresence"]).is_some()
+pub struct ActivationFlag(pub(crate) &'static [&'static str]);
+
+impl ActivationFlag {
+    pub fn enabled_at(&self, player: &mut PlayerState) -> Option<i64> {
+        crate::ext::ext_get_i64(player, self.0)
+    }
+
+    pub fn enabled(&self, player: &mut PlayerState) -> bool {
+        self.enabled_at(player).is_some()
+    }
+
+    pub fn activate(&self, player: &mut PlayerState, ts: i64) -> Result<(), crate::RuleError> {
+        crate::ext::ext_set_i64(player, self.0, ts)?;
+        Ok(())
+    }
 }
 
 macro_rules! step {
+    ($version:expr, $phase:ident, $projection:ident, $flag:path) => {
+        Milestone {
+            version: $version,
+            phase: $phase,
+            projection: $projection,
+            enabled: |player| $flag.enabled(player),
+            activate: |player, _, ts| Ok($flag.activate(player, ts)?),
+        }
+    };
     ($version:expr, $phase:ident, $projection:ident, $enabled:path => $activate:path) => {
         Milestone {
             version: $version,
@@ -102,8 +124,8 @@ const MILESTONES: &[Milestone; 48] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
-    step!(BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION, AfterAdvance, RefreshScales, crate::building_skills::activity_room_exclusion_enabled => crate::building_skills::enable_activity_room_exclusion),
-    step!(BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE, AfterAdvance, RefreshScales, crate::trading::order_duration_scope_enabled => crate::trading::enable_order_duration_scope),
+    step!(BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION, AfterAdvance, RefreshScales, crate::building_skills::ACTIVITY_ROOM_EXCLUSION),
+    step!(BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE, AfterAdvance, RefreshScales, crate::trading::TRADE_ORDER_DURATION_SCOPE),
     step!(BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, AfterAdvance, RefreshScales, crate::mood::control_static_skill_scope_enabled => crate::mood::enable_control_static_skill_scope),
     step!(BUILDING_ELAPSED_WAREHOUSE, AfterAdvance, KeepScales, crate::manufacture::warehouse_enabled => crate::manufacture::enable_warehouse),
     Milestone {
@@ -118,8 +140,8 @@ const MILESTONES: &[Milestone; 48] = &[
         },
     },
     step!(BUILDING_ELAPSED_DORM_LOCK, AfterAdvance, RefreshScales, crate::mood::dorm_lock_enabled => crate::mood::enable_dorm_lock),
-    step!(BUILDING_ELAPSED_TRADE_INIT, AfterAdvance, RefreshScales, crate::trading::trade_init_enabled => crate::trading::enable_trade_init),
-    step!(BUILDING_ELAPSED_TRAIN_ASSIST, AfterAdvance, RefreshScales, crate::specialization::training_assist_enabled => crate::specialization::enable_training_assist),
+    step!(BUILDING_ELAPSED_TRADE_INIT, AfterAdvance, RefreshScales, crate::trading::TRADE_INIT),
+    step!(BUILDING_ELAPSED_TRAIN_ASSIST, AfterAdvance, RefreshScales, crate::specialization::TRAINING_ASSIST),
     Milestone {
         version: BUILDING_ELAPSED_TRAIN_WISDOM,
         phase: AfterAdvance,
@@ -130,38 +152,25 @@ const MILESTONES: &[Milestone; 48] = &[
             Ok(())
         },
     },
-    step!(BUILDING_ELAPSED_CONTROL_EXPANSION, AfterAdvance, RefreshScales, crate::mood::control_expansion_enabled => crate::mood::enable_control_expansion),
-    step!(BUILDING_ELAPSED_CONTROL_FACTION_MOOD, AfterAdvance, RefreshScales, crate::mood::control_faction_mood_enabled => crate::mood::enable_control_faction_mood),
-    step!(BUILDING_ELAPSED_CLUE_IDLE, AfterAdvance, KeepScales, crate::clue::elapsed_idle_enabled => crate::clue::enable_elapsed_idle),
-    step!(BUILDING_ELAPSED_HIRE_IDLE_MOOD, AfterAdvance, RefreshScales, crate::accrue::hire_idle_mood_enabled => crate::accrue::enable_hire_idle_mood),
-    step!(BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD, AfterAdvance, RefreshScales, crate::mood::control_trade_threshold_enabled => crate::mood::enable_control_trade_threshold),
-    step!(BUILDING_ELAPSED_LOCAL_DORM_POINTS, AfterAdvance, RefreshScales, crate::resource_points::local_dorm_points_enabled => crate::resource_points::enable_local_dorm_points),
+    step!(BUILDING_ELAPSED_CONTROL_EXPANSION, AfterAdvance, RefreshScales, crate::mood::CONTROL_EXPANSION),
+    step!(BUILDING_ELAPSED_CONTROL_FACTION_MOOD, AfterAdvance, RefreshScales, crate::mood::CONTROL_FACTION_MOOD),
+    step!(BUILDING_ELAPSED_CLUE_IDLE, AfterAdvance, KeepScales, crate::clue::ELAPSED_IDLE),
+    step!(BUILDING_ELAPSED_HIRE_IDLE_MOOD, AfterAdvance, RefreshScales, crate::accrue::HIRE_IDLE_MOOD),
+    step!(BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD, AfterAdvance, RefreshScales, crate::mood::CONTROL_TRADE_THRESHOLD),
+    step!(BUILDING_ELAPSED_LOCAL_DORM_POINTS, AfterAdvance, RefreshScales, crate::resource_points::LOCAL_DORM_POINTS),
     step!(BUILDING_ELAPSED_CLUE_TENDENCY, AfterAdvance, RefreshScales, crate::clue::tendency_enabled => crate::clue::enable_tendency),
-    step!(BUILDING_ELAPSED_RECYCLE_COMPLETION, AfterAdvance, RefreshScales, crate::recycle::completion_fix_enabled => crate::recycle::enable_completion_fix),
-    step!(BUILDING_ELAPSED_DORM_SKILL_SCOPES, AfterAdvance, RefreshScales, crate::mood::dorm_skill_scope_fix_enabled => crate::mood::enable_dorm_skill_scope_fix),
-    step!(BUILDING_ELAPSED_PRECISE_AP, AfterAdvance, RefreshScales, crate::mood::building_ap_fix_enabled => crate::mood::enable_building_ap_fix),
-    step!(BUILDING_ELAPSED_TIMED_AUTO_PRESET, AfterAdvance, KeepScales, crate::room::timed_auto_preset_enabled => crate::room::enable_timed_auto_preset),
-    step!(BUILDING_ELAPSED_DORM_ENTRY_ORDER, AfterAdvance, KeepScales, crate::room::dorm_entry_order_enabled => crate::room::enable_dorm_entry_order),
+    step!(BUILDING_ELAPSED_RECYCLE_COMPLETION, AfterAdvance, RefreshScales, crate::recycle::COMPLETION_FIX),
+    step!(BUILDING_ELAPSED_DORM_SKILL_SCOPES, AfterAdvance, RefreshScales, crate::mood::DORM_SCOPE_FIX),
+    step!(BUILDING_ELAPSED_PRECISE_AP, AfterAdvance, RefreshScales, crate::mood::BUILDING_AP_FIX),
+    step!(BUILDING_ELAPSED_TIMED_AUTO_PRESET, AfterAdvance, KeepScales, crate::room::TIMED_AUTO_PRESET),
+    step!(BUILDING_ELAPSED_DORM_ENTRY_ORDER, AfterAdvance, KeepScales, crate::room::DORM_ENTRY_ORDER),
     step!(BUILDING_ELAPSED_WORKSHOP_AP_COST, AfterAdvance, RefreshScales, crate::workshop_synth::fixed_workshop_ap_cost_enabled => crate::workshop_synth::enable_fixed_workshop_ap_cost),
-    step!(BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE, AfterAdvance, RefreshScales, crate::workshop::formula_wire_enabled => crate::workshop::enable_formula_wire),
-    step!(BUILDING_ELAPSED_DORM_MEASURE_SCOPE, AfterAdvance, RefreshScales, crate::mood::dorm_measure_scope_enabled => crate::mood::enable_dorm_measure_scope),
-    step!(BUILDING_ELAPSED_TRADE_LONG_MOOD, AfterAdvance, RefreshScales, crate::trading::long_order_mood_enabled => crate::trading::enable_long_order_mood),
-    step!(BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE, AfterAdvance, RefreshScales, crate::room_speed::trade_partner_presence_enabled => crate::room_speed::enable_trade_partner_presence),
-    Milestone {
-        version: BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE,
-        phase: AfterAdvance,
-        projection: RefreshScales,
-        enabled: manufacture_partner_presence_enabled,
-        activate: |player, _, ts| {
-            crate::ext::ext_set_i64(
-                player,
-                &["building", "manufacturePartnerPresence"],
-                ts,
-            )?;
-            Ok(())
-        },
-    },
-    step!(BUILDING_ELAPSED_DORM_SELF_COUNT, AfterAdvance, RefreshScales, crate::mood::dorm_self_count_fix_enabled => crate::mood::enable_dorm_self_count_fix),
+    step!(BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE, AfterAdvance, RefreshScales, crate::workshop::FORMULA_WIRE),
+    step!(BUILDING_ELAPSED_DORM_MEASURE_SCOPE, AfterAdvance, RefreshScales, crate::mood::DORM_MEASURE_SCOPE),
+    step!(BUILDING_ELAPSED_TRADE_LONG_MOOD, AfterAdvance, RefreshScales, crate::trading::LONG_ORDER_MOOD),
+    step!(BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE, AfterAdvance, RefreshScales, crate::room_speed::TRADE_PARTNER_PRESENCE),
+    step!(BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE, AfterAdvance, RefreshScales, crate::room_speed::MANUFACTURE_PARTNER_PRESENCE),
+    step!(BUILDING_ELAPSED_DORM_SELF_COUNT, AfterAdvance, RefreshScales, crate::mood::DORM_SELF_COUNT_FIX),
     step!(BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD, AfterAdvance, KeepScales, crate::workshop_synth::workshop_dorm_threshold_fix_enabled => crate::workshop_synth::enable_workshop_dorm_threshold_fix),
     step!(BUILDING_ELAPSED_RECYCLE_MOOD_COST, AfterAdvance, RefreshScales, crate::recycle::mood_cost_projection_enabled => crate::recycle::enable_mood_cost_projection),
     step!(BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL, AfterAdvance, RefreshScales, crate::room_speed::trade_gold_line_global_enabled => crate::room_speed::enable_trade_gold_line_global),
@@ -171,17 +180,17 @@ const MILESTONES: &[Milestone; 48] = &[
     step!(BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE, AfterAdvance, RefreshScales, crate::mood::manufacture_self_cost_elimination_fix_enabled => crate::mood::enable_manufacture_self_cost_elimination_fix),
     step!(BUILDING_ELAPSED_FACILITY_LEVEL_SCOPE, AfterAdvance, RefreshScales, crate::resource_points::facility_level_scope_enabled => crate::resource_points::enable_facility_level_scope),
     step!(BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE, AfterAdvance, RefreshScales, crate::mood::control_training_scope_enabled => crate::mood::enable_control_training_scope),
-    step!(BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE, AfterAdvance, RefreshScales, crate::clue::tendency_scope_enabled => crate::clue::enable_tendency_scope),
-    step!(BUILDING_ELAPSED_TRADE_ORDER_RARITY, AfterAdvance, KeepScales, crate::trading::order_rarity_enabled => crate::trading::enable_order_rarity),
-    step!(BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, AfterAdvance, RefreshScales, crate::mood::control_faction_roster_enabled => crate::mood::enable_control_faction_roster),
+    step!(BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE, AfterAdvance, RefreshScales, crate::clue::TENDENCY_SCOPE),
+    step!(BUILDING_ELAPSED_TRADE_ORDER_RARITY, AfterAdvance, KeepScales, crate::trading::TRADE_ORDER_RARITY),
+    step!(BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, AfterAdvance, RefreshScales, crate::mood::CONTROL_FACTION_ROSTER),
     Milestone {
         version: BUILDING_ELAPSED_SKILL_DATA_FIXES,
         phase: AfterAdvance,
         projection: RefreshScales,
-        enabled: crate::building_skills::skill_data_fixes_enabled,
+        enabled: |player| crate::building_skills::SKILL_DATA_FIXES.enabled(player),
         activate: |player, package, ts| {
             crate::manufacture::backfill_warehouse_capacity(player, package)?;
-            crate::building_skills::enable_skill_data_fixes(player, ts)?;
+            crate::building_skills::SKILL_DATA_FIXES.activate(player, ts)?;
             Ok(())
         },
     },
@@ -195,9 +204,9 @@ const MILESTONES: &[Milestone; 48] = &[
             Ok(())
         },
     },
-    step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::hire_tired_work_enabled => crate::accrue::enable_hire_tired_work),
+    step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::HIRE_TIRED_WORK),
     step!(BUILDING_ELAPSED_MANUFACTURE_STAFFING, AfterAdvance, RefreshScales, crate::manufacture::staffing_timeline_enabled => crate::manufacture::enable_staffing_timeline),
-    step!(BUILDING_ELAPSED_PRODUCTION_IDLE, BeforeAdvance, RefreshScales, crate::trading::production_idle_enabled => crate::trading::enable_production_idle),
+    step!(BUILDING_ELAPSED_PRODUCTION_IDLE, BeforeAdvance, RefreshScales, crate::trading::PRODUCTION_IDLE),
 ];
 
 const _: () = assert!(MILESTONES.len() <= u64::BITS as usize);

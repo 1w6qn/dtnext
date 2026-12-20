@@ -1,12 +1,9 @@
 // 价格、库存与分组取 PRTS「愚人号」「愚人号2023」，阶梯键沿用存档的 char_lumen_progress。
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
+use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_250};
 pub(super) use crate::act17side::{ORIGINAL_SHOP as ORIGINAL, REISSUE_SHOP as REISSUE};
-const PROGRESS_ID: &str = "char_lumen_progress";
-
-// 物品 ID、类型、每次获得数量、单价、库存。库存 -1 表示不限购。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 
 const FURNITURE: &[Offer] = &[
     ("furni_goldBoat_wallpaper_01", "FURN", 1, 70, 1),
@@ -81,7 +78,7 @@ const REISSUE_GRAY: &[Offer] = &[
 ];
 
 pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
-    const ENTRIES: [(&str, &str, i64, i64, [&[Offer]; 3]); 2] = [
+    for (shop, coin, start, end, offers) in [
         (
             ORIGINAL,
             crate::act17side::ORIGINAL_COMPASS,
@@ -96,79 +93,17 @@ pub(super) fn add_fallbacks(shops: &mut Map<String, Value>) {
             1683143999,
             [REISSUE_GOLD, REISSUE_PURPLE, REISSUE_GRAY],
         ),
-    ];
-    for (id, token, start, end, offers) in ENTRIES {
-        if !shops.contains_key(id) {
-            let shop = catalog(id, token, start, end, offers);
-            shops.insert(id.to_owned(), super::normalize_shop(id, &shop));
-        }
+    ] {
+        shops.entry(shop).or_insert_with(|| {
+            let mut groups = offers.map(Group::new);
+            groups[0].tokens = &[Token {
+                progress_id: "char_lumen_progress",
+                item: "p_char_4042_lumen",
+                name: "流明的信物",
+                prices: PRICES_250,
+            }];
+            groups[0].furniture = FURNITURE;
+            rarity_shop(shop, "苦鳞酒馆", coin, start, end, Some(start), &groups)
+        });
     }
-}
-
-fn catalog(id: &str, token: &str, start: i64, end: i64, offers: [&[Offer]; 3]) -> Value {
-    let activity = id.trim_start_matches("shop_");
-    let mut good_index = 1;
-    let groups: Vec<_> = offers
-        .into_iter()
-        .enumerate()
-        .map(|(index, offers)| {
-            let mut goods = Vec::new();
-            let mut progress = Map::new();
-            if index == 0 {
-                let tiers: Vec<_> = [250, 300, 350, 400, 450]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, price)| {
-                        json!({
-                            "order": index + 1,
-                            "price": price,
-                            "displayName": "流明的信物",
-                            "item": {"id": "p_char_4042_lumen", "type": "MATERIAL", "count": 1},
-                        })
-                    })
-                    .collect();
-                progress.insert(PROGRESS_ID.to_owned(), Value::Array(tiers));
-                goods.push(json!({
-                    "goodId": format!("{activity}_1"),
-                    "sortId": 1,
-                    "goodType": "PROGRESS",
-                    "progressGoodId": PROGRESS_ID,
-                    "price": 0,
-                    "availCount": 0,
-                }));
-                good_index += 1;
-            }
-
-            let extra = if index == 0 { FURNITURE } else { &[] };
-            for &(item, ty, count, price, avail) in offers.iter().chain(extra) {
-                goods.push(json!({
-                    "goodId": format!("{activity}_{good_index}"),
-                    "sortId": good_index,
-                    "goodType": "NORMAL",
-                    "item": {"id": item, "type": ty, "count": count},
-                    "price": price,
-                    "availCount": avail,
-                }));
-                good_index += 1;
-            }
-
-            let stage = index + 1;
-            json!({
-                "shopGroupId": format!("{activity}_tag_{stage}"),
-                "sortId": stage,
-                "startTime": start,
-                "shopGood": goods,
-                "progressGoods": progress,
-            })
-        })
-        .collect();
-    json!({
-        "shopId": id,
-        "shopName": "苦鳞酒馆",
-        "type": "SHOP_RARITY_GROUP",
-        "price": {"id": token, "type": "ACTIVITY_ITEM", "count": 1},
-        "startTime": start,
-        "endTime": end,
-        "shopGroup": groups,
-    })
 }
