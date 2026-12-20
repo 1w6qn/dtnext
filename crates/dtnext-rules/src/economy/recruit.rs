@@ -502,13 +502,12 @@ struct SavedSelection {
     periodic_mission_pending: bool,
 }
 
-fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Option<SavedSelection> {
-    crate::ext::ext_get(state, &["recruit", "normalSelections", &slot_id.to_string()])
-        .and_then(|value| serde_json::from_value(value).ok())
+fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Result<Option<SavedSelection>, RuleError> {
+    crate::ext::ext_read(state, &["recruit", "normalSelections", &slot_id.to_string()])
 }
 
 fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
-    let Some(selection) = planned_selection(state, slot_id) else {
+    let Some(selection) = planned_selection(state, slot_id)? else {
         return Ok(false);
     };
     let tags: Vec<_> = read_select_tags(state, slot_id)
@@ -868,7 +867,7 @@ pub fn finish_normal_gacha(
             "招募尚未完成（请等待或用加急许可加速）",
         ));
     }
-    let planned = planned_selection(state, slot_id);
+    let planned = planned_selection(state, slot_id)?;
     let periodic_pending = planned.as_ref().is_some_and(|saved| saved.periodic_mission_pending);
     let data = load(package)?;
     let mut rng = Rng::new(seed);

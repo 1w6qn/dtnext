@@ -242,7 +242,7 @@ fn create_game_inner(
     }
     super::training_effects::snapshot(state, pkg, theme)?;
     if theme == "rogue_6" {
-        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
+        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now)?;
         crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
         crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.clone().unwrap_or_else(|| json!({})))?;
         scrap::initialise(
@@ -738,7 +738,7 @@ pub fn give_up_game(
     }
     let summary = crate::rlv2::settle::build_summary(state, pkg, now, 0)?;
     let event_index = next_event_index(state)?;
-    let event = summary.event(state, event_index);
+    let event = summary.event(state, event_index)?;
     state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;
     state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
     summary.save_brief(state)?;

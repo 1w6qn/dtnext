@@ -20,6 +20,11 @@ pub use config_import::import_startup_configs;
 
 const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
 
+const MARQUEE: &str = "system/marquee.json";
+const VOUCHER: &str = "depot/voucher.json";
+const GACHA_DETAIL: &str = "gacha/gacha_detail_table.json";
+const MAIL: &str = "mail/seed.json";
+
 fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
     let releases: SwitchReleases = dtnext_json::from_slice(bytes)?;
     anyhow::ensure!(
@@ -52,8 +57,8 @@ pub(super) struct ShardResources {
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     /// 只核对服务加载的配置库与内容包所属发布，不代表客户端货架版本。
     pub(super) shop_release_match: Option<bool>,
-    pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
-    pub(super) template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
+    pub(super) shop: Arc<dtnext_rules::ShopTables>,
+    pub(super) template_shop: Arc<dtnext_rules::TemplateShopTables>,
     pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
     pub(super) server_notice: bytes::Bytes,
     pub(super) system_marquee: Option<dtnext_rules::push_refresh::Marquee>,
@@ -132,106 +137,42 @@ impl ShardResources {
             }
             Ok(source)
         };
-        let switch_releases = load_blobs("activity/")?
-            .get("switch-releases.json")
-            .and_then(|bytes| match parse_switch_releases(bytes) {
-                Ok(releases) => Some(releases),
-                Err(error) => {
-                    tracing::warn!(%error, "invalid switch reward release configuration");
-                    None
-                }
-            })
+        let config_row = |key: &str| -> anyhow::Result<Option<Vec<u8>>> {
+            match config_store {
+                Some(store) => store.config_get(key).with_context(|| format!("读取配置 {key}")),
+                None => Ok(None),
+            }
+        };
+        let switch_releases = config_row(SWITCH_RELEASES_KEY)?.as_deref()
+            .map(parse_switch_releases).transpose().context("解析签到奖励配置")?
             .unwrap_or_default();
-        let system_marquee = load_blobs("system/")?
-            .get("marquee.json")
-            .map(|bytes| dtnext_json::from_slice(bytes).context("解析 system/marquee.json"))
-            .transpose()?;
-        // 发布标记由 config_apply_release 与配置行一起提交。旧配置库没有
-        // 标记时保留未知；不能把当前内容包 ID 反填成旧货架的来源。
+        let system_marquee = config_row(MARQUEE)?.as_deref()
+            .map(dtnext_json::from_slice).transpose().context("解析 system/marquee.json")?;
+        // 缺少发布标记时，不能把当前内容包 ID 当作货架来源。
         let shop_release_match = match (
             options.package.as_deref().and_then(|p| p.release.as_ref()),
-            config_store,
+            config_row("resources/current")?,
         ) {
-            (Some(release), Some(store)) => {
-                let marker = store.config_get("resources/current")
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(%error, "读取商店所属资源发布失败，版本无法确认");
-                        None
-                    });
-                let valid = dtnext_rules::battle::archive::valid_hash;
-                marker.as_deref()
-                    .and_then(|raw| std::str::from_utf8(raw).ok())
-                    .filter(|id| valid(id) && valid(&release.release_id))
-                    .map(|id| id == release.release_id.as_str())
+            (Some(release), Some(raw)) => {
+                let id = std::str::from_utf8(&raw).context("读取商店所属资源发布 ID")?;
+                dtnext_data::resources::validate_release_id(id).context("商店所属资源发布 ID 无效")?;
+                Some(id == release.release_id)
             }
             _ => None,
         };
+        let voucher = config_row(VOUCHER)?.as_deref()
+            .map(dtnext_rules::VoucherTable::from_json).transpose()
+            .context("解析凭证表")?.map(Arc::new);
         let shop_source = load_blobs("shop/")?;
-        let depot_source = load_blobs("depot/")?;
-        let voucher = match depot_source.get("voucher.json") {
-            Some(bytes) => match dtnext_rules::VoucherTable::from_json(bytes) {
-                Ok(table) => {
-                    tracing::info!(entries = table.len(), "voucher table loaded (config db)");
-                    Some(Arc::new(table))
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        "voucher table invalid; char voucher pools disabled"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        let shop = match dtnext_rules::ShopTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    loaded = tables.loaded_lists(),
-                    "shop static tables loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "shop static tables invalid; shop lists disabled"
-                );
-                None
-            }
-        };
-        let template_shop = match dtnext_rules::TemplateShopTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    shops = tables.shop_count(),
-                    "template shop static table loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "template shop static table missing; templateShop endpoints degraded"
-                );
-                None
-            }
-        };
-        let pay = match dtnext_rules::PayTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    products = tables.product_count(),
-                    "pay product table loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "pay product table missing; pay endpoints degraded"
-                );
-                None
-            }
-        };
+        let shop = Arc::new(dtnext_rules::ShopTables::from_source(&shop_source)?);
+        let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(&shop_source)?);
+        let pay = dtnext_rules::PayTables::from_source(&shop_source)?.map(Arc::new);
+        tracing::info!(
+            loaded = shop.loaded_lists(),
+            shops = template_shop.shop_count(),
+            products = pay.as_ref().map(|t| t.product_count()),
+            "shop tables loaded"
+        );
         let crisis = if config_store.is_some() {
             let v1_source = load_blobs("crisis/")?;
             let v2_source = load_blobs("crisisV2/")?;
@@ -258,15 +199,9 @@ impl ShardResources {
             options.rune_archive_day,
         )?);
         let gacha = match (options.package.as_deref(), config_store) {
-            (Some(package), Some(store)) => {
-                let detail = match store.config_get("gacha/gacha_detail_table.json") {
-                    Ok(Some(bytes)) => dtnext_json::from_slice::<serde_json::Value>(&bytes).ok(),
-                    Ok(None) => None,
-                    Err(err) => {
-                        tracing::warn!(error = %err, "read gacha detail row failed");
-                        None
-                    }
-                };
+            (Some(package), Some(_)) => {
+                let detail = config_row(GACHA_DETAIL)?.as_deref()
+                    .map(dtnext_json::from_slice).transpose().context("解析寻访详情表")?;
                 let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
                 tracing::info!(
                     pools = tables.pool_count(),
@@ -307,50 +242,15 @@ impl ShardResources {
                 "trainingGround static tables loaded"
             );
         }
-        let mail_seed =
-            match config_store.and_then(|store| match store.config_get("mail/seed.json") {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    tracing::warn!(error = %err, "read mail seed row failed");
-                    None
-                }
-            }) {
-                Some(bytes) => match dtnext_rules::mail::load_seed_bytes(&bytes) {
-                    Ok(seed) => {
-                        tracing::info!(
-                            templates = seed.len(),
-                            "mail seed templates loaded (config db)"
-                        );
-                        seed
-                    }
-                    Err(err) => {
-                        tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
-                        Vec::new()
-                    }
-                },
-                None => Vec::new(),
-            };
-
+        let mail_seed = config_row(MAIL)?.as_deref()
+            .map(dtnext_rules::mail::load_seed_bytes).transpose().context("解析种子邮件模板")?
+            .unwrap_or_default();
         let package = options.package.clone();
         let act54side = package.as_deref().and_then(dtnext_rules::act54side::compile);
-        let sandbox_v2 = package.as_deref().and_then(|package| {
-            match dtnext_rules::sandbox_v2::Content::load(package) {
-                Ok(content) => content,
-                Err(error) => {
-                    tracing::warn!(%error, "无法加载沙洲遗闻内容");
-                    None
-                }
-            }
-        });
-        let sandbox_v3 = package.as_deref().and_then(|package| {
-            match dtnext_rules::sandbox_v3::Content::load(package) {
-                Ok(content) => content,
-                Err(error) => {
-                    tracing::warn!(%error, "无法加载重启锚点内容");
-                    None
-                }
-            }
-        });
+        let sandbox_v2 = package.as_deref().map(dtnext_rules::sandbox_v2::Content::load)
+            .transpose().context("加载沙洲遗闻内容")?.flatten();
+        let sandbox_v3 = package.as_deref().map(dtnext_rules::sandbox_v3::Content::load)
+            .transpose().context("加载重启锚点内容")?.flatten();
         let autochess_gate = options.autochess_hidden_boss.clone()
             .map(serde_json::from_value).transpose()
             .context("parse autochess_hidden_boss")?;

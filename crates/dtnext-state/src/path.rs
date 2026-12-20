@@ -277,12 +277,12 @@ impl PlayerState {
         if let [key] = path {
             return self.replace_partition(key, serde_json::to_vec(value)?);
         }
-        self.set_leaf(path, Val::from_json(value))
+        self.set_leaf(path, Val::from_json(value)?)
     }
 
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
         ensure_unowned_write(path)?;
-        self.set_leaf(path, Val::from_f64(value))
+        self.set_leaf(path, Val::from_f64(value)?)
     }
 
     pub(crate) fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {

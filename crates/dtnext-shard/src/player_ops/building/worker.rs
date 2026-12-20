@@ -182,10 +182,9 @@ impl ShardWorker {
         times: i64,
     ) -> ShardResult {
         let resources = self.resources.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let Some(package) = resources.package.as_deref() else {
-            return Ok(player.workshop_synthesis_reply(&dtnext_rules::SynthesisOutcome::default()));
-        };
+        let package = resources.package.as_deref()
+            .ok_or_else(|| ShardError::unavailable("加工站配方需要内容包"))?;
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let seq = match self.store.as_ref() {
             Some(store) => store.next_seq(),
             None => {
@@ -205,7 +204,7 @@ impl ShardWorker {
                 times,
                 &mut rng,
             )?;
-            Ok(staged.workshop_synthesis_reply(&outcome))
+            staged.workshop_synthesis_reply(&outcome)
         })
     }
 }

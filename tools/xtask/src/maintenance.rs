@@ -203,11 +203,11 @@ snapshot_interval_ms = 0
     for (expected, op) in requests.iter().zip(operations) {
         let name = expected["name"].as_str().context("操作缺少名称")?;
         ensure!(op["name"] == name, "缺少操作 {name} 的测量结果");
-        let ok = op["ok"].as_u64().unwrap_or_default();
+        let ok = op["ok"].as_u64().with_context(|| format!("{name} 缺少有效的成功请求数"))?;
+        ensure!(ok > 0, "{name} 无有效样本");
         let p99 = op["p99Us"]
             .as_u64()
-            .filter(|_| ok > 0)
-            .with_context(|| format!("{name} 无有效样本"))?;
+            .with_context(|| format!("{name} 缺少有效的 p99Us"))?;
         let limit = match name {
             "syncData" => {
                 ensure!(

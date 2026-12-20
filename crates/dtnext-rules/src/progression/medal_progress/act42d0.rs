@@ -44,6 +44,6 @@ pub(crate) fn settle_act42d0_medals(
     let collections =
         settle_collection_defs(state, &defs, now, finished.iter().cloned().collect())?;
     finished.extend(collections);
-    mark_pending_finished(state, &finished);
+    mark_pending_finished(state, &finished)?;
     Ok(finished)
 }

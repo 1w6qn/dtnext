@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -71,43 +71,22 @@ pub fn stat_number(value: Option<&Value>) -> i64 {
 }
 
 /// 事件直接写入 `fts` 后，下一次刷新无法识别首次达成，需保留事件供集齐章结算。
-pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) {
+pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) -> Result<(), RuleError> {
     if medal_ids.is_empty() {
-        return;
+        return Ok(());
     }
-    let mut current: Vec<String> = match crate::ext::ext_get(state, PENDING_FINISHED_PATH) {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|value| value.as_str().map(str::to_string))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut changed = false;
-    for id in medal_ids {
-        if !current.iter().any(|known| known == id) {
-            current.push(id.clone());
-            changed = true;
-        }
+    let mut current = crate::ext::ext_read::<BTreeSet<String>>(state, PENDING_FINISHED_PATH)?
+        .unwrap_or_default();
+    let before = current.len();
+    current.extend(medal_ids.iter().cloned());
+    if current.len() != before {
+        crate::ext::ext_write(state, PENDING_FINISHED_PATH, &current)?;
     }
-    if changed {
-        let _ = crate::ext::ext_set(state, PENDING_FINISHED_PATH, json!(current));
-    }
+    Ok(())
 }
 
-pub fn pending_finished(state: &mut PlayerState) -> HashSet<String> {
-    let mut out = HashSet::new();
-    if let Some(Value::Array(items)) = crate::ext::ext_get(state, PENDING_FINISHED_PATH) {
-        for item in items {
-            if let Some(id) = item.as_str() {
-                out.insert(id.to_string());
-            }
-        }
-    }
-    out
-}
-
-fn clear_pending_finished(state: &mut PlayerState) {
-    let _ = crate::ext::ext_remove(state, PENDING_FINISHED_PATH);
+pub fn pending_finished(state: &mut PlayerState) -> Result<HashSet<String>, RuleError> {
+    Ok(crate::ext::ext_read(state, PENDING_FINISHED_PATH)?.unwrap_or_default())
 }
 
 pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
@@ -418,11 +397,9 @@ pub fn finish_refresh(
         }
     }
     if full {
-        clear_pending_finished(state);
-    } else if !event_finished.is_empty() {
-        event_finished.sort();
-        event_finished.dedup();
-        mark_pending_finished(state, &event_finished);
+        crate::ext::ext_remove(state, PENDING_FINISHED_PATH)?;
+    } else {
+        mark_pending_finished(state, &event_finished)?;
     }
     Ok(out)
 }
@@ -440,7 +417,7 @@ pub fn settle_manufacture_medals(
     if matching.peek().is_none() {
         return Ok(());
     }
-    let baselines = freeze_baselines(state, &defs, &consumption);
+    let baselines = freeze_baselines(state, &defs, &consumption)?;
     let mut out = MedalRefresh::default();
     let mut finished = HashSet::new();
     for def in matching {

@@ -1,5 +1,5 @@
 use super::{has_time_reduction, room_chars, trainee_inst, trainer_inst};
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -29,10 +29,6 @@ fn path(slot: &str) -> [&str; 3] {
     ["building", "trainingAssist", slot]
 }
 
-fn read(state: &mut PlayerState, slot: &str) -> Option<Assistance> {
-    serde_json::from_value(ext_get(state, &path(slot))?).ok()
-}
-
 pub(super) fn pair(state: &mut PlayerState, slot: &str, room: &Value) -> Option<(i64, i64)> {
     if state
         .get_str(&["building", "roomSlots", slot, "roomId"])
@@ -57,7 +53,7 @@ pub(super) fn invalidate_changed_pair(
     slot: &str,
     room: &Value,
 ) -> Result<(), RuleError> {
-    if let Some(saved) = read(state, slot) {
+    if let Some(saved) = ext_read::<Assistance>(state, &path(slot))? {
         if pair(state, slot, room) != Some((saved.trainer, saved.trainee)) {
             clear(state, slot)?;
         }
@@ -80,7 +76,7 @@ pub(crate) fn accrue_assistance(
     if elapsed <= 0.0 {
         return Ok(());
     }
-    let previous = read(state, slot);
+    let previous = ext_read::<Assistance>(state, &path(slot))?;
     let Some((trainer, trainee)) = pair(state, slot, room) else {
         return clear(state, slot);
     };
@@ -97,7 +93,7 @@ pub(crate) fn accrue_assistance(
         trainee,
         seconds,
     };
-    ext_set(state, &path(slot), serde_json::json!(saved))?;
+    ext_write(state, &path(slot), &saved)?;
     Ok(())
 }
 
@@ -108,7 +104,7 @@ pub(super) fn consume_reduction(
     room: &Value,
     trainee: i64,
 ) -> Result<f64, RuleError> {
-    let eligible = read(state, slot).is_some_and(|saved| {
+    let eligible = ext_read::<Assistance>(state, &path(slot))?.is_some_and(|saved| {
         saved.seconds >= QUALIFY_SECONDS
             && saved.trainee == trainee
             && pair(state, slot, room) == Some((saved.trainer, saved.trainee))

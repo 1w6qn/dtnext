@@ -96,7 +96,7 @@ impl PlayerState {
     pub fn wallet_set(&mut self, currency: WalletCurrency, balance: i64) -> Result<bool> {
         self.set_leaf(
             &["status", currency.status_field()],
-            Val::from_json(&Value::from(balance)),
+            Val::Int(balance),
         )
     }
 
@@ -105,7 +105,7 @@ impl PlayerState {
     }
 
     pub fn inventory_set(&mut self, item_id: &str, count: i64) -> Result<bool> {
-        self.set_leaf(&["inventory", item_id], Val::from_json(&Value::from(count)))
+        self.set_leaf(&["inventory", item_id], Val::Int(count))
     }
 
     /// Initialization-only cleanup that does not project a client deletion.

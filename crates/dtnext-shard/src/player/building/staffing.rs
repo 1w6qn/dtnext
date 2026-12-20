@@ -165,7 +165,7 @@ impl PlayerWorker {
             return Err(business_error(errors::CHAR_INST_NOT_FOUND));
         }
         if let Some(at) = outcome.settled_at {
-            assist_report_record_assist_change(&mut self.player, at, &before);
+            assist_report_record_assist_change(&mut self.player, at, &before)?;
         }
         tracing::info!(
             slot = slot_type,

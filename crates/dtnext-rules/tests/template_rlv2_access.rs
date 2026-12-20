@@ -13,7 +13,7 @@ fn focused_template_uses_owned_squads_and_released_modes() -> Result<(), RuleErr
     let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
         .and_then(|table| table.table("Constant")?.str("RogueSystemUnlockStage"))
         .expect("native topic unlock stage");
-    let mut stage = player.dungeon_stage_entry_with_defaults(unlock);
+    let mut stage = player.dungeon_stage_entry_with_defaults(unlock)?;
     stage.set(dtnext_state::DungeonStageField::State, 3);
     player.put_dungeon_stage_entry(stage)?;
     let context = rlv2::context(&package);

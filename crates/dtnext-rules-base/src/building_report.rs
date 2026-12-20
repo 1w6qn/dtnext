@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use dtnext_state::PlayerState;
+use crate::RuleError;
 
 /// 官服实测副手报告日内冻结。cur 只累计，跨过 04:00 后以结束日界为键写入 days。
 const ASSIST_REPORT_CUR: [&str; 3] = ["building", "assistReport", "cur"];
@@ -15,7 +17,7 @@ fn assist_report_advance(
     state: &mut PlayerState,
     now: i64,
     previous_roster: Option<&[(i64, f64)]>,
-) -> Option<i64> {
+) -> Result<i64, RuleError> {
     let boundary = crate::reset::latest_game_day_start(now);
     let cur = crate::ext_get(state, &ASSIST_REPORT_CUR);
     let start = cur
@@ -42,17 +44,13 @@ fn assist_report_advance(
             let ts = (start + 86_400).to_string();
             let mut path = ASSIST_REPORT_DAYS.to_vec();
             path.push(ts.as_str());
-            if crate::ext_set(state, &path, bucket).is_err() {
-                return None;
-            }
+            crate::ext_set(state, &path, bucket)?;
         }
     }
-    if cur.is_none() || start != Some(boundary) {
+    if start != Some(boundary) {
         let mut fresh = assist_report_empty();
         fresh["dayStart"] = serde_json::json!(boundary);
-        if crate::ext_set(state, &ASSIST_REPORT_CUR, fresh).is_err() {
-            return None;
-        }
+        crate::ext_set(state, &ASSIST_REPORT_CUR, fresh)?;
     }
     let oldest = boundary - (ASSIST_REPORT_DAY_SPAN - 1) * 86_400;
     for key in crate::ext_object_keys(state, &ASSIST_REPORT_DAYS) {
@@ -62,12 +60,10 @@ fn assist_report_advance(
         if day < oldest {
             let mut path = ASSIST_REPORT_DAYS.to_vec();
             path.push(key.as_str());
-            if crate::ext_remove(state, &path).is_err() {
-                return None;
-            }
+            crate::ext_remove(state, &path)?;
         }
     }
-    Some(boundary)
+    Ok(boundary)
 }
 
 fn assist_report_final_favor(
@@ -88,19 +84,17 @@ fn assist_report_final_favor(
     serde_json::Value::Object(favor)
 }
 
-pub fn assist_report_add_manufacture(
+pub(crate) fn assist_report_add_manufacture(
     state: &mut PlayerState,
     now: i64,
     item_id: &str,
     count: i64,
     seconds: i64,
-) {
+) -> Result<(), RuleError> {
     if count <= 0 {
-        return;
+        return Ok(());
     }
-    if assist_report_advance(state, now, None).is_none() {
-        return;
-    }
+    assist_report_advance(state, now, None)?;
     let path = ["building", "assistReport", "cur", "manufacture", item_id];
     let mut count_total = count;
     let mut time_total = seconds.max(0);
@@ -115,30 +109,28 @@ pub fn assist_report_add_manufacture(
             .unwrap_or(0);
     }
     let value = serde_json::json!({ "count": count_total, "time": time_total });
-    let _ = crate::ext_set(state, &path, value);
+    crate::ext_set(state, &path, value)?;
+    Ok(())
 }
 
-pub fn assist_report_add_trading(
+pub(crate) fn assist_report_add_trading(
     state: &mut PlayerState,
     now: i64,
-    totals: &[(&str, i64, i64)],
-) {
-    if !totals.iter().any(|&(_, count, orders)| count > 0 || orders > 0)
-        || assist_report_advance(state, now, None).is_none()
-    {
-        return;
+    totals: BTreeMap<&str, (i64, i64)>,
+) -> Result<(), RuleError> {
+    if totals.is_empty() {
+        return Ok(());
     }
-    for &(item_id, count, orders) in totals {
-        if count <= 0 && orders <= 0 {
-            continue;
-        }
+    assist_report_advance(state, now, None)?;
+    for (item_id, (count, orders)) in totals {
         let path = ["building", "assistReport", "cur", "trading", item_id];
         let previous = crate::ext_get(state, &path).unwrap_or_default();
-        let count_total = count.max(0).saturating_add(previous["count"].as_i64().unwrap_or(0));
-        let order_total = orders.max(0).saturating_add(previous["order"].as_i64().unwrap_or(0));
+        let count_total = count.saturating_add(previous["count"].as_i64().unwrap_or(0));
+        let order_total = orders.saturating_add(previous["order"].as_i64().unwrap_or(0));
         let value = serde_json::json!({ "count": count_total, "order": order_total });
-        let _ = crate::ext_set(state, &path, value);
+        crate::ext_set(state, &path, value)?;
     }
+    Ok(())
 }
 
 fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
@@ -181,11 +173,9 @@ pub fn assist_report_record_favor(
     now: i64,
     before: &[(i64, f64)],
     after: &[(i64, f64)],
-) {
-    if assist_report_advance(state, now, None).is_none() {
-        return;
-    }
-    assist_report_write_favor(state, before, after);
+) -> Result<(), RuleError> {
+    assist_report_advance(state, now, None)?;
+    assist_report_write_favor(state, before, after)
 }
 
 /// 换人后仍用换人前的名单补齐旧日桶，不能把新副手记入昨天。
@@ -193,19 +183,17 @@ pub fn assist_report_record_assist_change(
     state: &mut PlayerState,
     now: i64,
     before: &[(i64, f64)],
-) {
-    if assist_report_advance(state, now, Some(before)).is_none() {
-        return;
-    }
+) -> Result<(), RuleError> {
+    assist_report_advance(state, now, Some(before))?;
     let after = assist_report_favor_for(state, before.iter().map(|&(id, _)| id));
-    assist_report_write_favor(state, before, &after);
+    assist_report_write_favor(state, before, &after)
 }
 
 fn assist_report_write_favor(
     state: &mut PlayerState,
     before: &[(i64, f64)],
     after: &[(i64, f64)],
-) {
+) -> Result<(), RuleError> {
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
         let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
@@ -225,8 +213,9 @@ fn assist_report_write_favor(
             continue;
         }
         let value = serde_json::json!({ "before": day_before, "after": after_value });
-        let _ = crate::ext_set(state, &path, value);
+        crate::ext_set(state, &path, value)?;
     }
+    Ok(())
 }
 
 fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
@@ -291,9 +280,8 @@ pub fn assist_report_read(
     state: &mut PlayerState,
     now: i64,
     max_favor: i64,
-) -> Vec<serde_json::Value> {
-    let boundary = assist_report_advance(state, now, None)
-        .unwrap_or_else(|| crate::reset::latest_game_day_start(now));
+) -> Result<Vec<serde_json::Value>, RuleError> {
+    let boundary = assist_report_advance(state, now, None)?;
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in [0i64, -86_400, -172_800, -259_200] {
         let day = boundary + offset;
@@ -322,5 +310,5 @@ pub fn assist_report_read(
             "favor": favor,
         }));
     }
-    reports
+    Ok(reports)
 }

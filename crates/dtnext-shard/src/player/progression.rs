@@ -582,8 +582,7 @@ impl PlayerWorker {
         } else {
             serde_json::to_vec(
                 &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": medals } }]),
-            )
-            .unwrap_or_else(|_| b"[]".to_vec())
+            )?
         };
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::char_build_addon_story_unlock_body(

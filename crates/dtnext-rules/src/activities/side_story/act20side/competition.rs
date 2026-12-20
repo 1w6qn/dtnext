@@ -3,7 +3,7 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
 use crate::RuleError;
 
@@ -97,9 +97,7 @@ pub(super) fn finish(
         _ => return Err(RuleError::bad_request("未知的理想城活动")),
     };
     let pending = [EXT, id, "pendingRace"];
-    let Some(race) =
-        ext_get(state, &pending).and_then(|value| serde_json::from_value::<Race>(value).ok())
-    else {
+    let Some(race) = ext_read::<Race>(state, &pending)? else {
         if let Some(last) = ext_get(state, &[EXT, id, "lastRace"]) {
             if let Some(login_time) = last["loginTime"].as_i64() {
                 if let Ok(report) = dtnext_rules_core::report::decrypt_battle_data(data, login_time) {

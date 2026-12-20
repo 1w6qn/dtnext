@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
@@ -712,6 +712,7 @@ impl SoloConsumption {
         package: &Package,
         slot: &str,
         enabled_at: i64,
+        previous: Option<SoloRun>,
     ) -> Option<Self> {
         let members = room_members(state, slot);
         let mut sole = None;
@@ -767,8 +768,6 @@ impl SoloConsumption {
         } else {
             None
         };
-        let previous: Option<SoloRun> = ext_get(state, &["clue", "guaranteeRun", slot])
-            .and_then(|value| serde_json::from_value(value).ok());
         let previous = previous.filter(|run| {
             run.members == members
                 && run.inst == inst
@@ -823,12 +822,17 @@ struct GuaranteeAccrual {
 }
 
 impl GuaranteeAccrual {
-    fn load(state: &mut PlayerState, package: &Package, slot: &str, enabled_at: i64) -> Self {
-        Self {
-            solo: SoloConsumption::load(state, package, slot, enabled_at),
-            pending: ext_get(state, &["clue", "guaranteePending", slot])
-                .and_then(|value| serde_json::from_value(value).ok()),
-        }
+    fn load(
+        state: &mut PlayerState,
+        package: &Package,
+        slot: &str,
+        enabled_at: i64,
+    ) -> Result<Self, RuleError> {
+        let previous = ext_read(state, &["clue", "guaranteeRun", slot])?;
+        Ok(Self {
+            solo: SoloConsumption::load(state, package, slot, enabled_at, previous),
+            pending: ext_read(state, &["clue", "guaranteePending", slot])?,
+        })
     }
 
     fn accrue_to(&mut self, now: i64) {
@@ -871,12 +875,12 @@ impl GuaranteeAccrual {
     fn store(self, state: &mut PlayerState, slot: &str) -> Result<bool, RuleError> {
         let run_path = ["clue", "guaranteeRun", slot];
         let run_changed = match self.solo.filter(|solo| solo.run.consumed > 0.0) {
-            Some(solo) => ext_set(state, &run_path, json!(solo.run))?,
+            Some(solo) => ext_write(state, &run_path, &solo.run)?,
             None => ext_remove(state, &run_path)?,
         };
         let pending_path = ["clue", "guaranteePending", slot];
         let pending_changed = match self.pending {
-            Some(pending) => ext_set(state, &pending_path, json!(pending))?,
+            Some(pending) => ext_write(state, &pending_path, &pending)?,
             None => ext_remove(state, &pending_path)?,
         };
         Ok(run_changed || pending_changed)
@@ -1071,7 +1075,7 @@ pub(crate) fn accrue_meeting_interval(
                 room["lastUpdateTime"] = json!(now);
             }
             if let Some(at) = enabled_at {
-                let mut guarantee = GuaranteeAccrual::load(state, package, &slot_id, at);
+                let mut guarantee = GuaranteeAccrual::load(state, package, &slot_id, at)?;
                 guarantee.accrue_to(now);
                 outcome.changed |= guarantee.store(state, &slot_id)?;
             }
@@ -1086,8 +1090,9 @@ pub(crate) fn accrue_meeting_interval(
         if now < last && crate::accrue::building_clock(state).is_some() {
             continue;
         }
-        let mut guarantee =
-            enabled_at.map(|at| GuaranteeAccrual::load(state, package, &slot_id, at));
+        let mut guarantee = enabled_at
+            .map(|at| GuaranteeAccrual::load(state, package, &slot_id, at))
+            .transpose()?;
         let mut process = if held {
             // 空位出现的精确时刻不在 room 里；兑现时不补算停工期间的搜集进度。
             threshold

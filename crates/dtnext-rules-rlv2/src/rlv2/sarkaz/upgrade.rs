@@ -373,7 +373,7 @@ mod template_upgrade_tests {
         let unlock = package.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
             .and_then(|table| table.table("Constant")?.str("RogueSystemUnlockStage"))
             .expect("native topic unlock stage");
-        let mut stage = ordinary.dungeon_stage_entry_with_defaults(unlock);
+        let mut stage = ordinary.dungeon_stage_entry_with_defaults(unlock)?;
         stage.set(dtnext_state::DungeonStageField::State, 3);
         ordinary.put_dungeon_stage_entry(stage)?;
         let detail = package.record(RLV2_TABLE, RLV2_DETAILS, THEME).expect("Sarkaz detail");

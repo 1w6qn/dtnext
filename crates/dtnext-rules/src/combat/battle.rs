@@ -698,8 +698,8 @@ fn battle_finish_checked(
         ..Default::default()
     };
     if is_practice {
-        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
-        let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
+        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
+        let state_before = entry.get(DungeonStageField::State);
         if state_before == 0 {
             entry.set(DungeonStageField::State, FAIL_STATE);
             outcome.state_after = FAIL_STATE;
@@ -739,15 +739,15 @@ fn battle_finish_checked(
             multiple.is_some() || continuous,
         );
         {
-            let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
-            let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
+            let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
+            let state_before = entry.get(DungeonStageField::State);
             if state_before == 0 {
                 entry.set(DungeonStageField::State, FAIL_STATE);
                 outcome.state_after = FAIL_STATE;
             } else {
                 outcome.state_after = state_before;
             }
-            let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0);
+            let no_cost = entry.get(DungeonStageField::NoCostCount);
             if no_cost > 0 && !continuous && multiple.is_none() {
                 refund = stage.ap_cost;
                 let next = no_cost - 1;
@@ -802,8 +802,8 @@ fn battle_finish_checked(
     }
     activity.before_progress(state, &mut outcome, &mut rewards)?;
     let state_before = {
-        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
-        let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
+        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
+        let state_before = entry.get(DungeonStageField::State);
         let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
         outcome.first_clear = first_clear;
         let state_after = if state_before != COMPLETE_STATE {
@@ -814,7 +814,7 @@ fn battle_finish_checked(
         outcome.state_after = state_after;
         entry.set(DungeonStageField::State, state_after);
         if complete_state == 2 || complete_state == COMPLETE_STATE {
-            let times = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0).saturating_add(runs);
+            let times = entry.get(DungeonStageField::CompleteTimes).saturating_add(runs);
             entry.set(DungeonStageField::CompleteTimes, times);
             outcome.complete_times_delta = runs;
         }

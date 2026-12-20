@@ -107,7 +107,7 @@ pub fn record_battle_stats(
         }
     }
     let consumption = super::activity_consumption::Targets::for_package(pkg);
-    let baselines = freeze_baselines(state, &defs, &consumption);
+    let baselines = freeze_baselines(state, &defs, &consumption)?;
     let mut seen: HashSet<String> = HashSet::new();
     for def in defs.iter() {
         let Some((key, delta)) = cumulative_battle_delta(pkg, def, stats, event.time) else {
@@ -160,6 +160,6 @@ pub fn record_battle_stats(
     // 集齐章与最后一枚前置章在同一事件内达成。
     let collections = settle_collection_medals(state, pkg, now, &out.achieved)?;
     out.achieved.extend(collections);
-    mark_pending_finished(state, &out.achieved);
+    mark_pending_finished(state, &out.achieved)?;
     Ok(out)
 }

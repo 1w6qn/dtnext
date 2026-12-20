@@ -82,7 +82,6 @@ struct Args {
 
 #[derive(Debug, Deserialize)]
 struct MixSpec {
-    #[serde(default)]
     requests: Vec<MixRequest>,
 }
 
@@ -150,7 +149,8 @@ fn request_template(
     body: Bytes,
 ) -> Option<Request<Full<Bytes>>> {
     let mut builder = Request::builder().method(method).uri(uri);
-    for (name, value) in headers.iter().filter_map(|item| item.split_once(':')) {
+    for item in headers {
+        let (name, value) = item.split_once(':')?;
         builder = builder.header(name.trim(), value.trim());
     }
     // 无效请求仍在轮到该操作时按连接计入失败。

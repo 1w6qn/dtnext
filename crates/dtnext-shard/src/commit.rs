@@ -144,7 +144,7 @@ impl ShardWorker {
     ) -> Result<Vec<serde_json::Value>, ShardError> {
         let previous = &self.players.get(uid).expect("prepared player").player;
         Ok(dtnext_rules::push_refresh::reward_notices(
-            previous, staged, self.resources.package.as_deref(), self.resources.shop.as_deref(), now,
+            previous, staged, self.resources.package.as_deref(), Some(self.resources.shop.as_ref()), now,
         )?)
     }
 

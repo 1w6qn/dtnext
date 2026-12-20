@@ -3,7 +3,7 @@
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
-use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_remove, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -160,17 +160,15 @@ pub fn enable_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> 
     Ok(())
 }
 
-fn read_runs(state: &mut PlayerState) -> Runs {
-    ext_get(state, RUNS)
-        .and_then(|raw| serde_json::from_value(raw).ok())
-        .unwrap_or_default()
+fn read_runs(state: &mut PlayerState) -> Result<Runs, RuleError> {
+    Ok(ext_read(state, RUNS)?.unwrap_or_default())
 }
 
 fn write_runs(state: &mut PlayerState, runs: &Runs) -> Result<(), RuleError> {
     if runs.is_empty() {
         ext_remove(state, RUNS)?;
     } else {
-        ext_set(state, RUNS, json!(runs))?;
+        ext_write(state, RUNS, runs)?;
     }
     Ok(())
 }
@@ -210,7 +208,7 @@ pub(crate) fn reconcile(
     let Some(since) = ext_get_i64(state, ENABLED).filter(|since| *since <= now) else {
         return Ok(());
     };
-    let mut existing = read_runs(state);
+    let mut existing = read_runs(state)?;
     let mut current = Runs::new();
     for (slot, room, _, members) in rooms {
         if !matches!(room.as_str(), "CONTROL" | "HIRE" | "MEETING") || members.is_empty() {
@@ -294,12 +292,20 @@ fn all_workers(state: &mut PlayerState, package: &Package, room: &str) -> Vec<Wo
     out
 }
 
-pub(crate) fn records_contacts(state: &mut PlayerState, slot: &str) -> bool {
-    enabled(state)
-        && read_runs(state).keys().any(|key| {
-            key.split_once(':').is_some_and(|(id, _)| id == slot)
-                && key.contains(":hire_spd&clue2[")
-        })
+fn contact_runs(state: &mut PlayerState, slot: &str) -> Result<Option<Runs>, RuleError> {
+    if !enabled(state) {
+        return Ok(None);
+    }
+    let runs = read_runs(state)?;
+    let records = runs.keys().any(|key| {
+        key.split_once(':').is_some_and(|(id, _)| id == slot)
+            && key.contains(":hire_spd&clue2[")
+    });
+    Ok(records.then_some(runs))
+}
+
+pub(crate) fn records_contacts(state: &mut PlayerState, slot: &str) -> Result<bool, RuleError> {
+    Ok(contact_runs(state, slot)?.is_some())
 }
 
 pub(crate) fn record_contacts(
@@ -308,10 +314,9 @@ pub(crate) fn record_contacts(
     slot: &str,
     gained: i64,
 ) -> Result<(), RuleError> {
-    if gained <= 0 || !records_contacts(state, slot) {
+    let Some(mut runs) = contact_runs(state, slot)? else {
         return Ok(());
-    }
-    let mut runs = read_runs(state);
+    };
     for worker in workers(state, package, "HIRE", slot) {
         for buff in worker.buffs.iter().filter(|buff| uses_run("HIRE", buff)) {
             if let Some(run) = runs.get_mut(&run_key(slot, worker.seat, worker.inst, buff)) {
@@ -376,7 +381,7 @@ fn choose(
     let control = all_workers(state, package, "CONTROL");
     let offices = all_workers(state, package, "HIRE");
     let revised_scope = scope_enabled(state);
-    let mut runs = read_runs(state);
+    let mut runs = read_runs(state)?;
     let in_share = room["infoShare"]["ts"]
         .as_i64()
         .is_some_and(|end| end > calendar);

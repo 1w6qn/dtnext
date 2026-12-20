@@ -190,9 +190,7 @@ pub(in crate::rlv2) fn record_visit_kinds(
     pkg: &Package,
     kinds: impl IntoIterator<Item = i64>,
 ) -> Result<(), RuleError> {
-    let mut visited = crate::ext::ext_get(state, VISITS)
-        .and_then(|v| serde_json::from_value::<BTreeSet<i64>>(v).ok())
-        .unwrap_or_default();
+    let mut visited = crate::ext::ext_read::<BTreeSet<i64>>(state, VISITS)?.unwrap_or_default();
     let before = visited.len();
     visited.extend(kinds.into_iter().filter_map(|kind| {
         match pkg.enum_name("enum__Torappu_RoguelikeEventType", kind) {

@@ -51,8 +51,8 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
 }
 
 pub fn fill_template(template: &str, msg: &str) -> Vec<u8> {
-    let quoted = serde_json::to_string(msg).unwrap_or_else(|_| "\"\"".to_string());
-    let inner = &quoted[1..quoted.len().saturating_sub(1)];
+    let quoted = serde_json::to_string(msg).expect("encode JSON string");
+    let inner = &quoted[1..quoted.len() - 1];
     template.replace("{msg}", inner).into_bytes()
 }
 

@@ -361,9 +361,9 @@ impl PlayerState {
     }
 
     /// 返回推进 lastApAddTime 的人数和实际恢复 AP 的人数，二者在满 AP 时不同。
-    pub fn advance_char_ap(&mut self, ts: f64, max_ap: f64) -> (usize, usize) {
+    pub fn advance_char_ap(&mut self, ts: f64, max_ap: f64) -> Result<(usize, usize)> {
         let Some(&idx) = self.index.get("building") else {
-            return (0, 0);
+            return Ok((0, 0));
         };
         let mut advanced = 0usize;
         let mut recovered = 0usize;
@@ -373,23 +373,21 @@ impl PlayerState {
         {
             let part = &mut self.parts[idx];
             whole = part.whole;
-            let Ok(tree) = part.tree_mut() else {
-                return (0, 0);
-            };
+            let tree = part.tree_mut()?;
             let Some(chars) = tree.child_mut("chars") else {
-                return (0, 0);
+                return Ok((0, 0));
             };
             for (inst, val) in chars.entries_mut() {
                 let Val::Obj(ch) = val else {
                     continue;
                 };
-                let last = ch.leaf_f64("lastApAddTime").unwrap_or(ts);
+                let last = ch.leaf_f64("lastApAddTime")?.unwrap_or(ts);
                 let elapsed = ts - last;
                 if elapsed <= 0.0 {
                     continue;
                 }
                 let ch = Arc::make_mut(ch);
-                if ch.set_leaf_f64("lastApAddTime", ts) {
+                if ch.set_leaf_f64("lastApAddTime", ts)? {
                     advanced += 1;
                     if !whole {
                         dirty.push(vec![
@@ -399,16 +397,16 @@ impl PlayerState {
                         ]);
                     }
                 }
-                let scale = ch.leaf_f64("changeScale").unwrap_or(0.0);
+                let scale = ch.leaf_f64("changeScale")?.unwrap_or(0.0);
                 if scale == 0.0 {
                     continue;
                 }
-                let before = ch.leaf_f64("ap").unwrap_or(0.0);
+                let before = ch.leaf_f64("ap")?.unwrap_or(0.0);
                 let after = (before + elapsed * scale).clamp(0.0, max_ap);
                 if after > before {
                     recovered += 1;
                 }
-                if after != before && ch.set_leaf_f64("ap", after) && !whole {
+                if after != before && ch.set_leaf_f64("ap", after)? && !whole {
                     dirty.push(vec![
                         String::from("chars"),
                         String::from(inst),
@@ -425,41 +423,24 @@ impl PlayerState {
             self.invalidate_public();
             self.version += 1;
         }
-        (advanced, recovered)
+        Ok((advanced, recovered))
     }
 
     /// 干员实例和同组干员的信赖值须同步结算。
-    pub fn add_favor_point(&mut self, inst: &str, gain: f64) -> bool {
-        let Some(&idx) = self.index.get("troop") else {
-            return false;
-        };
-        let whole;
-        let mut changed = false;
-        let mut group_path: Option<String> = None;
-        {
-            let part = &mut self.parts[idx];
-            whole = part.whole;
-            let Ok(tree) = part.tree_mut() else {
-                return false;
-            };
-            let Some(chars) = tree.child_mut("chars") else {
-                return false;
-            };
-            let Some(ch) = chars.child_mut(inst) else {
-                return false;
-            };
-            let favor = ch.leaf_f64("favorPoint").unwrap_or(0.0);
-            changed |= ch.set_leaf_f64("favorPoint", favor + gain);
-            let char_id = ch.leaf_str("charId").unwrap_or_default();
-            if !char_id.is_empty() {
-                if let Some(groups) = tree.child_mut("charGroup") {
-                    if let Some(group) = groups.child_mut(char_id.as_str()) {
-                        let group_favor = group.leaf_f64("favorPoint").unwrap_or(0.0);
-                        changed |= group.set_leaf_f64("favorPoint", group_favor + gain);
-                        group_path = Some(char_id);
-                    }
-                }
-            }
+    pub fn add_favor_point(&mut self, inst: &str, char_id: &str, gain: f64) -> Result<f64> {
+        let &idx = self.index.get("troop").ok_or_else(|| anyhow!("missing troop partition"))?;
+        let part = &mut self.parts[idx];
+        let whole = part.whole;
+        let tree = part.tree_mut()?;
+        let ch = tree.child_mut("chars").and_then(|chars| chars.child_mut(inst))
+            .ok_or_else(|| anyhow!("missing troop character {inst}"))?;
+        let favor = ch.leaf_f64("favorPoint")?.unwrap_or(0.0);
+        let mut changed = ch.set_leaf_f64("favorPoint", favor + gain)?;
+        let mut group_changed = false;
+        if let Some(group) = tree.child_mut("charGroup").and_then(|groups| groups.child_mut(char_id)) {
+            let group_favor = group.leaf_f64("favorPoint")?.unwrap_or(0.0);
+            group_changed = group.set_leaf_f64("favorPoint", group_favor + gain)?;
+            changed |= group_changed;
         }
         if changed {
             let part = &mut self.parts[idx];
@@ -471,7 +452,7 @@ impl PlayerState {
                     String::from(inst),
                     String::from("favorPoint"),
                 ]);
-                if let Some(char_id) = group_path.as_deref() {
+                if group_changed {
                     part.paths.push(vec![
                         String::from("charGroup"),
                         String::from(char_id),
@@ -482,7 +463,7 @@ impl PlayerState {
             self.invalidate_public();
             self.version += 1;
         }
-        true
+        Ok(favor)
     }
 
     /// 提升 delta 粒度，写入时已经更新过版本。

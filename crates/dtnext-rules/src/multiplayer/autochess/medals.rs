@@ -231,7 +231,7 @@ pub(in crate::multiplayer) fn settle(
     if !finished.is_empty() {
         let collections = settle_collection_defs(state, &defs, now, finished.iter().cloned().collect())?;
         finished.extend(collections);
-        mark_pending_finished(state, &finished);
+        mark_pending_finished(state, &finished)?;
     }
     Ok(finished)
 }

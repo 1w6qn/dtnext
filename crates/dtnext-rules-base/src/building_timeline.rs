@@ -54,7 +54,7 @@ pub fn tick_elapsed(
         crate::recompute_char_scales_at(player, package, ts)?;
     }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);
-    crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
+    crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after)?;
     refresh_events(player, formulas, trading, ts, package)?;
     Ok(true)
 }

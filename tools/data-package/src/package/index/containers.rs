@@ -5,19 +5,15 @@ use dtnext_data::schema::{
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Field {
-    pub name: String,
-    pub slot: usize,
-    pub ty: String,
-}
+pub use dtnext_data::schema::FieldSpec as Field;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Schema {
     pub root: String,
     pub tables: HashMap<String, Vec<Field>>,
+    #[serde(default)]
     pub enums: HashMap<String, BTreeMap<String, i64>>,
 }
 
@@ -54,61 +50,17 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
     for path in paths {
         let name = path
             .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let text = std::fs::read_to_string(&path)?;
-        let json: serde_json::Value = dtnext_json::from_str(&text)
+            .and_then(|stem| stem.to_str())
+            .with_context(|| format!("invalid schema file name {}", path.display()))?;
+        let bytes = std::fs::read(&path).with_context(|| format!("read schema {}", path.display()))?;
+        let schema: Schema = dtnext_json::from_slice(&bytes)
             .with_context(|| format!("parse schema {}", path.display()))?;
-        let root = json
-            .get("root")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("schema {} has no root", path.display()))?
-            .to_string();
-        let mut tables = HashMap::new();
-        if let Some(obj) = json.get("tables").and_then(|v| v.as_object()) {
-            for (name, fields) in obj {
-                let mut list = Vec::new();
-                if let Some(arr) = fields.as_array() {
-                    for f in arr {
-                        let fname = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                        let ftype = f.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                        let slot = f.get("slot").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        if !fname.is_empty() && !ftype.is_empty() {
-                            list.push(Field {
-                                name: fname.to_string(),
-                                ty: ftype.to_string(),
-                                slot,
-                            });
-                        }
-                    }
-                }
-                tables.insert(name.clone(), list);
+        for (class, fields) in &schema.tables {
+            for field in fields {
+                field.validate(class).with_context(|| format!("schema {name}"))?;
             }
         }
-        let mut enums: HashMap<String, BTreeMap<String, i64>> = HashMap::new();
-        if let Some(obj) = json.get("enums").and_then(|v| v.as_object()) {
-            for (name, members) in obj {
-                let mut map = BTreeMap::new();
-                if let Some(members) = members.as_object() {
-                    for (member, value) in members {
-                        if let Some(v) = value.as_i64() {
-                            map.insert(member.clone(), v);
-                        }
-                    }
-                }
-                if !map.is_empty() {
-                    enums.insert(name.clone(), map);
-                }
-            }
-        }
-        out.insert(
-            name,
-            Schema {
-                root,
-                tables,
-                enums,
-            },
-        );
+        out.insert(name.to_owned(), schema);
     }
     Ok(out)
 }
@@ -195,20 +147,20 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         let Some(field_off) = field_pos(fbo, root_pos, field.slot) else {
             continue;
         };
-        let Some((len, base)) = read_vec(fbo, field_off) else {
-            continue;
-        };
-        if len > (fbo.len() - base) / 4 {
-            continue;
-        }
+        let (len, base) = read_vec(fbo, field_off)
+            .with_context(|| format!("invalid vector {}", field.name))?;
+        ensure!(len <= (fbo.len() - base) / 4, "truncated vector {}", field.name);
 
         let mut records = Vec::new();
         let mut key_kind = "utf8";
-        let fields = schema.tables.get(ty).map(Vec::as_slice).unwrap_or_default();
+        let fields = schema.tables.get(ty)
+            .with_context(|| format!("{} references missing schema class {ty}", field.name))?;
         let (dict_fields, candidates) = if is_dict {
-            let key = fields.iter().find(|f| f.name == "Key");
-            let value = fields.iter().find(|f| f.name == "Value");
-            (key.zip(value), Vec::new())
+            let key = fields.iter().find(|f| f.name == "Key")
+                .with_context(|| format!("{ty} has no Key"))?;
+            let value = fields.iter().find(|f| f.name == "Value")
+                .with_context(|| format!("{ty} has no Value"))?;
+            (Some((key, value)), Vec::new())
         } else {
             (None, record_key_fields(fields))
         };

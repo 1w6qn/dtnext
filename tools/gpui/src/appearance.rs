@@ -1,7 +1,8 @@
+use anyhow::{Context, Result, ensure};
 use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 use serde::Deserialize;
-use std::{fs, io::Read, path::Path};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -261,20 +262,13 @@ impl Appearance {
     }
 }
 
-pub(crate) fn load(repo: &Path) -> Appearance {
-    let read = || -> Option<Appearance> {
-        let mut bytes = Vec::new();
-        fs::File::open(repo.join("run/native-gpui/appearance.json"))
-            .ok()?
-            .take(256)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() >= 256 {
-            return None;
-        }
-        dtnext_json::from_slice(&bytes).ok()
-    };
-    read()
-        .filter(|t| !matches!(t, Appearance::Custom(c) if !c.valid()))
-        .unwrap_or_default()
+pub(crate) fn load(repo: &Path) -> Result<Appearance> {
+    let path = repo.join("run/native-gpui/appearance.json");
+    if !path.try_exists()? {
+        return Ok(Appearance::default());
+    }
+    let bytes = crate::backend::read_limit(&path, 255).context("无法读取主题配置")?;
+    let theme = dtnext_json::from_slice(&bytes).context("主题配置格式无效")?;
+    ensure!(!matches!(theme, Appearance::Custom(c) if !c.valid()), "自定义主题颜色或对比度无效");
+    Ok(theme)
 }

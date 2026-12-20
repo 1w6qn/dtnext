@@ -47,12 +47,12 @@ struct Seen {
 }
 
 impl Seen {
-    fn new(previous: Option<BTreeMap<String, BTreeSet<String>>>) -> Self {
-        Self {
+    fn load(previous: Option<&Value>) -> Result<Self, RuleError> {
+        Ok(Self {
             initialized: previous.is_some(),
-            current: previous.unwrap_or_default(),
+            current: previous.map(Deserialize::deserialize).transpose()?.unwrap_or_default(),
             ..Self::default()
-        }
+        })
     }
 
     fn take(&mut self, kind: &str, present: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -118,7 +118,7 @@ pub fn reward_notices(
     // 同分区早先的异步奖励仍由轮询投递，不能在本次写入中提前消费。
     let mut old = Seen::default();
     collect_unlocks(&mut previous.fork(), &mut old, package, shop, now, &mut Vec::new(), changed_part);
-    let mut seen = Seen::new(Deserialize::deserialize(&baseline).ok());
+    let mut seen = Seen::load(Some(&baseline))?;
     seen.excluded = old.current;
     let mut out = Vec::new();
     collect_unlocks(state, &mut seen, package, shop, now, &mut out, changed_part);
@@ -253,7 +253,7 @@ pub fn crisis_notices(
     };
     let mut old = Seen::default();
     collect_crisis_unlocks(&mut previous.fork(), crisis, &mut old, &mut Vec::new());
-    let mut seen = Seen::new(serde_json::from_value(baseline).ok());
+    let mut seen = Seen::load(Some(&baseline))?;
     seen.excluded = old.current;
     let mut out = Vec::new();
     collect_crisis_unlocks(state, crisis, &mut seen, &mut out);
@@ -272,7 +272,7 @@ pub fn refresh(
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
     let before = ext::ext_get(state, SEEN);
-    let mut seen = Seen::new(before.as_ref().and_then(|v| Deserialize::deserialize(v).ok()));
+    let mut seen = Seen::load(before.as_ref())?;
     let mut out = Vec::new();
 
     collect_unlocks(state, &mut seen, package, shop, now, &mut out, |_| true);

@@ -62,18 +62,15 @@ impl<'stage> DungeonStageEntry<'stage> {
 
     fn fill_defaults(&mut self) {
         for field in DungeonStageField::FIELDS {
-            if self.get(field).is_none() {
-                self.set(field, field.default_value(self.stage));
-            }
+            self.fields.entry(field.wire()).or_insert_with(|| Value::from(field.default_value(self.stage)));
         }
     }
 
-    pub fn get(&self, field: DungeonStageField) -> Option<i64> {
-        self.field_value(field)?.as_i64()
-    }
-
-    pub fn field_value(&self, field: DungeonStageField) -> Option<&Value> {
-        self.fields.get(field.wire())
+    pub fn get(&self, field: DungeonStageField) -> i64 {
+        match self.fields.get(field.wire()) {
+            Some(value) => value.as_i64().expect("validated stage counter"),
+            None => field.default_value(self.stage),
+        }
     }
 
     pub fn set(&mut self, field: DungeonStageField, value: i64) {
@@ -106,7 +103,7 @@ impl PlayerState {
     ) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", stage, field.wire()],
-            Val::from_json(&Value::from(value)),
+            Val::Int(value),
         )
     }
 
@@ -114,7 +111,7 @@ impl PlayerState {
     pub fn set_dungeon_stage_id(&mut self, stage: &str) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", stage, "stageId"],
-            Val::from_json(&Value::from(stage)),
+            Val::Raw(serde_json::to_vec(stage)?.into()),
         )
     }
 
@@ -123,29 +120,42 @@ impl PlayerState {
         &mut self,
         stage: &'stage str,
     ) -> Result<Option<DungeonStageEntry<'stage>>> {
-        match self.get(&["dungeon", "stages", stage]) {
-            Some(Value::Object(fields)) => Ok(Some(DungeonStageEntry { stage, fields })),
-            Some(_) => bail!("dungeon stage row must be an object"),
-            None => Ok(None),
+        let Some(&idx) = self.index.get("dungeon") else { return Ok(None) };
+        let tree = self.parts[idx].tree_ref()?;
+        let stages = match tree.get("stages") {
+            Some(Val::Obj(stages)) => stages,
+            Some(_) => bail!("dungeon.stages must be an object"),
+            None => return Ok(None),
+        };
+        let row = match stages.get(stage) {
+            Some(Val::Obj(row)) => row,
+            Some(_) => bail!("dungeon stage {stage} must be an object"),
+            None => return Ok(None),
+        };
+        let fields = row.to_map();
+        for field in DungeonStageField::FIELDS {
+            if fields.get(field.wire()).is_some_and(|value| !value.is_i64()) {
+                bail!("invalid dungeon counter {stage}.{}", field.wire());
+            }
         }
+        Ok(Some(DungeonStageEntry { stage, fields }))
     }
 
-    /// 只修复缺失或非法的数值，保留额外字段。
     pub fn dungeon_stage_entry_with_defaults<'stage>(
         &mut self,
         stage: &'stage str,
-    ) -> DungeonStageEntry<'stage> {
-        let Some(mut entry) = self.dungeon_stage_entry(stage).ok().flatten() else {
-            return DungeonStageEntry::new(stage);
+    ) -> Result<DungeonStageEntry<'stage>> {
+        let Some(mut entry) = self.dungeon_stage_entry(stage)? else {
+            return Ok(DungeonStageEntry::new(stage));
         };
         entry.fill_defaults();
-        entry
+        Ok(entry)
     }
 
     pub fn put_dungeon_stage_entry(&mut self, entry: DungeonStageEntry<'_>) -> Result<bool> {
         self.set_leaf(
             &["dungeon", "stages", entry.stage],
-            Val::from_json(&entry.into_wire()),
+            Val::from_json(&entry.into_wire())?,
         )
     }
 

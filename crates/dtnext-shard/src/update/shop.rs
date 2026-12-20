@@ -48,8 +48,8 @@ impl ShardWorker {
             // 已付款订单沿用同库收据事务。停售只限制新购，不阻止领取既有订单。
             let paid = match &command {
                 ShopPurchase::Cash { good_id } => Some((good_id, true)),
-                ShopPurchase::Gp { good_id } if !self.resources.shop.as_deref().is_some_and(
-                    |tables| dtnext_rules::shop_buy::gp_good_can_buy_without_payment(tables, good_id),
+                ShopPurchase::Gp { good_id } if !dtnext_rules::shop_buy::gp_good_can_buy_without_payment(
+                    &self.resources.shop, good_id,
                 ) => Some((good_id, false)),
                 _ => None,
             };
@@ -65,7 +65,7 @@ impl ShardWorker {
         {
             self.require_shop_release()?;
         }
-        let shop = self.resources.shop.clone().unwrap_or_default();
+        let shop = self.resources.shop.clone();
         let gacha = self.resources.gacha.clone();
         let voucher = self.resources.voucher.clone();
         let gacha_skin_seed = matches!(command, ShopPurchase::GachaSkin { .. }).then(rand::random);
@@ -96,8 +96,7 @@ impl ShardWorker {
         self.require_shop_release().inspect_err(|_| {
             tracing::warn!(phase = "release_identity", "template shop purchase rejected");
         })?;
-        let tables = self.resources.template_shop.clone()
-            .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
+        let tables = self.resources.template_shop.clone();
         self.commit_update(uid, now, operation, project, |player, package| {
             Ok(dtnext_rules::purchase_template_shop_good(player, package, &tables, now, &command)?)
         })

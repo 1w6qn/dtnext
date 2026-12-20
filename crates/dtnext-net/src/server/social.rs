@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::bindings::PlayerResponse;
@@ -21,7 +22,6 @@ pub(crate) async fn send_clue(
         state,
         uid,
         clock,
-        endpoint,
         ..
     } = ctx;
     let now = clock.server_time_seconds();
@@ -45,7 +45,7 @@ pub(crate) async fn send_clue(
         tracing::warn!(uid, "clue committed to durable outbox; delivery deferred");
     }
     json_status(
-        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        StatusCode::ACCEPTED,
         dtnext_contract::response::send_clue_body(&value.delta),
     )
 }
@@ -58,7 +58,6 @@ pub(crate) async fn send_clue_auto(
         state,
         uid,
         clock,
-        endpoint,
         ..
     } = ctx;
     let now = clock.server_time_seconds();
@@ -89,7 +88,7 @@ pub(crate) async fn send_clue_auto(
         tracing::warn!(uid, "automatic clue delivery deferred");
     }
     json_status(
-        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        StatusCode::ACCEPTED,
         dtnext_contract::response::send_clue_auto_body(&value.delta),
     )
 }
@@ -102,7 +101,6 @@ pub(crate) async fn start_info_share(
         state,
         uid,
         clock,
-        endpoint,
         ..
     } = ctx;
     let now = clock.server_time_seconds();
@@ -120,7 +118,7 @@ pub(crate) async fn start_info_share(
         Err(response) => return response,
     };
     json_status(
-        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        StatusCode::ACCEPTED,
         dtnext_contract::response::start_info_share_body(&value.delta),
     )
 }
@@ -132,10 +130,20 @@ pub(crate) async fn get_clue_friend_list(
     let PostContext {
         state, uid, clock, ..
     } = ctx;
-    let profiles = social_friend_profiles(&state, &uid, clock.server_time_seconds()).await;
-    let result: Vec<serde_json::Value> = profiles.iter().map(clue_friend_entry).collect();
+    let ids = social_friend_ids(&state, &uid);
+    let profiles = match social_profiles(&state, clock.server_time_seconds(), ids.iter().map(String::as_str)).await {
+        Ok(profiles) => profiles,
+        Err(response) => return response,
+    };
+    let mut result = Vec::with_capacity(profiles.len());
+    for bytes in profiles {
+        let Ok(profile) = dtnext_json::from_slice(&bytes) else {
+            return service_unavailable();
+        };
+        result.push(clue_friend_entry(&profile));
+    }
     json_ok(dtnext_contract::response::get_clue_friend_list_body(
-        &serialize_or_empty_array(&result),
+        serde_json::Value::Array(result).to_string().as_bytes(),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -152,7 +160,7 @@ pub(crate) async fn get_info_share_reward(
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    let visitors = building_visitor_records(&snapshot, "sharing");
+    let visitors = building_visitor_records(&snapshot.sharing);
     // 名片读取在提交奖励前完成，读取故障不会吞掉一次性领奖的访客展示。
     let profiles = match building_visitor_profiles(&state, now, &visitors).await {
         Ok(profiles) => profiles,
@@ -164,27 +172,21 @@ pub(crate) async fn get_info_share_reward(
         profiles
             .iter()
             .map(|(profile, ts)| {
-                let alias = profile["uid"].as_str().and_then(|visitor| {
-                    friends
-                        .iter()
-                        .find(|friend| friend.uid == visitor && !friend.alias.is_empty())
-                        .map(|friend| friend.alias.as_str())
-                });
+                let alias = friends
+                    .iter()
+                    .find(|friend| friend.uid == profile.uid && !friend.alias.is_empty())
+                    .map(|friend| friend.alias.as_str());
                 info_share_visitor_entry(profile, *ts, alias)
             })
             .collect::<Vec<_>>()
     });
-    let list = serialize_or_empty_array(&list);
-    let share = snapshot
-        .get("share")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
+    let list = serde_json::Value::Array(list).to_string();
     let value = match social_command(
         &state,
         &uid,
         now,
         "shareReward",
-        serde_json::json!({"share":share}),
+        serde_json::json!({"share":snapshot.share}),
         true,
     )
     .await
@@ -192,12 +194,11 @@ pub(crate) async fn get_info_share_reward(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let claimed = value.data
-        .get("claimed")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+    let Some(claimed) = value.data["claimed"].as_bool() else {
+        return service_unavailable();
+    };
     json_ok(dtnext_contract::response::get_info_share_reward_body(
-        if claimed { &list } else { b"[]" },
+        if claimed { list.as_bytes() } else { b"[]" },
         &value.delta,
     ))
 }
@@ -214,7 +215,7 @@ pub(crate) async fn get_info_share_visitors_num(
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    let num = building_visitors(&snapshot, "sharing").count() as i64;
+    let num = snapshot.sharing.len() as i64;
     json_ok(dtnext_contract::response::get_info_share_visitors_num_body(
         num,
         dtnext_contract::encode::EMPTY_DELTA,
@@ -233,7 +234,7 @@ pub(crate) async fn get_recent_visitors(
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    let records = building_visitor_records(&snapshot, "recent");
+    let records = building_visitor_records(&snapshot.recent);
     let profiles = match building_visitor_profiles(&state, now, &records).await {
         Ok(profiles) => profiles,
         Err(response) => return response,
@@ -243,7 +244,7 @@ pub(crate) async fn get_recent_visitors(
         .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
         .collect();
     json_ok(dtnext_contract::response::get_recent_visitors_body(
-        &serialize_or_empty_array(&visitors),
+        serde_json::Value::Array(visitors).to_string().as_bytes(),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -294,7 +295,7 @@ pub(crate) async fn visit_building(
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    let records = building_visitor_records(&visitors, "recent");
+    let records = building_visitor_records(&visitors.recent);
     let profiles = match building_visitor_profiles(&state, now, &records).await {
         Ok(profiles) => profiles,
         Err(response) => return response,
@@ -303,15 +304,14 @@ pub(crate) async fn visit_building(
         .iter()
         .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
         .collect();
-    let share = visitors["share"].as_i64().unwrap_or(0);
-    let previous_share_visit = visitors["sharing"][uid.as_str()].as_i64().unwrap_or(0);
+    let previous_share_visit = visitors.sharing.get(&uid).copied().unwrap_or(0);
     let value = match social_command(
         &state,
         &uid,
         now,
         "visit",
         serde_json::json!({
-            "target": req.friend_id, "share": share, "previousShareVisit": previous_share_visit,
+            "target": req.friend_id, "share": visitors.share, "previousShareVisit": previous_share_visit,
         }),
         true,
     )
@@ -323,21 +323,20 @@ pub(crate) async fn visit_building(
     if social_drain(&state, &uid, now).await.is_err() {
         tracing::warn!(uid, "visit receipt delivery deferred");
     }
-    let awarded = value.data["awarded"].as_i64().unwrap_or(0);
+    let Some(awarded) = value.data["awarded"].as_i64() else {
+        return service_unavailable();
+    };
     let rewards = if awarded > 0 {
-        serde_json::to_vec(
-            &serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]),
-        )
-        .unwrap_or_else(|_| b"[]".to_vec())
+        serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]).to_string()
     } else {
-        b"[]".to_vec()
+        "[]".to_owned()
     };
     json_status(
-        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        StatusCode::ACCEPTED,
         dtnext_contract::response::visit_building_body(
             &snapshot,
-            &serialize_or_empty_array(&visitor_list),
-            &rewards,
+            serde_json::Value::Array(visitor_list).to_string().as_bytes(),
+            rewards.as_bytes(),
             0,
             &value.delta,
         ),
@@ -380,35 +379,45 @@ pub(crate) async fn send_emoji(
     if social_drain(&state, &uid, now).await.is_err() {
         tracing::warn!(uid, "board emoji delivery deferred");
     }
-    let next = value.data["nextTs"].as_i64().unwrap_or(now);
+    let Some(next) = value.data["nextTs"].as_i64() else {
+        return service_unavailable();
+    };
     json_status(
         StatusCode::ACCEPTED,
         dtnext_contract::response::send_emoji_body(next, &value.delta),
     )
 }
 
+struct ProfileList<'a> {
+    ids: Vec<&'a str>,
+    encoded_ids: Vec<u8>,
+    profiles: Vec<u8>,
+}
+
 async fn profile_list<'a>(
     ctx: &PostContext<'_>,
     ids: &'a [String],
-) -> Result<(Vec<&'a str>, Vec<u8>), PlayerResponse> {
+) -> Result<ProfileList<'a>, PlayerResponse> {
     let rows = social_profiles_for(&ctx.state, &ctx.uid, ctx.clock, ids, Arc::default(), None).await?;
     let profiles = encode_json_array_from_fragments(&rows);
-    Ok((rows.into_iter().map(|(uid, _)| uid).collect(), profiles))
+    let ids = rows.into_iter().map(|(uid, _)| uid).collect::<Vec<_>>();
+    let encoded_ids = serde_json::to_vec(&ids).map_err(|_| service_unavailable())?;
+    Ok(ProfileList { ids, encoded_ids, profiles })
 }
 
 pub(crate) async fn get_friend_list(
     ctx: PostContext<'_>,
     req: request::GetFriendListRequest,
 ) -> PlayerResponse {
-    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+    let list = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
         Ok(list) => list,
         Err(response) => return response,
     };
     // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
     // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
-    let aliases = ctx.state.social.read(|social| {
+    let Ok(aliases) = ctx.state.social.read(|social| {
         let friends = social.friends(&ctx.uid);
-        let aliases = id_list
+        let aliases = list.ids
             .iter()
             .map(|&id| {
                 friends
@@ -418,12 +427,14 @@ pub(crate) async fn get_friend_list(
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
-        serialize_or_empty_array(&aliases)
-    });
+        serde_json::to_vec(&aliases)
+    }) else {
+        return service_unavailable();
+    };
     json_ok(dtnext_contract::response::get_friend_list_body(
-        &profiles,
+        &list.profiles,
         &aliases,
-        &serialize_or_empty_array(&id_list),
+        &list.encoded_ids,
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -442,18 +453,20 @@ pub(crate) async fn get_friend_and_request_send_list(
     }
 
     // 客户端响应类不继承 PlayerDeltaResponse，不能附加增量。
-    let (friends_list, request_send_id_list) = state.social.read(|social| {
+    let (Ok(friends_list), request_send_id_list) = state.social.read(|social| {
         let friends_list = social
             .friends(&uid)
             .iter()
             .map(|friend| Friend { uid: &friend.uid, alias: &friend.alias })
             .collect::<Vec<_>>();
-        (serialize_or_empty_array(&friends_list), social.sent_request_targets(&uid))
-    });
+        (serde_json::to_vec(&friends_list), social.sent_request_targets(&uid))
+    }) else {
+        return service_unavailable();
+    };
     json_ok(
         dtnext_contract::response::get_friend_and_request_send_list_body(
             &friends_list,
-            &serialize_or_empty_array(&request_send_id_list),
+            serde_json::Value::from(request_send_id_list).to_string().as_bytes(),
         ),
     )
 }
@@ -462,13 +475,13 @@ pub(crate) async fn get_friend_request_list(
     ctx: PostContext<'_>,
     req: request::GetFriendRequestListRequest,
 ) -> PlayerResponse {
-    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+    let list = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
         Ok(list) => list,
         Err(response) => return response,
     };
     json_ok(dtnext_contract::response::get_friend_request_list_body(
-        &profiles,
-        &serialize_or_empty_array(&id_list),
+        &list.profiles,
+        &list.encoded_ids,
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -554,7 +567,7 @@ pub(crate) async fn set_star_friend_list(
     friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
         dtnext_contract::response::set_star_friend_list_body(
             b"0",
-            &serialize_or_empty_array(&outcome.stars),
+            serde_json::Value::from(outcome.stars).to_string().as_bytes(),
             dtnext_contract::encode::EMPTY_DELTA,
         )
     })
@@ -565,20 +578,20 @@ pub(crate) async fn search_player(
     ctx: PostContext<'_>,
     req: request::SearchPlayerRequest,
 ) -> PlayerResponse {
-    let (id_list, profiles) = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
+    let list = match profile_list(&ctx, req.id_list.as_deref().unwrap_or_default()).await {
         Ok(list) => list,
         Err(response) => return response,
     };
     let statuses = ctx.state.social.read(|social| {
-        id_list
+        list.ids
             .iter()
             .map(|other| social.friend_status(&ctx.uid, other))
             .collect::<Vec<_>>()
     });
     json_ok(dtnext_contract::response::search_player_body(
-        &profiles,
-        &serialize_or_empty_array(&statuses),
-        &serialize_or_empty_array(&id_list),
+        &list.profiles,
+        serde_json::Value::from(statuses).to_string().as_bytes(),
+        &list.encoded_ids,
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -622,11 +635,14 @@ pub(crate) async fn get_sort_list_info(
                     Err(response) => return response,
                 };
                 let level = ["level".to_string()];
-                profiles
-                    .iter()
-                    .filter_map(|(_, bytes)| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
-                    .map(|profile| profile_pick(&profile, &level))
-                    .collect()
+                let mut result = Vec::with_capacity(profiles.len());
+                for (id, bytes) in profiles {
+                    let Ok(profile) = dtnext_json::from_slice(&bytes) else {
+                        return service_unavailable();
+                    };
+                    result.push(profile_pick(id, &profile, &level));
+                }
+                result
             }
         }
         1 => {
@@ -642,22 +658,21 @@ pub(crate) async fn get_sort_list_info(
                 .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
                 .filter(|activity| state.router.is_multiplay_v3(activity))
                 .collect();
-            profiles
-                .iter()
-                .filter_map(|(_, bytes)| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
-                .map(|mut profile| {
-                    project_multiplay_presence(&state, &mut profile, &multiplay_activities, now);
-                    let arkhub_key = "activity.ARK_HUB.act1arkhub";
-                    if sort_keys.iter().any(|key| key == arkhub_key) {
-                        if let Some(uid) = profile["uid"].as_str() {
-                            let presence = state.arkhub.battle_expire(uid, now);
-                            profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
-                                dtnext_rules::social_sort::battle_presence(presence);
-                        }
-                    }
-                    profile_pick(&profile, &sort_keys)
-                })
-                .collect()
+            let arkhub = sort_keys.iter().any(|key| key == "activity.ARK_HUB.act1arkhub");
+            let mut result = Vec::with_capacity(profiles.len());
+            for (id, bytes) in profiles {
+                let Ok(mut profile) = dtnext_json::from_slice(&bytes) else {
+                    return service_unavailable();
+                };
+                project_multiplay_presence(&state, id, &mut profile, &multiplay_activities, now);
+                if arkhub {
+                    let presence = state.arkhub.battle_expire(id, now);
+                    profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
+                        dtnext_rules::social_sort::battle_presence(presence);
+                }
+                result.push(profile_pick(id, &profile, &sort_keys));
+            }
+            result
         }
         2 => {
             let ids = state.social.read(|social| social.requests(&uid));
@@ -665,23 +680,22 @@ pub(crate) async fn get_sort_list_info(
                 .into_iter()
                 .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
                 .collect();
-            let mut profiles = match social_profiles_for(&state, &uid, clock, &ids, sort_keys.into(), None).await {
+            let profiles = match social_profiles_for(&state, &uid, clock, &ids, sort_keys.into(), None).await {
                 Ok(profiles) => profiles,
                 Err(response) => return response,
             };
-            profiles.retain(|(_, bytes)| serde_json::from_slice::<&serde_json::value::RawValue>(bytes).is_ok());
             return sort_list_reply(&state, &uid, &encode_json_array_from_fragments(&profiles));
         }
         _ => return social_bad_request("未知社交排序类型"),
     };
-    sort_list_reply(&state, &uid, &serialize_or_empty_array(&result))
+    sort_list_reply(&state, &uid, serde_json::Value::Array(result).to_string().as_bytes())
 }
 
 fn sort_list_reply(state: &ServerState, uid: &str, result: &[u8]) -> PlayerResponse {
     let stars = state.social.read(|social| social.stars(uid));
     json_ok(dtnext_contract::response::get_sort_list_info_body(
         result,
-        &serialize_or_empty_array(&stars),
+        serde_json::Value::from(stars).to_string().as_bytes(),
         dtnext_contract::encode::EMPTY_DELTA,
     ))
 }
@@ -914,11 +928,19 @@ pub(super) async fn social_reconcile(state: &ServerState, uid: &str, now: i64) {
         tracing::warn!(uid, "social outbox delivery deferred");
     }
 }
+
+#[derive(serde::Deserialize)]
+struct BuildingVisitors {
+    share: i64,
+    recent: BTreeMap<String, i64>,
+    sharing: BTreeMap<String, i64>,
+}
+
 async fn building_visitor_snapshot(
     state: &ServerState,
     uid: &str,
     now: i64,
-) -> Result<serde_json::Value, PlayerResponse> {
+) -> Result<BuildingVisitors, PlayerResponse> {
     let value = social_command(
         state,
         uid,
@@ -928,31 +950,33 @@ async fn building_visitor_snapshot(
         false,
     )
     .await?;
-    value.data.is_object()
-        .then_some(value.data)
-        .ok_or_else(service_unavailable)
+    serde_json::from_value(value.data).map_err(|_| service_unavailable())
 }
 
-fn building_visitors<'a>(snapshot: &'a serde_json::Value, key: &str) -> impl Iterator<Item = (&'a str, i64)> {
-    snapshot
-        .get(key)
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(uid, ts)| Some((uid.as_str(), ts.as_i64()?)))
-}
-
-fn building_visitor_records<'a>(snapshot: &'a serde_json::Value, key: &str) -> Vec<(&'a str, i64)> {
-    let mut records: Vec<_> = building_visitors(snapshot, key).collect();
+fn building_visitor_records(visitors: &BTreeMap<String, i64>) -> Vec<(&str, i64)> {
+    let mut records: Vec<_> = visitors.iter().map(|(uid, &ts)| (uid.as_str(), ts)).collect();
     records.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     records
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildingCard {
+    uid: String,
+    nick_name: String,
+    nick_number: String,
+    level: i64,
+    secretary: String,
+    secretary_skin_id: String,
+    secretary_skin_sp: bool,
+    avatar: serde_json::Value,
 }
 
 async fn building_visitor_profiles(
     state: &ServerState,
     now: i64,
     visitors: &[(&str, i64)],
-) -> Result<Vec<(serde_json::Value, i64)>, PlayerResponse> {
+) -> Result<Vec<(BuildingCard, i64)>, PlayerResponse> {
     let profiles = social_profiles(state, now, visitors.iter().map(|(uid, _)| *uid)).await?;
     profiles
         .into_iter()
@@ -1012,18 +1036,10 @@ fn encode_json_array_from_fragments(items: &[(&str, Bytes)]) -> Vec<u8> {
         if index > 0 {
             out.push(b',');
         }
-        if item.is_empty() {
-            out.extend_from_slice(b"null");
-        } else {
-            out.extend_from_slice(item);
-        }
+        out.extend_from_slice(item);
     }
     out.push(b']');
     out
-}
-
-fn serialize_or_empty_array<T: serde::Serialize>(value: &T) -> Vec<u8> {
-    serde_json::to_vec(value).unwrap_or_else(|_| b"[]".to_vec())
 }
 
 /// 社交业务拒绝（缺参/重复申请/冷却）：400 + 动态文案，线上 code 仍是 BAD_REQUEST。
@@ -1038,41 +1054,9 @@ fn social_friend_ids(state: &ServerState, uid: &str) -> Vec<String> {
     state.social.read(|social| social.friend_ids(uid))
 }
 
-async fn social_friend_profiles(state: &ServerState, uid: &str, now: i64) -> Vec<serde_json::Value> {
-    let ids = social_friend_ids(state, uid);
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    let Ok(raw) = social_profiles(state, now, ids.iter().map(String::as_str)).await else {
-        return Vec::new();
-    };
-    raw.into_iter()
-        .filter_map(|bytes| dtnext_json::from_slice(&bytes).ok())
-        .collect()
-}
-
-fn profile_text<'a>(profile: &'a serde_json::Value, key: &str) -> &'a str {
-    profile
-        .get(key)
-        .and_then(|value| value.as_str())
-        .unwrap_or("")
-}
-
-fn profile_i64(profile: &serde_json::Value, key: &str) -> i64 {
-    profile
-        .get(key)
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0)
-}
-fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
+fn profile_pick(uid: &str, profile: &serde_json::Value, keys: &[String]) -> serde_json::Value {
     let mut out = serde_json::Map::new();
-    out.insert(
-        "uid".to_string(),
-        profile
-            .get("uid")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-    );
+    out.insert("uid".to_string(), uid.into());
     for key in keys {
         if key.starts_with("activity.") {
             let parts: Vec<_> = key.split('.').collect();
@@ -1106,15 +1090,13 @@ fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Val
 
 fn project_multiplay_presence(
     state: &ServerState,
+    uid: &str,
     profile: &mut serde_json::Value,
     activities: &[&str],
     now: i64,
 ) {
     let gateway = &state.multiplay_v3;
     for activity in activities {
-        let Some(uid) = profile["uid"].as_str() else {
-            return;
-        };
         let remaining = gateway.room_presence(uid, activity);
         profile["activity"]["MULTIPLAY_V3"][*activity] = serde_json::json!({
             "inBattle": remaining.is_some(),
@@ -1123,47 +1105,43 @@ fn project_multiplay_presence(
     }
 }
 
-/// getClueFriendList 的线索好友条目。
-fn clue_friend_entry(profile: &serde_json::Value) -> serde_json::Value {
+fn clue_friend_entry(profile: &BuildingCard) -> serde_json::Value {
     serde_json::json!({
-        "uid": profile_text(profile, "uid"),
-        "nickName": profile_text(profile, "nickName"),
-        "nickNumber": profile_text(profile, "nickNumber"),
-        "level": profile_i64(profile, "level"),
+        "uid": profile.uid,
+        "nickName": profile.nick_name,
+        "nickNumber": profile.nick_number,
+        "level": profile.level,
     })
 }
 
-/// getRecentVisitors 的访客条目。
-fn recent_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json::Value {
+fn recent_visitor_entry(profile: &BuildingCard, ts: i64) -> serde_json::Value {
     serde_json::json!({
-        "uid": profile_text(profile, "uid"),
-        "nickName": profile_text(profile, "nickName"),
-        "nickNumber": profile_text(profile, "nickNumber"),
-        "secretary": profile_text(profile, "secretary"),
-        "secretarySkinId": profile_text(profile, "secretarySkinId"),
-        "level": profile_i64(profile, "level"),
+        "uid": profile.uid,
+        "nickName": profile.nick_name,
+        "nickNumber": profile.nick_number,
+        "secretary": profile.secretary,
+        "secretarySkinId": profile.secretary_skin_id,
+        "level": profile.level,
         "ts": ts,
     })
 }
 
-/// getInfoShareReward 的 VisitorInfo 条目；头像与秘书沿用真实名片，时间来自访问事实。
 fn info_share_visitor_entry(
-    profile: &serde_json::Value,
+    profile: &BuildingCard,
     ts: i64,
     alias: Option<&str>,
 ) -> serde_json::Value {
-    let secretary = profile_text(profile, "secretary");
     serde_json::json!({
-        "uid": profile_text(profile, "uid"),
-        "nickName": profile_text(profile, "nickName"),
-        "nickNumber": profile_text(profile, "nickNumber"),
-        "level": profile_i64(profile, "level"),
+        "uid": profile.uid,
+        "nickName": profile.nick_name,
+        "nickNumber": profile.nick_number,
+        "level": profile.level,
         "alias": alias,
         "ts": ts,
-        "avatar": profile.get("avatar"),
-        "secretary": secretary,
-        "secretarySkinId": profile_text(profile, "secretarySkinId"),
-        "secretarySkinSp": profile.get("secretarySkinSp").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        "avatar": profile.avatar,
+        "secretary": profile.secretary,
+        "secretarySkinId": profile.secretary_skin_id,
+        "secretarySkinSp": profile.secretary_skin_sp,
     })
 }
 

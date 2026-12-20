@@ -59,23 +59,22 @@ impl TemplateShopTables {
         let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) else {
             return Ok(Self::default());
         };
-        let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
+        let entries = dtnext_json::from_slice(bytes).map_err(|err| {
             RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
         })?;
-        Ok(Self::from_value(&raw))
+        Ok(Self::from_entries(entries))
     }
 
-    pub fn from_value(raw: &Value) -> Self {
+    fn from_entries(entries: serde_json::Map<String, Value>) -> Self {
         let mut shops = act13side::builtin_shops();
         act44side::add_fallbacks(&mut shops);
         shops.insert(mainss::EP15_SHOP.to_owned(), mainss::ep15_catalog());
-        if let Some(entries) = raw.as_object() {
-            for (shop_id, entry) in entries {
-                if entry.is_null() && shops.contains_key(shop_id) {
-                    continue;
-                }
-                shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
+        for (shop_id, entry) in entries {
+            if entry.is_null() && shops.contains_key(&shop_id) {
+                continue;
             }
+            let shop = normalize_shop(&shop_id, &entry);
+            shops.insert(shop_id, shop);
         }
         for shop_id in [act13d5::ORIGINAL_SHOP, act13d5::RERUN_SHOP] {
             shops
@@ -243,7 +242,7 @@ impl TemplateShopTables {
 
 impl Default for TemplateShopTables {
     fn default() -> Self {
-        Self::from_value(&Value::Null)
+        Self::from_entries(serde_json::Map::new())
     }
 }
 

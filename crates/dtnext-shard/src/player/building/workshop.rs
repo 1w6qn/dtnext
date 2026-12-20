@@ -6,7 +6,7 @@ use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
 
 impl PlayerWorker {
     /// 加工结果直接投影已结算的主产物、副产物和心情返还，不重新计算或发放。
-    pub(crate) fn workshop_synthesis_reply(&mut self, outcome: &SynthesisOutcome) -> ShardReply {
+    pub(crate) fn workshop_synthesis_reply(&mut self, outcome: &SynthesisOutcome) -> ShardResult {
         tracing::info!(
             item = outcome.item_id.as_deref(),
             applied = outcome.applied,
@@ -14,8 +14,7 @@ impl PlayerWorker {
         );
         let bundle = |id: &str, count| serde_json::json!({"type": 3, "id": id, "count": count});
         let results = match outcome.item_id.as_deref() {
-            Some(id) if outcome.gained > 0 => serde_json::to_vec(&bundle(id, outcome.gained))
-                .unwrap_or_else(|_| b"null".to_vec()),
+            Some(id) if outcome.gained > 0 => serde_json::to_vec(&bundle(id, outcome.gained))?,
             _ => b"null".to_vec(),
         };
         let additional: Vec<_> = outcome
@@ -24,14 +23,14 @@ impl PlayerWorker {
             .filter(|(_, count)| *count > 0)
             .map(|(id, count)| bundle(id, *count))
             .collect();
-        let additional = serde_json::to_vec(&additional).unwrap_or_else(|_| b"[]".to_vec());
+        let additional = serde_json::to_vec(&additional)?;
         let part = self.take_delta_part();
-        ShardReply::plain(response::workshop_synthesis_body(
+        Ok(ShardReply::plain(response::workshop_synthesis_body(
             &results,
             &additional,
             outcome.ap_restore,
             part.as_bytes(),
-        ))
+        )))
     }
 
     pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
@@ -69,8 +68,7 @@ impl PlayerWorker {
                 "type": 3,
                 "id": outcome.product_id,
                 "count": outcome.product_count,
-            }))
-            .unwrap_or_else(|_| b"null".to_vec())
+            }))?
         } else {
             b"null".to_vec()
         };

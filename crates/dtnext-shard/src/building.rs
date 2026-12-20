@@ -49,10 +49,10 @@ pub(super) fn apply_workshop(
     dtnext_rules::workshop_synth::enable_workshop_bonus_decode(state, now)?;
     dtnext_rules::workshop::apply_workshop_projection(state, package)?;
     if outcome.gained > 0 {
-        let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, outcome.gained);
+        dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, outcome.gained)?;
     }
     if !plan.bonus.is_empty() {
-        let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
+        dtnext_rules::mission_on_workshop_ex_bonus(state, package)?;
     }
     if plan.applied > 0 {
         dtnext_rules::medal_progress::settle_counter_medals(

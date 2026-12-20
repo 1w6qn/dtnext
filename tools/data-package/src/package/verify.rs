@@ -437,12 +437,7 @@ fn inspect_indexes(root: &Path, table: &PackageTable, size: usize, out: &mut Rep
 
 fn inspect_schema(root: &Path, manifest: &PackageManifest, out: &mut Report) {
     let file = manifest.schema_file();
-    let required = manifest.schema.is_some()
-        || manifest
-            .tables
-            .iter()
-            .any(|t| t.indexes.iter().flatten().next().is_some());
-    if !required && !root.join(file).exists() {
+    if !manifest.requires_schema() && !root.join(file).exists() {
         out.data["schema"] = json!({"status":"absent"});
         return;
     }
@@ -478,8 +473,7 @@ fn inspect_schema(root: &Path, manifest: &PackageManifest, out: &mut Report) {
             true,
         );
     }
-    if required
-        && classes == 0
+    if classes == 0
         && manifest
             .tables
             .iter()

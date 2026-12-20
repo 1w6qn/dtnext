@@ -136,7 +136,7 @@ impl ShardWorker {
                 let pushes = dtnext_rules::rlv2::choose_initial_relic(
                     &mut player.player, &rogue_context(package), now, select,
                 )?;
-                let pushes = rlv2_optional_push_bytes(&pushes);
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
                 let changed = player.player.version() != before;
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_choose_initial_relic_body(
@@ -189,7 +189,7 @@ impl ShardWorker {
                 let version = player.player.version();
                 let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, &rogue_context(package), now)?;
                 let changed = player.player.version() != version;
-                let push_bytes = rlv2_optional_push_bytes(&pushes);
+                let push_bytes = rlv2_optional_push_bytes(&pushes)?;
                 let part = player.take_delta_part();
                 Ok((
                     changed,
@@ -217,7 +217,7 @@ impl ShardWorker {
                 )?;
                 tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
                 let part = player.take_delta_part();
-                let battle_id_bytes = serde_json::to_vec(&battle_id).unwrap_or_default();
+                let battle_id_bytes = serde_json::to_vec(&battle_id)?;
                 Ok((true, ShardReply::plain(response::rlv2_move_and_battle_start_body(None,
                     &battle_id_bytes, part.as_bytes(),
                 ))))
@@ -254,7 +254,7 @@ impl ShardWorker {
                 before.record(&mut worker.player, &package.content_hash, now, Action::EnterBattle, Some(stage_id))?;
                 let part = worker.take_delta_part();
                 let battle_id_bytes =
-                    serde_json::to_vec(&battle_id).unwrap_or_else(|_| b"\"\"".to_vec());
+                    serde_json::to_vec(&battle_id)?;
                 Ok(ShardReply::plain(response::rlv2_move_and_battle_start_body(None,
                     &battle_id_bytes,
                     part.as_bytes(),
@@ -288,7 +288,7 @@ impl ShardWorker {
                 );
                 let part = player.take_delta_part();
                 let reply = ShardReply::plain(response::rlv2_battle_finish_body(
-                    &rlv2_push_bytes(&finish.push_messages), part.as_bytes(),
+                    &serde_json::to_vec(&finish.push_messages)?, part.as_bytes(),
                 ));
                 attach_transition_pushes(reply, snapshot, &mut player.player, package)
             },
@@ -311,7 +311,7 @@ impl ShardWorker {
                 tracing::info!(index, sub, "rlv2 chooseBattleReward");
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_choose_battle_reward_body(
-                    &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
                 ))))
             },
         )
@@ -327,7 +327,7 @@ impl ShardWorker {
                 tracing::info!("rlv2 finishBattleReward");
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_finish_battle_reward_body(
-                    &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
                 ))))
             },
         )
@@ -363,7 +363,7 @@ impl ShardWorker {
                 let items = serde_json::to_vec(&outcome.items)?;
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_select_choice_body(
-                    &rlv2_push_bytes(&outcome.push_messages), &items, part.as_bytes(),
+                    &serde_json::to_vec(&outcome.push_messages)?, &items, part.as_bytes(),
                 ))))
             },
         )
@@ -396,7 +396,7 @@ impl ShardWorker {
                 let outcome = dtnext_rules::rlv2::use_totem(
                     &mut player.player, package, now, totem_index, node_index,
                 )?;
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
                 let targets = serde_json::to_vec(&outcome.targets)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply::plain(response::rlv2_use_totem_body(
@@ -438,8 +438,8 @@ impl ShardWorker {
                     &mut player.player, &rogue_context(package), now, ticket_index, option_id,
                 )?;
                 tracing::info!(ticket_index, option_id, changed = outcome.changed, "rlv2 recruitChar");
-                let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
+                let chars = serde_json::to_vec(&outcome.chars)?;
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
                 let part = player.take_delta_part();
                 Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
             },
@@ -504,8 +504,8 @@ impl ShardWorker {
                 let outcome = dtnext_rules::rlv2::recruit_assist_char(
                     &mut player.player, &rogue_context(package), now, ticket_index, profession, assist_uid, assist_char_id,
                 )?;
-                let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
+                let chars = serde_json::to_vec(&outcome.chars)?;
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
                 let part = player.take_delta_part();
                 Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_assist_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
             },
@@ -551,7 +551,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_DICE_CHOICE, Action::Dice, Some(choice),
             |player, package| {
                 let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, &rogue_context(package), now, choice)?;
-                let pushes = rlv2_optional_push_bytes(&pushes);
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
                 tracing::info!(choice, "rlv2 diceChoice");
                 let part = player.take_delta_part();
                 Ok((true, ShardReply::plain(response::rlv2_dice_choice_body(pushes.as_deref(), part.as_bytes()))))
@@ -576,11 +576,11 @@ impl ShardWorker {
                 if !outcome.sp_operator_info.is_empty() {
                     outer["spOperatorInfo"] = serde_json::Value::Array(outcome.sp_operator_info);
                 }
-                let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
-                let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
+                let game_bytes = serde_json::to_vec(&outcome.game)?;
+                let outer_bytes = serde_json::to_vec(&outer)?;
                 let push = dtnext_rules::rlv2::newly_unlocked_challenge(
                     &outcome.theme, &outer_before, &outcome.outer,
-                ).map(|event| rlv2_push_bytes(&[event]));
+                ).map(|event| serde_json::to_vec(&[event])).transpose()?;
                 let forced: [&[&str]; 2] = [
                     &["rlv2", "current"],
                     &["rlv2", "outer", outcome.theme.as_str()],
@@ -610,7 +610,7 @@ impl ShardWorker {
                 tracing::info!(buy = buy.len(), recycle = recycle.len(), leave, changed, "rlv2 shopAction");
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply::plain(response::rlv2_shop_action_body(
-                    &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
                 ))))
             },
         )
@@ -792,7 +792,7 @@ impl ShardWorker {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理先行一步"))?;
             let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
             let pushes = dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave)?;
-            let pushes = rlv2_optional_push_bytes(&pushes);
+            let pushes = rlv2_optional_push_bytes(&pushes)?;
             let part = player.take_delta_part();
             attach_transition_pushes(ShardReply::plain(response::rlv2_expedition_choice_body(1, part.as_bytes(), pushes.as_deref())), snapshot, &mut player.player, package)
         })
@@ -850,7 +850,7 @@ impl ShardWorker {
                 ),
             };
             let pushes = result?;
-            let pushes = rlv2_optional_push_bytes(&pushes);
+            let pushes = rlv2_optional_push_bytes(&pushes)?;
             let delta = staged.take_delta_part();
             attach_transition_pushes(ShardReply::plain(encode(pushes.as_deref(), delta.as_bytes())), snapshot, &mut staged.player, package)
         })
@@ -940,7 +940,7 @@ impl ShardWorker {
                 let items = dtnext_rules::rlv2::claim_samples(&mut player.player, &rogue_context(pkg), now, theme, rewards)?;
                 let changed = version != player.player.version();
                 let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_claim_samples_body(&rlv2_push_bytes(&items), part.as_bytes()))))
+                Ok((changed, ShardReply::plain(response::rlv2_claim_samples_body(&serde_json::to_vec(&items)?, part.as_bytes()))))
             })
     }
 
@@ -952,7 +952,7 @@ impl ShardWorker {
                 let items = dtnext_rules::rlv2::purchase_levels(&mut player.player, &rogue_context(pkg), now, theme, reward, cost)?;
                 let changed = version != player.player.version();
                 let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_purchase_levels_body(&rlv2_push_bytes(&items), part.as_bytes()))))
+                Ok((changed, ShardReply::plain(response::rlv2_purchase_levels_body(&serde_json::to_vec(&items)?, part.as_bytes()))))
             })
     }
 
@@ -1035,7 +1035,7 @@ impl ShardWorker {
             |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, &rogue_context(package), now, route)?;
                 let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&rlv2_push_bytes(&pushes), part.as_bytes()))))
+                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&serde_json::to_vec(&pushes)?, part.as_bytes()))))
             },
         )
     }
@@ -1066,7 +1066,7 @@ impl ShardWorker {
                 let part = player.take_delta_part();
                 let battle_id_bytes = serde_json::to_vec(&battle_id)?;
                 Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_and_battle_start_body(
-                    &rlv2_push_bytes(&pushes),
+                    &serde_json::to_vec(&pushes)?,
                     0,
                     &battle_id_bytes,
                     false,
@@ -1086,7 +1086,7 @@ impl ShardWorker {
             OP_RLV2_GRID_ZONE_EMPTY_STEP, Action::Move, None,
             |player, package| {
                 let pushes = dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)?;
-                let pushes = rlv2_optional_push_bytes(&pushes);
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
                 let part = player.take_delta_part();
                 Ok((true, ShardReply::plain(response::rlv2_grid_zone_empty_step_body(part.as_bytes(), pushes.as_deref()))))
             },
@@ -1105,7 +1105,7 @@ impl ShardWorker {
             |player, package| {
                 let before = player.player.version();
                 let pushes = dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)?;
-                let pushes = rlv2_optional_push_bytes(&pushes);
+                let pushes = rlv2_optional_push_bytes(&pushes)?;
                 let part = player.take_delta_part();
                 Ok((player.player.version() != before, ShardReply::plain(response::rlv2_grid_zone_read_step_zero_body(
                     part.as_bytes(), pushes.as_deref(),
@@ -1149,10 +1149,6 @@ pub(super) fn attach_transition_pushes(
     Ok(reply)
 }
 
-fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> Option<Vec<u8>> {
-    (!pushes.is_empty()).then(|| rlv2_push_bytes(pushes))
-}
-
-fn rlv2_push_bytes(pushes: &[serde_json::Value]) -> Vec<u8> {
-    serde_json::to_vec(pushes).unwrap_or_else(|_| b"[]".to_vec())
+fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> serde_json::Result<Option<Vec<u8>>> {
+    (!pushes.is_empty()).then(|| serde_json::to_vec(pushes)).transpose()
 }

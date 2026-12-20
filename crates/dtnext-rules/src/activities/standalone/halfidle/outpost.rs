@@ -150,8 +150,8 @@ pub(super) fn start(
         forms,
     };
     ext_set(state, &[EXT, "pendingBattle"], serde_json::to_value(&battle)?)?;
-    let mut entry = state.dungeon_stage_entry_with_defaults(stage);
-    let count = entry.get(DungeonStageField::StartTimes).unwrap_or(0);
+    let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
+    let count = entry.get(DungeonStageField::StartTimes);
     entry.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(entry)?;
     Ok(json!({"battleId": battle_id}))
@@ -287,11 +287,11 @@ pub(super) fn finish(
             }
         }
     }
-    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
-    let best_state = entry.get(DungeonStageField::State).unwrap_or(0);
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
+    let best_state = entry.get(DungeonStageField::State);
     let mut first_rewards = Vec::new();
     if clear {
-        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        let count = entry.get(DungeonStageField::CompleteTimes);
         entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
         if best_state < 2 {
             let diamond = package

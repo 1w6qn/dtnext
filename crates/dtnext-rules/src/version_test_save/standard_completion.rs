@@ -794,7 +794,7 @@ mod full_attendance_tests {
         let mut full = PlayerState::default_minimal();
         full.set_value(&["status", "registerTs"], Value::from(registered))?;
         full.set_value(&["status", "level"], Value::from(120))?;
-        let mut stage = full.dungeon_stage_entry_with_defaults(v3::UNLOCK_STAGE);
+        let mut stage = full.dungeon_stage_entry_with_defaults(v3::UNLOCK_STAGE)?;
         stage.set(dtnext_state::DungeonStageField::State, 3);
         full.put_dungeon_stage_entry(stage)?;
         settle_welcome_check_in(&mut full, &package, now)?;

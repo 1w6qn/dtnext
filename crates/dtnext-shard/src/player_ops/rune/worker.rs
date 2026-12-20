@@ -27,7 +27,7 @@ impl ShardWorker {
                 runes = runes.len(),
                 "recalRune battleStart"
             );
-            let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
+            let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID)?;
             Ok(ShardReply::plain(response::recal_rune_battle_start_body(
                 0,
                 &battle_id,
@@ -51,9 +51,9 @@ impl ShardWorker {
                 new_record = outcome.new_record,
                 "recalRune battleFinish"
             );
-            let season_id = serde_json::to_vec(&outcome.season_id).unwrap_or_default();
-            let stage_id = serde_json::to_vec(&outcome.stage_id).unwrap_or_default();
-            let runes = serde_json::to_vec(&outcome.runes).unwrap_or_default();
+            let season_id = serde_json::to_vec(&outcome.season_id)?;
+            let stage_id = serde_json::to_vec(&outcome.stage_id)?;
+            let runes = serde_json::to_vec(&outcome.runes)?;
             Ok(ShardReply::plain(response::recal_rune_battle_finish_body(
                 &season_id,
                 &stage_id,

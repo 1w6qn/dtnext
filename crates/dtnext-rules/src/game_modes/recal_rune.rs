@@ -587,7 +587,7 @@ fn apply_finish(
     hp: i64,
 ) -> Result<RecalBattleFinish, RuleError> {
     let mut root = read_root(state);
-    let _ = ext_remove(state, &["recalRune", PENDING_BATTLE]);
+    ext_remove(state, &["recalRune", PENDING_BATTLE])?;
     let state_value = if completed { 1 } else { 0 };
     let mut new_record = false;
     let entry = ensure_stage_entry(&mut root, season_id, stage_id);

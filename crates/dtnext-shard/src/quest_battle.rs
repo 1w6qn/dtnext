@@ -84,7 +84,7 @@ impl ShardWorker {
         if outcome.applied {
             let previous = &self.players.get(uid).expect("prepared battle player").player;
             activity_notices.extend(dtnext_rules::push_refresh::reward_notices(
-                previous, &mut prepared, package, resources.shop.as_deref(), now,
+                previous, &mut prepared, package, Some(resources.shop.as_ref()), now,
             )?);
         }
         dtnext_rules::battle::journey::record_finish(&mut prepared, now, pending.as_ref(), &outcome)?;

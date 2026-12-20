@@ -122,11 +122,11 @@ pub fn v2_battle_finish(
     if data.is_empty() {
         return Err(RuleError::bad_request("危机合约 V2 战斗数据缺失"));
     }
-    let active = ext_get(state, &["crisis", "v2Pending"]);
+    let active = crate::ext::ext_read::<Pending>(state, &["crisis", "v2Pending"])?;
     if let Some(last) = ext_get(state, &["crisis", "v2LastFinish"]) {
         if active
             .as_ref()
-            .is_none_or(|p| json_str(p, "battleId") != json_str(&last, "battleId"))
+            .is_none_or(|p| p.battle_id != json_str(&last, "battleId"))
             && report(
                 data,
                 json_str(&last, "battleId"),
@@ -139,7 +139,6 @@ pub fn v2_battle_finish(
         }
     }
     let pending = active
-        .and_then(|value| serde_json::from_value::<Pending>(value).ok())
         .filter(|pending| valid_pending(tables, now, pending))
         .ok_or_else(|| RuleError::bad_request("危机合约 V2 战斗凭证已失效"))?;
     let mut report = report(data, &pending.battle_id, pending.login_time)?;

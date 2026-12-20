@@ -1,4 +1,5 @@
 use super::*;
+use dtnext_state::DungeonStageEntry;
 use super::activity::Start as FrozenActivities;
 use super::stage::{owns_paradox_char, power_score_not_enough};
 
@@ -10,14 +11,13 @@ fn apply_start(
     writes: &StartWrites<'_>,
     ap_debit: i64,
     settlement_policy: policy::Settlement,
-    six_star_run: bool,
+    stage_entry: Option<DungeonStageEntry<'_>>,
 ) -> Result<(), RuleError> {
-    if writes.escort_task.is_none() && !six_star_run {
-        let mut entry = state.dungeon_stage_entry_with_defaults(writes.stage_id);
-        let start_times = entry.get(DungeonStageField::StartTimes).unwrap_or(0) + 1;
+    if let Some(mut entry) = stage_entry {
+        let start_times = entry.get(DungeonStageField::StartTimes) + 1;
         entry.set(DungeonStageField::StartTimes, start_times);
         if writes.is_practice {
-            let practice_times = entry.get(DungeonStageField::PracticeTimes).unwrap_or(0) + 1;
+            let practice_times = entry.get(DungeonStageField::PracticeTimes) + 1;
             entry.set(DungeonStageField::PracticeTimes, practice_times);
         }
         state.put_dungeon_stage_entry(entry)?;
@@ -288,13 +288,12 @@ pub(super) struct BattleFee {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn battle_fee(
-    state: &mut PlayerState, package: &Package, now: i64, stage: &StandardBattleStage,
+    entry: &DungeonStageEntry<'_>, package: &Package, now: i64, stage: &StandardBattleStage,
     effective_policy: &policy::AtStart, use_practice_ticket: bool, is_interlock: bool,
     ap_mode: ApMode,
 ) -> BattleFee {
-    let entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
-    let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0) == 1;
-    let protection = activity::ap_protection(package, now, stage, &entry);
+    let no_cost = entry.get(DungeonStageField::NoCostCount) == 1;
+    let protection = activity::ap_protection(package, now, stage, entry);
     let in_ap_protect_period = protection.in_period;
     let ap_protected = no_cost || protection.waive_cost || stage.ap_cost == 0 || use_practice_ticket;
     let is_six_star_run = ap_mode == ApMode::SixStar;
@@ -420,8 +419,9 @@ fn battle_start_checked(
     }
     let is_six_star_run = ap_mode == ApMode::SixStar;
     let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
+    let progress = state.dungeon_stage_entry_with_defaults(&stage.stage_id)?;
     let BattleFee { no_cost, in_ap_protect_period, ap_charged, ap_fail_return, is_ap_protect, ap_debit } =
-        battle_fee(state, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
+        battle_fee(&progress, package, now, &stage, &effective_policy, use_practice_ticket, is_interlock, ap_mode);
     if ap_charged > 0 && dtnext_rules_core::item::current_ap(state, Some(package), now) < stage.ap_cost {
         return Ok(rejected);
     }
@@ -457,7 +457,7 @@ fn battle_start_checked(
         },
         if deferred_ap { 0 } else { ap_debit },
         effective_policy.settlement,
-        is_six_star_run,
+        (entry.escort_task.is_none() && !is_six_star_run).then_some(progress),
     )?;
     if is_six_star_run {
         ext_set(state, &["battle", PENDING_BATTLE, "sixStarSimulation"], json!(true))?;

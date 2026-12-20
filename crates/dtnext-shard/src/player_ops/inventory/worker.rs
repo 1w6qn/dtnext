@@ -14,11 +14,9 @@ impl ShardWorker {
     pub(super) fn depot_voucher_detail(&mut self, uid: &str, now: i64, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         if item_id == dtnext_rules::shop_buy::REVIEW_SKIN_VOUCHER {
-            let detail = self.resources.shop.as_ref().and_then(|tables| {
-                dtnext_rules::shop_buy::review_skin_voucher_detail(
-                    self.resources.package.as_deref(), tables, now,
-                )
-            }).unwrap_or_else(|| serde_json::json!({}));
+            let detail = dtnext_rules::shop_buy::review_skin_voucher_detail(
+                self.resources.package.as_deref(), &self.resources.shop, now,
+            ).unwrap_or_else(|| serde_json::json!({}));
             return ShardReply::json(&detail);
         }
         let body = dtnext_rules::voucher_info(
@@ -241,10 +239,12 @@ impl ShardWorker {
             let Some(skin) = selected.filter(|_| voucher_count.unwrap_or(1) == 1) else {
                 return Err(ShardError::from(RuleError::bad_request("必须选择一件回顾时装")));
             };
-            let shop = self.resources.shop.clone().unwrap_or_default();
+            let inst_id = inst_id.map(str::parse::<i64>).transpose()
+                .map_err(|_| RuleError::bad_request("回顾时装凭证实例 ID 无效"))?;
+            let shop = self.resources.shop.clone();
             return self.commit_user_request_checked(uid, now, OP_SHOP_USE_VOUCHER_SKIN, |player, package| {
                 let outcome = dtnext_rules::shop_buy::redeem_review_skin(
-                    &mut player.player, package, &shop, now, skin, inst_id.and_then(|id| id.parse::<i64>().ok()),
+                    &mut player.player, package, &shop, now, skin, inst_id,
                 )?.require_accepted()?;
                 let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
                 let body = item_list("itemGet", items);

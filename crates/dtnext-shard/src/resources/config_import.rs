@@ -7,13 +7,8 @@ use anyhow::{Context, Result};
 use dtnext_config::Config;
 use dtnext_store::{ConfigStore, ConfigWrite};
 
-use super::{parse_switch_releases, SWITCH_RELEASES_KEY};
+use super::{parse_switch_releases, GACHA_DETAIL, MAIL, MARQUEE, SWITCH_RELEASES_KEY, VOUCHER};
 use crate::server_notice;
-
-const MARQUEE: &str = "system/marquee.json";
-const VOUCHER: &str = "depot/voucher.json";
-const GACHA_DETAIL: &str = "gacha/gacha_detail_table.json";
-const MAIL: &str = "mail/seed.json";
 
 fn validate(key: &str, bytes: &[u8]) -> Result<()> {
     match key {

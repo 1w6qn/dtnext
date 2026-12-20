@@ -30,9 +30,9 @@ pub(super) fn next_hire_full(
     state: &mut PlayerState,
     package: &Package,
     cursor: i64,
-) -> Option<i64> {
+) -> Result<Option<i64>, RuleError> {
     if !hire_idle_mood_enabled(state) {
-        return None;
+        return Ok(None);
     }
     let mut next = None;
     for slot in state.object_keys(&["building", "rooms", ROOM]).unwrap_or_default() {
@@ -41,7 +41,7 @@ pub(super) fn next_hire_full(
         else {
             continue;
         };
-        let until_full = if crate::clue::tendency::records_contacts(state, &slot) {
+        let until_full = if crate::clue::tendency::records_contacts(state, &slot)? {
             0
         } else {
             contact.cap - contact.stock - 1
@@ -56,7 +56,7 @@ pub(super) fn next_hire_full(
         let at = last.saturating_add((work - 1) / contact.speed + 1);
         next = Some(next.map_or(at, |old: i64| old.min(at)));
     }
-    next
+    Ok(next)
 }
 
 fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Contact> {

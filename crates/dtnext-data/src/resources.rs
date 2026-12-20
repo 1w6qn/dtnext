@@ -453,7 +453,7 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
     }
 }
 
-fn validate_release_id(id: &str) -> Result<()> {
+pub fn validate_release_id(id: &str) -> Result<()> {
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         bail!("invalid resource release id");
     }

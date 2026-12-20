@@ -121,7 +121,7 @@ impl<'a> Archive<'a> {
     pub(super) fn sync_outer(
         &self, state: &mut PlayerState, outer: &Value, endings: &BTreeMap<String, EndingClear>, now: i64,
     ) -> Result<(), RuleError> {
-        let totals = Totals::read(state);
+        let totals = Totals::read(state)?;
         let facts = Facts::from_saved(self, outer, &totals, endings, now);
         let previous = Relics::Saved(state.object_row(RELICS));
         if let Some(projection) = self.project(&facts, previous, now, None) {
@@ -323,10 +323,8 @@ struct Totals {
 }
 
 impl Totals {
-    fn read(state: &mut PlayerState) -> Self {
-        ext_get(state, TOTALS)
-            .and_then(|data| serde_json::from_value(data).ok())
-            .unwrap_or_default()
+    fn read(state: &mut PlayerState) -> Result<Self, RuleError> {
+        Ok(crate::ext::ext_read(state, TOTALS)?.unwrap_or_default())
     }
 
     fn add_run(
@@ -413,12 +411,12 @@ pub(in crate::rlv2) fn unlock_snapshot(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> BTreeSet<String> {
+) -> Result<BTreeSet<String>, RuleError> {
     let Some(archive) = Archive::load(pkg, now) else {
-        return BTreeSet::new();
+        return Ok(BTreeSet::new());
     };
     let outer = progress::saved_records(state);
-    let totals = Totals::read(state);
+    let totals = Totals::read(state)?;
     let endings = progress::ending_clears(state, &outer, "NORMAL");
     let facts = Facts::from_saved(&archive, &outer, &totals, &endings, now);
     let mut open = BTreeSet::new();
@@ -429,7 +427,7 @@ pub(in crate::rlv2) fn unlock_snapshot(
             open.insert(id.to_owned());
         }
     }
-    open
+    Ok(open)
 }
 
 /// 真实入手时登记基础 id 和即时图鉴状态；不改变开局抽取快照，不计入手次数。
@@ -485,7 +483,7 @@ pub(crate) fn settle(
         return Ok(());
     }
     let run = ext_get(state, &["rlv2", "run"]).unwrap_or(Value::Null);
-    let mut totals = Totals::read(state);
+    let mut totals = Totals::read(state)?;
     totals.add_run(&run, current, brief, record, success);
     let endings = progress::ending_clears(state, outer, "NORMAL");
     // 局末 outer 是候选态，扩展开放后的通关资格仍取已提交的记录。

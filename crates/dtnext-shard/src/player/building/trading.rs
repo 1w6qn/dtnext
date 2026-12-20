@@ -105,7 +105,7 @@ impl PlayerWorker {
                 .map(|gain| gain.to_json()).collect();
             map.insert(slot_id, serde_json::Value::Array(gains));
         }
-        let delivered_bytes = serde_json::to_vec(&map).unwrap_or_else(|_| b"{}".to_vec());
+        let delivered_bytes = serde_json::to_vec(&map)?;
         tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::delivery_batch_order_body(

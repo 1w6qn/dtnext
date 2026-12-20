@@ -1306,7 +1306,7 @@ pub fn apply_workshop_synthesis(
     }
     // 勋章按同族不同配方数计，批量和拆单均不重复。
     if plan.applied > 0 {
-        crate::medal::record_workshop_group(state, &plan.formula_type, &plan.formula_id);
+        crate::medal::record_workshop_group(state, &plan.formula_type, &plan.formula_id)?;
     }
     Ok(SynthesisOutcome {
         applied: plan.applied,

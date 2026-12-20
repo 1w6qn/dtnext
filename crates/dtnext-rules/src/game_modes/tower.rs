@@ -545,12 +545,12 @@ fn settle_tally(
         current.remove("reward");
     }
     if low == 0 && high == 0 {
-        let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
+        ext_remove(state, &["tower", CURRENT_REWARD])?;
         return Ok(Vec::new());
     }
     let granted = PeriodTally::new(&detail, root, (low, high)).deposit(root);
     rewards::grant_rewards(state, package, now, &granted)?;
-    let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
+    ext_remove(state, &["tower", CURRENT_REWARD])?;
     Ok(granted)
 }
 

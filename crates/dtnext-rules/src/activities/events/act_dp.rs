@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_read, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
@@ -284,8 +284,8 @@ pub fn start(
     };
     initialize(state, activity.id)?;
     unlock_stages(state, package, &activity, now)?;
-    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id);
-    let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
+    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id)?;
+    let count = stage.get(DungeonStageField::StartTimes);
     stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
     ext_set(state, PENDING, serde_json::to_value(&battle)?)?;
@@ -452,12 +452,10 @@ pub fn finish(
     }) {
         return Ok(Finish::default());
     }
-    let pending =
-        ext_get(state, PENDING).and_then(|value| serde_json::from_value::<Battle>(value).ok());
-    let pending = pending.and_then(|battle| Some((battle_report(&battle, request.data)?, battle)));
-    let Some((mut report, battle)) = pending else {
-        return Ok(ext_get(state, RECEIPT)
-            .and_then(|value| serde_json::from_value::<Receipt>(value).ok())
+    let Some((mut report, battle)) = ext_read::<Battle>(state, PENDING)?
+        .and_then(|battle| battle_report(&battle, request.data).map(|report| (report, battle)))
+    else {
+        return Ok(ext_read::<Receipt>(state, RECEIPT)?
             .filter(|receipt| battle_report(&receipt.battle, request.data).is_some())
             .map(|receipt| receipt.finish)
             .unwrap_or_default());
@@ -475,11 +473,11 @@ pub fn finish(
         activity_id: activity.id.to_owned(),
         ..Finish::default()
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id);
-    let previous = entry.get(DungeonStageField::State).unwrap_or(0);
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id)?;
+    let previous = entry.get(DungeonStageField::State);
     entry.set(DungeonStageField::State, previous.max(rank));
     if rank >= 2 {
-        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        let count = entry.get(DungeonStageField::CompleteTimes);
         entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
     }
     state.put_dungeon_stage_entry(entry)?;

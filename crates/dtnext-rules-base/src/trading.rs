@@ -1695,10 +1695,7 @@ impl DeliveryOutcome {
                 crate::mission::on_delivery_order(state, package, now, item, count)?;
             }
         }
-        let report_totals: Vec<_> = report_totals.into_iter()
-            .map(|(item_id, (count, orders))| (item_id, count, orders)).collect();
-        crate::building_report::assist_report_add_trading(state, now, &report_totals);
-        Ok(())
+        crate::building_report::assist_report_add_trading(state, now, report_totals)
     }
 }
 

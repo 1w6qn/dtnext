@@ -86,7 +86,7 @@ fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> Result<(), 
         if let Some(rank) = ext_get_i64(state, &path) {
             let progress = ["dungeon", "stages", stage, "state"];
             if rank > state.get_i64(&progress).unwrap_or_default() {
-                let mut entry = state.dungeon_stage_entry_with_defaults(stage);
+                let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
                 entry.set(DungeonStageField::State, rank);
                 state.put_dungeon_stage_entry(entry)?;
             }
@@ -388,8 +388,8 @@ pub fn start_battle(
         started_at: now,
         origins,
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(stage_id);
-    let starts = entry.get(DungeonStageField::StartTimes).unwrap_or_default();
+    let mut entry = state.dungeon_stage_entry_with_defaults(stage_id)?;
+    let starts = entry.get(DungeonStageField::StartTimes);
     entry.set(DungeonStageField::StartTimes, starts.saturating_add(1));
     state.put_dungeon_stage_entry(entry)?;
     save_battle(state, "pending", &battle)?;
@@ -474,11 +474,11 @@ pub fn finish_battle(
     });
     if !aborted {
         initialize_topic(state, &activity)?;
-        let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id);
-        let previous = entry.get(DungeonStageField::State).unwrap_or_default();
+        let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id)?;
+        let previous = entry.get(DungeonStageField::State);
         entry.set(DungeonStageField::State, previous.max(rank));
         if rank >= 2 {
-            let clears = entry.get(DungeonStageField::CompleteTimes).unwrap_or_default();
+            let clears = entry.get(DungeonStageField::CompleteTimes);
             entry.set(DungeonStageField::CompleteTimes, clears.saturating_add(1));
         }
         state.put_dungeon_stage_entry(entry)?;

@@ -210,9 +210,9 @@ pub(super) fn ap_protection(
     let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
     // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
     let in_period = ap_protect_period(package, &stage.zone_id, now)
-        && (!in_year5_chapter || entry.get(DungeonStageField::State).unwrap_or(0) < 2);
+        && (!in_year5_chapter || entry.get(DungeonStageField::State) < 2);
     let mainss = crate::mainss::is_stage(package, &stage.stage_id);
-    let full_first_fail_refund = mainss && in_period && entry.get(DungeonStageField::State).unwrap_or(0) < 2;
+    let full_first_fail_refund = mainss && in_period && entry.get(DungeonStageField::State) < 2;
     let fail_return = if full_first_fail_refund || (in_year5_chapter && in_period) {
         stage.ap_cost
     } else if in_year5_chapter {

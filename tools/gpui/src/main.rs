@@ -18,12 +18,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 
 fn main() -> Result<()> {
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == native::JOB) {
-        std::process::exit(native::entry());
-    }
-    ensure!(std::env::args_os().nth(1).is_none(), "桌面窗口不接受启动参数");
-    let theme = find_repo().ok().map(|root| appearance::load(&root)).unwrap_or_default();
-    let result = window::open(theme);
+    let result = match std::env::args_os().nth(1) {
+        Some(arg) if arg == native::JOB => std::process::exit(native::entry()),
+        Some(_) => Err(anyhow::anyhow!("桌面窗口不接受启动参数")),
+        None => find_repo()
+            .and_then(|root| appearance::load(&root).context("请检查 run/native-gpui/appearance.json"))
+            .and_then(window::open),
+    };
     #[cfg(windows)]
     if let Err(error) = &result {
         show_startup_dialog("DoctorateNext · 启动失败", &format!("{error:#}"), 0x10);

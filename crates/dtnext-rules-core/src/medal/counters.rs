@@ -257,7 +257,7 @@ pub fn freeze_baselines<'a>(
     state: &mut PlayerState,
     defs: &'a MedalDefs,
     consumption: &activity_consumption::Targets,
-) -> HashMap<&'a str, i64> {
+) -> Result<HashMap<&'a str, i64>, RuleError> {
     let mut out = HashMap::with_capacity(defs.baseline_keys.len());
     if let Some(row) = state.object_row(&[crate::ext::EXT, "medal", "baseline"]) {
         for key in &defs.baseline_keys {
@@ -269,14 +269,14 @@ pub fn freeze_baselines<'a>(
     if out.len() < defs.baseline_keys.len() {
         let historical = additive_baselines(state, defs, consumption);
         for key in &defs.baseline_keys {
-            out.entry(key.as_str()).or_insert_with(|| {
+            if let std::collections::hash_map::Entry::Vacant(slot) = out.entry(key.as_str()) {
                 let value = historical.get(key).copied().unwrap_or(0);
-                let _ = crate::ext::ext_set_i64(state, &["medal", "baseline", key], value);
-                value
-            });
+                crate::ext::ext_set_i64(state, &["medal", "baseline", key], value)?;
+                slot.insert(value);
+            }
         }
     }
-    out
+    Ok(out)
 }
 
 pub fn counter_value(state: &mut PlayerState, key: &str) -> i64 {
@@ -301,14 +301,16 @@ pub fn record_recycle(state: &mut PlayerState, times: i64) {
     bump_counter(state, "BuildingRecycleProductCount", times);
 }
 
-pub fn record_workshop_group(state: &mut PlayerState, group: &str, formula_id: &str) {
+pub fn record_workshop_group(
+    state: &mut PlayerState,
+    group: &str,
+    formula_id: &str,
+) -> Result<(), RuleError> {
     if group.is_empty() || formula_id.is_empty() {
-        return;
+        return Ok(());
     }
-    let path = &["medal", "workshopRecipes", group, formula_id];
-    if crate::ext::ext_get_i64(state, path) != Some(1) {
-        let _ = crate::ext::ext_set_i64(state, path, 1);
-    }
+    crate::ext::ext_set_i64(state, &["medal", "workshopRecipes", group, formula_id], 1)?;
+    Ok(())
 }
 
 /// 旧档的请求次数和勋章进度都无法还原配方 ID，已知配方数只能作为进度下界。

@@ -829,20 +829,12 @@ pub(super) fn record_recruit(
 }
 
 /// detailStr 使用 zlib 未压缩块。只收录已采集的战斗与招募，场景和商店细项缺失。
-pub fn build_detail_str(
+fn build_detail_str(
     state: &mut PlayerState,
     theme: &str,
     brief: &Value,
     record: &Value,
-) -> String {
-    let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let map = current.get("map").cloned().unwrap_or_else(|| json!({}));
-    let trace = player
-        .get("trace")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+) -> Result<String, RuleError> {
     let troop_chars = record
         .get("troopChars")
         .cloned()
@@ -864,13 +856,16 @@ pub fn build_detail_str(
         object.insert("virtue".into(), virtue);
         object.insert("special".into(), json!({}));
     } else {
+        let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
+        let trace = current["player"]["trace"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let map = &current["map"];
         let initial = crate::ext::ext_get(state, &["rlv2", "run", "initial"]).unwrap_or_default();
         let group = crate::ext::ext_get(state, &["rlv2", "run", "initialRecruitGroup"]);
         object.insert(
             "initial".into(),
             json!({
-                "mode": brief.get("mode").cloned().unwrap_or(Value::Null),
-                "band": brief.get("band").cloned().unwrap_or(Value::Null),
+                "mode": brief["mode"],
+                "band": brief["band"],
                 "relics": initial["relics"].as_array().map(Vec::as_slice).unwrap_or_default(),
                 "support": initial["support"].as_str().unwrap_or_default(),
                 "recruitSet": group,
@@ -885,8 +880,8 @@ pub fn build_detail_str(
             .unwrap_or_default();
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
         let mut zones = Vec::new();
-        for zone in trace_zone_order(&trace) {
-            let base = record_zone(&map, zone);
+        for zone in trace_zone_order(trace) {
+            let base = record_zone(map, zone);
             let zone_id = base
                 .get("zoneId")
                 .and_then(Value::as_str)
@@ -911,7 +906,7 @@ pub fn build_detail_str(
                         .pointer("/position/y")
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
-                    let node_type = trace_node(&map, entry)
+                    let node_type = trace_node(map, entry)
                         .and_then(|node| node.get("type"))
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
@@ -946,8 +941,8 @@ pub fn build_detail_str(
         }
         object.insert("zones".into(), Value::Array(zones));
     }
-    let bytes = serde_json::to_vec(&Value::Object(object)).unwrap_or_else(|_| b"{}".to_vec());
-    BASE64.encode(zlib_stored(&bytes))
+    let bytes = serde_json::to_vec(&object)?;
+    Ok(BASE64.encode(zlib_stored(&bytes)))
 }
 
 fn zlib_stored(data: &[u8]) -> Vec<u8> {
@@ -1046,10 +1041,10 @@ pub struct SettleSummary {
 }
 
 impl SettleSummary {
-    pub(crate) fn event(&self, state: &mut PlayerState, index: i64) -> Value {
-        let detail = build_detail_str(state, &self.theme, &self.brief, &self.record);
+    pub(crate) fn event(&self, state: &mut PlayerState, index: i64) -> Result<Value, RuleError> {
+        let detail = build_detail_str(state, &self.theme, &self.brief, &self.record)?;
         let success = &self.brief["success"];
-        json!({
+        Ok(json!({
             "index": format!("e_{index}"),
             "type": "GAME_SETTLE",
             "content": {
@@ -1058,7 +1053,7 @@ impl SettleSummary {
                 "detailStr": detail,
                 "popReport": success.as_i64() == Some(1),
             },
-        })
+        }))
     }
 
     /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。

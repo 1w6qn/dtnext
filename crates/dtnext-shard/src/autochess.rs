@@ -503,7 +503,7 @@ impl ShardWorker {
                             &mut player.player,
                             package,
                             &data,
-                            template_shop.as_deref(),
+                            Some(template_shop.as_ref()),
                             now,
                             action,
                             args,

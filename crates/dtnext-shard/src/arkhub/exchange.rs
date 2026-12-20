@@ -6,6 +6,16 @@ use super::*;
 
 const PREFIX: &str = "exchange:";
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ExchangeReceipt {
+    id: String,
+    result: serde_json::Map<String, Value>,
+}
+
+fn valid_exchange_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(crate) struct ExchangeJournal {
     store: dtnext_store::AuxStore,
     state: Mutex<JournalState>,
@@ -56,11 +66,13 @@ impl ExchangeJournal {
         let store = dtnext_store::AuxStore::open(path, 1024 * 1024)?;
         let mut pending = BTreeMap::new();
         for (key, bytes) in store.aux_scan(PREFIX)? {
+            let id = &key[PREFIX.len()..];
+            anyhow::ensure!(valid_exchange_id(id), "invalid ArkHub exchange key {key}");
             let value: Value = dtnext_json::from_slice(&bytes)?;
             let players = exchange_players(&value)
                 .map_err(|_| anyhow::anyhow!("invalid ArkHub exchange {key}"))?;
             pending.insert(
-                key[PREFIX.len()..].to_owned(),
+                id.to_owned(),
                 Exchange {
                     players,
                     expires: Instant::now(),
@@ -223,7 +235,7 @@ impl ShardWorker {
         let id = || {
             args["id"]
                 .as_str()
-                .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .filter(|id| valid_exchange_id(id))
                 .ok_or_else(exchange_invalid)
         };
         let result = match action {
@@ -247,67 +259,72 @@ impl ShardWorker {
                 json!({"committed": true})
             }
             "apply" => {
-                self.arkhub_recover_exchange(uid, &journal)?;
-                let key = format!("arkhub:exchange:{uid}");
-                self.store
-                    .as_ref()
-                    .ok_or_else(exchange_invalid)?
-                    .aux_get(&key)
-                    .map_err(anyhow_to_shard)?
-                    .and_then(|bytes| dtnext_json::from_slice::<Value>(&bytes).ok())
-                    .filter(|row| row["id"] == id().unwrap_or_default())
-                    .map(|row| row["result"].clone())
-                    .unwrap_or(json!({}))
+                let requested = id()?;
+                let receipt = match self.arkhub_recover_exchange(uid, &journal)? {
+                    Some(receipt) => receipt,
+                    None => self.exchange_receipt(uid)?.ok_or_else(exchange_invalid)?,
+                };
+                if receipt.id != requested {
+                    return Err(exchange_invalid());
+                }
+                Value::Object(receipt.result)
             }
             _ => return Err(exchange_invalid()),
         };
         ShardReply::json(&result)
     }
 
+    fn exchange_receipt(&self, uid: &str) -> ShardResult<Option<ExchangeReceipt>> {
+        let store = self.store.as_ref()
+            .ok_or_else(|| ShardError::unavailable("奇象交换需要持久化"))?;
+        let Some(bytes) = store.aux_get(&format!("arkhub:exchange:{uid}")).map_err(anyhow_to_shard)? else {
+            return Ok(None);
+        };
+        let receipt: ExchangeReceipt = dtnext_json::from_slice(&bytes)
+            .map_err(|error| ShardError::internal(format!("奇象交换回执损坏: {error}")))?;
+        if !valid_exchange_id(&receipt.id) {
+            return Err(ShardError::internal("奇象交换回执编号无效"));
+        }
+        Ok(Some(receipt))
+    }
+
     pub(super) fn arkhub_recover_exchange(
         &mut self,
         uid: &str,
         journal: &ExchangeJournal,
-    ) -> Result<Option<Value>, ShardError> {
+    ) -> ShardResult<Option<ExchangeReceipt>> {
         let Some((id, decision, side)) = journal.decision(uid) else {
             return Ok(None);
         };
-        let key = format!("arkhub:exchange:{uid}");
-        let marker = self
-            .store
-            .as_ref()
-            .ok_or_else(|| ShardError::unavailable("奇象交换需要持久化"))?
-            .aux_get(&key)
-            .map_err(anyhow_to_shard)?;
-        if marker
-            .and_then(|bytes| dtnext_json::from_slice::<Value>(&bytes).ok())
-            .is_some_and(|row| row["id"] == id)
-        {
+        if let Some(receipt) = self.exchange_receipt(uid)?.filter(|receipt| receipt.id == id) {
             journal.applied(&id, uid)?;
-            return Ok(None);
+            return Ok(Some(receipt));
         }
         let mut state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let result = arkhub::apply_exchange(
+        let Value::Object(result) = arkhub::apply_exchange(
             &mut state,
             self.resources.package.as_deref(),
             decision["now"].as_i64().ok_or_else(exchange_invalid)?,
             &decision["sides"][side],
-        )?;
+        )? else {
+            return Err(ShardError::internal("奇象交换结果不是对象"));
+        };
+        let receipt = ExchangeReceipt { id, result };
         self.store
             .as_mut()
             .expect("exchange requires a store")
             .save_player_and_aux_durable(
                 uid,
                 &mut state,
-                &[(key, encode(&json!({"id": id, "result": result}))?)],
+                &[(format!("arkhub:exchange:{uid}"), encode(&receipt)?)],
             )
             .map_err(anyhow_to_shard)?;
         self.players
             .get_mut(uid)
             .expect("prepared exchange player")
             .publish_state(state);
-        journal.applied(&id, uid)?;
-        Ok(Some(result))
+        journal.applied(&receipt.id, uid)?;
+        Ok(Some(receipt))
     }
 }
 

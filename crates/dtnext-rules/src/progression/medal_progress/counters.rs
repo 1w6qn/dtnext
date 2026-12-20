@@ -8,13 +8,16 @@ pub(crate) fn record_sandbox_v2(state: &mut PlayerState, topic: &str, char_id: O
     bump_counter(state, &key, 1);
 }
 
-pub(crate) fn record_sandbox_v2_catch(state: &mut PlayerState, topic: &str, item: &str, count: i64) {
-    if count <= 0 {
-        return;
-    }
+pub(crate) fn record_sandbox_v2_catch(
+    state: &mut PlayerState,
+    topic: &str,
+    item: &str,
+    count: i64,
+) -> Result<(), RuleError> {
     let path = &["medal", "sandboxV2Catches", topic, item];
-    let total = ext::ext_get_i64(state, path).unwrap_or(0).saturating_add(count);
-    let _ = ext::ext_set_i64(state, path, total);
+    let total = ext::ext_read::<i64>(state, path)?.unwrap_or(0).saturating_add(count);
+    ext::ext_set_i64(state, path, total)?;
+    Ok(())
 }
 
 pub(crate) fn record_rlv2_weather_clear(

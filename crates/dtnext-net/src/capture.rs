@@ -526,7 +526,7 @@ fn redact_body_text(text: &str) -> String {
     match dtnext_json::from_str::<serde_json::Value>(text) {
         Ok(mut value) => {
             redact_json(&mut value);
-            serde_json::to_string(&value).unwrap_or_else(|_| text.to_string())
+            value.to_string()
         }
         Err(_) => redact_form(text),
     }

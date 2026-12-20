@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_read, ext_remove, ext_set};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -287,12 +287,10 @@ pub fn finish(
             "battleReceipt"
         },
     ];
-    let Some((battle, mut report)) = ext_get(state, &pending)
-        .and_then(|value| serde_json::from_value::<Battle>(value).ok())
+    let Some((battle, mut report)) = ext_read::<Battle>(state, &pending)?
         .and_then(|battle| battle_report(&battle, challenge, data).map(|report| (battle, report)))
     else {
-        return ext_get(state, &receipt)
-            .and_then(|value| serde_json::from_value::<Receipt>(value).ok())
+        return ext_read::<Receipt>(state, &receipt)?
             .filter(|receipt| battle_report(&receipt.battle, challenge, data).is_some())
             .map(|receipt| receipt.outcome)
             .ok_or_else(|| RuleError::bad_request("纷争演绎战报与开战记录不匹配"));

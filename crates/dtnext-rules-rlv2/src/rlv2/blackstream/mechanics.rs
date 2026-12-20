@@ -626,19 +626,19 @@ pub(in crate::rlv2) fn attach(node: &mut Value, id: &str) {
     }
 }
 
-fn fate(state: &mut PlayerState) -> Option<FifthFloorFate> {
-    serde_json::from_value(crate::ext::ext_get(state, effects::FATE_PRIVATE_PATH)?).ok()
+fn fate(state: &mut PlayerState) -> Result<Option<FifthFloorFate>, RuleError> {
+    crate::ext::ext_read(state, effects::FATE_PRIVATE_PATH)
 }
 
 pub(in crate::rlv2) fn fifth_floor_scene(
     state: &mut PlayerState,
     zone: i64,
     node: &str,
-) -> Option<&'static str> {
+) -> Result<Option<&'static str>, RuleError> {
     if zone != 1004 {
-        return None;
+        return Ok(None);
     }
-    Some(fate(state)?.scene(node)?.id())
+    Ok(fate(state)?.and_then(|fate| fate.scene(node)).map(|scene| scene.id()))
 }
 
 pub(in crate::rlv2) fn mark_fate(
@@ -646,7 +646,7 @@ pub(in crate::rlv2) fn mark_fate(
     current: &mut Value,
     pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
-    let Some(fate) = fate(state) else {
+    let Some(fate) = fate(state)? else {
         return Ok(false);
     };
     let Some((id, buoy)) = fate.marker(false, true) else {

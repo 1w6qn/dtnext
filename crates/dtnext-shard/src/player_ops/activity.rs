@@ -126,7 +126,7 @@ impl Operation for BackflowV2ShopPreview {
     fn run(self, worker: &mut ShardWorker, _uid: &str, now: i64) -> ShardResult {
         let preview = dtnext_rules::backflow::news_shop_preview(
             worker.resources.package.as_deref(),
-            worker.resources.template_shop.as_deref(),
+            Some(worker.resources.template_shop.as_ref()),
             now,
             &self.shop_ids,
         );

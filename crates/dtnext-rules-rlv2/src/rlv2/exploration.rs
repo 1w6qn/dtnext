@@ -746,7 +746,7 @@ pub(super) fn move_to_event(
             .then(|| super::sami_story::scene(state, &detail, &current, &zone_key, &node_index, &target, node_type, now))
             .flatten();
         let fate_scene = if theme == "rogue_6" {
-            super::blackstream_mechanics::fifth_floor_scene(state, zone, &node_index)
+            super::blackstream_mechanics::fifth_floor_scene(state, zone, &node_index)?
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
         } else if theme == super::sarkaz_mechanics::THEME {
             super::sarkaz_story::scene(state, &current, &target, zone, &node_index, now)

@@ -25,63 +25,34 @@ const PREFIX_GP: &str = "GP_";
 
 static ORDER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PayProduct {
     pub store_id: i64,
     pub product_id: String,
     pub price: i64,
     pub name: String,
+    #[serde(rename = "status", deserialize_with = "on_sale")]
     pub on_sale: bool,
     pub platform: i64,
 }
 
-#[derive(Debug, Clone, Default)]
+fn on_sale<'de, D: serde::Deserializer<'de>>(status: D) -> Result<bool, D::Error> {
+    i64::deserialize(status).map(|value| value == 1)
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct PayTables {
+    #[serde(rename = "productList")]
     products: Vec<PayProduct>,
 }
 
 impl PayTables {
-    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
-        let Some(bytes) = src.get(FILE_PRODUCTS) else {
-            return Err(RuleError::internal(format!(
-                "读取支付商品表失败: {FILE_PRODUCTS}"
-            )));
-        };
-        let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
-            RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
-        })?;
-        Ok(Self::from_value(&raw))
-    }
-
-    pub fn from_value(raw: &Value) -> Self {
-        let list = raw
-            .get("productList")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let products = list
-            .iter()
-            .filter_map(|item| {
-                let store_id = item.get("store_id").and_then(Value::as_i64)?;
-                Some(PayProduct {
-                    store_id,
-                    product_id: item
-                        .get("product_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    price: item.get("price").and_then(Value::as_i64).unwrap_or(0),
-                    name: item
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    on_sale: item.get("status").and_then(Value::as_i64) == Some(1),
-                    platform: item.get("platform").and_then(Value::as_i64).unwrap_or(1),
-                })
+    pub fn from_source(src: &ConfigBlobs) -> Result<Option<Self>, RuleError> {
+        src.get(FILE_PRODUCTS).map(|bytes| {
+            dtnext_json::from_slice(bytes).map_err(|err| {
+                RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
             })
-            .collect();
-        Self { products }
+        }).transpose()
     }
 
     pub fn product_count(&self) -> usize {
@@ -96,29 +67,19 @@ impl PayTables {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PayOrder {
-    #[serde(default)]
     pub order_id: String,
-    #[serde(default)]
     pub uid: i64,
-    #[serde(default)]
     pub store_id: i64,
-    #[serde(default)]
     pub good_id: String,
-    #[serde(default)]
     pub amount: i64,
-    #[serde(default)]
     pub product_name: String,
-    #[serde(default)]
     pub status: String,
-    #[serde(default)]
     pub created_at: i64,
-    #[serde(default)]
     pub delivered_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub external: Option<ExternalPayOrder>,
-    #[serde(default)]
     pub developer: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt: Option<PayReceipt>,
 }
 
@@ -137,7 +98,6 @@ pub struct ExternalPayOrder {
 pub struct PayReceipt {
     pub items: Vec<GrantedItem>,
     pub check_in_items: Vec<GrantedItem>,
-    #[serde(default)]
     pub presented: bool,
 }
 
@@ -156,9 +116,8 @@ pub fn unconfirmed_order_ids(
     orders
         .iter()
         .filter(|order| {
-            uid > 0
-                && order.uid == uid
-                && ((order.status == STATUS_PAID && !order.delivered())
+            order.uid == uid
+                && (order.status == STATUS_PAID
                     || (order.delivered() && order.receipt.as_ref().is_some_and(|r| !r.presented))
                     || (developer
                         && order.developer
@@ -250,7 +209,7 @@ impl PayConfirmOutcome {
         }
     }
 
-    fn reject(good_id: &str) -> Self {
+    pub fn reject(good_id: &str) -> Self {
         Self {
             result: 1,
             extended_monthly_sub: false,
@@ -265,23 +224,11 @@ pub fn confirm_order(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    tables: &PayTables,
+    tables: Option<&PayTables>,
     shop_tables: &ShopTables,
-    orders: &mut [PayOrder],
-    uid: i64,
-    order_id: &str,
+    order: &mut PayOrder,
     fake_mode: bool,
 ) -> Result<PayConfirmOutcome, RuleError> {
-    let Some(index) = orders.iter().position(|order| order.order_id == order_id) else {
-        return Ok(PayConfirmOutcome::reject(""));
-    };
-    if uid <= 0 || orders[index].uid != uid {
-        return Ok(PayConfirmOutcome::reject(""));
-    }
-    if orders[index].delivered() {
-        return Ok(PayConfirmOutcome::reject(&orders[index].good_id));
-    }
-    let order = &orders[index];
     let eligible_developer = fake_mode
         && order.developer
         && order.external.is_none()
@@ -297,41 +244,36 @@ pub fn confirm_order(
     if !eligible_developer && !verified_paid {
         return Ok(PayConfirmOutcome::reject(&order.good_id));
     }
-    let store_id = orders[index].store_id;
-    let good_id = orders[index].good_id.clone();
-    let current = tables.product(store_id);
-    let valid = current.is_some_and(|product| {
-        product.on_sale && product.product_id == good_id && product.price == orders[index].amount
-    });
-    if !valid && orders[index].external.is_none() {
-        return Ok(PayConfirmOutcome::reject(&good_id));
+    let good_id = &order.good_id;
+    if order.external.is_none() {
+        let tables = tables.ok_or_else(|| RuleError::internal("支付商品表未加载"))?;
+        if !tables.product(order.store_id).is_some_and(|product| {
+            product.on_sale && product.product_id == *good_id && product.price == order.amount
+        }) {
+            return Ok(PayConfirmOutcome::reject(good_id));
+        }
     }
     let outcome = if let Some(package) = package.filter(|package| {
         crate::shop::monthly_sub_good_id(Some(package)).as_deref() == Some(good_id.as_str())
     }) {
         // 月卡只认可信的 paid 订单，不走用于开发的免支付发货。
-        let order = &orders[index];
-        if order.status != STATUS_PAID
-            || (order.external.is_none()
-                && current
-                    .is_none_or(|product| product.price <= 0 || product.price != order.amount))
-        {
-            return Ok(PayConfirmOutcome::reject(&good_id));
+        if !verified_paid {
+            return Ok(PayConfirmOutcome::reject(good_id));
         }
-        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, &good_id)?
+        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, good_id)?
         else {
-            return Ok(PayConfirmOutcome::reject(&good_id));
+            return Ok(PayConfirmOutcome::reject(good_id));
         };
         outcome
     } else {
-        let Some(items) = deliver(state, package, now, shop_tables, &good_id)? else {
-            return Ok(PayConfirmOutcome::reject(&good_id));
+        let Some(items) = deliver(state, package, now, shop_tables, good_id)? else {
+            return Ok(PayConfirmOutcome::reject(good_id));
         };
-        PayConfirmOutcome::ok(&good_id, items)
+        PayConfirmOutcome::ok(good_id, items)
     };
-    orders[index].status = STATUS_DELIVERED.to_string();
-    orders[index].delivered_at = Some(now);
-    orders[index].receipt = Some(PayReceipt {
+    order.status = STATUS_DELIVERED.to_string();
+    order.delivered_at = Some(now);
+    order.receipt = Some(PayReceipt {
         items: outcome.items.clone(),
         check_in_items: outcome.check_in_items.clone(),
         presented: false,

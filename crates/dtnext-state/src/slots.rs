@@ -58,16 +58,16 @@ impl Obj {
         }
     }
 
-    pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Self {
+    pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Result<Self> {
         let mut obj = Self {
             entries: Vec::with_capacity(map.len()),
             index: (map.len() >= Self::INDEX_THRESHOLD)
                 .then(|| Arc::new(HashMap::with_capacity(map.len()))),
         };
         for (key, value) in map {
-            obj.append(Arc::from(key.as_str()), entry_head(key), Val::from_json(value));
+            obj.append(Arc::from(key.as_str()), entry_head(key), Val::from_json(value)?);
         }
-        obj
+        Ok(obj)
     }
 
     // Deferred deletions compare only keys and object nesting, never old leaf values.
@@ -312,12 +312,16 @@ impl Obj {
         Ok(())
     }
 
-    pub(crate) fn to_value(&self) -> Value {
+    pub(crate) fn to_map(&self) -> serde_json::Map<String, Value> {
         let mut map = serde_json::Map::with_capacity(self.len());
         for entry in &self.entries {
             map.insert(entry.key.to_string(), entry.val.to_value());
         }
-        Value::Object(map)
+        map
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        Value::Object(self.to_map())
     }
 
     pub(crate) fn value_bytes(&self, segments: &[String]) -> Option<Vec<u8>> {
@@ -385,12 +389,9 @@ impl Val {
         }
     }
 
-    pub(crate) fn from_f64(value: f64) -> Val {
-        if value.is_finite() {
-            Val::Float(value)
-        } else {
-            Val::Raw(Arc::from(&b"null"[..]))
-        }
+    pub(crate) fn from_f64(value: f64) -> Result<Val> {
+        anyhow::ensure!(value.is_finite(), "non-finite player state value: {value}");
+        Ok(Val::Float(value))
     }
 
     pub(crate) fn to_value(&self) -> Value {
@@ -411,25 +412,19 @@ impl Val {
         }
     }
 
-    pub(crate) fn from_json(value: &Value) -> Val {
-        match value {
-            Value::Number(number) => {
-                if let Some(n) = number.as_i64() {
-                    if Value::from(n) == *value {
-                        return Val::Int(n);
-                    }
-                }
-                if number.is_f64() {
-                    if let Some(v) = number.as_f64() {
-                        return Val::Float(v);
-                    }
-                }
-                Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into())
+    pub(crate) fn from_json(value: &Value) -> Result<Val> {
+        if let Value::Number(number) = value {
+            if let Some(n) = number.as_i64() {
+                return Ok(Val::Int(n));
             }
-            // 对象须建成槽树，才能继续写入嵌套路径。
-            Value::Object(map) => Val::Obj(Arc::new(Obj::from_json_map(map))),
-            _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec()).into()),
+            if number.is_f64() {
+                return Ok(Val::Float(number.as_f64().expect("f64 number")));
+            }
         }
+        if let Value::Object(map) = value {
+            return Ok(Val::Obj(Arc::new(Obj::from_json_map(map)?)));
+        }
+        Ok(Val::Raw(serde_json::to_vec(value)?.into()))
     }
 
     /// 判断写入是否可复用现有槽值，避免在 AP 和信赖结算时编码两次标量。
@@ -528,28 +523,24 @@ impl Obj {
             .map(|entry| (entry.key.as_ref(), &mut entry.val))
     }
 
-    pub(crate) fn leaf_str(&self, key: &str) -> Option<String> {
-        match self.get(key)? {
-            Val::Raw(bytes) => dtnext_json::from_slice(bytes).ok(),
-            _ => None,
-        }
+    pub(crate) fn leaf_f64(&self, key: &str) -> Result<Option<f64>> {
+        self.get(key).map(|value| {
+            value.as_f64().filter(|v| v.is_finite())
+                .ok_or_else(|| anyhow::anyhow!("invalid numeric state field {key}"))
+        }).transpose()
     }
 
-    pub(crate) fn leaf_f64(&self, key: &str) -> Option<f64> {
-        self.get(key).and_then(Val::as_f64)
-    }
-
-    pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> bool {
-        let next = Val::from_f64(value);
+    pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> Result<bool> {
+        let next = Val::from_f64(value)?;
         if let Some(old) = self.get_mut(key) {
             if old.matches_write(&next) {
-                return false;
+                return Ok(false);
             }
             *old = next;
         } else {
             self.append(Arc::from(key), entry_head(key), next);
         }
-        true
+        Ok(true)
     }
 
     pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {

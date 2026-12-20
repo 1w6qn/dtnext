@@ -223,9 +223,7 @@ async fn handle(
         header_uid,
         user_agent,
     );
-    let resp = handle_inner(req, clock, Arc::clone(&state), &mut draft)
-        .await
-        .unwrap_or_else(|never| match never {});
+    let resp = handle_inner(req, clock, Arc::clone(&state), &mut draft).await?;
     let status = resp.status().as_u16();
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let (resp_bytes, captured_small) = match HttpBody::size_hint(resp.body()).exact() {
@@ -240,10 +238,7 @@ async fn handle(
         return Ok(resp);
     }
     let (parts, body) = resp.into_parts();
-    let bytes = match body.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => Bytes::new(),
-    };
+    let bytes = body.collect().await?.to_bytes();
     state
         .capture
         .finish(draft, status, bytes.len(), Some(&bytes), elapsed_ms);
@@ -291,8 +286,7 @@ async fn handle_inner(
         .headers()
         .get(hyper::header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")))
-        .unwrap_or(false);
+        .is_some_and(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")));
     let review_pixel_art = post == PostRoute::Arkhub(Arkhub::ReviewPixelArt);
     let arkhub = path.starts_with("/activity/arkhub/") || review_pixel_art;
     let gallery = path.starts_with("/gallery/");
@@ -352,12 +346,6 @@ async fn handle_inner(
         draft.set_request_body(&body);
     }
 
-    if path == "/templateShop/buyGood" {
-        if let Err(error) = dtnext_contract::request::TemplateBuyGoodRequest::parse(&body) {
-            // This error contains only a static field/check name, never values or headers.
-            tracing::warn!(reason = %error, "template shop purchase request rejected by contract");
-        }
-    }
     draft.set_uid(&uid);
 
     Ok(handlers::dispatch(post, PostContext {
@@ -418,14 +406,12 @@ fn unauthorized() -> PlayerResponse {
 }
 
 pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> PlayerResponse {
-    let success = if status == 202 {
-        StatusCode::ACCEPTED
-    } else {
-        StatusCode::OK
-    };
     match result {
         Some(Ok(reply)) => {
-            let mut response = json_status(success, reply.bytes);
+            let Ok(status) = StatusCode::from_u16(status) else {
+                return service_unavailable();
+            };
+            let mut response = json_status(status, reply.bytes);
             if reply.gzip {
                 response.headers_mut().insert(
                     hyper::header::CONTENT_ENCODING,

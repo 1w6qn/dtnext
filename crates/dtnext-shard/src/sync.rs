@@ -191,7 +191,7 @@ fn collect_account_push(
         tower = cache.refresh_tower_push(state, package, now)?;
     }
     messages.extend(dtnext_rules::push_refresh::refresh(
-        state, resources.package.as_deref(), resources.crisis.as_deref(), resources.shop.as_deref(),
+        state, resources.package.as_deref(), resources.crisis.as_deref(), Some(resources.shop.as_ref()),
         resources.system_marquee.as_ref(), now,
     )?);
     messages.extend(building);

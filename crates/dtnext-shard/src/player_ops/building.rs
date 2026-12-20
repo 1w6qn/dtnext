@@ -259,7 +259,9 @@ player_operation! {
 player_operation! {
     GetAssistReport {}
     [Ordinary] |worker, uid, now|
-        worker.player_mut(uid).map_err(anyhow_to_shard)?.get_assist_report_response(now)
+        worker.commit_user_request_checked(uid, now, persist::OP_GET_ASSIST_REPORT, |player, _| {
+            player.get_assist_report_response(now)
+        })
 }
 
 player_operation! {

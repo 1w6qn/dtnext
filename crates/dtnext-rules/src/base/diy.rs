@@ -183,7 +183,7 @@ pub fn reproject_dorm_comfort(
     let Some(basis) = basis else { return Ok(()); };
     let effective = clamp_dorm_comfort(Some(package), Some(level), basis);
     if raw.is_some() {
-        let _ = crate::ext::ext_remove(state, &fallback)?;
+        crate::ext::ext_remove(state, &fallback)?;
     } else if known.is_none() && effective < basis {
         crate::ext::ext_set_i64(state, &fallback, basis)?;
     }
@@ -250,7 +250,7 @@ fn apply_diy_solution(
     out.comfort = comfort;
     if comfort > 0 {
         if let Some(package) = package {
-            let _ = dtnext_rules_core::mission::on_diy_comfort(state, package, comfort);
+            dtnext_rules_core::mission::on_diy_comfort(state, package, comfort)?;
         }
     }
     Ok(out)

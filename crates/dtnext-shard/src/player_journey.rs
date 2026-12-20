@@ -16,7 +16,7 @@ impl ShardWorker {
                 json!({"serverTime":now,"contentHash":catalog.map(|p| &p.content_hash),"shopReleaseMatch":false})
             } else {
                 let mut result = {
-                    let tables = resources.template_shop.as_deref().ok_or_else(|| ControlError::new("shop unavailable"))?;
+                    let tables = resources.template_shop.as_ref();
                     let catalog = catalog.ok_or_else(|| ControlError::new("missing content package"))?;
                     let state = self.player_mut(uid).map_err(|_| ControlError::new("player unavailable"))?.player.fork();
                     tables.player_exchange(&state,catalog,now,selection,|good| {

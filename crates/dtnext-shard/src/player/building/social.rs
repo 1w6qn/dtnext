@@ -120,7 +120,7 @@ impl PlayerWorker {
                 dtnext_rules::clue::refresh_received_clue_day(&mut self.player, now)?;
                 let outcome = dtnext_rules::get_clue_box(&mut self.player, clue, now)
                     .map_err(ShardError::from)?;
-                let boxed = serde_json::to_vec(&outcome.boxed).unwrap_or_else(|_| b"[]".to_vec());
+                let boxed = serde_json::to_vec(&outcome.boxed)?;
                 tracing::info!(
                     clues = outcome.boxed.len(),
                     purged = outcome.purged,
@@ -137,8 +137,7 @@ impl PlayerWorker {
                         "id": "SOCIAL_PT",
                         "type": "SOCIAL_PT",
                         "count": outcome.granted,
-                    }]))
-                    .unwrap_or_else(|_| b"[]".to_vec())
+                    }]))?
                 } else {
                     b"[]".to_vec()
                 };
@@ -178,8 +177,7 @@ impl PlayerWorker {
                         "id": "SOCIAL_PT",
                         "type": "SOCIAL_PT",
                         "count": outcome.reward,
-                    }]))
-                    .unwrap_or_else(|_| b"[]".to_vec())
+                    }]))?
                 } else {
                     b"[]".to_vec()
                 };
@@ -340,8 +338,8 @@ impl PlayerWorker {
 
     /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
     pub(crate) fn get_assist_report_response(&mut self, now: i64) -> ShardResult {
-        let reports = assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR);
-        let reports = serde_json::to_vec(&reports).unwrap_or_else(|_| b"[]".to_vec());
+        let reports = assist_report_read(&mut self.player, now, dtnext_rules::DEFAULT_MAX_FAVOR)?;
+        let reports = serde_json::to_vec(&reports)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::get_assist_report_body(&reports, part.as_bytes())))
     }

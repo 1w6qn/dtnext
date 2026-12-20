@@ -35,6 +35,11 @@ impl PackageManifest {
         dtnext_json::from_slice(&bytes).with_context(|| format!("parse manifest {}", path.display()))
     }
 
+    pub fn requires_schema(&self) -> bool {
+        self.schema.is_some()
+            || self.tables.iter().any(|table| table.indexes.as_ref().is_some_and(|idx| !idx.is_empty()))
+    }
+
     pub fn schema_file(&self) -> &str {
         self.schema
             .as_ref()

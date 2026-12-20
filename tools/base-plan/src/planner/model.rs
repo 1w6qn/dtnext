@@ -63,9 +63,8 @@ impl<'a> Model<'a> {
         let default_production = options.default_production.as_ref().or_else(|| {
             (options.objective != Objective::Lmd || options.min_exp > 0).then_some(&implicit_auto)
         });
-        let slots = match state.get(&["building", "roomSlots"]) {
-            Some(serde_json::Value::Object(slots)) => slots,
-            _ => Default::default(),
+        let Some(serde_json::Value::Object(slots)) = state.get(&["building", "roomSlots"]) else {
+            anyhow::bail!("snapshot needs building.roomSlots");
         };
         let mut rooms = Vec::new();
         let mut locked = options.daily.locked_staff.clone();
@@ -131,21 +130,10 @@ impl<'a> Model<'a> {
                             production.mandatory = Some(f.formula.clone());
                         }
                         Some(Production::Formulas(choices)) => {
-                            ensure!(
-                                (1..=8).contains(&choices.formulas.len()),
-                                "room {id}: formulas must contain 1..=8 unlocked free formulas"
-                            );
                             for f in &choices.formulas {
-                                let recipe = formulas.get(f).ok_or_else(|| {
-                                    anyhow::anyhow!("room {id}: unknown formula {f}")
-                                })?;
-                                ensure!(
-                                    free_formula(recipe),
-                                    "room {id}: formula {f} requires materials"
-                                );
                                 ensure!(
                                     unlocked.contains_key(f.as_str()),
-                                    "room {id}: formula {f} is not unlocked"
+                                    "room {id}: formula {f} is unknown, locked, or costs materials"
                                 );
                             }
                             production.options = choices.formulas.clone();
@@ -226,10 +214,6 @@ impl<'a> Model<'a> {
         ensure!(
             (0..=starting_bars).contains(&reserve),
             "gold-reserve must be between 0 and opening gold"
-        );
-        ensure!(
-            options.drain_natural_drones || (0..=2000).contains(&options.max_drones),
-            "max-drones must be 0..=2000"
         );
         Ok(Self {
             package,

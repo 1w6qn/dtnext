@@ -24,6 +24,7 @@ pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
 pub const OP_CHANGE_BGM: u16 = 17;
 
 pub const OP_SET_BUILDING_ASSIST: u16 = 18;
+pub const OP_GET_ASSIST_REPORT: u16 = 389;
 pub const OP_ADD_PRESET_QUEUE: u16 = 14;
 pub const OP_DELETE_PRESET_QUEUE: u16 = 15;
 pub const OP_EDIT_PRESET_QUEUE: u16 = 16;

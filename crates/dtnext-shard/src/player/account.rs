@@ -76,7 +76,7 @@ impl PlayerWorker {
             dtnext_rules::create_preset(&mut self.player, package).map_err(ShardError::from)?;
         tracing::info!(inst_id = %inst_id, "charRotationCreatePreset");
         let part = self.take_delta_part();
-        let inst_bytes = serde_json::to_vec(&inst_id).unwrap_or_default();
+        let inst_bytes = serde_json::to_vec(&inst_id)?;
         Ok(ShardReply::plain(response::char_rotation_create_preset_body(
             &inst_bytes,
             part.as_bytes(),

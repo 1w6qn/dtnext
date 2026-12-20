@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use dtnext_rules::multiplay::{BattleCounters, Floor, Squad, ID};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,10 @@ pub struct Member {
 }
 
 impl Member {
+    fn authorized(&self, connection: u64) -> bool {
+        !self.withdrawn && self.connection == Some(connection)
+    }
+
     pub fn position(&self) -> i32 {
         self.position
     }
@@ -183,21 +187,17 @@ impl Battle {
     }
 
     pub fn attach(&mut self, uid: &str, token: &str, connection: u64) -> Result<()> {
-        ensure!(
-            self.token_for(uid) == Some(token),
-            "invalid Multiplay rejoin token"
-        );
-        self.players
+        let player = self
+            .players
             .get_mut(uid)
-            .expect("authorized participant")
-            .connection = Some(connection);
+            .filter(|p| !p.withdrawn && p.token == token)
+            .context("invalid Multiplay rejoin token")?;
+        player.connection = Some(connection);
         Ok(())
     }
 
     pub fn authorized(&self, uid: &str, connection: u64) -> bool {
-        self.players
-            .get(uid)
-            .is_some_and(|p| !p.withdrawn && p.connection == Some(connection))
+        self.players.get(uid).is_some_and(|p| p.authorized(connection))
     }
 
     pub fn disconnect(&mut self, uid: &str, connection: u64) -> bool {
@@ -213,12 +213,13 @@ impl Battle {
     }
 
     fn active_member(&mut self, uid: &str, connection: u64) -> Result<&mut Member> {
-        ensure!(
-            self.authorized(uid, connection),
-            "stale Multiplay connection"
-        );
+        let player = self
+            .players
+            .get_mut(uid)
+            .filter(|p| p.authorized(connection))
+            .context("stale Multiplay connection")?;
         ensure!(self.ended.is_none(), "Multiplay scene already ended");
-        Ok(self.players.get_mut(uid).expect("authorized participant"))
+        Ok(player)
     }
 
     pub fn ready(&mut self, uid: &str, connection: u64, now: i64) -> Result<bool> {
@@ -247,12 +248,9 @@ impl Battle {
         report: Settlement,
         now: i64,
     ) -> Result<()> {
-        ensure!(
-            self.authorized(uid, connection) && self.started() && !self.ended(),
-            "inactive Multiplay report"
-        );
+        ensure!(self.started(), "inactive Multiplay report");
+        let player = self.active_member(uid, connection)?;
         ensure!(valid_report(&report), "invalid Multiplay report");
-        let player = self.players.get_mut(uid).expect("authorized participant");
         ensure!(
             player
                 .settlement
@@ -297,7 +295,7 @@ impl Battle {
                 timestamp: now,
                 reason,
             });
-            self.frozen = Some(self.compute_outcomes());
+            self.frozen = Some(self.compute_outcomes(reason));
             // Counters are frozen; retain only the small terminal summary for rejoin.
             for member in self.players.values_mut() {
                 if let Some(report) = &mut member.settlement {
@@ -345,7 +343,7 @@ impl Battle {
             let report = player.settlement.as_ref()?;
             Some(Finish::Settled {
                 result: report.result as u8,
-                started_at: self.started_at.unwrap_or(self.created_at),
+                started_at: self.started_at?,
                 finished_at: end.timestamp,
             })
         } else {
@@ -367,15 +365,12 @@ impl Battle {
             .is_some_and(|end| self.all_stored() && end.when.elapsed() >= Duration::from_secs(3))
     }
 
-    fn compute_outcomes(&self) -> Vec<(String, Value)> {
-        let Some(end) = &self.ended else {
-            return Vec::new();
-        };
+    fn compute_outcomes(&self, reason: u32) -> Vec<(String, Value)> {
         self.players.iter().filter_map(|(uid, player)| {
             let partner = self.players.keys().find(|other| *other != uid)?;
             let report = player.settlement.as_ref();
-            let eligible = end.reason == 0 && !player.withdrawn && report.is_some();
-            let abandoned = player.withdrawn || (self.started() && matches!(end.reason, 2 | 4 | 6) && !player.connected() && report.is_none());
+            let eligible = reason == 0 && !player.withdrawn && report.is_some();
+            let abandoned = player.withdrawn || (self.started() && matches!(reason, 2 | 4 | 6) && !player.connected() && report.is_none());
             let counters = report.filter(|_| eligible).map_or_else(BattleCounters::default, |r| battle_counters(&r.battle_stats));
             Some((uid.clone(), json!({
                 "activityId": ID, "sceneId": self.id, "stageId": self.stage, "partnerUid": partner,
@@ -453,6 +448,10 @@ impl Battles {
                     .iter()
                     .all(|uid| battle.players.contains_key(uid)),
                 "invalid Multiplay settlement receipt"
+            );
+            ensure!(
+                battle.started() || battle.ended.as_ref().is_none_or(|end| end.reason != 0),
+                "missing Multiplay start time for settled scene"
             );
             ensure!(
                 !battle.ended()
@@ -538,7 +537,8 @@ impl Battles {
         for battle in self.scenes.values_mut() {
             battle.advance_time(now);
             if battle.ended() && !battle.enqueued && !battle.all_stored() {
-                self.outbox.enqueue(&battle.id, battle.frozen.clone().unwrap_or_default())?;
+                let outcomes = battle.frozen.as_ref().context("missing sealed Multiplay outcomes")?;
+                self.outbox.enqueue(&battle.id, outcomes.clone())?;
                 battle.enqueued = true;
             }
         }

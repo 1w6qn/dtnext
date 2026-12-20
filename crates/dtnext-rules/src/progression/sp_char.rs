@@ -327,6 +327,6 @@ pub fn addon_story_unlock(
     let collections =
         dtnext_rules_core::medal::settle_collection_medals(state, package, now, &finished)?;
     finished.extend(collections);
-    dtnext_rules_core::medal::mark_pending_finished(state, &finished);
+    dtnext_rules_core::medal::mark_pending_finished(state, &finished)?;
     Ok(finished)
 }

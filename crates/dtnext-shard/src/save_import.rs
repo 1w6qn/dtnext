@@ -55,10 +55,9 @@ impl ShardWorker {
         }
 
         let package = self.resources.package.as_deref();
-        let shop = self.resources.shop.as_deref()
-            .filter(|_| self.resources.shop_release_match == Some(true));
-        let event_shop = self.resources.template_shop.as_deref()
-            .filter(|_| self.resources.shop_release_match == Some(true));
+        let same_release = self.resources.shop_release_match == Some(true);
+        let shop = same_release.then_some(self.resources.shop.as_ref());
+        let event_shop = same_release.then_some(self.resources.template_shop.as_ref());
         let mut state = dtnext_rules::save_template_with_shop_tables(
             template, package, shop, event_shop, now,
         )?;

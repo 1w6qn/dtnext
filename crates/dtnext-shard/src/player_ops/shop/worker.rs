@@ -19,7 +19,7 @@ impl ShardWorker {
             )));
         };
         let package = self.resources.package.clone();
-        let tables = self.resources.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone();
         let gacha = self.resources.gacha.clone();
         let payment_unavailable = !self.shop_free_cash;
         let render = |player: &mut PlayerWorker| {
@@ -56,7 +56,7 @@ impl ShardWorker {
         uid: &str,
         good_id_map: Option<serde_json::Value>,
     ) -> ShardResult {
-        let tables = self.resources.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = tables.purchase_state(&mut player.player, good_id_map.as_ref());
         let count = body
@@ -133,7 +133,7 @@ impl ShardWorker {
         inst_id: Option<i64>,
     ) -> ShardResult {
         self.require_purchase_allowed(uid, good_id, false)?;
-        let tables = self.resources.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone();
         self.commit_user_request_checked(uid, now, OP_SHOP_USE_VOUCHER_SKIN, |player, package| {
             dtnext_rules::use_voucher_skin(
                 &mut player.player, package, now, &tables, good_id, skin_id, item_id, inst_id,
@@ -146,11 +146,7 @@ impl ShardWorker {
         if shop_id == "shop_act38side" {
             self.refresh_act38side(uid, now)?;
         }
-        let tables = self
-            .resources
-            .template_shop
-            .as_deref()
-            .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
+        let tables = &self.resources.template_shop;
         let mut outcome = match tables.get_good_list(shop_id, now) {
             Ok(outcome) => outcome,
             Err(err) => tables

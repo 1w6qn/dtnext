@@ -577,7 +577,7 @@ mod resource_tests {
         use dtnext_state::DungeonStageField::{CompleteTimes, StartTimes, State};
 
         fn pass_stage(player: &mut PlayerState, stage: &str) {
-            let mut row = player.dungeon_stage_entry_with_defaults(stage);
+            let mut row = player.dungeon_stage_entry_with_defaults(stage).unwrap();
             row.set(StartTimes, 1);
             row.set(CompleteTimes, 1);
             row.set(State, 2);

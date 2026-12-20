@@ -145,9 +145,12 @@ fn encode(snapshot: &SkyBattleSnapshot) -> Result<String, RuleError> {
     Ok(BASE64_STANDARD.encode(bytes))
 }
 
-fn node_battle(state: &mut PlayerState, path: &[&str], stage: &str) -> Option<NodeBattle> {
-    let battle: NodeBattle = serde_json::from_value(crate::ext::ext_get(state, path)?).ok()?;
-    (battle.stage == stage).then_some(battle)
+fn node_battle(
+    state: &mut PlayerState,
+    path: &[&str],
+    stage: &str,
+) -> Result<Option<NodeBattle>, RuleError> {
+    Ok(crate::ext::ext_read::<NodeBattle>(state, path)?.filter(|battle| battle.stage == stage))
 }
 
 pub(in crate::rlv2) fn prepare(
@@ -159,7 +162,7 @@ pub(in crate::rlv2) fn prepare(
     battle: &mut Value,
 ) -> Result<(), RuleError> {
     let path = ["rlv2", "run", "sky", "battles", zone, node];
-    let node_battle = match node_battle(state, &path, stage) {
+    let node_battle = match node_battle(state, &path, stage)? {
         Some(battle) => battle,
         None => {
             let roll = seed(now, "rogue_5", &format!("sky-battle|{zone}|{node}|{stage}"));
@@ -191,7 +194,7 @@ pub(in crate::rlv2) fn settle(
 ) -> Result<(), RuleError> {
     let zone = zone.to_string();
     let path = ["rlv2", "run", "sky", "battles", &zone, node];
-    let Some(mut previous) = node_battle(state, &path, stage) else {
+    let Some(mut previous) = node_battle(state, &path, stage)? else {
         return Ok(());
     };
     let progress_path = [
@@ -205,9 +208,11 @@ pub(in crate::rlv2) fn settle(
         node,
         "battleProgress",
     ];
-    let progress: Option<[i32; 2]> = state
-        .get(&progress_path)
-        .and_then(|value| serde_json::from_value(value).ok());
+    let progress: Option<[i32; 2]> = match state.get(&progress_path) {
+        None => None,
+        Some(Value::Array(values)) if values.is_empty() => None,
+        Some(value) => Some(serde_json::from_value(value)?),
+    };
     let next = match (progress, counts) {
         (Some([remaining, total]), Some([killed, _])) => {
             Some([remaining.saturating_sub(killed).max(0), total])

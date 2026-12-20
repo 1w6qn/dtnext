@@ -168,10 +168,11 @@ pub fn add_points(
         let owning = owners(state, &members);
         return apply_shared(state, &members, &owning, gain, cap).map(Some);
     }
-    let before = state.get_f64(&["troop", "chars", inst, "favorPoint"]).unwrap_or(0.0);
     if cap.is_none() {
-        return Ok(state.add_favor_point(inst, gain).then_some(FavorChange { before, after: before + gain }));
+        let before = state.add_favor_point(inst, &id, gain)?;
+        return Ok(Some(FavorChange { before, after: before + gain }));
     }
+    let before = state.get_f64(&["troop", "chars", inst, "favorPoint"]).unwrap_or(0.0);
     let before = before.max(state.get_f64(&["troop", "charGroup", &id, "favorPoint"]).unwrap_or(0.0));
     let after = apply_cap(before, gain, cap);
     let value = stored_points(after);

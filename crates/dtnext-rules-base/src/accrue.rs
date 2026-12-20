@@ -54,7 +54,7 @@ pub fn load_building_constants(package: &Package) -> BuildingConstants {
 
 /// 分别返回更新计时的人数和心情实际恢复的人数。
 pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize)> {
-    Ok(player.advance_char_ap(ts as f64, MAX_CHAR_AP))
+    player.advance_char_ap(ts as f64, MAX_CHAR_AP)
 }
 
 const ASSIST_FAVOR_CHANGED_AT: &[&str] = &["building", "assistFavorChangedAt"];

@@ -172,7 +172,11 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
         view["issue"] = json!("当前版本的理智规则不完整，暂不能估算。");
         return view;
     };
-    let fee = super::battle_fee(state,package,now,&stage,&policy,false,false,super::ApMode::Standard);
+    let Ok(progress) = state.dungeon_stage_entry_with_defaults(&stage.stage_id) else {
+        view["issue"] = json!("关卡进度数据无效，暂不能估算理智消耗。");
+        return view;
+    };
+    let fee = super::battle_fee(&progress,package,now,&stage,&policy,false,false,super::ApMode::Standard);
     let charged = fee.ap_charged.max(0);
     view["cost"] = json!(charged);
     view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));

@@ -539,8 +539,7 @@ pub fn v1_battle_finish_live(
                 .map_err(|_| RuleError::internal("危机合约 V1 结算回执损坏"));
         }
     }
-    let pending: Pending = ext_get(state, &["crisis", "v1Pending"])
-        .and_then(|value| serde_json::from_value(value).ok())
+    let pending = crate::ext::ext_read::<Pending>(state, &["crisis", "v1Pending"])?
         .filter(|pending| valid_pending(state, tables, now, pending))
         .ok_or_else(|| RuleError::bad_request("危机合约 V1 没有可结算的战斗凭证"))?;
     let report = dtnext_rules_core::report::decrypt_battle_data(battle_data, pending.login_time)

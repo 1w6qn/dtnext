@@ -26,6 +26,24 @@ pub enum Kind {
     Unknown,
 }
 
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct FieldSpec {
+    pub name: String,
+    pub slot: usize,
+    #[serde(alias = "type")]
+    pub ty: String,
+}
+
+impl FieldSpec {
+    pub fn validate(&self, class: &str) -> Result<()> {
+        anyhow::ensure!(
+            !self.name.is_empty() && !self.ty.is_empty() && self.slot >= 4 && self.slot % 2 == 0,
+            "invalid schema field {class}.{self:?}"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SchemaField {
     pub name: String,
@@ -260,53 +278,45 @@ impl Schema {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let json: serde_json::Value = dtnext_json::from_slice(bytes).context("schema json")?;
-        let version = json.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-        if version != 1 {
-            bail!("unsupported schema version {version}");
+        #[derive(serde::Deserialize)]
+        struct SchemaDoc {
+            version: u32,
+            classes: HashMap<String, Vec<FieldSpec>>,
+            #[serde(default)]
+            enums: HashMap<String, serde_json::Map<String, serde_json::Value>>,
         }
 
-        let mut classes = HashMap::new();
-        if let Some(obj) = json.get("classes").and_then(|v| v.as_object()) {
-            for (name, fields) in obj {
-                let mut list = Vec::new();
-                if let Some(arr) = fields.as_array() {
-                    for f in arr {
-                        let fname = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                        let fty = f.get("ty").and_then(|v| v.as_str()).unwrap_or("");
-                        let slot = f.get("slot").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        if fname.is_empty() || fty.is_empty() {
-                            continue;
-                        }
-                        let (kind, class) = parse_kind(fty);
-                        list.push(SchemaField {
-                            name: fname.to_string(),
-                            ty: fty.to_string(),
-                            slot,
-                            kind,
-                            class,
-                        });
-                    }
-                }
-                classes.insert(name.clone(), ClassDef::new(name, list));
+        let doc: SchemaDoc = dtnext_json::from_slice(bytes).context("schema json")?;
+        if doc.version != 1 {
+            bail!("unsupported schema version {}", doc.version);
+        }
+        let mut classes = HashMap::with_capacity(doc.classes.len());
+        for (name, fields) in doc.classes {
+            let mut list = Vec::with_capacity(fields.len());
+            for field in fields {
+                field.validate(&name)?;
+                let (kind, class) = parse_kind(&field.ty);
+                list.push(SchemaField {
+                    name: field.name,
+                    ty: field.ty,
+                    slot: field.slot,
+                    kind,
+                    class,
+                });
             }
+            let class = ClassDef::new(&name, list);
+            classes.insert(name, class);
         }
 
-        let mut enums = HashMap::new();
-        if let Some(obj) = json.get("enums").and_then(|v| v.as_object()) {
-            for (name, members) in obj {
-                let mut by_value = HashMap::new();
-                if let Some(members) = members.as_object() {
-                    for (member, value) in members {
-                        if let Some(v) = value.as_i64() {
-                            by_value.insert(v, member.clone());
-                        }
-                    }
-                }
-                enums.insert(name.clone(), EnumDef { by_value });
+        let mut enums = HashMap::with_capacity(doc.enums.len());
+        for (name, members) in doc.enums {
+            let mut by_value = HashMap::with_capacity(members.len());
+            for (member, value) in members {
+                let v = value.as_i64().with_context(|| format!("invalid enum {name}.{member}"))?;
+                by_value.insert(v, member);
             }
+            enums.insert(name, EnumDef { by_value });
         }
-
         Ok(Schema { classes, enums })
     }
 

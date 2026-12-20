@@ -257,8 +257,8 @@ fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -
         let addon_complete = addon.as_ref().and_then(|value| value["state"].as_i64())
             .is_some_and(|value| value >= COMPLETE_STATE);
         let existing = draft.dungeon_stage_entry(stage)?;
-        let stage_complete = existing.as_ref().and_then(|entry| entry.get(DungeonStageField::State))
-            .is_some_and(|value| value >= COMPLETE_STATE);
+        let stage_complete = existing.as_ref()
+            .is_some_and(|entry| entry.get(DungeonStageField::State) >= COMPLETE_STATE);
         if addon_complete && stage_complete { continue; }
         if !addon_complete && !stage_complete {
             crate::grant_rewards(&mut draft, Some(package), now, &meta.rewards)?;

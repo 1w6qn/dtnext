@@ -158,8 +158,8 @@ pub fn start(
     initialize(state, &cup)?;
     unlock_stages(state, package, &cup, now)?;
     training::refresh(state, package, &cup)?;
-    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id);
-    let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
+    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id)?;
+    let count = stage.get(DungeonStageField::StartTimes);
     stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
     ext_write(state, &[EXT, activity_id, "pending"], &battle)?;
@@ -251,12 +251,10 @@ pub fn finish(
             score.net() > 0
         };
 
-    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
     let score_path = ["activity", TYPE, activity_id, "stage", &battle.stage];
-    let previous = state
-        .get(&score_path)
-        .and_then(|value| serde_json::from_value::<Score>(value).ok());
-    let previous_state = entry.get(DungeonStageField::State).unwrap_or(0);
+    let previous = state.get(&score_path).map(serde_json::from_value::<Score>).transpose()?;
+    let previous_state = entry.get(DungeonStageField::State);
     let first =
         clear && previous_state < 2 && previous.as_ref().is_none_or(|score| score.net() <= 0);
     let new_record = !aborted
@@ -304,7 +302,7 @@ pub fn finish(
         state.set_i64(&point_path, milestone_before + milestone_add)?;
     }
     if clear {
-        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        let count = entry.get(DungeonStageField::CompleteTimes);
         entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
     }
     let stage_state = if clear { COMPLETE_STATE } else { FAIL_STATE };

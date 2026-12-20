@@ -1273,7 +1273,7 @@ fn best_deliveries(orders: &[GoldOrder<'_>], available: i64) -> Vec<usize> {
 }
 
 impl Options {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<schedule::Schedule<'_>> {
         ensure!(
             (1..=168).contains(&self.hours) && (1..=24).contains(&self.shift_hours),
             "hours must be 1..=168 and shift-hours 1..=24"
@@ -1286,6 +1286,7 @@ impl Options {
         ensure!(self.max_total_staff_room_changes.is_none_or(|n| n <= 4096),
             "max_total_staff_room_changes must be 0..=4096");
         ensure!(!self.drain_natural_drones || self.max_drones == 0, "natural drones and a fixed drone budget cannot be combined");
+        ensure!((0..=2000).contains(&self.max_drones), "max-drones must be 0..=2000");
         ensure!(
             (1..=8).contains(&self.boost_beam),
             "boost-beam must be 1..=8"
@@ -1295,7 +1296,6 @@ impl Options {
                 && self.shift_pattern.iter().all(|h| (1..=24).contains(h)),
             "shift_pattern must contain at most 24 intervals of 1..=24 hours"
         );
-        schedule::validate(self)?;
         for production in self.default_production.iter().chain(self.room_production.values()) {
             if let Production::Formulas(list) = production {
                 let distinct: BTreeSet<_> = list.formulas.iter().collect();
@@ -1322,7 +1322,7 @@ impl Options {
                 .is_none_or(|d| (0..=2000).contains(&d)),
             "max_drones_per_shift must be 0..=2000"
         );
-        Ok(())
+        schedule::validate(self)
     }
 }
 
@@ -1341,7 +1341,7 @@ pub(crate) fn solve(
     with_details: bool,
     check: Check,
 ) -> Result<SolvedPlan> {
-    options.validate()?;
+    let calendar = options.validate()?;
     ensure!(options.daily.is_empty() || matches!(&check, Check::None),
         "日常锁定、无人机保留量和操作权重不参与最优性核验");
     let mut state = snapshot.fork();
@@ -1366,7 +1366,7 @@ pub(crate) fn solve(
         .ok_or_else(|| anyhow::anyhow!("time overflow"))?;
     let finish = options.daily.until.unwrap_or(horizon);
     ensure!(start < finish && finish <= horizon, "剩余时段已结束或超过计划范围");
-    let shifts = schedule::shifts(&options, start, finish)?;
+    let shifts = schedule::shifts(calendar, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package);
     let trading = rules::load_trading_constants(package);
@@ -1391,10 +1391,6 @@ pub(crate) fn solve(
         options.max_drones
     };
     if options.drain_natural_drones {
-        ensure!(
-            options.max_drones == 0,
-            "drain-natural-drones cannot be combined with max-drones"
-        );
         ensure!(
             state
                 .get_i64(&["building", "status", "labor", "value"])

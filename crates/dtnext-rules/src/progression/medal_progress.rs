@@ -299,7 +299,7 @@ fn refresh_with_defs(
     let mut out = MedalRefresh::default();
     // 只有全量刷新可以消费其他事件留下的 pending。
     let mut newly_finished: HashSet<String> = if scope.is_full() {
-        pending_finished(state)
+        pending_finished(state)?
     } else {
         HashSet::new()
     };
@@ -311,7 +311,7 @@ fn refresh_with_defs(
 
     // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
     let baselines = if scope.needs_baselines() {
-        freeze_baselines(state, defs, &consumption)
+        freeze_baselines(state, defs, &consumption)?
     } else {
         HashMap::new()
     };
@@ -401,10 +401,7 @@ pub(crate) fn record_car_accessory(
     }
     let mut events: Vec<_> = finished.iter().cloned().collect();
     events.extend(settle_collection_defs(state, &defs, now, finished)?);
-    if !events.is_empty() {
-        mark_pending_finished(state, &events);
-    }
-    Ok(())
+    mark_pending_finished(state, &events)
 }
 
 pub fn settle_counter_medals(

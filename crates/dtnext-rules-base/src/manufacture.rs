@@ -481,7 +481,7 @@ impl SettleOutcome {
                     &product.item_id,
                     product.count,
                     seconds,
-                );
+                )?;
             }
         }
         Ok(())

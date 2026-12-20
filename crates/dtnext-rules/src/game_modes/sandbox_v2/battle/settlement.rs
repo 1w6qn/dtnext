@@ -281,6 +281,9 @@ fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Re
             }
             for (enemy, count) in catches {
                 let amount = num(count).clamp(0, 300);
+                if amount == 0 {
+                    continue;
+                }
                 let livestock = &ctx.data["livestockProduceData"][enemy]["livestockItemId"];
                 let id = livestock.as_str().or_else(|| {
                     (ctx.items[enemy]["itemType"] == "ANIMAL").then_some(enemy.as_str())
@@ -291,7 +294,7 @@ fn drops(ctx: &mut Context<'_>, dungeon: &str, node: &str, output: &Value) -> Re
                     if !flag(&ctx.save["status"]["isChallenge"]) {
                         crate::medal_progress::record_sandbox_v2_catch(
                             ctx.player, ctx.topic, id, amount,
-                        );
+                        )?;
                     }
                 }
             }

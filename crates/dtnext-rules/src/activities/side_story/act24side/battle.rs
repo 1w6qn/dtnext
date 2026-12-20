@@ -98,10 +98,7 @@ pub fn prepare_battle(
     let tools: Vec<_> = if activity.cannot_use_tools.contains(stage) {
         Vec::new()
     } else if replay {
-        state
-            .get(&["dnExt", EXT, "replay", stage, "tools"])
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
+        crate::ext::ext_read(state, &[EXT, "replay", stage, "tools"])?.unwrap_or_default()
     } else {
         let mut equipped: Vec<_> = activity
             .tools

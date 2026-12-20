@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::unlocked_stage;
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
@@ -510,7 +510,7 @@ pub fn start_battle(
     let mut stage = state
         .dungeon_stage_entry(request.stage_id)?
         .unwrap_or_else(|| DungeonStageEntry::new(request.stage_id));
-    stage.set(DungeonStageField::StartTimes, stat_number(stage.field_value(DungeonStageField::StartTimes)).saturating_add(1));
+    stage.set(DungeonStageField::StartTimes, stage.get(DungeonStageField::StartTimes).saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
     ext_set(
         state,
@@ -668,8 +668,7 @@ pub fn finish_battle(
     data: &str,
     battle_data: &Value,
 ) -> Result<Finish, RuleError> {
-    let Some(battle) = ext_get(state, &[EXT, "pending"])
-        .and_then(|value| serde_json::from_value::<Battle>(value).ok())
+    let Some(battle) = ext_read::<Battle>(state, &[EXT, "pending"])?
         .filter(|pending| mode.is_none_or(|mode| pending.mode == mode))
     else {
         return Ok(Finish::default());
@@ -713,13 +712,13 @@ pub fn finish_battle(
     let mut stage = state
         .dungeon_stage_entry(&battle.stage_id)?
         .unwrap_or_else(|| DungeonStageEntry::new(&battle.stage_id));
-    let previous = stat_number(stage.field_value(DungeonStageField::State));
+    let previous = stage.get(DungeonStageField::State);
     let clear = rank >= 2;
     stage.set(DungeonStageField::State, previous.max(rank));
     if clear {
         let first = previous < 2
             && stat_number(node["defendStages"][&battle.stage_id].get("recvNormal")) == 0;
-        stage.set(DungeonStageField::CompleteTimes, stat_number(stage.field_value(DungeonStageField::CompleteTimes)).saturating_add(1));
+        stage.set(DungeonStageField::CompleteTimes, stage.get(DungeonStageField::CompleteTimes).saturating_add(1));
         let (points, timed) = season.points(&battle.stage_id, first, now);
         let cap = season
             .milestones(package)

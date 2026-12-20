@@ -231,7 +231,7 @@ impl ShardWorker {
             )?;
             let outcome = &mini.outcome;
             let part = player.take_delta_part();
-            let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+            let battle_id = serde_json::to_vec(&outcome.battle_id)?;
             tracing::info!(
                 stage_id = stage_id.unwrap_or(""),
                 result = outcome.result,
@@ -315,12 +315,10 @@ impl ShardWorker {
     }
 
     pub(super) fn quest_get_battle_replay(&mut self, uid: &str, stage_id: &str) -> ShardResult {
-        let replay = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id)
-        };
-        let part = self.take_player_delta_part(uid);
-        let replay = serde_json::to_vec(&replay).unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let replay = dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id);
+        let replay = serde_json::to_vec(&replay)?;
+        let part = player.take_delta_part();
         Ok(ShardReply::plain(response::quest_get_battle_replay_body(
             &replay,
             part.as_bytes(),
@@ -368,7 +366,7 @@ impl ShardWorker {
             )?;
             Ok((started.result == 0, started))
         }, |started, delta| {
-            let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
+            let battle_id = serde_json::to_vec(&started.battle_id)?;
             Ok(response::training_ground_battle_start_body(
                 started.result, &battle_id, 0, 0, false, false, delta,
             ))

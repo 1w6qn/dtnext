@@ -2065,7 +2065,7 @@ fn battle_finish_inner(
             state.set_value(&["rlv2", "current", "player", "innerMission"], &player["innerMission"])?;
         }
         let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
-        let event = summary.event(state, event_index);
+        let event = summary.event(state, event_index)?;
         summary.save_brief(state)?;
         event
     };

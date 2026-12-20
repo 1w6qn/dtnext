@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::ext::{ext_read, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{record_battle_stats, BattleMedalStats};
 use crate::mission::{
@@ -335,8 +335,8 @@ pub fn start(
         started_at: now,
         login_time: login_time_of(state),
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(request.stage_id);
-    entry.set(DungeonStageField::StartTimes, stat_number(entry.field_value(DungeonStageField::StartTimes)).saturating_add(1));
+    let mut entry = state.dungeon_stage_entry_with_defaults(request.stage_id)?;
+    entry.set(DungeonStageField::StartTimes, entry.get(DungeonStageField::StartTimes).saturating_add(1));
     state.put_dungeon_stage_entry(entry)?;
     ext_set(
         state,
@@ -354,8 +354,7 @@ pub fn finish(
     data: &str,
     battle_data: &Value,
 ) -> Result<Finish, RuleError> {
-    let Some(battle) = ext_get(state, PENDING)
-        .and_then(|value| serde_json::from_value::<Battle>(value).ok())
+    let Some(battle) = ext_read::<Battle>(state, PENDING)?
         .filter(|battle| battle.activity == id && now >= battle.started_at)
     else {
         return Ok(Finish::default());
@@ -394,8 +393,8 @@ pub fn finish(
     // 通关由战斗结果确认，最终波次未切换到奖励阶段时可能缺少波次统计。
     let wave = if clear { max_wave } else { recorded_wave };
 
-    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
-    let previous = stat_number(entry.field_value(DungeonStageField::State));
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage)?;
+    let previous = entry.get(DungeonStageField::State);
     let first = clear && previous < 2;
     let mut rewards = Vec::new();
     let mut first_rewards = Vec::new();
@@ -410,7 +409,7 @@ pub fn finish(
     outcome.wave = wave;
     entry.set(DungeonStageField::State, rank.max(previous));
     if clear {
-        entry.set(DungeonStageField::CompleteTimes, stat_number(entry.field_value(DungeonStageField::CompleteTimes)).saturating_add(1));
+        entry.set(DungeonStageField::CompleteTimes, entry.get(DungeonStageField::CompleteTimes).saturating_add(1));
     }
     state.put_dungeon_stage_entry(entry)?;
     if previous < 2 {

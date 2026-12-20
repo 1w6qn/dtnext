@@ -78,7 +78,7 @@ fn advance_interval(
                     crate::clue::next_clue_completion_at(state, package, clue, cursor, wall_now)?
                         .unwrap_or(now),
                 )
-                .min(super::hire::next_hire_full(state, package, cursor).unwrap_or(now))
+                .min(super::hire::next_hire_full(state, package, cursor)?.unwrap_or(now))
         } else {
             now
         };

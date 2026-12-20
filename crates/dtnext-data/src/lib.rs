@@ -101,9 +101,11 @@ impl Package {
         selected: Option<&[&str]>,
     ) -> Result<Self> {
         let schema_path = root.join(manifest.schema_file());
+        let requires_schema = manifest.requires_schema();
         let mut tables = HashMap::new();
         for table in manifest.tables {
-            if table.name.is_empty() || selected.is_some_and(|wanted| !wanted.contains(&table.name.as_str())) {
+            anyhow::ensure!(!table.name.is_empty(), "missing table name for {}", table.file);
+            if selected.is_some_and(|wanted| !wanted.contains(&table.name.as_str())) {
                 continue;
             }
             let decode = table.encoding().to_owned();
@@ -124,9 +126,10 @@ impl Package {
             let mut indexes = HashMap::new();
             let mut containers = HashMap::new();
             for idx in table.indexes.unwrap_or_default() {
-                if idx.field.is_empty() || idx.file.is_empty() {
-                    continue;
-                }
+                anyhow::ensure!(
+                    !idx.field.is_empty() && !idx.file.is_empty(),
+                    "missing index field or file in table {}", table.name
+                );
                 // 旧发行的生成器可能把此内联枚举误当成记录偏移；只读原 FBO 向量。
                 if table.name == "gamedata_const"
                     && schema::is_inline_damage_type_dictionary(&idx.field, &idx.value_type)
@@ -163,7 +166,7 @@ impl Package {
             );
         }
 
-        let mut schema = if schema_path.is_file() {
+        let mut schema = if requires_schema || schema_path.try_exists()? {
             Schema::load(&schema_path)?
         } else {
             Schema::default()

@@ -90,13 +90,12 @@ impl WeeklyVisits {
         Ok(times)
     }
 
-    fn timestamps(&self, start: i64, finish: i64) -> Result<Vec<i64>> {
-        let times = self.timepoints()?;
+    fn timestamps(&self, times: &BTreeSet<i128>, start: i64, finish: i64) -> Vec<i64> {
         let offset = i128::from(self.utc_offset_minutes) * 60;
         let (first, last) = (i128::from(start), i128::from(finish));
         let first_day = (first + offset).div_euclid(DAY);
         let last_day = (last + offset).div_euclid(DAY);
-        Ok((first_day..=last_day)
+        (first_day..=last_day)
             // 1970-01-01 是星期四；以星期一为 0。
             .filter(|d| {
                 self.weekdays
@@ -106,7 +105,7 @@ impl WeeklyVisits {
             .flat_map(|d| times.iter().map(move |&time| d * DAY + time - offset))
             .filter(|t| (first..=last).contains(t))
             .map(|t| t as i64)
-            .collect())
+            .collect()
     }
 }
 
@@ -128,74 +127,34 @@ impl Shift {
     }
 }
 
-pub(super) fn validate(options: &Options) -> Result<()> {
+pub(crate) enum Schedule<'a> {
+    Pattern(&'a [i64]),
+    Interval(i64),
+    Weekly(&'a WeeklyVisits, BTreeSet<i128>),
+    Explicit(&'a [i64]),
+}
+
+pub(super) fn validate(options: &Options) -> Result<Schedule<'_>> {
     let Some(calendar) = options.visit_schedule.as_ref() else {
-        return Ok(());
+        return Ok(Schedule::Pattern(if options.shift_pattern.is_empty() {
+            std::slice::from_ref(&options.shift_hours)
+        } else {
+            &options.shift_pattern
+        }));
     };
     ensure!(
         options.shift_pattern.is_empty(),
         "visit_schedule cannot be combined with shift_pattern"
     );
     match calendar {
-        VisitSchedule::Interval(interval) => ensure!(
-            (1..=168).contains(&interval.interval_hours),
-            "visit_schedule.interval_hours must be 1..=168"
-        ),
-        VisitSchedule::Weekly(weekly) => {
-            weekly.timepoints()?;
-        }
-        VisitSchedule::Explicit(explicit) => {
-            let dates = &explicit.timestamps;
-            ensure!(
-                !dates.is_empty() && dates.len() <= 168,
-                "visit_schedule.timestamps needs 1..=168 explicit visits"
-            );
-            ensure!(
-                dates.iter().all(|&t| t > 0) && dates.windows(2).all(|a| a[0] < a[1]),
-                "visit_schedule.timestamps must be sorted, positive and distinct"
-            );
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn shifts(options: &Options, start: i64, finish: i64) -> Result<Vec<Shift>> {
-    let Some(calendar) = &options.visit_schedule else {
-        let mut result = Vec::new();
-        let mut now = start;
-        while now < finish {
-            let hours = if options.shift_pattern.is_empty() {
-                options.shift_hours
-            } else {
-                options.shift_pattern[result.len() % options.shift_pattern.len()]
-            };
-            let end = now.saturating_add(hours * HOUR).min(finish);
-            result.push(Shift {
-                start: now,
-                end,
-                visit_at_start: true,
-                visit_at_end: true,
-            });
-            now = end;
-        }
-        return Ok(result);
-    };
-    ensure!(
-        options.shift_pattern.is_empty(),
-        "visit_schedule cannot be combined with shift_pattern"
-    );
-    let visits = match calendar {
         VisitSchedule::Interval(interval) => {
             ensure!(
                 (1..=168).contains(&interval.interval_hours),
-                "visit_schedule.interval_hours must be 1..=168",
+                "visit_schedule.interval_hours must be 1..=168"
             );
-            let step = interval.interval_hours * HOUR;
-            (0..=((finish - start) / step))
-                .map(|i| start + i * step)
-                .collect()
+            Ok(Schedule::Interval(interval.interval_hours * HOUR))
         }
-        VisitSchedule::Weekly(weekly) => weekly.timestamps(start, finish)?,
+        VisitSchedule::Weekly(weekly) => Ok(Schedule::Weekly(weekly, weekly.timepoints()?)),
         VisitSchedule::Explicit(explicit) => {
             let dates = &explicit.timestamps;
             ensure!(
@@ -203,11 +162,44 @@ pub(super) fn shifts(options: &Options, start: i64, finish: i64) -> Result<Vec<S
                 "visit_schedule.timestamps needs 1..=168 explicit visits"
             );
             ensure!(
-                dates.iter().all(|time| (start..=finish).contains(time))
-                    && dates.windows(2).all(|a| a[0] < a[1]),
-                "visit_schedule.timestamps must be sorted, distinct and within the planning period"
+                dates[0] > 0 && dates.windows(2).all(|a| a[0] < a[1]),
+                "visit_schedule.timestamps must be sorted, positive and distinct"
             );
-            dates.clone()
+            Ok(Schedule::Explicit(dates))
+        }
+    }
+}
+
+pub(super) fn shifts(calendar: Schedule<'_>, start: i64, finish: i64) -> Result<Vec<Shift>> {
+    let visits = match calendar {
+        Schedule::Pattern(hours) => {
+            let mut result = Vec::new();
+            let mut now = start;
+            for &hours in hours.iter().cycle() {
+                if now >= finish {
+                    break;
+                }
+                let end = now.saturating_add(hours * HOUR).min(finish);
+                result.push(Shift {
+                    start: now,
+                    end,
+                    visit_at_start: true,
+                    visit_at_end: true,
+                });
+                now = end;
+            }
+            return Ok(result);
+        }
+        Schedule::Interval(step) => (0..=((finish - start) / step))
+            .map(|i| start + i * step)
+            .collect(),
+        Schedule::Weekly(weekly, times) => weekly.timestamps(&times, start, finish),
+        Schedule::Explicit(dates) => {
+            ensure!(
+                dates[0] >= start && dates[dates.len() - 1] <= finish,
+                "visit_schedule.timestamps must be within the planning period"
+            );
+            dates.to_vec()
         }
     };
     let mut points = BTreeMap::from([(start, false), (finish, false)]);
