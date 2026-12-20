@@ -10,12 +10,12 @@ pub(crate) fn badge(p: Palette, label: &str, value: impl Into<String>, color: gp
         .flex_col()
         .gap_1()
         .min_w(px(136.))
-        .px_3()
-        .py_2()
-        .rounded_md()
+        .px_4()
+        .py_3()
+        .rounded(px(16.))
         .bg(p.surface)
         .child(div().text_xs().text_color(p.muted).child(label.to_owned()))
-        .child(div().text_sm().text_color(color).child(value.into()))
+        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(value.into()))
 }
 
 pub(crate) fn progress(p: Palette, label: &str, done: usize, total: usize) -> Div {
@@ -36,12 +36,12 @@ pub(crate) fn progress(p: Palette, label: &str, done: usize, total: usize) -> Di
         )
         .child(
             div()
-                .h(px(7.))
+                .h(px(8.))
                 .rounded_full()
                 .bg(p.surface)
                 .overflow_hidden()
                 .when(ratio > 0., |bar| {
-                    bar.child(div().h_full().w(relative(ratio)).bg(p.accent))
+                    bar.child(div().h_full().w(relative(ratio)).rounded_full().bg(p.accent))
                 }),
         )
 }

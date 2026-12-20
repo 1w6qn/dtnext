@@ -508,13 +508,18 @@ impl Desktop {
                         )
                     });
                     div()
-                        .p_2()
-                        .rounded_md()
+                        .p_3()
+                        .rounded(px(18.))
                         .bg(p.surface)
                         .flex()
                         .flex_wrap()
-                        .gap_2()
+                        .gap_3()
                         .items_center()
+                        .child(div().flex_none().size(px(40.)).rounded_full()
+                            .flex().items_center().justify_center()
+                            .bg(if peer.star { p.tertiary_container } else { p.selected })
+                            .child(crate::game_ui::glyph("game-ui/operator.svg",
+                                if peer.star { p.on_tertiary_container } else { p.accent }, 23.)))
                         .child(
                             div()
                                 .flex_1()

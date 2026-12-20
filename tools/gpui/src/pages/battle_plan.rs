@@ -9,7 +9,7 @@ pub(crate) use practice::Practice;
 use std::{collections::BTreeSet, io::Write, path::PathBuf, process::Command, time::Duration};
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
 use gpui_component::{Sizable, button::ButtonVariants};
 use serde_json::Value;
 
@@ -174,10 +174,16 @@ impl Desktop {
             "先交第一份模型通过的方案，最多尝试 4096 次。继续搜索会保留主解并比较新候选。"
         };
         let mut pane = card(cx, "战斗规划", "使用本机资源离线推演，不启动游戏，也不写入存档。")
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(div().text_sm().text_color(if available.is_some() { p.muted } else { p.warning }).child(source))
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .rounded(px(18.)).px_4().py_3()
+                .bg(if available.is_some() { p.secondary_container } else { p.tertiary_container })
+                .child(div().text_sm().text_color(if available.is_some() {
+                    p.on_secondary_container
+                } else {
+                    p.on_tertiary_container
+                }).child(source))
                 .child(button("plan-resource", if available.is_some() { "切换资源" } else { "选择资源" }, false, ready)
-                    .ghost().small().on_click(cx.listener(|ui, _, _, cx| {
+                    .on_click(cx.listener(|ui, _, _, cx| {
                         ui.resource_tab = crate::pages::releases::ResourceTab::Versions;
                         ui.navigate(Page::Releases, cx);
                     }))))
@@ -200,14 +206,16 @@ impl Desktop {
                         ui.battle.budget = budget;
                         cx.notify();
                     }))
-                .child(button("plan-rogue", if ui.rogue { "集成战略：开" } else { "集成战略：关" }, false, ready)
-                    .when(ui.rogue, |b| b.outline())
+                .child(crate::window::choice(
+                    button("plan-rogue", if ui.rogue { "集成战略：开" } else { "集成战略：关" }, false, ready),
+                    ui.rogue, cx)
                     .on_click(cx.listener(|ui, _, _, cx| {
                         ui.battle.rogue = !ui.battle.rogue;
                         cx.notify();
                     }))))
             .child(div().text_sm().text_color(p.muted).child(note))
-            .child(div().flex().flex_wrap().items_center().gap_2()
+            .child(div().flex().flex_wrap().items_center().gap_3()
+                .rounded(px(18.)).bg(p.surface).p_3()
                 .child(div().text_sm().text_color(p.muted).child("阵容"))
                 .child(page_tabs([(Pool::Save, "plan-save", "所选存档"), (Pool::Imported, "plan-roster", "导入名单"),
                     (Pool::Max, "plan-pool", "满配试算")],

@@ -64,13 +64,22 @@ impl Slot {
         self.id.get(self.id.len().saturating_sub(6)..).unwrap_or(&self.id)
     }
 
+    pub(crate) fn display_kind(&self) -> &'static str {
+        if self.trial.is_some() { "测试恢复副本" }
+        else if self.official_origin("1").is_some() { "官服副本" }
+        else if self.template.maxed() { "满配测试档" } else { "普通存档" }
+    }
+
+    pub(crate) fn last_played_label(&self) -> Option<String> {
+        self.last_played.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+    }
+
     pub(crate) fn summary(&self) -> String {
         let origin = if self.trial.is_some() { "测试恢复副本".to_owned() } else { self.official_origin("1").map(|uid|
             format!("官服副本 {}", crate::pages::official::masked_uid(uid))
         ).unwrap_or_else(|| "本机".into()) };
-        let at = self.last_played.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_else(|| "暂无记录".into());
+        let at = self.last_played_label().unwrap_or_else(|| "暂无记录".into());
         let chapter = self.chapter.as_deref().unwrap_or("待同步");
         format!("{} · {origin} · 主线 {chapter} · 上次使用 {at} · #{}", self.template.label(), self.short_id())
     }

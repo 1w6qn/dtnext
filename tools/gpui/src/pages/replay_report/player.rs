@@ -437,14 +437,13 @@ impl Desktop {
                         .id(("replay-position", n))
                         .flex_1()
                         .min_w_0()
-                        .h(px(if marked { 18. } else { 10. }))
-                        .rounded_sm()
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
                         .cursor_pointer()
-                        .bg(if filled {
-                            colors.primary
-                        } else {
-                            colors.border
-                        })
+                        .child(div().w_full().rounded_full()
+                            .h(px(if marked { 24. } else { 10. }))
+                            .bg(if filled { colors.primary } else { colors.border }))
                         .on_click(cx.listener(move |ui, _, _, cx| ui.seek_player(time, None, cx))),
                 );
             }
@@ -504,7 +503,8 @@ impl Desktop {
                             ),
                     );
             }
-            pane = pane.child(track).child(controls);
+            pane = pane.child(div().flex().flex_col().gap_2().p_4().rounded(px(20.))
+                .bg(colors.surface).child(track).child(controls));
             let mut actions = div().flex().items_center().flex_wrap().gap_2();
             if let Some(v) = &p.video {
                 let n = v.frame(p.cursor);

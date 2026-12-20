@@ -17,6 +17,9 @@ impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
             "game-ui/orbit.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/orbit.svg")))),
+            "game-ui/horizon.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/horizon.svg")))),
+            "game-ui/valley.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/valley.svg")))),
+            "game-ui/bloom.svg" => "<path fill='currentColor' stroke='none' d='M20 3Q27-3 30 6Q40 6 37 16Q44 22 36 27Q36 37 26 35Q20 44 14 35Q4 37 4 27Q-4 22 3 16Q0 6 10 6Q13-3 20 3Z'/>",
             "game-ui/client.svg" => "<rect x='4' y='6' width='32' height='23' rx='4'/><path d='M20 29v6m-8 0h16M5 23h30'/>",
             "game-ui/server.svg" => "<rect x='5' y='6' width='30' height='11' rx='3'/><rect x='5' y='23' width='30' height='11' rx='3'/><path d='M11 11h1m-1 17h1m10-17h6m-6 17h6'/>",
             "game-ui/backup.svg" => "<path d='M4 19a16 16 0 1 1 3 11M4 7v12h11M20 11v10l7 4'/>",
@@ -124,16 +127,18 @@ impl Desktop {
         cx: &Context<Self>,
         open: impl Fn(&mut Desktop, &mut Context<Desktop>) + 'static,
     ) -> Button {
+        use gpui_component::button::{ButtonCustomVariant, ButtonVariants};
+
         let p = self.appearance.palette();
-        Button::new(id).compact().w_full().min_w_0().h(px(68.)).px_3().justify_start()
-            .bg(p.panel).border_1().border_color(p.border.opacity(0.3)).rounded_lg()
+        Button::new(id)
+            .custom(ButtonCustomVariant::new(cx).color(p.panel).hover(p.surface).active(p.selected))
+            .w_full().min_w_0().h(px(80.)).px_4().justify_start().rounded(px(20.))
             .tooltip(format!("{label} · {hint}"))
-            .child(div().flex().items_center().min_w_0().gap_2()
-                .child(div().size(px(36.)).flex_none().rounded_lg().bg(p.selected)
-                    .flex().items_center().justify_center().child(glyph(icon, p.accent, 23.)))
-                .child(div().min_w_0().flex().flex_col().items_start().gap_1()
-                    .child(div().text_sm().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
-                    .child(div().w_full().truncate().text_xs().text_color(p.muted).child(hint))))
+            .child(div().size(px(42.)).flex_none().rounded_full().bg(p.selected)
+                .flex().items_center().justify_center().child(glyph(icon, p.accent, 24.)))
+            .child(div().min_w_0().flex().flex_col().gap_1().pl_1()
+                .child(div().truncate().text_base().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(div().truncate().text_sm().text_color(p.muted).child(hint)))
             .on_click(cx.listener(move |ui, _, _, cx| open(ui, cx)))
     }
 }

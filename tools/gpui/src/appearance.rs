@@ -1,4 +1,4 @@
-use gpui::{App, Hsla, rgb};
+use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -144,6 +144,10 @@ pub(crate) struct Palette {
     pub accent: Hsla,
     pub primary: Hsla,
     pub on_primary: Hsla,
+    pub secondary_container: Hsla,
+    pub on_secondary_container: Hsla,
+    pub tertiary_container: Hsla,
+    pub on_tertiary_container: Hsla,
     pub border: Hsla,
     pub good: Hsla,
     pub warning: Hsla,
@@ -182,12 +186,12 @@ impl Appearance {
             danger,
         ] = match self {
             Self::DeepSea => [
-                0x0d1019, 0x171d2a, 0x222b3c, 0xf1f5fb, 0xa8b7cf, 0x193c43, 0x75efd4, 0x6ee7ce,
-                0x082c31, 0x43546c, 0x8ce6b9, 0xffc776, 0xffa6b4,
+                0x14131b, 0x201f29, 0x302e3c, 0xeeeaf8, 0xc4bfd5, 0x403463, 0xd5c3ff, 0xcbafff,
+                0x321563, 0x928ba4, 0x86dfc3, 0xffd490, 0xffb4ab,
             ],
             Self::Daylight => [
-                0xf1f4f7, 0xffffff, 0xeaf0f4, 0x172332, 0x486075, 0xd7f3ee, 0x00655d, 0x006960,
-                0xffffff, 0x93a6b4, 0x116345, 0x844300, 0xa72a36,
+                0xf7f5fc, 0xffffff, 0xebe8f4, 0x201c2c, 0x534e64, 0xe7ddff, 0x50309c, 0x6040bb,
+                0xffffff, 0x817993, 0x12614b, 0x774000, 0xa7232e,
             ],
             Self::HighContrast => [
                 0x000000, 0x101010, 0x222222, 0xffffff, 0xdadada, 0x333333, 0xffdf55, 0xffdf55,
@@ -196,6 +200,12 @@ impl Appearance {
             Self::Custom(c) => c.palette(),
         }
         .map(|value| Hsla::from(rgb(value)));
+        let [secondary_container, on_secondary_container, tertiary_container, on_tertiary_container] =
+            match self {
+                Self::Daylight => [0xc5f1df, 0x124b40, 0xffdbc8, 0x723515].map(|v| Hsla::from(rgb(v))),
+                Self::DeepSea => [0x164c43, 0xadf4dc, 0x633922, 0xffdcc7].map(|v| Hsla::from(rgb(v))),
+                Self::HighContrast | Self::Custom(_) => [selected, text, surface, text],
+            };
         Palette {
             background,
             panel,
@@ -206,6 +216,10 @@ impl Appearance {
             accent,
             primary,
             on_primary,
+            secondary_container,
+            on_secondary_container,
+            tertiary_container,
+            on_tertiary_container,
             border,
             good,
             warning,
@@ -225,6 +239,9 @@ impl Appearance {
         );
         let p = self.palette();
         let t = Theme::global_mut(cx);
+        t.radius = px(12.);
+        t.radius_lg = px(20.);
+        t.shadow = false;
         t.background = p.background;
         t.foreground = p.text;
         t.muted = p.surface;
@@ -241,9 +258,9 @@ impl Appearance {
         t.primary_hover = p.primary.blend(Hsla::from(emphasis).opacity(0.16));
         t.primary_active = p.primary.blend(Hsla::from(emphasis).opacity(0.32));
         t.secondary = p.surface;
-        t.secondary_foreground = p.text;
+        t.secondary_foreground = p.accent;
         t.secondary_hover = p.selected;
-        t.secondary_active = p.selected;
+        t.secondary_active = p.surface.blend(p.accent.opacity(0.17));
         t.accent = p.selected;
         t.accent_foreground = p.text;
         t.popover = p.panel;

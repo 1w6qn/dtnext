@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Sizable,
-    button::Button,
+    button::{Button, ButtonVariants},
     input::{InputEvent, InputState},
 };
 use serde::Deserialize;
@@ -764,7 +764,7 @@ impl Desktop {
             .filter(|_| self.save_owner() == self.saves.players_owner);
         let tab = self.saves.tab;
         let p = self.appearance.palette();
-        let controls = div().flex().flex_col().gap_2()
+        let controls = div().flex().flex_col().gap_3().p_4().rounded(px(24.)).bg(p.panel)
         .when(!write_mode, |d| {
             let reason = if service.is_some() {
                 "当前服务为只读。要写入存档，请在本机服务设置中正常停服，启用存档写入后重新启动。"
@@ -777,7 +777,7 @@ impl Desktop {
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(div().text_sm().text_color(self.appearance.palette().muted).child(reason))
+                    .child(div().flex_1().min_w(px(230.)).text_sm().text_color(p.muted).child(reason))
                     .child(
                         button("save-open-settings", "本机服务设置", false, true).on_click(
                             cx.listener(|ui, _, _, cx| {
@@ -821,9 +821,7 @@ impl Desktop {
                     .gap_2()
                     .children(players.iter().enumerate().map(|(i, id)| {
                         let id = id.clone();
-                        Button::new(("save-player", i))
-                            .small()
-                            .label(id.clone())
+                        crate::window::choice(Button::new(("save-player", i)).small().label(id.clone()), id == uid, cx)
                             .disabled(!ready)
                             .on_click(cx.listener(move |ui, _, win, cx| {
                                 if ui.tasks.busy() {
@@ -856,7 +854,7 @@ impl Desktop {
                 let delete_id = row.id.clone();
                 let mut rows = div()
                     .id("save-backup-list")
-                    .max_h(px(160.))
+                    .max_h(px(228.))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
@@ -864,23 +862,25 @@ impl Desktop {
                 for (i, entry) in backups.entries.iter().enumerate() {
                     let id = entry.id.clone();
                     let active = row.id == id;
+                    let matched = entry.matches_package(backups, self.recovery_package());
                     rows = rows.child(
                         Button::new(("save-select-backup", i))
-                            .small()
-                            .w_full()
-                            .justify_start()
+                            .ghost().w_full().h_auto().px_3().py_2().justify_start()
+                            .rounded(px(14.)).bg(if active { p.selected } else { p.panel })
                             .disabled(self.tasks.busy())
-                            .label(format!(
-                                "{}{}  ·  {}  ·  {} KiB",
-                                if active { "✓ " } else { "" },
-                                if entry.matches_package(backups, self.recovery_package()) { "匹配" } else { "未匹配" },
-                                entry.title(),
-                                entry.size.div_ceil(1024)
-                            ))
-                            .when(active, |b| {
-                                use gpui_component::button::ButtonVariants;
-                                b.primary()
-                            })
+                            .child(div().flex().items_center().justify_center().size(px(36.)).rounded_full()
+                                .bg(if active { p.primary } else { p.surface })
+                                .child(crate::game_ui::glyph(
+                                    if active { "icons/check.svg" } else { "game-ui/backup.svg" },
+                                    if active { p.on_primary } else { p.accent }, 20.,
+                                )))
+                            .child(div().flex().flex_col().items_start().min_w_0().gap_1()
+                                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(p.text).child(entry.title()))
+                                .child(div().flex().items_center().gap_2().text_xs()
+                                    .child(div().text_color(if matched { p.good } else { p.warning })
+                                        .child(if matched { "内容包匹配" } else { "内容包未匹配" }))
+                                    .child(div().text_color(p.muted).child(format!("{} KiB", entry.size.div_ceil(1024))))))
                             .on_click(cx.listener(move |ui, _, _, cx| {
                                 if !ui.tasks.busy() {
                                     ui.saves.selected_backup = Some(id.clone());
@@ -911,8 +911,10 @@ impl Desktop {
                     card(
                         cx,
                         row.title(),
-                        format!("备份 ID · {} · {} KiB\n{hint}\n内容包 · {pack}", row.id, row.size.div_ceil(1024)),
+                        hint,
                     )
+                    .child(div().text_xs().text_color(p.muted)
+                        .child(format!("备份 ID · {} · {} KiB\n内容包 · {pack}", row.id, row.size.div_ceil(1024))))
                     .child(
                         div()
                             .flex()
@@ -925,7 +927,7 @@ impl Desktop {
                                     })),
                             )
                             .child(
-                                button("save-delete-selected", "删除…", false, writable).on_click(
+                                button("save-delete-selected", "删除…", false, writable).ghost().text_color(p.danger).on_click(
                                     cx.listener(move |ui, _, _, cx| {
                                         ui.save_action(Action::Delete(delete_id.clone()), cx)
                                     }),
@@ -999,8 +1001,11 @@ impl Desktop {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().text_xl().child("存档管理"))
-                    .child(div().text_sm().text_color(p.muted).child(
+                    .flex_wrap()
+                    .child(crate::window::page_title("备份与导入"))
+                    .child(div().text_sm().rounded_full().px_3().py_1()
+                        .bg(if write_mode { p.secondary_container } else { p.surface })
+                        .text_color(if write_mode { p.on_secondary_container } else { p.muted }).child(
                         match (service.is_some(), write_mode) {
                             (true, true) => "本机服务 · 可写",
                             (true, false) => "本机服务 · 只读",
@@ -1035,7 +1040,8 @@ impl Desktop {
                             .child(controls)
                             .children(
                                 self.saves.receipt.as_ref()
-                                    .map(|m| div().text_sm().child(format!("上次操作：{m}"))),
+                                    .map(|m| div().px_4().py_3().rounded(px(16.))
+                                        .bg(p.selected).text_color(p.text).text_sm().child(format!("上次操作：{m}"))),
                             )
                             .child(if tab == SaveTab::Backups {
                                 list
@@ -1054,15 +1060,16 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let review = plan.review.as_ref()?;
+        let p = self.appearance.palette();
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p_3()
-                .rounded_md()
-                .bg(self.appearance.palette().surface)
-                .child(div().child(format!("{}预览　·　{}　·　目标 UID {uid}",
+                .p_4()
+                .rounded(px(20.))
+                .bg(p.tertiary_container).text_color(p.on_tertiary_container)
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{}预览　·　{}　·　目标 UID {uid}",
                     plan.operation.label(), self.profiles.active().name)))
                 .children(
                     review
@@ -1073,6 +1080,7 @@ impl Desktop {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap_2()
                         .when(review.allowed, |d| {
                             d.child(

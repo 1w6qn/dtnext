@@ -12,22 +12,45 @@ use gpui_component::{
 
 use crate::{Desktop, Field, Page};
 
+#[derive(IntoElement)]
+struct PrimaryLabel(SharedString);
+
+impl gpui::RenderOnce for PrimaryLabel {
+    fn render(self, _: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        div().flex_none().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD)
+            .text_color(gpui_component::Theme::global(cx).primary_foreground)
+            .child(self.0)
+    }
+}
+
 pub(crate) fn button(
     id: &'static str,
     title: impl Into<SharedString>,
     primary: bool,
     enabled: bool,
 ) -> Button {
-    let button = Button::new(id).label(title).rounded_md().compact().disabled(!enabled);
-    if primary { button.primary() } else { button }
+    let button = Button::new(id).compact().rounded_full().px_3()
+        .border_0().disabled(!enabled);
+    if primary && enabled {
+        button.primary().child(PrimaryLabel(title.into()))
+    } else {
+        button.label(title).when(primary, |b| b.primary())
+    }
+}
+
+pub(crate) fn choice(button: Button, selected: bool, cx: &gpui::App) -> Button {
+    let theme = gpui_component::Theme::global(cx);
+    button.ghost().border_0().rounded(px(12.)).text_color(theme.muted_foreground)
+        .when(selected, |b| b.rounded_full().bg(theme.selection).text_color(theme.link)
+            .font_weight(FontWeight::SEMIBOLD))
 }
 
 pub(crate) fn page_title(title: impl Into<SharedString>) -> gpui::Div {
-    div().flex_none().whitespace_nowrap().text_2xl().font_weight(FontWeight::BOLD).child(title.into())
+    div().flex_none().whitespace_nowrap().text_size(px(26.)).font_weight(FontWeight::BOLD).child(title.into())
 }
 
 pub(crate) fn section_heading(p: crate::appearance::Palette, title: &'static str) -> gpui::Div {
-    div().text_sm().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(title)
+    div().text_lg().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(title)
 }
 
 pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
@@ -37,7 +60,6 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     cx: &Context<Desktop>,
     select: impl Fn(&mut Desktop, T, &mut Context<Desktop>) + Copy + 'static,
 ) -> gpui::Div {
-    let theme = gpui_component::Theme::global(cx);
     div()
         .flex()
         .flex_none()
@@ -46,13 +68,8 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
         .gap_1()
         .gap_y_1()
         .children(tabs.into_iter().map(|(tab, id, label)| {
-            let selected = tab == current;
-            button(id, label, false, enabled)
-                .ghost()
-                .px_3()
-                .text_color(theme.muted_foreground)
-                .when(selected, |item| item.bg(theme.selection).text_color(theme.foreground)
-                    .font_weight(FontWeight::SEMIBOLD))
+            choice(button(id, label, false, enabled), tab == current, cx)
+                .h(px(36.))
                 .on_click(cx.listener(move |ui, _, _, cx| select(ui, tab, cx)))
         }))
 }
@@ -66,29 +83,38 @@ pub(crate) fn secondary_menu<T: Clone + PartialEq + 'static>(
     cx: &Context<Desktop>,
     apply: impl Fn(&mut Desktop, T, &mut Window, &mut Context<Desktop>) + Clone + 'static,
 ) -> impl IntoElement {
-    let owner = cx.weak_entity();
     let active = selected.as_ref().is_some_and(|value| choices.iter().any(|(key, _, _)| key == value));
     let label = label.into();
-    Button::new(id)
-        .compact().rounded_md()
+    let trigger = Button::new(id)
+        .compact().rounded_full().px_3().border_0()
         .label(label.trim_end_matches(" ▾").to_owned())
-        .dropdown_caret(true)
-        .when(active, |button| button.outline())
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu.scrollable(true).max_h(px(255.)).max_w(px(320.));
-            for (value, title, enabled) in &choices {
-                let checked = selected.as_ref() == Some(value);
-                let (owner, apply, value) = (owner.clone(), apply.clone(), value.clone());
-                menu = menu.item(PopupMenuItem::new(title.clone()).checked(checked).disabled(!*enabled)
-                    .on_click(move |_, window, cx| {
-                        let _ = owner.update(cx, |ui, cx| {
-                            apply(ui, value.clone(), window, cx);
-                            cx.notify();
-                        });
-                    }));
-            }
-            menu
-        })
+        .when(active, |button| button.font_weight(FontWeight::SEMIBOLD));
+    menu_with_trigger(trigger, choices, selected, cx, apply)
+}
+
+pub(crate) fn menu_with_trigger<T: Clone + PartialEq + 'static>(
+    trigger: Button,
+    choices: Vec<(T, String, bool)>,
+    selected: Option<T>,
+    cx: &Context<Desktop>,
+    apply: impl Fn(&mut Desktop, T, &mut Window, &mut Context<Desktop>) + Clone + 'static,
+) -> impl IntoElement {
+    let owner = cx.weak_entity();
+    trigger.dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.scrollable(true).max_h(px(255.)).max_w(px(320.));
+        for (value, title, enabled) in &choices {
+            let checked = selected.as_ref() == Some(value);
+            let (owner, apply, value) = (owner.clone(), apply.clone(), value.clone());
+            menu = menu.item(PopupMenuItem::new(title.clone()).checked(checked).disabled(!*enabled)
+                .on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |ui, cx| {
+                        apply(ui, value.clone(), window, cx);
+                        cx.notify();
+                    });
+                }));
+        }
+        menu
+    })
 }
 
 /// Keep paged content in a local scrolling region; the caller puts controls beneath it.
@@ -108,14 +134,12 @@ pub(crate) fn card(
         .flex()
         .flex_col()
         .min_w(px(0.))
-        .gap_3()
-        .p_4()
-        .rounded_lg()
+        .gap_4()
+        .p_5()
+        .rounded(px(24.))
         .bg(theme.popover)
-        .border_1()
-        .border_color(theme.border.opacity(0.34))
         .child(div().flex().flex_col().gap_1()
-            .child(div().flex().items_center().gap_2().text_lg().font_weight(FontWeight::SEMIBOLD)
+            .child(div().flex().items_center().gap_2().text_xl().font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()))
             .when(!note.is_empty(), |header| header.child(
                 div().text_sm().text_color(theme.muted_foreground).child(note),
@@ -240,13 +264,15 @@ impl Desktop {
                         .enumerate()
                         .map(|(i, (label, theme))| {
                             let active = self.appearance == theme;
+                            let sample = theme.palette();
                             Button::new(("appearance", i))
-                                .label(if active {
-                                    format!("✓ {label}")
-                                } else {
-                                    label.into()
-                                })
-                                .when(active, |b| b.primary())
+                                .ghost().h(px(64.)).px_4().rounded(px(20.)).bg(sample.surface)
+                                .when(active, |b| b.border_2().border_color(p.accent))
+                                .child(div().flex().items_center().gap_1()
+                                    .children([sample.primary, sample.secondary_container, sample.tertiary_container]
+                                        .map(|color| div().size(px(16.)).rounded_full().bg(color))))
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(sample.text).child(label))
+                                .when(active, |b| b.child(crate::game_ui::glyph("icons/check.svg", sample.accent, 18.)))
                                 .on_click(cx.listener(move |ui, _, window, cx| {
                                     ui.theme_feedback = None;
                                     ui.apply_appearance(theme, window, cx);
@@ -361,9 +387,8 @@ impl Desktop {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(p.panel)
-            .border_t_1()
-            .border_color(p.border)
+            .mx(px(self.workspace.inset())).mb_2()
+            .rounded(px(20.)).bg(p.panel)
             .child(
                 div()
                     .flex()
@@ -374,9 +399,9 @@ impl Desktop {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .rounded_md().px_2().py_1()
-                            .bg(p.surface).text_xs().font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
+                            .rounded_full().px_3().py_1()
+                            .bg(p.secondary_container).text_xs().font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.on_secondary_container)
                             .child(label),
                     )
                     .child(
@@ -513,14 +538,18 @@ impl Render for Desktop {
         let show_task = self.tasks.busy() || (self.tasks.origin == Some(self.page)
             && !self.tasks.status.is_empty()
             && (self.task_details || self.tasks.status != crate::reports::REPORT_READY));
+        let body = div().flex_1().flex().flex_col().min_w_0().min_h_0()
+            .child(div().flex().flex_col().items_center().flex_1().min_w_0().min_h_0()
+                .when_some(header, |body, title| body.child(title))
+                .child(div().w_full().flex_1().min_h_0().max_w(px(self.workspace.width)).flex().flex_col()
+                    .child(component)))
+            .when(show_task, |ui| ui.child(self.task_bar((window.viewport_size().height * 0.28).min(px(180.)), cx)));
         div().track_focus(&self.workspace_focus)
             .capture_key_down(cx.listener(Self::workspace_keys))
-            .size_full().flex().flex_col().bg(p.background).text_color(p.text)
-            .child(self.navigation(cx))
-            .child(div().flex().flex_1().min_w_0().min_h_0().justify_center()
-                .child(div().size_full().max_w(px(self.workspace.width)).flex().flex_col()
-                    .when_some(header, |body, title| body.child(title))
-                    .child(component)))
-            .when(show_task, |ui| ui.child(self.task_bar((window.viewport_size().height * 0.28).min(px(180.)), cx)))
+            .size_full().flex().justify_center().bg(p.background).text_color(p.text)
+            .child(div().size_full().max_w(px(1280.)).flex()
+                .when(!self.workspace.rail, |ui| ui.flex_col())
+                .child(self.navigation(cx))
+                .child(body))
     }
 }

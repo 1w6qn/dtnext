@@ -3,11 +3,11 @@
 mod receipts;
 pub(crate) use receipts::feedback_build;
 use gpui::{
-    Context, Div, FontWeight, ParentElement, Pixels,
+    Animation, AnimationExt, Context, Div, FontWeight, ParentElement, Pixels,
     Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Sizable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants},
 };
 
@@ -17,13 +17,8 @@ use crate::{
     window::{button, secondary_menu},
 };
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Bar {
-    #[default]
-    Wide,
-    Condensed,
-    Menu,
-}
+const RAIL_WIDTH: f32 = 92.;
+const MAX_PAGE_WIDTH: f32 = 1176.;
 
 #[derive(Default)]
 pub(crate) struct Workspace {
@@ -32,7 +27,8 @@ pub(crate) struct Workspace {
     last: std::collections::BTreeMap<Page, Page>,
     pub(crate) scrolls: std::collections::BTreeMap<usize, gpui::ScrollHandle>,
     pub(crate) report: Option<Page>,
-    pub(crate) bar: Bar,
+    pub(crate) rail: bool,
+    header_width: f32,
     pub(crate) width: f32,
     pub(crate) height: f32,
 }
@@ -54,11 +50,13 @@ impl Workspace {
         let size = window.viewport_size();
         let w = f32::from(size.width);
         self.height = f32::from(size.height);
-        self.bar = if w < 736. { Bar::Menu } else if w < 1040. { Bar::Condensed } else { Bar::Wide };
+        self.rail = w >= 840. && self.height >= 570.;
+        let w = if self.rail { w - RAIL_WIDTH } else { w };
+        self.header_width = w.min(MAX_PAGE_WIDTH);
         let cap: f32 = match page {
-            Page::History | Page::SaveLibrary | Page::Launch | Page::Tools => 1096.,
+            Page::History | Page::SaveLibrary | Page::Launch | Page::Tools => MAX_PAGE_WIDTH,
             Page::Client | Page::Server | Page::Releases | Page::Backups => 888.,
-            _ => 764.,
+            _ => 820.,
         };
         self.width = cap.min(w).max(0.);
     }
@@ -112,7 +110,7 @@ impl Desktop {
     fn scene_name(&self, page: Page) -> &'static str {
         if self.management_only { return page.title(); }
         match page {
-            Page::Launch => "玩",
+            Page::Launch => "游戏",
             Page::Planner => "规划",
             Page::Replay => "记录",
             Page::Settings => "设置",
@@ -143,7 +141,7 @@ impl Desktop {
     }
 
     pub(crate) fn active_section(&self) -> Page {
-        if self.management_only { self.page } else { self.page.section() }
+        if self.management_only || self.page == Page::Tools { self.page } else { self.page.section() }
     }
 
     fn target_caption(&self) -> String {
@@ -151,8 +149,7 @@ impl Desktop {
         let slot = self.profiles.active();
         if self.management_only || self.connections.target == LaunchTarget::Local {
             if self.profile_error.is_some() { return "本机 · 存档不可读".into(); }
-            let kind = if slot.official_origin("1").is_some() { "官服副本" }
-                else if slot.template.maxed() { "演习档" } else { "普通档" };
+            let kind = slot.display_kind();
             if self.workspace.width < 485. { return format!("本机 · {kind}"); }
             return format!("本机私服 · {kind}");
         }
@@ -160,89 +157,93 @@ impl Desktop {
         else { "第三方服".into() }
     }
 
-    fn navigation_tab(&self, page: Page, cx: &Context<Self>) -> Button {
+    fn rail_item(&self, page: Page, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
         let selected = page == self.active_section() && !self.finder.open;
-        let wide = self.workspace.bar == Bar::Wide;
-        let ink = if selected { p.accent } else { p.text };
-        Button::new(page.title()).ghost().compact().tooltip(page.title()).rounded_md()
-            .h(px(34.)).px(px(if wide { 12. } else { 9. }))
-            .when(selected, |b| b.bg(p.selected))
-            .when(wide, |b| b.child(glyph(page.icon(), ink, 18.)))
-            .child(div().whitespace_nowrap().text_sm()
-                .text_color(ink)
-                .when(selected, |t| t.font_weight(FontWeight::BOLD))
-                .child(self.scene_name(page)))
-            .on_click(cx.listener(move |ui, _, _, cx| ui.choose_root(page, cx)))
+        let ink = if selected { p.accent } else { p.muted };
+        let icon = div().flex().items_center().justify_center().rounded_full().h(px(34.)).w(px(60.))
+            .when(selected, |d| d.bg(p.selected))
+            .child(glyph(page.icon(), ink, 23.));
+        let label = if page == Page::Tools { "工具箱" } else { self.scene_name(page) };
+        Button::new(("rail", page as usize)).ghost().compact().w(px(80.)).h(px(66.))
+            .rounded(px(22.)).border_0().tooltip(page.title())
+            .child(div().flex().flex_col().items_center().gap_1()
+                .map(|d| if selected {
+                    d.child(icon.with_animation(("rail-entry", page as usize),
+                        Animation::new(std::time::Duration::from_millis(260)),
+                        |el, t| el.w(px(34. + 26. * (1. - (1. - t).powi(3))))))
+                } else { d.child(icon) })
+                .child(div().text_size(px(13.)).text_color(ink)
+                    .when(selected, |d| d.font_weight(FontWeight::BOLD))
+                    .child(label)))
+            .on_click(cx.listener(move |ui, _, _, cx| {
+                if page == Page::Tools { ui.navigate(page, cx); } else { ui.choose_root(page, cx); }
+            }))
     }
 
-    fn light_switch(&self, cx: &Context<Self>) -> Button {
-        use crate::appearance::Appearance;
+    fn search_button(&self, expanded: bool, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
-        let light = self.appearance.is_light();
-        Button::new("quick-appearance").ghost().compact()
-            .tooltip(if light { "切换深色" } else { "切换浅色" })
-            .child(glyph(if light { "game-ui/moon.svg" } else { "game-ui/sun.svg" }, p.muted, 19.))
+        Button::new("find-command").compact().ghost().rounded_full().border_0().h(px(40.))
+            .bg(p.surface).tooltip("查找功能 · Ctrl + K")
+            .child(glyph("icons/search.svg", p.muted, 21.))
+            .when(expanded, |b| b.px_4()
+                .child(div().text_sm().text_color(p.muted).child("查找功能"))
+                .child(div().ml_2().text_xs().text_color(p.muted).child("Ctrl K")))
             .on_click(cx.listener(|ui, _, window, cx| {
-                let theme = if ui.appearance.is_light() { Appearance::DeepSea } else { Appearance::Daylight };
-                ui.apply_appearance(theme, window, cx);
+                if ui.finder.open { ui.close_finder(window, cx); } else { ui.open_finder(window, cx); }
             }))
     }
 
     pub(crate) fn navigation(&self, cx: &Context<Self>) -> Div {
+        use crate::appearance::Appearance;
         let p = self.appearance.palette();
-        let menu = self.workspace.bar == Bar::Menu;
-        let wide = self.workspace.bar == Bar::Wide;
-        let short = self.workspace.height < 510.;
+        let rail = self.workspace.rail;
+        let light = self.appearance.is_light();
         let entry = if self.management_only { Page::Releases } else { Page::Launch };
-        let brand = if self.management_only { "本机管理" } else { "DTNext" };
-        let body = div().flex().w_full().max_w(px(1320.)).min_w_0().items_center().gap_1()
-            .px(px(if wide { 22. } else { 10. }))
-            .child(Button::new("brand-home").ghost().compact().tooltip(entry.title())
-                .child(div().size(px(27.)).rounded_md().bg(p.primary)
-                    .flex().items_center().justify_center()
-                    .child(glyph("game-ui/brand.svg", p.on_primary, 21.)))
-                .when(wide || (menu && self.workspace.width >= 540.), |b| b
-                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.text).child(brand)))
-                .on_click(cx.listener(move |ui, _, _, cx| ui.choose_root(entry, cx))))
-            .when(!menu, |bar| bar.child(div().mx_2().h(px(18.)).w(px(1.)).bg(p.border.opacity(0.45)))
-                .children(self.sections().iter().map(|&page| self.navigation_tab(page, cx))))
-            .when(menu, |bar| {
+        let active = self.active_section();
+        let size = if rail { 46. } else { 34. };
+        let brand = || Button::new("brand-home").ghost().compact().rounded_full().border_0()
+            .size(px(size)).tooltip(if self.management_only { "本机管理" } else { "DoctorateNext" })
+            .child(div().relative().size(px(size)).flex().items_center().justify_center()
+                .child(glyph("game-ui/bloom.svg", p.primary, size).absolute())
+                .child(glyph("game-ui/brand.svg", p.on_primary, size * 0.66)))
+            .on_click(cx.listener(move |ui, _, _, cx| ui.choose_root(entry, cx)));
+        div().flex().flex_none().items_center().gap_1()
+            .when(rail, |bar| bar.flex_col().w(px(RAIL_WIDTH)).py_4()
+                .child(div().mb_4().child(brand()))
+                .children(self.sections().iter().map(|&page| self.rail_item(page, cx)))
+                .when(!self.management_only, |bar| bar.child(self.rail_item(Page::Tools, cx)))
+                .child(div().flex_1()))
+            .when(!rail, |bar| {
                 let choices = self.sections().iter().map(|&p| (p, self.scene_name(p).to_owned(), true)).collect();
-                let active = self.active_section();
-                bar.child(secondary_menu("sections", format!("{} ▾", self.scene_name(active)), choices, Some(active), cx,
-                    |ui, page, _, cx| ui.choose_root(page, cx)))
+                bar.h(px(if self.workspace.height < 520. { 44. } else { 54. })).px_3()
+                    .child(brand())
+                    .child(secondary_menu("sections", self.scene_name(active), choices, Some(active), cx,
+                        |ui, page, _, cx| ui.choose_root(page, cx)))
+                    .child(div().flex_1().min_w_0())
+                    .child(self.search_button(false, cx))
+                    .when(!self.management_only, |bar| bar.child(Button::new("open-tools").ghost().rounded_full()
+                        .compact().tooltip("工具箱").child(glyph(Page::Tools.icon(), p.text, 20.))
+                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Tools, cx)))))
             })
-            .child(div().flex_1().min_w_0())
-            .child(Button::new("find-command").ghost().compact()
-                .tooltip("查找功能 · Ctrl + K")
-                .child(glyph("icons/search.svg", p.muted, 18.))
-                .when(wide || menu && self.workspace.width >= 510., |b| b
-                    .child(div().text_sm().text_color(p.muted).child("查找"))
-                    .child(div().rounded_sm().px_1().border_1().border_color(p.border.opacity(0.55))
-                        .text_xs().text_color(p.muted).child("Ctrl K")))
+            .when(self.page != Page::Launch || self.finder.open || self.workspace.ledger.open, |bar| bar.child(
+                Button::new("scope-always-visible").ghost().compact().rounded_full().size(px(40.))
+                    .tooltip(if self.management_only || self.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
+                        format!("{} · {}", self.target_caption(), self.profiles.active().name)
+                    } else { self.target_caption() })
+                    .child(glyph(Page::SaveLibrary.icon(), p.accent, 21.))
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        if ui.management_only || ui.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
+                            ui.open_save_overview(cx);
+                        } else { ui.navigate(Page::Launch, cx); }
+                    }))))
+            .child(Button::new("quick-appearance").ghost().compact().rounded_full().size(px(40.))
+                .tooltip(if light { "切换深色" } else { "切换浅色" })
+                .child(glyph(if light { "game-ui/moon.svg" } else { "game-ui/sun.svg" }, p.muted, 22.))
                 .on_click(cx.listener(|ui, _, window, cx| {
-                    if ui.finder.open { ui.close_finder(window, cx); } else { ui.open_finder(window, cx); }
+                    let theme = if ui.appearance.is_light() { Appearance::DeepSea } else { Appearance::Daylight };
+                    ui.apply_appearance(theme, window, cx);
                 })))
-            .when(!self.management_only && (!menu || self.workspace.width >= 480.), |bar| bar.child(
-                Button::new("open-tools").ghost().compact().tooltip("全部工具")
-                    .child(glyph(Page::Tools.icon(), p.text, 18.))
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Tools, cx))),
-            ))
-            .child(Button::new("scope-always-visible").ghost().compact()
-                .tooltip(if self.management_only || self.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
-                    format!("{} · {}", self.profiles.active().name, self.profiles.active().id)
-                } else { "切换连接目标".to_owned() })
-                .child(div().text_xs().text_color(p.accent).child(self.target_caption()))
-                .on_click(cx.listener(|ui, _, _, cx| {
-                    if ui.management_only || ui.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
-                        ui.open_save_overview(cx);
-                    } else { ui.navigate(Page::Launch, cx); }
-                })))
-            .child(self.light_switch(cx));
-        div().flex().flex_none().justify_center().items_center().w_full()
-            .h(px(if short { 44. } else { 56. })).bg(p.panel)
-            .border_b_1().border_color(p.border.opacity(0.3)).child(body)
     }
 
     pub(crate) fn remember_result(&mut self) {
@@ -305,30 +306,55 @@ impl Desktop {
         let title = if self.finder.open { "查找功能" } else if self.workspace.ledger.open { "操作记录" } else if self.showing_report() { "最近结果" } else { self.page.title() };
         let disable_back = !self.finder.open && !self.workspace.ledger.open && self.page == Page::History
             && self.history_return_label().is_some() && self.tasks.busy();
-        Some(div().flex_none().flex().items_center().gap_2().min_w_0()
-            .h(px(if self.workspace.height < 520. { 36. } else { 44. }))
+        let browsing = !self.finder.open && !self.workspace.ledger.open;
+        let wide = self.workspace.rail;
+        let short = self.workspace.height < 520.;
+        let pages = self.scene_pages();
+        let width = self.workspace.header_width - self.workspace.inset() * 2.;
+        let page_menu = !self.management_only && browsing && self.page != Page::Tools;
+        let tabs = page_menu && !short && width >= if pages.len() > 5 { 840. } else { 700. };
+        let search_label = width >= 890. && pages.len() <= 5 && !self.report_available();
+        Some(div().flex_none().flex().items_center().gap_2().min_w_0().w_full().max_w(px(MAX_PAGE_WIDTH))
+            .h(px(if wide { 76. } else if short { 40. } else { 52. }))
             .px(px(self.workspace.inset()))
             .when_some(show_back, |row, label| row.child(
-                button("workspace-back", label, false, !disable_back)
-                    .ghost().compact().tooltip(format!("返回{label} · Alt + ←"))
-                    .child(glyph("game-ui/back.svg", p.accent, 15.))
+                Button::new("workspace-back").ghost().compact().rounded_full().size(px(36.))
+                    .disabled(disable_back).tooltip(format!("返回{label} · Alt + ←"))
+                    .child(glyph("game-ui/back.svg", p.accent, 21.))
                     .on_click(cx.listener(|ui, _, window, cx| ui.workspace_back(window, cx))),
             ))
-            .when(show_back.is_some(), |row| row.child(div().flex_none().w(px(1.)).h(px(14.)).bg(p.border)))
-            .when(!self.management_only && !self.finder.open && !self.workspace.ledger.open, |row| {
-                let pages = self.scene_pages().iter().copied().map(|page| (page, page.title().to_owned(), true)).collect();
-                row.child(secondary_menu("select-scene-page", format!("{} ▾", self.page.title()),
-                    pages, Some(self.page), cx, |ui, page, _, cx| ui.navigate(page, cx)))
+            .when(tabs, |row| row.child(div().flex().items_center().gap(px(3.))
+                .children(pages.iter().enumerate().map(|(index, &page)| {
+                    let selected = self.page == page;
+                    Button::new(("scene-page", page as usize)).compact().ghost().border_0()
+                        .h(px(40.)).px_3().rounded(px(6.)).bg(p.surface)
+                        .when(index == 0, |b| b.rounded_l_full())
+                        .when(index + 1 == pages.len(), |b| b.rounded_r_full())
+                        .when(selected, |b| b.rounded_full().primary().bg(p.primary))
+                        .child(div().text_sm().whitespace_nowrap()
+                            .text_color(if selected { p.on_primary } else { p.text })
+                            .when(selected, |tab| tab.font_weight(FontWeight::SEMIBOLD))
+                            .child(page.title()))
+                        .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
+                }))))
+            .when(page_menu && !tabs, |row| {
+                let choices = pages.iter().copied().map(|page| (page, page.title().to_owned(), true)).collect();
+                row.child(secondary_menu("select-scene-page", self.page.title(), choices, Some(self.page), cx,
+                    |ui, page, _, cx| ui.navigate(page, cx)))
             })
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text).child(if self.management_only || self.finder.open || self.workspace.ledger.open || self.showing_report() { title } else { "" }))
-            .when(!self.finder.open && !self.workspace.ledger.open, |row| row.child(
-                button("open-receipts", if self.workspace.width < 530. { "记录" } else { "操作记录" }, false, true)
-                    .small().ghost().tooltip("操作记录与脱敏诊断 · Ctrl + J")
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::BOLD).text_xl()
+                .text_color(p.text).child(if self.management_only || !browsing { title } else { "" }))
+            .when(wide && !self.finder.open, |row| row.child(self.search_button(search_label, cx)))
+            .when(browsing, |row| row.child(
+                Button::new("open-receipts").ghost().compact().rounded_full().h(px(40.))
+                    .tooltip("操作记录与脱敏诊断 · Ctrl + J")
+                    .child(glyph("game-ui/backup.svg", p.muted, 21.))
+                    .when(!wide || width >= 952. && !self.report_available(), |b| b
+                        .child(div().text_sm().text_color(p.muted).child("操作记录")))
                     .on_click(cx.listener(|ui, _, _, cx| ui.toggle_ledger(cx))),
             ))
-            .when(!self.finder.open && !self.workspace.ledger.open && self.report_available() && !self.showing_report(), |row| row.child(
-                button("open-tool-result", "最近结果", false, true).small().outline()
+            .when(browsing && self.report_available() && !self.showing_report(), |row| row.child(
+                button("open-tool-result", "最近结果", false, true).small()
                     .on_click(cx.listener(|ui, _, _, cx| {
                         ui.workspace.report = Some(ui.page);
                         cx.notify();

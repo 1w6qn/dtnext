@@ -207,11 +207,7 @@ impl Desktop {
                             let control = Button::new(("locks-room", i))
                                 .label(title)
                                 .disabled(!enabled);
-                            let control = if index == i {
-                                control.primary()
-                            } else {
-                                control
-                            };
+                            let control = option_button(control, index == i, cx);
                             control.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(plan) = &mut this.planner.daily {
                                     plan.locks.room_index = i;
@@ -280,7 +276,7 @@ impl Desktop {
                             let control = Button::new(("locks-char", i))
                                 .label(format!("{} {}", if locked { "已锁" } else { "锁定" }, name))
                                 .disabled(!enabled || whole);
-                            let control = if locked { control.primary() } else { control };
+                            let control = option_button(control, locked, cx);
                             control.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(plan) = &mut this.planner.daily {
                                     toggle(&mut plan.locks.staff, id);

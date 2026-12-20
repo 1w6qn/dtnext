@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use gpui::{Context, Div, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
-use gpui_component::{Disableable, button::Button};
+use gpui_component::{Disableable, button::{Button, ButtonVariants}};
 
 use super::{Activity, Category, Phase, beijing_time};
 use super::state::{Catalog, Readiness};
@@ -13,6 +13,7 @@ use crate::{
 };
 
 const PAGE_SIZE: usize = 6;
+const ACTIVITY_HEIGHT: f32 = 104.;
 
 fn date(time: i64, pattern: &str) -> String {
     beijing_time(time)
@@ -51,19 +52,28 @@ impl Desktop {
     fn activity_button(&self, key: (&'static str, usize), row: &Activity, dates: String, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
         let token = self.history.catalog_token(&row.id);
-        Button::new(key)
-            .w_full().min_w_0().h(px(88.)).px_2().justify_start()
-            .bg(p.panel).border_1().border_color(p.border.opacity(0.3)).rounded_lg()
-            .tooltip(format!("{} · {}", row.name(), row.id))
+        let state = self.history.cache.state(&row.id);
+        let (bg, text) = match state {
+            Readiness::Cached => (p.secondary_container, p.on_secondary_container),
+            Readiness::Unknown => (p.surface, p.muted),
+            Readiness::RewardsOnly => (p.tertiary_container, p.on_tertiary_container),
+            Readiness::Missing => (p.surface, p.warning),
+        };
+        Button::new(key).ghost()
+            .w_full().min_w_0().h(px(ACTIVITY_HEIGHT)).px_3().justify_start()
+            .bg(p.panel).rounded(px(20.))
+            .tooltip(format!("{} · {} · {} · {} · {dates}", row.name(), row.id, row.kind_label(), state.label()))
             .disabled(self.tasks.busy() || self.history.cache.checking)
             .child(
-                div().flex().items_center().min_w_0().gap_3()
-                    .child(self.activity_thumbnail(row, 56., 70.))
+                div().w_full().flex().items_center().min_w_0().gap_3()
+                    .child(self.activity_thumbnail(row, 64., 80.).rounded(px(14.)))
                     .child(
-                        div().min_w_0().flex().flex_col().items_start()
+                        div().min_w_0().flex_1().flex().flex_col().items_start().gap_1()
                             .child(div().w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(row.name().to_owned()))
-                            .child(div().w_full().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", self.history.cache.state(&row.id).label(), row.kind_label())))
-                            .child(div().text_xs().text_color(p.muted).child(dates)),
+                            .child(div().w_full().truncate().text_xs().text_color(p.muted)
+                                .child(format!("{dates} · {}", row.kind_label())))
+                            .child(div().rounded_full().px_2().py_1().text_xs()
+                                .bg(bg).text_color(text).child(state.label())),
                     ),
             )
             .on_click(cx.listener(move |ui, _, _, cx| {
@@ -175,7 +185,8 @@ impl Desktop {
                 .child(button("history-find-original", "打开本机资源", false, enabled)
                     .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))));
         }
-        let rows = div().flex().flex_col().gap_2().children(saved.rows.iter().enumerate().map(|(i, slot)| {
+        let rows = div().flex().flex_col().gap_1().rounded(px(20.)).overflow_hidden()
+            .children(saved.rows.iter().enumerate().map(|(i, slot)| {
             let slot = slot.clone();
             let time = match &slot.time {
                 Ok(time) => format!("上次停留在 {}（北京时间）", date(*time, "%Y-%m-%d %H:%M:%S")),
@@ -183,14 +194,14 @@ impl Desktop {
             };
             let label = slot.package.as_ref().map_or("缺少原包", |pkg| pkg.label.as_str());
             let can_select = enabled && slot.package.is_some() && slot.time.is_ok();
-            div().min_w_0().flex().flex_wrap().items_center().gap_2().p_3()
-                .rounded_lg().bg(p.panel).border_1().border_color(p.border)
+            div().min_w_0().flex().flex_wrap().items_center().gap_2().p_4()
+                .rounded(px(6.)).bg(p.panel)
                 .child(div().min_w_0().flex_grow().flex().flex_col().gap_1()
                     .child(div().truncate().font_weight(FontWeight::SEMIBOLD)
                         .child(format!("{} · {} · 槽 {}", slot.source(), slot.activity, slot.name)))
                     .child(div().text_sm().text_color(p.muted).child(time))
                     .child(div().text_sm().child(format!("{label} · {}…", &slot.hash[..12]))))
-                .child(Button::new(("history-restore", i)).label("选回原包")
+                .child(Button::new(("history-restore", i)).rounded_full().label("选回原包")
                     .tooltip(format!("内容哈希 {} · {} · {}", slot.hash, slot.activity, slot.name))
                     .disabled(!can_select)
                     .on_click(cx.listener(move |ui, _, _, cx| ui.open_history_slot(slot.clone(), cx))))
@@ -297,9 +308,8 @@ impl Desktop {
         let view = div().w_full().min_w_0().flex().flex_col().gap_3()
             .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
                 .child(page_title("历史活动"))
-                .child(div().text_sm().text_color(p.muted).child(count)))
-            .child(div().flex().flex_col().gap_2().p_3().rounded_lg().border_1()
-                .bg(p.panel).border_color(p.surface)
+                .child(div().text_sm().px_3().py_1().rounded_full().bg(p.selected).text_color(p.text).child(count)))
+            .child(div().flex().flex_col().gap_3().p_4().rounded(px(20.)).bg(p.panel)
                 .child(self.row("搜索活动", Field::HistorySearch, None, cx))
                 .child(filters)
                 .child(div().text_xs().text_color(p.muted).child(
@@ -311,9 +321,12 @@ impl Desktop {
             return view.child(div().py_4().text_sm().text_color(p.muted).child(message));
         }
 
-        let columns = if window.viewport_size().width < px(520.) { 1 } else { 2 };
-        let results = div().id(("history-results", page)).w_full().max_h(px(276.)).overflow_y_scroll()
-            .child(div().grid().grid_cols(columns).w_full().gap_2().children(
+        let columns = self.workspace.columns(320., 3);
+        let visible_rows = if window.viewport_size().height < px(720.) { 2. } else { 3. };
+        let gap = 8.;
+        let results = div().id(("history-results", page)).w_full()
+            .max_h(px((ACTIVITY_HEIGHT + gap) * visible_rows - gap)).overflow_y_scroll()
+            .child(div().grid().grid_cols(columns).w_full().gap(px(gap)).children(
                 matches.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate()
                     .map(|(i, row)| self.activity_button(("history-result", i), row, row.battle_dates(), cx)),
             ));
@@ -345,23 +358,24 @@ impl Desktop {
         let restored = self.history.restored_slot();
         let slot = restored.map_or_else(|| self.value(Field::HistorySlot, cx), |slot| slot.name.clone());
         let checked_slot = verified;
-        let cover = self.activity_thumbnail(row, 80., 96.);
+        let cover = self.activity_thumbnail(row, 96., 120.).rounded(px(16.));
         let heading = div().flex_1().min_w_0().flex().flex_col().gap_1()
-            .child(div().text_sm().text_color(p.muted).child(format!("{} · {}", row.kind_label(), row.id)))
-            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(row.name().to_owned()))
-            .child(div().text_sm().text_color(p.muted).child(format!(
+            .child(div().text_sm().child(format!("{} · {}", row.kind_label(), row.id)))
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(row.name().to_owned()))
+            .child(div().text_sm().child(format!(
                 "作战期　{}", row.battle_dates()
             )))
-            .when(has_rewards, |d| d.child(div().text_sm().text_color(p.muted).child(format!(
+            .when(has_rewards, |d| d.child(div().text_sm().child(format!(
                 "领奖截止　{}（北京时间）", date(row.reward_end, "%Y-%m-%d %H:%M")
             ))));
-        let mut view = div().w_full().max_w(px(680.)).min_w_0().flex().flex_col().gap_2()
-            .child(div().min_w_0().flex().items_center().gap_3().p_3()
-                .bg(p.panel).border_1().border_color(p.border).rounded_lg().child(cover).child(heading));
+        let mut view = div().w_full().max_w(px(680.)).min_w_0().flex().flex_col().gap_3()
+            .child(div().min_w_0().flex().items_center().gap_4().p_5()
+                .bg(p.tertiary_container).text_color(p.on_tertiary_container)
+                .rounded(px(24.)).child(cover).child(heading));
         let choice = |id: &'static str, label: &'static str, selected, enabled| {
-            button(id, label, false, enabled)
+            button(id, label, false, enabled).ghost()
                 .selected(selected)
-                .when(selected, |b| b.icon(IconName::Check))
+                .when(selected, |b| b.bg(p.selected).text_color(p.text).icon(IconName::Check))
         };
         let id = row.id.clone();
         let title = row.name().to_owned();

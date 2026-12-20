@@ -13,7 +13,7 @@ use gpui_component::{
     input::{Input, InputEvent},
 };
 
-use crate::{Desktop, Field, path_text, window::button};
+use crate::{Desktop, Field, game_ui::glyph, path_text, window::button};
 
 const ROWS: usize = 8;
 
@@ -279,7 +279,12 @@ impl Desktop {
             )
             .child(
                 Button::new(("search-select-toggle", field as usize))
-                    .label(if open { "收起候选" } else { "候选 ▾" })
+                    .ghost()
+                    .rounded_full()
+                    .px_3()
+                    .bg(if open { palette.selected } else { palette.surface })
+                    .child(div().text_sm().text_color(palette.accent).child(if open { "收起" } else { "候选" }))
+                    .child(glyph(if open { "icons/close.svg" } else { "icons/chevron-down.svg" }, palette.accent, 16.))
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         let show = ui.search_select.open != Some(field);
                         ui.search_select.unfiltered = show && field != Field::HistorySearch;
@@ -296,28 +301,25 @@ impl Desktop {
             .w_full()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(div().text_sm().text_color(palette.muted).child(title))
+            .gap_2()
+            .child(div().text_sm().text_color(if open { palette.accent } else { palette.muted }).child(title))
             .child(controls);
         if !open {
             return Some(row);
         }
-        let query = if self.search_select.unfiltered {
-            String::new()
-        } else {
-            self.value(field, cx)
-        };
-        let (rows, count) = filtered(&query, self.search_candidates(field, &query));
+        let value = self.value(field, cx);
+        let query = if self.search_select.unfiltered { "" } else { value.as_str() };
+        let (rows, count) = filtered(query, self.search_candidates(field, query));
         let note = if count == 0 {
             if query.is_empty() {
-                "暂无可选项；可直接输入。".into()
+                "暂无候选，可直接输入。".into()
             } else {
-                "没有匹配项；可继续输入或使用当前值。".into()
+                "没有匹配项，可继续输入或使用当前值。".into()
             }
         } else if count > ROWS {
-            format!("显示前 {ROWS} 项 · 继续输入以缩小范围")
+            format!("共 {count} 项，显示前 {ROWS} 项 · 继续输入以缩小范围")
         } else {
-            "点选，或用 Tab 和 Enter 选择".into()
+            format!("{count} 项 · 点选，或用 Tab 和 Enter 选择")
         };
         row = row.child(
             div()
@@ -326,20 +328,30 @@ impl Desktop {
                 .w_full()
                 .gap_1()
                 .p_2()
-                .rounded_md()
+                .rounded(px(20.))
                 .bg(palette.surface)
                 .children(rows.into_iter().enumerate().map(|(i, candidate)| {
                     let label = candidate.label.clone();
+                    let current = field != Field::HistorySearch && candidate.value == value;
                     Button::new(("search-select-candidate", (field as usize) * ROWS + i))
                         .w_full()
+                        .min_w_0()
+                        .h(px(38.))
+                        .rounded(px(14.))
+                        .px_3()
                         .justify_start()
                         .ghost()
-                        .child(div().w_full().truncate().child(label))
+                        .tooltip(label.clone())
+                        .when(current, |item| item.bg(palette.selected))
+                        .child(div().size(px(18.)).flex_none().when(current, |mark| {
+                            mark.child(glyph("icons/check.svg", palette.accent, 18.))
+                        }))
+                        .child(div().min_w_0().truncate().text_sm().text_color(palette.text).child(label))
                         .on_click(cx.listener(move |ui, _, window, cx| {
                             ui.select_candidate(field, &candidate, window, cx);
                         }))
                 }))
-                .child(div().text_xs().text_color(palette.muted).child(note)),
+                .child(div().px_3().py_1().text_xs().text_color(palette.muted).child(note)),
         );
         Some(
             div().w_full().child(

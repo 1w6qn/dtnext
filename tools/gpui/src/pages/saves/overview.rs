@@ -583,9 +583,8 @@ fn picker<T: Clone + PartialEq + 'static>(
     set: impl Fn(&mut Library, T) + Clone + 'static,
 ) -> impl gpui::IntoElement {
     let owner = cx.weak_entity();
-    Button::new(id)
-        .compact().rounded_md()
-        .label(label.trim_end_matches(" ▾").to_owned()).dropdown_caret(true)
+    button(id, label.trim_end_matches(" ▾").to_owned(), false, true)
+        .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.scrollable(true).max_h(px(260.)).max_w(px(320.));
             for (value, title) in &choices {
@@ -1044,17 +1043,11 @@ impl Desktop {
         let p = self.appearance.palette();
         let lib = &self.saves.library;
         let selected = self.profiles.active();
-        let panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .bg(p.surface);
+        let panel = |title: &'static str| card(cx, title, "").w_full().max_w(px(760.));
         let content =
             match lib.edit {
                 Edit::None => return div(),
-                Edit::Add => panel.child("选择新存档的开局模板").child(
+                Edit::Add => panel("选择开局模板").child(
                     div()
                         .flex()
                         .flex_wrap()
@@ -1074,12 +1067,12 @@ impl Desktop {
                             ),
                         ),
                 ),
-                Edit::Rename => panel.child(
+                Edit::Rename => panel("重命名存档").child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(145.)).child(Input::new(&lib.name)))
+                        .child(div().flex_1().min_w(px(145.)).max_w(px(420.)).child(Input::new(&lib.name)))
                         .child(
                             button("save-catalog-rename-apply", "保存名称", true, can_edit)
                                 .on_click(cx.listener(|ui, _, window, cx| {
@@ -1089,6 +1082,7 @@ impl Desktop {
                         ),
                 ),
                 Edit::Switch => {
+                    let panel = panel("切换存档");
                     let Some((prior, target)) = lib.next_slot.as_ref() else { return div(); };
                     let Some(next) = self.profiles.slots.iter().find(|s| !s.removed && s.id == *target)
                         else { return panel.child("目标存档已变更，请重新选择。"); };
@@ -1100,8 +1094,16 @@ impl Desktop {
                         .unwrap_or_else(|| "此窗口没有托管服务。".to_owned());
                     let confirm = can_edit && !running && selected.id == *prior;
                     let expected = (prior.clone(), target.clone());
-                    panel.child(format!("当前  {}", selected.named_summary()))
-                        .child(format!("改用  {}", next.named_summary()))
+                    panel.child(div().grid().grid_cols(self.workspace.columns(300., 2)).gap_1()
+                        .children([
+                            ("当前存档", selected, p.surface, p.muted),
+                            ("切换到", next, p.selected, p.accent),
+                        ].map(|(label, slot, bg, fg)| {
+                            div().flex().flex_col().gap_1().p_4().rounded(px(16.)).bg(bg)
+                                .child(div().text_sm().text_color(fg).child(label))
+                                .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(slot.name.clone()))
+                                .child(div().text_sm().text_color(p.text).child(slot.summary()))
+                        })))
                         .child(service)
                         .child(if running { "先正常退出游戏，再切换。原档保留。" }
                             else { "只记住所选存档，不覆盖数据，也不启动游戏。" })
@@ -1121,7 +1123,7 @@ impl Desktop {
                                 d.child(button("save-switch-service", "查看服务", false, true)
                                     .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))))))
                 },
-                Edit::Trash => panel
+                Edit::Trash => panel("移入回收区")
                     .child(format!(
                         "将 {} 移入回收区？存档文件会保留。",
                         selected.named_summary()
@@ -1133,34 +1135,36 @@ impl Desktop {
                             false,
                             can_edit,
                         )
-                        .on_click(cx.listener(|ui, _, window, cx| {
+                        .text_color(p.danger).on_click(cx.listener(|ui, _, window, cx| {
                             ui.edit_profiles(window, cx, |p, repo| p.trash_active(repo))
                         })),
                     ),
-                Edit::Recycle => panel
-                    .child("回收区")
+                Edit::Recycle => panel("回收区")
                     .when(!self.profiles.slots.iter().any(|s| s.removed), |d| {
                         d.child("回收区为空。")
                     })
                     .child(
                         div()
                             .id("save-recycle-rows")
-                            .max_h(px(90.))
+                            .max_h(px(240.))
                             .overflow_y_scroll()
                             .children(self.profiles.slots.iter().filter(|s| s.removed).map(
                                 |slot| {
                                     let id = slot.id.clone();
                                     div()
                                         .flex()
+                                        .flex_wrap()
+                                        .rounded(px(14.)).bg(p.surface).px_3().py_2().mb_1()
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .child(div().text_sm().child(slot.named_summary()))
+                                        .child(div().flex_1().min_w(px(184.)).text_sm().child(slot.named_summary()))
                                         .child(
                                             Button::new(gpui::SharedString::from(format!(
                                                 "restore-{id}"
                                             )))
                                             .label("恢复")
+                                            .rounded_full()
                                             .disabled(!can_edit)
                                             .on_click(cx.listener(move |ui, _, window, cx| {
                                                 ui.edit_profiles(window, cx, |p, _| p.restore(&id))
@@ -1171,7 +1175,7 @@ impl Desktop {
                     ),
             };
         content.child(div().flex().child(
-            button("save-catalog-edit-cancel", "收起", false, true).on_click(cx.listener(
+            button("save-catalog-edit-cancel", "返回存档", false, true).ghost().on_click(cx.listener(
                 |ui, _, _, cx| {
                     ui.saves.library.edit = Edit::None;
                     ui.saves.library.notice = None;
@@ -1209,18 +1213,16 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(crate) fn profile_picker(&self, id: &'static str, cx: &Context<Self>) -> impl gpui::IntoElement {
+    pub(crate) fn profile_picker(&self, trigger: Button, cx: &Context<Self>) -> impl gpui::IntoElement {
         let active = self.profiles.active();
         let preview = !self.tasks.busy() && self.profile_error.is_none();
-        let mut short_name: String = active.name.chars().take(14).collect();
-        if active.name.chars().count() > 14 { short_name.push('…'); }
         let mut choices: Vec<_> = self.profiles.slots.iter().filter(|s| !s.removed)
             .map(|slot| (Some(slot.id.clone()), format!("{} · {} #{}", slot.name, slot.template.label(), slot.short_id()), preview && slot.id != active.id))
             .collect();
         if self.service.is_some() {
             choices.push((None, "使用中 · 前往服务端".into(), true));
         }
-        secondary_menu(id, short_name, choices, Some(Some(active.id.clone())), cx,
+        crate::window::menu_with_trigger(trigger, choices, Some(Some(active.id.clone())), cx,
             |ui, key, _, cx| match key {
                 Some(key) => ui.preview_slot_switch(key,cx),
                 None => ui.open_server_overview(cx),
@@ -1236,16 +1238,20 @@ impl Desktop {
         let stopping = self.service.as_ref().is_some_and(|s| s.stopping);
         let can_edit = !busy && self.service.is_none();
         if self.profiles.active_slot().is_none() {
+            if self.saves.library.edit != Edit::None {
+                return self.render_library_editor(can_edit, cx);
+            }
             return card(cx, "存档库为空", "创建存档时选择模板；首次启动才生成玩家数据。")
-                .child(button("create-first-save", "新建首个存档", true, can_edit)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_first_save_editor(cx))))
-                .child(self.render_library_editor(can_edit, cx));
+                .child(div().flex().child(button("create-first-save", "新建首个存档", true, can_edit)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_first_save_editor(cx)))));
         }
         let active = self.profiles.active();
         let lib = &self.saves.library;
         let trace = lib.reader.trace.as_ref().filter(|_| self.matches_save_source() && lib.edit == Edit::None);
         let render_started = trace.and_then(timing::ReadTrace::start_render);
-        let chooser = self.profile_picker("save-slot-menu", cx);
+        let mut short_name: String = active.name.chars().take(14).collect();
+        if active.name.chars().count() > 14 { short_name.push('…'); }
+        let chooser = self.profile_picker(button("save-slot-menu", short_name, false, true).outline(), cx);
         let mut actions = vec![
             (Some(Edit::Add), "新建存档".into(), can_edit),
             (Some(Edit::Rename), "重命名".into(), can_edit),
@@ -1278,15 +1284,12 @@ impl Desktop {
             ("save-progress-menu", "玩法", &[(Tab::Journey, "出战与收支"), (Tab::Base, "基建"), (Tab::Rogue, "集成战略"), (Tab::Stronghold, "卫戍协议")]),
         ];
         let selected = (lib.edit == Edit::None).then_some(lib.tab);
-        let nav = div().flex().flex_wrap().items_center().gap_1().flex_none()
-            .children([
-                ("save-status", Tab::Status, "概览"), ("save-operators", Tab::Operators, "干员"),
-                ("save-items", Tab::Items, "仓库"), ("save-squad", Tab::Squads, "编队"),
-            ].map(|(id, tab, label)| {
-                button(id, label, false, true).ghost().px_3().text_color(p.muted)
-                    .when(selected == Some(tab), |b| b.bg(p.selected).text_color(p.accent).font_weight(gpui::FontWeight::SEMIBOLD))
-                    .on_click(cx.listener(move |ui, _, _, cx| ui.open_save_section(tab, cx)))
-            }))
+        let nav = crate::window::page_tabs(
+            [
+                (Tab::Status, "save-status", "概览"), (Tab::Operators, "save-operators", "干员"),
+                (Tab::Items, "save-items", "仓库"), (Tab::Squads, "save-squad", "编队"),
+            ], lib.tab, true, cx, |ui, tab, cx| ui.open_save_section(tab, cx),
+        ).items_center()
             .children(groups.map(|(id, title, entries)| {
                 let label = entries.iter().find(|(t, _)| Some(*t) == selected).map_or(title, |(_, label)| *label);
                 secondary_menu(id, label, entries.iter().map(|(key, label)|
@@ -1294,7 +1297,7 @@ impl Desktop {
                     |ui, tab, _, cx| ui.open_save_section(tab, cx))
             }));
         let mut toolbar = div().flex().flex_wrap().items_center().gap_2().flex_none()
-            .child(glyph(Page::SaveLibrary.icon(), p.accent, 22.))
+            .rounded(px(22.)).p_2().bg(p.panel)
             .child(chooser).child(management)
             .child(button("save-catalog-refresh", if lib.reader.active() { "停止读取" } else { "刷新" },
                 false, lib.reader.active() || (!stopping && (!busy || self.tasks.can_cancel()))).ghost()
@@ -1304,25 +1307,28 @@ impl Desktop {
                 })));
         if lib.edit == Edit::None {
             toolbar = toolbar
-                .when(self.workspace.content_width() >= 900., |row| row.child(div().flex_1()))
+                .when(self.workspace.content_width() >= 960., |row| row.child(div().flex_1()))
                 .child(nav);
         }
         let detail = if lib.edit == Edit::None { self.render_save_detail(cx) }
             else { self.render_library_editor(can_edit, cx) };
         if let Some(trace) = trace { trace.finish_render(render_started); }
-        div().flex().flex_col().w_full().min_w_0().gap_2()
+        div().flex().flex_col().w_full().min_w_0().gap_3()
             .when(self.inventory_workspace(), |view| view.flex_1().min_h_0())
             .child(toolbar)
             .when(lib.edit == Edit::None && lib.tab == Tab::Status, |d|
-                d.child(div().text_sm().text_color(p.muted).child(active.summary())))
+                d.child(div().flex().items_center().gap_2().px_2().text_sm().text_color(p.muted)
+                    .child(glyph(Page::SaveLibrary.icon(), p.accent, 20.))
+                    .child(active.summary())))
             .when_some(active.trial.as_ref(), |d, trial| {
                 let available=lib.edit==Edit::None && lib.tab==Tab::Status && self.current_save_source()
                     && lib.overview.as_ref().is_some_and(|view|view.found && view.source=="snapshot" && view.uid.as_deref()==Some("1"))
                     && self.release().is_ok_and(|r|r.package.file_name().and_then(|n|n.to_str())==Some(&trial.package));
                 let expected=active.id.clone();
                 let source=trial.source.clone();
-                d.child(div().flex().flex_wrap().items_center().gap_2()
-                    .child(div().text_sm().text_color(p.accent).child(format!(
+                d.child(div().flex().flex_wrap().items_center().gap_2().px_4().py_2()
+                    .rounded(px(16.)).bg(p.tertiary_container)
+                    .child(div().text_sm().text_color(p.on_tertiary_container).child(format!(
                         "独立恢复副本 · 原档 {} · {}", trial.source,
                         if trial.viewed { "已核对，可保留此副本或返回原档" } else { "请停服后核对概览和原包，再确认" })))
                     .when(!trial.viewed,|d|d.child(
@@ -1346,8 +1352,9 @@ impl Desktop {
                 d.child(div().text_sm().text_color(p.danger).child(format!("{} · 点刷新重试", error)))
             })
             .when_some(active.official_origin("1"), |page, uid| {
-                page.child(div().flex().flex_wrap().gap_2().items_center()
-                    .child(div().text_sm().text_color(p.accent).child(format!(
+                page.child(div().flex().flex_wrap().gap_2().items_center().px_4().py_2()
+                    .rounded(px(16.)).bg(p.secondary_container)
+                    .child(div().text_sm().text_color(p.on_secondary_container).child(format!(
                         "官服导入 · 独立副本 · 来源 UID {}", crate::pages::official::masked_uid(uid))))
                     .when(!self.management_only, |row| row.child(
                         button("save-official-source", "前往官服账号", false, true)

@@ -51,7 +51,7 @@ impl Desktop {
             let open = Button::new(("journey-mail-row",i)).compact()
                 .label(format!("{}{}  {}",mail_status(row), result, title));
             list_view = list_view.child(div().flex().child(
-                (if selected {open.primary()} else {open}).on_click(cx.listener(move |ui,_,_,cx| {
+                crate::window::choice(open, selected, cx).on_click(cx.listener(move |ui,_,_,cx| {
                     ui.saves.library.journey.selected = (!selected).then_some(i);
                     cx.notify();
                 }))));
@@ -59,7 +59,7 @@ impl Desktop {
             let deadline = if row["deadline"].is_i64() {
                 format!("截止 {}",instant(&row["deadline"]))
             } else if row["verified"] == true { "无固定期限".into() } else { "期限待核对".into() };
-            let mut body = div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface)
+            let mut body = div().flex().flex_col().gap_1().p_3().rounded(px(16.)).bg(p.surface)
                 .child(format!("{} · {deadline}（UTC+8）",row["from"].as_str().unwrap_or("发件人未记录")))
                 .child(row["body"].as_str().unwrap_or("").to_owned());
             if !list(&row["items"]).is_empty() {
@@ -124,13 +124,13 @@ impl Desktop {
             let heading = format!("#{} · {} · {}",count(&row["seq"]),instant(&row["at"]),subject);
             let toggle = Button::new(("receipt-open",i)).compact().label(heading);
             scroll = scroll.child(div().flex().child(
-                (if selected {toggle.primary()} else {toggle}).on_click(cx.listener(move |ui,_,_,cx| {
+                crate::window::choice(toggle, selected, cx).on_click(cx.listener(move |ui,_,_,cx| {
                     ui.saves.library.journey.selected = (!selected).then_some(seq);
                     cx.notify();
                 }))));
             if !selected {continue}
             let action = row["action"].as_str().unwrap_or("未记录");
-            let mut receipt = div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface);
+            let mut receipt = div().flex().flex_col().gap_1().p_3().rounded(px(16.)).bg(p.surface);
             if row["kind"] == "squad" && action.len()==32 && action.bytes().all(|b| b.is_ascii_hexdigit()) {
                 let code = action.to_owned();
                 receipt = receipt.child(div().flex().flex_wrap().items_center().gap_2()

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::ensure;
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use serde_json::Value;
 
 use super::time_label;
@@ -147,11 +147,7 @@ impl Desktop {
                 .children(INTERVALS.iter().enumerate().map(|(i, minutes)| {
                     let item =
                         Button::new(("official-sync-interval", i)).label(format!("{minutes} 分钟"));
-                    let item = if sync.index == i {
-                        item.primary()
-                    } else {
-                        item
-                    };
+                    let item = crate::window::choice(item, sync.index == i, cx);
                     use gpui_component::Disableable;
                     item.disabled(running || sync.reading).on_click(cx.listener(
                         move |ui, _, _, cx| {

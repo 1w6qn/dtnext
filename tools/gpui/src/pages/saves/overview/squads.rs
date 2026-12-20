@@ -492,9 +492,8 @@ impl Desktop {
         let first = page * 6;
         let mut bar = div().flex().flex_wrap().gap_1().items_center();
         for i in first..(first + 6).min(squads.len()) {
-            bar = bar.child(Button::new(("squad-index", i))
-                .label(format!("第 {} 队", i + 1)).disabled(draft.is_some())
-                .when(selected == i, |b| b.bg(p.selected).text_color(p.accent))
+            bar = bar.child(crate::window::choice(Button::new(("squad-index", i))
+                .label(format!("第 {} 队", i + 1)).disabled(draft.is_some()), selected == i, cx)
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     let lib = &mut ui.saves.library;
                     if lib.squad_draft.is_none() && lib.display_revision() == view && lib.squad_serial == serial {
@@ -543,15 +542,15 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .p_2()
-                    .rounded_md()
+                    .p_4()
+                    .rounded(px(20.))
                     .bg(p.surface)
-                    .child(div().child(title))
+                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap_1()
+                            .gap_2()
                             .children((0..squad_edit::SIZE).map(|index| {
                                 let squad_id = id.clone();
                                 let char_id = if let Some(draft) = current {
@@ -583,8 +582,8 @@ impl Desktop {
                                         tile.child(crate::game_ui::operator_thumb(
                                             self.operator_art(id, None),
                                             p,
-                                            24.,
-                                        ))
+                                            32.,
+                                        ).rounded(px(10.)))
                                     })
                                     .child(if different {
                                         format!("{:02} 草稿：{label} · 当前：{}", index + 1,
@@ -592,6 +591,7 @@ impl Desktop {
                                     } else { format!("{:02} {label}", index + 1) })
                                     .when(changed, |row| row.text_color(p.accent));
                                 Button::new(("squad-slot", i * 12 + index))
+                                    .rounded(px(14.)).h_auto().py_2().bg(if changed { p.selected } else { p.panel })
                                     .child(item)
                                     .disabled(!editable)
                                     .on_click(cx.listener(move |ui, _, window, cx| {

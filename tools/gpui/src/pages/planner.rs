@@ -180,7 +180,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable,
-    button::{Button, ButtonVariants},
+    button::Button,
 };
 
 use crate::{
@@ -189,7 +189,7 @@ use crate::{
     reports::Report,
     save_profiles::Slot,
     tasks::TaskCommand,
-    window::{button, card},
+    window::{button, card, choice as option_button},
 };
 
 pub(crate) struct PlannerUi {
@@ -284,11 +284,11 @@ impl PlannerUi {
     fn clock_choice(&self, cx: &mut Context<Desktop>, first: bool, enabled: bool) -> Div {
         let selected = if first { self.morning } else { self.evening };
         let (id, title, presets) = if first {
-            ("planner-first", "时刻 A", [390, 450, 480, 540, 600, 720])
+            ("planner-first", "第一次", [390, 450, 480, 540, 600, 720])
         } else if self.visit == 0 {
             ("planner-once", "每天", [450, 540, 720, 1080, 1230, 1410])
         } else {
-            ("planner-second", "时刻 B", [1080, 1140, 1230, 1260, 1320, 1410])
+            ("planner-second", "第二次", [1080, 1140, 1230, 1260, 1320, 1410])
         };
         let editing = self.clock_edit == Some(first);
         let menu = if first { "planner-edit-first" } else { "planner-edit-second" };
@@ -299,7 +299,7 @@ impl PlannerUi {
                 ("−1 小时", -60), ("−15 分", -15), ("−1 分", -1),
                 ("+1 分", 1), ("+15 分", 15), ("+1 小时", 60),
             ].into_iter().enumerate() {
-                row = row.child(Button::new((id, index)).label(text).disabled(!enabled)
+                row = row.child(Button::new((id, index)).label(text).rounded_full().disabled(!enabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.tasks.busy() { return; }
                         let state = &mut this.planner;
@@ -311,7 +311,7 @@ impl PlannerUi {
         } else {
             for (index, minute) in presets.into_iter().enumerate() {
                 let button = Button::new((id, index)).label(clock_text(minute)).disabled(!enabled);
-                let button = if selected == minute { button.primary() } else { button };
+                let button = option_button(button, selected == minute, cx);
                 row = row.child(button.on_click(cx.listener(move |this, _, _, cx| {
                     if this.tasks.busy() { return; }
                     if first { this.planner.morning = minute; } else { this.planner.evening = minute; }
@@ -394,12 +394,8 @@ fn choice(
                 .flex_wrap()
                 .gap_2()
                 .children(options.iter().enumerate().map(|(index, label)| {
-                    let control = Button::new((title, index)).label(*label).disabled(!enabled);
-                    let control = if index == selected {
-                        control.primary()
-                    } else {
-                        control
-                    };
+                    let control = Button::new((title, index)).compact().px_3().label(*label).disabled(!enabled);
+                    let control = option_button(control, index == selected, cx);
                     control.on_click(cx.listener(move |this, _, _, cx| {
                         if !this.tasks.busy() {
                             set(&mut this.planner, index);
@@ -553,6 +549,7 @@ impl Desktop {
     }
 
     pub(crate) fn render_planner(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
         let state = &self.planner;
         let slot = self.planner_slot();
         let busy = self.tasks.busy();
@@ -623,7 +620,7 @@ impl Desktop {
                                         if active { "（当前）" } else { "" }
                                     ))
                                     .disabled(busy);
-                                let control = if selected { control.primary() } else { control };
+                                let control = option_button(control, selected, cx);
                                 control.on_click(cx.listener(move |this, _, _, cx| {
                                     if !this.tasks.busy() {
                                         this.planner.slot = if active {
@@ -645,16 +642,21 @@ impl Desktop {
             if self.planner_slot_running(slot) {
                 "游戏可继续运行。读取本窗口服务已提交的基建状态，只推算，不写回。"
             } else {
-                "按存档时钟和当前布局推算，只给操作建议，不改存档。"
+                "按存档时钟和当前布局推算，不改存档。上线时间使用本地时间。"
             },
         )
         .child(
             div()
                 .flex()
                 .items_center()
+                .bg(p.secondary_container)
+                .rounded(px(18.))
+                .px_4()
+                .py_3()
                 .gap_3()
                 .flex_wrap()
-                .child("规划存档")
+                .child(div().text_sm().text_color(p.on_secondary_container)
+                    .font_weight(gpui::FontWeight::SEMIBOLD).child("规划存档"))
                 .child(selector)
                 .when(self.current_daily().is_some(), |row| row.child(
                     button("planner-last", "查看上次方案", false, !busy)
@@ -666,7 +668,7 @@ impl Desktop {
         )
         .when_some(slots, |page, slots| page.child(slots))
         .when(!state.options_open, |page| page
-        .child(choice(cx, "几点上线（本地时间）", VISITS, state.visit, !busy, |s, i| {
+        .child(choice(cx, "上线频率", VISITS, state.visit, !busy, |s, i| {
             s.visit = i;
             s.clock_edit = None;
             if i == 0 {
@@ -679,19 +681,20 @@ impl Desktop {
         .child(choice(cx, "收益目标", GOALS, state.objective, !busy, |s, i| s.objective = i))
         .child(choice(cx, "干员换班", STAFFING, state.staffing, !busy, |s, i| s.staffing = i))
         .when(state.staffing == 1, |page| page.child(div().text_xs()
-            .text_color(self.appearance.palette().muted)
+            .text_color(p.muted)
             .child(format!("每班最多调 1 间，全程最多 4 房次。每调一间：{}（只影响排序）。", EFFORT[state.effort])))))
-        .child(div().flex().items_center().flex_wrap().gap_2()
+        .child(div().flex().items_center().flex_wrap().gap_3()
+            .rounded(px(18.)).bg(p.surface).p_3()
             .child(button("planner-expand-options", if state.options_open { "返回上线时间" } else { "更多设置" }, false, !busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.planner.options_open = !this.planner.options_open;
                     cx.notify();
                 })))
-            .child(if state.options_open {
+            .child(div().text_sm().text_color(p.muted).child(if state.options_open {
                 format!("{} · {} · {}", VISITS[state.visit], GOALS[state.objective], STAFFING[state.staffing])
             } else {
                 format!("{} · {} · 无人机：{}", HOURS[state.hours], PRODUCTION[state.production], DRONES[state.natural_drones])
-            }))
+            })))
         .when(state.options_open, |page| {
             page.child(choice(cx, "起点", &["存档时钟", "现在（本地）"], state.origin, !busy, |s, i| s.origin = i))
             .when(state.visit == 0, |page| page.child(choice(cx, "规划时长", &["48 小时", "72 小时"], state.hours.saturating_sub(1), !busy,
@@ -737,7 +740,7 @@ impl Desktop {
             )
         })
         .when(state.overlapping_visits(), |page| page.child(div().text_sm()
-            .text_color(self.appearance.palette().warning)
+            .text_color(p.warning)
             .child("两次上线时间相同，请微调其中一个或改为一天一次。")))
         .child(
             div().flex().flex_wrap().items_center().gap_2()
@@ -746,7 +749,7 @@ impl Desktop {
                 .when(proof_available, |row| row.child(button("plan-prove", "单独核验最优性", false, !busy && status.is_none() && !state.overlapping_visits()).outline()
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::ProvePlan, cx))))),
         )
-        .when(proof_available, |page| page.child(div().text_xs().text_color(self.appearance.palette().muted)
+        .when(proof_available, |page| page.child(div().text_xs().text_color(p.muted)
             .child("核验仅限固定布局和当前策略。软时限 30 秒、最多 2,000 次班次转移；不影响日常规划。")))
     }
 }

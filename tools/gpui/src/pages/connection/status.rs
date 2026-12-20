@@ -1,13 +1,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
-use gpui_component::{Sizable, button::ButtonVariants};
 use crate::{
     Desktop, Page, backend,
     pages::remote_launch::LaunchTarget,
     service_status::{Discovery, External, Sample, State, Status},
     visual::badge,
-    window::button,
 };
 
 impl Desktop {
@@ -144,10 +142,9 @@ impl Desktop {
         (state.text(), color)
     }
 
-    pub(super) fn render_home_server_status(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn home_server_status(&self) -> (&'static str, gpui::Hsla) {
         let p = self.appearance.palette();
-        let local = self.connections.target == LaunchTarget::Local;
-        let (label, color) = if local {
+        if self.connections.target == LaunchTarget::Local {
             if self.service.is_none() && self.external_server.is_none() && self.server_watch.discovery == Discovery::Idle {
                 ("启动时开启", p.muted)
             } else if self.external_server.is_some() && self.service.is_none() {
@@ -156,14 +153,7 @@ impl Desktop {
                 self.local_status_label()
             }
         } else if self.connections.origin().is_some() { ("启动时核对目标", p.muted) }
-        else { ("由原客户端确认", p.muted) };
-        div().flex().items_center().gap_1().min_w_0()
-            .child(button("launch-server-details", format!("服务 · {label}"), false, true)
-                .small().ghost().text_color(color)
-                .on_click(cx.listener(move |ui, _, _, cx| {
-                    if local { ui.open_server_overview(cx); }
-                    else { ui.navigate(Page::Settings, cx); }
-                })))
+        else { ("由原客户端确认", p.muted) }
     }
 
     pub(super) fn render_local_status_details(&self) -> Div {

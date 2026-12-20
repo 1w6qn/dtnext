@@ -253,11 +253,7 @@ impl Desktop {
                                 let btn = Button::new(("picker-room", index))
                                     .label(slot.clone())
                                     .disabled(!enabled);
-                                let btn = if index == picker.room {
-                                    btn.primary()
-                                } else {
-                                    btn
-                                };
+                                let btn = option_button(btn, index == picker.room, cx);
                                 btn.on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(plan) = &mut this.planner.daily {
                                         plan.picker.room = index;
@@ -277,11 +273,7 @@ impl Desktop {
                             let btn = Button::new(("picker-seat", index))
                                 .label(format!("{} · {}", index + 1, plan.roster_name(id)))
                                 .disabled(!enabled);
-                            let btn = if index == picker.seat {
-                                btn.primary()
-                            } else {
-                                btn
-                            };
+                            let btn = option_button(btn, index == picker.seat, cx);
                             btn.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(plan) = &mut this.planner.daily {
                                     plan.picker.seat = index;
@@ -327,11 +319,7 @@ impl Desktop {
                     let btn = Button::new(("picker-role", index))
                         .label(title(role).to_owned())
                         .disabled(!enabled);
-                    let btn = if picker.role == role {
-                        btn.primary()
-                    } else {
-                        btn
-                    };
+                    let btn = option_button(btn, picker.role == role, cx);
                     btn.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(plan) = &mut this.planner.daily {
                             plan.picker.role = key.clone();
@@ -398,7 +386,7 @@ impl Desktop {
                                 let btn = Button::new(("picker-choice", i))
                                     .label(name)
                                     .disabled(!enabled || (manual && selected));
-                                let btn = if selected { btn.primary() } else { btn };
+                                let btn = option_button(btn, selected, cx);
                                 btn.on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(plan) = &mut this.planner.daily {
                                         if manual {

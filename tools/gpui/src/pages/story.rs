@@ -1,17 +1,17 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, Entity, ParentElement, Styled, Window, div};
+use gpui::{Context, Div, Entity, FontWeight, ParentElement, Styled, Window, div, px};
 use gpui::prelude::FluentBuilder;
 use gpui_component::{
     Disableable,
-    button::Button,
+    button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
 };
 use serde::Deserialize;
 
 use crate::{
-    Desktop, backend, input,
+    Desktop, Page, backend, game_ui::glyph, input,
     window::{bounded_results, button, card},
 };
 
@@ -252,7 +252,8 @@ impl Desktop {
             const LINES: usize = 80;
             let pages = chapter.text.lines().count().div_ceil(LINES).max(1);
             let page = state.chapter_page.min(pages - 1);
-            let lines = div().flex().flex_col().gap_2().children(
+            let lines = div().flex().flex_col().gap_3().p_5().rounded(px(20.)).bg(p.panel)
+                .text_base().line_height(px(28.)).children(
                 chapter.text.lines().skip(page * LINES).take(LINES).map(|line| div().child(line.to_owned())));
             let footer = div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_1().text_sm().text_color(p.muted).child(format!("第 {} / {pages} 页", page + 1)))
@@ -266,7 +267,7 @@ impl Desktop {
                         ui.stories.chapter = None;
                         cx.notify();
                     })))
-                    .child(div().text_lg().child(chapter.title.clone())))
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(chapter.title.clone())))
                 .when(chapter.title != chapter.id, |panel| panel.child(div().text_sm().text_color(p.muted).child(chapter.id.clone())))
                 .child(bounded_results(("story-chapter", page), lines))
                 .child(footer);
@@ -306,16 +307,20 @@ impl Desktop {
                 let item = entry.clone();
                 let title = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
                 let tooltip = if title == item.id { title.clone() } else { format!("{title} · {}", item.id) };
-                Button::new(("story-entry", index)).label(title).tooltip(tooltip)
+                Button::new(("story-entry", index)).ghost().tooltip(tooltip)
+                    .h(px(48.)).w_full().min_w_0().px_4().rounded(px(12.)).bg(p.panel)
+                    .child(glyph(Page::Story.icon(), p.accent, 21.))
+                    .child(div().min_w_0().truncate().text_color(p.text).child(title))
                     .justify_start().disabled(state.busy).on_click(cx.listener(move |ui, _, _, cx| {
                         ui.story_request(Some(item.clone()), cx)
                     }))
             }));
-        div().flex().flex_col().gap_2()
-            .child(div().text_lg().child("剧情目录")).child(status)
+        div().flex().flex_col().gap_3()
+            .child(crate::window::page_title("剧情目录")).child(status)
             .when_some(state.notice.as_ref(), |panel, msg| panel.child(div().text_sm().text_color(p.warning).child(msg.clone())))
             .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(div().flex_1().min_w(gpui::px(150.)).child(Input::new(&state.query).w_full()))
+                .child(div().flex_1().min_w(px(150.)).child(Input::new(&state.query).w_full()
+                    .rounded_full().h(px(44.)).px_4().prefix(glyph("icons/search.svg", p.accent, 20.))))
                 .child(scan).child(button("story-source", "游戏安装", false, true)
                     .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx)))))
             .child(bounded_results(("story-results", page), list))

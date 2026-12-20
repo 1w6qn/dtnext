@@ -466,7 +466,8 @@ impl Desktop {
         for entry in matches.iter().copied().skip(page * 12).take(12) {
             let mut chips = div().flex().flex_wrap().gap_2();
             for row in &entry.chars {
-                let mut chip = div().flex().items_center().gap_1();
+                let mut chip = div().flex().items_center().gap_1().rounded_full().py_1().px_2().bg(p.panel)
+                    .when(row.is_new, |chip| chip.bg(p.secondary_container).text_color(p.on_secondary_container));
                 if file.is_none() {
                     chip = chip.child(crate::game_ui::operator_thumb(
                         self.operator_art(&row.id, None),
@@ -490,15 +491,15 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .p_2()
-                    .rounded_md()
+                    .p_3()
+                    .rounded(px(16.))
                     .bg(p.surface)
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap_2()
-                            .child(entry.pool_name.clone())
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(entry.pool_name.clone()))
                             .child(
                                 div()
                                     .text_sm()

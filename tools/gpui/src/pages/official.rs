@@ -11,7 +11,7 @@ use sync::AutoSync;
 use anyhow::{Context as _, Result, ensure};
 use chrono::{DateTime, Local};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, ParentElement, Styled, Window, div,
+    App, AppContext as _, Context, Div, Entity, FontWeight, ParentElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::input::InputState;
@@ -564,7 +564,7 @@ impl Desktop {
         self.official.clear_password = true;
     }
 
-    fn render_snapshot_sources(&self, cx:&mut Context<Self>) -> Div {
+    fn render_snapshot_sources(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let slot = self.profiles.active();
         let sync = &self.official.auto_sync;
@@ -575,14 +575,26 @@ impl Desktop {
             let date = slot.imported_at("1").map(time_label).unwrap_or_else(|| "旧档未记录".into());
             format!("来源：官服 {} · 最近成功导入 {date}", masked_uid(uid))
         }).unwrap_or_else(|| "没有可核验的官服导入记录".into());
-        let mut panel = card(cx, "数据来源", "刷新只更新官服快照。导入、覆盖私服档必须另行预览和确认。")
-            .child(div().text_sm().child(format!("官服只读快照 · {source} · {last}")))
-            .when_some(sync.notice.as_ref(), |d, why| d.child(div().text_sm().text_color(p.warning).child(why.clone())))
-            .child(div().text_sm().child(format!("本机私服 · {} #{} · 主玩家 · {copy}", slot.name, slot.short_id())));
-        if let Some((_, why)) = self.official.copy_issue.as_ref().filter(|(id,_)| id == &slot.id) {
-            panel = panel.child(div().text_sm().text_color(p.warning).child(*why));
-        }
-        panel
+        let issue = self.official.copy_issue.as_ref().filter(|(id, _)| id == &slot.id);
+        let sources = [
+            ("官服只读快照", source, last, sync.notice.as_deref(), p.secondary_container, p.on_secondary_container),
+            ("本机私服 · 主玩家", format!("{} #{}", slot.name, slot.short_id()), copy,
+                issue.map(|(_, why)| *why), p.tertiary_container, p.on_tertiary_container),
+        ];
+        card(cx, "数据来源", "刷新只更新官服快照。导入、覆盖私服档必须另行预览和确认。")
+            .child(div().grid().grid_cols(self.workspace.columns(260., 2)).gap_2().children(
+                sources.map(|(title, name, detail, notice, bg, text)| {
+                    div().min_w_0().flex().flex_col().gap_1().p_4()
+                        .rounded(px(18.)).bg(bg).text_color(text)
+                        .child(div().text_sm().child(title))
+                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(div().text_sm().child(detail))
+                        .when_some(notice, |panel, why| panel.child(
+                            div().mt_1().rounded(px(10.)).p_2().bg(p.panel)
+                                .text_sm().text_color(p.warning).child(why.to_owned())
+                        ))
+                }),
+            ))
     }
 
     pub(crate) fn render_official(&self, cx: &mut Context<Self>) -> Div {
@@ -735,17 +747,18 @@ impl Desktop {
                     ])
                     .map(|text| {
                         div()
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(12.))
                             .text_sm()
-                            .bg(p.selected)
+                            .bg(p.surface)
                             .child(text)
                     }),
             )
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         button("official-to-saves", "预览导入私服副本", true, !busy).on_click(

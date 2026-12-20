@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use gpui::{
-    Context, Div, FontWeight, Hsla, ParentElement, SharedString, Styled, div,
+    Context, Div, FontWeight, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
@@ -87,14 +87,15 @@ impl PluginRow {
         self.section == Section::Battle && self.id != "battle" && !battle_enabled
     }
 
-    fn status(&self, battle_enabled: bool, p: Palette) -> (&'static str, Hsla) {
-        if !self.enabled() {
-            ("已停用", p.muted)
+    fn status(&self, battle_enabled: bool, p: Palette) -> Div {
+        let (label, bg, text) = if !self.enabled() {
+            ("已停用", p.panel, p.muted)
         } else if self.needs_battle(battle_enabled) {
-            ("等待启用战斗辅助", p.warning)
+            ("等待启用战斗辅助", p.tertiary_container, p.on_tertiary_container)
         } else {
-            ("已启用", p.good)
-        }
+            ("已启用", p.secondary_container, p.on_secondary_container)
+        };
+        div().rounded_full().px_2().py_1().text_xs().bg(bg).text_color(text).child(label)
     }
 }
 
@@ -362,11 +363,10 @@ impl Desktop {
                 cx.notify();
             }
         });
-        let mut list = div().flex().flex_col().gap_1();
+        let mut list = div().flex().flex_col().gap_1().rounded(px(20.)).overflow_hidden();
         for item in view.rows.iter().filter(|item| item.section == section) {
             let selected = item.id == row.id;
             let id = item.id.clone();
-            let (status, color) = item.status(battle_enabled, p);
             list = list.child(
                 Button::new(SharedString::from(format!("plugin-select-{id}")))
                     .ghost()
@@ -376,7 +376,8 @@ impl Desktop {
                     .justify_start()
                     .px_3()
                     .py_2()
-                    .when(selected, |b| b.bg(p.selected).border_color(p.accent))
+                    .rounded(px(6.))
+                    .bg(if selected { p.selected } else { p.surface })
                     .child(
                         div()
                             .flex()
@@ -386,8 +387,10 @@ impl Desktop {
                             .items_center()
                             .justify_between()
                             .gap_1()
-                            .child(div().text_sm().text_color(p.text).child(item.label.clone()))
-                            .child(div().text_xs().text_color(color).child(status)),
+                            .child(div().text_sm().text_color(p.text)
+                                .when(selected, |title| title.font_weight(FontWeight::SEMIBOLD))
+                                .child(item.label.clone()))
+                            .child(item.status(battle_enabled, p)),
                     )
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         ui.launch.plugins.selected = Some(id.clone());
@@ -395,7 +398,6 @@ impl Desktop {
                     })),
             );
         }
-        let (status, color) = row.status(battle_enabled, p);
         let mut detail = div()
             .min_w_0()
             .flex_grow()
@@ -403,11 +405,9 @@ impl Desktop {
             .flex()
             .flex_col()
             .gap_2()
-            .bg(p.panel)
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(p.border)
+            .bg(p.surface)
+            .p_4()
+            .rounded(px(20.))
             .child(
                 div()
                     .flex()
@@ -420,7 +420,7 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(row.label.clone()),
                     )
-                    .child(div().text_sm().text_color(color).child(status)),
+                    .child(row.status(battle_enabled, p)),
             );
         detail = detail.child(preview::disclosure(view, row, p));
         if row.needs_battle(battle_enabled) {
@@ -518,6 +518,7 @@ impl Desktop {
                 )))
                 .label(label.to_owned())
                 .small()
+                .rounded_full()
                 .disabled(!can_edit || !enabled)
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     if ui
@@ -538,7 +539,7 @@ impl Desktop {
             };
         let choice =
             |name: &str, label: &str, desired: Value, selected: bool, cx: &mut Context<Self>| {
-                action(name, label, desired, !selected, cx)
+                crate::window::choice(action(name, label, desired, !selected, cx), selected, cx)
                     .selected(selected)
                     .when(selected, |b| b.icon(IconName::Check))
             };
@@ -608,9 +609,9 @@ impl Desktop {
             .justify_between()
             .flex_wrap()
             .gap_2()
-            .pt_2()
-            .border_t_1()
-            .border_color(p.border)
+            .p_3()
+            .rounded(px(12.))
+            .bg(p.panel)
             .child(div().text_sm().child(label))
             .child(controls)
     }

@@ -44,36 +44,26 @@ impl Desktop {
                     .to_string()
             })
             .unwrap_or_else(|| "—".into());
-        card(cx, name.to_owned(), source)
-            .child(div().text_sm().text_color(p.muted).child(op.active_id().to_owned()))
-            .when_some(art_source, |panel, art_source| {
-                panel.child(div().text_xs().text_color(p.muted).child(art_source))
-            })
+        div().flex().flex_col().min_w_0().gap_4().p_5().bg(p.panel).rounded(px(24.))
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .flex_wrap()
+                    .gap_4()
                     .items_center()
-                    .child(crate::game_ui::operator_thumb(
-                        portrait.image,
-                        p,
-                        72.,
-                    ))
+                    .child(crate::game_ui::operator_thumb(portrait.image, p, 96.).rounded(px(24.)))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                meta.and_then(|m| m.profession.as_deref())
-                                    .map(profession_name)
-                                    .unwrap_or("—")
-                                    .to_owned(),
-                            )
-                            .child(
-                                meta.and_then(|m| m.branch_name.as_deref())
-                                    .unwrap_or("—")
-                                    .to_owned(),
-                            ),
+                        div().flex().flex_col().min_w_0().gap_1()
+                            .child(div().flex().flex_wrap().items_center().gap_2()
+                                .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child(name.to_owned()))
+                                .child(div().rounded_full().bg(p.selected).text_color(p.accent).text_sm().px_3().py_1()
+                                    .child(format!("{} · {}",
+                                        meta.and_then(|m| m.profession.as_deref()).map(profession_name).unwrap_or("—"),
+                                        meta.and_then(|m| m.branch_name.as_deref()).unwrap_or("—")))))
+                            .child(div().text_sm().text_color(p.muted).child(format!("{} · {source}", op.active_id())))
+                            .when_some(art_source, |col, message| {
+                                col.child(div().text_xs().text_color(p.muted).child(message))
+                            }),
                     ),
             )
             .child(
@@ -108,17 +98,19 @@ impl Desktop {
                     .filter(|id| !id.is_empty())
                     .map(|id| div().text_sm().child(format!("当前时装：{id}"))),
             )
-            .children(op.skills.iter().map(|skill| {
-                div().child(format!(
-                    "{} · {}",
-                    label(&lib.catalog.skill_names, &skill.id),
-                    if skill.unlock == Some(false) {
-                        "未解锁".into()
-                    } else {
-                        format!("专精 {}", number(skill.specialize_level))
-                    }
-                ))
-            }))
+            .when(!op.skills.is_empty(), |panel| panel.child(
+                div().flex().flex_col().gap_1().rounded(px(18.)).overflow_hidden()
+                    .children(op.skills.iter().map(|skill| {
+                        div().flex().flex_wrap().items_center().justify_between().gap_2()
+                            .rounded(px(6.)).bg(p.surface).px_4().py_3()
+                            .child(label(&lib.catalog.skill_names, &skill.id).to_owned())
+                            .child(div().text_sm().text_color(p.muted).child(if skill.unlock == Some(false) {
+                                "未解锁".into()
+                            } else {
+                                format!("专精 {}", number(skill.specialize_level))
+                            }))
+                    }))
+            ))
     }
 
     fn replay_scope(&self) -> anyhow::Result<replay_browser::Scope> {
@@ -294,6 +286,7 @@ impl Desktop {
         let busy = self.tasks.busy();
         let source_current = self.current_save_source();
         let browser = &lib.replay_browser;
+        let p = self.appearance.palette();
         let mut panel = card(cx, "保存的录像", source);
         let Some(rows) = &view.replays else {
             return panel.child("暂时无法读取录像列表。请刷新存档；运行中旧服务请更新后重试。");
@@ -343,9 +336,13 @@ impl Desktop {
                 };
                 let selected = browser.selected.as_ref() == Some(&key);
                 let title = format!("{} · {}",row.title(&lib.catalog, exact_catalog),replay_kind(row));
-                div().flex().flex_col().gap_1().w_full().min_w(px(0.))
-                    .child(Button::new(("save-replay-stage", i)).label(title).justify_start()
-                        .when(selected, |b| b.primary())
+                div().min_w_0().child(Button::new(("save-replay-stage", i))
+                        .ghost().w_full().justify_start().h_auto().rounded(px(14.)).py_2().px_3()
+                        .bg(if selected { p.selected } else { p.surface })
+                        .child(glyph("game-ui/replay.svg", p.accent, 24.))
+                        .child(div().flex().flex_col().items_start().gap_1()
+                            .child(div().text_color(p.text).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                            .child(div().text_sm().text_color(p.muted).child(replay_status(row))))
                         .disabled(!source_current || key.uid.is_empty() || !backend::hex64(&key.record))
                         .on_click(cx.listener(move |ui, _, _, cx| {
                             if ui.current_save_source() {
@@ -353,7 +350,6 @@ impl Desktop {
                                 cx.notify();
                             }
                         })))
-                    .child(div().text_sm().child(replay_status(row)))
             }))))
             .child(self.save_page_controls(Tab::Replays, page, pages, matches.len(), rows.len(), cx))
     }
@@ -470,8 +466,8 @@ impl Desktop {
                             .flex_wrap()
                             .gap_2()
                             .bg(p.surface)
-                            .rounded_md()
-                            .p_2()
+                            .rounded(px(14.))
+                            .p_3()
                             .child(format!(
                                 "{shop}{}",
                                 if group.is_empty() {

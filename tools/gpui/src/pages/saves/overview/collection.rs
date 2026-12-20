@@ -14,7 +14,8 @@ impl Desktop {
         } else {
             ("save-operator-results", &lib.operator_scroll, crate::assets::Kind::Operators)
         };
-        div().w_full().flex_1().min_h(px(230.)).flex().flex_col().gap_2().rounded_lg().bg(p.panel).p_3()
+        div().w_full().flex_1().min_h(px(230.)).flex().flex_col().gap_2()
+            .rounded(px(24.)).bg(p.panel).p_4()
             .child(controls.flex_none())
             .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
                 .text_xs().text_color(p.muted).child(source)
@@ -63,13 +64,14 @@ impl Desktop {
                 "此存档暂无库存物品。"
             } else { "没有匹配的物品。试试更换关键词或类型。" })
         } else {
-            div().w_full().grid().grid_cols(self.workspace.columns(196., 5)).gap_2()
+            div().w_full().grid().grid_cols(self.workspace.columns(208., 5)).gap_2()
                 .children(matches.iter().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).map(|index| {
                     let item = &items[*index];
                     let icon = label(&lib.catalog.item_icons, &item.id);
                     let art = self.save_item_art(icon, &item.id, self.display_catalog_ready(), cx);
-                    div().min_w_0().rounded_md().bg(p.surface).px_2().py_2().flex().items_center().gap_2()
-                        .child(div().size(px(40.)).flex_none().flex().items_center().justify_center()
+                    div().min_w_0().rounded(px(16.)).bg(p.surface).p_3().flex().items_center().gap_3()
+                        .child(div().size(px(46.)).flex_none().flex().items_center().justify_center()
+                            .rounded_full().p_1().bg(p.panel)
                             .child(match art.image {
                                 Some(image) => div().size_full()
                                     .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Contain)),
@@ -77,7 +79,7 @@ impl Desktop {
                             }))
                         .child(div().flex_1().min_w_0().flex().flex_col().gap_1()
                             .child(div().text_sm().line_clamp(2).child(label(&lib.catalog.items, &item.id).to_owned()))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.accent)
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.accent)
                                 .child(if art.reference { format!("×{} · 本机参考", item.count) } else { format!("×{}", item.count) })))
                 }))
         };
@@ -229,7 +231,7 @@ impl Desktop {
         let grid = if matches.is_empty() {
             div().py_3().text_sm().text_color(p.muted).child("没有符合筛选条件的干员。")
         } else {
-            div().w_full().grid().grid_cols(self.workspace.columns(198., 5)).gap_2().children(
+            div().w_full().grid().grid_cols(self.workspace.columns(208., 5)).gap_2().children(
                 matches.iter().copied().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE)
                     .enumerate().map(|(index, op)| {
                         let op = &v.operators[op];
@@ -238,8 +240,8 @@ impl Desktop {
                         let branch = meta.and_then(|info| info.branch_name.as_deref())
                             .or_else(|| (op.active_id() != op.id).then(|| op.active_id()));
                         let portrait = self.save_operator_art(op, cx);
-                        Button::new(("save-operator-card", index)).compact().w_full().h(px(86.)).px_2()
-                            .min_w_0().rounded_md().justify_start().bg(p.surface)
+                        Button::new(("save-operator-card", index)).ghost().compact().w_full().h_auto().min_h(px(88.)).p_3()
+                            .min_w_0().rounded(px(16.)).justify_start().bg(p.surface)
                             .tooltip(format!("{name} · {}", op.active_id())).disabled(instance.is_none())
                             .on_click(cx.listener(move |ui, _, _, cx| {
                                 if ui.matches_save_source() && ui.saves.library.display_revision() == revision {
@@ -249,7 +251,7 @@ impl Desktop {
                                 }
                             }))
                             .child(div().flex().min_w_0().gap_2().items_center()
-                                .child(crate::game_ui::operator_thumb(portrait.image, p, 56.))
+                                .child(crate::game_ui::operator_thumb(portrait.image, p, 60.).rounded(px(14.)))
                                 .child(div().min_w_0().flex().flex_col().items_start()
                                     .child(div().w_full().truncate().text_sm().text_color(p.text)
                                         .font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))

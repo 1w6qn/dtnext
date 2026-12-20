@@ -139,7 +139,7 @@ impl Desktop {
                     let label = action_line(action, &plan.report["assignedNames"]);
                     let selected = plan.actual.contains(&i);
                     let btn = Button::new(("resume-seat", i)).label(label).disabled(!enabled);
-                    let btn = if selected { btn.primary() } else { btn };
+                    let btn = option_button(btn, selected, cx);
                     btn.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(plan) = &mut this.planner.daily && !plan.actual.remove(&i) {
                             plan.actual.insert(i);

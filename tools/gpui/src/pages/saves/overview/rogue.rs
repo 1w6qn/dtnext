@@ -492,7 +492,7 @@ impl Desktop {
                     z.title()
                 };
                 let b = Button::new(("rogue-zone", key as u64)).label(name);
-                let b = if key == zone.key { b.primary() } else { b };
+                let b = crate::window::choice(b, key == zone.key, cx);
                 b.on_click(cx.listener(move |ui, _, _, cx| {
                     if ui.saves.library.overview_revision != revision {return;}
                     ui.saves.library.rogue.focus(revision,key,None);
@@ -522,7 +522,7 @@ impl Desktop {
                 .flex_col()
                 .gap_1()
                 .p_3()
-                .rounded_md()
+                .rounded(px(16.))
                 .bg(p.surface)
                 .child(div().child(format!(
                     "{kind} · {progress}{}",
@@ -694,7 +694,7 @@ impl Desktop {
                     .w_full()
                     .max_h(px(335.))
                     .overflow_scroll()
-                    .rounded_md()
+                    .rounded(px(18.))
                     .bg(p.background)
                     .child(
                         div()

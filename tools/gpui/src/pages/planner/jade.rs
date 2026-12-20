@@ -133,11 +133,7 @@ fn select(
         .child(name)
         .children(values.into_iter().enumerate().map(|(i, text)| {
             let control = Button::new((name, i)).label(text).disabled(!enabled);
-            let control = if index == i {
-                control.primary()
-            } else {
-                control
-            };
+            let control = option_button(control, index == i, cx);
             control.on_click(cx.listener(move |this, _, _, cx| {
                 if !this.tasks.busy() {
                     set(&mut this.planner.jade, i);

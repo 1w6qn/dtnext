@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement,
 };
@@ -177,7 +177,7 @@ impl Finder {
             }
         }).detach();
         let mut pins: Vec<String> = appearance::read_preference(repo.join(PINS))
-            .unwrap_or_else(|| ["operators", "solver", "planner"].map(str::to_owned).into());
+            .unwrap_or_else(|| ["operators", "solver", "planner", "recordings"].map(str::to_owned).into());
         pins.retain(|id| entries().any(|e| e.id == id && e.page() != Page::Tools));
         let mut seen = std::collections::BTreeSet::new();
         pins.retain(|id| seen.insert(id.clone()));
@@ -307,64 +307,78 @@ impl Desktop {
             let slot = self.profiles.active();
             format!("本机 · {} · {}", slot.name, slot.template.label())
         };
-        let wide = self.workspace.width >= 640.;
+        let wide = self.workspace.content_width() >= 610.;
         let at_limit = f.pins.len() >= PIN_LIMIT;
-        let hint = if self.management_only {
-            "↑ ↓ 选择    Enter 打开    Esc 返回".to_owned()
-        } else if at_limit {
-            "首页已固定 4 项，先取消一项再添加。".to_owned()
+        let pin_status = if at_limit {
+            format!("已固定 {PIN_LIMIT} 项，取消一项后可再添加")
         } else {
-            format!("↑ ↓ 选择    Enter 打开    Esc 返回      已固定 {}/{}", f.pins.len(), PIN_LIMIT)
+            format!("首页已固定 {} / {PIN_LIMIT} 项", f.pins.len())
         };
-        div().size_full().flex().flex_col().gap_2().px(px(self.workspace.inset())).pb_3()
-            .child(div().flex_none().child(Input::new(&f.query).w_full()
-                .prefix(glyph("icons/search.svg", p.muted, 18.)).cleanable(true)))
-            .child(div().flex_none().flex().items_center().justify_between()
-                .child(div().text_xs().text_color(p.muted).child(hint))
-                .child(div().text_xs().text_color(p.muted).child(format!("{} 项", rows.len()))))
+        div().flex_1().min_h_0().flex().flex_col().gap_2().px(px(self.workspace.inset())).pb_3()
+            .child(div().flex_none().child(Input::new(&f.query).w_full().rounded_full()
+                .h(px(50.)).px_4().prefix(glyph("icons/search.svg", p.accent, 22.)).cleanable(true)))
+            .child(div().flex_none().flex().items_center().flex_wrap().gap_2().px_2()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{} 项", rows.len())))
+                .child(div().text_xs().text_color(p.muted).child("↑ ↓ 选择    Enter 打开    Esc 返回"))
+                .when(!self.management_only, |row| row.child(div().flex_1())
+                    .child(div().text_xs().text_color(p.accent).child(pin_status))))
             .when_some(f.notice, |view, note| view.child(div().text_sm().text_color(p.warning).child(note)))
             .when(rows.is_empty(), |view| view.child(
-                div().py_5().text_center().text_sm().text_color(p.muted).child("没找到对应功能，试试「存档」或「日志」。"),
+                div().py_5().rounded(px(24.)).bg(p.panel).flex().flex_col().items_center().gap_2()
+                    .child(glyph("icons/search.svg", p.accent, 28.))
+                    .child(div().text_sm().text_color(p.muted).child("没找到对应功能，试试「存档」或「日志」。")),
             ))
-            .child(div().text_xs().text_color(p.muted).child(format!("当前游戏目标：{}　/　{}", self.connections.label(), scope)))
             .child(div().relative().flex_1().min_h_0().child(
-                div().id("finder-results").size_full().pr_2().flex().flex_col().gap_1()
+                div().id("finder-results").size_full().pr_2().flex().flex_col().gap(px(3.))
                     .overflow_y_scroll().track_scroll(&f.scroll)
                     .children(rows.into_iter().enumerate().map(|(i, entry)| {
                         let chosen = i == f.selected;
                         let pinned = f.pins.iter().any(|id| id == entry.id);
-                        div().flex_none().flex().min_w_0().items_center().rounded_md().gap_1()
+                        div().flex_none().flex().min_w_0().items_center().rounded(px(18.)).gap_1()
+                            .when(chosen, |row| row.rounded(px(28.)))
                             .bg(if chosen { p.selected } else { p.panel })
                             .child(div().flex_1().min_w_0().child(
-                                Button::new(("jump", i)).ghost().compact().w_full().justify_start()
-                                    .h(px(if wide { 46. } else { 56. })).tooltip(format!("{} › {} · {}", entry.page().title(), entry.title, entry.hint))
-                                    .child(glyph(entry.icon(), if chosen { p.accent } else { p.muted }, 19.))
-                                    .child(div().min_w_0().flex_1().flex().gap_1()
+                                Button::new(("jump", i)).ghost().px_3().w_full().justify_start()
+                                    .rounded(px(if chosen { 28. } else { 18. }))
+                                    .h(px(if wide { 56. } else { 64. })).tooltip(format!("{} › {} · {}", entry.page().title(), entry.title, entry.hint))
+                                    .child(div().size(px(36.)).flex_none().rounded_full().flex().items_center().justify_center()
+                                        .bg(if chosen { p.primary } else { p.surface })
+                                        .child(glyph(entry.icon(), if chosen { p.on_primary } else { p.muted }, 21.)))
+                                    .child(div().min_w_0().flex().gap_1().pl_1()
                                         .when(!wide, |row| row.flex_col())
                                         .when(wide, |row| row.items_center())
-                                        .child(div().w(px(110.)).text_sm().text_color(p.text)
+                                        .child(div().w(px(110.)).text_base().text_color(p.text)
                                             .font_weight(FontWeight::SEMIBOLD).child(entry.title))
-                                        .child(div().min_w_0().truncate().text_xs().text_color(p.muted).child(entry.hint)))
+                                        .child(div().min_w_0().truncate().text_sm().text_color(p.muted).child(entry.hint)))
                                     .on_click(cx.listener(move |ui, _, _, cx| ui.visit(entry, cx))),
                             ))
                             .when(!self.management_only && entry.page() != Page::Tools, |row| {
-                                row.child(Button::new(("pin-home", i)).ghost().compact().mr_1()
+                                let (color, action) = if pinned {
+                                    (p.on_secondary_container, "从首页移除")
+                                } else if at_limit {
+                                    (p.muted.opacity(0.6), "请先取消一个已固定的入口")
+                                } else {
+                                    (p.muted, "固定到首页")
+                                };
+                                row.child(Button::new(("pin-home", i)).ghost().compact().rounded_full().mr_2()
                                     .disabled(at_limit && !pinned)
-                                    .tooltip(if pinned { "从首页移除" } else { "固定到首页" })
-                                    .child(glyph(if pinned { "game-ui/pinned.svg" } else { "game-ui/pin.svg" },
-                                        if pinned { p.accent } else { p.muted }, 17.))
-                                    .child(div().text_xs().text_color(if pinned { p.accent } else { p.muted })
-                                        .child(if pinned { "已固定" } else { "固定" }))
+                                    .tooltip(action)
+                                    .when(pinned, |pin| pin.bg(p.secondary_container))
+                                    .child(glyph(if pinned { "game-ui/pinned.svg" } else { "game-ui/pin.svg" }, color, 18.))
+                                    .when(wide, |pin| pin.child(div().text_sm().text_color(color)
+                                        .child(if pinned { "已固定" } else { "固定" })))
                                     .on_click(cx.listener(move |ui, _, _, cx| ui.toggle_pin(entry, cx))))
                             })
                     })),
             ).vertical_scrollbar(&f.scroll))
+            .child(div().flex_none().px_2().text_xs().text_color(p.muted).truncate()
+                .child(format!("当前游戏目标：{}　/　{}", self.connections.label(), scope)))
     }
 
     pub(crate) fn render_toolkit(&self, cx: &Context<Self>) -> Div {
         let p = self.appearance.palette();
         let shelf = self.finder.directory;
-        let columns = self.workspace.columns(222., 3);
+        let columns = self.workspace.columns(246., 3);
         let short = self.workspace.height < 555.;
         let wide = self.workspace.content_width() >= 690.;
         let section = crate::window::page_tabs(Shelf::ALL, shelf, true, cx, |ui, shelf, cx| {
@@ -382,32 +396,32 @@ impl Desktop {
             |release| format!("PC {} · {}", release.client, release.assets),
         );
         let badge = |id: &'static str, icon: &'static str, title: String| {
-            Button::new(id).ghost().compact().min_w_0().max_w_full()
+            Button::new(id).ghost().rounded_full().bg(p.panel).px_3().min_w_0().max_w_full()
                 .tooltip(title.clone())
-                .child(glyph(icon, p.accent, 16.))
-                .child(div().max_w(px(if wide { 302. } else { 216. })).truncate()
+                .child(glyph(icon, p.accent, 18.))
+                .child(div().min_w_0().max_w(px(if wide { 248. } else { 216. })).truncate()
                     .text_sm().text_color(p.text).child(title))
         };
-        // The home screen is a switchboard. Navigating to a tool never runs its primary action.
-        let context = div().relative().flex().flex_col().gap_1().min_w_0().rounded_lg()
-            .overflow_hidden().bg(p.panel).px_3().py_2().border_1().border_color(p.border.opacity(0.32))
+        let context = div().relative().flex().flex_col().gap_3().min_w_0().rounded(px(28.))
+            .overflow_hidden().bg(p.selected).p_4()
             .when(wide && !short, |row| row.child(gpui::svg().absolute().right_0().bottom_0()
-                .w(px(285.)).h(px(119.)).path("game-ui/orbit.svg").text_color(p.accent.opacity(0.35))))
-            .child(div().relative().flex().flex_wrap().items_center().gap_2().min_w_0()
-                .child(div().text_lg().font_weight(FontWeight::BOLD).child("工具箱"))
-                .child(div().flex_1().min_w_0().max_w(px(420.)).child(
-                    Button::new("hub-search").compact().w_full().min_w_0().justify_start().bg(p.surface)
-                        .child(glyph("icons/search.svg", p.muted, 16.))
+                .w(px(320.)).h(px(133.)).path("game-ui/orbit.svg").text_color(p.accent.opacity(0.45))))
+            .child(div().relative().flex().flex_wrap().items_center().gap_3().min_w_0()
+                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("工具箱"))
+                .child(div().flex_1().min_w(px(128.)).max_w(px(420.)).child(
+                    Button::new("hub-search").ghost().w_full().min_w_0().h(px(44.)).rounded_full()
+                        .justify_start().bg(p.panel)
+                        .child(glyph("icons/search.svg", p.accent, 20.))
                         .child(div().text_sm().text_color(p.muted).truncate().child(if wide {
-                            "找工具、玩法或设置     Ctrl K"
+                            "找工具、玩法或设置     Ctrl + K"
                         } else { "查找功能" }))
                         .on_click(cx.listener(|ui, _, w, cx| ui.open_finder(w, cx))),
                 ))
-                .child(div().flex_1().min_w_0())
-                .child(crate::window::button("hub-launch", "启动与选服", true, true)
-                    .child(glyph("game-ui/play.svg", p.on_primary, 15.))
+                .when(wide, |row| row.child(div().flex_1().min_w_0()))
+                .child(crate::window::button("hub-launch", "启动与选服", true, true).h(px(44.)).px_4()
+                    .child(glyph("game-ui/play.svg", p.on_primary, 18.))
                     .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx)))))
-            .when(!short, |row| row.child(div().relative().flex().items_center().flex_wrap().gap_1()
+            .when(!short, |row| row.child(div().relative().flex().items_center().flex_wrap().gap_2()
                 .child(badge("hub-save", Page::SaveLibrary.icon(), slot)
                     .on_click(cx.listener(|ui, _, _, cx| ui.open_save_section(Section::Status, cx))))
                 .child(badge("hub-resources", Page::Releases.icon(), resources)
@@ -419,14 +433,15 @@ impl Desktop {
             matches!(page, Page::Solve | Page::Replay | Page::Planner) && !self.tasks.busy()
                 && self.tasks.results.get(page).is_some_and(|result| result.visual.is_some())
         });
-        div().flex().flex_col().min_w_0().gap_3()
+        div().flex().flex_col().min_w_0().gap_4()
             .child(context)
             .child(self.shortcuts(cx))
             .when_some(current, |pane, page| pane.child(
-                Button::new("hub-result").ghost().compact().justify_start().w_full()
-                    .child(glyph(page.icon(), p.accent, 18.))
-                    .child(div().text_sm().text_color(p.accent).child(format!("继续查看 · {}结果", page.title())))
-                    .child(glyph("game-ui/forward.svg", p.accent, 16.))
+                Button::new("hub-result").ghost().rounded_full().h(px(44.)).justify_start().w_full()
+                    .bg(p.secondary_container)
+                    .child(glyph(page.icon(), p.on_secondary_container, 20.))
+                    .child(div().text_sm().text_color(p.on_secondary_container).child(format!("继续查看 · {}结果", page.title())))
+                    .child(glyph("game-ui/forward.svg", p.on_secondary_container, 18.))
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         ui.navigate(page, cx);
                         if ui.report_available() { ui.workspace.report = Some(page); }
@@ -434,7 +449,7 @@ impl Desktop {
                     })),
             ))
             .child(section)
-            .child(div().grid().grid_cols(columns).gap_2()
+            .child(div().grid().grid_cols(columns).gap(px(10.))
                 .children(entries().filter(|e| shelf.contains(e.target)).map(|entry| {
                     self.shortcut_tile(entry.id, entry.title, entry.hint, entry.icon(), cx,
                         move |ui, cx| ui.visit(entry, cx))
@@ -445,22 +460,52 @@ impl Desktop {
         let p = self.appearance.palette();
         let pins = &self.finder.pins;
         let n = u16::try_from(pins.len()).unwrap_or(1).max(1);
-        let columns = self.workspace.columns(178., n);
+        let columns = self.workspace.columns(195., n);
         let columns = if n == 4 && columns == 3 { 2 } else { columns };
-        div().flex().flex_col().gap_2()
+        div().flex().flex_col().min_w_0().gap_2()
             .child(div().flex().items_center().justify_between()
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("常用入口"))
-                .child(Button::new("edit-pins").ghost().compact().h(px(26.)).text_color(p.accent)
-                    .label("自定义")
+                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("常用入口"))
+                .child(Button::new("edit-pins").ghost().rounded_full().px_3()
+                    .child(glyph("game-ui/pin.svg", p.accent, 17.))
+                    .child(div().text_sm().text_color(p.accent).child("自定义"))
                     .on_click(cx.listener(|ui, _, w, cx| ui.open_finder(w, cx)))))
             .when(pins.is_empty(), |view| view.child(
-                div().text_sm().text_color(p.muted).child("点「自定义」把常用玩法固定到这里。"),
+                div().p_4().rounded(px(20.)).bg(p.panel).text_sm().text_color(p.muted)
+                    .child(format!("点「自定义」可固定最多 {PIN_LIMIT} 个常用入口。")),
             ))
-            .child(div().grid().grid_cols(columns).gap_2().children(
-                pins.iter().filter_map(|id| entries().find(|entry| entry.id == id)).enumerate().map(|(index, entry)| {
-                    self.shortcut_tile(("hub-pin", index), entry.title, entry.hint, entry.icon(), cx,
-                        move |ui, cx| ui.visit(entry, cx))
-                }),
+            .when(!pins.is_empty(), |view| view.child(
+                div().grid().grid_cols(columns).gap(px(10.)).children(
+                    pins.iter().filter_map(|id| entries().find(|entry| entry.id == id))
+                        .enumerate().map(|(index, entry)| self.pinned_shortcut(index, entry, cx)),
+                ),
             ))
+    }
+
+    fn pinned_shortcut(&self, index: usize, entry: Entry, cx: &Context<Self>) -> Button {
+        let p = self.appearance.palette();
+        let shape = div().size(px(48.)).flex_none().flex().items_center().justify_center();
+        let (background, foreground, shape) = match index {
+            0 => (p.selected, p.text, shape.rounded_full()),
+            1 => (p.tertiary_container, p.on_tertiary_container,
+                shape.rounded(px(9.)).rounded_tl(px(24.)).rounded_br(px(24.))),
+            2 => (p.secondary_container, p.on_secondary_container, shape.rounded(px(15.))),
+            _ => (p.surface, p.text, shape.rounded(px(24.)).rounded_bl(px(9.)).rounded_br(px(9.))),
+        };
+        let (badge, ink) = if index == 0 {
+            (p.primary, p.on_primary)
+        } else {
+            (background.blend(p.panel.opacity(0.65)), foreground)
+        };
+        Button::new(("hub-pin", index))
+            .custom(ButtonCustomVariant::new(cx).color(background)
+                .hover(background.blend(foreground.opacity(0.08)))
+                .active(background.blend(foreground.opacity(0.14))))
+            .w_full().min_w_0().h(px(96.)).rounded(px(26.)).px_4().justify_start()
+            .tooltip(format!("{} · {}", entry.title, entry.hint))
+            .child(shape.bg(badge).child(glyph(entry.icon(), ink, 27.)))
+            .child(div().flex().flex_col().gap_1().min_w_0().pl_1().text_color(foreground)
+                .child(div().truncate().text_base().font_weight(FontWeight::SEMIBOLD).child(entry.title))
+                .child(div().truncate().text_sm().child(entry.hint)))
+            .on_click(cx.listener(move |ui, _, _, cx| ui.visit(entry, cx)))
     }
 }

@@ -131,7 +131,7 @@ impl Desktop {
         for (i,row) in costs.iter().enumerate() {
             let Some(id) = row["id"].as_str() else {continue};
             let missing = row["left"].as_i64().unwrap_or_default();
-            let mut item = div().flex().flex_col().gap_1().rounded_md().bg(p.surface).p_2()
+            let mut item = div().flex().flex_col().gap_1().rounded(px(16.)).bg(p.surface).p_3()
                 .child(div().text_color(if missing > 0 {p.warning} else {p.text}).child(format!(
                     "{} · 持有 {} / 需 {} · 库存可合成 {} · 还差 {missing}",caption(catalog,id),
                     count(&row["owned"]),count(&row["need"]),count(&row["craft"]))));

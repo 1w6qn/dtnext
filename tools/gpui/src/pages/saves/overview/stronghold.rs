@@ -279,7 +279,7 @@ impl Desktop {
                 } else {
                     "各席上报版本与服务版本一致，活动期次和内容包匹配".to_owned()
                 };
-                members = members.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(p.surface)
+                members = members.child(div().flex().flex_col().gap_1().p_3().rounded(px(16.)).bg(p.surface)
                     .child(div().text_sm().child(format!("{} 号位{}{} · 第 {} 回合 · {}",
                         seat.number, if seat.mine { "（你）" } else { "" }, if seat.leader { " · 队长" } else { "" },
                         seat.round, if seat.settled { "已结算" } else if seat.ready { "已准备" } else { "未准备" })))
@@ -449,7 +449,7 @@ impl Desktop {
                 model.seasons.iter().enumerate().map(|(i, s)| {
                     let id = s.id.clone();
                     let b = Button::new(("stronghold-season", i)).label(s.version.clone());
-                    (if s.id == season.id { b.primary() } else { b }).on_click(cx.listener(
+                    crate::window::choice(b, s.id == season.id, cx).on_click(cx.listener(
                         move |ui, _, _, cx| {
                             let view = &mut ui.saves.library.stronghold;
                             view.season = Some(id.clone());
@@ -534,9 +534,7 @@ impl Desktop {
                     let pick = (edit.revision.clone(), unit.id);
                     let button = Button::new(("select-deployed", unit.id as usize))
                         .label(format!("{} #{}", unit.label, unit.id));
-                    let button = if selected.is_some_and(|row| row.id == unit.id) {
-                        button.primary()
-                    } else { button };
+                    let button = crate::window::choice(button, selected.is_some_and(|row| row.id == unit.id), cx);
                     button.on_click(cx.listener(move |ui, _, _, cx| {
                         if !ui.tasks.busy() {
                             ui.saves.library.stronghold.lineup_pick = Some(pick.clone());

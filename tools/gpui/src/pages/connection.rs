@@ -691,7 +691,7 @@ impl Desktop {
         } else if self.service.is_some() {
             "启动前将校验本窗口的服务进程、游戏端口与资源版本。"
         } else {
-            "启动时会先开启本机服务，校验版本后进入游戏。"
+            "启动时自动开启本机服务并核对游戏版本。"
         };
         if let Some(i) = auto_match {
             (

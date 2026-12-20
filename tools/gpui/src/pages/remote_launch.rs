@@ -11,13 +11,14 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use serde::{Deserialize, Serialize};
+use gpui_component::{Sizable, button::ButtonVariants};
 use serde_json::Value;
 
 use crate::{
     Desktop, Field, Page, backend, path_text,
     reports::Report,
     tasks::TaskCommand,
-    window::{button, card, secondary_menu},
+    window::{button, card, menu_with_trigger},
 };
 
 const LIMIT: usize = 16;
@@ -283,16 +284,21 @@ impl Desktop {
     }
 
     pub(crate) fn launch_target_picker(&self, cx: &Context<Self>) -> Div {
-        let label = "切换服务器 ▾";
+        let p = self.appearance.palette();
+        let label = if self.connections.target == LaunchTarget::Local { "本机私服" } else { "切换服务器" };
+        let trigger = button("change-launch-target", label, false, !self.tasks.busy())
+            .small().ghost().h(px(34.)).bg(p.panel).text_color(p.accent).tooltip("切换服务器")
+            .when(self.connections.target == LaunchTarget::Local && self.profile_error.is_none()
+                && self.profiles.active_slot().is_some(), |b| b.rounded_r(px(5.)));
         if self.tasks.busy() {
-            return div().child(button("change-launch-target", label, false, false));
+            return div().child(trigger.dropdown_caret(true));
         }
         let mut choices: Vec<_> = self.connections.targets()
             .map(|(target, name)| (Some(target), name, true))
             .collect();
         choices.push((None, "管理服务器…".to_owned(), true));
-        div().child(secondary_menu(
-            "change-launch-target", label, choices, Some(Some(self.connections.target)), cx,
+        div().child(menu_with_trigger(
+            trigger, choices, Some(Some(self.connections.target)), cx,
             |ui, target, _, cx| {
                 if ui.tasks.busy() { return; }
                 if let Some(target) = target {
@@ -313,7 +319,7 @@ impl Desktop {
         let p = self.appearance.palette();
         let list = div()
             .id("launch-connections")
-            .max_h(px(125.))
+            .max_h(px(202.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -322,21 +328,16 @@ impl Desktop {
                 model.targets()
                 .enumerate()
                 .map(|(i, (target, label))| {
-                    use gpui_component::{
-                        Disableable,
-                        button::{Button, ButtonVariants},
-                    };
+                    use gpui_component::{Disableable, button::Button};
                     let chosen = model.target == target;
-                    Button::new(("launch-profile", i))
-                        .justify_start()
-                        .w_full()
+                    let ink = if chosen { p.accent } else { p.muted };
+                    crate::window::choice(Button::new(("launch-profile", i)), chosen, cx)
+                        .justify_start().w_full().min_w_0().h(px(48.)).px_4()
                         .disabled(!idle)
-                        .when(chosen, |b| b.primary())
-                        .label(if chosen {
-                            format!("✓ {label}")
-                        } else {
-                            label
-                        })
+                        .when(!chosen, |b| b.bg(p.surface))
+                        .tooltip(label.clone())
+                        .child(crate::game_ui::glyph(if chosen { "icons/check.svg" } else { Page::Server.icon() }, ink, 21.))
+                        .child(div().min_w_0().truncate().text_color(ink).child(label))
                         .on_click(
                             cx.listener(move |ui, _, _, cx| ui.select_launch_target(target, cx)),
                         )
@@ -345,7 +346,7 @@ impl Desktop {
         let mut view = card(
             cx,
             "服务器配置",
-            "选定后可从工作台启动。",
+            "选好服务器后，回到「游戏」启动客户端。",
         )
         .child(list);
         if model.editing.is_some() {

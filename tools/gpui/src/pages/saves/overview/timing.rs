@@ -197,7 +197,7 @@ impl Desktop {
                     reader.trace_open = !reader.trace_open;
                     cx.notify();
                 })))
-            .when(reader.trace_open, |row| row.child(div().w_full().min_w_0().rounded_lg().bg(p.panel)
+            .when(reader.trace_open, |row| row.child(div().w_full().min_w_0().rounded(px(20.)).bg(p.panel)
                 .px_3().py_2().text_xs().text_color(p.muted).flex().flex_col().gap_1()
                 .children(trace.details().into_iter().map(|line| div().min_w_0().child(line))))))
     }

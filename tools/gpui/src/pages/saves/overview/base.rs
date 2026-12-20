@@ -150,7 +150,7 @@ impl Desktop {
                 floors.into_iter().enumerate().map(|(index, key)| {
                     let chosen = key.to_owned();
                     let b = Button::new(("base-floor",index)).label(floor_name(key));
-                    (if active == Some(key) { b.primary() } else { b })
+                    crate::window::choice(b, active == Some(key), cx)
                         .on_click(cx.listener(move |ui, _, _, cx| {
                             let v = &mut ui.saves.library.base;
                             v.floor = Some(chosen.clone());
@@ -165,13 +165,14 @@ impl Desktop {
         output = output.child(div().flex().flex_wrap().gap_2().children(rows.enumerate().map(|(i, r)| {
             let id = r.id.clone();
             let picked = view.room.as_ref() == Some(&id);
-            let b = Button::new(("base-room",i)).h(px(67.)).w(px(140.)).justify_start()
+            let b = Button::new(("base-room",i)).ghost().h(px(72.)).w(px(148.)).justify_start()
+                .rounded(px(16.)).bg(if picked { p.selected } else { p.surface })
                 .child(div().flex().gap_2().items_center()
                     .child(glyph("game-ui/base.svg", p.accent, 24.))
                     .child(div().flex().flex_col().items_start().gap_1()
                         .child(r.title().to_owned())
                         .child(div().text_xs().text_color(p.muted).child(r.subtitle()))));
-            (if picked { b.primary() } else { b }).on_click(cx.listener(move |ui,_,_,cx| {
+            b.on_click(cx.listener(move |ui,_,_,cx| {
                 let v = &mut ui.saves.library.base;
                 v.room = Some(id.clone());
                 v.confirm = None;
@@ -192,7 +193,7 @@ impl Desktop {
                 .map(|op| label(&self.saves.library.catalog.operators, &op.id).to_owned());
             name.unwrap_or_else(|| format!("#{id}"))
         }).collect::<Vec<_>>();
-        let mut panel = div().flex().flex_col().gap_2().rounded_md().bg(p.surface).p_3()
+        let mut panel = div().flex().flex_col().gap_2().rounded(px(20.)).bg(p.surface).p_4()
             .child(div().child(format!("{} · {}", room.title(), room.id)))
             .child(div().text_sm().text_color(p.muted)
                 .child(if station.is_empty() { "未进驻干员".into() } else { station.join("、") }));

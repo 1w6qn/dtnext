@@ -90,9 +90,9 @@ impl Desktop {
                 _ => "进度未核对".to_owned(),
             };
             let action = if max > 0 {format!("可换 {max} 份")} else {status.to_owned()};
-            let mut choose = Button::new(("exchange-quote",index)).compact().label(action).disabled(max<=0);
-            if selected == Some(index) { choose = choose.primary(); }
-            shelf = shelf.child(div().flex().flex_wrap().gap_2().items_center().rounded_md().bg(p.surface).p_2()
+            let choose = Button::new(("exchange-quote",index)).compact().rounded_full().label(action).disabled(max<=0);
+            shelf = shelf.child(div().flex().flex_wrap().gap_2().items_center().rounded(px(16.)).p_3()
+                .bg(if selected == Some(index) { p.selected } else { p.surface })
                 .child(choose.on_click(cx.listener(move |ui,_,_,cx| {
                     let view = &mut ui.saves.library.journey;
                     view.selected = Some(index);
