@@ -1435,6 +1435,7 @@ impl Desktop {
         let lib = &self.saves.library;
         if lib.tab == Tab::DrawHistory { return self.render_draw_history(cx); }
         let Some(v) = &lib.overview else {
+            if lib.reader.error.is_some() { return div(); }
             return card(cx, "存档内容", if lib.reader.active() {
                 "正在读取当前存档，仍可使用其他页面。"
             } else if self.tasks.busy() && !self.tasks.can_cancel() {

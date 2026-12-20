@@ -1,18 +1,21 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, Entity, FontWeight, ParentElement, Styled, Window, div, px};
-use gpui::prelude::FluentBuilder;
+use gpui::{
+    Context, Div, Entity, FontWeight, InteractiveElement, ParentElement, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder, px,
+};
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement,
 };
 use serde::Deserialize;
 
 use crate::{
     Desktop, Page, backend, game_ui::glyph, input,
-    window::{bounded_results, button, card},
+    window::{button, card},
 };
 
 #[derive(Clone, Deserialize)]
@@ -57,11 +60,22 @@ pub(crate) struct Stories {
     page: usize,
     chapter: Option<Transcript>,
     chapter_page: usize,
+    catalog_scroll: ScrollHandle,
+    chapter_scroll: ScrollHandle,
     busy: bool,
     error: Option<String>,
 }
 
 impl Stories {
+    fn set_page(&mut self, page: usize) {
+        self.page = page;
+        self.catalog_scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn set_chapter_page(&mut self, page: usize) {
+        self.chapter_page = page;
+        self.chapter_scroll.set_offset(point(px(0.), px(0.)));
+    }
     pub(crate) fn keep_installation(&mut self, installed: Option<&str>) {
         if self.root.as_deref().is_some_and(|root| {
             installed.is_none_or(|path| !crate::path_text(root).eq_ignore_ascii_case(path))
@@ -80,7 +94,7 @@ impl Stories {
         let query = input(window, cx, "搜索章节、关卡、篇名或 ID", String::new());
         cx.subscribe(&query, |ui, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                ui.stories.page = 0;
+                ui.stories.set_page(0);
                 cx.notify();
             }
         })
@@ -96,6 +110,8 @@ impl Stories {
             page: 0,
             chapter: None,
             chapter_page: 0,
+            catalog_scroll: ScrollHandle::new(),
+            chapter_scroll: ScrollHandle::new(),
             busy: false,
             error: None,
         }
@@ -117,15 +133,25 @@ impl Desktop {
         self.stories.activity = Some((id.to_owned(), title.to_owned()));
         self.stories.query.update(cx, |input, cx| input.set_value(title.to_owned(), window, cx));
         self.stories.chapter = None;
-        self.stories.page = 0;
+        self.stories.set_page(0);
         self.stories.error = None;
-        self.navigate(crate::Page::Story, cx);
-        if !self.stories.loaded && self.game_directory(cx).is_some() {
-            self.story_request(None, cx);
-        }
-        cx.notify();
+        self.navigate(Page::Story, cx);
     }
 
+    pub(crate) fn ensure_story_catalog(&mut self, cx: &mut Context<Self>) {
+        if !self.stories.loaded && !self.stories.busy && self.game_directory(cx).is_some() {
+            self.story_request(None, cx);
+        }
+    }
+
+    pub(crate) fn reading_chapter(&self) -> bool {
+        self.page == Page::Story && self.stories.chapter.is_some()
+    }
+
+    pub(crate) fn back_to_chapters(&mut self, cx: &mut Context<Self>) {
+        self.stories.chapter = None;
+        cx.notify();
+    }
 
     fn story_request(&mut self, entry: Option<StoryEntry>, cx: &mut Context<Self>) {
         if self.stories.busy {
@@ -207,7 +233,7 @@ impl Desktop {
                         ui.stories.source_id = catalog.source_id;
                         ui.stories.entries = catalog.stories;
                         ui.stories.loaded = true;
-                        ui.stories.page = 0;
+                        ui.stories.set_page(0);
                         ui.stories.chapter = None;
                     }
                     Ok(Reply::Transcript(chapter)) => {
@@ -216,7 +242,7 @@ impl Desktop {
                             return;
                         }
                         ui.stories.chapter = Some(chapter);
-                        ui.stories.chapter_page = 0;
+                        ui.stories.set_chapter_page(0);
                     }
                     Err(error) => ui.stories.error = Some(format!("{error:#}")),
                 }
@@ -230,50 +256,31 @@ impl Desktop {
         let state = &self.stories;
         let p = self.appearance.palette();
         let status = div().flex().flex_col().gap_2()
-            .when_some(state.activity.as_ref(), |line, (_, name)| line.child(
-                div().flex().flex_wrap().items_center().gap_2()
-                    .child(button("story-history-back", "返回活动", false, !state.busy)
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            ui.stories.activity = None;
-                            ui.navigate(crate::Page::History, cx);
-                        })))
-                    .child(div().text_sm().text_color(p.muted).child(format!("{name} · 只读本机剧情，不会开战")))
-                    .child(button("story-history-clear", "全部剧情", false, !state.busy)
-                        .on_click(cx.listener(|ui, _, window, cx| {
-                            ui.stories.activity = None;
-                            ui.stories.chapter = None;
-                            ui.stories.page = 0;
-                            ui.stories.query.update(cx, |input, cx| input.set_value("", window, cx));
-                            cx.notify();
-                        })))))
             .when(state.busy, |line| line.child(div().text_sm().text_color(p.muted).child("正在读取本机剧情…")))
             .when_some(state.error.as_ref(), |line, err| line.child(div().text_sm().text_color(p.warning).child(err.clone())));
         if let Some(chapter) = &state.chapter {
             const LINES: usize = 80;
             let pages = chapter.text.lines().count().div_ceil(LINES).max(1);
             let page = state.chapter_page.min(pages - 1);
-            let lines = div().flex().flex_col().gap_3().p_5().rounded(px(20.)).bg(p.panel)
+            let lines = div().w_full().min_w_0().flex_none().flex().flex_col().gap_3().p_5().rounded(px(20.)).bg(p.panel)
                 .text_base().line_height(px(28.)).children(
                 chapter.text.lines().skip(page * LINES).take(LINES).map(|line| div().child(line.to_owned())));
             let footer = div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_1().text_sm().text_color(p.muted).child(format!("第 {} / {pages} 页", page + 1)))
                 .child(button("story-lines-prev", "上一页", false, page > 0).on_click(
-                    cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page.saturating_sub(1); cx.notify(); })))
+                    cx.listener(move |ui, _, _, cx| { ui.stories.set_chapter_page(page.saturating_sub(1)); cx.notify(); })))
                 .child(button("story-lines-next", "下一页", false, page + 1 < pages).on_click(
-                    cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page + 1; cx.notify(); })));
+                    cx.listener(move |ui, _, _, cx| { ui.stories.set_chapter_page(page + 1); cx.notify(); })));
             let title = if chapter.title.is_empty() { &chapter.id } else { &chapter.title };
-            return div().flex().flex_col().gap_2()
-                .child(div().flex().flex_wrap().items_center().gap_2()
-                    .child(button("story-back", "返回目录", false, true).on_click(cx.listener(|ui, _, _, cx| {
-                        ui.stories.chapter = None;
-                        cx.notify();
-                    })))
-                    .child(div().min_w_0().text_xl().font_weight(FontWeight::SEMIBOLD).child(title.clone())))
-                .child(bounded_results(("story-chapter", page), lines))
-                .when(pages > 1, |panel| panel.child(footer))
-                .when(title != &chapter.id, |panel| panel.child(div().text_xs().text_color(p.muted).child(chapter.id.clone())));
+            return div().flex().flex_col().w_full().min_w_0().gap_3()
+                .child(div().w_full().text_xl().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+                .child(div().relative().w_full().min_w_0().child(
+                    div().id(("story-chapter", page)).w_full().max_h(self.viewport_list_height(212.))
+                        .overflow_y_scroll().track_scroll(&state.chapter_scroll).child(lines))
+                    .vertical_scrollbar(&state.chapter_scroll))
+                .when(pages > 1, |panel| panel.child(footer));
         }
-        let has_status = state.activity.is_some() || state.busy || state.error.is_some();
+        let has_status = state.busy || state.error.is_some();
         let installed = self.game_directory(cx).is_some();
         let scan = button("story-scan", if state.loaded { "刷新目录" } else { "读取剧情目录" },
             !state.loaded, !state.busy && installed)
@@ -281,7 +288,7 @@ impl Desktop {
         if !state.loaded {
             return card(cx, "本机剧情", "从游戏目录读取，无需登录，不修改游戏。")
                 .when(has_status, |panel| panel.child(status))
-                .when(installed, |panel| panel.child(div().flex().child(scan)))
+                .when(installed && !state.busy, |panel| panel.child(div().flex().child(scan)))
                 .child(self.render_game_source(cx));
         }
         let query = state.query.read(cx).value().trim().to_lowercase();
@@ -312,30 +319,36 @@ impl Desktop {
                 let item = entry.clone();
                 let title = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
                 let tooltip = if title == item.id { title.clone() } else { format!("{title} · {}", item.id) };
+                let label = activity.and_then(|(_, name)| title.strip_prefix(name.as_str()))
+                    .and_then(|tail| tail.strip_prefix(" · ")).unwrap_or(&title).to_owned();
                 Button::new(("story-entry", index)).ghost().tooltip(tooltip)
                     .h(px(48.)).w_full().min_w_0().px_4().rounded(px(12.)).bg(p.panel)
                     .child(glyph(Page::Story.icon(), p.accent, 21.))
-                    .child(div().min_w_0().truncate().text_color(p.text).child(title))
+                    .child(div().min_w_0().truncate().text_color(p.text).child(label))
                     .justify_start().disabled(state.busy).on_click(cx.listener(move |ui, _, _, cx| {
                         ui.story_request(Some(item.clone()), cx)
                     }))
             }));
-        div().flex().flex_col().gap_3()
+        div().w_full().min_w_0().flex().flex_col().gap_3()
             .when(has_status, |panel| panel.child(status))
             .when_some(state.notice.as_ref(), |panel, msg| panel.child(div().text_sm().text_color(p.warning).child(msg.clone())))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_1().min_w(px(150.)).child(Input::new(&state.query).w_full()
-                    .rounded_full().h(px(44.)).px_4().prefix(glyph("icons/search.svg", p.accent, 20.))))
+                    .rounded_full().cleanable(true).h(px(44.)).px_4().prefix(glyph("icons/search.svg", p.accent, 20.))))
                 .child(scan))
-            .child(bounded_results(("story-results", page), list))
+            .child(div().relative().w_full().min_w_0().child(
+                div().id(("story-results", page)).w_full().max_h(self.viewport_list_height(210.))
+                    .overflow_y_scroll().track_scroll(&state.catalog_scroll).child(list.flex_none().w_full()))
+                .vertical_scrollbar(&state.catalog_scroll))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().flex_grow().text_sm().text_color(p.muted).child(count))
-                .child(button("story-source", "游戏安装", false, true).ghost()
-                    .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
+                .when(state.entries.is_empty() || state.notice.is_some(), |bar| bar.child(
+                    button("story-source", "游戏安装", false, true).ghost()
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx)))))
                 .when(pages > 1, |bar| bar
                 .child(button("story-prev", "上一页", false, page > 0).on_click(
-                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page.saturating_sub(1); cx.notify(); })))
+                    cx.listener(move |ui, _, _, cx| { ui.stories.set_page(page.saturating_sub(1)); cx.notify(); })))
                 .child(button("story-next", "下一页", false, page + 1 < pages).on_click(
-                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page + 1; cx.notify(); })))))
+                    cx.listener(move |ui, _, _, cx| { ui.stories.set_page(page + 1); cx.notify(); })))))
     }
 }

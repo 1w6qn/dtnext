@@ -493,8 +493,20 @@ impl Desktop {
             Page::Planner => self.render_planner(cx),
             Page::Story => self.render_story(cx),
             Page::Friends => self.render_friends(cx),
-            Page::Maintenance => self.render_maintenance(cx),
-            Page::Versions => self.render_versions(cx),
+            Page::Maintenance | Page::Versions => {
+                let nav = page_tabs(
+                    [(Page::Maintenance, "build-components", "构建组件"), (Page::Versions, "manage-versions", "构建版本")],
+                    self.page, true, cx, |ui, next, cx| {
+                        if next != ui.page { ui.navigate(next, cx); }
+                    },
+                );
+                let body = if self.page == Page::Maintenance {
+                    self.render_maintenance(cx)
+                } else {
+                    self.render_versions(cx)
+                };
+                div().flex().flex_col().gap_3().child(nav).child(body)
+            }
             Page::Backups => self.render_saves(cx),
             Page::SaveLibrary => self.render_save_library(cx),
             Page::Official => self.render_official(cx),

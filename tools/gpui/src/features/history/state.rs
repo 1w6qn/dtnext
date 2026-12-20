@@ -1,7 +1,7 @@
 use crate::{Desktop, input, flows::history_launch::HistoryLaunchFlow};
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Datelike, FixedOffset};
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
 use super::slots::SavedSlots;
@@ -57,7 +57,7 @@ pub(crate) struct HistoryPage {
     pub(super) year: Option<i32>,
     pub(super) selected: Option<usize>,
     pub(super) saved: Option<SavedSlots>,
-    pub(crate) search: Entity<InputState>,
+    pub(super) search: Entity<InputState>,
     pub(crate) slot: Entity<InputState>,
     pub(crate) day: Entity<InputState>,
     pub(super) phase: Phase,
@@ -222,7 +222,7 @@ impl HistoryPage {
             year: None,
             selected: None,
             saved: None,
-            search: input(window, cx, "搜索活动名称或 ID", String::new()),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder("搜索活动名称或 ID").clean_on_escape()),
             slot: input(window, cx, "存档槽名", "default".into()),
             day: input(window, cx, "1–366", "1".into()),
             phase: Phase::Resume,
@@ -274,24 +274,8 @@ impl HistoryPage {
         rows.into_iter()
     }
 
-    pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
-        use crate::search_select::Candidate;
-        self.matching_activities(query)
-            .take(128)
-            .map(|row| Candidate::new(self.catalog_token(&row.id), row.search_label()))
-            .collect()
-    }
-
-    pub(super) fn catalog_token(&self, id: &str) -> String {
-        format!("{}:{id}", self.catalog_generation)
-    }
-
-    pub(crate) fn select_candidate(&mut self, token: &str, query: Option<&str>) -> Result<()> {
-        let (epoch,id) = token.split_once(':').context("活动选择无效")?;
-        anyhow::ensure!(epoch.parse::<u64>().ok() == Some(self.catalog_generation), "活动目录已刷新，请重选期次");
-        if let Some(query) = query {
-            anyhow::ensure!(self.matching_activities(query).any(|row| row.id == id), "该期次已不符合当前筛选");
-        }
+    pub(super) fn select_activity(&mut self, generation: u64, id: &str) -> Result<()> {
+        anyhow::ensure!(generation == self.catalog_generation, "活动目录已刷新，请重选期次");
         self.select(id)
     }
 

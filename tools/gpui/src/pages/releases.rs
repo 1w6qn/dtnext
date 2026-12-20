@@ -469,7 +469,7 @@ impl Desktop {
             else { format!("{name} · PC {} · {mode}", r.client) }
         });
         let hint = if let Some(r) = selected {
-            format!("资源 {} · 指纹 {}", r.assets, &r.id[..8])
+            format!("资源 {}", r.assets)
         } else if count == 0 {
             "尚未找到可用资源。请在「导入与目录」读取游戏资源或导入发布。".to_owned()
         } else { String::new() };

@@ -115,8 +115,8 @@ fn entries() -> impl Iterator<Item = Entry> {
         ("preview", "游戏画面", "客户端预览", "窗口 输入", Client(ClientPanel::Preview)),
         ("bridge", "连接配置", "客户端连接设置", "桥 恢复官服", Client(ClientPanel::Connection)),
         ("plugins", "插件", "开关、原位预览与技能工坊", "模块 lua 设定 plugins 技能工坊 自定义技能 积木 试放 skill graph", Client(ClientPanel::Plugins)),
-        ("versions", "构建版本", "归档与切换工具", "版本号 回退", Target::Page(Page::Versions)),
-        ("project", "项目维护", "本机构建工具", "打包 编译", Target::Page(Page::Maintenance)),
+        ("versions", "构建版本", "归档与切换工具", "项目维护 版本号 回退", Target::Page(Page::Versions)),
+        ("project", "项目维护", "构建组件与管理版本", "开发维护 打包 编译", Target::Page(Page::Maintenance)),
     ].into_iter().map(|(id, title, hint, aliases, target)| Entry { id, title, hint, aliases, target })
 }
 
@@ -293,10 +293,11 @@ impl Desktop {
                         let pinned = f.pins.iter().any(|id| id == entry.id);
                         let page = entry.page();
                         let root = if !self.management_only && page.in_settings() { "设置 › " } else { "" };
-                        let context = if page.title() == entry.title {
+                        let parent = page.navigation_page();
+                        let context = if parent.title() == entry.title {
                             format!("{root}{} · {}", self.group_name(page), entry.hint)
                         } else {
-                            format!("{root}{} › {} · {}", self.group_name(page), page.title(), entry.hint)
+                            format!("{root}{} › {} · {}", self.group_name(page), parent.title(), entry.hint)
                         };
                         div().flex_none().flex().min_w_0().items_center().rounded(px(18.)).gap_1()
                             .when(chosen, |row| row.rounded(px(28.)))

@@ -161,7 +161,6 @@ impl Desktop {
         let generation = self.history.slot_generation;
         self.history.saved = Some(SavedSlots { loading: true, ..Default::default() });
         self.history.flow.clear();
-        self.search_select.close();
         let task = cx.background_executor().spawn(async move {
             let mut saved = SavedSlots::default();
             for (standalone, root) in roots {

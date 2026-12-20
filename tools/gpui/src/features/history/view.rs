@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use gpui::{Context, Div, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
-use gpui_component::{Disableable, button::{Button, ButtonVariants}};
+use gpui_component::{Disableable, button::{Button, ButtonVariants}, input::Input};
 
 use super::{Activity, Category, Phase, beijing_time};
 use super::state::{Catalog, Readiness};
@@ -9,6 +9,7 @@ use super::slots::SavedSlots;
 use crate::{
     Desktop, Field, Page, launch_value,
     commands::Tool,
+    game_ui::glyph,
     window::{bounded_results, button, card, page_tabs, page_title, secondary_menu},
 };
 
@@ -51,7 +52,8 @@ impl Desktop {
 
     fn activity_button(&self, key: (&'static str, usize), row: &Activity, dates: String, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
-        let token = self.history.catalog_token(&row.id);
+        let generation = self.history.catalog_generation;
+        let id = row.id.clone();
         let state = self.history.cache.state(&row.id);
         let (bg, text) = match state {
             Readiness::Cached => (p.secondary_container, p.on_secondary_container),
@@ -79,7 +81,7 @@ impl Desktop {
             )
             .on_click(cx.listener(move |ui, _, _, cx| {
                 if ui.tasks.busy() { return; }
-                match ui.history.select_candidate(&token, None) {
+                match ui.history.select_activity(generation, &id) {
                     Ok(()) if ui.page != Page::History => ui.navigate(Page::History, cx),
                     Ok(()) => cx.notify(),
                     Err(error) => {
@@ -233,7 +235,7 @@ impl Desktop {
             return card(cx, "历史活动", message.to_owned()).child(div().flex().child(action));
         };
 
-        let search = self.value(Field::HistorySearch, cx);
+        let search = self.history.search.read(cx).value();
         let category = self.history.category;
         let edition = self.history.edition;
         let year = self.history.year;
@@ -292,15 +294,13 @@ impl Desktop {
                 ui.history.show_filters = !ui.history.show_filters;
                 cx.notify();
             })))
-            .when(filtered, |bar| bar.child(button("history-clear-filters", "清除筛选", false, true)
-                .on_click(cx.listener(|ui, _, window, cx| {
+            .when(!active.is_empty(), |bar| bar.child(button("history-clear-filters", "清除筛选", false, true)
+                .on_click(cx.listener(|ui, _, _, cx| {
                     ui.history.category = None;
                     ui.history.edition = None;
                     ui.history.year = None;
                     ui.history.cache.filter = None;
                     ui.history.page = 0;
-                    ui.search_select.close();
-                    ui.history.search.update(cx, |field, cx| field.set_value("", window, cx));
                     cx.notify();
                 }))));
 
@@ -322,7 +322,9 @@ impl Desktop {
         let view = div().w_full().min_w_0().flex().flex_col().gap_3()
             .child(div().flex().flex_col().gap_2().p_3().rounded(px(20.)).bg(p.panel)
                 .child(div().flex().flex_wrap().items_center().gap_2()
-                    .child(div().flex_1().min_w(px(220.)).child(self.row("搜索活动", Field::HistorySearch, None, cx)))
+                    .child(div().flex_1().min_w(px(220.)).child(
+                        Input::new(&self.history.search).w_full().cleanable(true)
+                            .prefix(glyph("icons/search.svg", p.muted, 17.))))
                     .child(toolbar))
                 .when(self.history.show_filters, |panel| panel.child(filters))
                 .when(!self.history.show_filters && !active.is_empty(), |panel| {
@@ -377,6 +379,7 @@ impl Desktop {
         let availability = self.history_availability(cx);
         let restored = self.history.restored_slot();
         let slot = restored.map_or_else(|| self.value(Field::HistorySlot, cx), |slot| slot.name.clone());
+        let slot_label = if slot == "default" { "默认存档".to_owned() } else { format!("存档槽 {slot}") };
         let checked_slot = verified;
         let cover = self.activity_thumbnail(row, 96., 120.).rounded(px(16.));
         let heading = div().flex_1().min_w_0().flex().flex_col().gap_1()
@@ -492,15 +495,15 @@ impl Desktop {
         let save_summary = if let Some(saved) = restored {
             let label = saved.package.as_ref().map_or("", |pkg| pkg.label.as_str());
             let time = saved.time.as_ref().map(|t| date(*t, "%Y-%m-%d %H:%M:%S")).unwrap_or_default();
-            format!("{} · {} · 槽 {slot} · 上次停留在 {time}（北京时间）\n原包 {label} · {}…",
+            format!("{} · {} · {slot_label} · 上次停留在 {time}（北京时间）\n原包 {label} · {}…",
                 saved.source(), saved.activity, &saved.hash[..12])
         } else {
             match checked_slot {
                 Some(result) => match result.saved_time {
-                    Some(time) => format!("存档槽 {slot} · 上次停留在 {}（北京时间）", date(time, "%Y-%m-%d %H:%M:%S")),
-                    None => format!("存档槽 {slot} · 新存档"),
+                    Some(time) => format!("{slot_label} · 上次停留在 {}（北京时间）", date(time, "%Y-%m-%d %H:%M:%S")),
+                    None => format!("{slot_label} · 新存档"),
                 },
-                None => format!("存档槽 {slot}"),
+                None => slot_label,
             }
         };
         launch = launch.child(div().text_sm().text_color(p.muted).child(save_summary));

@@ -234,10 +234,19 @@ impl Desktop {
         let busy = self.tasks.busy();
         let write = server.is_some_and(|s| s.writable) && !busy;
         let Some(server) = server else {
-            return card(cx, "连接本机私服", "请先启动本机私服并在游戏内登录，再回来查看好友。")
+            let existing = self.external_server.is_some();
+            let (hint, action) = if existing {
+                ("本机服务已在运行。请核对存档并接回服务，再查看好友。", "查看已有服务")
+            } else {
+                ("启动本机私服并在游戏内登录后，即可查看好友。", "前往启动页")
+            };
+            return card(cx, "连接本机私服", hint)
                 .child(div().flex().child(
-                    button("friends-open-server", "打开服务端", true, true)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))),
+                    button("friends-open-server", action, true, true)
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if existing { ui.open_server_overview(cx); }
+                            else { ui.navigate(crate::Page::Launch, cx); }
+                        })),
                 ));
         };
         let data = state.snapshot.as_ref().filter(|(id, _)| *id == server.id());

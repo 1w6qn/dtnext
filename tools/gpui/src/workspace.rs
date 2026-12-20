@@ -35,8 +35,7 @@ const MAIN: &[Group] = &[
 ];
 const SETTINGS: &[Group] = &[
     Group { name: "常规", pages: &[Page::Install, Page::Connections, Page::Appearance] },
-    Group { name: "本机管理", pages: &[Page::Client, Page::Releases, Page::Server] },
-    Group { name: "开发维护", pages: &[Page::Versions, Page::Maintenance] },
+    Group { name: "本机管理", pages: &[Page::Client, Page::Releases, Page::Server, Page::Maintenance] },
 ];
 const MANAGEMENT: &[Group] = &[
     Group { name: "本机管理", pages: &[Page::Releases, Page::Server] },
@@ -44,8 +43,12 @@ const MANAGEMENT: &[Group] = &[
 ];
 
 impl Page {
+    pub(crate) fn navigation_page(self) -> Self {
+        if self == Self::Versions { Self::Maintenance } else { self }
+    }
+
     pub(crate) fn in_settings(self) -> bool {
-        SETTINGS.iter().any(|group| group.pages.contains(&self))
+        SETTINGS.iter().any(|group| group.pages.contains(&self.navigation_page()))
     }
 }
 
@@ -60,11 +63,11 @@ impl Desktop {
     }
 
     pub(crate) fn group_name(&self, page: Page) -> &'static str {
-        self.directory().find(|group| group.pages.contains(&page)).map_or("", |group| group.name)
+        self.directory().find(|group| group.pages.contains(&page.navigation_page())).map_or("", |group| group.name)
     }
 
     pub(crate) fn navigation_order(&self, page: Page) -> usize {
-        self.directory().flat_map(|group| group.pages).position(|&item| item == page).unwrap_or(usize::MAX)
+        self.directory().flat_map(|group| group.pages).position(|&item| item == page.navigation_page()).unwrap_or(usize::MAX)
     }
 }
 
@@ -163,7 +166,7 @@ impl Desktop {
 
     fn sidebar_link(&self, page: Page, cx: &Context<Self>) -> Button {
         let p = self.appearance.palette();
-        let selected = page == self.page && !self.finder.open && !self.workspace.ledger.open;
+        let selected = page == self.page.navigation_page() && !self.finder.open && !self.workspace.ledger.open;
         let ink = if selected { p.accent } else { p.text };
         Button::new(("destination", page as usize)).ghost().compact().rounded_full().border_0()
             .w_full().justify_start().h(px(if self.workspace.height < 680. { 36. } else { 42. })).px_4()
@@ -216,7 +219,7 @@ impl Desktop {
 
     fn navigation_menu(&self, cx: &Context<Self>) -> impl gpui::IntoElement {
         let owner = cx.weak_entity();
-        let current = self.page;
+        let current = self.page.navigation_page();
         let groups = self.navigation_groups();
         let exit = (!self.management_only && current.in_settings()).then(|| self.exit_settings());
         let show_settings = !self.management_only && !current.in_settings();
@@ -298,6 +301,7 @@ impl Desktop {
         if self.finder.open { return Some(self.page.title()); }
         if self.workspace.ledger.open { return Some(self.page.title()); }
         if self.showing_report() { return Some("操作"); }
+        if self.reading_chapter() { return Some("剧情目录"); }
         if self.page == Page::History && let Some(label) = self.history_return_label() {
             return Some(label);
         }
@@ -319,6 +323,8 @@ impl Desktop {
         } else if self.showing_report() {
             self.workspace.report = None;
             cx.notify();
+        } else if self.reading_chapter() {
+            self.back_to_chapters(cx);
         } else if self.page == Page::History && self.history_return_label().is_some() {
             self.back_to_history(cx);
         } else if self.page == Page::SaveLibrary && self.save_return_label().is_some() {
@@ -379,6 +385,7 @@ impl Desktop {
         let tab = match self.page {
             Page::SaveLibrary => self.save_workspace_section(),
             Page::History => self.history_workspace_section(),
+            Page::Story => usize::from(self.reading_chapter()),
             Page::Official => self.official.workspace_section(),
             Page::Releases => self.resource_tab as usize,
             Page::Client => self.client_panel as usize,

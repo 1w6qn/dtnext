@@ -39,7 +39,6 @@ enum OfficialTab {
     #[default]
     Account,
     Save,
-    Sync,
     Gacha,
     Replay,
 }
@@ -610,7 +609,6 @@ impl Desktop {
             [
                 (OfficialTab::Account, "official-tab-account", "账号"),
                 (OfficialTab::Save, "official-tab-save", "存档"),
-                (OfficialTab::Sync, "official-tab-sync", "同步"),
                 (OfficialTab::Gacha, "official-tab-gacha", "寻访"),
                 (OfficialTab::Replay, "official-tab-replay", "录像"),
             ],
@@ -645,8 +643,8 @@ impl Desktop {
                         .child(button("official-refresh", "刷新只读快照", true, !busy)
                             .on_click(cx.listener(|ui, _, _, cx| ui.official_refresh(cx))))
                         .child(button("official-options", if self.official.account_options {
-                            "收起账号管理"
-                        } else { "账号管理" }, false, true)
+                            "收起账号与同步"
+                        } else { "账号与同步" }, false, true)
                             .on_click(cx.listener(|ui, _, _, cx| {
                                 ui.official.account_options = !ui.official.account_options;
                                 if !ui.official.account_options { ui.official.hide_legacy(); }
@@ -658,7 +656,9 @@ impl Desktop {
                 card(cx, "官服登录", "扫码或短信登录请使用官方客户端。桌面端不会读取客户端凭据，也无法接收登录结果。")
             };
             if signed_in && !self.official.account_options {
-                return view.child(panel);
+                return view.child(panel).when(self.official.auto_sync.active(), |view| {
+                    view.child(self.render_official_auto_sync(cx))
+                });
             }
             let more = button("official-more", if self.official.show_legacy {
                 "收起兼容登录"
@@ -696,7 +696,7 @@ impl Desktop {
                     )))
                     .child(button("official-sign-out", "退出并移除本机快照", false, !busy)
                         .on_click(cx.listener(|ui, _, _, cx| ui.official_sign_out(cx)))))
-            }));
+            })).when(signed_in, |view| view.child(self.render_official_auto_sync(cx)));
         }
 
         let blocked = || card(cx, "需要官服快照", if signed_in {
@@ -710,9 +710,6 @@ impl Desktop {
                         else { ui.official.tab = OfficialTab::Account; cx.notify(); }
                     })))
                 .when(tab == OfficialTab::Save, |row| row.child(file)));
-        if tab == OfficialTab::Sync {
-            return view.child(if signed_in { self.render_official_auto_sync(cx) } else { blocked() });
-        }
         let view = view.when(tab == OfficialTab::Gacha, |v| v.child(card(
             cx,
             "官服寻访记录",
@@ -894,7 +891,7 @@ impl Desktop {
         );
         if account["replays"].as_array().is_some_and(|rows| !rows.is_empty()) {
             replay = replay.child(div().text_sm().text_color(p.muted).child(format!(
-                "已有 {} 关录像，可在关卡候选里搜索或选择。", count(account, "stageCount")
+                "已有 {} 关录像，可搜索或点「选关」。", count(account, "stageCount")
             )));
         }
         view.child(replay)

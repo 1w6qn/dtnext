@@ -137,16 +137,10 @@ impl Desktop {
     pub(super) fn render_service_controls(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let idle = !busy && self.service.is_none();
-        card(cx, "启动设置", "改动在下次启动本机服务时生效。")
-            .child(div().grid().grid_cols(self.workspace.columns(285., 2)).gap_3()
-                .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("游戏端口", Field::GamePort, None, cx)))
-                .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("管理端口", Field::ManagePort, None, cx))))
-            .child(self.row(
-                "卫戍规程",
-                Field::Regulation,
-                Some(("pick-regulation", false)),
-                cx,
-            ))
+        let advanced = self.server_page.advanced_open;
+        let custom = self.value(Field::GamePort, cx) != "18443"
+            || self.value(Field::ManagePort, cx) != "18444" || !self.value(Field::Regulation, cx).is_empty();
+        card(cx, "存档与权限", "下次启动本机服务时生效。")
             .child(
                 div()
                     .flex()
@@ -180,14 +174,29 @@ impl Desktop {
                         .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))),
                     ),
             )
-            .child(div().text_color(self.appearance.palette().muted).child("切换资源不会切换存档。历史活动仍使用独立存档。"))
-            .child(div().flex().child(
-                button("toggle-old-saves", if self.server_page.old_saves_open { "收起旧存档" } else { "迁移旧存档…" }, false, self.service.is_none())
+            .child(div().flex().flex_wrap().gap_2().items_center()
+                .child(button("toggle-server-advanced", if advanced { "收起端口与卫戍规程" } else { "端口与卫戍规程" }, false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        ui.search_select.close();
+                        ui.server_page.advanced_open = !ui.server_page.advanced_open;
+                        cx.notify();
+                    })))
+                .when(!advanced && custom, |row| row.child(div().text_sm().child("已自定义")))
+                .child(button("toggle-old-saves", if self.server_page.old_saves_open { "收起旧存档" } else { "迁移旧存档…" }, false, self.service.is_none())
                     .on_click(cx.listener(|ui, _, _, cx| {
                         ui.server_page.old_saves_open = !ui.server_page.old_saves_open;
                         cx.notify();
-                    })),
-            ))
+                    }))))
+            .when(advanced, |panel| panel
+                .child(div().grid().grid_cols(self.workspace.columns(285., 2)).gap_3()
+                    .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("游戏端口", Field::GamePort, None, cx)))
+                    .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("管理端口", Field::ManagePort, None, cx))))
+                .child(self.row(
+                    "卫戍规程",
+                    Field::Regulation,
+                    Some(("pick-regulation", false)),
+                    cx,
+                )))
             .when(self.server_page.old_saves_open, |panel| panel.child(self.render_old_saves(idle, cx)))
     }
 
@@ -317,36 +326,21 @@ impl Desktop {
             .when(!matches, |d| d.child(div().text_sm().text_color(self.appearance.palette().warning)
                 .child("资源版本与游戏不匹配或版本未知，暂时无法配置本机私服。")));
         if c.bridge_status == Bridge::Registered {
-            view = view
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        button(
-                            "client-config-private",
-                            "配置本机私服",
-                            true,
-                            ready && matches && client.is_some_and(|c| !c.bridge_version_mismatch),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.client_action("configure-private", cx)),
-                        ),
-                    )
-                    .child(
-                        button("client-config-official", "恢复官服配置", false, ready).on_click(
-                            cx.listener(|this, _, _, cx| this.client_action("configure-official", cx)),
-                        ),
-                    ),
-            );
+            view = view.child(div().flex().flex_wrap().gap_2()
+                .child(button("client-config-private", "配置本机私服", true, ready && matches && !c.bridge_version_mismatch)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.client_action("configure-private", cx))))
+                .child(button("client-config-official", "恢复官服配置", false, ready)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.client_action("configure-official", cx)))));
+        } else {
+            view = view.child(div().text_sm().text_color(self.appearance.palette().warning)
+                .child(format!("{}。请先在「游戏安装」核对客户端桥。", c.bridge_status.label())));
         }
         view = view
             .when(!self.launch.status.is_empty(), |d| d.child(self.launch.status.clone()))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(button("bridge-check", "重新核验", false, !busy)
                     .on_click(cx.listener(|ui, _, _, cx| ui.inspect_client(cx))))
-                .child(button("game-install-settings", "游戏安装", false, true)
+                .child(button("game-install-settings", "管理客户端桥", c.bridge_status != Bridge::Registered, true)
                     .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))))
                 .child(crate::window::secondary_menu("bridge-help", "维护说明", vec![
                     ("install", "安装前检查".into(), true),
@@ -368,9 +362,7 @@ impl Desktop {
                             .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))))
                     })
             });
-        div().flex().flex_col().gap_3()
-            .child(view)
-            .child(self.render_bridge_section(cx))
+        view
     }
 }
 

@@ -6,7 +6,6 @@ use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use gpui_component::button::Button;
 use serde_json::Value;
 
-use super::time_label;
 use crate::{
     Desktop,
     window::{button, card},
@@ -25,6 +24,10 @@ pub(super) struct AutoSync {
 }
 
 impl AutoSync {
+    pub(super) fn active(&self) -> bool {
+        self.run.is_some() || self.reading
+    }
+
     pub(super) fn stop(&mut self) {
         self.run = None;
         self.notice = None;
@@ -185,15 +188,5 @@ impl Desktop {
                     "自动同步已关闭。"
                 }),
         )
-        .when_some(sync.last_success, |elem, at| {
-            elem.child(
-                div()
-                    .text_sm()
-                    .child(format!("最近成功　{}", time_label(at))),
-            )
-        })
-        .when_some(sync.notice.clone(), |elem, message| {
-            elem.child(div().text_sm().text_color(p.warning).child(message))
-        })
     }
 }

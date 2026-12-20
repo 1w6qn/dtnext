@@ -29,10 +29,16 @@ impl Desktop {
             return page.child(self.official_import_card(false, cx));
         }
         if !loaded || choosing {
-            page = page.child(card(cx, "选择本机录像", "支持作战记录 JSON 和 DTNext 无声录屏 AVI。")
-                .child(self.row("回放文件", Field::Replay, Some(("pick-replay", false)), cx))
-                .child(button("replay", "打开回放", true, !self.tasks.busy())
-                    .on_click(cx.listener(|this, _, _, cx| this.replay(cx)))));
+            let selected = !self.value(Field::Replay, cx).trim().is_empty();
+            page = page.child(card(cx, "回放文件", "支持作战记录 JSON 和无声录屏 AVI。")
+                .child(self.row("", Field::Replay, selected.then_some(("pick-replay", false)), cx))
+                .child(div().flex().child(if selected {
+                    button("replay", "打开回放", true, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, _, cx| ui.replay(cx)))
+                } else {
+                    button("pick-replay", "选择录像…", true, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, window, cx| ui.choose(Field::Replay, false, window, cx)))
+                })));
         }
         page.child(self.event_player(cx))
     }

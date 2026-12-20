@@ -281,7 +281,7 @@ impl Desktop {
             }
             let stage = self.value(Field::Stage, cx);
             ensure!(!stage.is_empty() && stage.len() <= 180 && !stage.starts_with('-')
-                && !stage.chars().any(char::is_control), "请填写关卡代码或从候选中选一个关卡。");
+                && !stage.chars().any(char::is_control), "请填写关卡代码或点「选关」。");
             let local = self.local_planning_roster();
             let owned = local.as_ref().and_then(|(_, v)| v.pointer("/troop/chars")?.as_object())
                 .map(|chars| chars.values().filter_map(|v| v["charId"].as_str().map(str::to_owned)).collect());

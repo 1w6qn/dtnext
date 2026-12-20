@@ -28,6 +28,7 @@ pub(crate) struct ServerPage {
     stop_preview: Option<StopPreview>,
     tab: ServerTab,
     pub(super) old_saves_open: bool,
+    pub(super) advanced_open: bool,
     following: bool,
     query_directory: Option<Option<PathBuf>>,
     log_pid: Option<u32>,

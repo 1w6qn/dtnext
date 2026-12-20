@@ -88,7 +88,6 @@ enum Field {
     RemoteOrigin,
     ReleaseRoot,
     AssetProfile,
-    HistorySearch,
     HistorySlot,
     HistoryDay,
     PlayerUid,
@@ -280,12 +279,12 @@ impl Desktop {
             player_uid: input(window, cx, "玩家 UID", empty.clone()),
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
-            stage: input(window, cx, "关卡代码或 stageId，例如 H8-4", "H8-4".into()),
+            stage: input(window, cx, "关卡代码或 ID，例如 1-7", "1-7".into()),
             official_roster: None,
             official_replay: None,
             pending_resource: None,
             versions: Default::default(),
-            replay: input(window, cx, "录屏 AVI、部署方案、Journal 或原生报告 JSON", empty.clone()),
+            replay: input(window, cx, "粘贴文件路径", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
             client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
@@ -351,6 +350,7 @@ impl Desktop {
         if page == Page::Friends && !self.tasks.busy() {
             self.refresh_friends(cx);
         }
+        if page == Page::Story { self.ensure_story_catalog(cx); }
         self.ensure_versions(cx);
         cx.notify();
     }
@@ -387,7 +387,6 @@ impl Desktop {
             Field::RemoteOrigin => &self.remote_origin,
             Field::ReleaseRoot => &self.release_root,
             Field::AssetProfile => &self.asset_profile,
-            Field::HistorySearch => &self.history.search,
             Field::HistorySlot => &self.history.slot,
             Field::HistoryDay => &self.history.day,
             Field::PlayerUid => &self.player_uid,
