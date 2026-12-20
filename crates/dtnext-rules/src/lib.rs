@@ -393,7 +393,7 @@ pub use mission::{
 };
 pub use performance_story::{performance_story_ids, start_story};
 pub use retro::{
-    retro_pass_reward, retro_trail_reward, retro_unlock_cost, unlock_retro_block,
+    claim_earned_retro_trails, retro_pass_reward, retro_trail_reward, retro_unlock_cost, unlock_retro_block,
     RestoreRewardOutcome, RetroUnlockOutcome,
 };
 pub use sp_char::{

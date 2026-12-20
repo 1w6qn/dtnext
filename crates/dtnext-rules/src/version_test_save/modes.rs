@@ -62,13 +62,12 @@ fn seed_owned_base_operators(
     Ok(())
 }
 
-/// Seed ordinary access, settle earned restoration grants, and initialize
+/// Seed ordinary access and initialize
 /// personnel without generating mode runs, season counters or battle reports.
 pub(super) fn seed_standard_access(
     state: &mut PlayerState, package: &Package, now: i64,
 ) -> Result<(), RuleError> {
     open_retro_blocks(state, package, now)?;
-    crate::retro::settle_template_retro_trails(state, package, now)?;
     seed_owned_base_operators(state, package, now)
 }
 

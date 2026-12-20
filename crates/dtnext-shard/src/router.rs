@@ -189,6 +189,11 @@ pub enum ControlRequest {
         now: i64,
         reply: oneshot::Sender<anyhow::Result<bool>>,
     },
+    ClaimEarnedRecordRestoration {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<anyhow::Result<usize>>,
+    },
     /// 健康探针：确认分片线程仍在转。
     Ping {
         reply: tokio::sync::oneshot::Sender<ControlResult>,

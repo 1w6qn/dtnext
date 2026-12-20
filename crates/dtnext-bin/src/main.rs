@@ -188,6 +188,9 @@ struct Args {
     /// Materialize the selected local template only if this numbered player has no saved data.
     #[arg(long, value_enum, requires = "launcher_slot")]
     launcher_template: Option<LauncherTemplate>,
+    /// Explicitly claim earned Record Restoration rewards on an existing local maxed slot.
+    #[arg(long, requires = "launcher_template")]
+    claim_earned_record_restoration: bool,
     /// Prepare a matching resource release without running the server.
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -433,6 +436,10 @@ async fn run_server() -> anyhow::Result<()> {
     let mut frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = validate_auth(&cfg)?;
     let test_root = cfg.version_test_account_dir.clone();
+    if args.claim_earned_record_restoration {
+        anyhow::ensure!(matches!(args.launcher_template, Some(LauncherTemplate::Maxed)),
+            "Record Restoration catch-up requires an existing local maxed slot");
+    }
     if args.launcher_template.is_some() {
         let slot = args.launcher_slot.as_deref().context("Missing desktop slot")?;
         let work = std::env::current_dir()?.canonicalize()?;
@@ -699,7 +706,12 @@ async fn run_server() -> anyhow::Result<()> {
         // Compatibility for explicitly configured dedicated roots. Existing data is immutable
         // during template initialization.
         .or_else(|| test_root.as_ref().map(|_| dtnext_rules::SaveTemplate::Maxed));
-    if let Some(template) = template {
+    if args.claim_earned_record_restoration {
+        let claimed = version_test_account::claim_earned_record_restoration(
+            &router, &cfg.server_uid, Clock::new(frozen).server_time_seconds(),
+        ).await.context("Claim earned Record Restoration")?;
+        tracing::info!(claimed, "Existing local Record Restoration catch-up");
+    } else if let Some(template) = template {
         let created = version_test_account::prepare(&router, &cfg.server_uid, template,
             Clock::new(frozen).server_time_seconds()).await.context("Initialize local player template")?;
         tracing::info!(created, "Local template initialization checked");

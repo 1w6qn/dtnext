@@ -74,6 +74,24 @@ impl ShardWorker {
         Ok(true)
     }
 
+    /// Explicit operator operation; do not run during regular sync, restart or template creation.
+    pub(super) fn control_claim_earned_record_restoration(
+        &mut self, uid: &str, now: i64,
+    ) -> anyhow::Result<usize> {
+        ensure!(uid == "1" && self.store.is_some() && self.known_player(uid)?,
+            "Record Restoration catch-up requires an existing persistent local player");
+        self.commit_required_request(
+            uid, now, crate::persist::OP_RETRO_TRAIL_REWARD,
+            dtnext_store::wal::AppendDurability::Sync,
+            "Record Restoration catch-up requires persistent storage",
+            |staged, package| {
+                let package = package.ok_or_else(|| crate::ShardError::unavailable("Content package unavailable"))?;
+                Ok(dtnext_rules::claim_earned_retro_trails(&mut staged.player, package, now)?)
+            },
+        ).map_err(|err| anyhow::anyhow!("Record Restoration catch-up failed ({}): {}",
+            err.status, String::from_utf8_lossy(&err.body)))
+    }
+
     pub(super) fn control_import_save(
         &mut self,
         uid: &str,

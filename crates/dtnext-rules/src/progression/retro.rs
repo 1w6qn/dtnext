@@ -324,11 +324,12 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
     }
 }
 
-/// Settle native record-restoration rows for a full template, using the
-/// normal time, archive-open, star and grant rules for each authored row.
-pub(crate) fn settle_template_retro_trails(
+/// Claim only currently earned side-story Record Restoration rewards.
+/// Counts newly recorded receipts, including already-owned unique rewards.
+pub fn claim_earned_retro_trails(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
+) -> Result<usize, RuleError> {
+    let mut settled = 0;
     let mut archives = package.keys(RETRO_TABLE, RETRO_TRAIL_LIST).unwrap_or_default();
     archives.sort_unstable();
     for archive in archives {
@@ -337,10 +338,14 @@ pub(crate) fn settle_template_retro_trails(
             .and_then(|trail| trail.list("TrailRewardList"))
         else { continue; };
         for reward in rewards.records().filter_map(|row| row.str("TrailRewardId")) {
-            retro_trail_reward(state, package, now, &archive, reward)?;
+            let path = ["retro", "trail", &archive, reward];
+            if !flag(state, &path) {
+                retro_trail_reward(state, package, now, &archive, reward)?;
+                settled += usize::from(flag(state, &path));
+            }
         }
     }
-    Ok(())
+    Ok(settled)
 }
 
 #[derive(Default)]

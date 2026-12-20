@@ -107,6 +107,11 @@ impl ShardWorker {
                     let _ = reply.send(self.control_import_save(&uid, &body, mode));
                 }
             }
+            ControlRequest::ClaimEarnedRecordRestoration { uid, now, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_claim_earned_record_restoration(&uid, now));
+                }
+            }
             ControlRequest::PreparePlayerTemplate { uid, template, now, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_prepare_player_template(&uid, template, now));

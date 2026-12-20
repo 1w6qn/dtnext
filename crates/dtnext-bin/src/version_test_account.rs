@@ -36,6 +36,14 @@ pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()>
     Ok(())
 }
 
+pub async fn claim_earned_record_restoration(router: &ShardRouter, uid: &str, now: i64) -> Result<usize> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    router.control_router().handle_for(uid)
+        .try_send(ControlRequest::ClaimEarnedRecordRestoration { uid: uid.to_owned(), now, reply: tx })
+        .map_err(anyhow::Error::msg)?;
+    rx.await.context("记录修复补领未收到分片回执")?
+}
+
 pub async fn prepare(
     router: &ShardRouter, uid: &str, template: dtnext_rules::SaveTemplate, now: i64,
 ) -> Result<bool> {

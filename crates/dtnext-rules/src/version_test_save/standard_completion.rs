@@ -43,6 +43,9 @@ pub(super) fn seed(
     // Side-story permanent mission data and the mainline support track
     // are not covered by the generic mission reconciler.
     crate::mainss::refresh(&mut draft, package, now)?;
+    // Permanent side-story archives open via mainss, not the ordinary retro
+    // unlock path. Run restoration only after both sources of access are materialized.
+    crate::retro::claim_earned_retro_trails(&mut draft, package, now)?;
     crate::mainline_bp::refresh(&mut draft, package, now)?;
     crate::mainline_clue::settle_authored_template(&mut draft, package, now)?;
 
