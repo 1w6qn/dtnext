@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use dtnext_rules_core::character::record_profession;
 use dtnext_rules_core::prelude::*;
@@ -367,6 +368,10 @@ impl Run {
     }
 
     fn view(&self, team: bool, data: &AutoChessData) -> Value {
+        self.view_with_solo_enemy_rounds(team, data, &[])
+    }
+
+    fn view_with_solo_enemy_rounds(&self, team: bool, data: &AutoChessData, enemy_rounds: &[Vec<String>]) -> Value {
         let current = self.rounds.get(&self.round);
         let scene = if team && !self.phase.is_lobby() && self.phase != Phase::Finished {
             self.scene_info()
@@ -450,16 +455,8 @@ impl Run {
         }
         view["contentHash"] = json!(self.content_hash);
         let mut global_effects = self.effects.global_battle_effects();
-        if !team {
-            for effect in solo_regulation_20_enemy_effects(
-                &self.activity_id,
-                &self.version_id,
-                &self.content_hash,
-                &self.mode_id,
-                self.round,
-            ) {
-                global_effects.push(effect);
-            }
+        if let Some(rounds) = enemy_rounds.get(..usize::from(self.round)) {
+            global_effects.extend(rounds.iter().flatten().map(String::as_str));
         }
         if !global_effects.is_empty() || !self.effects.battle_tactics.is_empty() {
             view["globalBattleEffects"] = json!(global_effects);
@@ -473,46 +470,54 @@ impl Run {
     }
 }
 
-// The same-version live solo-20 SceneStatus sequence, sganggs/Stronghold-Protocol #1015.
-// Native effect IDs keep each modifier's enemy exclusions and leave leader HP separate.
-fn solo_regulation_20_enemy_effects(
-    activity_id: &str,
-    version_id: &str,
-    content_hash: &str,
-    mode_id: &str,
-    round: u8,
-) -> impl Iterator<Item = &'static str> {
-    const PC_2_8_01_DEC_16_PACKAGE: &str =
-        "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf";
-    // One addition per round; empty rounds inherit the previous cumulative list.
-    const ROUND_ADDITIONS: [Option<&str>; 15] = [
-        Some("aceffect_enemy_7"),
-        Some("aceffect_enemy_7"),
-        None,
-        Some("aceffect_enemy_7"),
-        Some("aceffect_enemy_2_3"),
-        Some("aceffect_enemy_7"),
-        Some("aceffect_enemy_11"),
-        None,
-        Some("aceffect_enemy_16"),
-        Some("aceffect_enemy_38"),
-        Some("aceffect_enemy_7"),
-        Some("aceffect_enemy_2_3"),
-        Some("aceffect_enemy_27"),
-        Some("aceffect_enemy_27"),
-        Some("aceffect_enemy_2"),
-    ];
-    let count = usize::from(round);
-    let additions = if activity_id == super::data::ACTIVITY_ID
-        && version_id == REGULATION_EXPANSION_ID
-        && content_hash == PC_2_8_01_DEC_16_PACKAGE
-        && mode_id == "mode_single_20"
-    {
-        ROUND_ADDITIONS.get(..count).unwrap_or_default()
-    } else {
-        &[]
-    };
-    additions.iter().copied().flatten()
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SoloEnemySchedule {
+    activity_id: String,
+    version_id: String,
+    mode_id: String,
+    source: String,
+    round_additions: Vec<Vec<String>>,
+    #[serde(skip)]
+    validated: OnceLock<RuleResult>,
+}
+
+#[derive(Deserialize)]
+struct SoloEnemySchedules(BTreeMap<String, Vec<SoloEnemySchedule>>);
+
+impl SoloEnemySchedules {
+    fn load(package: &Package) -> RuleResult<Arc<Self>> {
+        const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-enemy-effects.json");
+        package.cached_projection(|| {
+            let bytes = package.rule_data("stronghold-solo-enemy-effects").unwrap_or(AUDITED);
+            dtnext_json::from_slice::<Self>(bytes).map(Arc::new)
+                .map_err(|err| RuleError::internal(format!("invalid Stronghold solo enemy schedules: {err}")))
+        }).as_ref().clone()
+    }
+
+    fn for_run(&self, run: &Run, season: &Value) -> RuleResult<&[Vec<String>]> {
+        let mut matching = self.0.get(&run.content_hash).into_iter().flatten().filter(|s| {
+            s.activity_id == run.activity_id && s.version_id == run.version_id && s.mode_id == run.mode_id
+        });
+        let Some(schedule) = matching.next() else { return Ok(&[]) };
+        RuleError::internal_if(matching.next().is_some(), "duplicate Stronghold solo enemy schedule")?;
+        let additions = &schedule.round_additions;
+        schedule.validated.get_or_init(|| {
+            let levels = season["battleDataDict"][&run.mode_id].as_object();
+            RuleError::internal_if(
+                schedule.source.trim().is_empty() || additions.is_empty()
+                    || !levels.is_some_and(|levels| levels.len() == additions.len()
+                        && (1..=additions.len()).all(|round| levels.contains_key(&round.to_string())))
+                    || additions.iter().flatten().any(|id| {
+                        season["effectInfoDataDict"][id]["effectId"].as_str() != Some(id.as_str())
+                            || !season["effectBuffInfoDataDict"][id].as_array().is_some_and(|rows| !rows.is_empty())
+                    }),
+                "invalid Stronghold solo enemy schedule for the selected package and mode",
+            )
+        }).as_ref().map_err(Clone::clone)?;
+        // Deliver the native effect IDs, not recomputed multipliers: each has its own exclusions.
+        Ok(additions)
+    }
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -1615,7 +1620,7 @@ fn end_round(
     let charged = if run.is_regulation() {
         let cap = season["constData"]["costPlayerHpLimit"].as_i64()
             .filter(|&value| value > 0)
-            .unwrap_or(10);
+            .or_internal("missing or invalid AutoChess costPlayerHpLimit")?;
         life_loss.min(cap)
     } else {
         life_loss
@@ -1740,6 +1745,10 @@ pub fn socket_command(
     run.refresh_equipment_stock(EquipmentStock::default());
     RuleError::reject_if(!team && run.phase.is_lobby(), "卫戍协议场景尚未开启")?;
     let season = run.season(data)?;
+    let schedules = (!team && run.is_regulation() && run.content_hash == package.content_hash
+        && season::regulation_solo_level(package, &run.mode_id, &season["modeDataDict"][&run.mode_id]).is_some())
+        .then(|| SoloEnemySchedules::load(package)).transpose()?;
+    let enemy_rounds = schedules.as_ref().map(|s| s.for_run(&run, season)).transpose()?.unwrap_or_default();
     run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
@@ -1752,7 +1761,7 @@ pub fn socket_command(
         tick(&mut run, package, data, season, time)?;
         if previous != run.phase {
             run.save(state)?;
-            let mut view = solo_view(&run, team, package, data, season);
+            let mut view = solo_view(&run, team, package, data, season, enemy_rounds);
             view["phaseExpired"] = json!(true);
             return Ok(view);
         }
@@ -1976,7 +1985,7 @@ pub fn socket_command(
     if changed || corrected_boss_board {
         run.save(state)?;
     }
-    let mut view = solo_view(&run, team, package, data, season);
+    let mut view = solo_view(&run, team, package, data, season, enemy_rounds);
     attach_golden_char_broadcast(&mut view, data, merge);
     attach_scene_notice(&mut view, data, notice);
     Ok(view)
@@ -2044,8 +2053,10 @@ fn attach_golden_char_broadcast(
     }
 }
 
-fn solo_view(run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value) -> Value {
-    let mut view = run.view(team, data);
+fn solo_view(
+    run: &Run, team: bool, package: &Package, data: &AutoChessData, season: &Value, enemy_rounds: &[Vec<String>],
+) -> Value {
+    let mut view = run.view_with_solo_enemy_rounds(team, data, enemy_rounds);
     if let Some(draft) = &run.opening_bonds {
         if run.phase.is_lobby() {
             view["bannedOptions"] = draft.options(

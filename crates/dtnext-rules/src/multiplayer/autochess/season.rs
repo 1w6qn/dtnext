@@ -96,6 +96,7 @@ fn regulation_bonus_path(activity: &str) -> [&str; 4] {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RegulationRules {
+    #[serde(default)]
     cooperative: Vec<RegulationCoopGate>,
     challenge: RegulationChallenge,
     #[serde(default, rename = "tokenDeploymentVolumes")]
@@ -168,6 +169,35 @@ fn mode_wins(modes: &Map<String, Value>, id: &str) -> i64 {
     modes.get(id).and_then(|mode| mode["completeCnt"].as_i64()).unwrap_or(0)
 }
 
+fn cooperative_clear_text(text: &str) -> Option<(&str, i64, Option<&str>)> {
+    let text = text.strip_prefix("通关")?;
+    let text = text.strip_suffix("后开放").or_else(|| text.strip_suffix("后解锁"))?;
+    let (count, condition) = text.split_once('【')?;
+    let wins = if count.is_empty() {
+        1
+    } else {
+        let digits = count.strip_suffix('次')?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        digits.parse::<i64>().ok().filter(|n| *n > 0)?
+    };
+    let (mode, rest) = condition.split_once('】')?;
+    let name = |s: &str| !s.is_empty() && !s.contains(['【', '】']);
+    if !name(mode) { return None; }
+    let alternate = if rest.is_empty() {
+        None
+    } else {
+        let alt = rest.strip_prefix("或解锁【")?.strip_suffix('】')?;
+        if !name(alt) { return None; }
+        Some(alt)
+    };
+    Some((mode, wins, alternate))
+}
+
+fn unique_mode<'a>(mut ids: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let first = ids.next()?;
+    ids.next().is_none().then_some(first)
+}
+
 struct RegulationModeUnlocks<'a> {
     cooperative_ids: BTreeSet<&'a str>,
     cooperative_unlocked: BTreeSet<&'a str>,
@@ -213,12 +243,31 @@ impl<'a> RegulationModeUnlocks<'a> {
             let imported_win = solo_can_open && modes.get(id).is_some_and(|mode| {
                 mode.get("unlock").is_none() && mode_wins(modes, id) > 0
             });
-            let wins_qualify = rules.cooperative.iter().find(|gate| gate.difficulty == difficulty)
-                .is_some_and(|gate| cooperative.iter().any(|(&prev, &(prev_diff, prev_row))| {
-                    prev_diff.checked_add(1) == Some(difficulty)
-                        && prev_row.get("groupList") == row.get("groupList")
-                        && mode_wins(modes, prev) >= gate.previous_wins
+            let gate = match row.field_str("unlockText").and_then(cooperative_clear_text) {
+                Some((name, wins, alternate)) => {
+                    // The prose names the win target. Cross-mode unlocks still come from the structured link.
+                    let matches_link = alternate.is_none_or(|name| {
+                        unique_mode(solo.values().copied().filter(|id| rows[*id].field_str("name") == Some(name)))
+                            .is_some_and(|source| native_link(source) == Some(id))
+                    });
+                    matches_link.then_some((Some(name), wins))
+                }
+                // An operator can supply a rule for a package with missing or unsupported localized text.
+                None => rules.cooperative.iter().find(|gate| gate.difficulty == difficulty)
+                    .map(|gate| (None, gate.previous_wins)),
+            };
+            let wins_qualify = gate.is_some_and(|(name, required)| {
+                let group = row["groupList"].as_array().filter(|group| !group.is_empty());
+                let prev = unique_mode(cooperative.iter().filter_map(|(&prev, &(prev_diff, prev_row))| {
+                    let target = match name {
+                        Some(name) => prev_row.field_str("name") == Some(name),
+                        None => prev_diff.checked_add(1) == Some(difficulty),
+                    };
+                    (target && group.is_some() && prev_row["groupList"].as_array() == group).then_some(prev)
                 }));
+                prev.is_some_and(|prev| cooperative[prev].0.checked_add(1) == Some(difficulty)
+                    && mode_wins(modes, prev) >= required)
+            });
             if difficulty <= 1 || unlocked(id) || imported_win || wins_qualify {
                 cooperative_unlocked.insert(id);
             }
