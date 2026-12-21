@@ -3,6 +3,7 @@ use super::{
     values, Context,
 };
 use anyhow::{ensure, Context as _, Result};
+use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ pub(super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         let id = string(item, "id")?;
         let config = &ctx.data["drinkMatData"][id];
         ensure!(
-            config["type"].as_i64() == Some(5),
+            ctx.package.enum_text(SANDBOX_ITEM_TYPE, &config["type"]) == Some("FOODMAT"),
             "invalid sandbox V2 drink ingredient"
         );
         let count = quantity(item, limit)?;
@@ -31,7 +32,7 @@ pub(super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         let food = &ctx.save["cook"]["food"][instance];
         let config = &ctx.data["drinkMatData"][string(food, "id")?];
         ensure!(
-            config["type"].as_i64() == Some(4),
+            ctx.package.enum_text(SANDBOX_ITEM_TYPE, &config["type"]) == Some("FOOD"),
             "invalid sandbox V2 drink ingredient"
         );
         let count = quantity(item, limit)?;
@@ -62,12 +63,12 @@ pub(super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
 
 pub(super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
-    let mut main = ingredients(ctx, &req["main"], 0, 3)?;
+    let mut main = ingredients(ctx, &req["main"], "MAIN", 3)?;
     ensure!(
         main.len() == 3,
         "sandbox V2 cooking requires three main ingredients"
     );
-    let sub = ingredients(ctx, &req["sub"], 1, 2)?;
+    let sub = ingredients(ctx, &req["sub"], "SUB", 2)?;
     main.sort_unstable();
     let id = members(&ctx.data["foodData"])
         .find_map(|(id, food)| {
@@ -129,7 +130,7 @@ pub(super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
 fn ingredients<'a>(
     ctx: &Context<'_>,
     value: &'a Value,
-    kind: i64,
+    kind: &str,
     limit: usize,
 ) -> Result<Vec<&'a str>> {
     let mut items = Vec::new();
@@ -138,7 +139,10 @@ fn ingredients<'a>(
             .as_str()
             .context("invalid sandbox V2 food ingredient")?;
         ensure!(
-            ctx.data["foodMatData"][id]["type"].as_i64() == Some(kind),
+            ctx.package.enum_text(
+                "enum__Torappu_SandboxFoodMatType",
+                &ctx.data["foodMatData"][id]["type"],
+            ) == Some(kind),
             "invalid sandbox V2 food ingredient {id}"
         );
         items.push(id);

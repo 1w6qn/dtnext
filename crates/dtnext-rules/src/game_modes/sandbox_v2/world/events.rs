@@ -87,11 +87,12 @@ fn selection<'a>(ctx: &Context<'_>, req: &'a Value) -> Result<Selection<'a>> {
 pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let sel = selection(ctx, req)?;
     let choice = &ctx.data["eventChoiceData"][sel.choice];
-    let kind = number(&choice["type"]);
+    let kind = ctx.package.enum_text("enum__Torappu_SandboxV2EventChoiceType", &choice["type"]);
     ensure!(
-        kind == 1 || kind == 2,
+        matches!(kind, Some("NEXT" | "LEAVE")),
         "sandbox choice requires an expedition"
     );
+    let advances = kind == Some("NEXT");
     let action_cost = number(&choice["costAction"]);
     let item_effect = &EFFECT_ITEMS["choices"][sel.choice];
     let mut costs = BTreeMap::new();
@@ -126,7 +127,7 @@ pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         .map(|id| format!("scene_{id}"))
         .filter(|id| ctx.data["eventSceneData"][id].is_object());
     let finish = next_scene.is_none();
-    let completed_choice = kind == 1
+    let completed_choice = advances
         && !sel.choice.contains("_leave")
         && next_scene.as_ref().is_none_or(|scene| {
             list(&ctx.data["eventSceneData"][scene]["choiceIds"])
@@ -148,7 +149,7 @@ pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
                 complete_quest(ctx, id);
             }
         }
-        if number(&ctx.save["main"]["map"]["node"][sel.node]["type"]) == 9 {
+        if ctx.node_type(&ctx.save["main"]["map"]["node"][sel.node]) == Some("ENCOUNTER") {
             unlock_node(ctx, "main", sel.node)?;
         }
     }
@@ -312,7 +313,7 @@ pub(super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
     array_mut(&mut ctx.save["mission"]["squad"]).push(json!({"id":id,"day":duration,"char":chars}));
     ctx.save[sel.dungeon]["event"]["node"][sel.node][sel.index]["scene"] =
         json!("scene_missionleave_enter");
-    if number(&ctx.save["main"]["map"]["node"][sel.node]["type"]) == 10 {
+    if ctx.node_type(&ctx.save["main"]["map"]["node"][sel.node]) == Some("EXPEDITION") {
         unlock_node(ctx, "main", sel.node)?;
     }
     Ok(json!({"finish":false}))

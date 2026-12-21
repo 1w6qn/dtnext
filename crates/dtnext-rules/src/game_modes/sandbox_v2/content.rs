@@ -1,4 +1,3 @@
-use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE as ITEM_TYPE;
 use dtnext_rules_core::tables::SANDBOX_TABLE as TABLE;
 use anyhow::{Context as _, Result};
 use dtnext_data::Package;
@@ -71,11 +70,11 @@ impl Content {
         };
         let racing = RacingBoxRule::load(package)?;
         if let Some(bytes) = table.json() {
-            let root: Value = dtnext_json::from_slice(bytes)?;
+            let mut root: Value = dtnext_json::from_slice(bytes)?;
             return Ok(Some(Self {
-                topics: root["detail"]["sandboxV2TemplateData"].clone(),
-                basic: root["basicInfo"].clone(),
-                items: root["itemData"].clone(),
+                topics: root["detail"]["sandboxV2TemplateData"].take(),
+                basic: root["basicInfo"].take(),
+                items: Value::Object(super::super::sandbox_items(package, root["itemData"].take())?),
                 racing,
             }));
         }
@@ -115,15 +114,7 @@ impl Content {
                 .collect()
         };
         let basic = read_rows("BasicInfo")?;
-        let mut items = read_rows("ItemData")?;
-        for row in items.values_mut() {
-            if let Some(label) = row["itemType"]
-                .as_i64()
-                .and_then(|value| package.enum_name(ITEM_TYPE, value))
-            {
-                row["itemType"] = Value::from(label);
-            }
-        }
+        let items = super::super::sandbox_items(package, Value::Object(read_rows("ItemData")?))?;
         Ok(Some(Self {
             topics: Value::Object(topics),
             basic: Value::Object(basic),

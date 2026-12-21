@@ -70,13 +70,11 @@ pub fn write_schema_json(
             classes.entry(class.as_str()).or_insert(fields);
         }
         for (name, members) in &schema.enums {
-            enums.entry(name.as_str()).or_insert_with(|| {
-                let mut members = members.clone();
-                dtnext_data::enums::normalize(name, &mut members);
-                members
-            });
+            enums.entry(name.as_str()).or_insert_with(|| members.clone());
         }
     }
+
+    enums.retain(|name, members| dtnext_data::enums::retain_enum(name, members));
 
     #[derive(serde::Serialize)]
     struct SchemaDoc<'a> {

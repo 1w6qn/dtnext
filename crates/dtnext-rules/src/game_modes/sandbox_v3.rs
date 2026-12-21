@@ -6,7 +6,7 @@ mod recruit;
 mod world;
 
 use anyhow::{ensure, Context as _, Result};
-use bag::{BagSlot, ITEM_TYPE_ENUM};
+use bag::BagSlot;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -67,43 +67,27 @@ impl Content {
         let Some(table) = package.table(TABLE) else {
             return Ok(None);
         };
-        let (topics, basic, mut items) = if let Some(bytes) = table.json() {
-            let mut root: Value = dtnext_json::from_slice(bytes)?;
-            (
-                root["detail"]["sandboxV3TemplateData"].take(),
-                root["basicInfo"].take(),
-                root["itemData"].take(),
-            )
+        let mut root: Value = if let Some(bytes) = table.json() {
+            dtnext_json::from_slice(bytes)?
         } else {
-            let mut root = package
+            package
                 .root_record(TABLE, "clz_Torappu_SandboxPermTable")
                 .and_then(|record| record.json())
-                .context("读取重启锚点内容表")?;
-            (
-                root["detail"]["sandboxV3TemplateData"].take(),
-                root["basicInfo"].take(),
-                root["itemData"].take(),
-            )
+                .context("读取重启锚点内容表")?
         };
+        let topics = root["detail"]["sandboxV3TemplateData"].take();
         if topics.as_object().is_none_or(Map::is_empty) {
             return Ok(None);
         }
-        let mut toolkit_ids = Vec::new();
-        for (id, row) in items.as_object_mut().context("缺少生息演算道具表")? {
-            if let Some(value) = row["itemType"].as_i64() {
-                row["itemTypeValue"] = json!(value);
-                if let Some(label) = package.enum_name(ITEM_TYPE_ENUM, value) {
-                    row["itemType"] = json!(label);
-                }
-            }
-            if row["itemType"] == "TOOLKIT" || row["itemType"] == 19 {
-                toolkit_ids.push(id.clone());
-            }
-        }
+        let items = super::sandbox_items(package, root["itemData"].take())?;
+        let toolkit_ids = items.iter()
+            .filter(|(_, row)| row["itemType"] == "TOOLKIT")
+            .map(|(id, _)| id.clone())
+            .collect();
         Ok(Some(Self {
             topics,
-            basic,
-            items,
+            basic: root["basicInfo"].take(),
+            items: Value::Object(items),
             toolkit_ids,
         }))
     }
@@ -204,7 +188,7 @@ fn add_unique(values: &mut Value, value: Value) -> Result<()> {
 
 fn run_item(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
     let kind = string(&ctx.items[id], "itemType")?;
-    let slot = BagSlot::for_label(kind).unwrap_or(BagSlot::Material);
+    let slot = BagSlot::for_label(kind).with_context(|| format!("建设物资类型无效 {kind}"))?;
     let contents = &mut ctx.save["current"]["bag"][slot.key()];
     if slot.is_collection() {
         add_unique(contents, json!(id))

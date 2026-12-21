@@ -42,7 +42,14 @@ pub(super) fn generate(
         duration > 0 && flag(&map["mapConfig"]["isRift"]),
         "陌域地图或探访限时缺失"
     );
-    let climate = climate_type(field(reservation, "climate")?);
+    let climate = match field(reservation, "climate")?.rsplit('_').next() {
+        Some("01") => "RAINFOREST",
+        Some("02") => "DESERT",
+        Some("03") => "VOLCANO",
+        _ => anyhow::bail!("未知的陌域气候"),
+    };
+    let climate = ctx.package.enum_value("enum__Torappu_SandboxV2WeatherType", climate)
+        .context("缺少陌域天气类型")?;
     let terrain = field(reservation, "terrain")?
         .rsplit('_')
         .next()
@@ -66,9 +73,9 @@ pub(super) fn generate(
     let target = goal_node(&nodes, &assignment, goal, duration, seed);
     let objective_id = target.map(|index| nodes[index].id);
     if let (Some(index), Some(stage)) = (target, boss_stage(goal)) {
-        assignment[index] = (7, format!("{}_{}", ctx.topic, stage));
+        assignment[index] = ("CAVE", format!("{}_{}", ctx.topic, stage));
     } else if let Some(index) = target.filter(|_| goal.starts_with("hostage_rescue_")) {
-        assignment[index] = (5, format!("{}_01", ctx.topic));
+        assignment[index] = ("COLLECT", format!("{}_01", ctx.topic));
     }
 
     let mut initially_lit = nodes[0].adjacent.clone();
@@ -103,6 +110,8 @@ pub(super) fn generate(
         } else {
             (crate::tower::tower_seed(node.id, seed, 0, "rift-weather") % 4) as i64
         };
+        let kind = ctx.package.enum_value(crate::sandbox_v2::NODE_TYPE, kind)
+            .with_context(|| format!("缺少陌域节点类型 {kind}"))?;
         dungeon["map"]["node"][node.id] = json!({"zone":zone,"type":kind,"state":state,
             "relate":{"pos":node.position,"adj":neighbors,"depth":node.depth},"stageId":stage,"weatherLv":weather});
         if state > 0 {
@@ -119,7 +128,7 @@ pub(super) fn generate(
         &assignment,
         level,
         seed,
-    );
+    )?;
     Ok((dungeon, objective_id.map(str::to_owned)))
 }
 
@@ -212,43 +221,45 @@ fn stages(
     seed: u64,
     hunt: bool,
     level: i64,
-) -> Result<Vec<(i64, String)>> {
-    let mut pools = BTreeMap::<i64, Vec<&str>>::new();
+) -> Result<Vec<(&'static str, String)>> {
+    let mut pools = BTreeMap::<&str, Vec<&str>>::new();
     for row in ctx.save["main"]["map"]["node"]
         .as_object()
         .into_iter()
         .flatten()
         .map(|(_, row)| row)
     {
-        let kind = num(&row["type"]);
+        let Some(kind @ ("BATTLE" | "COLLECT" | "HUNT")) = ctx.node_type(row) else {
+            continue;
+        };
         let Some(stage) = row["stageId"].as_str() else {
             continue;
         };
-        if matches!(kind, 3 | 5 | 6) && ctx.data["stageData"][stage].is_object() {
+        if ctx.data["stageData"][stage].is_object() {
             pools.entry(kind).or_default().push(stage);
         }
     }
     let supplemental = [
-        (5, "01"),
-        (5, "02"),
-        (5, "03"),
-        (5, "04"),
-        (6, "09"),
-        (6, "10"),
-        (6, "11"),
-        (3, "72"),
+        ("COLLECT", "01"),
+        ("COLLECT", "02"),
+        ("COLLECT", "03"),
+        ("COLLECT", "04"),
+        ("HUNT", "09"),
+        ("HUNT", "10"),
+        ("HUNT", "11"),
+        ("BATTLE", "72"),
     ];
     let hunt_stages = [
-        (5, "97"),
-        (3, "98"),
-        (5, "99"),
-        (3, "100"),
-        (5, "101"),
-        (6, "102"),
-        (6, "103"),
-        (6, "104"),
-        (5, "105"),
-        (5, "106"),
+        ("COLLECT", "97"),
+        ("BATTLE", "98"),
+        ("COLLECT", "99"),
+        ("BATTLE", "100"),
+        ("COLLECT", "101"),
+        ("HUNT", "102"),
+        ("HUNT", "103"),
+        ("HUNT", "104"),
+        ("COLLECT", "105"),
+        ("COLLECT", "106"),
     ];
     let extra: Vec<_> = supplemental
         .into_iter()
@@ -266,7 +277,7 @@ fn stages(
     }
     let port = format!("{}_32", ctx.topic);
     ensure!(ctx.data["stageData"][&port].is_object(), "陌域前进营地缺失");
-    let mut result = vec![(15, port)];
+    let mut result = vec![("HOME_PORTABLE_RIFT", port)];
     let preferred_material = if hunt {
         match level {
             2 | 3 => "stone",
@@ -277,10 +288,10 @@ fn stages(
     } else {
         ""
     };
-    let kinds = [5, 6, 5, 3, 6, 5, 6, 3];
+    let kinds = ["COLLECT", "HUNT", "COLLECT", "BATTLE", "HUNT", "COLLECT", "HUNT", "BATTLE"];
     for (index, node) in nodes.iter().enumerate().skip(1) {
         let kind = kinds[(index - 1) % kinds.len()];
-        let pool = pools.get(&kind).context("陌域关卡池为空")?;
+        let pool = pools.get(kind).context("陌域关卡池为空")?;
         let choose = crate::tower::tower_seed(node.id, seed, level, "rift-stage");
         let preferred: Vec<_> = pool
             .iter()
@@ -298,7 +309,7 @@ fn stages(
                 })
             })
             .collect();
-        let candidates = if kind == 5 && !preferred.is_empty() && choose % 2 == 0 {
+        let candidates = if kind == "COLLECT" && !preferred.is_empty() && choose % 2 == 0 {
             &preferred
         } else {
             pool
@@ -311,7 +322,7 @@ fn stages(
 
 fn goal_node(
     nodes: &[Node<'_>],
-    stages: &[(i64, String)],
+    stages: &[(&str, String)],
     goal: &str,
     duration: i64,
     seed: u64,
@@ -328,7 +339,7 @@ fn goal_node(
         .enumerate()
         .skip(1)
         .filter(|&(index, node)| {
-            (!roaming || matches!(stages[index].0, 5 | 6))
+            (!roaming || matches!(stages[index].0, "COLLECT" | "HUNT"))
                 && node.depth as i64 <= (duration * AP - 2).max(1)
         })
         .max_by_key(|(_, node)| {
@@ -379,10 +390,10 @@ fn install_objective(
     goal: &str,
     target: Option<&str>,
     nodes: &[Node<'_>],
-    stages: &[(i64, String)],
+    stages: &[(&str, String)],
     level: i64,
     seed: u64,
-) {
+) -> Result<()> {
     if let Some(pin) = target {
         if let Some(index) = goal
             .strip_prefix("hostage_rescue_")
@@ -408,7 +419,7 @@ fn install_objective(
                     .iter()
                     .zip(stages)
                     .skip(1)
-                    .find(|(node, (kind, _))| node.id != pin && matches!(kind, 5 | 6))
+                    .find(|(node, (kind, _))| node.id != pin && matches!(*kind, "COLLECT" | "HUNT"))
                 {
                     spawns.push(other.0.id);
                 }
@@ -422,23 +433,24 @@ fn install_objective(
     }
     if goal == "partner_battle" {
         for (index, (node, (kind, _))) in nodes.iter().zip(stages).enumerate().skip(1) {
-            if matches!(kind, 3 | 5 | 6) {
+            if matches!(*kind, "BATTLE" | "COLLECT" | "HUNT") {
                 let group = format!(
                     "elite_group{}",
                     crate::tower::tower_seed(node.id, seed, 0, "rift-companion") % 10 + 1
                 );
-                install_raid(ctx.data, dungeon, index, &group, 1, &[node.id], goal);
+                install_raid(ctx, dungeon, index, &group, "ELITE", &[node.id], goal)?;
             }
         }
     } else if goal.starts_with("miner_convoy_") {
         if let Some(path) = target.and_then(|id| path_to_center(nodes, id)) {
-            install_raid(ctx.data, dungeon, 1, "messenger_group", 6, &path, goal);
+            install_raid(ctx, dungeon, 1, "messenger_group", "MESSENGER", &path, goal)?;
         }
     } else if goal.starts_with("thief_cap_") {
         if let Some(path) = target.and_then(|id| path_to_center(nodes, id)) {
-            install_raid(ctx.data, dungeon, 1, "thief_group1", 5, &path, goal);
+            install_raid(ctx, dungeon, 1, "thief_group1", "THIEF", &path, goal)?;
         }
     }
+    Ok(())
 }
 
 fn path_to_center<'a>(nodes: &[Node<'a>], target: &str) -> Option<Vec<&'a str>> {
@@ -461,15 +473,16 @@ fn path_to_center<'a>(nodes: &[Node<'a>], target: &str) -> Option<Vec<&'a str>> 
 }
 
 fn install_raid(
-    data: &Value,
+    ctx: &Context<'_>,
     dungeon: &mut Value,
     index: usize,
     group: &str,
-    kind: i64,
+    kind: &str,
     path: &[&str],
     goal: &str,
-) {
-    if let Some(row) = raid::group(data, group) {
+) -> Result<()> {
+    if let Some(row) = raid::group(ctx.data, group) {
+        let kind = raid::rush_value(ctx.package, kind)?;
         let enemy: Vec<_> = list(&row["enemy"])
             .iter()
             .map(|entry| json!([entry["count"], entry["count"]]))
@@ -478,15 +491,7 @@ fn install_raid(
         dungeon["enemy"]["enemyRush"][format!("er_rift_{index}")] = json!({"enemyRushType":kind,"groupKey":group,
             "state":i64::from(day==0),"day":day,"path":path,"enemy":enemy,"badge":4,"src":{"type":3,"id":goal}});
     }
-}
-
-pub(super) fn climate_type(id: &str) -> i64 {
-    match id.rsplit('_').next() {
-        Some("01") => 1,
-        Some("02") => 3,
-        Some("03") => 2,
-        _ => 0,
-    }
+    Ok(())
 }
 
 fn hunt_enemy(level: i64) -> &'static str {

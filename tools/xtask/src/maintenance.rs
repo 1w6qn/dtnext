@@ -436,6 +436,10 @@ pub(crate) fn autochess_schema(args: &[String]) -> Result<()> {
         "活动表 schema 缺少 tables 或 enums"
     );
     let types = declarations(&opts.reference)?;
+    // 按本版字段重新收集卫戍协议专属枚举，避免已删除的字段留下孤立定义。
+    data["enums"].as_object_mut().context("缺少活动表枚举")?.retain(|name, _| {
+        !name.starts_with("enum__Torappu_AutoChess") && !name.starts_with("enum__Torappu_ActAutoChess")
+    });
     let mut schema = Schema {
         types: &types,
         data: &mut data,

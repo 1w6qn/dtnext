@@ -170,10 +170,7 @@ pub(super) fn market<'a>(ctx: &'a Context<'_>) -> Option<&'a str> {
         .filter(|(id, row)| {
             known.contains_key(id.as_str())
                 && row["state"].as_i64().is_some_and(|state| state > 0)
-                && row["type"].as_str().or_else(|| {
-                    ctx.package
-                        .enum_name("enum__Torappu_SandboxV2NodeType", row["type"].as_i64()?)
-                }) == Some("MARKET")
+                && ctx.node_type(row) == Some("MARKET")
         });
     let (node, _) = markets.next()?;
     markets.next().is_none().then_some(node.as_str())

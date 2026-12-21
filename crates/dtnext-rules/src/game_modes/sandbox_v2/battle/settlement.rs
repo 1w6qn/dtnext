@@ -395,7 +395,7 @@ pub(super) fn finish_world(
     } else {
         drops(ctx, dungeon, node, output)?
     };
-    let raids = raid::settle(ctx, dungeon, node, &pending["rush"], output, won);
+    let raids = raid::settle(ctx, dungeon, node, &pending["rush"], output, won)?;
     for (item, count) in &raids.rewards {
         economy::change_item(ctx, item, *count)?;
         accrue(&mut rewards, item, *count);

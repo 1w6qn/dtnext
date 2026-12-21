@@ -461,7 +461,7 @@ fn inspect_schema(root: &Path, manifest: &PackageManifest, out: &mut Report) {
         out.data["schema"] = json!({"status":"invalid","file":file});
         return;
     };
-    let (classes, enums) = (schema.class_count(), schema.enum_count());
+    let (classes, enums) = (schema.class_count(), schema.declared_enum_count());
     if manifest.schema.as_ref().is_some_and(|s| {
         s.classes.is_some_and(|want| want != classes) || s.enums.is_some_and(|want| want != enums)
     }) {

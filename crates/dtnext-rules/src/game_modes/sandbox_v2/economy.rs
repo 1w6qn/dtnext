@@ -176,8 +176,8 @@ fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
 fn add_squad_tool(ctx: &mut Context<'_>, id: &str) -> bool {
     let limit = number(&ctx.data["basicConst"]["toolboxCapacity"]) as usize;
     let count = number(&ctx.data["basicConst"]["toolCntLimitInSquad"]);
-    let building = ctx.data["itemTrapData"][id]["itemType"].as_i64();
-    if !matches!(building, Some(1 | 2)) || count <= 0 {
+    let building = ctx.trap_type(&ctx.data["itemTrapData"][id]);
+    if !matches!(building, Some("BATTLE" | "TACTICAL")) || count <= 0 {
         return false;
     }
     let Some(squads) = ctx.save["troop"]["squad"].as_array_mut() else {

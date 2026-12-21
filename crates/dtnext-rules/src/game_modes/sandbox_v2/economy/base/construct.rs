@@ -15,21 +15,22 @@ pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &
     } else {
         "main"
     };
-    let kind = ctx.save[world]["map"]["node"][id]["type"]
-        .as_i64()
-        .context("unknown sandbox V2 construction node")?;
-    match kind {
-        1 => {}
-        2 => ensure!(
+    let kind = ctx.node_type(&ctx.save[world]["map"]["node"][id])
+        .context("unknown sandbox V2 construction node")?
+        .to_owned();
+    match kind.as_str() {
+        "HOME" => {}
+        "HOME_OUTPOST" => ensure!(
             ctx.save["base"]["outpostUnlock"].as_bool() == Some(true),
             "sandbox V2 outpost construction is locked"
         ),
-        14 | 15 => ensure!(
+        "HOME_PORTABLE" | "HOME_PORTABLE_RIFT" => ensure!(
             ctx.save["base"]["portableUnlock"].as_bool() == Some(true),
             "sandbox V2 portable construction is locked"
         ),
         _ => bail!("node does not support sandbox V2 construction"),
     }
+    let home = kind == "HOME";
     let mut stage = ctx.save[world]["stage"]["node"][id].clone();
     ensure!(
         stage.is_object(),
@@ -39,13 +40,13 @@ pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &
         .as_array()
         .context("missing sandbox V2 construction operations")?;
     for op in ops {
-        execute(ctx, &mut stage, op, kind)?;
+        execute(ctx, &mut stage, op, home)?;
     }
     if let Some(animals) = req.get("catchedAnimals").filter(|value| !value.is_null()) {
         let animals = animals
             .as_object()
             .context("invalid sandbox V2 livestock assignment")?;
-        if kind == 1 {
+        if home {
             assign_animals(ctx, &mut stage, animals)?;
         } else {
             ensure!(
@@ -54,7 +55,7 @@ pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &
             );
         }
     }
-    record_achievements(ctx, &stage, kind);
+    record_achievements(ctx, &stage, &kind);
     ctx.save[world]["stage"]["node"][id] = stage;
     refresh_building_runes(ctx);
     refresh_alchemy(ctx);
@@ -62,22 +63,25 @@ pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &
     Ok(json!({}))
 }
 
-fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: i64) {
+fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: &str) {
     use super::super::achievement::record;
 
     let buildings = || values(&stage["building"]).filter(|building| health(building) > 0);
-    if kind == 2 {
+    if kind == "HOME_OUTPOST" {
         record(ctx, "achieve_2_7", buildings().count() as i64, 20);
-    } else if kind == 15 {
+    } else if kind == "HOME_PORTABLE_RIFT" {
         record(ctx, "achieve_2_6", buildings().count() as i64, 20);
-    } else if kind == 1 {
+    } else if kind == "HOME" {
         let mut farms = 0;
         let mut spectacular = 0;
         for building in buildings() {
             let id = building["key"].as_str().unwrap_or_default();
             let row = &ctx.data["itemTrapData"][id];
             farms += i64::from(row["trapId"].as_str() == Some("trap_456_xbfarmm"));
-            spectacular += i64::from(row["itemTag"].as_i64() == Some(5));
+            spectacular += i64::from(
+                ctx.package.enum_text("enum__Torappu_SandboxV2ItemTrapTag", &row["itemTag"])
+                    == Some("SPECTACLE"),
+            );
         }
         record(ctx, "achieve_2_3", farms, 8);
         record(ctx, "achieve_2_5", spectacular, 1);
@@ -109,10 +113,10 @@ fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: i64) {
     }
 }
 
-fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, kind: i64) -> Result<()> {
+fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, home: bool) -> Result<()> {
     let action = number(&op["type"]);
     if action == 5 {
-        repair_all(ctx, stage, kind)?;
+        repair_all(ctx, stage, home)?;
         return Ok(());
     }
     if action == 6 {
@@ -127,9 +131,9 @@ fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, kind: i64) -> R
             let id = string(op, "buildingId")?;
             let dir = number(&op["dir"]);
             let info = &ctx.data["itemTrapData"][id];
+            let trap = ctx.trap_type(info);
             ensure!(
-                info["itemType"].as_i64() == Some(1)
-                    || (kind == 1 && info["itemType"].as_i64() == Some(3)),
+                trap == Some("BATTLE") || (home && trap == Some("FUNCTION")),
                 "invalid sandbox V2 building for this node"
             );
             ensure!(
@@ -188,7 +192,7 @@ fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, kind: i64) -> R
                     .find(|target| target["pos"] == position)
                     .context("sandbox V2 repair has no building")?
             };
-            let cost = repair_cost(ctx, building, full_repair_cost(ctx, building, kind));
+            let cost = repair_cost(ctx, building, full_repair_cost(ctx, building, home));
             change_item(ctx, gold, -cost)?;
             building["hpRatio"] = json!(FULL_HP);
         }
@@ -229,7 +233,7 @@ fn repair_cost(ctx: &Context<'_>, building: &Value, full: i64) -> i64 {
     (full * (FULL_HP - health(building)) * (100 - discount) + FULL_HP * 100 - 1) / (FULL_HP * 100)
 }
 
-fn full_repair_cost(ctx: &Context<'_>, building: &Value, kind: i64) -> i64 {
+fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> i64 {
     let config = &ctx.data["basicConst"];
     let id = building["key"].as_str().unwrap_or_default();
     let base = &ctx.data["gameConst"];
@@ -237,14 +241,14 @@ fn full_repair_cost(ctx: &Context<'_>, building: &Value, kind: i64) -> i64 {
         let level = number(&ctx.save["base"]["baseLv"]);
         let row =
             values(&ctx.data["baseUpdate"]).find(|row| row["baseLevel"].as_i64() == Some(level));
-        let field = if kind == 1 {
+        let field = if home {
             "repairCost"
         } else {
             "portableRepairCost"
         };
         return row.and_then(|row| row[field].as_i64()).unwrap_or_else(|| {
             number(
-                &config[if kind == 1 {
+                &config[if home {
                     "baseRepairCost"
                 } else {
                     "portRepairCost"
@@ -264,9 +268,9 @@ fn repair_targets(stage: &mut Value) -> impl Iterator<Item = &mut Value> {
         .flat_map(|(_, buildings)| buildings.as_array_mut().into_iter().flatten())
 }
 
-fn repair_all(ctx: &mut Context<'_>, stage: &mut Value, kind: i64) -> Result<()> {
+fn repair_all(ctx: &mut Context<'_>, stage: &mut Value, home: bool) -> Result<()> {
     let cost: i64 = repair_targets(stage)
-        .map(|building| repair_cost(ctx, building, full_repair_cost(ctx, building, kind)))
+        .map(|building| repair_cost(ctx, building, full_repair_cost(ctx, building, home)))
         .sum();
     change_item(ctx, string(&ctx.data["basicConst"], "goldItemId")?, -cost)?;
     for building in repair_targets(stage) {
@@ -388,7 +392,7 @@ pub(in crate::game_modes::sandbox_v2) fn refresh_alchemy(ctx: &mut Context<'_>) 
 pub(in crate::game_modes::sandbox_v2) fn refresh_building_runes(ctx: &mut Context<'_>) {
     let trap_data = &ctx.data["itemTrapData"];
     let controlled: BTreeSet<_> = members(trap_data)
-        .filter(|(_, row)| row["itemType"].as_i64() == Some(3))
+        .filter(|(_, row)| ctx.trap_type(row) == Some("FUNCTION"))
         .filter_map(|(_, row)| row["buffId"].as_str())
         .collect();
     let active: Vec<_> = values(&super::home_stage(ctx)["building"])

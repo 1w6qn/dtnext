@@ -104,6 +104,7 @@ impl EnumDef {
 pub struct Schema {
     classes: HashMap<String, ClassDef>,
     enums: HashMap<String, EnumDef>,
+    declared_enum_count: usize,
 }
 
 /// 2.8.01 勋章表扩展后的字段布局。
@@ -299,9 +300,12 @@ impl Schema {
             bail!("unsupported schema version {}", doc.version);
         }
         let mut schema = Self::from_classes(doc.classes)?;
+        schema.declared_enum_count = doc.enums.len();
         schema.enums.reserve(doc.enums.len());
         for (name, mut by_name) in doc.enums {
-            crate::enums::normalize(&name, &mut by_name);
+            if !crate::enums::retain_enum(&name, &mut by_name) {
+                continue;
+            }
             // 同值别名沿用按名称排序后最后一项的反查结果，正向查询保留所有名称。
             let by_value = by_name.iter().map(|(key, &value)| (value, key.clone())).collect();
             schema.enums.insert(name, EnumDef { by_value, by_name });
@@ -320,7 +324,7 @@ impl Schema {
             let class = ClassDef::new(&name, list);
             classes.insert(name, class);
         }
-        Ok(Self { classes, enums: HashMap::new() })
+        Ok(Self { classes, ..Self::default() })
     }
 
     /// 早期 V080 包可能仍用 V079 的嵌套布局。两者共用 MedalList 索引，须从根表识别。
@@ -361,6 +365,11 @@ impl Schema {
 
     pub fn enum_count(&self) -> usize {
         self.enums.len()
+    }
+
+    /// 发布清单记载磁盘上的定义数，包含运行时已剔除的类型。
+    pub fn declared_enum_count(&self) -> usize {
+        self.declared_enum_count
     }
 
     pub fn enum_name(&self, enum_name: &str, value: i64) -> Option<&str> {

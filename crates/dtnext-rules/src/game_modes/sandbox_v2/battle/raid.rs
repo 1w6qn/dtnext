@@ -1,9 +1,36 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::{Context as _, Result};
+use dtnext_data::Package;
 use serde_json::{Value, json};
 
 use super::{Context, append_once, economy, field, flag, list, num, object_mut, strings, world};
+
+const RUSH_TYPE: &str = "enum__Torappu_SandboxV2EnemyRushType";
+
+pub(super) fn rush_value(package: &Package, name: &str) -> Result<i64> {
+    package.enum_value(RUSH_TYPE, name)
+        .with_context(|| format!("缺少敌袭类型 {name}"))
+}
+
+struct RushKind<'a> {
+    name: &'a str,
+    value: i64,
+}
+
+impl<'a> RushKind<'a> {
+    fn named(package: &Package, name: &'a str) -> Result<Self> {
+        let value = rush_value(package, name)?;
+        Ok(Self { name, value })
+    }
+
+    fn read(package: &'a Package, raid: &Value) -> Result<Self> {
+        let value = raid["enemyRushType"].as_i64().context("缺少敌袭类型")?;
+        let name = package.enum_name(RUSH_TYPE, value)
+            .with_context(|| format!("未知敌袭类型 {value}"))?;
+        Ok(Self { name, value })
+    }
+}
 
 pub(super) fn group<'a>(data: &'a Value, id: &str) -> Option<&'a Value> {
     data["rushEnemyData"]["rushEnemyGroupConfigs"]
@@ -67,7 +94,7 @@ fn spawn(
     ctx: &mut Context<'_>,
     dungeon: &str,
     group_id: &str,
-    kind: i64,
+    kind: &str,
     day: i64,
     steps: usize,
     source: &str,
@@ -83,9 +110,9 @@ fn spawn(
             return true;
         }
         match kind {
-            0 => path.len() >= 3 && node["zone"] == "z_1_1",
-            1 => {
-                num(&node["type"]) == 4
+            "NORMAL" => path.len() >= 3 && node["zone"] == "z_1_1",
+            "ELITE" => {
+                ctx.node_type(node) == Some("NEST")
                     && matches!(node["zone"].as_str(), Some("z_1_1" | "z_1_3"))
                     && intact_nest(&ctx.save[dungeon], &path[0])
             }
@@ -139,10 +166,11 @@ fn spawn(
         let seed = crate::tower::tower_seed(ctx.uid, day as u64, 0, group_id);
         candidates[seed as usize % candidates.len()].clone()
     };
+    let kind = RushKind::named(ctx.package, kind)?;
     let key = if dungeon == "main" && group_id == "normal_guide1" {
         "er_1".to_string()
     } else {
-        format!("er_{day}_{kind}_{group_id}")
+        format!("er_{day}_{}_{group_id}", kind.value)
     };
     object_mut(&mut ctx.save[dungeon]["enemy"]["enemyRush"])
         .entry(key)
@@ -150,13 +178,13 @@ fn spawn(
     Ok(())
 }
 
-fn entry(group: &Value, path: Vec<String>, kind: i64, source: &str, delay: usize) -> Value {
+fn entry(group: &Value, path: Vec<String>, kind: RushKind<'_>, source: &str, delay: usize) -> Value {
     let enemy: Vec<Value> = list(&group["enemy"])
         .iter()
         .map(|row| {
             let count = num(&row["count"]);
             json!([
-                if kind == 4 {
+                if kind.name == "RALLY" {
                     rally_count(count, 2)
                 } else {
                     count
@@ -165,11 +193,11 @@ fn entry(group: &Value, path: Vec<String>, kind: i64, source: &str, delay: usize
             ])
         })
         .collect();
-    let remaining = delay.max(path.len().saturating_sub(1)) + if kind == 4 { 2 } else { 0 };
-    let mut result = json!({"enemyRushType": kind, "groupKey": group["enemyGroupKey"], "state": i64::from(remaining == 0),
+    let remaining = delay.max(path.len().saturating_sub(1)) + if kind.name == "RALLY" { 2 } else { 0 };
+    let mut result = json!({"enemyRushType": kind.value, "groupKey": group["enemyGroupKey"], "state": i64::from(remaining == 0),
         "day": remaining, "path": path, "enemy": enemy, "badge": 0,
         "src": {"type": i64::from(!source.is_empty()), "id": source}});
-    if kind == 2 {
+    if kind.name == "BOSS" {
         let mut bosses = serde_json::Map::new();
         for leader in leaders(group) {
             bosses.insert(leader.to_string(), json!({"hpRatio":10000,"modeIndex":0}));
@@ -217,7 +245,8 @@ pub(in super::super) fn spawn_story(
             .cloned()
             .unwrap_or_else(|| vec![target.to_string()])
     });
-    let mut row = entry(group, path, 2, source, days.max(0) as usize);
+    let kind = RushKind::named(ctx.package, "BOSS")?;
+    let mut row = entry(group, path, kind, source, days.max(0) as usize);
     row["badge"] = json!(2);
     object_mut(&mut ctx.save["main"]["enemy"]["enemyRush"])
         .entry(format!("er_{source}"))
@@ -232,10 +261,10 @@ pub(in super::super) fn trigger(
     choice: &str,
 ) -> Result<()> {
     let (group_id, kind) = match choice {
-        "choice_gate1_2" => ("balloon_group", 2),
-        "choice_forest_1_5" => ("event_4", 1),
-        "choice_bug_2_2" => ("event_1", 1),
-        "choice_pig_1_2" => ("event_2", 1),
+        "choice_gate1_2" => ("balloon_group", "BOSS"),
+        "choice_forest_1_5" => ("event_4", "ELITE"),
+        "choice_bug_2_2" => ("event_1", "ELITE"),
+        "choice_pig_1_2" => ("event_2", "ELITE"),
         _ => return Ok(()),
     };
     let Some(group) = group(ctx.data, group_id) else {
@@ -259,6 +288,7 @@ pub(in super::super) fn trigger(
             .cloned()
             .unwrap_or_else(|| vec![home.to_string()])
     };
+    let kind = RushKind::named(ctx.package, kind)?;
     let key = format!("er_{choice}");
     object_mut(&mut ctx.save[dungeon]["enemy"]["enemyRush"])
         .entry(key)
@@ -275,7 +305,7 @@ pub(in super::super) fn trigger(
 }
 
 pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
-    move_raids(ctx, dungeon);
+    move_raids(ctx, dungeon)?;
     let day = num(&ctx.save[dungeon]["game"]["day"]);
     if dungeon == "rift" {
         let target = ctx.save["riftInfo"]["reservation"]["mainTarget"]
@@ -283,9 +313,9 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
             .unwrap_or_default();
         if target.starts_with("defend_base_") {
             if let Some(group_id) = normal_group(ctx.data, day) {
-                spawn(ctx, dungeon, &group_id, 0, day, 2, "")?;
+                spawn(ctx, dungeon, &group_id, "NORMAL", day, 2, "")?;
             } else {
-                spawn(ctx, dungeon, "elite_group1", 1, day, 2, "")?;
+                spawn(ctx, dungeon, "elite_group1", "ELITE", day, 2, "")?;
             }
         }
         return Ok(());
@@ -296,7 +326,7 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     if flag(&ctx.save["status"]["isChallenge"]) {
         if day % 3 == 1 {
             if let Some(group_id) = normal_group(ctx.data, day) {
-                spawn(ctx, dungeon, &group_id, 0, day, 3, "")?;
+                spawn(ctx, dungeon, &group_id, "NORMAL", day, 3, "")?;
             }
             if day >= 4 {
                 let bosses = [
@@ -309,13 +339,13 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
                     "balloon_group",
                 ];
                 let week = (day / 3) as usize;
-                spawn(ctx, dungeon, bosses[week % bosses.len()], 2, day, 4, "")?;
+                spawn(ctx, dungeon, bosses[week % bosses.len()], "BOSS", day, 4, "")?;
                 if week >= 3 {
                     spawn(
                         ctx,
                         dungeon,
                         bosses[(week + 3) % bosses.len()],
-                        2,
+                        "BOSS",
                         day,
                         5,
                         "",
@@ -330,7 +360,7 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     Ok(())
 }
 
-fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
+fn move_raids(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     let home = center(ctx.data, &ctx.save[dungeon]).unwrap_or_default();
     let has_rampart: Vec<String> = ctx.save["buff"]["rune"]["node"]
         .as_object()
@@ -343,12 +373,12 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
     let mut escaped = Vec::new();
     let rushes = object_mut(&mut ctx.save[dungeon]["enemy"]["enemyRush"]);
     for (id, rush) in rushes.iter_mut() {
-        let kind = num(&rush["enemyRushType"]);
+        let kind = RushKind::read(ctx.package, rush)?;
         let countdown = num(&rush["day"]).max(0);
         if countdown > 0 {
             let distance = list(&rush["path"]).len().saturating_sub(1) as i64;
             let waiting = countdown - distance;
-            if kind == 4 && waiting > 0 {
+            if kind.name == "RALLY" && waiting > 0 {
                 if let Some(enemies) = rush["enemy"].as_array_mut() {
                     for pair in enemies {
                         let total = num(&pair[1]);
@@ -360,7 +390,7 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
                     }
                 }
             }
-            let movement = waiting <= 0 || kind == 4 && waiting == 1;
+            let movement = waiting <= 0 || kind.name == "RALLY" && waiting == 1;
             if movement {
                 if let Some(path) = rush["path"].as_array_mut().filter(|path| path.len() > 1) {
                     path.remove(0);
@@ -369,7 +399,7 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
             let remaining = (countdown - if movement && waiting == 1 { 2 } else { 1 }).max(0);
             rush["day"] = json!(remaining);
             rush["state"] = json!(i64::from(remaining == 0));
-            if dungeon == "main" && kind == 5 && countdown == 1 {
+            if dungeon == "main" && kind.name == "THIEF" && countdown == 1 {
                 escaped.push(id.clone());
                 continue;
             }
@@ -379,11 +409,11 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let (left, total) = population(rush);
-        if kind != 2
-            && kind != 5
+        if kind.name != "BOSS"
+            && kind.name != "THIEF"
             && total > 0
             && left.saturating_mul(10) < total
-            && !hidden_recruits(rush)
+            && !hidden_recruits(rush, &kind)
             && node != home
             && has_rampart.iter().any(|id| id == node)
         {
@@ -402,10 +432,11 @@ fn move_raids(ctx: &mut Context<'_>, dungeon: &str) {
             record_clear(ctx, kind);
         }
     }
+    Ok(())
 }
 
-fn hidden_recruits(raid: &Value) -> bool {
-    num(&raid["enemyRushType"]) == 4
+fn hidden_recruits(raid: &Value, kind: &RushKind<'_>) -> bool {
+    kind.name == "RALLY"
         && num(&raid["day"]) > list(&raid["path"]).len().saturating_sub(1) as i64
 }
 
@@ -419,13 +450,13 @@ fn population(raid: &Value) -> (i64, i64) {
 
 fn advance_main(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let scheduled = match day {
-        3 => Some(("normal_guide1", 0, 3, "challenge_rush_enemy_1")),
-        5 => Some(("normal_guide2", 0, 3, "challenge_rush_enemy_2")),
-        10 => Some(("normal_guide3", 0, 4, "challenge_rush_enemy_3")),
-        15 => Some(("normal_guide4", 0, 5, "challenge_rush_enemy_4")),
-        25 => Some(("wilder_group", 2, 5, "challenge_rush_enemy_5")),
-        60 => Some(("dva_group", 2, 4, "challenge_rush_enemy_6")),
-        100 => Some(("slwazd_group", 2, 7, "challenge_rush_enemy_7")),
+        3 => Some(("normal_guide1", "NORMAL", 3, "challenge_rush_enemy_1")),
+        5 => Some(("normal_guide2", "NORMAL", 3, "challenge_rush_enemy_2")),
+        10 => Some(("normal_guide3", "NORMAL", 4, "challenge_rush_enemy_3")),
+        15 => Some(("normal_guide4", "NORMAL", 5, "challenge_rush_enemy_4")),
+        25 => Some(("wilder_group", "BOSS", 5, "challenge_rush_enemy_5")),
+        60 => Some(("dva_group", "BOSS", 4, "challenge_rush_enemy_6")),
+        100 => Some(("slwazd_group", "BOSS", 7, "challenge_rush_enemy_7")),
         _ => None,
     };
     if let Some((group, kind, distance, source)) = scheduled {
@@ -433,15 +464,15 @@ fn advance_main(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     }
     if day > 15 && day % 3 == 1 {
         if let Some(group_id) = normal_group(ctx.data, day) {
-            spawn(ctx, "main", &group_id, 0, day, 3, "")?;
+            spawn(ctx, "main", &group_id, "NORMAL", day, 3, "")?;
         }
         let week = day / 3;
         if week % 2 == 0 {
             let group_id = format!("elite_group{}", week % 10 + 1);
-            spawn(ctx, "main", &group_id, 1, day, 4, "")?;
+            spawn(ctx, "main", &group_id, "ELITE", day, 4, "")?;
         } else if week % 3 == 0 {
             let group_id = format!("rally_group{}", week % 5 + 1);
-            spawn(ctx, "main", &group_id, 4, day, 3, "")?;
+            spawn(ctx, "main", &group_id, "RALLY", day, 3, "")?;
         }
         spawn_bandit(ctx, day)?;
     }
@@ -466,11 +497,12 @@ fn normal_group(data: &Value, day: i64) -> Option<String> {
 }
 
 fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
+    let bandit = RushKind::named(ctx.package, "BANDIT")?;
     let dungeon = &ctx.save["main"];
     let nodes = &dungeon["map"]["node"];
     let mut candidates = Vec::new();
     for (town, stage) in dungeon["stage"]["node"].as_object().into_iter().flatten() {
-        if num(&nodes[town]["type"]) != 8
+        if ctx.node_type(&nodes[town]) != Some("MINE")
             || !list(&stage["mine"]).iter().any(|row| flag(&row["isDead"]))
         {
             continue;
@@ -480,7 +512,7 @@ fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
             .into_iter()
             .flat_map(|raids| raids.values())
             .any(|raid| {
-                num(&raid["enemyRushType"]) == 3
+                raid["enemyRushType"].as_i64() == Some(bandit.value)
                     && list(&raid["path"]).last().and_then(Value::as_str) == Some(town)
             })
         {
@@ -501,7 +533,7 @@ fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let group = group(ctx.data, &group_id).context("缺少流寇敌袭配置")?;
     object_mut(&mut ctx.save["main"]["enemy"]["enemyRush"])
         .entry(format!("er_{day}_bandit"))
-        .or_insert_with(|| entry(group, path, 3, "", 3));
+        .or_insert_with(|| entry(group, path, bandit, "", 3));
     Ok(())
 }
 
@@ -531,7 +563,9 @@ pub(in super::super) fn refresh_conditions(ctx: &mut Context<'_>) -> Result<()> 
         let paths = paths_to_home(dungeon, home);
         let options: Vec<_> = paths
             .into_values()
-            .filter(|path| path.len() == 5 && num(&dungeon["map"]["node"][&path[3]]["type"]) == 2)
+            .filter(|path| {
+                path.len() == 5 && ctx.node_type(&dungeon["map"]["node"][&path[3]]) == Some("HOME_OUTPOST")
+            })
             .collect();
         if options.is_empty() {
             continue;
@@ -545,7 +579,8 @@ pub(in super::super) fn refresh_conditions(ctx: &mut Context<'_>) -> Result<()> 
             .cloned()
             .collect();
         let group = group(ctx.data, group_id).context("缺少窃贼敌袭配置")?;
-        let wave = entry(group, path, 5, source, 3);
+        let kind = RushKind::named(ctx.package, "THIEF")?;
+        let wave = entry(group, path, kind, source, 3);
         economy::change_item(ctx, &gold, -stolen)?;
         ctx.save["main"]["enemy"]["enemyRush"][&key] = wave;
         ctx.private["world"]["raid"]["triggered"][source] = json!(true);
@@ -627,23 +662,24 @@ pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> 
             .remove("n9EF3")
             .context("缺少射程以内区块路径")?;
         let group = group(ctx.data, "crazy_crabs").context("缺少磐蟹敌袭配置")?;
-        ctx.save["main"]["enemy"]["enemyRush"][ID] = entry(group, path, 0, "bonus_crzcrabs_2", 5);
+        let kind = RushKind::named(ctx.package, "NORMAL")?;
+        ctx.save["main"]["enemy"]["enemyRush"][ID] = entry(group, path, kind, "bonus_crzcrabs_2", 5);
     }
     Ok(())
 }
 
-fn record_clear(ctx: &mut Context<'_>, kind: i64) {
-    world::record_raid(ctx, kind);
+fn record_clear(ctx: &mut Context<'_>, kind: RushKind<'_>) {
+    world::record_raid(ctx, kind.value, kind.name);
     if !ctx.ordinary_mode() {
         return;
     }
-    match kind {
-        1 => {
+    match kind.name {
+        "ELITE" => {
             economy::add_achievement(ctx, "achieve_3_8", 1, 3);
             economy::add_achievement(ctx, "achieve_3_9", 1, 10);
         }
-        3 => economy::add_achievement(ctx, "achieve_3_10", 1, 1),
-        4 => economy::add_achievement(ctx, "achieve_3_11", 1, 1),
+        "BANDIT" => economy::add_achievement(ctx, "achieve_3_10", 1, 1),
+        "RALLY" => economy::add_achievement(ctx, "achieve_3_11", 1, 1),
         _ => {}
     }
 }
@@ -665,7 +701,7 @@ pub(super) fn settle(
     ids: &Value,
     output: &Value,
     won: bool,
-) -> Outcome {
+) -> Result<Outcome> {
     let mut result = Outcome::default();
     for id in strings(ids) {
         let rush = &mut ctx.save[dungeon]["enemy"]["enemyRush"][id];
@@ -686,12 +722,12 @@ pub(super) fn settle(
                 }
             }
         }
-        let kind = num(&rush["enemyRushType"]);
+        let kind = RushKind::read(ctx.package, rush)?;
         let group_id = rush["groupKey"].as_str().unwrap_or_default().to_string();
         let source = rush["src"]["id"].as_str().unwrap_or_default().to_string();
         let configured = group(ctx.data, &group_id);
         let mut bosses = Vec::new();
-        if let Some(group) = configured.filter(|_| kind == 2) {
+        if let Some(group) = configured.filter(|_| kind.name == "BOSS") {
             for (index, boss) in leaders(group).enumerate() {
                 let supplied = &output["bossStatus"][id][boss];
                 let previous = &rush["boss"][boss];
@@ -724,10 +760,10 @@ pub(super) fn settle(
         let (left, _) = population(rush);
         result.current += (before - left).max(0);
         result.total += before;
-        if left == 0 && before > 0 && (won || !hidden_recruits(rush)) {
+        if left == 0 && before > 0 && (won || !hidden_recruits(rush, &kind)) {
             object_mut(&mut ctx.save[dungeon]["enemy"]["enemyRush"]).remove(id);
             result.cleared += 1;
-            result.thief_cleared |= kind == 5;
+            result.thief_cleared |= kind.name == "THIEF";
             if !source.is_empty() {
                 result.cleared_sources.push(source);
             }
@@ -758,7 +794,7 @@ pub(super) fn settle(
             }
         }
     }
-    result
+    Ok(result)
 }
 
 // PRTS「沙洲遗闻/敌袭记录」r421145 给出基础掉落档位，内容包仅提供预览物品。

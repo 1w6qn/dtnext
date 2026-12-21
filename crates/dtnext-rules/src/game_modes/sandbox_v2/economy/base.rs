@@ -193,7 +193,7 @@ pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
                 if suffix == 11 { "atkspeed" } else { "speed" }
             );
             let outposts = members(&ctx.save["main"]["map"]["node"])
-                .filter(|(_, node)| node["type"].as_i64() == Some(2))
+                .filter(|(_, node)| ctx.node_type(node) == Some("HOME_OUTPOST"))
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
             for node in outposts {
@@ -308,7 +308,7 @@ pub(super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
 
 fn home_stage<'a>(ctx: &'a Context<'_>) -> &'a Value {
     let id = members(&ctx.save["main"]["map"]["node"])
-        .find(|(_, node)| node["type"].as_i64() == Some(1))
+        .find(|(_, node)| ctx.node_type(node) == Some("HOME"))
         .map(|(id, _)| id.as_str())
         .unwrap_or_default();
     &ctx.save["main"]["stage"]["node"][id]

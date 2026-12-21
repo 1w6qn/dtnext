@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 pub use content::Content;
 
+const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
 const PARTITION: &str = "sandboxPerm";
 const TEMPLATE: &str = "SANDBOX_V2";
 
@@ -86,6 +87,14 @@ fn flag(value: &Value) -> bool {
 }
 
 impl Context<'_> {
+    fn node_type<'a>(&'a self, node: &'a Value) -> Option<&'a str> {
+        self.package.enum_text(NODE_TYPE, &node["type"])
+    }
+
+    fn trap_type<'a>(&'a self, trap: &'a Value) -> Option<&'a str> {
+        self.package.enum_text("enum__Torappu_SandboxV2TrapItemType", &trap["itemType"])
+    }
+
     fn active_dungeon(&self) -> &'static str {
         if flag(&self.save["status"]["isRift"]) {
             "rift"

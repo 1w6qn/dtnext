@@ -69,8 +69,31 @@ pub fn room_type_flag(name: &str) -> Option<i64> {
         .map(|&(_, flag)| flag)
 }
 
-/// 打包和加载既有发布共用同一份修正。保留其他版本独有的成员。
-pub fn normalize(name: &str, members: &mut BTreeMap<String, i64>) {
+/// 打包和加载既有发布共用同一份筛选与修正。
+pub fn retain_enum(name: &str, members: &mut BTreeMap<String, i64>) -> bool {
+    // 旧活动 sandbox_table 只保留 JSON。常驻表的相似类型有独立编号。
+    // 卫戍协议的 BuffInfoData 已移除 countType，effectCounterType 属于另一个字段。
+    if matches!(
+        name,
+        "enum__Torappu_SandboxBuildingItemType"
+            | "enum__Torappu_SandboxCraftItemType"
+            | "enum__Torappu_SandboxDailyDescTemplateType"
+            | "enum__Torappu_SandboxEnemyRushType"
+            | "enum__Torappu_SandboxEventChoiceType"
+            | "enum__Torappu_SandboxEventType"
+            | "enum__Torappu_SandboxItemType"
+            | "enum__Torappu_SandboxNodeType"
+            | "enum__Torappu_SandboxRewardTrapDropType"
+            | "enum__Torappu_SandboxWeatherType"
+            | "enum__Torappu_AutoChessCountType"
+    ) {
+        return false;
+    }
+    normalize(name, members);
+    true
+}
+
+fn normalize(name: &str, members: &mut BTreeMap<String, i64>) {
     let updates: &[(&str, i64)] = match name {
         PROFESSION_CATEGORY | PROFESSION_ID => {
             for (index, &job) in PROFESSIONS.iter().enumerate() {

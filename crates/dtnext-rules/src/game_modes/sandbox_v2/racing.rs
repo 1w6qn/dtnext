@@ -108,7 +108,7 @@ fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
                     let capture = &map["node"][capture_id];
                     layout["nodes"][capture_id].is_object()
                         && valid_stage(capture)
-                        && capture["type"].as_i64() == Some(16)
+                        && ctx.node_type(capture) == Some("SELECTION")
                         && matches!(capture["state"].as_i64(), Some(1 | 2))
                         && capture["zone"].as_str().is_some_and(|zone| {
                             layout["zones"][zone]["zoneId"] == zone
@@ -272,7 +272,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     ensure!(pending.is_null(), "已有待结算比赛");
     let row = &ctx.save["main"]["map"]["node"][node];
     ensure!(
-        row["type"].as_i64() == Some(17) && row["state"].as_i64().is_some_and(|state| state > 0),
+        ctx.node_type(row) == Some("RACING") && row["state"].as_i64().is_some_and(|state| state > 0),
         "竞赛区尚未揭示"
     );
     let stage = string(row, "stageId")?.to_owned();

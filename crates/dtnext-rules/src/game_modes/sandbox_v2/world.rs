@@ -606,10 +606,10 @@ fn unlock_node(ctx: &mut Context<'_>, dungeon: &str, node_id: &str) -> Result<()
         .cloned()
         .unwrap_or_default();
     if number(&node["state"]) != 2 && ctx.ordinary_main(dungeon) {
-        let score = match number(&node["type"]) {
-            1 | 2 | 11 | 13 | 14 | 15 => 0,
-            4 | 10 | 12 => 500,
-            7 => 1000,
+        let score = match ctx.node_type(node).context("unknown sandbox V2 node type")? {
+            "HOME" | "HOME_OUTPOST" | "SHOP" | "MARKET" | "HOME_PORTABLE" | "HOME_PORTABLE_RIFT" => 0,
+            "NEST" | "EXPEDITION" | "GATE" => 500,
+            "CAVE" => 1000,
             _ => 150,
         };
         report::add_score(ctx, "exploreScore", score);
@@ -685,14 +685,14 @@ pub(super) fn record_craft(ctx: &mut Context<'_>, id: &str, count: i64) {
     report::add_score(ctx, kind, points.saturating_mul(count));
 }
 
-pub(super) fn record_raid(ctx: &mut Context<'_>, kind: i64) {
+pub(super) fn record_raid(ctx: &mut Context<'_>, kind: i64, name: &str) {
     if !ctx.ordinary_mode() {
         return;
     }
-    let score = match kind {
-        0 => 100,
-        1 => 300,
-        2 => 500,
+    let score = match name {
+        "NORMAL" => 100,
+        "ELITE" => 300,
+        "BOSS" => 500,
         _ => 200,
     };
     let row = &mut ctx.private["world"]["score"]["enemyRush"][kind.to_string()];
