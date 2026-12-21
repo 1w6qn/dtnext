@@ -25,57 +25,40 @@ pub(crate) fn runtime_resources(package: &Package) -> Value {
 }
 
 pub(crate) fn from_package(package: &Package) -> Catalog {
-    let enum_name = |row: &Record<'_>, field: &str, schema: &str| {
-        row.i64(field)
-            .map(|value| {
-                package
-                    .enum_name(schema, value)
-                    .map_or_else(|| value.to_string(), str::to_owned)
-            })
-            .unwrap_or_default()
+    let enum_name = |code: i64, schema: &str| {
+        package.enum_name(schema, code).map_or_else(|| code.to_string(), str::to_owned)
     };
     let mut activities = collect(package, "activity_table", "BasicInfo", |id, row| {
-        let mut entry = entry(
-            id,
-            &row,
-            enum_name(&row, "Type", "enum__Torappu_ActivityType"),
-        );
-        entry.starts_at = positive_time(&row, "StartTime");
-        entry.ends_at = positive_time(&row, "EndTime");
-        entry.rewards_until = positive_time(&row, "RewardEndTime");
-        entry
+        let kind = row.i64("Type")
+            .map(|code| enum_name(code, "enum__Torappu_ActivityType"))
+            .unwrap_or_default();
+        let mut activity = entry(id, row.str("Name"), kind);
+        activity.starts_at = positive_time(&row, "StartTime");
+        activity.ends_at = positive_time(&row, "EndTime");
+        activity.rewards_until = positive_time(&row, "RewardEndTime");
+        activity
     });
     let mut pools = collect(package, "gacha_table", "GachaPoolClient", |id, row| {
-        let kind = if row.i64("GachaRuleType").unwrap_or_default() == 0 {
-            "NORMAL".to_owned()
-        } else {
-            enum_name(&row, "GachaRuleType", "enum__Torappu_GachaRuleType")
+        let kind = match row.i64("GachaRuleType") {
+            None | Some(0) => "NORMAL".to_owned(),
+            Some(code) => enum_name(code, "enum__Torappu_GachaRuleType"),
         };
-        let mut entry = entry(id, &row, kind);
-        entry.name = pool_name(&row);
-        entry.starts_at = positive_time(&row, "OpenTime");
-        entry.ends_at = positive_time(&row, "EndTime");
-        entry
+        let mut pool = entry(id, row.str("GachaPoolName"), kind);
+        pool.starts_at = positive_time(&row, "OpenTime");
+        pool.ends_at = positive_time(&row, "EndTime");
+        pool
     });
-    pools.extend(collect(
-        package,
-        "gacha_table",
-        "NewbeeGachaPoolClient",
-        |id, row| {
-            let mut entry = entry(id, &row, "NEWBEE".to_owned());
-            entry.name = pool_name(&row);
-            entry
-        },
-    ));
+    pools.extend(collect(package, "gacha_table", "NewbeeGachaPoolClient", |id, row| {
+        entry(id, row.str("GachaPoolName"), "NEWBEE".to_owned())
+    }));
     for rows in [&mut activities, &mut pools] {
         rows.sort_unstable_by(|a, b| b.starts_at.cmp(&a.starts_at).then_with(|| a.id.cmp(&b.id)));
     }
     let mut items = collect(package, "item_table", "Items", |id, row| {
-        entry(
-            id,
-            &row,
-            enum_name(&row, "ItemType", "enum__Torappu_ItemType"),
-        )
+        let kind = row.i64("ItemType")
+            .map(|code| enum_name(code, "enum__Torappu_ItemType"))
+            .unwrap_or_default();
+        entry(id, row.str("Name"), kind)
     });
     items.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     Catalog {
@@ -103,19 +86,15 @@ fn collect(
         .collect()
 }
 
-fn entry(id: String, row: &Record<'_>, kind: String) -> CatalogEntry {
+fn entry(id: String, name: Option<&str>, kind: String) -> CatalogEntry {
     CatalogEntry {
         id,
-        name: row.str("Name").unwrap_or_default().to_owned(),
+        name: name.unwrap_or_default().to_owned(),
         kind,
         starts_at: None,
         ends_at: None,
         rewards_until: None,
     }
-}
-
-fn pool_name(row: &Record<'_>) -> String {
-    row.str("GachaPoolName").unwrap_or_default().to_owned()
 }
 
 fn positive_time(row: &Record<'_>, field: &str) -> Option<i64> {

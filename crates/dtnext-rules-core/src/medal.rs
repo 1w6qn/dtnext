@@ -46,16 +46,10 @@ pub fn param_num(param: &[String], index: usize, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
-fn stage_spec_activity(spec: &str) -> String {
-    let first = spec
-        .split(';')
-        .map(str::trim)
-        .find(|item| !item.is_empty())
-        .unwrap_or("");
-    let base = first.split('#').next().unwrap_or(first);
-    base.rsplit_once('_')
-        .map(|(prefix, _)| prefix.to_string())
-        .unwrap_or_default()
+fn stage_id_prefix(stage: &str) -> Option<&str> {
+    let base = stage.split('#').next()?;
+    let (prefix, _) = base.rsplit_once('_')?;
+    (!prefix.is_empty()).then_some(prefix)
 }
 
 pub fn stat_number(value: Option<&Value>) -> i64 {
@@ -90,13 +84,7 @@ pub fn pending_finished(state: &mut PlayerState) -> Result<HashSet<String>, Rule
 }
 
 pub fn stage_activity_id(stage_id: &str) -> Option<&str> {
-    let base = stage_id.split('#').next().unwrap_or(stage_id);
-    let (prefix, _) = base.rsplit_once('_')?;
-    if prefix.starts_with("act") {
-        Some(prefix)
-    } else {
-        None
-    }
+    stage_id_prefix(stage_id).filter(|prefix| prefix.starts_with("act"))
 }
 
 struct ZoneActivities(HashMap<String, Option<String>>);
@@ -144,8 +132,7 @@ pub enum Derived {
 }
 
 fn saved_value(state: &mut PlayerState, medal_id: &str, index: usize) -> Option<i64> {
-    let entry = state.get(&["medal", "medals", medal_id])?;
-    entry.get("val")?.get(0)?.get(index)?.as_i64()
+    state.get(&["medal", "medals", medal_id, "val"])?.get(0)?.get(index)?.as_i64()
 }
 
 /// 目标沿用存档冻结值，缺失或非正数时由调用方根据模板推导。
@@ -158,22 +145,14 @@ pub fn saved_progress(state: &mut PlayerState, medal_id: &str) -> i64 {
 }
 
 pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
-    let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
+    let Some(entry) = state.object_row(&["medal", "medals", medal_id]) else {
         return false;
     };
-    if entry.get("fts").and_then(Value::as_i64).unwrap_or(-1) > 0 {
+    if entry.get_i64("fts").is_some_and(|ts| ts > 0) {
         return true;
     }
-    let Some(Value::Array(val)) = entry.get("val") else {
-        return false;
-    };
-    let Some(Value::Array(first)) = val.first() else {
-        return false;
-    };
-    match (
-        first.first().and_then(Value::as_i64),
-        first.get(1).and_then(Value::as_i64),
-    ) {
+    let Some(val) = entry.get_value("val") else { return false };
+    match (val[0][0].as_i64(), val[0][1].as_i64()) {
         (Some(progress), Some(target)) => target > 0 && progress >= target,
         _ => false,
     }
@@ -247,6 +226,40 @@ pub fn settle_collection_defs(
     }
 }
 
+impl MedalDef {
+    fn uses_saved_target(&self) -> bool {
+        use MedalActivity::*;
+        matches!(self.activity, Casimir | AutochessObjectives | Other)
+            && !matches!(
+                self.id.as_str(),
+                "medal_activity_13d5_02" | "medal_activity_13d5_10"
+                | "medal_activity_13side_04" | "medal_activity_13side_06"
+            )
+            && !matches!(self.template.as_str(), crate::activity::act44side::MEDAL_TEMPLATE | FOOTBALL_TEMPLATE)
+    }
+
+    fn resets_progress_per_edition(&self) -> bool {
+        use MedalActivity::*;
+        matches!(
+            (self.template.as_str(), self.activity),
+            ("MissionCompleteSome", Wolumonde | IdealCity | Siracusano | LoneTrail | Volcano
+                | Tuning | Firework | Ruin | Snow | Act19side | Gunsmith)
+            | ("ActivityCoinCost", Snow | Siracusano | LoneTrail | Tuning | Act19side | Gunsmith)
+            | (crate::activity::act46side::MEDAL_TEMPLATE, Snow)
+            | (crate::activity::act42side::MEDAL_TEMPLATE, Gunsmith)
+        )
+    }
+
+    fn stores_partial_progress(&self) -> bool {
+        use MedalActivity::*;
+        self.template == FOOTBALL_TEMPLATE || matches!(
+            self.activity,
+            Firework | Wolumonde | Dossoles | IdealCity | Siracusano | LoneTrail | Volcano
+                | Tuning | Ruin | Act19side | Snow | Halfidle | AutochessObjectives
+        )
+    }
+}
+
 pub fn apply_derived(
     state: &mut PlayerState,
     now: i64,
@@ -257,21 +270,6 @@ pub fn apply_derived(
     out: &mut MedalRefresh,
 ) -> Result<(), RuleError> {
     let medal_id = &def.id;
-    let template = def.template.as_str();
-    let wolumonde = def.activity == MedalActivity::Wolumonde;
-    let ideal_city = def.activity == MedalActivity::IdealCity;
-    let act19side = def.activity == MedalActivity::Act19side;
-    let siracusano = def.activity == MedalActivity::Siracusano;
-    let tuning = def.activity == MedalActivity::Tuning;
-    let volcano = def.activity == MedalActivity::Volcano;
-    let lone_trail = def.activity == MedalActivity::LoneTrail;
-    let firework = def.activity == MedalActivity::Firework;
-    let gunsmith = def.activity == MedalActivity::Gunsmith;
-    let ruin = def.activity == MedalActivity::Ruin;
-    let snow = def.activity == MedalActivity::Snow;
-    let halfidle = def.activity == MedalActivity::Halfidle;
-    let autochess_objectives = def.activity == MedalActivity::AutochessObjectives;
-    let dossoles = def.activity == MedalActivity::Dossoles;
     let current = match entry {
         Some(SavedMedal::Missing) => None,
         _ => state.object_row(&["medal", "medals", medal_id.as_str()]),
@@ -281,94 +279,41 @@ pub fn apply_derived(
         return Ok(());
     }
     match derived {
-        Derived::Flag(done) => {
-            if done {
-                ensure_medal_entry(state, medal_id)?;
-                state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
-                newly_finished.insert(medal_id.clone());
-                out.updated += 1;
-                out.finished += 1;
-                note_finished(out, def);
-            }
-        }
-        Derived::Progress {
-            progress,
-            target: derived_target,
-        } => {
+        Derived::Flag(false) => return Ok(()),
+        Derived::Flag(true) => ensure_medal_entry(state, medal_id)?,
+        Derived::Progress { progress, target } => {
             let val = current.as_ref().and_then(|row| row.get_value("val"));
-            let pair = val.as_ref()
-                .and_then(Value::as_array)
-                .and_then(|val| val.first())
-                .and_then(Value::as_array);
-            let existing_target = pair.and_then(|first| first.get(1)).and_then(Value::as_i64);
-            let target = match existing_target {
-                Some(value)
-                    if value > 0
-                        && !wolumonde
-                        && !dossoles
-                        && !matches!(
-                            medal_id.as_str(),
-                            "medal_activity_13d5_02" | "medal_activity_13d5_10"
-                        )
-                        && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
-                        && !ideal_city
-                        && !act19side
-                        && !siracusano
-                        && !lone_trail
-                        && !volcano
-                        && !tuning
-                        && !firework
-                        && !gunsmith
-                        && !ruin
-                        && !snow
-                        && !halfidle
-                        && template != crate::activity::act44side::MEDAL_TEMPLATE
-                        && template != FOOTBALL_TEMPLATE => value,
-                _ => derived_target,
-            };
+            let existing_target = val.as_ref().and_then(|v| v[0][1].as_i64());
+            let target = existing_target
+                .filter(|&value| value > 0 && def.uses_saved_target())
+                .unwrap_or(target);
             if target <= 0 {
                 return Ok(());
             }
-            let current_progress = pair.and_then(|first| first.first()).and_then(Value::as_i64);
-            // 独立期次的任务按本期重新计算，其余进度保留历史最高值。
-            let saved_progress = current_progress.unwrap_or(0).max(0);
-            let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning || firework || ruin || snow)
-                && template == "MissionCompleteSome"
-                || snow && matches!(template, "ActivityCoinCost" | crate::activity::act46side::MEDAL_TEMPLATE)
-                || (siracusano || lone_trail || tuning) && template == "ActivityCoinCost"
-                || act19side && matches!(template, "MissionCompleteSome" | "ActivityCoinCost")
-                || gunsmith && matches!(template, "MissionCompleteSome" | "ActivityCoinCost" | crate::activity::act42side::MEDAL_TEMPLATE)
-            {
+            let current_progress = val.as_ref().and_then(|v| v[0][0].as_i64());
+            let progress = if def.resets_progress_per_edition() {
                 progress.max(0)
             } else {
-                progress.max(0).max(saved_progress)
+                progress.max(0).max(current_progress.unwrap_or(0))
             };
-            // 首次同步不补零进度条目，仅为明确支持的模板写入未达标进度。
-            if current.is_none()
-                && progress < target
-                && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow && !halfidle
-                    && !autochess_objectives
-                    && template != FOOTBALL_TEMPLATE))
-            {
+            if current.is_none() && progress < target && (progress == 0 || !def.stores_partial_progress()) {
                 return Ok(());
             }
             ensure_medal_entry(state, medal_id)?;
             if current_progress != Some(progress) || existing_target != Some(target) {
-                state.set_value(
-                    &["medal", "medals", medal_id.as_str(), "val"],
-                    json!([[progress, target]]),
-                )?;
+                state.set_value(&["medal", "medals", medal_id, "val"], json!([[progress, target]]))?;
                 out.updated += 1;
             }
-            if progress >= target {
-                state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
-                newly_finished.insert(medal_id.clone());
-                out.updated += 1;
-                out.finished += 1;
-                note_finished(out, def);
+            if progress < target {
+                return Ok(());
             }
         }
     }
+    state.set_i64(&["medal", "medals", medal_id, "fts"], now)?;
+    newly_finished.insert(medal_id.clone());
+    out.updated += 1;
+    out.finished += 1;
+    note_finished(out, def);
     Ok(())
 }
 

@@ -1,13 +1,18 @@
 mod social;
 
-use serde_json::to_vec as encode_json;
+use crate::activities::response_field;
 use crate::player_ops::side_story::{Act20SideCommand, Act20SideScope};
+use crate::reply::required_i64;
+use crate::{ShardError, ShardResult, ShardWorker, persist, response};
 use dtnext_rules::act20side;
 use serde_json::Value;
 
-use crate::{
-    persist, response, ShardError, ShardResult, ShardWorker,
-};
+enum Reply {
+    Delta(fn(&[u8]) -> Vec<u8>),
+    Field(&'static str, fn(&[u8], &[u8]) -> Vec<u8>),
+    Start { retro: bool },
+    Finish { retro: bool },
+}
 
 impl ShardWorker {
     pub(crate) fn refresh_act20side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -26,56 +31,18 @@ impl ShardWorker {
             }
         }
         self.commit_package_request(uid, now, persist::OP_ACT20SIDE, "理想城内容包不可用", |player, package| {
-            let encode: fn(&Value, &[u8]) -> Result<Vec<u8>, ShardError> = match &command {
-                Act20SideCommand::BattleCar { .. } => {
-                    |_, delta| Ok(response::act20side_battle_car_body(delta))
-                }
-                Act20SideCommand::ExhibitionCar { .. } => {
-                    |_, delta| Ok(response::act20side_exhibition_car_body(delta))
-                }
-                Act20SideCommand::Judge { .. } => |out, delta| {
-                    Ok(response::act20side_judge_body(
-                        &encode_json(&out["versus"])?,
-                        delta,
-                    ))
+            let reply = match &command {
+                Act20SideCommand::BattleCar { .. } => Reply::Delta(response::act20side_battle_car_body),
+                Act20SideCommand::ExhibitionCar { .. } => Reply::Delta(response::act20side_exhibition_car_body),
+                Act20SideCommand::Judge { .. } => Reply::Field("versus", response::act20side_judge_body),
+                Act20SideCommand::Pick { .. } => Reply::Field("items", response::act20side_pick_body),
+                Act20SideCommand::ClaimPacks { .. } => Reply::Field("items", response::act20side_claim_packs_body),
+                Act20SideCommand::Recycle { .. } => Reply::Field("items", response::act20side_recycle_body),
+                Act20SideCommand::CompetitionStart { scope, .. } => Reply::Start {
+                    retro: matches!(scope, Act20SideScope::Retro(_)),
                 },
-                Act20SideCommand::Pick { .. } => |out, delta| {
-                    Ok(response::act20side_pick_body(
-                        &encode_json(&out["items"])?,
-                        delta,
-                    ))
-                },
-                Act20SideCommand::ClaimPacks { .. } => |out, delta| {
-                    Ok(response::act20side_claim_packs_body(
-                        &encode_json(&out["items"])?,
-                        delta,
-                    ))
-                },
-                Act20SideCommand::Recycle { .. } => |out, delta| {
-                    Ok(response::act20side_recycle_body(
-                        &encode_json(&out["items"])?,
-                        delta,
-                    ))
-                },
-                Act20SideCommand::CompetitionStart { scope, .. } => match scope {
-                    Act20SideScope::Activity(_) => |out, delta| {
-                        start_body(out, delta, response::act20side_competition_start_body)
-                    },
-                    Act20SideScope::Retro(_) => |out, delta| {
-                        start_body(out, delta, response::act20side_retro_competition_start_body)
-                    },
-                },
-                Act20SideCommand::CompetitionFinish { scope, .. } => match scope {
-                    Act20SideScope::Activity(_) => |out, delta| {
-                        finish_body(out, delta, response::act20side_competition_finish_body)
-                    },
-                    Act20SideScope::Retro(_) => |out, delta| {
-                        finish_body(
-                            out,
-                            delta,
-                            response::act20side_retro_competition_finish_body,
-                        )
-                    },
+                Act20SideCommand::CompetitionFinish { scope, .. } => Reply::Finish {
+                    retro: matches!(scope, Act20SideScope::Retro(_)),
                 },
             };
             let out = act20side::execute(
@@ -87,57 +54,33 @@ impl ShardWorker {
                 uid,
             )?;
             let delta = player.take_delta_part();
-            encode(&out, delta.as_bytes())
+            let delta = delta.as_bytes();
+            Ok(match reply {
+                Reply::Delta(encode) => encode(delta),
+                Reply::Field(field, encode) => encode(&response_field(&out, "理想城", field)?, delta),
+                Reply::Start { retro } => {
+                    let encode = if retro {
+                        response::act20side_retro_competition_start_body
+                    } else {
+                        response::act20side_competition_start_body
+                    };
+                    let battle_id = response_field(&out, "理想城", "battleId")?;
+                    encode(0, &battle_id, 0, false, false, false, delta)
+                }
+                Reply::Finish { retro } => finish_body(&out, delta, retro)?,
+            })
         })
     }
 }
 
-
-fn start_body(
-    out: &Value,
-    delta: &[u8],
-    encode: fn(i64, &[u8], i64, bool, bool, bool, &[u8]) -> Vec<u8>,
-) -> Result<Vec<u8>, ShardError> {
-    Ok(encode(
-        0,
-        &encode_json(&out["battleId"])?,
-        0,
-        false,
-        false,
-        false,
-        delta,
-    ))
-}
-
-type FinishEncoder = fn(
-    i64,
-    i64,
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    &[u8],
-    bool,
-    Option<&[u8]>,
-    i64,
-    i64,
-    i64,
-    i64,
-    &[u8],
-    bool,
-    &[u8],
-) -> Vec<u8>;
-
-fn finish_body(out: &Value, delta: &[u8], encode: FinishEncoder) -> Result<Vec<u8>, ShardError> {
-    let score = |key| out[key].as_i64().unwrap_or_default();
+fn finish_body(out: &Value, delta: &[u8], retro: bool) -> Result<Vec<u8>, ShardError> {
+    let encode = if retro {
+        response::act20side_retro_competition_finish_body
+    } else {
+        response::act20side_competition_finish_body
+    };
+    let score = |key: &str| required_i64(out, "理想城", key);
+    let is_new = out["isNew"].as_bool().ok_or_else(|| ShardError::internal("理想城响应缺少布尔值 isNew"))?;
     Ok(encode(
         0,
         0,
@@ -156,12 +99,12 @@ fn finish_body(out: &Value, delta: &[u8], encode: FinishEncoder) -> Result<Vec<u
         b"[]",
         false,
         None,
-        score("performance"),
-        score("expression"),
-        score("operation"),
-        score("total"),
-        &encode_json(&out["level"])?,
-        out["isNew"].as_bool() == Some(true),
+        score("performance")?,
+        score("expression")?,
+        score("operation")?,
+        score("total")?,
+        &response_field(out, "理想城", "level")?,
+        is_new,
         delta,
     ))
 }

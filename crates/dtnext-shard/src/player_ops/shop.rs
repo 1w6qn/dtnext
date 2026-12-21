@@ -1,12 +1,12 @@
 mod worker;
 
 player_operation! {
-    ShopList { kind: String, char_id_list: Option<Vec<String>> }
-    [Ordinary] |worker, uid, now| worker.shop_list(uid, now, &kind, char_id_list)
+    ShopList { kind: dtnext_rules::ShopListKind }
+    [Ordinary] |worker, uid, now| worker.shop_list(uid, now, kind)
 }
 
 player_operation! {
-    ShopPurchaseState { good_id_map: Option<serde_json::Value> }
+    ShopPurchaseState { good_id_map: serde_json::Value }
     [Skip] |worker, uid, _now| worker.shop_purchase_state(uid, good_id_map)
 }
 

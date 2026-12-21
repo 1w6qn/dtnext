@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::grant::grant_activity_rewards;
 use super::{
-    active_end, activity_window, game_day_key, json_reward,
+    activity_window, checkin_window, game_day_key, json_reward,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
@@ -164,10 +164,7 @@ pub(super) fn raffle(
     mut seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, FAMILY)?;
-    let (start, _) = activity_window(package, id, now)?;
-    let end = active_end(package, id)
-        .filter(|end| *end >= start)
-        .ok_or_else(|| RuleError::internal("翻牌活动缺少有效结束时间"))?;
+    let (_, end) = checkin_window(package, id, now)?;
     if now > end {
         return Err(RuleError::bad_request("当前不在可翻牌时间内"));
     }

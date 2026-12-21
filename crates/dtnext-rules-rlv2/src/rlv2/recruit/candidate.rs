@@ -330,30 +330,15 @@ pub(super) fn recruit_ticket_info<'a>(detail: &Record<'a>, ticket_id: &str) -> O
 
 pub(super) fn ticket_definition<'a>(detail: &Record<'a>, ticket_id: &str) -> Option<(Record<'a>, bool)> {
     for field in ["RecruitTickets", "UpgradeTickets"] {
-        let Some(list) = detail.list(field) else {
-            continue;
-        };
-        for i in 0..list.len() {
-            let Some(entry) = list.table(i) else { continue };
-            if entry
-                .str("Key")
-                .map(|key| key == ticket_id)
-                .unwrap_or(false)
-            {
-                return Some((entry.table("Value")?, field == "UpgradeTickets"));
-            }
+        if let Some(entry) = detail.list(field).and_then(|list| list.find_by_str("Key", ticket_id)) {
+            return Some((entry.table("Value")?, field == "UpgradeTickets"));
         }
     }
     None
 }
 
 pub(super) fn list_contains_i64(list: &List<'_>, value: i64) -> bool {
-    for i in 0..list.len() {
-        if list.i64(i) == Some(value) {
-            return true;
-        }
-    }
-    false
+    (0..list.len()).any(|index| list.i64(index) == Some(value))
 }
 
 pub(super) fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str, ticket: &str) -> bool {

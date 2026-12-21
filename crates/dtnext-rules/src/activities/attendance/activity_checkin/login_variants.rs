@@ -4,7 +4,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{
-    active_end, activity_state, activity_window, game_day_key,
+    activity_state, activity_window, checkin_window, game_day_key,
     json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
@@ -69,10 +69,7 @@ fn pray_state(
 }
 
 fn pray_window(package: &Package, activity_id: &str, now: i64) -> Result<(), RuleError> {
-    let (start, _) = activity_window(package, activity_id, now)?;
-    let end = active_end(package, activity_id)
-        .filter(|end| *end >= start)
-        .ok_or_else(|| RuleError::internal("祈愿活动缺少有效结束时间"))?;
+    let (start, end) = checkin_window(package, activity_id, now)?;
     if now > end || game_day_key(now) - game_day_key(start) >= PRAY_DAYS {
         return Err(RuleError::bad_request("当前不在可祈愿时间内"));
     }

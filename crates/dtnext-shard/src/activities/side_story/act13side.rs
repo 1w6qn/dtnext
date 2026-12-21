@@ -1,5 +1,5 @@
 use dtnext_rules::act13side::{self, Action};
-use serde_json::Value;
+use crate::activities::response_field;
 
 use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
@@ -44,34 +44,28 @@ impl ShardWorker {
             let outcome = act13side::apply(&mut player.player, package, now, activity_id, action)?;
             let delta = player.take_delta_part();
             let delta = delta.as_bytes();
+            let field = |key: &str| response_field(&outcome, "长夜临光", key);
             let bytes = match shape {
                 ResponseShape::Delta(encode) => encode(delta),
                 ResponseShape::Daily => response::act13side_daily_mission_commit_body(
-                    &response_field(&outcome, "items")?,
-                    &response_field(&outcome, "prestige")?,
-                    &response_field(&outcome, "random")?,
+                    &field("items")?,
+                    &field("prestige")?,
+                    &field("random")?,
                     delta,
                 ),
                 ResponseShape::Long => response::act13side_long_mission_commit_body(
-                    &response_field(&outcome, "items")?,
-                    &response_field(&outcome, "prestige")?,
+                    &field("items")?,
+                    &field("prestige")?,
                     delta,
                 ),
                 ResponseShape::Group => response::act13side_long_mission_commit_batch_body(
-                    &response_field(&outcome, "items")?,
-                    &response_field(&outcome, "prestige")?,
-                    &response_field(&outcome, "each")?,
+                    &field("items")?,
+                    &field("prestige")?,
+                    &field("each")?,
                     delta,
                 ),
             };
             Ok(bytes)
         })
     }
-}
-
-fn response_field(outcome: &Value, field: &str) -> Result<Vec<u8>, ShardError> {
-    let value = outcome
-        .get(field)
-        .ok_or_else(|| ShardError::internal(format!("长夜临光响应缺少 {field}")))?;
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
 }

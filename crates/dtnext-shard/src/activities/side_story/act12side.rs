@@ -25,13 +25,12 @@ impl ShardWorker {
                 }
             );
             let outcome = act12side::apply(&mut player.player, package, now, command)?;
-            let delta = player.take_delta_part();
             let bytes = match outcome {
                 Outcome::FirstReward { settles, coin_got } => {
                     response::activity_try_get_charm_first_reward_body(
                         &to_vec(&settles)?,
                         &encode_items(&coin_got)?,
-                        delta.as_bytes(),
+                        player.take_delta_part().as_bytes(),
                     )
                 }
                 Outcome::Recycle {
@@ -42,22 +41,12 @@ impl ShardWorker {
                     &to_vec(&settles)?,
                     &encode_items(&coin_got)?,
                     &encode_items(&items)?,
-                    delta.as_bytes(),
+                    player.take_delta_part().as_bytes(),
                 ),
-                Outcome::Squad => response::charm_set_squad_body(delta.as_bytes()),
-                Outcome::Fog => response::quest_unlock_stage_fog_body(delta.as_bytes()),
+                Outcome::Squad => response::charm_set_squad_body(player.take_delta_part().as_bytes()),
+                Outcome::Fog => response::quest_unlock_stage_fog_body(player.take_delta_part().as_bytes()),
                 Outcome::Milestone { items, claimed } => {
-                    let items = to_vec(&items)?;
-                    if claim_all {
-                        response::activity_reward_all_milestone_body(
-                            &to_vec(&claimed)?,
-                            &items,
-                            None,
-                            delta.as_bytes(),
-                        )
-                    } else {
-                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
-                    }
+                    player.milestone_body(claim_all, &claimed, &items, &[])?
                 }
             };
             Ok(bytes)

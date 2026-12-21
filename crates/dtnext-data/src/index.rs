@@ -7,22 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use memmap2::Mmap;
 
-enum Data {
-    MMmap(Mmap),
-    Owned(Vec<u8>),
-}
-
-impl AsRef<[u8]> for Data {
-    fn as_ref(&self) -> &[u8] {
-        match self {
-            Data::MMmap(m) => m.as_ref(),
-            Data::Owned(v) => v.as_slice(),
-        }
-    }
-}
-
 pub struct Index {
-    data: Data,
+    data: Mmap,
     layout: Layout,
 }
 
@@ -30,17 +16,9 @@ impl Index {
     pub fn open(path: &Path) -> Result<Self> {
         let file =
             std::fs::File::open(path).with_context(|| format!("open index {}", path.display()))?;
-        let mmap = unsafe { Mmap::map(&file) }
+        let data = unsafe { Mmap::map(&file) }
             .with_context(|| format!("mmap index {}", path.display()))?;
-        Self::parse(Data::MMmap(mmap))
-    }
-
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
-        Self::parse(Data::Owned(bytes))
-    }
-
-    fn parse(data: Data) -> Result<Self> {
-        let layout = Layout::parse(data.as_ref())?;
+        let layout = Layout::parse(&data)?;
         Ok(Self { data, layout })
     }
 
@@ -52,12 +30,8 @@ impl Index {
         self.layout.count == 0
     }
 
-    pub fn key_kind(&self) -> u8 {
-        self.layout.key_kind
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], u32)> + '_ {
-        let bytes = self.data.as_ref();
+        let bytes = &self.data;
         (0..self.len()).map(move |i| {
             (
                 self.layout.key(bytes, i),
@@ -67,7 +41,7 @@ impl Index {
     }
 
     pub fn find(&self, key: &[u8]) -> Option<u32> {
-        let bytes = self.data.as_ref();
+        let bytes = &self.data;
         let mut lo = 0usize;
         let mut hi = self.layout.count;
         while lo < hi {

@@ -107,13 +107,56 @@ fn ensure_recruit_pending(
     Ok(true)
 }
 
-pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now: i64) -> String {
-    let mut inv = inventory_obj(current);
-    let mut recruit = inv
-        .get("recruit")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+fn change_ticket(
+    state: &mut PlayerState,
+    update: impl FnOnce(&mut PlayerState, &mut Value) -> Result<bool, RuleError>,
+) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let mut current = common::require_current(&mut candidate)?;
+    let changed = update(&mut candidate, &mut current)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn ticket_theme(current: &Value) -> Result<&str, RuleError> {
+    current["game"]["theme"].as_str().filter(|theme| !theme.is_empty())
+        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))
+}
+
+fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> Result<(), RuleError> {
+    let ticket = &mut current["inventory"]["recruit"][id];
+    ticket["state"] = json!(3);
+    ticket["list"] = json!([]);
+    finish_ticket_recruit_effects(state, id, None, false)?;
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    if remove_recruit_pending(&mut current["player"], id) {
+        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+    }
+    Ok(())
+}
+
+pub(super) enum TicketSource {
+    Shop,
+    Battle,
+    Stash,
+}
+
+pub(super) fn add_recruit_ticket_entry(
+    current: &mut Value,
+    ticket_id: &str,
+    now: i64,
+    source: TicketSource,
+) -> Result<String, RuleError> {
+    let (from, need_assist) = match source {
+        TicketSource::Shop => ("shop", false),
+        TicketSource::Battle => ("battle", false),
+        TicketSource::Stash => ("stash", current["game"]["theme"] != "rogue_5"),
+    };
+    let recruit = current.pointer_mut("/inventory/recruit")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::internal("对局招募券库存缺失或无效"))?;
     let index = next_slot_index(recruit.keys(), "t_", 1);
     recruit.insert(
         index.clone(),
@@ -124,14 +167,12 @@ pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now
             "list": [],
             "result": null,
             "ts": now,
-            "from": "shop",
+            "from": from,
             "mustExtra": 0,
-            "needAssist": false,
+            "needAssist": need_assist,
         }),
     );
-    inv["recruit"] = Value::Object(recruit);
-    current["inventory"] = inv;
-    index
+    Ok(index)
 }
 
 pub(super) fn gain_recruit_ticket(
@@ -142,8 +183,7 @@ pub(super) fn gain_recruit_ticket(
     ticket_id: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    let index = add_recruit_ticket_entry(current, ticket_id, now);
-    current["inventory"]["recruit"][&index]["from"] = json!("battle");
+    let index = add_recruit_ticket_entry(current, ticket_id, now, TicketSource::Battle)?;
     ensure_recruit_pending(state, player, &index)?;
     current["player"] = player.clone();
     if !activate_recruit_ticket_in_current(state, pkg, now, &index, current)? {
@@ -525,49 +565,25 @@ fn recruit_char_inner(
 
 /// 放弃招募时保留票据与已产生的招募结果。
 pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
-    let mut candidate = state.fork();
-    let changed = close_recruit_ticket_inner(&mut candidate, id)?;
-    if changed {
-        *state = candidate;
-    }
-    Ok(changed)
-}
-
-fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
-    if current_theme(state).is_none() {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let mut current = common::require_current(state)?;
-    let Some(mut inventory) = current.get("inventory").cloned() else {
-        return Ok(false);
-    };
-    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
-        return Ok(false);
-    };
-    let Some(mut ticket) = recruit.get(id).cloned() else {
-        return Ok(false);
-    };
-    if matches!(ticket["state"].as_i64(), Some(2 | 3)) {
-        if !remove_recruit_pending(&mut current["player"], id) {
+    change_ticket(state, |state, current| {
+        let theme = ticket_theme(current)?;
+        let Some(ticket) = current["inventory"]["recruit"].get(id) else {
+            return Ok(false);
+        };
+        if matches!(ticket["state"].as_i64(), Some(2 | 3)) {
+            if !remove_recruit_pending(&mut current["player"], id) {
+                return Ok(false);
+            }
+            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+            return Ok(true);
+        }
+        if matches!(theme, "rogue_1" | "rogue_6")
+            && ticket["from"] == "initial"
+            && !blackstream_initial_ticket_ready(current, id)
+        {
             return Ok(false);
         }
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-        return Ok(true);
-    }
-    let theme = current.pointer("/game/theme").and_then(Value::as_str);
-    let strict_initial =
-        matches!(theme, Some("rogue_1" | "rogue_6")) && ticket["from"].as_str() == Some("initial");
-    if strict_initial && !blackstream_initial_ticket_ready(&current, id) {
-        return Ok(false);
-    }
-    ticket["state"] = json!(3);
-    ticket["list"] = json!([]);
-    recruit.insert(id.to_string(), ticket);
-    finish_ticket_recruit_effects(state, id, None, false)?;
-    inventory["recruit"] = Value::Object(recruit);
-    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    if remove_recruit_pending(&mut current["player"], id) {
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-    }
-    Ok(true)
+        retire_ticket(state, current, id)?;
+        Ok(true)
+    })
 }

@@ -1,7 +1,6 @@
 use dtnext_data::{Package, Record};
 
 use dtnext_rules_core::stage::STAGE_TABLE;
-use super::super::dict_value;
 use super::{active, COIN_ID, ZONE_ID};
 
 const DROP_GROUP: &str = "reDrop_act1mainss";
@@ -34,7 +33,7 @@ pub(crate) fn temporary_drops<'a>(
     }
 
     let drops = package.record(STAGE_TABLE, "TimelyTable", group)?;
-    dict_value(drops, "DropInfo", stage_id)
+    drops.dict_record("DropInfo", stage_id)
 }
 
 pub(crate) fn token_rewards(drop_info: Record<'_>, ap: i64) -> (i64, i64) {
@@ -43,7 +42,7 @@ pub(crate) fn token_rewards(drop_info: Record<'_>, ap: i64) -> (i64, i64) {
     };
     let mut first_complete = false;
     let mut repeatable = false;
-    for row in (0..rows.len()).filter_map(|index| rows.table(index)) {
+    for row in rows.records() {
         if row.str("Id") != Some(COIN_ID) {
             continue;
         }

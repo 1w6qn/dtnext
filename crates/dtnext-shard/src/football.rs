@@ -1,6 +1,7 @@
 use crate::player_ops::football::FootballCommand;
 use dtnext_rules::football;
-use serde_json::{json, to_vec, Value};
+use serde_json::{json, to_vec};
+use crate::activities::push;
 
 use super::{
     persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
@@ -55,7 +56,7 @@ impl ShardWorker {
                             "payload": {"domainId": trap.domain_id, "trapId": trap.id, "isFirst": trap.is_first},
                         })
                     });
-                    let push = encode_push(finish.medals, trap_push.collect())?;
+                    let push = push::append_encoded(None, trap_push.chain(push::medal_finish(&finish.medals)))?;
                     response::activity_football_battle_finish_body(
                         0,
                         0,
@@ -85,35 +86,10 @@ impl ShardWorker {
                 }
                 FootballCommand::ClaimMilestone { milestone_id } => {
                     let claim = football::claim(state, package, now, activity_id, milestone_id.as_deref())?;
-                    let items = to_vec(&claim.items)?;
-                    let push = encode_push(claim.medals, Vec::new())?;
-                    let delta = player.take_delta_part();
-                    if milestone_id.is_some() {
-                        response::activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
-                    } else {
-                        response::activity_reward_all_milestone_body(
-                            &to_vec(&claim.milestones)?,
-                            &items,
-                            push.as_deref(),
-                            delta.as_bytes(),
-                        )
-                    }
+                    player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &claim.medals)?
                 }
             };
             Ok(bytes)
         })
     }
-}
-
-fn encode_push(
-    medals: Vec<String>,
-    mut messages: Vec<Value>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    if !medals.is_empty() {
-        messages.push(json!({"path": "medalFinish", "payload": {"idList": medals}}));
-    }
-    (!messages.is_empty())
-        .then(|| to_vec(&messages))
-        .transpose()
-        .map_err(ShardError::from)
 }

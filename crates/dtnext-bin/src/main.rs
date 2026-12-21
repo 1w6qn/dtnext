@@ -1,6 +1,6 @@
 use anyhow::Context;
 use clap::Parser;
-use dtnext_config::{clock::Clock, Config};
+use dtnext_config::{clock::Clock, AssetPlatform, Config};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -14,21 +14,22 @@ mod management;
 mod resources;
 mod save_overview;
 
+fn history_platform(name: &str) -> Result<AssetPlatform, &'static str> {
+    match name {
+        "windows" => Ok(AssetPlatform::Windows),
+        "android" => Ok(AssetPlatform::Android),
+        "ios" => Ok(AssetPlatform::Ios),
+        _ => Err("漫游平台可选 windows、android 或 ios"),
+    }
+}
+
 fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
     -> Option<dtnext_net::assets::history::Selection<'a>>
 {
-    use dtnext_config::AssetPlatform;
-    let platform = match args.history_assets.as_deref()? {
-        "windows" => AssetPlatform::Windows,
-        "android" => AssetPlatform::Android,
-        "ios" => AssetPlatform::Ios,
-        _ => unreachable!("validated history platform"),
-    };
+    let platform = args.history_assets?;
     let (activity, start, through) = history.asset_window(time);
     Some(dtnext_net::assets::history::Selection {
-        root: args.history_asset_root.as_deref().unwrap_or(std::path::Path::new(
-            "data/resource-cache/resource-history"
-        )),
+        root: &args.history_asset_root,
         platform, activity, start, through,
         exact: args.history_resource_version.as_deref(),
     })
@@ -49,6 +50,8 @@ async fn launcher_input_closed(enabled: bool) {
 
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
+#[command(group(clap::ArgGroup::new("snapshot_source").args(["inspect_save_snapshot", "export_save_replay"])))]
+#[command(group(clap::ArgGroup::new("replay_source").args(["export_save_replay", "decode_save_replay"])))]
 struct Args {
     /// 桌面私有命令：只读已提交分区、创建备份或写入全新测试副本。不会覆盖任何已有档。
     #[arg(long, hide = true, exclusive = true)]
@@ -56,16 +59,16 @@ struct Args {
     /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
     #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     inspect_save_snapshot: Option<std::path::PathBuf>,
-    /// 快照概览的玩家 UID（桌面共用存档使用 1）。
-    #[arg(long)]
-    snapshot_uid: Option<String>,
+    /// 读取快照或导出录像的玩家 UID。
+    #[arg(long, requires = "snapshot_source", default_value = "1")]
+    snapshot_uid: String,
     /// 从已提交的只读快照导出指定关卡的 Journal。
-    #[arg(long, requires_all = ["replay_stage", "replay_out"], conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "decode_save_replay", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    #[arg(long, requires_all = ["replay_stage", "replay_out"], conflicts_with_all = ["save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     export_save_replay: Option<std::path::PathBuf>,
     /// 只从 stdin 接收原生录像 base64，并导出 Journal；不连接游戏服务。
     #[arg(long, requires = "replay_out", conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     decode_save_replay: bool,
-    #[arg(long)]
+    #[arg(long, requires = "replay_source")]
     replay_stage: Option<String>,
     /// 只导出本快照索引中选定的记录；省略时取当前代理槽。
     #[arg(long, requires = "export_save_replay")]
@@ -73,7 +76,7 @@ struct Args {
     /// 校验开战时资源发布及关卡；省略时仅提取 Journal。
     #[arg(long, requires = "export_save_replay")]
     replay_resources: Option<std::path::PathBuf>,
-    #[arg(long)]
+    #[arg(long, requires = "replay_source")]
     replay_out: Option<std::path::PathBuf>,
     /// 从指定内容包读取存档浏览所需的显示名称，不启动服务。
     #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "config", "listen", "package", "history_activity", "prepare_resources"])]
@@ -138,19 +141,18 @@ struct Args {
     /// 进入作战关闭后、仍可以领奖的时段。
     #[arg(long, requires = "history_activity")]
     history_rewards: bool,
-    /// 命名漫游存档槽；用新槽可回到更早日期。
-    #[arg(long, requires = "history_activity")]
-    history_slot: Option<String>,
-    /// 漫游存档根目录（默认 run/activity-history）。
-    #[arg(long, requires = "history_activity")]
-    history_root: Option<std::path::PathBuf>,
-    /// 为历史漫游按期次自动匹配客户端资源，并按需从原 CDN 补齐缺档。
-    #[arg(long, requires = "history_activity", conflicts_with = "asset_profile",
-        value_parser = ["windows", "android", "ios"])]
-    history_assets: Option<String>,
+    /// 命名漫游存档槽，用新槽可回到更早日期。
+    #[arg(long, requires = "history_activity", default_value = "default")]
+    history_slot: String,
+    /// 漫游存档根目录。
+    #[arg(long, requires = "history_activity", default_value = "run/activity-history")]
+    history_root: std::path::PathBuf,
+    /// 自动匹配历史客户端资源并按需补齐缺档，平台可选 windows、android 或 ios。
+    #[arg(long, requires = "history_activity", conflicts_with = "asset_profile", value_parser = history_platform)]
+    history_assets: Option<AssetPlatform>,
     /// 历史 CDN 归档目录（按平台组织，含 index.csv）。
-    #[arg(long, requires = "history_assets")]
-    history_asset_root: Option<std::path::PathBuf>,
+    #[arg(long, requires = "history_assets", default_value = "data/resource-cache/resource-history")]
+    history_asset_root: std::path::PathBuf,
     /// 在归档中指定确切的历史 CDN 版本，不允许晚于所选期次。
     #[arg(long, requires = "history_assets")]
     history_resource_version: Option<String>,
@@ -284,21 +286,9 @@ async fn run_server() -> anyhow::Result<()> {
             args.config.as_deref().context("missing desktop config")?.as_ref(),
             args.resource_release.as_deref().context("missing desktop release")?)
     }).transpose()?;
-    anyhow::ensure!(
-        args.snapshot_uid.is_none() || args.inspect_save_snapshot.is_some() || args.export_save_replay.is_some(),
-        "--snapshot-uid 只可用于读取存档快照",
-    );
-    anyhow::ensure!(
-        args.replay_out.is_none() || args.export_save_replay.is_some() || args.decode_save_replay,
-        "--replay-out 只可用于导出录像",
-    );
-    anyhow::ensure!(
-        args.replay_stage.is_none() || args.export_save_replay.is_some() || args.decode_save_replay,
-        "--replay-stage 只可用于导出录像",
-    );
     if let Some(path) = &args.export_save_replay {
         return save_overview::export_replay(
-            path, args.snapshot_uid.as_deref().unwrap_or("1"),
+            path, &args.snapshot_uid,
             args.replay_stage.as_deref().context("未指定录像关卡")?,
             args.replay_record.as_deref(), args.replay_resources.as_deref(),
             args.replay_out.as_deref().context("未指定录像输出路径")?,
@@ -317,7 +307,7 @@ async fn run_server() -> anyhow::Result<()> {
         return save_overview::print_maxed_template(path);
     }
     if let Some(path) = &args.inspect_save_snapshot {
-        return save_overview::print_snapshot(path, args.snapshot_uid.as_deref().unwrap_or("1"));
+        return save_overview::print_snapshot(path, &args.snapshot_uid);
     }
     let mut cfg = match &args.config {
         Some(path) => {
@@ -390,8 +380,8 @@ async fn run_server() -> anyhow::Result<()> {
         .map(|(activity, package)| activity_history::History::open(
             package, activity, today, args.history_at, args.history_day, args.history_rewards,
         )).transpose()?;
-    let history_root = args.history_root.as_deref().unwrap_or(std::path::Path::new("run/activity-history"));
-    let history_slot = args.history_slot.as_deref().unwrap_or("default");
+    let history_root = args.history_root.as_path();
+    let history_slot = args.history_slot.as_str();
     if args.history_check {
         let history = history.as_ref().context("history activity required")?;
         let package = history_package.as_deref().context("history package required")?;

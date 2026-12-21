@@ -1,5 +1,5 @@
 use super::exploration::{
-    check_reachable, node_pos_x, recompute_fog, spend_route_key, truth_node, RouteKeySpend,
+    check_reachable, node_pos_x, node_position_is, recompute_fog, spend_route_key, truth_node, RouteKeySpend,
     HIDE_BATTLE,
 };
 use super::*;
@@ -136,6 +136,11 @@ pub(super) fn record_battle_squad(state: &mut PlayerState, squad: &Value) -> Res
     Ok(())
 }
 
+fn zone_nodes<'a>(map: &'a Value, zone: &str) -> Result<&'a Map<String, Value>, RuleError> {
+    map["zones"][zone]["nodes"].as_object()
+        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))
+}
+
 pub(super) fn start_battle_at_node(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
@@ -152,68 +157,30 @@ pub(super) fn start_battle_at_node(
     if !pending.is_empty() {
         return Err(RuleError::bad_request("当前还有未处理的事件"));
     }
-    let zone = player
-        .get("cursor")
-        .and_then(|cursor| cursor.get("zone"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if zone <= 0 {
-        return Err(RuleError::bad_request("当前不在地图层"));
-    }
+    let zone = player["cursor"]["zone"].as_i64()
+        .filter(|&zone| zone > 0)
+        .ok_or_else(|| RuleError::bad_request("当前不在地图层"))?;
     let (Some(x), Some(y)) = (
         to.get("x").and_then(Value::as_i64),
         to.get("y").and_then(Value::as_i64),
     ) else {
         return Err(RuleError::bad_request("目标坐标不完整"));
     };
-    let Some(mut map) = state.get(&["rlv2", "current", "map"]) else {
-        return Err(RuleError::bad_request("当前没有地图"));
-    };
+    let mut current = common::require_current(state)?;
+    let mut map = current.get("map").cloned()
+        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
     let zone_key = zone.to_string();
-    let node_index = {
-        let nodes = map
-            .get("zones")
-            .and_then(|zones| zones.get(&zone_key))
-            .and_then(|z| z.get("nodes"))
-            .and_then(Value::as_object)
-            .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
-        nodes
-            .iter()
-            .find(|(_, node)| {
-                node.get("pos")
-                    .and_then(|pos| pos.get("x"))
-                    .and_then(Value::as_i64)
-                    == Some(x)
-                    && node
-                        .get("pos")
-                        .and_then(|pos| pos.get("y"))
-                        .and_then(Value::as_i64)
-                        == Some(y)
-            })
-            .map(|(index, _)| index.clone())
-            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?
-    };
-    let (public_type, public_stage, visibility) = {
-        let node = map
-            .get("zones")
-            .and_then(|zones| zones.get(&zone_key))
-            .and_then(|z| z.get("nodes"))
-            .and_then(|nodes| nodes.get(&node_index))
-            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
-        (
-            node.get("type").and_then(Value::as_i64).unwrap_or(0),
-            node.get("stage")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            node.get("visibility").and_then(Value::as_i64),
-        )
-    };
-    // 迷雾节点（type=256）以服务端私有 shadow 的真实类型/关卡为准，不信任公开字段。
-    let truth = truth_node(state, &zone_key, &node_index);
-    let (node_type, truth_stage) = match &truth {
-        Some((ty, stage)) => (*ty, stage.clone()),
-        None => (public_type, None),
-    };
+    let nodes = zone_nodes(&map, &zone_key)?;
+    let (node_index, node) = nodes.iter()
+        .find(|(_, node)| node_position_is(node, x, y))
+        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+    let node_index = node_index.clone();
+    let public_type = node["type"].as_i64().unwrap_or(0);
+    let public_stage = node["stage"].as_str().map(str::to_owned);
+    let visibility = node["visibility"].as_i64();
+    // 迷雾节点只公开遮罩，真实类型和关卡保存在服务端。
+    let (node_type, truth_stage) = truth_node(state, &zone_key, &node_index)
+        .unwrap_or((public_type, None));
     let is_battle = node_type & 0b111 != 0
         || public_type & 0b111 != 0
         || (!matches!(theme.as_str(), "rogue_4" | "rogue_5")
@@ -224,11 +191,7 @@ pub(super) fn start_battle_at_node(
         return Err(RuleError::bad_request("目标节点不是战斗节点"));
     }
     let detail = common::theme_detail(pkg, &theme)?;
-    let stage_zone = if map
-        .pointer(&format!("/zones/{zone_key}/type"))
-        .and_then(Value::as_str)
-        == Some("SP")
-    {
+    let stage_zone = if map["zones"][&zone_key]["type"] == "SP" {
         super::portal::sky_origin_zone(state)
             .or_else(|| {
                 crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone_key])
@@ -238,9 +201,6 @@ pub(super) fn start_battle_at_node(
     } else {
         zone
     };
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
     let story_stage = if theme == "rogue_2" && node_type == 4 && (5..=6).contains(&zone) {
         Some(super::caerula_story::boss_stage(&current, zone)
             .ok_or_else(|| RuleError::bad_request("尚未解锁该层结局关卡"))?.to_owned())
@@ -271,21 +231,11 @@ pub(super) fn start_battle_at_node(
         }
     };
     // 邻接校验与锁路扣费（1703：key 边扣 vision，不扣 consumable）。
-    let from = player
-        .get("cursor")
-        .and_then(|cursor| cursor.get("position"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let nodes_ref = map
-        .get("zones")
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|z| z.get("nodes"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
-    let entry_x = nodes_ref.values().filter_map(node_pos_x).min().unwrap_or(0);
+    let from = &player["cursor"]["position"];
+    let entry_x = nodes.values().filter_map(node_pos_x).fold(x, i64::min);
     let sky_zone = super::portal::is_sky_zone(&current, zone);
     let key_edge = !sky_zone && check_reachable(
-        nodes_ref, &from, x, y, entry_x, super::exploration::copper_vertical(pkg, &current),
+        nodes, from, x, y, entry_x, super::exploration::copper_vertical(pkg, &current),
     )?;
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::check_move(&current)?;
@@ -582,24 +532,10 @@ fn start_queued_battle_inner(
         .get(&["rlv2", "current", "map"])
         .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
     let zone_key = zone.to_string();
-    let nodes = map
-        .get("zones")
-        .and_then(|zones| zones.get(&zone_key))
-        .and_then(|zone| zone.get("nodes"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
-    let (node_index, node_stage) = nodes
+    let (node_index, node_stage) = zone_nodes(&map, &zone_key)?
         .iter()
         .find(|(_, node)| {
-            node.get("pos")
-                .and_then(|pos| pos.get("x"))
-                .and_then(Value::as_i64)
-                == Some(x)
-                && node
-                    .get("pos")
-                    .and_then(|pos| pos.get("y"))
-                    .and_then(Value::as_i64)
-                    == Some(y)
+            node_position_is(node, x, y)
                 && (story_battle
                     || (theme == super::sami_story::THEME
                         && node["stage"].as_str().is_some_and(|stage| {

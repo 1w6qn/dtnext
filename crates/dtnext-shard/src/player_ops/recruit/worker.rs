@@ -83,14 +83,8 @@ impl ShardWorker {
                 "finishNormalGacha"
             );
             let char_get = serde_json::to_vec(&Self::char_get_json(&outcome.char_get))?;
-            let push_message = if outcome.finished_medals.is_empty() {
-                b"[]".to_vec()
-            } else {
-                serde_json::to_vec(&serde_json::json!([{
-                    "path": "medalFinish",
-                    "payload": { "idList": outcome.finished_medals },
-                }]))?
-            };
+            let medals = crate::activities::push::medal_finish(&outcome.finished_medals);
+            let push_message = serde_json::to_vec(medals.as_slice())?;
             let part = player.take_delta_part();
             Ok(ShardReply::plain(response::finish_normal_gacha_body(
                 0,

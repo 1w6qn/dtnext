@@ -1,9 +1,8 @@
-use serde_json::to_vec as encode;
 use dtnext_rules::autochess_verify1;
 use serde_json::{Value, json};
 
 use super::{
-    ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, random_battle_id, response,
+    ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, random_battle_id,
 };
 
 impl ShardWorker {
@@ -98,41 +97,11 @@ impl ShardWorker {
         now: i64,
         milestone_id: Option<&str>,
     ) -> ShardResult {
-        self.commit_event_request(
-            uid,
-            now,
-            persist::OP_AUTOCHESS_VERIFY1,
+        self.commit_package_request(
+            uid, now, persist::OP_AUTOCHESS_VERIFY1, "卫戍协议内容包不可用",
             |player, package| {
-                let package =
-                    package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
-                let out = autochess_verify1::claim_milestones(
-                    &mut player.player,
-                    package,
-                    now,
-                    milestone_id,
-                )?;
-                let push = (!out.medals.is_empty())
-                    .then(|| {
-                        encode(&[json!({"path":"medalFinish","payload":{"idList":out.medals}})])
-                    })
-                    .transpose()?;
-                let items = encode(&out.items)?;
-                let delta = player.take_delta_part();
-                let body = if milestone_id.is_some() {
-                    response::activity_reward_milestone_body(
-                        &items,
-                        push.as_deref(),
-                        delta.as_bytes(),
-                    )
-                } else {
-                    response::activity_reward_all_milestone_body(
-                        &encode(&out.milestones)?,
-                        &items,
-                        push.as_deref(),
-                        delta.as_bytes(),
-                    )
-                };
-                Ok(ShardReply::plain(body))
+                let claim = autochess_verify1::claim_milestones(&mut player.player, package, now, milestone_id)?;
+                player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &claim.medals)
             },
         )
     }

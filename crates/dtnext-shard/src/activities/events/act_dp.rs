@@ -1,3 +1,4 @@
+use crate::activities::push;
 use crate::player_ops::activity::ActDpCommand;
 use dtnext_rules::act_dp;
 use serde_json::{json, to_vec};
@@ -66,22 +67,13 @@ impl ShardWorker {
                         },
                     )?;
                     let unlocked = to_vec(&outcome.unlocked_stages)?;
-                    let mut push = Vec::new();
-                    if !outcome.stickers.is_empty() {
-                        push.push(json!({
-                            "path": "act1dpGainSticker",
-                            "payload": {"actId": outcome.activity_id, "stickers": outcome.stickers},
-                        }));
-                    }
-                    if !outcome.medals.is_empty() {
-                        push.push(json!({
-                            "path": "medalFinish",
-                            "payload": {"idList": outcome.medals},
-                        }));
-                    }
-                    let push = (!push.is_empty())
-                        .then(|| to_vec(&push))
-                        .transpose()?;
+                    let sticker = (!outcome.stickers.is_empty()).then(|| json!({
+                        "path": "act1dpGainSticker",
+                        "payload": {"actId": outcome.activity_id, "stickers": outcome.stickers},
+                    }));
+                    let push = push::append_encoded(
+                        None, sticker.into_iter().chain(push::medal_finish(&outcome.medals)),
+                    )?;
                     response::act_dp_battle_finish_body(
                         i64::from(!outcome.accepted),
                         0,

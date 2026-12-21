@@ -1,6 +1,7 @@
 use crate::player_ops::interlock::InterlockCommand;
 use dtnext_rules::{interlock, StandardBattleFinishOutcome};
-use serde_json::{json, to_vec};
+use serde_json::to_vec;
+use crate::activities::push;
 
 use super::{persist, random_battle_id, response};
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
@@ -132,16 +133,10 @@ fn finish_reply(
     final_trial: bool,
 ) -> Result<Vec<u8>, ShardError> {
     let fields = crate::combat::FinishFields::encode(&outcome)?;
-    let mut push = ShardWorker::equipment_mission_push(&outcome.equip_missions);
-    if !outcome.medals.is_empty() {
-        let mut messages: Vec<serde_json::Value> = push
-            .as_deref()
-            .map(dtnext_json::from_slice)
-            .transpose()?
-            .unwrap_or_default();
-        messages.push(json!({"path": "medalFinish", "payload": {"idList": outcome.medals}}));
-        push = Some(to_vec(&messages)?);
-    }
+    let push = push::append_encoded(
+        ShardWorker::equipment_mission_push(&outcome.equip_missions),
+        push::medal_finish(&outcome.medals),
+    )?;
     let delta = player.take_delta_part();
     if final_trial {
         let drops = to_vec(&outcome.interlock.stages)?;

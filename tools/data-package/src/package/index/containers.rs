@@ -2,22 +2,15 @@ use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, st
 use dtnext_data::schema::{
     game_data_consts_slot_shift, is_inline_damage_type_dictionary, GAME_DATA_CONSTS_CLASS,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-pub use dtnext_data::schema::FieldSpec as Field;
+use crate::tables::TableSchema;
+use dtnext_data::schema::FieldSpec as Field;
 
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct Schema {
-    pub root: String,
-    pub tables: HashMap<String, Vec<Field>>,
-    #[serde(default)]
-    pub enums: HashMap<String, BTreeMap<String, i64>>,
-}
-
-impl Schema {
+impl TableSchema {
     pub(super) fn resolve_game_data_consts_layout(&mut self, fbo: &[u8]) {
         if self.root != GAME_DATA_CONSTS_CLASS {
             return;
@@ -34,7 +27,7 @@ impl Schema {
     }
 }
 
-pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
+pub fn load_schemas(dir: &Path) -> Result<BTreeMap<String, TableSchema>> {
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in
         std::fs::read_dir(dir).with_context(|| format!("read schema dir {}", dir.display()))?
@@ -46,14 +39,14 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
     }
     paths.sort();
 
-    let mut out = HashMap::new();
+    let mut out = BTreeMap::new();
     for path in paths {
         let name = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .with_context(|| format!("invalid schema file name {}", path.display()))?;
         let bytes = std::fs::read(&path).with_context(|| format!("read schema {}", path.display()))?;
-        let schema: Schema = dtnext_json::from_slice(&bytes)
+        let schema: TableSchema = dtnext_json::from_slice(&bytes)
             .with_context(|| format!("parse schema {}", path.display()))?;
         for (class, fields) in &schema.tables {
             for field in fields {
@@ -67,16 +60,12 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
 
 /// 同名类或枚举可能跨表冲突，按 schema 文件名排序后取首份定义。
 pub fn write_schema_json(
-    schemas: &HashMap<String, Schema>,
+    schemas: &BTreeMap<String, TableSchema>,
     out_path: &Path,
 ) -> Result<(usize, usize)> {
-    let mut names: Vec<&String> = schemas.keys().collect();
-    names.sort();
-
     let mut classes: BTreeMap<&str, &Vec<Field>> = BTreeMap::new();
     let mut enums: BTreeMap<&str, &BTreeMap<String, i64>> = BTreeMap::new();
-    for name in names {
-        let schema = &schemas[name];
+    for schema in schemas.values() {
         for (class, fields) in &schema.tables {
             classes.entry(class.as_str()).or_insert(fields);
         }
@@ -101,9 +90,25 @@ fn index_string(buf: &[u8], offset: usize) -> Option<String> {
     Some(String::from_utf8_lossy(string_bytes(buf, offset)?).into_owned())
 }
 
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum KeyKind {
+    U32 = 0,
+    Utf8 = 1,
+}
+
+impl KeyKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::U32 => "u32",
+            Self::Utf8 => "utf8",
+        }
+    }
+}
+
 pub struct Container {
     pub field: String,
-    pub key_kind: &'static str, // "utf8" | "u32"
+    pub key_kind: KeyKind,
     pub value_type: String,
     /// 值表或记录表相对 FBO 起点的绝对字节偏移。
     pub record_offsets: Vec<u32>,
@@ -124,12 +129,12 @@ fn key_from_record(buf: &[u8], record_pos: usize, candidates: &[&Field]) -> Opti
     })
 }
 
-pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
-    let root_pos = root_table(fbo).ok_or_else(|| anyhow::anyhow!("invalid FBO root table"))?;
+pub fn build_containers(fbo: &[u8], schema: &TableSchema) -> Result<Vec<Container>> {
+    let root_pos = root_table(fbo).context("invalid FBO root table")?;
     let root_fields = schema
         .tables
         .get(&schema.root)
-        .ok_or_else(|| anyhow::anyhow!("schema root {} not found", schema.root))?;
+        .with_context(|| format!("schema root {} not found", schema.root))?;
 
     let mut out = Vec::new();
     for field in root_fields {
@@ -152,17 +157,21 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         ensure!(len <= (fbo.len() - base) / 4, "truncated vector {}", field.name);
 
         let mut records = Vec::new();
-        let mut key_kind = "utf8";
         let fields = schema.tables.get(ty)
             .with_context(|| format!("{} references missing schema class {ty}", field.name))?;
-        let (dict_fields, candidates) = if is_dict {
+        let (dict_fields, key_kind, candidates) = if is_dict {
             let key = fields.iter().find(|f| f.name == "Key")
                 .with_context(|| format!("{ty} has no Key"))?;
             let value = fields.iter().find(|f| f.name == "Value")
                 .with_context(|| format!("{ty} has no Value"))?;
-            (Some((key, value)), Vec::new())
+            let kind = match key.ty.as_str() {
+                "string" => KeyKind::Utf8,
+                "int" | "enum" => KeyKind::U32,
+                _ => continue,
+            };
+            (Some((key, value)), kind, Vec::new())
         } else {
-            (None, record_key_fields(fields))
+            (None, KeyKind::Utf8, record_key_fields(fields))
         };
 
         for i in 0..len {
@@ -173,19 +182,11 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 let Some(key_off) = field_pos(fbo, elem_pos, kf.slot) else {
                     continue;
                 };
-                let key_bytes = match kf.ty.as_str() {
-                    "string" => match index_string(fbo, key_off) {
-                        Some(s) => s.into_bytes(),
-                        None => continue,
-                    },
-                    "int" | "enum" => {
-                        key_kind = "u32";
-                        match read_int(fbo, key_off, 4) {
-                            Some(v) => v.to_string().into_bytes(),
-                            None => continue,
-                        }
-                    }
-                    _ => continue,
+                let Some(key) = (match key_kind {
+                    KeyKind::Utf8 => index_string(fbo, key_off),
+                    KeyKind::U32 => read_int(fbo, key_off, 4).map(|n| n.to_string()),
+                }) else {
+                    continue;
                 };
                 let Some(value_off) = field_pos(fbo, elem_pos, vf.slot) else {
                     continue;
@@ -193,7 +194,7 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 let Some(record_pos) = read_table(fbo, value_off) else {
                     continue;
                 };
-                records.push((key_bytes, record_pos as u32));
+                records.push((key.into_bytes(), record_pos as u32));
             } else {
                 let Some(key) = key_from_record(fbo, elem_pos, &candidates) else {
                     continue;
@@ -216,14 +217,13 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
     Ok(out)
 }
 
-pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<usize> {
-    let key_kind = if container.key_kind == "u32" { 0 } else { 1 };
+pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<()> {
     let bytes = dtnext_data::index::encode_index(
         &container.keys,
         &container.record_offsets,
-        key_kind,
+        container.key_kind as u8,
         fbo_len as u64,
     )?;
     std::fs::write(out_path, bytes)?;
-    Ok(container.keys.len())
+    Ok(())
 }

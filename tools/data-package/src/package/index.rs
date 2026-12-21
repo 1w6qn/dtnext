@@ -3,36 +3,25 @@ mod containers;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use dtnext_data::manifest::{PackageIndex, PackageManifest};
 
 use crate::update;
 
-enum FboIndexes {
-    Built(usize),
-    MissingSchema,
-    Failed(anyhow::Error),
-}
-
+#[derive(Default)]
 pub(crate) struct IndexReport {
-    tables: Vec<(String, FboIndexes)>,
+    built: usize,
+    indexed: usize,
+    first_error: Option<anyhow::Error>,
 }
 
 impl IndexReport {
+    // 独立索引命令保留可用表，发布候选包时要求所有 FBO 成功。
     pub(crate) fn require_complete(self) -> Result<()> {
-        let mut containers = 0;
-        for (name, result) in self.tables {
-            match result {
-                FboIndexes::Built(count) => containers += count,
-                FboIndexes::MissingSchema => bail!("missing schema for {name}"),
-                FboIndexes::Failed(error) => {
-                    return Err(error).with_context(|| format!("invalid indexes for {name}"));
-                }
-            }
+        if let Some(error) = self.first_error {
+            return Err(error);
         }
-        if containers == 0 {
-            bail!("no package indexes generated");
-        }
+        ensure!(self.indexed > 0, "no package indexes generated");
         Ok(())
     }
 }
@@ -42,16 +31,13 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
     let mut schemas = containers::load_schemas(schemas_dir)?;
     fs::create_dir_all(package.join("index"))?;
 
-    let mut report = IndexReport { tables: Vec::new() };
+    let mut report = IndexReport::default();
     for table in manifest.tables.iter_mut().filter(|t| t.encoding() == "fbo") {
         let name = &table.name;
-        let schema = match schemas.get_mut(name) {
-            Some(s) => s,
-            None => {
-                dtnext_log::diagnostic!("{name}: no schema, skipped");
-                report.tables.push((name.clone(), FboIndexes::MissingSchema));
-                continue;
-            }
+        let Some(schema) = schemas.get_mut(name) else {
+            dtnext_log::diagnostic!("{name}: no schema, skipped");
+            report.first_error.get_or_insert_with(|| anyhow!("missing schema for {name}"));
+            continue;
         };
         let fbo = fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
         if name == "gamedata_const" {
@@ -61,7 +47,9 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
             Ok(c) => c,
             Err(err) => {
                 dtnext_log::diagnostic!("{name}: index build failed: {err:#}");
-                report.tables.push((name.clone(), FboIndexes::Failed(err)));
+                report.first_error.get_or_insert_with(|| {
+                    err.context(format!("invalid indexes for {name}"))
+                });
                 continue;
             }
         };
@@ -73,21 +61,22 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
                 continue;
             }
             let file = format!("index/{}.{}.idx", name, container.field);
-            let count = containers::write_index(&container, fbo_len, &package.join(&file))?;
+            containers::write_index(&container, fbo_len, &package.join(&file))?;
             let extra = table.indexes.iter_mut().flatten()
                 .find(|previous| previous.field == container.field)
                 .map(|previous| std::mem::take(&mut previous.extra))
                 .unwrap_or_default();
             indexes.push(PackageIndex {
                 field: container.field,
-                key_kind: Some(container.key_kind.to_owned()),
+                key_kind: Some(container.key_kind.name().to_owned()),
                 value_type: container.value_type,
-                count: Some(count),
+                count: Some(container.keys.len()),
                 file,
                 extra,
             });
         }
-        report.tables.push((name.clone(), FboIndexes::Built(indexes.len())));
+        report.built += 1;
+        report.indexed += usize::from(!indexes.is_empty());
         table.indexes = (!indexes.is_empty()).then_some(indexes);
     }
 
@@ -109,15 +98,10 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
     let mut indexed = serde_json::to_value(&manifest)?;
     indexed.sort_all_objects();
     update::write_atomic(&package.join("manifest.json"), &serde_json::to_vec_pretty(&indexed)?)?;
-    let built = report.tables.iter().filter_map(|(_, result)| match result {
-        FboIndexes::Built(count) => Some(*count),
-        _ => None,
-    });
-    let skipped = manifest.tables.len() - built.clone().count();
-    let tables_indexed = built.filter(|count| *count > 0).count();
+    let skipped = manifest.tables.len() - report.built;
     dtnext_log::diagnostic!(
         "indexed: tables={} containers={} entries={} skipped={} schema_classes={} schema_enums={}",
-        tables_indexed, containers_total, entries_total, skipped, classes, enums
+        report.indexed, containers_total, entries_total, skipped, classes, enums
     );
     Ok(report)
 }

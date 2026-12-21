@@ -1,4 +1,4 @@
-//! Read installed AVG TextAssets without opening the client or writing to the installation.
+//! 只读本机安装的 AVG 文本，不启动客户端。
 
 mod catalogue;
 mod rift_orders;
@@ -230,7 +230,6 @@ impl Inventory {
             bytes.len() as u64 == bundle.length,
             "资源文件大小已变化，请重新载入目录"
         );
-        // Anonymous table, level and AVG bundles share the same container; only valid AVG text is shown.
         dtnext_unityfs::extract_text_assets(&bytes)
     }
 
@@ -267,11 +266,11 @@ fn category(id: &str) -> &'static str {
     }
 }
 
-fn script(asset: &dtnext_unityfs::TextAsset) -> Option<&str> {
+fn story_text(asset: dtnext_unityfs::TextAsset) -> Option<(String, String)> {
     if !valid_id(&asset.name) || asset.script.len() > MAX_STORY {
         return None;
     }
-    let text = std::str::from_utf8(&asset.script).ok()?;
+    let text = String::from_utf8(asset.script).ok()?;
     let meaningful = text.trim_start_matches('\u{feff}').trim_start();
     let structured = meaningful.starts_with('[')
         && meaningful.lines().take(12).any(|line| {
@@ -300,7 +299,7 @@ fn script(asset: &dtnext_unityfs::TextAsset) -> Option<&str> {
         && !text
             .chars()
             .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t')))
-    .then_some(text)
+    .then_some((asset.name, text))
 }
 
 fn cue_key(cue: &str) -> String {
@@ -485,18 +484,16 @@ pub(crate) fn run(command: Command) -> Result<()> {
                             if review.observe(&mut asset) {
                                 continue;
                             }
-                            let Some(text) = script(&asset) else { continue };
-                            let hash = sha256(&asset.script);
-                            stories
-                                .entry((asset.name.clone(), hash.clone()))
-                                .or_insert_with(|| Story {
-                                    id: asset.name.clone(),
-                                    title: header_title(text).unwrap_or(&asset.name).to_owned(),
-                                    category: category(&asset.name),
-                                    bundle: name,
-                                    bytes: asset.script.len(),
-                                    sha256: hash,
-                                });
+                            let Some((id, text)) = story_text(asset) else { continue };
+                            let hash = sha256(text.as_bytes());
+                            stories.entry((id.clone(), hash.clone())).or_insert_with(|| Story {
+                                title: header_title(&text).unwrap_or(&id).to_owned(),
+                                category: category(&id),
+                                id,
+                                bundle: name,
+                                bytes: text.len(),
+                                sha256: hash,
+                            });
                         }
                     }
                     Err(_) => unreadable_bundles += 1,
@@ -565,16 +562,16 @@ pub(crate) fn run(command: Command) -> Result<()> {
                     if (need_titles && review.observe(&mut asset))
                         || !selected
                         || !asset.name.eq_ignore_ascii_case(id)
-                        || script(&asset).is_none()
                     {
                         continue;
                     }
-                    let hash = sha256(&asset.script);
+                    let Some((name, source)) = story_text(asset) else { continue };
+                    let hash = sha256(source.as_bytes());
                     if expected
                         .as_ref()
                         .is_none_or(|wanted| wanted.eq_ignore_ascii_case(&hash))
                     {
-                        matches.entry((asset.name.clone(), hash)).or_insert(asset);
+                        matches.entry((name, hash)).or_insert(source);
                     }
                 }
             }
@@ -586,15 +583,15 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 matches.len() <= 1,
                 "存在多份同名剧情，请从目录选择对应的 --bundle 和 --sha256"
             );
-            let Some(((_, hash), asset)) = matches.into_iter().next() else {
+            let Some(((name, hash), source)) = matches.into_iter().next() else {
                 if expected.is_some() {
                     bail!("所选剧情已变化或不再可用，请刷新目录");
                 }
                 bail!("本机资源找不到剧情 {id}，请从目录选择或更新游戏资源");
             };
-            let source = script(&asset).expect("verified AVG");
+            let source = source.as_str();
             if rift_revisits {
-                return print_json(&rift_orders::projection(&asset.name, source)?);
+                return print_json(&rift_orders::projection(&name, source)?);
             }
             let rendered;
             let view = if raw {
@@ -613,13 +610,13 @@ pub(crate) fn run(command: Command) -> Result<()> {
             } else {
                 let titles = review.titles();
                 let title = titles
-                    .get(&asset.name.to_ascii_lowercase())
+                    .get(&name.to_ascii_lowercase())
                     .and_then(Option::as_deref)
                     .or_else(|| header_title(source))
-                    .unwrap_or(&asset.name);
+                    .unwrap_or(&name);
                 let current_source = source_id.unwrap_or_else(|| inventory.source_id());
                 print_json(
-                    &json!({"id":asset.name,"title":title,"sha256":hash,"sourceId":current_source,"category":category(&asset.name),"text":view,"raw":raw,"versionId":inventory.version_id}),
+                    &json!({"id":name,"title":title,"sha256":hash,"sourceId":current_source,"category":category(&name),"text":view,"raw":raw,"versionId":inventory.version_id}),
                 )
             }
         }

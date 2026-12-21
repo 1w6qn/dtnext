@@ -6,131 +6,103 @@ use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request, send_to_shard, service_unavailable};
 use crate::state::ServerState;
 
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessBattleStartRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "battleStart",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn battle_finish(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessBattleFinishRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args =
-        json!({"actId": request.act_id, "data": request.data, "battleData": request.battle_data});
-    player
-        .execute(AutoChessVerify1 {
-            action: "battleFinish",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn remove_chess_pool_char(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessRemoveChessPoolCharRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "chessId": request.chess_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "removeChessPoolChar",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_chess_pool_deploy(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessSetChessPoolDeployRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "chessPool": request.chess_pool});
-    player
-        .execute(AutoChessVerify1 {
-            action: "setChessPoolDeploy",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn set_chess_pool_diy_char(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessSetChessPoolDiyCharRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "diyChessPool": request.diy_chess_pool});
-    player
-        .execute(AutoChessVerify1 {
-            action: "setChessPoolDiyChar",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn choose_band(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessChooseBandRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "bandId": request.band_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "chooseBand",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn settle_game(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessSettleGameRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "quiteBattle": request.quite_battle});
-    player
-        .execute(AutoChessVerify1 {
-            action: "settleGame",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn start_game(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessStartGameRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "modeId": request.mode_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "startGame",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn sync_chess_pool(
-    ctx: PostContext<'_>,
-    request: request::Act1VAutoChessSyncChessPoolRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "syncChessPool",
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    battle_start(r: request::Act1VAutoChessBattleStartRequest) => AutoChessVerify1 {
+        action: "battleStart",
+        args: json!({"actId": r.act_id}),
+    };
+    battle_finish(r: request::Act1VAutoChessBattleFinishRequest) => AutoChessVerify1 {
+        action: "battleFinish",
+        args: json!({"actId": r.act_id, "data": r.data, "battleData": r.battle_data}),
+    };
+    remove_chess_pool_char(r: request::Act1VAutoChessRemoveChessPoolCharRequest) => AutoChessVerify1 {
+        action: "removeChessPoolChar",
+        args: json!({"actId": r.act_id, "chessId": r.chess_id}),
+    };
+    set_chess_pool_deploy(r: request::Act1VAutoChessSetChessPoolDeployRequest) => AutoChessVerify1 {
+        action: "setChessPoolDeploy",
+        args: json!({"actId": r.act_id, "chessPool": r.chess_pool}),
+    };
+    set_chess_pool_diy_char(r: request::Act1VAutoChessSetChessPoolDiyCharRequest) => AutoChessVerify1 {
+        action: "setChessPoolDiyChar",
+        args: json!({"actId": r.act_id, "diyChessPool": r.diy_chess_pool}),
+    };
+    choose_band(r: request::Act1VAutoChessChooseBandRequest) => AutoChessVerify1 {
+        action: "chooseBand",
+        args: json!({"actId": r.act_id, "bandId": r.band_id}),
+    };
+    settle_game(r: request::Act1VAutoChessSettleGameRequest) => AutoChessVerify1 {
+        action: "settleGame",
+        args: json!({"actId": r.act_id, "quiteBattle": r.quite_battle}),
+    };
+    start_game(r: request::Act1VAutoChessStartGameRequest) => AutoChessVerify1 {
+        action: "startGame",
+        args: json!({"actId": r.act_id, "modeId": r.mode_id}),
+    };
+    sync_chess_pool(r: request::Act1VAutoChessSyncChessPoolRequest) => AutoChessVerify1 {
+        action: "syncChessPool",
+        args: json!({"actId": r.act_id}),
+    };
+    choose_talent(r: request::AutoChessChooseTalentRequest) => AutoChessVerify1 {
+        action: "chooseTalent",
+        args: json!({"actId": r.act_id, "effectId": r.effect_id}),
+    };
+    buy(r: request::AutoChessBuyRequest) => AutoChessVerify1 {
+        action: "buy",
+        args: json!({
+            "actId": r.act_id,
+            "storeSlotType": r.store_slot_type,
+            "slotId": r.slot_id,
+            "gameInfo": r.game_info
+        }),
+    };
+    sale(r: request::AutoChessSaleRequest) => AutoChessVerify1 {
+        action: "sale",
+        args: json!({"actId": r.act_id, "instId": r.inst_id}),
+    };
+    freeze_store(r: request::AutoChessFreezeStoreRequest) => AutoChessVerify1 {
+        action: "freezeStore",
+        args: json!({"actId": r.act_id, "opt": r.opt}),
+    };
+    refresh_store(r: request::AutoChessRefreshStoreRequest) => AutoChessVerify1 {
+        action: "refreshStore",
+        args: json!({"actId": r.act_id}),
+    };
+    update_store(r: request::AutoChessUpdateStoreRequest) => AutoChessVerify1 {
+        action: "updateStore",
+        args: json!({"actId": r.act_id}),
+    };
+    wear_equipment(r: request::AutoChessWearEquipmentRequest) => AutoChessVerify1 {
+        action: "wearEquipment",
+        args: json!({
+            "actId": r.act_id,
+            "charInst": r.char_inst,
+            "equipInst": r.equip_inst,
+            "unloadInst": r.unload_inst,
+            "changeEquip": r.change_equip
+        }),
+    };
+    use_spell(r: request::AutoChessUseSpellRequest) => AutoChessVerify1 {
+        action: "useSpell",
+        args: json!({
+            "actId": r.act_id,
+            "instId": r.inst_id,
+            "charChessInsts": r.char_chess_insts,
+            "gameInfo": r.game_info
+        }),
+    };
+    round_battle_start(r: request::AutoChessRoundBattleStartRequest) => AutoChessVerify1 {
+        action: "roundBattleStart",
+        args: json!({
+            "actId": r.act_id,
+            "dispatchCharChess": r.dispatch_char_chess,
+            "gameInfo": r.game_info
+        }),
+    };
+    round_battle_finish(r: request::AutoChessRoundBattleFinishRequest) => AutoChessVerify1 {
+        action: "roundBattleFinish",
+        args: json!({"actId": r.act_id, "data": r.data}),
+    };
 }
 
 pub(crate) async fn get_friend_char_assist_list(
@@ -138,14 +110,11 @@ pub(crate) async fn get_friend_char_assist_list(
     request: request::Act1VAutoChessGetFriendAssistListRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let now = player.now;
-    let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
     if request.char_id.is_empty() {
         return bad_request();
     }
     let mut args = json!({"actId": request.act_id, "charId": request.char_id});
-    match assist_list(state, uid, now, &args).await {
+    match assist_list(&ctx.state, player.uid, player.now, &args).await {
         Ok(entries) => args["assistList"] = Value::Array(entries),
         Err(response) => return response,
     }
@@ -179,164 +148,19 @@ pub(crate) async fn set_chess_pool_assist(
     }) else {
         return bad_request();
     };
-    let lookup = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id});
-    let mut candidate = match assist_candidate(state, lender, now, &lookup).await {
+    let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id});
+    let mut candidate = match assist_candidate(state, lender, now, &args).await {
         Ok(candidate) if candidate["slot"]["assistInfo"].is_object() => candidate,
         Ok(_) => return bad_request(),
         Err(response) => return response,
     };
     let mut slot = candidate["slot"].take();
     slot["assistInfo"]["alias"] = Value::String(alias);
-    let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id,
-            "assistUid": lender});
+    args["assistUid"] = Value::String(request.assist_uid);
     args["assistSlot"] = slot;
     player
         .execute(AutoChessVerify1 {
             action: "setChessPoolAssist",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn choose_talent(
-    ctx: PostContext<'_>,
-    request: request::AutoChessChooseTalentRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "effectId": request.effect_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "chooseTalent",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn buy(
-    ctx: PostContext<'_>,
-    request: request::AutoChessBuyRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "storeSlotType": request.store_slot_type,
-            "slotId": request.slot_id, "gameInfo": request.game_info});
-    player
-        .execute(AutoChessVerify1 {
-            action: "buy",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn sale(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSaleRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "instId": request.inst_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "sale",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn freeze_store(
-    ctx: PostContext<'_>,
-    request: request::AutoChessFreezeStoreRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "opt": request.opt});
-    player
-        .execute(AutoChessVerify1 {
-            action: "freezeStore",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn refresh_store(
-    ctx: PostContext<'_>,
-    request: request::AutoChessRefreshStoreRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "refreshStore",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn update_store(
-    ctx: PostContext<'_>,
-    request: request::AutoChessUpdateStoreRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id});
-    player
-        .execute(AutoChessVerify1 {
-            action: "updateStore",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn wear_equipment(
-    ctx: PostContext<'_>,
-    request: request::AutoChessWearEquipmentRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "charInst": request.char_inst, "equipInst": request.equip_inst,
-            "unloadInst": request.unload_inst, "changeEquip": request.change_equip});
-    player
-        .execute(AutoChessVerify1 {
-            action: "wearEquipment",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn use_spell(
-    ctx: PostContext<'_>,
-    request: request::AutoChessUseSpellRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "instId": request.inst_id,
-            "charChessInsts": request.char_chess_insts, "gameInfo": request.game_info});
-    player
-        .execute(AutoChessVerify1 {
-            action: "useSpell",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn round_battle_start(
-    ctx: PostContext<'_>,
-    request: request::AutoChessRoundBattleStartRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "dispatchCharChess": request.dispatch_char_chess,
-            "gameInfo": request.game_info});
-    player
-        .execute(AutoChessVerify1 {
-            action: "roundBattleStart",
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn round_battle_finish(
-    ctx: PostContext<'_>,
-    request: request::AutoChessRoundBattleFinishRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"actId": request.act_id, "data": request.data});
-    player
-        .execute(AutoChessVerify1 {
-            action: "roundBattleFinish",
             args,
         })
         .await

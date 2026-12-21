@@ -1264,7 +1264,7 @@ fn buy_shop_good(
     if theme == "rogue_6" && kind == "SCRAP" {
         pushes.extend(super::scrap::gain(state, pkg, current, &item_id, now)?);
     } else if is_ticket {
-        let index = add_recruit_ticket_entry(current, &item_id, now);
+        let index = add_recruit_ticket_entry(current, &item_id, now, super::recruit::TicketSource::Shop)?;
         ticket_indexes.push(index);
     } else if kind == "EXPLORE_TOOL" {
         add_explore_tool(current, &item_id, 1, now);

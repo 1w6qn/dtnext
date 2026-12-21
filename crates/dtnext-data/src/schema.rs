@@ -54,6 +54,13 @@ pub struct SchemaField {
     pub class: Option<String>,
 }
 
+impl SchemaField {
+    fn new(name: String, ty: String, slot: usize) -> Self {
+        let (kind, class) = parse_kind(&ty);
+        Self { name, ty, slot, kind, class }
+    }
+}
+
 #[derive(Debug)]
 pub struct ClassDef {
     pub name: String,
@@ -98,7 +105,7 @@ pub struct Schema {
     enums: HashMap<String, EnumDef>,
 }
 
-/// Embedded overlay for medal tables with the expanded 2.8.01 layout.
+/// 2.8.01 勋章表扩展后的字段布局。
 const MEDAL_LAYOUT_OVERLAY: &[(&str, &[(&str, &str, usize)])] = &[
     ("clz_Torappu_MedalData", &[
         ("MedalList", "vec:clz_Torappu_MedalPerData", 4),
@@ -290,38 +297,34 @@ impl Schema {
         if doc.version != 1 {
             bail!("unsupported schema version {}", doc.version);
         }
-        let mut classes = HashMap::with_capacity(doc.classes.len());
-        for (name, fields) in doc.classes {
-            let mut list = Vec::with_capacity(fields.len());
-            for field in fields {
-                field.validate(&name)?;
-                let (kind, class) = parse_kind(&field.ty);
-                list.push(SchemaField {
-                    name: field.name,
-                    ty: field.ty,
-                    slot: field.slot,
-                    kind,
-                    class,
-                });
-            }
-            let class = ClassDef::new(&name, list);
-            classes.insert(name, class);
-        }
-
-        let mut enums = HashMap::with_capacity(doc.enums.len());
+        let mut schema = Self::from_classes(doc.classes)?;
+        schema.enums.reserve(doc.enums.len());
         for (name, members) in doc.enums {
             let mut by_value = HashMap::with_capacity(members.len());
             for (member, value) in members {
                 let v = value.as_i64().with_context(|| format!("invalid enum {name}.{member}"))?;
                 by_value.insert(v, member);
             }
-            enums.insert(name, EnumDef { by_value });
+            schema.enums.insert(name, EnumDef { by_value });
         }
-        Ok(Schema { classes, enums })
+        Ok(schema)
     }
 
-    /// 2.8.01 medal_table has three additional root fields; early V080 packages
-    /// may still carry the V079 nested layout. Their MedalList key index is unchanged.
+    pub fn from_classes(definitions: HashMap<String, Vec<FieldSpec>>) -> Result<Self> {
+        let mut classes = HashMap::with_capacity(definitions.len());
+        for (name, fields) in definitions {
+            let mut list = Vec::with_capacity(fields.len());
+            for field in fields {
+                field.validate(&name)?;
+                list.push(SchemaField::new(field.name, field.ty, field.slot));
+            }
+            let class = ClassDef::new(&name, list);
+            classes.insert(name, class);
+        }
+        Ok(Self { classes, enums: HashMap::new() })
+    }
+
+    /// 早期 V080 包可能仍用 V079 的嵌套布局。两者共用 MedalList 索引，须从根表识别。
     pub(crate) fn resolve_medal_layout(&mut self, fbo: &[u8]) {
         const ROOT: &str = "clz_Torappu_MedalData";
         if !self.class(ROOT).is_some_and(|root| root.field("MedalTypeData").is_some()
@@ -336,16 +339,7 @@ impl Schema {
         for &(name, entries) in MEDAL_LAYOUT_OVERLAY {
             let fields = entries
                 .iter()
-                .map(|&(name, ty, slot)| {
-                    let (kind, class) = parse_kind(ty);
-                    SchemaField {
-                        name: name.into(),
-                        ty: ty.into(),
-                        slot,
-                        kind,
-                        class,
-                    }
-                })
+                .map(|&(name, ty, slot)| SchemaField::new(name.into(), ty.into(), slot))
                 .collect();
             updated.classes.insert(name.into(), ClassDef::new(name, fields));
         }

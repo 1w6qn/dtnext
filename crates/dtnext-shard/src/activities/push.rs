@@ -1,6 +1,10 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::ShardError;
+
+pub(crate) fn medal_finish(medals: &[String]) -> Option<Value> {
+    (!medals.is_empty()).then(|| json!({"path": "medalFinish", "payload": {"idList": medals}}))
+}
 
 pub(crate) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError> {
     if push.is_empty() {

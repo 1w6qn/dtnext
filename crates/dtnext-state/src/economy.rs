@@ -3,74 +3,49 @@ use serde_json::Value;
 
 use crate::{slots::Val, PlayerState};
 
-/// Currency balances carried by the native status partition.
-/// Recovery timestamps, limits and account progression are not balances.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WalletCurrency {
-    Gold,
-    AndroidDiamond,
-    IosDiamond,
-    DiamondShard,
-    HggShard,
-    LggShard,
-    ClassicShard,
-    SocialPoint,
-    PracticeTicket,
-    RecruitLicense,
-    InstantFinishTicket,
-    GachaTicket,
-    TenGachaTicket,
-    ClassicGachaTicket,
-    ClassicTenGachaTicket,
-    Ap,
+macro_rules! wallet_currencies {
+    ($($currency:ident => $field:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum WalletCurrency {
+            $($currency),+
+        }
+
+        impl WalletCurrency {
+            pub const ALL: [Self; 16] = [$(Self::$currency),+];
+
+            pub const fn status_field(self) -> &'static str {
+                match self {
+                    $(Self::$currency => $field),+
+                }
+            }
+
+            pub fn from_status_field(field: &str) -> Option<Self> {
+                match field {
+                    $($field => Some(Self::$currency),)+
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
-impl WalletCurrency {
-    pub const ALL: [Self; 16] = [
-        Self::Gold,
-        Self::AndroidDiamond,
-        Self::IosDiamond,
-        Self::DiamondShard,
-        Self::HggShard,
-        Self::LggShard,
-        Self::ClassicShard,
-        Self::SocialPoint,
-        Self::PracticeTicket,
-        Self::RecruitLicense,
-        Self::InstantFinishTicket,
-        Self::GachaTicket,
-        Self::TenGachaTicket,
-        Self::ClassicGachaTicket,
-        Self::ClassicTenGachaTicket,
-        Self::Ap,
-    ];
-
-    pub const fn status_field(self) -> &'static str {
-        match self {
-            Self::Gold => "gold",
-            Self::AndroidDiamond => "androidDiamond",
-            Self::IosDiamond => "iosDiamond",
-            Self::DiamondShard => "diamondShard",
-            Self::HggShard => "hggShard",
-            Self::LggShard => "lggShard",
-            Self::ClassicShard => "classicShard",
-            Self::SocialPoint => "socialPoint",
-            Self::PracticeTicket => "practiceTicket",
-            Self::RecruitLicense => "recruitLicense",
-            Self::InstantFinishTicket => "instantFinishTicket",
-            Self::GachaTicket => "gachaTicket",
-            Self::TenGachaTicket => "tenGachaTicket",
-            Self::ClassicGachaTicket => "classicGachaTicket",
-            Self::ClassicTenGachaTicket => "classicTenGachaTicket",
-            Self::Ap => "ap",
-        }
-    }
-
-    pub fn from_status_field(field: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|currency| currency.status_field() == field)
-    }
+wallet_currencies! {
+    Gold => "gold",
+    AndroidDiamond => "androidDiamond",
+    IosDiamond => "iosDiamond",
+    DiamondShard => "diamondShard",
+    HggShard => "hggShard",
+    LggShard => "lggShard",
+    ClassicShard => "classicShard",
+    SocialPoint => "socialPoint",
+    PracticeTicket => "practiceTicket",
+    RecruitLicense => "recruitLicense",
+    InstantFinishTicket => "instantFinishTicket",
+    GachaTicket => "gachaTicket",
+    TenGachaTicket => "tenGachaTicket",
+    ClassicGachaTicket => "classicGachaTicket",
+    ClassicTenGachaTicket => "classicTenGachaTicket",
+    Ap => "ap",
 }
 
 pub(crate) fn ensure_unowned_write(path: &[&str]) -> Result<()> {
@@ -91,13 +66,9 @@ impl PlayerState {
             .unwrap_or(0)
     }
 
-    /// Replace a computed balance. The rule remains responsible for limits,
-    /// checked arithmetic and sufficient-funds validation before this command.
+    /// 余额上限、溢出和扣款条件由规则层判定。
     pub fn wallet_set(&mut self, currency: WalletCurrency, balance: i64) -> Result<bool> {
-        self.set_leaf(
-            &["status", currency.status_field()],
-            Val::Int(balance),
-        )
+        self.set_leaf(&["status", currency.status_field()], Val::Int(balance))
     }
 
     pub fn inventory_count(&mut self, item_id: &str) -> i64 {
@@ -108,7 +79,7 @@ impl PlayerState {
         self.set_leaf(&["inventory", item_id], Val::Int(count))
     }
 
-    /// Initialization-only cleanup that does not project a client deletion.
+    /// 初始化清理不会向客户端下发删除标记。
     pub fn inventory_remove(&mut self, item_id: &str) -> Result<bool> {
         self.remove_value_inner(&["inventory", item_id], false)
     }

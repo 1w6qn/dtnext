@@ -5,22 +5,17 @@ pub(super) fn refresh_video(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<(), RuleError> {
-    let (start, _) = activity_window(package, id, now)?;
+) -> Result<Value, RuleError> {
+    let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
     let count = required_field(&config, "checkInList")?
         .as_object()
         .ok_or_else(|| RuleError::internal("视频签到档位无效"))?
         .len();
     let mut activity = activity_state(state, "CHECKIN_VIDEO", id)?;
-    advance_history(
-        &mut activity,
-        now,
-        count,
-        start,
-        active_end(package, id).unwrap_or(now),
-    )?;
-    write_activity(state, "CHECKIN_VIDEO", id, activity)
+    advance_history(&mut activity, now, count, end)?;
+    write_activity(state, "CHECKIN_VIDEO", id, activity)?;
+    Ok(config)
 }
 
 pub(super) fn video_claim(
@@ -31,7 +26,7 @@ pub(super) fn video_claim(
     index: i64,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, "CHECKIN_VIDEO")?;
-    refresh_video(state, package, now, id)?;
+    let config = refresh_video(state, package, now, id)?;
     let mut activity = activity_state(state, "CHECKIN_VIDEO", id)?;
     let mark = activity
         .get_mut("history")
@@ -40,7 +35,6 @@ pub(super) fn video_claim(
         .ok_or_else(|| RuleError::bad_request("该视频签到档位尚未开放"))?;
     let mut items = Vec::new();
     if mark.as_i64() != Some(0) {
-        let config = require_dyn_act_config(package, id)?;
         let row = required_field(required_field(&config, "checkInList")?, &index.to_string())?;
         let rewards = json_rewards(package, required_field(row, "itemList")?)?;
         items = grant_activity_rewards(
@@ -70,19 +64,15 @@ pub(super) fn refresh_bless(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<(), RuleError> {
-    let (start, _) = activity_window(package, id, now)?;
+) -> Result<Value, RuleError> {
+    let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
     let count = required_field(&config, "checkInInfos")?
         .as_object()
         .ok_or_else(|| RuleError::internal("新春签到档位无效"))?
         .len();
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
-    let end = active_end(package, id).unwrap_or(now);
-    let last = activity.get("lastTs").and_then(Value::as_i64).unwrap_or(0);
-    let days = advance_history(&mut activity, now, count, start, end)?;
-    let today = now <= end
-        && game_day_key(now) == game_day_key(activity["lastTs"].as_i64().unwrap_or(last));
+    let days = advance_history(&mut activity, now, count, end)?;
     let festivals = festival_list(&config)?;
     let history = activity
         .entry("festivalHistory")
@@ -102,11 +92,12 @@ pub(super) fn refresh_bless(
         let relative = festival["relativeDate"]
             .as_u64()
             .ok_or_else(|| RuleError::internal("新春祝辞累计登录门槛缺失"))?;
-        if today && (game_day_key(now) == game_day_key(absolute) || days as u64 >= relative) {
+        if now <= end && (game_day_key(now) == game_day_key(absolute) || days as u64 >= relative) {
             history[index]["state"] = Value::from(1);
         }
     }
-    write_activity(state, "BLESS_ONLY", id, activity)
+    write_activity(state, "BLESS_ONLY", id, activity)?;
+    Ok(config)
 }
 
 pub(super) fn bless_claim(
@@ -122,8 +113,7 @@ pub(super) fn bless_claim(
     let flag = is_festival
         .filter(|flag| matches!(flag, 0 | 1))
         .ok_or_else(|| RuleError::bad_request("isFestival 必须为 0 或 1"))?;
-    refresh_bless(state, package, now, id)?;
-    let config = require_dyn_act_config(package, id)?;
+    let config = refresh_bless(state, package, now, id)?;
     let mut activity = activity_state(state, "BLESS_ONLY", id)?;
     let reward_row = if flag == 0 {
         let marker = activity

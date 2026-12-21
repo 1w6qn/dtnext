@@ -56,14 +56,6 @@ pub struct Table {
     pub containers: HashMap<String, ContainerMeta>,
 }
 
-pub struct RecordRef<'a> {
-    fbo: &'a [u8],
-    pub table: &'a Table,
-    pub field: String,
-    pub key: Vec<u8>,
-    pub record_offset: u32,
-}
-
 impl Package {
     pub fn stage_ids_with_prefix(&self, prefix: &'static str) -> Arc<[String]> {
         if let Some(ids) = self.prefix_stage_ids.read().unwrap().get(prefix) {
@@ -352,37 +344,5 @@ impl Table {
             TablePayload::Json(bytes) => Some(bytes),
             TablePayload::Fbo(_) => None,
         }
-    }
-
-    pub fn get(&self, field: &str, key: &str) -> Result<Option<RecordRef<'_>>> {
-        let Some(index) = self.indexes.get(field) else {
-            return Ok(None);
-        };
-        let Some(record_offset) = index.find(key.as_bytes()) else {
-            return Ok(None);
-        };
-        let fbo = self.fbo().with_context(|| format!("table {} is not fbo; use json()", self.name))?;
-        Ok(Some(RecordRef {
-            fbo,
-            table: self,
-            field: field.to_string(),
-            key: key.as_bytes().to_vec(),
-            record_offset,
-        }))
-    }
-}
-
-impl<'a> RecordRef<'a> {
-    pub fn fbo(&self) -> &'a [u8] {
-        self.fbo
-    }
-
-    pub fn record_offset(&self) -> usize {
-        self.record_offset as usize
-    }
-
-    /// 返回记录起点至文件末尾的切片，FlatBuffers 子对象可能位于表外。
-    pub fn as_bytes(&self) -> &'a [u8] {
-        self.fbo.get(self.record_offset()..).unwrap_or_default()
     }
 }

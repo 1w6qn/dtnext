@@ -1,6 +1,7 @@
 use crate::player_ops::boss_rush::BossRushCommand;
 use dtnext_rules::boss_rush;
-use serde_json::{json, to_vec};
+use serde_json::to_vec;
+use crate::activities::push;
 
 use super::{
     persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
@@ -53,11 +54,7 @@ impl ShardWorker {
                     let rewards = to_vec(&out.rewards)?;
                     let first_rewards = to_vec(&out.first_rewards)?;
                     let unlocked = to_vec(&out.unlocked_stages)?;
-                    let push = (!out.medals.is_empty())
-                        .then(|| {
-                            to_vec(&[json!({"path":"medalFinish","payload":{"idList":out.medals}})])
-                        })
-                        .transpose()?;
+                    let push = push::append_encoded(None, push::medal_finish(&out.medals))?;
                     response::boss_rush_battle_finish_body(
                         i64::from(!out.accepted),
                         0,
@@ -101,18 +98,7 @@ impl ShardWorker {
                         activity_id,
                         milestone_id.as_deref(),
                     )?;
-                    let items = to_vec(&claim.items)?;
-                    let delta = player.take_delta_part();
-                    if milestone_id.is_some() {
-                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
-                    } else {
-                        response::activity_reward_all_milestone_body(
-                            &to_vec(&claim.milestones)?,
-                            &items,
-                            None,
-                            delta.as_bytes(),
-                        )
-                    }
+                    player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &[])?
                 }
             };
             Ok(bytes)

@@ -2,140 +2,82 @@ use super::*;
 
 /// 同键勋章共享存档基线和后续事件计数。
 pub fn counter_key(template: &str, param: &[String]) -> Option<String> {
-    match template {
-        "RecruitCount"
-        | "BuildingManufactureProductTimes"
-        | "BuildingRecycleProductCount"
-        | "TotalCheckinCount"
-        | "FullPotentialOverflow" => Some(template.to_string()),
-        "Sbv2BattleFinishWithChar" => {
-            let topic = param.first().filter(|id| !id.is_empty())?;
-            let char_id = param.get(1).filter(|id| !id.is_empty())?;
-            Some(format!("{template}|{topic}|{char_id}"))
-        }
-        "Sbv2PassRiftCount" => {
-            let topic = param.first().filter(|id| !id.is_empty())?;
-            Some(format!("{template}|{topic}"))
+    let required = |index: usize| param.get(index).map(String::as_str).filter(|s| !s.is_empty());
+    let key = match template {
+        "RecruitCount" | "BuildingManufactureProductTimes" | "BuildingRecycleProductCount"
+        | "TotalCheckinCount" | "FullPotentialOverflow" | "ActivityHoldTaichi" => template.to_owned(),
+        "Sbv2BattleFinishWithChar" | "ActivityCutTree" | "ActivityConfinementTotal"
+        | "Act25SideSimpleEventAtLeast" => format!("{template}|{}|{}", required(0)?, required(1)?),
+        "ActVecBreakV2SimpleEventAtLeast" => format!("{template}|{}|{}", required(0)?, required(2)?),
+        "Sbv2PassRiftCount" | "Rlv2KillWeather" | "CrisisUseAssist" | "CrisisV2UseAssist"
+        | "ActivityBattleHeal" | crate::activity::act46side::MEDAL_TEMPLATE => {
+            format!("{template}|{}", required(0)?)
         }
         "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar" | "Rlv2PassNode"
-            if param.first().is_some_and(|theme| theme == "rogue_4") =>
-        {
-            Some(format!("{template}|rogue_4"))
-        }
-        "Rlv2KillWeather" => {
-            let theme = param.first().filter(|id| !id.is_empty())?;
-            Some(format!("{template}|{theme}"))
-        }
+            if required(0)? == "rogue_4" => format!("{template}|rogue_4"),
         "Rlv2CopperDraw" | "Rlv2MoveByScrap" | "Rlv2TotemResonance"
         | "Rlv2GainCapsule" | "Rlv2SpecialZoneEnter" => {
-            let theme = param.first()?.as_str();
+            let theme = required(0)?;
             match (template, theme) {
                 ("Rlv2CopperDraw" | "Rlv2SpecialZoneEnter", "rogue_5")
                 | ("Rlv2MoveByScrap", "rogue_6")
                 | ("Rlv2TotemResonance", "rogue_3")
-                | ("Rlv2GainCapsule", "rogue_1") => Some(format!("{template}|{theme}")),
-                _ => None,
+                | ("Rlv2GainCapsule", "rogue_1") => format!("{template}|{theme}"),
+                _ => return None,
             }
         }
-        "BuildingWorkshopSynthesisGroupByID" => {
-            // 保留旧存储键供分类/迁移识别；新求值只读已知去重配方集合。
-            let group = param.get(1).map(String::as_str).unwrap_or("");
-            if group.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{group}"))
-            }
-        }
-        "ActivityCoinCost" | crate::activity::act46side::MEDAL_TEMPLATE => {
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let activity = if template == "ActivityCoinCost" && activity == crate::activity::act13d5::ORIGINAL {
-                crate::activity::act13d5::RERUN
-            } else {
-                activity
+        "BuildingWorkshopSynthesisGroupByID" => format!("{template}|{}", required(1)?),
+        "ActivityCoinCost" | "ActivityKilledTotal" => {
+            let activity = match required(0)? {
+                crate::activity::act13d5::ORIGINAL => crate::activity::act13d5::RERUN,
+                id => id,
             };
-            if activity.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}"))
-            }
+            format!("{template}|{activity}")
         }
         "TotalSimpleTokenCount" => {
-            // param = [活动 id, 战斗统计键, 目标计数, (排除关卡清单)]；同活动同统计键共享累计量。
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let stat = param.get(1).map(String::as_str).unwrap_or("");
+            let activity = required(0)?;
+            let stat = required(1)?;
+            // 首开与复刻的同一战斗统计共用现行内容包的键。
             let activity = if act44side::is_battle_stat(activity, stat) {
-                // 复用现行内容包已经使用的计数键，首开与复刻之间保留历史进度。
                 crate::activity::act44side::RERUN
             } else if act46side::is_battle_stat(activity, stat) {
                 crate::activity::act46side::RERUN
             } else {
                 activity
             };
-            if activity.is_empty() || stat.is_empty() {
-                None
+            format!("{template}|{activity}|{stat}")
+        }
+        "PassStageKilledTotal" | "PassStageWithActiveTotal" => {
+            let first_stage = required(1)?.split(';').map(str::trim).find(|id| !id.is_empty())?;
+            let activity = stage_id_prefix(first_stage)?;
+            if template == "PassStageWithActiveTotal" {
+                format!("{template}|{activity}|{}", required(2)?)
             } else {
-                Some(format!("{template}|{activity}|{stat}"))
+                format!("{template}|{activity}")
             }
         }
-        "PassStageKilledTotal" => {
-            // param = [通关门槛, 关卡清单, 敌人清单, 目标击杀数]；关卡清单首段即活动 id。
-            let activity = stage_spec_activity(param.get(1).map(String::as_str).unwrap_or(""));
-            if activity.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}"))
-            }
-        }
-        "PassStageWithActiveTotal" => {
-            // param = [通关门槛, 关卡清单, 装置键, 目标累计数]；关卡清单首段即活动 id。
-            let activity = stage_spec_activity(param.get(1).map(String::as_str).unwrap_or(""));
-            let stat = param.get(2).map(String::as_str).unwrap_or("");
-            if activity.is_empty() || stat.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}|{stat}"))
-            }
-        }
-        "ActivityHoldTaichi" => Some(template.to_owned()),
-        "ActivityKilledTotal" | "ActivityBattleHeal" => {
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let activity = if template == "ActivityKilledTotal" && activity == crate::activity::act13d5::ORIGINAL {
-                crate::activity::act13d5::RERUN
-            } else {
-                activity
-            };
-            if activity.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}"))
-            }
-        }
-        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let stat = param.get(1).map(String::as_str).unwrap_or("");
-            if activity.is_empty() || stat.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}|{stat}"))
-            }
-        }
-        "ActVecBreakV2SimpleEventAtLeast" => {
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let stat = param.get(2).map(String::as_str).unwrap_or("");
-            if activity.is_empty() || stat.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{activity}|{stat}"))
-            }
-        }
-        "CrisisUseAssist" | "CrisisV2UseAssist" => {
-            let season = param.first().map(String::as_str).unwrap_or("");
-            if season.is_empty() {
-                None
-            } else {
-                Some(format!("{template}|{season}"))
-            }
-        }
+        _ => return None,
+    };
+    Some(key)
+}
+
+fn original_shop_key(id: &str) -> Option<&'static str> {
+    match id {
+        "medal_activity_11d0_09" => Some("ActivityCoinCost|act11d0"),
+        "medal_activity_21side_04" => Some("ActivityCoinCost|act21side"),
+        "medal_activity_19side_04" => Some("ActivityCoinCost|act19side"),
+        "medal_activity_29side_03" => Some("ActivityCoinCost|act29side"),
+        _ => None,
+    }
+}
+
+// 活动期次会改写当前勋章参数，两期基线都要冻结，存档目标区分其归属。
+fn shop_editions(id: &str) -> Option<(&'static str, &'static str, i64)> {
+    use crate::activity;
+    match id {
+        act38side::SHOP => Some((activity::act38side::ORIGINAL, activity::act38side::RERUN, act38side::ORIGINAL_SPEND)),
+        act44side::SHOP => Some((activity::act44side::ORIGINAL, activity::act44side::RERUN, act44side::ORIGINAL_SPEND)),
+        act46side::SHOP => Some((activity::act46side::ORIGINAL, activity::act46side::RERUN, act46side::ORIGINAL_SPEND)),
         _ => None,
     }
 }
@@ -146,62 +88,29 @@ fn additive_baselines(
     defs: &[MedalDef],
     consumption: &activity_consumption::Targets,
 ) -> HashMap<String, i64> {
-    let mut out: HashMap<String, i64> = HashMap::new();
+    let mut out = HashMap::new();
     for def in defs {
-        let Some(key) = &def.counter_key else {
+        let Some(key) = def.counter_key.as_deref() else { continue };
+        let Some(val) = state.get(&["medal", "medals", &def.id, "val"]) else { continue };
+        let Some(progress) = val[0][0].as_i64().filter(|&v| v > 0) else { continue };
+        let target = val[0][1].as_i64();
+        if def.id == "medal_activity_25side_03" && target != Some(param_num(&def.params, 2, 0)) {
             continue;
-        };
-        let Some(val) = state.get(&["medal", "medals", &def.id, "val"]) else {
-            continue;
-        };
-        let mut key = key.clone();
-        let progress = val.as_array().and_then(|items| items.first())
-            .and_then(|first| {
-                let pair = first.as_array()?;
-                if def.id == "medal_activity_11d0_09" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
-                    key = "ActivityCoinCost|act11d0".to_string();
-                }
-                if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
-                    key = "ActivityCoinCost|act21side".to_string();
-                }
-                if def.id == "medal_activity_19side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
-                    key = "ActivityCoinCost|act19side".to_string();
-                }
-                if let Some(historical_key) = consumption
-                    .get(def)
-                    .and_then(|policy| policy.baseline_key_for_target(pair.get(1).and_then(Value::as_i64)))
-                {
-                    key = historical_key.to_owned();
-                }
-                if def.id == "medal_activity_25side_03"
-                    && pair.get(1).and_then(Value::as_i64) != Some(param_num(&def.params, 2, 0))
-                {
-                    return None;
-                }
-                if def.id == "medal_activity_29side_03" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
-                    key = "ActivityCoinCost|act29side".to_string();
-                }
-                let target = pair.get(1).and_then(Value::as_i64);
-                let edition = match (def.id.as_str(), target) {
-                    (act38side::SHOP, Some(act38side::ORIGINAL_SPEND)) => Some(crate::activity::act38side::ORIGINAL),
-                    (act38side::SHOP, _) => Some(crate::activity::act38side::RERUN),
-                    (act44side::SHOP, Some(act44side::ORIGINAL_SPEND)) => Some(crate::activity::act44side::ORIGINAL),
-                    (act44side::SHOP, _) => Some(crate::activity::act44side::RERUN),
-                    (act46side::SHOP, Some(act46side::ORIGINAL_SPEND)) => Some(crate::activity::act46side::ORIGINAL),
-                    (act46side::SHOP, _) => Some(crate::activity::act46side::RERUN),
-                    _ => None,
-                };
-                if let Some(edition) = edition {
-                    key = format!("ActivityCoinCost|{edition}");
-                }
-                pair.first().and_then(Value::as_i64)
-            })
-            .unwrap_or(0)
-            .max(0);
-        let slot = out.entry(key).or_insert(0);
-        if progress > *slot {
-            *slot = progress;
         }
+        let key = if let Some((original, rerun, spend)) = shop_editions(&def.id) {
+            let edition = if target == Some(spend) { original } else { rerun };
+            format!("ActivityCoinCost|{edition}")
+        } else {
+            let original = original_shop_key(&def.id).filter(|_| target == Some(4_000));
+            let configured = consumption.get(def).and_then(|policy| policy.baseline_key_for_target(target));
+            let historical = match def.id.as_str() {
+                "medal_activity_29side_03" => original.or(configured),
+                _ => configured.or(original),
+            };
+            historical.unwrap_or(key).to_owned()
+        };
+        let slot = out.entry(key).or_insert(0);
+        *slot = progress.max(*slot);
     }
     out
 }
@@ -210,42 +119,18 @@ pub(super) fn baseline_keys(
     defs: &[MedalDef],
     consumption: &activity_consumption::Targets,
 ) -> Vec<String> {
-    let mut keys: Vec<String> = defs
-        .iter()
-        .filter_map(|def| def.counter_key.clone())
-        .collect();
-    if defs.iter().any(|def| def.id == "medal_activity_11d0_09") {
-        keys.push("ActivityCoinCost|act11d0".to_owned());
-    }
-    if defs.iter().any(|def| def.id == "medal_activity_21side_04") {
-        keys.push("ActivityCoinCost|act21side".to_owned());
-    }
-    if defs.iter().any(|def| def.id == "medal_activity_19side_04") {
-        keys.push("ActivityCoinCost|act19side".to_owned());
-    }
-    keys.extend(defs.iter().filter_map(|def| {
-        consumption.get(def).map(|policy| policy.baseline_key().to_owned())
-    }));
-    if defs.iter().any(|def| def.id == "medal_activity_29side_03") {
-        keys.push("ActivityCoinCost|act29side".to_owned());
-    }
-    if defs.iter().any(|def| def.id == act38side::SHOP) {
-        keys.extend(
-            [crate::activity::act38side::ORIGINAL, crate::activity::act38side::RERUN]
-                .map(|id| format!("ActivityCoinCost|{id}")),
-        );
-    }
-    if defs.iter().any(|def| def.id == act44side::SHOP) {
-        keys.extend(
-            [crate::activity::act44side::ORIGINAL, crate::activity::act44side::RERUN]
-                .map(|id| format!("ActivityCoinCost|{id}")),
-        );
-    }
-    if defs.iter().any(|def| def.id == act46side::SHOP) {
-        keys.extend(
-            [crate::activity::act46side::ORIGINAL, crate::activity::act46side::RERUN]
-                .map(|id| format!("ActivityCoinCost|{id}")),
-        );
+    let mut keys = Vec::new();
+    for def in defs {
+        keys.extend(def.counter_key.iter().cloned());
+        if let Some(key) = original_shop_key(&def.id) {
+            keys.push(key.to_owned());
+        }
+        if let Some(policy) = consumption.get(def) {
+            keys.push(policy.baseline_key().to_owned());
+        }
+        if let Some((original, rerun, _)) = shop_editions(&def.id) {
+            keys.extend([original, rerun].map(|id| format!("ActivityCoinCost|{id}")));
+        }
     }
     keys.sort();
     keys.dedup();
@@ -334,10 +219,10 @@ pub fn counter_progress(
     if target <= 0 {
         return None;
     }
-    let key = counter_key(template, param)?;
     let progress = if template == "BuildingWorkshopSynthesisGroupByID" {
-        workshop_group_progress(state, param.get(1).map(String::as_str).unwrap_or(""))
+        workshop_group_progress(state, param.get(1).filter(|group| !group.is_empty())?)
     } else {
+        let key = counter_key(template, param)?;
         baselines
             .get(key.as_str())
             .copied()

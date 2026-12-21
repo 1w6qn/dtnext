@@ -15,81 +15,56 @@ struct Admission {
     player_brief: Value,
 }
 
-pub(crate) async fn single_battle_start(
-    ctx: PostContext<'_>,
-    r: request::EnemyDuelSingleBattleStartRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({"activityId":r.activity_id,"modeId":r.mode_id});
-    player
-        .execute(EnemyDuelCommand {
-            action: "singleBattleStart".to_owned(),
-            args,
-        })
-        .await
-}
-
-pub(crate) async fn single_battle_finish(
-    ctx: PostContext<'_>,
-    r: request::EnemyDuelSingleBattleFinishRequest,
-) -> PlayerResponse {
-    let player = ctx.player();
-    let args = json!({
-        "activityId":r.activity_id, "data":r.data,"battleData":r.battle_data,
-        "settle":r.settle,"surviveUnits":r.survive_units,"bornUnits":r.born_units
-    });
-    player
-        .execute(EnemyDuelCommand {
-            action: "singleBattleFinish".to_owned(),
-            args,
-        })
-        .await
+crate::bindings::player_commands! {
+    single_battle_start(r: request::EnemyDuelSingleBattleStartRequest) => EnemyDuelCommand {
+        action: "singleBattleStart".to_owned(),
+        args: json!({"activityId": r.activity_id, "modeId": r.mode_id}),
+    };
+    single_battle_finish(r: request::EnemyDuelSingleBattleFinishRequest) => EnemyDuelCommand {
+        action: "singleBattleFinish".to_owned(),
+        args: json!({
+            "activityId": r.activity_id, "data": r.data, "battleData": r.battle_data,
+            "settle": r.settle, "surviveUnits": r.survive_units, "bornUnits": r.born_units
+        }),
+    };
 }
 
 pub(crate) async fn create_team(
     ctx: PostContext<'_>,
     r: request::EnemyDuelCreateTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let Some(address) = ctx.state.enemy_duel.address(ctx.host) else {
-        return service_unavailable();
-    };
-    let admission = match admission(&ctx, now, &r.activity_id, &r.mode_id).await {
-        Ok(admission) => admission,
-        Err(response) => return response,
-    };
-    if !admission.mode.is_multi_player || !admission.mode.is_room {
-        return bad_request();
-    }
-    json_value(ctx.state.enemy_duel.create(
-        ctx.uid.as_str(),
-        admission.player_brief,
-        admission.mode,
-        address,
-    ))
+    enter(ctx, &r.activity_id, &r.mode_id, Entry::Room).await
 }
 
 pub(crate) async fn start_match(
     ctx: PostContext<'_>,
     r: request::EnemyDuelStartMatchRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let Some(address) = ctx.state.enemy_duel.address(ctx.host) else {
+    enter(ctx, &r.activity_id, &r.mode_id, Entry::Queue).await
+}
+
+enum Entry {
+    Room,
+    Queue,
+}
+
+async fn enter(ctx: PostContext<'_>, activity: &str, mode_id: &str, entry: Entry) -> PlayerResponse {
+    let duel = &ctx.state.enemy_duel;
+    let Some(address) = duel.address(ctx.host) else {
         return service_unavailable();
     };
-    let admission = match admission(&ctx, now, &r.activity_id, &r.mode_id).await {
+    let Admission { mode, player_brief } = match admission(&ctx, activity, mode_id).await {
         Ok(admission) => admission,
         Err(response) => return response,
     };
-    if !admission.mode.is_multi_player || admission.mode.is_room {
+    if !mode.is_multi_player {
         return bad_request();
     }
-    json_value(ctx.state.enemy_duel.queue(
-        ctx.uid.as_str(),
-        admission.player_brief,
-        admission.mode,
-        address,
-    ))
+    match (entry, mode.is_room) {
+        (Entry::Room, true) => json_value(duel.create(&ctx.uid, player_brief, mode, address)),
+        (Entry::Queue, false) => json_value(duel.queue(&ctx.uid, player_brief, mode, address)),
+        _ => bad_request(),
+    }
 }
 
 pub(crate) async fn query_match(
@@ -107,7 +82,6 @@ pub(crate) async fn join_team(
     ctx: PostContext<'_>,
     r: request::EnemyDuelJoinTeamRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
     let code = r
         .team_id
         .trim()
@@ -116,7 +90,7 @@ pub(crate) async fn join_team(
     let Some(mode) = ctx.state.enemy_duel.room_mode(code, &r.activity_id) else {
         return json_value(enemy_duel::reply(json!({"result":3,"team":null})));
     };
-    let admission = match admission(&ctx, now, &r.activity_id, &mode).await {
+    let admission = match admission(&ctx, &r.activity_id, &mode).await {
         Ok(admission) => admission,
         Err(response) => return response,
     };
@@ -133,11 +107,10 @@ pub(crate) async fn multi_battle_start(
     r: request::EnemyDuelMultiBattleStartRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let uid = ctx.uid.as_str();
     let Some(mode) = ctx
         .state
         .enemy_duel
-        .scene_mode(&r.scene_id, &r.activity_id, uid)
+        .scene_mode(&r.scene_id, &r.activity_id, player.uid)
     else {
         return bad_request();
     };
@@ -158,16 +131,13 @@ pub(crate) async fn multi_battle_finish(
     r: request::EnemyDuelMultiBattleFinishRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let now = player.now;
-    let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
     if let Some(outcome) = ctx
         .state
         .enemy_duel
-        .outcome(&r.scene_id, uid)
+        .outcome(&r.scene_id, player.uid)
         .filter(|outcome| outcome["activityId"].as_str() == Some(&r.activity_id))
     {
-        match enemy_duel::record_outcome(state, now, uid, outcome).await {
+        match enemy_duel::record_outcome(&ctx.state, player.now, player.uid, outcome).await {
             Some(Ok(_)) => {}
             result => return shard_reply(result, 200),
         }
@@ -186,10 +156,10 @@ pub(crate) async fn multi_battle_finish(
 
 async fn admission(
     ctx: &PostContext<'_>,
-    now: i64,
     activity: &str,
     mode: &str,
 ) -> Result<Admission, PlayerResponse> {
+    let now = ctx.clock.server_time_seconds();
     let args = json!({"activityId": activity, "modeId": mode});
     let result = send_to_shard(&ctx.state, &ctx.uid, now, EnemyDuelCommand {
         action: "mode".to_owned(),

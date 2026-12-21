@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
-use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
+use dtnext_data::shop_schedule::{ListWindowPolicy, ShopSchedule};
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE as SHOP_TABLE};
 use dtnext_state::PlayerState;
@@ -311,13 +311,7 @@ impl ShopTables {
                 ensure_array(&mut out, "goodList");
                 out
             }
-            ShopListKind::Gp => {
-                if self.generator(kind) == ShopGenerator::ScheduledPackages {
-                    self.gp_list(package, state, now)
-                } else {
-                    self.gp.clone()
-                }
-            }
+            ShopListKind::Gp => self.gp_list(package, state, now),
             ShopListKind::Furni => {
                 let mut out = self.furni.clone();
                 ensure_array(&mut out, "goods");
@@ -328,9 +322,7 @@ impl ShopTables {
             ShopListKind::Social => self.social_list(package, state, now),
             ShopListKind::VoucherSkin => {
                 let goods = match self.skin.get("goodList") {
-                    Some(Value::Array(rows)) => Value::Array(skin_goods(
-                        rows, package, self.generator(kind) == ShopGenerator::VoucherSkins,
-                    )),
+                    Some(Value::Array(rows)) => Value::Array(skin_goods(rows, package, true)),
                     Some(other) => other.clone(),
                     None => Value::Array(Vec::new()),
                 };
@@ -363,8 +355,7 @@ impl ShopTables {
         let policy = self
             .schedule
             .as_ref()
-            .and_then(|schedule| schedule.get(kind))
-            .map(|entry| entry.list_window)
+            .and_then(|schedule| schedule.list_window(kind))
             .unwrap_or_else(|| default_list_window(kind));
         match policy {
             ListWindowPolicy::PassThrough => {}
@@ -388,14 +379,6 @@ impl ShopTables {
                 retain_open_array(value, "groups", now);
             }
         }
-    }
-
-    fn generator(&self, kind: ShopListKind) -> ShopGenerator {
-        self.schedule
-            .as_ref()
-            .and_then(|schedule| schedule.get(kind))
-            .map(|entry| entry.generator)
-            .unwrap_or_else(|| kind.generator())
     }
 
     /// 客户端要求 PeriodicityGroup 非空，回归条件组仅展示可售配置。
@@ -536,9 +519,9 @@ impl ShopTables {
         }
     }
 
-    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: Option<&Value>) -> Value {
+    pub fn purchase_state(&self, state: &mut PlayerState, good_id_map: &Value) -> Value {
         let mut result = Map::new();
-        if let Some(map) = good_id_map.and_then(Value::as_object) {
+        if let Some(map) = good_id_map.as_object() {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
                 let history = state.get(&["shop", store]);
@@ -996,8 +979,7 @@ fn skin_goods(rows: &[Value], package: Option<&Package>, voucher_only: bool) -> 
         .collect()
 }
 
-// QCObject has no owned marker. Avoid showing a direct purchase the
-// native transaction would refuse; wallet, stock, and wardrobe stay untouched.
+// QCObject 没有已拥有标记，已持有的时装须在货架投影时排除。
 fn voucher_skin_offer_visible(good: &Value, package: Option<&Package>, state: &mut PlayerState) -> bool {
     let item = &good["item"];
     item["type"] != "CHAR_SKIN"
@@ -1208,9 +1190,9 @@ fn voucher_skin_shelves_use_ownership_and_keep_valid_transactions() -> Result<()
     }
     assert_eq!(player.to_bytes(), prior);
     assert_eq!(player.get_i64(&["skin", "characterSkins", owned]), Some(1));
-    assert_eq!(tables.purchase_state(&mut player, Some(&json!({
+    assert_eq!(tables.purchase_state(&mut player, &json!({
         "HS":["HS_31001", "HS_31002"], "CLASSIC":["KS_6001", "KS_6002"]
-    })))["result"], json!({"HS_31001":-1,"HS_31002":1,"KS_6001":-1,"KS_6002":1}));
+    }))["result"], json!({"HS_31001":-1,"HS_31002":1,"KS_6001":-1,"KS_6002":1}));
 
     let outcome = buy(&mut player, ShopListKind::Classic, "KS_6002")?.require_accepted()?;
     assert!(outcome.items.iter().any(|item| item.id == offered && item.ty == "CHAR_SKIN"));

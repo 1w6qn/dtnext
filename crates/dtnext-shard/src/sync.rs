@@ -2,7 +2,7 @@ use super::*;
 use crate::activities::side_story::act55side;
 use crate::player_ops::sync::AccountSync;
 use crate::resources::ShardResources;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 impl ShardWorker {
     fn refresh_online_activities(&mut self, uid: &str, ts: i64) -> Result<(), ShardError> {
@@ -164,9 +164,7 @@ impl ShardWorker {
                         state, package, ts, &mut player.sync_cache,
                     )?.medals.finished_ids;
                     messages.extend(dtnext_rules::battle::continuous::take_previous_session_notices(state)?);
-                    if !medals.is_empty() {
-                        messages.push(json!({"path":"medalFinish", "payload":{"idList":medals}}));
-                    }
+                    messages.extend(crate::activities::push::medal_finish(&medals));
                 }
             }
             let push = (!messages.is_empty()).then(|| serde_json::to_vec(&messages)).transpose()?;
@@ -213,6 +211,7 @@ fn should_project_friend_assist(state: &mut PlayerState, contract: usize) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn status_assist_projection_respects_completed_level_and_preserves_assigned_slots() {

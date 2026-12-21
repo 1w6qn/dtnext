@@ -197,18 +197,7 @@ impl ShardWorker {
                             milestone_id.as_deref(),
                             now,
                         )?;
-                        let items = serde_json::to_vec(&claim.items)?;
-                        let delta = player.take_delta_part();
-                        if milestone_id.is_some() {
-                            response::activity_reward_milestone_body(&items, None, delta.as_bytes())
-                        } else {
-                            response::activity_reward_all_milestone_body(
-                                &serde_json::to_vec(&claim.milestones)?,
-                                &items,
-                                None,
-                                delta.as_bytes(),
-                            )
-                        }
+                        player.milestone_body(milestone_id.is_none(), &claim.milestones, &claim.items, &[])?
                     }
                     TeamQuestCommand::Join { .. } => response::team_quest_join_team_body(
                         result,

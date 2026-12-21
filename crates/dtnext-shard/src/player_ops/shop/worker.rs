@@ -10,14 +10,8 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        kind: &str,
-        _char_id_list: Option<Vec<String>>,
+        kind: dtnext_rules::ShopListKind,
     ) -> ShardResult {
-        let Some(kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
-            return Err(ShardError::internal(format!(
-                "unknown shop list kind: {kind}"
-            )));
-        };
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone();
         let gacha = self.resources.gacha.clone();
@@ -27,7 +21,7 @@ impl ShardWorker {
             if payment_unavailable {
                 dtnext_rules::shop::project_shop_without_payment(kind, &mut body, package.as_deref(), &mut player.player);
             }
-            ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
+            ShardReply::json_with_delta(&body, &mut player.player, &[], "商店响应体不是对象")
         };
         use dtnext_rules::ShopListKind as Kind;
         if !matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social) {
@@ -54,18 +48,18 @@ impl ShardWorker {
     pub(super) fn shop_purchase_state(
         &mut self,
         uid: &str,
-        good_id_map: Option<serde_json::Value>,
+        good_id_map: serde_json::Value,
     ) -> ShardResult {
         let tables = self.resources.shop.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = tables.purchase_state(&mut player.player, good_id_map.as_ref());
+        let body = tables.purchase_state(&mut player.player, &good_id_map);
         let count = body
             .get("result")
             .and_then(serde_json::Value::as_object)
             .map(|map| map.len())
             .unwrap_or(0);
         tracing::info!(count, "shop getGoodPurchaseState");
-        ShardReply::json_with_delta(&body, &mut player.player, &[], "depot 响应体不是对象")
+        ShardReply::json_with_delta(&body, &mut player.player, &[], "商店响应体不是对象")
     }
 
     fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_config::PurchaseRestrictions> {

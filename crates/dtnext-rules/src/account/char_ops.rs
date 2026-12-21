@@ -4,7 +4,7 @@ pub use dtnext_rules_core::character::{
     SKIN_TABLE,
 };
 use dtnext_rules_core::character::{
-    built_in_skin_allowed, active_profile, char_i64, char_id_of, char_key, char_object,
+    built_in_skin_allowed, active_profile_ref, char_i64, char_id_of, char_key, char_object,
     initial_template_profile, template_unlocked, cost_items, costs_affordable, pay_costs,
     set_char_value, set_profile_value, GAME_DATA_CLASS, GAME_DATA_TABLE,
 };
@@ -63,14 +63,9 @@ pub(crate) fn merge_costs(
     }
 }
 
-fn string_value(text: &str) -> Value {
-    Value::String(text.to_string())
-}
-
 pub(crate) struct SkillUpgradePlan {
     pub(crate) costs: Vec<CharCostItem>,
-    /// (目的等级, 需要的精英化档位)；取自 AllSkillLvlup[level-2].UnlockCond.Phase。
-    pub(crate) phase_needs: Vec<(i64, i64)>,
+    pub(crate) required_phase: i64,
 }
 
 pub(crate) fn skill_upgrade_plan(
@@ -81,33 +76,21 @@ pub(crate) fn skill_upgrade_plan(
 ) -> Option<SkillUpgradePlan> {
     let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let levels = record.list("AllSkillLvlup")?;
-    if target_level < 2 || (target_level - 2) as usize >= levels.len() {
+    if from_level < 1 || target_level <= from_level || (target_level - 2) as usize >= levels.len() {
         return None;
     }
-    let mut merged: Vec<CharCostItem> = Vec::new();
-    let mut phase_needs: Vec<(i64, i64)> = Vec::new();
+    let mut costs = Vec::new();
+    let mut required_phase = 0;
     for level in from_level..target_level {
-        if level < 1 {
-            continue;
+        let entry = levels.table((level - 1) as usize)?;
+        if let Some(phase) = entry.table("UnlockCond").and_then(|cond| cond.i64("Phase")) {
+            required_phase = required_phase.max(phase);
         }
-        let Some(entry) = levels.table((level - 1) as usize) else {
-            continue;
-        };
-        let phase_need = entry
-            .table("UnlockCond")
-            .and_then(|cond| cond.i64("Phase"))
-            .unwrap_or(0)
-            .max(0);
-        phase_needs.push((level + 1, phase_need));
-        let Some(costs) = entry.list("LvlUpCost") else {
-            continue;
-        };
-        merge_costs(&mut merged, cost_items(package, costs));
+        if let Some(items) = entry.list("LvlUpCost") {
+            merge_costs(&mut costs, cost_items(package, items));
+        }
     }
-    Some(SkillUpgradePlan {
-        costs: merged,
-        phase_needs,
-    })
+    Some(SkillUpgradePlan { costs, required_phase })
 }
 
 pub fn set_default_skill(
@@ -118,31 +101,23 @@ pub fn set_default_skill(
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let Some((_, template, profile)) = active_profile(&char) else {
+    let Some((_, template, profile)) = active_profile_ref(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let skills = profile.get("skills").and_then(Value::as_array);
-    let unlocked = |index: i64| -> bool {
-        let Some(skills) = skills else {
-            return false;
-        };
-        let Some(skill) = skills.get(index as usize).and_then(Value::as_object) else {
-            return false;
-        };
-        skill.get("unlock").and_then(Value::as_i64) == Some(1)
-    };
-    let valid = default_skill_index == -1
-        || (default_skill_index >= 0
-            && (default_skill_index as usize) < skills.map(Vec::len).unwrap_or(0)
-            && unlocked(default_skill_index));
-    if !valid {
+    if default_skill_index != -1
+        && profile.get("skills")
+            .and_then(Value::as_array)
+            .and_then(|skills| skills.get(default_skill_index as usize))
+            .and_then(|skill| skill.get("unlock"))
+            .and_then(Value::as_i64) != Some(1)
+    {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let changed = set_profile_value(
         state,
         char_inst_id,
         &char,
-        template.as_deref(),
+        template,
         "defaultSkillIndex",
         Value::from(default_skill_index),
     )?;
@@ -173,21 +148,11 @@ pub fn upgrade_skill(
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let current = char_i64(&char, "mainSkillLvl").unwrap_or(1);
-    if target_level < 2 || target_level <= current {
-        return Ok(CharOutcome::empty(char_inst_id));
-    }
     let Some(plan) = skill_upgrade_plan(package, &char_id, current, target_level) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let evolve_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
-    if plan
-        .phase_needs
-        .iter()
-        .any(|(_, need)| evolve_phase < *need)
-    {
-        return Ok(CharOutcome::empty(char_inst_id));
-    }
-    if !costs_affordable(state, &plan.costs) {
+    if evolve_phase < plan.required_phase || !costs_affordable(state, &plan.costs) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     pay_costs(state, package, now, &plan.costs)?;
@@ -223,7 +188,7 @@ pub fn change_char_skin(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let Some((target_id, template, _)) = active_profile(&char) else {
+    let Some((target_id, template, _)) = active_profile_ref(&char) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
@@ -234,15 +199,15 @@ pub fn change_char_skin(
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let built_in = built_in_skin_allowed(
-        package, &char_id, &target_id, char_i64(&char, "evolvePhase").unwrap_or(0), skin_id,
+        package, &char_id, target_id, char_i64(&char, "evolvePhase").unwrap_or(0), skin_id,
     );
     let owned = state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) > 0;
     if !built_in && !owned {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let changed = set_profile_value(
-        state, char_inst_id, &char, template.as_deref(),
-        if template.is_some() { "skinId" } else { "skin" }, string_value(skin_id),
+        state, char_inst_id, &char, template,
+        if template.is_some() { "skinId" } else { "skin" }, Value::from(skin_id),
     )?;
     Ok(CharOutcome {
         changed,
@@ -359,7 +324,7 @@ pub fn change_char_template(
         state,
         char_inst_id,
         "currentTmpl",
-        string_value(target),
+        Value::from(target),
     )?;
     Ok(CharOutcome {
         changed,
@@ -474,8 +439,8 @@ pub fn boost_potential(
         .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, &char_id)
         .filter(|entry| entry.i64("Ts").is_some_and(|start| start <= now))
         .and_then(|entry| entry.str("ItemId"));
-    let full_voucher =
-        dtnext_rules_core::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER);
+    let item_type = dtnext_rules_core::item::item_type_name(package, item_id);
+    let full_voucher = item_type.as_deref() == Some(FULL_POTENTIAL_VOUCHER);
     let mut count = 1;
     let target = if full_voucher {
         if available_letter != Some(item_id) || target_rank != max {
@@ -491,29 +456,21 @@ pub fn boost_potential(
             if record.bool("CanUseGeneralPotentialItem") != Some(true) {
                 return Ok(CharOutcome::empty(char_inst_id));
             }
-            let rarity = record.i64("Rarity").unwrap_or(-1);
-            let profession = dtnext_rules_core::character::record_profession(package, &record);
+            let (Some(rarity), Some(profession)) = (
+                record.i64("Rarity"),
+                dtnext_rules_core::character::record_profession(package, &record),
+            ) else {
+                return Ok(CharOutcome::empty(char_inst_id));
+            };
             let common = package
                 .root_record(ITEM_TABLE, ITEM_CLASS)
-                .and_then(|root| root.list("PotentialItems"))
-                .is_some_and(|rarities| {
-                    (0..rarities.len()).any(|index| {
-                        let Some(row) = rarities.table(index) else {
-                            return false;
-                        };
-                        if row.i64("Key") != Some(rarity) {
-                            return false;
-                        }
-                        row.list("Value").is_some_and(|items| {
-                            (0..items.len()).any(|index| {
-                                items.table(index).is_some_and(|entry| {
-                                    profession.is_some()
-                                        && entry.str("Key") == profession
-                                        && entry.str("Value") == Some(item_id)
-                                })
-                            })
+                .is_some_and(|root| {
+                    root.records("PotentialItems")
+                        .filter(|row| row.i64("Key") == Some(rarity))
+                        .flat_map(|row| row.records("Value"))
+                        .any(|entry| {
+                            entry.str("Key") == Some(profession) && entry.str("Value") == Some(item_id)
                         })
-                    })
                 });
             if !common {
                 return Ok(CharOutcome::empty(char_inst_id));
@@ -531,7 +488,7 @@ pub fn boost_potential(
     };
     let mut prepared = state.fork();
     if record.str("ActivityPotentialItemId") == Some(item_id)
-        && dtnext_rules_core::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
+        && item_type.as_deref() == Some("ACTIVITY_POTENTIAL")
         && dtnext_rules_core::item::consumable::permanent_count(&mut prepared, item_id) >= count
     {
         dtnext_rules_core::item::consumable::debit_permanent(&mut prepared, item_id, count)?;
@@ -584,7 +541,7 @@ pub fn set_char_voice_lan(
     }
     let mut changed = false;
     for char_inst_id in char_list {
-        changed |= set_char_value(state, *char_inst_id, "voiceLan", string_value(voice_lan))?;
+        changed |= set_char_value(state, *char_inst_id, "voiceLan", Value::from(voice_lan))?;
     }
     Ok(CharOutcome {
         changed,
@@ -612,10 +569,10 @@ pub fn batch_set_char_voice_lan(
         }
         changed |= state.set_value(
             &["troop", "chars", key.as_str(), "voiceLan"],
-            string_value(voice_lan),
+            Value::from(voice_lan),
         )?;
     }
-    changed |= state.set_value(&["status", "globalVoiceLan"], string_value(voice_lan))?;
+    changed |= state.set_value(&["status", "globalVoiceLan"], Value::from(voice_lan))?;
     let mut npcs = state.object_keys(&["npcAudio"]).unwrap_or_default();
     npcs.sort();
     for key in npcs {
@@ -625,7 +582,7 @@ pub fn batch_set_char_voice_lan(
         }
         changed |= state.set_value(
             &["npcAudio", key.as_str(), "npcShowAudioInfoFlag"],
-            string_value(voice_lan),
+            Value::from(voice_lan),
         )?;
     }
     Ok(CharOutcome {

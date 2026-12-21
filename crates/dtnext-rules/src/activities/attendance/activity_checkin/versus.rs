@@ -18,26 +18,27 @@ pub(super) fn refresh(
     id: &str,
     totals: Option<&BTreeMap<String, i64>>,
 ) -> Result<(), RuleError> {
-    let (start, _) = activity_window(package, id, now)?;
+    let (start, end) = checkin_window(package, id, now)?;
     let config = config(package, id)?;
     let days = config.i64("VersusTotalDays").unwrap_or(0);
-    let day = game_day_key(now) - game_day_key(start) + 1;
+    let today = game_day_key(now);
+    let day = today - game_day_key(start) + 1;
     let mut activity = activity_state(state, FAMILY, id)?;
     let previous_day = counter(&activity, "actDay");
     let day_path = ["checkinVs", id, "lastSignDay"];
-    if ext_get(state, &day_path).is_none()
+    let mut last_sign_day = ext_get(state, &day_path);
+    if last_sign_day.is_none()
         && previous_day == day
         && (counter(&activity, "todayVoteState") > 0
             || (counter(&activity, "signedCnt") > 0 && counter(&activity, "availSignCnt") == 0))
     {
-        ext_set(state, &day_path, Value::from(game_day_key(now)))?;
+        ext_set(state, &day_path, Value::from(today))?;
+        last_sign_day = Some(Value::from(today));
     }
-    let already = ext_get(state, &day_path)
-        .and_then(|value| value.as_i64())
-        .is_some_and(|last| last >= game_day_key(now));
+    let already = last_sign_day.and_then(|value| value.as_i64()).is_some_and(|last| last >= today);
     let next = counter(&activity, "signedCnt").saturating_add(1);
     let available = !already
-        && now <= active_end(package, id).unwrap_or(now)
+        && now <= end
         && dict_int_entry(config, "CheckInDict", next).is_some();
     activity.insert("actDay".into(), Value::from(day));
     activity.insert("availSignCnt".into(), Value::from(i64::from(available)));
@@ -130,7 +131,7 @@ pub(super) fn sign(
             .and_then(|entry| entry.table("Value"))
             .and_then(|row| row.table("RewardItem"))
             .ok_or_else(|| RuleError::internal("签到对决助威家具配置缺失"))?;
-        rewards.push(RewardBundle::from_record(package, reward));
+        rewards.push(reward_from_record(package, reward)?);
         activity.insert("voteRewardState".into(), Value::from(2));
     }
     let items = grant_activity_rewards(

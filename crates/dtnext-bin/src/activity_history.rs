@@ -49,13 +49,14 @@ impl<'a> Activity<'a> {
     }
 
     fn validate_time(&self, time: i64, today: i64) -> Result<i64> {
+        let through = self.reward_end.min(today);
         ensure!(
-            (self.start..=self.reward_end.min(today)).contains(&time),
+            (self.start..=through).contains(&time),
             "活动 {} 的所选时间 {} 不在原作战／领奖窗口 [{}..={}] 内，或晚于当前时间",
             self.id,
             time,
             self.start,
-            self.reward_end.min(today)
+            through
         );
         Ok(time)
     }

@@ -10,8 +10,6 @@ use serde_json::{json, Value};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::RuleError;
 
-const MESSAGE_LEAVE_CLASS: &str = "clz_Torappu_MeetingClueData_MessageLeaveBoardConstData";
-
 /// 缺省值来自 messageLeaveBoardConstData 及会客室信用配置。
 pub const DEFAULT_VISITOR_BONUS: i64 = 30;
 pub const DEFAULT_VISITOR_BONUS_LIMIT: i64 = 300;
@@ -63,7 +61,6 @@ pub fn load_meeting_board_constants(package: &Package) -> MeetingBoardConstants 
             out.credit_guaranteed = v;
         }
     }
-    let _ = MESSAGE_LEAVE_CLASS;
     out
 }
 
@@ -82,9 +79,6 @@ pub struct BoardContent {
 
 pub fn empty_board(now: i64) -> BoardContent {
     BoardContent {
-        weekly_visit: 0,
-        last_week_visit: 0,
-        last_week_sp_reward: 0,
         last_show_ts: now,
         ..BoardContent::default()
     }
@@ -95,13 +89,30 @@ fn meeting_slot(state: &mut PlayerState) -> Option<String> {
     Some(slot.to_string())
 }
 
+fn default_board_credit() -> Value {
+    json!({ "lastWeek": 0, "lastWeekSum": 0, "thisWeek": 0, "thisWeekSum": 0 })
+}
+
+fn board_credit(leave: &mut Value) -> &mut Value {
+    if !leave["sp"].is_object() {
+        leave["sp"] = default_board_credit();
+    }
+    &mut leave["sp"]
+}
+
+fn set_weekly_credit(leave: &mut Value, (available, earned): (i64, i64)) {
+    let sp = board_credit(leave);
+    sp["thisWeek"] = json!(available);
+    sp["thisWeekSum"] = json!(earned);
+}
+
 pub fn default_message_leave() -> Value {
     json!({
         "inUse": false,
         "lastVisitTs": 0,
         "lastShowTs": 0,
         "lastUpdateSpTs": 0,
-        "sp": { "lastWeek": 0, "lastWeekSum": 0, "thisWeek": 0, "thisWeekSum": 0 },
+        "sp": default_board_credit(),
     })
 }
 
@@ -149,18 +160,14 @@ pub fn get_message_board_content(
     let mut leave = original.clone();
     // 本次未读使用旧时间；上周弹窗仅展示本次实际到账的现代奖励。
     let mut board = board_of(&leave);
-    history::decorate(state, package, now, &mut board);
+    history::decorate(state, package, now, &mut board)?;
     if board.history_credit > 0 {
         let reward = history::claim(state, package, crate::reset::game_week_key(now).saturating_sub(1))?;
         award_board_credit(state, &mut leave, now, reward)?;
         board.last_week_sp_reward = reward;
     }
-    if let Some((available, earned)) = board.current_credit {
-        if !leave["sp"].is_object() {
-            leave["sp"] = default_message_leave()["sp"].clone();
-        }
-        leave["sp"]["thisWeek"] = json!(available);
-        leave["sp"]["thisWeekSum"] = json!(earned);
+    if let Some(credit) = board.current_credit {
+        set_weekly_credit(&mut leave, credit);
     }
     if leave.get("lastShowTs").and_then(Value::as_i64).is_none_or(|ts| ts < now) {
         leave["lastShowTs"] = json!(now);
@@ -175,7 +182,9 @@ pub fn others_message_board_content(state: &mut PlayerState, now: i64) -> BoardC
     let mut board = BoardContent::default();
     if let Some(slot) = meeting_slot(state) {
         if let Some(leave) = read_leave(state, &slot) { board = board_of(&leave); }
-        history::decorate(state, None, now, &mut board);
+        if let Err(error) = history::decorate(state, None, now, &mut board) {
+            tracing::warn!(%error, "读取好友留言板历史失败");
+        }
     }
     board
 }
@@ -196,10 +205,7 @@ pub fn confirm_message_board_reward(
     let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
     let current = history::claim(state, package, crate::reset::game_week_key(now))?;
     let reward = if current > 0 {
-        if !leave["sp"].is_object() {
-            leave["sp"] = default_message_leave()["sp"].clone();
-        }
-        leave["sp"]["thisWeek"] = json!(0);
+        board_credit(&mut leave)["thisWeek"] = json!(0);
         current
     } else {
         // 旧显式待领字段不迁移、不与本周领取合并；上周现代流水从不走此分支。
@@ -228,47 +234,39 @@ fn award_board_credit(
     Ok(())
 }
 
-fn info_share_reward_flag(room: &Value) -> i64 {
-    let mut pending = 0i64;
-    if let Some(reward) = room.get("socialReward").and_then(Value::as_object) {
-        for key in ["daily", "search"] {
-            pending = pending.saturating_add(reward.get(key).and_then(Value::as_i64).unwrap_or(0));
-        }
-    }
-    i64::from(pending > 0)
+fn social_reward(state: &mut PlayerState, slot: &str) -> Value {
+    state.get(&["building", "rooms", "MEETING", slot, "socialReward"])
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({ "daily": 0, "search": 0 }))
+}
+
+fn update_info_share(
+    state: &mut PlayerState,
+    slot: &str,
+    now: i64,
+    reward: &Value,
+) -> Result<(), RuleError> {
+    let daily = reward["daily"].as_i64().unwrap_or(0);
+    let search = reward["search"].as_i64().unwrap_or(0);
+    let path = ["building", "rooms", "MEETING", slot, "infoShare"];
+    let mut share = state.get(&path).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    share["ts"] = json!(now);
+    share["reward"] = json!(i64::from(daily.saturating_add(search) > 0));
+    state.set_value(&path, share)?;
+    Ok(())
 }
 
 pub fn start_info_share(
     state: &mut PlayerState,
-    package: Option<&dtnext_data::Package>,
+    package: Option<&Package>,
     now: i64,
 ) -> Result<(), RuleError> {
     crate::accrue::accrue_char_ap(state, now)?;
-    let Some(slot_id) = meeting_slot(state) else {
+    let Some(slot) = meeting_slot(state) else {
         return Ok(());
     };
-    let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
-        return Ok(());
-    };
-    let mut info_share = match room.get("infoShare").filter(|v| v.is_object()) {
-        Some(value) => value.clone(),
-        None => json!({ "ts": 0, "reward": 0 }),
-    };
-    let reward = info_share_reward_flag(&room);
-    if let Some(object) = info_share.as_object_mut() {
-        object.insert("ts".to_string(), json!(now));
-        object.insert("reward".to_string(), json!(reward));
-    }
-    state.set_value(
-        &[
-            "building",
-            "rooms",
-            "MEETING",
-            slot_id.as_str(),
-            "infoShare",
-        ],
-        info_share,
-    )?;
+    let reward = social_reward(state, &slot);
+    update_info_share(state, &slot, now, &reward)?;
     if let Some(package) = package {
         crate::mission::on_start_info_share(state, package, now)?;
     }
@@ -276,8 +274,8 @@ pub fn start_info_share(
 }
 
 /// 客户端从 transferExpireTime 读取截止时间，从 transferringSocialPoint 读取发起者奖励。
-fn info_share_constants(package: Option<&Package>) -> (i64, i64) {
-    let root = package.and_then(|package| package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS));
+fn info_share_constants(package: &Package) -> (i64, i64) {
+    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS);
     let duration = root
         .as_ref()
         .and_then(|root| root.i64("CommunicationDuration"))
@@ -370,7 +368,7 @@ pub fn start_info_share_session(
         })
         .cloned()
         .collect();
-    let (duration, _) = info_share_constants(Some(package));
+    let (duration, _) = info_share_constants(package);
     let deadline = now.saturating_add(duration);
     crate::accrue::accrue_char_ap(state, now)?;
     state.set_value(&["building", "rooms", "MEETING", &slot, "ownStock"], Value::Array(remaining))?;
@@ -431,7 +429,7 @@ pub fn claim_info_share_reward(
     {
         return Ok(false);
     }
-    let (_, bonus) = info_share_constants(Some(package));
+    let (_, bonus) = info_share_constants(package);
     crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, bonus)?;
     state.set_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"], 0)?;
     ext_set_i64(state, &["meetingBoard", "infoShare", "claimed"], deadline)?;
@@ -466,6 +464,15 @@ pub fn completed_friend_assist_slots(state: &mut PlayerState) -> usize {
     }
 }
 
+fn friend_slot_inc(package: &Package, level: i64) -> Option<i64> {
+    let index = usize::try_from(level.checked_sub(1)?).ok()?;
+    package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
+        .table("MeetingData")?
+        .list("Phases")?
+        .table(index)?
+        .i64("FriendSlotInc")
+}
+
 pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize {
     const BASE: usize = 115;
     let Some(package) = package else {
@@ -478,41 +485,22 @@ pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize
         .filter(|value| *value > 0)
         .unwrap_or(BASE);
     let extra = meeting_slot_level(state)
-        .and_then(|level| level.checked_sub(1))
-        .and_then(|index| usize::try_from(index).ok())
-        .and_then(|index| {
-            package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
-                .table("MeetingData")?
-                .list("Phases")?
-                .table(index)?
-                .i64("FriendSlotInc")
-        })
+        .and_then(|level| friend_slot_inc(package, level))
         .and_then(|value| usize::try_from(value).ok())
         .unwrap_or(0);
     base.saturating_add(extra)
 }
 
+fn credit_per_visit(package: Option<&Package>, state: &mut PlayerState, guaranteed: i64) -> i64 {
+    package
+        .and_then(|pkg| friend_slot_inc(pkg, meeting_slot_level(state).unwrap_or(1).max(1)))
+        .filter(|value| *value > 0)
+        .unwrap_or(guaranteed)
+}
+
 pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerState) -> i64 {
-    let constants = match package {
-        Some(package) => load_meeting_board_constants(package),
-        None => MeetingBoardConstants::default(),
-    };
-    let level = meeting_slot_level(state).unwrap_or(1).max(1);
-    if let Some(root) =
-        package.and_then(|package| package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS))
-    {
-        if let Some(phases) = root
-            .table("MeetingData")
-            .and_then(|data| data.list("Phases"))
-        {
-            if let Some(phase) = phases.table((level - 1) as usize) {
-                if let Some(value) = phase.i64("FriendSlotInc").filter(|value| *value > 0) {
-                    return value;
-                }
-            }
-        }
-    }
-    constants.credit_guaranteed.max(1)
+    let cfg = package.map(load_meeting_board_constants).unwrap_or_default();
+    credit_per_visit(package, state, cfg.credit_guaranteed)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -522,13 +510,6 @@ pub struct InfoShareOutcome {
     pub search_credit: i64,
 }
 
-fn social_reward_of(room: &Value) -> Value {
-    match room.get("socialReward").filter(|value| value.is_object()) {
-        Some(value) => value.clone(),
-        None => json!({ "daily": 0, "search": 0 }),
-    }
-}
-
 pub fn get_info_share_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -536,75 +517,29 @@ pub fn get_info_share_reward(
     friend_count: i64,
 ) -> Result<InfoShareOutcome, RuleError> {
     crate::accrue::accrue_char_ap(state, now)?;
-    let constants = match package {
-        Some(package) => load_meeting_board_constants(package),
-        None => MeetingBoardConstants::default(),
-    };
-    let per_visit = meeting_credit_per_visit(package, state);
-    let Some(slot_id) = meeting_slot(state) else {
+    let cfg = package.map(load_meeting_board_constants).unwrap_or_default();
+    let per_visit = credit_per_visit(package, state, cfg.credit_guaranteed);
+    let Some(slot) = meeting_slot(state) else {
         return Ok(InfoShareOutcome {
             friend_count,
             credit_per_visit: per_visit,
             search_credit: 0,
         });
     };
-    let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
-        return Ok(InfoShareOutcome {
-            friend_count,
-            credit_per_visit: per_visit,
-            search_credit: 0,
-        });
-    };
-    let mut social_reward = social_reward_of(&room);
-    let current_search = social_reward
-        .get("search")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let mut reward = social_reward(state, &slot);
+    let current_search = reward["search"].as_i64().unwrap_or(0);
     let search_credit = if friend_count > 0 {
         current_search
             .saturating_add(friend_count.saturating_mul(per_visit))
-            .min(constants.credit_initiative_limit.max(1))
+            .min(cfg.credit_initiative_limit)
     } else {
         current_search
     };
     if search_credit != current_search {
-        if let Some(object) = social_reward.as_object_mut() {
-            object.insert("search".to_string(), json!(search_credit));
-        }
-        state.set_value(
-            &[
-                "building",
-                "rooms",
-                "MEETING",
-                slot_id.as_str(),
-                "socialReward",
-            ],
-            social_reward.clone(),
-        )?;
+        reward["search"] = json!(search_credit);
+        state.set_value(&["building", "rooms", "MEETING", &slot, "socialReward"], &reward)?;
     }
-    let daily = social_reward
-        .get("daily")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let reward = i64::from(daily.saturating_add(search_credit) > 0);
-    let mut info_share = match room.get("infoShare").filter(|value| value.is_object()) {
-        Some(value) => value.clone(),
-        None => json!({ "ts": 0, "reward": 0 }),
-    };
-    if let Some(object) = info_share.as_object_mut() {
-        object.insert("ts".to_string(), json!(now));
-        object.insert("reward".to_string(), json!(reward));
-    }
-    state.set_value(
-        &[
-            "building",
-            "rooms",
-            "MEETING",
-            slot_id.as_str(),
-            "infoShare",
-        ],
-        info_share,
-    )?;
+    update_info_share(state, &slot, now, &reward)?;
     Ok(InfoShareOutcome {
         friend_count,
         credit_per_visit: per_visit,
@@ -685,9 +620,6 @@ pub fn credit_active_share_visit(
     let awarded = if prior_visit || used >= daily_limit {
         0
     } else {
-        if bonus == 0 {
-            return Ok(0);
-        }
         crate::item::Resource::Wallet(SocialPoint).credit(state, bonus)?;
         bonus
     };
@@ -720,10 +652,6 @@ pub fn visit_building(
     if let Some(package) = package {
         crate::mission::on_visit_building(state, package)?;
     }
-    let constants = match package {
-        Some(package) => load_meeting_board_constants(package),
-        None => MeetingBoardConstants::default(),
-    };
     let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
     if friend_id.is_empty() {
         return Ok(VisitOutcome {
@@ -761,7 +689,7 @@ pub fn visit_building(
             social_point,
         });
     }
-    let bonus = constants.visitor_bonus.max(0);
+    let bonus = package.map(load_meeting_board_constants).unwrap_or_default().visitor_bonus;
     let next_point = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint)
         .credit(state, bonus)?;
     ext_set_i64(state, &["meetingBoard", "visitCreditDay"], day_key)?;

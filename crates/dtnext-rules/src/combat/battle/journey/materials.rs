@@ -144,7 +144,7 @@ pub fn target(
 ) -> Option<Value> {
     let operator = character::char_object(state,instance)?;
     let base = character::char_id_of(&operator)?;
-    let (active,_,profile) = character::active_profile(&operator)?;
+    let (active,_,profile) = character::active_profile_ref(&operator)?;
     let mut choices = Vec::new();
     if !crate::special_operator::is_special_operator(package,&base) {
         let phase = character::char_i64(&operator,"evolvePhase").unwrap_or(0);
@@ -154,7 +154,7 @@ pub fn target(
         let mut prior = vec![];
         for to in current.saturating_add(1)..=limit.min(20) {
             let Some(plan) = char_ops::skill_upgrade_plan(package,&base,current,to) else {continue};
-            let need = plan.phase_needs.iter().map(|(_,n)| *n).max().unwrap_or(0);
+            let need = plan.required_phase;
             let mut blockers = vec![];
             if phase < need {blockers.push(format!("需精英 {need}"));}
             if to == limit {prior = plan.costs.clone();}
@@ -169,7 +169,7 @@ pub fn target(
             let current_spec = skill["specializeLevel"].as_i64().unwrap_or(0).clamp(0,3);
             let mut sum = prior.clone();
             for to in (current_spec+1)..=3 {
-                let Some(spec) = crate::spec_cond(package,&active,i as i64,to) else {break};
+                let Some(spec) = crate::spec_cond(package,active,i as i64,to) else {break};
                 char_ops::merge_costs(&mut sum,spec.costs.into_iter());
                 let mut blockers = vec![];
                 if current < limit {blockers.push(format!("含普通技能升至 {limit} 级所需材料"));}
@@ -179,7 +179,7 @@ pub fn target(
                 choices.push(("mastery",id.to_owned(),to,sum.clone(),blockers));
             }
         }
-        for (id,to,costs,blockers) in crate::equip::upgrade_targets(state,package,&operator,&active) {
+        for (id,to,costs,blockers) in crate::equip::upgrade_targets(state,package,&operator,active) {
             choices.push(("module",id,to,costs,blockers));
         }
     }

@@ -1,6 +1,8 @@
 use crate::player_ops::activity::Act12D6Command;
 use dtnext_rules::act12d6;
-use serde_json::{Value, to_vec};
+use serde_json::Value;
+use crate::activities::response_field;
+use crate::reply::required_i64;
 
 use crate::{
     ShardError, ShardResult, ShardWorker, persist, random_battle_id, response,
@@ -80,31 +82,29 @@ impl Reply {
     }
 
     fn encode(self, value: &Value, delta: &[u8]) -> Result<Vec<u8>, ShardError> {
-        let number = |key: &str| value[key].as_i64().unwrap_or_default();
-        let raw = |key: &str| {
-            to_vec(&value[key]).map_err(|error| ShardError::internal(error.to_string()))
-        };
+        let number = |key: &str| required_i64(value, "灰蕈迷境", key);
+        let raw = |key: &str| response_field(value, "灰蕈迷境", key);
         Ok(match self {
             Self::Delta(encode) => encode(None, delta),
             Self::Field(key, encode) => encode(&raw(key)?, None, delta),
             Self::Settlement => response::act12d6_finish_game_body(
-                number("buffToken"),
-                number("milestoneToken"),
-                number("unlockRelicBuffToken"),
-                number("unlockRelicMilestoneToken"),
+                number("buffToken")?,
+                number("milestoneToken")?,
+                number("unlockRelicBuffToken")?,
+                number("unlockRelicMilestoneToken")?,
                 None,
                 delta,
             ),
             Self::BattleStart => response::act12d6_battle_start_body(
-                number("result"),
+                number("result")?,
                 &raw("battleId")?,
-                number("chestEnemy"),
+                number("chestEnemy")?,
                 None,
                 delta,
             ),
             Self::BattleEnd => response::act12d6_battle_end_body(
-                number("result"),
-                number("apFailReturn"),
+                number("result")?,
+                number("apFailReturn")?,
                 &raw("rewards")?,
                 &raw("unusualRewards")?,
                 &raw("additionalRewards")?,

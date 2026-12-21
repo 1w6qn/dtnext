@@ -1,5 +1,6 @@
 use dtnext_rules::vec_break::{self, BattleMode, StartBattle, Version};
-use serde_json::{json, to_vec, Value};
+use serde_json::{to_vec, Value};
+use crate::activities::push;
 
 use super::{anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
 
@@ -25,10 +26,7 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::change_buff(&mut player.player, package, activity_id, now, buffs)?;
-            let delta = player.take_delta_part();
-            Ok(ShardReply::plain(response::vec_break_v2_change_buff_list_body(
-                delta.as_bytes(),
-            )))
+            Ok(player.delta_reply(response::vec_break_v2_change_buff_list_body))
         })
     }
 
@@ -52,12 +50,10 @@ impl ShardWorker {
                 now,
                 slots,
             )?;
-            let delta = player.take_delta_part();
-            let bytes = match version {
-                Version::Original => response::vec_break_original_set_defend_body(delta.as_bytes()),
-                Version::V2 => response::vec_break_v2_set_defend_body(delta.as_bytes()),
-            };
-            Ok(ShardReply::plain(bytes))
+            Ok(player.delta_reply(match version {
+                Version::Original => response::vec_break_original_set_defend_body,
+                Version::V2 => response::vec_break_v2_set_defend_body,
+            }))
         })
     }
 
@@ -168,11 +164,7 @@ impl ShardWorker {
             )?;
             let delta = player.take_delta_part();
             let unlocked = to_vec(&outcome.unlocked_stages)?;
-            let push = (!outcome.medals.is_empty())
-                .then(|| {
-                    to_vec(&[json!({"path":"medalFinish","payload":{"idList":outcome.medals}})])
-                })
-                .transpose()?;
+            let push = push::append_encoded(None, push::medal_finish(&outcome.medals))?;
             let Some(mode) = mode else {
                 return Ok(ShardReply::plain(response::vec_break_original_battle_finish_body(
                     i64::from(!outcome.accepted),
@@ -230,11 +222,7 @@ impl ShardWorker {
         let package = self.resources.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let seasons = vec_break::season_record(&mut player.player, package.as_deref(), now);
-        let delta = player.take_delta_part();
-        Ok(ShardReply::plain(response::vec_break_v2_get_season_record_body(
-            &to_vec(&seasons)?,
-            delta.as_bytes(),
-        )))
+        player.json_delta_reply(&seasons, response::vec_break_v2_get_season_record_body)
     }
 }
 

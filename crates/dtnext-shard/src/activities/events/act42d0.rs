@@ -1,6 +1,7 @@
 use crate::player_ops::activity::Act42D0Command;
 use dtnext_rules::act42d0;
-use serde_json::{json, to_vec};
+use serde_json::to_vec;
+use crate::activities::push;
 
 use crate::{
     ShardError, ShardResult, ShardWorker, persist, random_battle_id, response,
@@ -67,9 +68,7 @@ impl ShardWorker {
                         &battle_data,
                     )?;
                     let stage_id = to_vec(&out.stage_id)?;
-                    let push = (!out.push.is_empty())
-                        .then(|| to_vec(&out.push))
-                        .transpose()?;
+                    let push = push::append_encoded(None, out.push)?;
                     let delta = player.take_delta_part();
                     if challenge {
                         response::act42d0_challenge_finish_body(
@@ -118,11 +117,7 @@ impl ShardWorker {
                 Act42D0Command::Claim { milestones } => {
                     let out = act42d0::claim(state, package, now, activity_id, &milestones)?;
                     let items = to_vec(&out.items)?;
-                    let push = (!out.medals.is_empty())
-                        .then(|| {
-                            to_vec(&[json!({"path":"medalFinish","payload":{"idList":out.medals}})])
-                        })
-                        .transpose()?;
+                    let push = push::append_encoded(None, push::medal_finish(&out.medals))?;
                     response::act42d0_recv_milestone_body(
                         &items,
                         push.as_deref(),

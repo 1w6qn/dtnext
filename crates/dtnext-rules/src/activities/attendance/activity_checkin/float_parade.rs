@@ -4,10 +4,10 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::activities::shared::tables::verified_basic;
 use crate::grant::grant_activity_rewards;
 use super::{
-    activity_row_type, activity_state, detail, dict_entry, dict_value, game_day_key,
-    granted_json, reward_from_record, write_activity, ROOT_CLASS, TABLE,
+    activity_state, detail, detail_entries, game_day_key, granted_json, reward_from_record, write_activity,
 };
 use crate::{random::next_f64, RewardBundle, RuleError};
 
@@ -72,21 +72,10 @@ fn today(basic: Record<'_>, now: i64) -> Option<i64> {
         .then(|| game_day_key(now) - game_day_key(start))
 }
 
-fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    package
-        .record(TABLE, "BasicInfo", id)
-        .filter(|row| row.str("Id") == Some(id) && activity_row_type(package, *row) == Some(KIND))
-}
-
 fn active(package: &Package, now: i64) -> impl Iterator<Item = (&str, i64, Record<'_>)> {
-    let entries = package
-        .root_record(TABLE, ROOT_CLASS)
-        .and_then(|root| root.table("Activity")?.list("FloatParadeData"));
-    (0..entries.map_or(0, |entries| entries.len())).filter_map(move |index| {
-        let entry = entries?.table(index)?;
-        let id = entry.str("Key")?;
-        let day = today(basic(package, id)?, now)?;
-        Some((id, day, entry.table("Value")?))
+    detail_entries(package, "FloatParadeData").filter_map(move |(id, content)| {
+        let day = today(verified_basic(package, id, KIND)?, now)?;
+        Some((id, day, content))
     })
 }
 
@@ -109,7 +98,8 @@ fn draw_reward<'a>(
     tactic: Record<'_>,
     mut seed: u64,
 ) -> Result<(&'a str, RewardBundle), RuleError> {
-    let pool = dict_entry(content, "RewardPools", group)
+    let pool = content.list("RewardPools")
+        .and_then(|rows| rows.find_by_str("Key", group))
         .and_then(|entry| entry.list("Value"))
         .filter(|pool| !pool.is_empty())
         .ok_or_else(|| RuleError::internal("洽谈会签约奖励池缺失"))?;
@@ -123,7 +113,8 @@ fn draw_reward<'a>(
         };
         // 客户端只提供变化量。等基础权重与两期公开的策略收益相符。
         let weight = 1.0
-            + dict_entry(tactic, "RewardVar", event_id)
+            + tactic.list("RewardVar")
+                .and_then(|rows| rows.find_by_str("Key", event_id))
                 .and_then(|row| row.f32("Value"))
                 .map_or(0.0, f64::from);
         if !weight.is_finite()
@@ -154,7 +145,7 @@ fn sponsorship(
     daily: Record<'_>,
     group: &str,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let group = dict_value(content, "GroupInfos", group)
+    let group = content.dict_record("GroupInfos", group)
         .ok_or_else(|| RuleError::internal("洽谈会缺少行业配置"))?;
     if group.i64("ExtRewardDay") != Some(day + 1) {
         return Ok(Vec::new());
@@ -181,7 +172,7 @@ pub(super) fn raffle(
     strategy: i64,
     seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
-    let basic = basic(package, id).ok_or_else(|| RuleError::bad_request("未知产业合作洽谈会"))?;
+    let basic = verified_basic(package, id, KIND).ok_or_else(|| RuleError::bad_request("未知产业合作洽谈会"))?;
     let day = today(basic, now).ok_or_else(|| RuleError::bad_request("产业合作洽谈会当前未开放"))?;
     let content = detail(package, "FloatParadeData", id)
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少活动配置")))?;

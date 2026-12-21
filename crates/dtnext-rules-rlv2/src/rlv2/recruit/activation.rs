@@ -6,27 +6,31 @@ pub fn active_recruit_ticket(
     now: i64,
     id: &str,
 ) -> Result<bool, RuleError> {
-    let mut candidate = state.fork();
-    let changed = active_recruit_ticket_inner(&mut candidate, pkg, now, id)?;
-    if changed {
-        *state = candidate;
-    }
-    Ok(changed)
+    change_ticket(state, |state, current| {
+        activate_and_save(state, pkg, now, id, current)
+    })
 }
 
-fn active_recruit_ticket_inner(
+pub(super) fn activate_and_save(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     id: &str,
+    current: &mut Value,
 ) -> Result<bool, RuleError> {
-    let mut current = common::require_current(state)?;
-    let changed = activate_recruit_ticket_in_current(state, pkg, now, id, &mut current)?;
-    if changed {
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    if !activate_recruit_ticket_in_current(state, pkg, now, id, current)? {
+        return Ok(false);
     }
-    Ok(changed)
+    state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    Ok(true)
+}
+
+fn open_ticket(current: &mut Value, id: &str, choices: Vec<Value>) {
+    let ticket = &mut current["inventory"]["recruit"][id];
+    ticket["state"] = json!(1);
+    ticket["list"] = Value::Array(choices);
+    ticket["result"] = Value::Null;
 }
 
 pub(super) fn activate_recruit_ticket_in_current(
@@ -36,26 +40,15 @@ pub(super) fn activate_recruit_ticket_in_current(
     id: &str,
     current: &mut Value,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current["game"]["theme"]
-        .as_str()
-        .filter(|theme| !theme.is_empty())
-        .map(str::to_owned)
-    else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = ticket_theme(current)?.to_owned();
     let detail = common::theme_detail(pkg, &theme)?;
-    let Some(mut inventory) = current.get("inventory").cloned() else {
+    let Some(ticket) = current["inventory"]["recruit"].get(id) else {
         return Ok(false);
     };
-    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
-        return Ok(false);
-    };
-    let Some(mut ticket) = recruit.get(id).cloned() else {
-        return Ok(false);
-    };
-    let ticket_state = ticket.get("state").and_then(Value::as_i64).unwrap_or(0);
+    let ticket_state = ticket["state"].as_i64()
+        .ok_or_else(|| RuleError::internal("招募券状态缺失或无效"))?;
     let initial = ticket["from"].as_str() == Some("initial");
-    if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !blackstream_initial_ticket_ready(&current, id) {
+    if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !blackstream_initial_ticket_ready(current, id) {
         return Ok(false);
     }
     if ticket_state == 1 {
@@ -64,36 +57,25 @@ pub(super) fn activate_recruit_ticket_in_current(
     if ticket_state != 0 {
         return Ok(false);
     }
-    let ticket_id = ticket
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let ticket_id = ticket["id"].as_str()
+        .ok_or_else(|| RuleError::internal("招募券编号缺失"))?;
     if theme == "rogue_2" && ticket_id == "rogue_2_custom_ticket_purify" {
-        ticket["state"] = json!(1);
-        ticket["list"] = json!(crate::rlv2::caerula_combat::purify_candidates(&current));
-        ticket["result"] = Value::Null;
-        current["inventory"]["recruit"][id] = ticket;
+        let choices = crate::rlv2::caerula_combat::purify_candidates(current);
+        open_ticket(current, id, choices);
         ensure_recruit_pending(state, &mut current["player"], id)?;
         return Ok(true);
     }
     if theme == "rogue_5" && ticket_id == crate::rlv2::jiyuan_mechanics::BORROW_TICKET {
-        let choices = crate::rlv2::jiyuan_mechanics::candle_candidates(&current);
-        ticket["state"] = json!(1);
-        ticket["list"] = json!(choices);
-        ticket["result"] = Value::Null;
-        current["inventory"]["recruit"][id] = ticket;
+        let choices = crate::rlv2::jiyuan_mechanics::candle_candidates(current);
+        open_ticket(current, id, choices);
         return Ok(true);
     }
-    let Some((info, upgrade_only)) = ticket_definition(&detail, &ticket_id) else {
+    let Some((info, upgrade_only)) = ticket_definition(&detail, ticket_id) else {
         return Ok(false);
     };
     let Some(professions) = info.list("ProfessionList") else {
         return Ok(false);
     };
-    if professions.is_empty() {
-        return Ok(false);
-    }
     let Some(rarities) = info.list("RarityList") else {
         return Ok(false);
     };
@@ -108,8 +90,8 @@ pub(super) fn activate_recruit_ticket_in_current(
     let mut rows: Vec<(i64, Value)> = Vec::new();
     let mut once_slots_by_option = BTreeMap::new();
     let mut limited_direct_options = Vec::new();
-    let tactical_upgrades = crate::rlv2::recruit_effects::caerula_tactical_upgrades(state, pkg, &current)?;
-    let effects = band_recruit_effect(state, pkg, &current);
+    let tactical_upgrades = crate::rlv2::recruit_effects::caerula_tactical_upgrades(state, pkg, current)?;
+    let effects = band_recruit_effect(state, pkg, current);
     let mut owned = std::collections::BTreeMap::new();
 
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
@@ -119,7 +101,7 @@ pub(super) fn activate_recruit_ticket_in_current(
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
     let run_seed = if theme == "rogue_6" {
-        crate::rlv2::blackstream_opening::run_seed(state, &current) as i64
+        crate::rlv2::blackstream_opening::run_seed(state, current) as i64
     } else {
         now
     };
@@ -130,12 +112,12 @@ pub(super) fn activate_recruit_ticket_in_current(
         free
     } else if theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET {
         Some(4)
-    } else if crate::rlv2::sarkaz_challenge::guaranteed_temporary(&current, initial, &ticket_id) {
+    } else if crate::rlv2::sarkaz_challenge::guaranteed_temporary(current, initial, ticket_id) {
         Some(3)
     } else {
         None
     };
-    let direct_temporary = temporary && ticket_id.strip_suffix("_candle").unwrap_or(&ticket_id).ends_with("_up");
+    let direct_temporary = temporary && ticket_id.strip_suffix("_candle").unwrap_or(ticket_id).ends_with("_up");
     let mut temporary_chars = Vec::new();
     if !upgrade_only {
         if let Some(rarity) = guaranteed {
@@ -270,7 +252,7 @@ pub(super) fn activate_recruit_ticket_in_current(
                     let recruit_effects = candidate_effects(
                         state,
                         pkg,
-                        &current,
+                        current,
                         char_id,
                         &alternative_professions,
                         best_profession_only,
@@ -281,7 +263,7 @@ pub(super) fn activate_recruit_ticket_in_current(
                     );
                     let base =
                         base + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, true) + recruit_effects.cost_delta
-                            + crate::rlv2::sarkaz_challenge::upgrade_hope(&current, true);
+                            + crate::rlv2::sarkaz_challenge::upgrade_hope(current, true);
                     let cost =
                         crate::rlv2::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
                     let mut result = build_recruit_candidate(
@@ -320,7 +302,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             let recruit_effects = candidate_effects(
                 state,
                 pkg,
-                &current,
+                current,
                 char_id,
                 &alternative_professions,
                 best_profession_only,
@@ -340,7 +322,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             let base = base
                 + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false)
                 + recruit_effects.cost_delta
-                + difficulty_hope_delta(pkg, &current, rarity, initial);
+                + difficulty_hope_delta(pkg, current, rarity, initial);
             let population =
                 crate::rlv2::training_effects::hope_cost(state, pkg, &theme, char_id, base, false);
             let mut result = build_recruit_candidate(
@@ -413,16 +395,12 @@ pub(super) fn activate_recruit_ticket_in_current(
             if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
                 effects.project_direct_recruit(pkg, source, &mut value);
             }
-            mark_candle_ticket(&mut value, pkg, &theme, &ticket_id);
+            mark_candle_ticket(&mut value, pkg, &theme, ticket_id);
             project_capped_skills(pkg, &mut value);
             value
         })
         .collect();
-    ticket["state"] = json!(1);
-    ticket["list"] = Value::Array(list);
-    ticket["result"] = json!(null);
-    recruit.insert(id.to_string(), ticket);
-    inventory["recruit"] = Value::Object(recruit);
+    open_ticket(current, id, list);
     ensure_recruit_pending(state, &mut current["player"], id)?;
     save_ticket_recruit_effects(
         state,
@@ -431,7 +409,6 @@ pub(super) fn activate_recruit_ticket_in_current(
         &limited_direct_options,
         None,
     )?;
-    current["inventory"] = inventory;
     Ok(true)
 }
 
