@@ -157,7 +157,7 @@ mod tests {
             FILE_TEMPLATE_SHOP.to_owned(),
             std::fs::read(release.join("configs/shop").join(FILE_TEMPLATE_SHOP)).unwrap(),
         );
-        let tables = TemplateShopTables::from_source(&config)?;
+        let tables = TemplateShopTables::from_source(&config, Some(&package))?;
         let now = 1_797_664_200;
         let fixture = || -> RuleResult<PlayerState> {
             use dtnext_state::{DungeonStageEntry, DungeonStageField};

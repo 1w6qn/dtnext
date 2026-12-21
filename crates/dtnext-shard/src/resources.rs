@@ -165,7 +165,9 @@ impl ShardResources {
             .context("解析凭证表")?.map(Arc::new);
         let shop_source = load_blobs("shop/")?;
         let shop = Arc::new(dtnext_rules::ShopTables::from_source(&shop_source)?);
-        let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(&shop_source)?);
+        let template_shop = Arc::new(dtnext_rules::TemplateShopTables::from_source(
+            &shop_source, options.package.as_deref().filter(|_| shop_release_match != Some(false)),
+        )?);
         let pay = dtnext_rules::PayTables::from_source(&shop_source)?.map(Arc::new);
         tracing::info!(
             loaded = shop.loaded_lists(),

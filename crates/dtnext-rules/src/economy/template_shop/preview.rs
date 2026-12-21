@@ -30,14 +30,14 @@ impl TemplateShopTables {
     ) -> Option<Value> {
         if selection.is_empty() {
             let mut active = self.shops.iter()
-                .filter(|(id,shop)| valid_id(id) && shop_open(id,shop,Some(package),now))
+                .filter(|(id,shop)| valid_id(id) && self.catalog_at(id, now).is_some() && shop_open(id,shop,Some(package),now))
                 .map(|(id,shop)| json!({"id":id,"name":name(id,shop)})).collect::<Vec<_>>();
             active.sort_by(|a,b| a["id"].as_str().cmp(&b["id"].as_str()));
             return Some(json!({"serverTime":now,"contentHash":package.content_hash,"shops":active}));
         }
         let (offset, id) = selection.split_once('_')?;
         let offset = offset.parse::<usize>().ok().filter(|v| *v <= 999_999 && *v % PAGE == 0)?;
-        let shop = self.shops.get(id)?;
+        let shop = self.catalog_at(id, now)?;
         if !valid_id(id) || !shop_open(id,shop,Some(package),now) {return None;}
         let mut goods = Vec::new();
         for (group_id, group) in shop["shopGroup"].as_object()? {

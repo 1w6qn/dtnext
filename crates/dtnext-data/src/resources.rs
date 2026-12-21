@@ -291,13 +291,11 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
         }
     } else if key == "shop/templateShop.json" {
         let shops = config_object(value, "template shops")?;
-        if shops.is_empty() {
-            bail!("template shops is empty");
-        }
         for (id, shop) in shops {
             if id.is_empty() {
                 bail!("empty template shop id");
             }
+            if shop.is_null() { continue; }
             config_object(shop, "template shop")?;
             let groups: Vec<_> = match &shop["shopGroup"] {
                 Value::Object(groups) => groups.values().collect(),

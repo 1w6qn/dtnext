@@ -137,16 +137,16 @@ impl ShardWorker {
     }
 
     pub(super) fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
-        if shop_id == "shop_act38side" {
-            self.refresh_act38side(uid, now)?;
-        }
-        let tables = &self.resources.template_shop;
-        let mut outcome = match tables.get_good_list(shop_id, now) {
-            Ok(outcome) => outcome,
-            Err(err) => tables
+        let mut outcome = match self.resources.template_shop.get_good_list(shop_id, now) {
+            Ok(outcome) => {
+                if shop_id == "shop_act38side" { self.refresh_act38side(uid, now)?; }
+                outcome
+            }
+            Err(err) => self.resources.template_shop
                 .unavailable_activity_list(self.resources.package.as_deref(), shop_id, now)
                 .ok_or_else(|| ShardError::from(err))?,
         };
+        let tables = &self.resources.template_shop;
         tables.project_act9d0_shop_window(self.resources.package.as_deref(), shop_id, now, &mut outcome);
         let data = serde_json::to_vec(&outcome.data)?;
         let edition = tables.local_act9d0_shop(self.resources.package.as_deref(), shop_id, now).map(str::to_owned);

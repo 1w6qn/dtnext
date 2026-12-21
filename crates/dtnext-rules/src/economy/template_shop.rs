@@ -2,23 +2,17 @@
 // 八月集市按 PRTS 两期货单顺序补编号，甜梦会堂首开按 PRTS「众生行记」r448226 和复刻编号恢复。
 
 mod authored;
-mod catalog;
 mod act13side;
-mod act19side;
-mod act25side;
-mod act29side;
 pub(crate) mod act38side;
-mod act55side;
-mod act44side;
-mod act45side;
-pub(crate) mod act46side;
+use crate::act45side;
+use crate::act46side::currency as act46side;
 mod mainss;
 mod preview;
 
 pub use act38side::refresh_firework_exchange;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleared};
 use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
@@ -32,68 +26,98 @@ use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
 use crate::{ConfigBlobs, PlayerEdit};
 
-mod casimir;
-
-mod deepsea;
-mod volcano;
-
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 pub const ROOT: &str = "tshop";
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
 const ACT12_RERUN_SHOP_ID: &str = "shop_act12sre";
+const ACT44_RERUN_SHOP_ID: &str = "shop_act44sre";
+const ACT44_ORIGINAL_SHOP_ID: &str = "shop_act44side";
+const ACT29_RERUN_SHOP_ID: &str = "shop_act29sre";
+const ACT29_ORIGINAL_SHOP_ID: &str = "shop_act29side";
+const ACT19_RERUN_SHOP_ID: &str = "shop_act19sre";
+const ACT19_ORIGINAL_SHOP_ID: &str = "shop_act19side";
 const NEXT_SYNC_TIME: i64 = -1;
 
 /// 模板商店静态表。营业窗口以内容包活动时间为准，外置表 startTime/endTime 仅兜底。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TemplateShopTables {
     shops: Map<String, Value>,
+    disabled: HashSet<String>,
+    historical: HashSet<String>,
 }
 
 impl TemplateShopTables {
-    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
-        let bytes = some_or!(src.get(FILE_TEMPLATE_SHOP), return Ok(Self::default()));
-        let entries = dtnext_json::from_slice(bytes).map_err(|err| {
-            RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
-        })?;
-        Ok(Self::from_entries(entries))
+    pub fn from_source(src: &ConfigBlobs, package: Option<&Package>) -> RuleResult<Self> {
+        let mut tables = Self::default();
+        if let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) {
+            let raw: Value = dtnext_json::from_slice(bytes).map_err(|err| {
+                RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
+            })?;
+            dtnext_data::resources::validate_config("shop/templateShop.json", &raw)
+                .map_err(|err| RuleError::internal(format!("无效模板商店表: {err:#}")))?;
+            for (id, entry) in raw.object_entries() {
+                if entry.is_null() {
+                    tables.disabled.insert(id.clone());
+                } else {
+                    tables.shops.insert(id.clone(), normalize_shop(id, entry));
+                }
+            }
+        }
+        // 缺文件或缺条目都不是禁用；历史货架须由同包活动、日期和货币共同确认。
+        if let Some(pkg) = package {
+            tables.add_historical(pkg)?;
+        }
+        Ok(tables)
     }
 
-    fn from_entries(entries: serde_json::Map<String, Value>) -> Self {
-        let mut shops = act13side::builtin_shops();
-        act44side::add_fallbacks(&mut shops);
-        shops.insert(mainss::EP15_SHOP.to_owned(), mainss::ep15_catalog());
-        for (shop_id, entry) in entries {
-            if entry.is_null() && shops.contains_key(&shop_id) {
+    fn add_historical(&mut self, package: &Package) -> RuleResult {
+        #[derive(serde::Deserialize)]
+        struct History {
+            packages: HashMap<String, String>,
+            shops: Map<String, Value>,
+        }
+        let dir = package.rule_data("template-shop-history")
+            .unwrap_or(include_bytes!("../../../../data/rule-data/template-shop-history.json"));
+        let mut history: History = dtnext_json::from_slice(dir)
+            .map_err(|err| RuleError::internal(format!("无效模板商店历史配置: {err}")))?;
+        if !history.packages.contains_key(&package.content_hash) {
+            return Ok(());
+        }
+        let Some(windows) = shop_windows(Some(package)) else { return Ok(()) };
+        let older: Map<String, Value> = dtnext_json::from_slice(
+            include_bytes!("../../../../data/act9d0/shops.json")
+        ).expect("内置别传商店货单");
+        for (id, row) in older {
+            history.shops.entry(id).or_insert(row);
+        }
+        for (id, row) in history.shops {
+            if self.disabled.contains(&id) || self.shops.contains_key(&id) { continue; }
+            let (Some(start), Some(end), Some(currency), Some(editions)) = (
+                row.field_i64("startTime"), row.field_i64("endTime"),
+                row["price"]["id"].as_str(), windows.windows.get(&id),
+            ) else { continue };
+            if row["shopId"].as_str() != Some(id.as_str()) || currency.is_empty() || row["price"]["type"] != "ACTIVITY_ITEM" {
                 continue;
             }
-            let shop = normalize_shop(&shop_id, &entry);
-            shops.insert(shop_id, shop);
+            let mut matched = editions.iter().filter(|window| {
+                window.start <= start && start <= end && window.end == end
+                    && dtnext_data::record::strings(package.record_string_list(
+                        ACTIVITY_TABLE, "ActivityItems", &window.activity_id,
+                    )).any(|token| token == currency)
+            });
+            if matched.next().is_some() && matched.next().is_none() {
+                self.shops.insert(id.clone(), normalize_shop(&id, &row));
+                self.historical.insert(id);
+            }
         }
-        for shop_id in [act13d5::ORIGINAL_SHOP, act13d5::RERUN_SHOP] {
-            shops.entry(shop_id).or_insert_with(|| casimir::catalog(shop_id));
-        }
-        deepsea::add_fallbacks(&mut shops);
-        act19side::add_fallbacks(&mut shops);
-        act25side::add_fallbacks(&mut shops);
-        for (id, catalog) in [
-            (volcano_event::ORIGINAL_SHOP, volcano::catalog as fn() -> Value),
-            (act29side::ORIGINAL_SHOP, act29side::original_catalog),
-            (act45side::SHOP_ID, act45side::catalog),
-            (act46side::RERUN_SHOP, act46side::rerun_catalog),
-            (crate::act55side::SHOP, act55side::catalog),
-        ] {
-            shops.entry(id).or_insert_with(catalog);
-        }
-        let historical: Map<String, Value> =
-            dtnext_json::from_str(include_str!("../../../../data/act9d0/shops.json"))
-                .expect("内置别传商店货单");
-        for (shop_id, entry) in historical {
-            let normalized = normalize_shop(&shop_id, &entry);
-            shops.entry(shop_id).or_insert(normalized);
-        }
-        Self { shops }
+        Ok(())
+    }
+
+    fn catalog_at(&self, id: &str, now: i64) -> Option<&Value> {
+        let row = self.shops.get(id)?;
+        (!self.historical.contains(id) || shop_time_open(row, now)).then_some(row)
     }
 
     pub fn local_act9d0_shop<'a>(
@@ -105,7 +129,7 @@ impl TemplateShopTables {
     fn act9d0_window<'a>(
         &self, package: &'a Package, shop_id: &str, now: i64,
     ) -> Option<(&'a str, i64, i64)> {
-        let shop = self.shops.get(shop_id)?;
+        let shop = self.catalog_at(shop_id, now)?;
         if shop["dtnextAct9d0Wallet"].as_bool() != Some(true) { return None; }
         let index = shop_windows(Some(package))?;
         let window = index.unique_open(shop_id, now)?;
@@ -132,7 +156,7 @@ impl TemplateShopTables {
     pub fn unavailable_activity_list(
         &self, package: Option<&Package>, shop_id: &str, now: i64,
     ) -> Option<GoodListOutcome> {
-        if self.shops.contains_key(shop_id) {
+        if self.catalog_at(shop_id, now).is_some() || self.disabled.contains(shop_id) {
             return None;
         }
         let package = package?;
@@ -167,7 +191,7 @@ impl TemplateShopTables {
     }
 
     pub(crate) fn sandbox_points_room(&self, state: &mut PlayerState, shop_id: &str, now: i64) -> Option<i64> {
-        let shop = self.shops.get(shop_id)?;
+        let shop = self.catalog_at(shop_id, now)?;
         let ceiling = shop["allPriceDict"].as_array()?.iter()
             .filter_map(|row| Some((row["startTime"].as_i64()?, row["maxPrice"].as_i64()?)))
             .filter(|(start, _)| *start <= now)
@@ -196,9 +220,10 @@ impl TemplateShopTables {
 
     /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
     pub fn get_good_list(&self, shop_id: &str, now: i64) -> RuleResult<GoodListOutcome> {
-        let mut data = self
-            .shops
-            .get(shop_id).cloned().or_bad_request("未知模板商店")?;
+        if self.disabled.contains(shop_id) {
+            return Err(RuleError::bad_request("模板商店已在本期配置中禁用"));
+        }
+        let mut data = self.catalog_at(shop_id, now).cloned().or_bad_request("本期无此模板商店货架")?;
         // 原生用此值显示下一次扩充倒计时；没有未来分组时与已抓取响应一样为 -1。
         let next_sync_time = data.field_object("shopGroup")
             .into_iter()
@@ -216,12 +241,6 @@ impl TemplateShopTables {
 
     pub(crate) fn preview_goods(&self, shop_id: &str, now: i64) -> Option<Value> {
         self.get_good_list(shop_id, now).ok().map(|outcome| outcome.data)
-    }
-}
-
-impl Default for TemplateShopTables {
-    fn default() -> Self {
-        Self::from_entries(serde_json::Map::new())
     }
 }
 
@@ -341,12 +360,12 @@ impl TemplateShopTables {
         {
             return Err(purchase_rejected());
         }
-        if matches!(shop_id, act19side::ORIGINAL_SHOP | act19side::RERUN_SHOP)
+        if matches!(shop_id, ACT19_ORIGINAL_SHOP_ID | ACT19_RERUN_SHOP_ID)
             && !crate::act19side::entered(state)
         {
             return Err(purchase_rejected());
         }
-        let shop = self.shops.get(shop_id).ok_or_else(purchase_rejected)?;
+        let shop = self.catalog_at(shop_id, now).ok_or_else(purchase_rejected)?;
         let local_act9d0 = shop["dtnextAct9d0Wallet"].as_bool() == Some(true);
         let log_rejection = |phase| {
             if local_act9d0 { tracing::warn!(phase, "local act9d0 template shop purchase rejected"); }
@@ -415,12 +434,12 @@ impl TemplateShopTables {
                 | RERUN_SHOP
                 | lone_trail::ORIGINAL_SHOP
                 | lone_trail::RERUN_SHOP
-                | act29side::ORIGINAL_SHOP
-                | act29side::RERUN_SHOP
+                | ACT29_ORIGINAL_SHOP_ID
+                | ACT29_RERUN_SHOP_ID
                 | act42side_economy::ORIGINAL_SHOP
                 | act42side_economy::RERUN_SHOP
-                | act44side::ORIGINAL_SHOP
-                | act44side::RERUN_SHOP
+                | ACT44_ORIGINAL_SHOP_ID
+                | ACT44_RERUN_SHOP_ID
                 | act45side::SHOP_ID
         ) && !stage_cleared(state, "main_01-10")
         {
@@ -586,7 +605,7 @@ impl TemplateShopTables {
                 )?;
                 let skin = reward.item_type == "CHAR_SKIN";
                 let unique_skin = skin && (matches!(shop_id,
-                    act44side::ORIGINAL_SHOP | crate::arkodc::SHOP_ID | crate::act55side::SHOP)
+                    ACT44_ORIGINAL_SHOP_ID | crate::arkodc::SHOP_ID | crate::act55side::SHOP)
                     || (firework_edition == Some(crate::act38side::ORIGINAL)
                         && reward.id == act38side::PERFUMER_SKIN));
                 if mainss_rewards.as_ref().is_some_and(|shop| shop.owned(state, &reward))
@@ -641,13 +660,13 @@ impl TemplateShopTables {
                     RERUN_SHOP => Some(crate::act21side::economy::replicate_furniture(state, content()?, reward)?),
                     lone_trail::RERUN_SHOP => Some(crate::act25side::replicate_furniture(state, content()?, reward)?),
                     volcano_event::RERUN_SHOP => Some(volcano_event::convert_furniture(state, content()?, reward)?),
-                    act44side::RERUN_SHOP => Some(crate::act44side::replicate_reward(
+                    ACT44_RERUN_SHOP_ID => Some(crate::act44side::replicate_reward(
                         state, content()?, crate::act44side::RERUN, reward,
                     )?),
                     _ => {
                         let edition = match shop_id {
-                            act19side::RERUN_SHOP => Some(crate::act19side::RERUN),
-                            act29side::RERUN_SHOP => Some(crate::act29side::RERUN),
+                            ACT19_RERUN_SHOP_ID => Some(crate::act19side::RERUN),
+                            ACT29_RERUN_SHOP_ID => Some(crate::act29side::RERUN),
                             act42side_economy::RERUN_SHOP => Some(act42side_economy::RERUN),
                             act46side::RERUN_SHOP => Some(crate::act46side::RERUN),
                             _ => firework_edition.filter(|id| *id == crate::act38side::RERUN),
@@ -690,7 +709,7 @@ impl TemplateShopTables {
             self.shops.get(act13side::ORIGINAL),
             &mut rewards,
         )?;
-        if shop_id == deepsea::REISSUE && rewards.iter().any(|reward| reward.item_type == "FURN") {
+        if shop_id == crate::act17side::REISSUE_SHOP && rewards.iter().any(|reward| reward.item_type == "FURN") {
             let package =
                 package.or_internal("苦鳞酒馆的复刻家具需要内容包")?;
             rewards = rewards
@@ -847,58 +866,50 @@ struct ShopWindow {
     activity_type: String,
 }
 
-static SHOP_WINDOWS: Mutex<Option<(usize, Arc<ShopWindows>)>> = Mutex::new(None);
-
 fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     let package = package?;
-    let key = package as *const Package as usize;
-    if let Some((cached, index)) = SHOP_WINDOWS.lock().unwrap().as_ref() {
-        if *cached == key {
-            return Some(Arc::clone(index));
-        }
-    }
     let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let list = root.list("BasicInfo")?;
-    let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
-    for entry in list.records() {
-        let value = some_or!(entry.table("Value"), continue);
-        let shop_id = some_or!(value.nonempty_str("TemplateShopId"), continue);
-        let start = value.i64_or_zero("StartTime");
-        if start <= 0 {
-            continue;
+    Some(package.cached_projection(|| {
+        let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
+        for entry in list.records() {
+            let value = some_or!(entry.table("Value"), continue);
+            let shop_id = some_or!(value.nonempty_str("TemplateShopId"), continue);
+            let start = value.i64_or_zero("StartTime");
+            if start <= 0 {
+                continue;
+            }
+            let end = match value.i64_or_zero("RewardEndTime") {
+                0 => value.i64_or_zero("EndTime"),
+                end => end,
+            };
+            windows
+                .entry(shop_id.to_string())
+                .or_default()
+                .push(ShopWindow {
+                    start,
+                    end,
+                    activity_id: value
+                        .str("Id")
+                        .or_else(|| entry.str("Key"))
+                        .unwrap_or("")
+                        .to_string(),
+                    activity_type: value
+                        .i64("Type")
+                        .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
+                        .unwrap_or("")
+                        .to_string(),
+                });
         }
-        let end = match value.i64_or_zero("RewardEndTime") {
-            0 => value.i64_or_zero("EndTime"),
-            end => end,
-        };
-        windows
-            .entry(shop_id.to_string())
-            .or_default()
-            .push(ShopWindow {
-                start,
-                end,
-                activity_id: value
-                    .str("Id")
-                    .or_else(|| entry.str("Key"))
-                    .unwrap_or("")
-                    .to_string(),
-                activity_type: value
-                    .i64("Type")
-                    .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
-                    .unwrap_or("")
-                    .to_string(),
-            });
-    }
-    let index = Arc::new(ShopWindows { windows });
-    *SHOP_WINDOWS.lock().unwrap() = Some((key, Arc::clone(&index)));
-    Some(index)
+        ShopWindows { windows }
+    }))
 }
 
 fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
     if let Some(package) = package {
         let edition = match shop_id {
-            act19side::ORIGINAL_SHOP => Some(crate::act19side::ORIGINAL),
-            act19side::RERUN_SHOP => Some(crate::act19side::RERUN),
+            ACT19_ORIGINAL_SHOP_ID => Some(crate::act19side::ORIGINAL),
+            ACT19_RERUN_SHOP_ID => Some(crate::act19side::RERUN),
             _ => None,
         };
         if let Some(edition) = edition {

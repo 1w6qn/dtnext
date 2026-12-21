@@ -423,7 +423,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     });
     let shop = shop_sources.as_ref().map(dtnext_rules::ShopTables::from_source).transpose()?;
     let activity_shop = shop_sources.as_ref()
-        .map(dtnext_rules::TemplateShopTables::from_source).transpose()?;
+        .map(|src| dtnext_rules::TemplateShopTables::from_source(src, Some(&package))).transpose()?;
     let now = dtnext_config::clock::Clock::new(None).server_time_seconds();
     let mut state = dtnext_rules::save_template_with_shop_tables(
         dtnext_rules::SaveTemplate::Maxed, Some(&package), shop.as_ref(), activity_shop.as_ref(), now,

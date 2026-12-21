@@ -1,4 +1,3 @@
-use super::catalog::{furniture, material, shop_groups, Fields, Group, Offer};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
 use crate::grant::grant_activity_rewards;
@@ -6,66 +5,6 @@ use crate::grant::grant_activity_rewards;
 pub(super) const EP15_SHOP: &str = "shop_act2mainss";
 const EP15: &str = "act2mainss";
 const AP_SAMPLE: &str = "ap_supply_lt_010";
-
-// 离解复合首开货单由 PRTS 库存及价格表恢复，商品编号按货单顺序并与历史购买记录对照。
-const GOLD: &[Offer] = &[
-    ("char_378_asbest@whirlwind#3", "CHAR_SKIN", 1, 500, 1),
-    ("tm_mainline_1", "HOME_THEME", 1, 500, 1),
-    (AP_SAMPLE, "AP_SUPPLY", 1, 7, 20),
-    material("mod_unlock_token", 100, 2),
-    material("30155", 200, 2),
-    material("31034", 75, 3),
-    material("30104", 65, 3),
-    furniture("furni_kaltsroom_ceilinglight_01", 60),
-    furniture("furni_kaltsroom_carpet_01", 80),
-    furniture("furni_kaltsroom_sample_02", 110),
-    furniture("furni_kaltsroom_display_01", 125),
-    furniture("furni_kaltsroom_sample_01", 125),
-    furniture("furni_kaltsroom_cabinet_01", 180),
-];
-const PURPLE: &[Offer] = &[
-    material("mod_update_token_2", 30, 8),
-    material("mod_update_token_1", 10, 40),
-    material("30063", 25, 5),
-    material("31083", 25, 5),
-    material("31053", 20, 5),
-    ("4001", "GOLD", 2000, 5, 20),
-    ("2004", "CARD_EXP", 1, 5, 10),
-    ("2003", "CARD_EXP", 2, 5, 20),
-    material("3303", 6, 10),
-    ("3302", "MATERIAL", 2, 6, 20),
-    material("30012", 3, 10),
-    material("30032", 4, 10),
-    material("30042", 6, 10),
-    ("3401", "MATERIAL", 10, 4, 20),
-];
-const UNLIMITED: &[Offer] = &[
-    ("itempack_main_1", "ITEM_PACK", 1, 100, -1),
-    material("30073", 50, -1),
-    ("4001", "GOLD", 10, 1, -1),
-];
-
-pub(super) fn ep15_catalog() -> Value {
-    let groups = [GOLD, PURPLE, UNLIMITED].map(Group::new);
-    let mut groups = shop_groups(EP15, None, &groups, Fields::Compact);
-    for (index, group) in groups.values_mut().enumerate() {
-        group["bkgIconId"] = json!((index == 2).then_some("mainss_exclusive"));
-    }
-    super::normalize_shop(
-        EP15_SHOP,
-        &json!({
-            "shopId": EP15_SHOP,
-            "shopName": "可露希尔仓库",
-            "type": "SHOP_RARITY_GROUP",
-            "price": {"id": "act2mainss_token", "type": "ACTIVITY_ITEM", "count": 1},
-            "iconColorCodes": "ca8d43",
-            "buttonColorCodes": "ca8d43",
-            "startTime": 1_743_998_400,
-            "endTime": 1_745_783_999,
-            "shopGroup": groups,
-        }),
-    )
-}
 
 pub(super) struct ShopRewards {
     activity: &'static str,
