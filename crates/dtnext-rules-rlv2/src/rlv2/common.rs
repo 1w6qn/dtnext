@@ -141,21 +141,40 @@ pub(super) fn record_band(outer: &mut Value, band: &str, ending: &str, grade: i6
     *best = json!(best.as_i64().unwrap_or(initial).max(grade));
 }
 
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct LocalHistoryLimits(std::collections::BTreeMap<String, usize>);
+
+fn local_history_limit(package: &Package, theme: &str) -> Option<usize> {
+    let limits = package.cached_projection(|| {
+        let bytes = package.rule_data("rlv2-local-history").unwrap_or(include_bytes!(
+            "../../../../data/rule-data/rlv2-local-history.json"
+        ));
+        match dtnext_json::from_slice::<LocalHistoryLimits>(bytes) {
+            Ok(limits) => Some(limits),
+            Err(error) => {
+                tracing::warn!(%error, "invalid local roguelike history retention");
+                None
+            }
+        }
+    });
+    limits.as_ref().as_ref()?.0.get(theme).copied()
+}
+
 pub(super) fn record_history(
-    outer: &mut Value, detail: &Record<'_>, theme: &str, brief: &Value, success: bool, now: i64,
+    package: &Package, outer: &mut Value, detail: &Record<'_>, theme: &str,
+    brief: &Value, success: bool, now: i64,
 ) {
-    let constants = detail.table("DetailConst");
-    let count = constants.and_then(|row| row.i64("HistoricalRecordsCount"));
-    let start = constants.and_then(|row| row.i64("HistoricalRecordsStartTime"));
-    let limit = match theme {
-        "rogue_6" => 100,
-        "rogue_4" if now >= start.unwrap_or(0) => count.unwrap_or(6),
-        "rogue_5" if start.is_some_and(|start| now >= start) => count.unwrap_or(0),
-        _ => return,
+    let Some(constants) = detail.table("DetailConst") else { return };
+    let count = constants.i64("HistoricalRecordsCount");
+    let start = constants.i64("HistoricalRecordsStartTime");
+    let limit = match (count, start) {
+        (Some(n), Some(ts)) if ts > 0 && now >= ts => usize::try_from(n).ok(),
+        // 黑流树海旧包用 -1 且没有记录条数；仅此时采用本服保留策略。
+        (None, Some(-1)) if theme == "rogue_6" => local_history_limit(package, theme),
+        _ => None,
     };
-    if limit <= 0 {
-        return;
-    }
+    let Some(limit) = limit.filter(|&n| n > 0) else { return };
     let mut row = json!({
         "seed":brief["seed"], "bandId":brief["band"].str_or_empty(), "mode":"NORMAL",
         "modeGrade":brief["modeGrade"].i64_or_zero(), "ending":brief["ending"].str_or_empty(),
@@ -173,7 +192,7 @@ pub(super) fn record_history(
     }
     let rows = history.as_array_mut().expect("history array");
     rows.push(row);
-    rows.drain(..rows.len().saturating_sub(limit as usize));
+    rows.drain(..rows.len().saturating_sub(limit));
 }
 
 pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {

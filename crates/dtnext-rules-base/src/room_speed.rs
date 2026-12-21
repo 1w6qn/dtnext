@@ -222,9 +222,42 @@ fn vup_value(text: &str) -> Option<(&str, &str)> {
     text.strip_prefix("<@cc.vup>")?.split_once("</>")
 }
 
+fn kw_value(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix("<@cc.kw>")?.split_once("</>")
+}
+
+fn positive_units(value: &str) -> Option<i64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) { return None }
+    value.parse::<i64>().ok().filter(|&units| units > 0)
+}
+
 fn positive_percent(value: &str) -> Option<f64> {
     let value = value.strip_suffix('%')?.parse::<f64>().ok()?;
     (value.is_finite() && value > 0.0).then_some(value / 100.0)
+}
+
+fn drone_capacity_speed(description: &str, capacity: i64) -> Option<f64> {
+    let (step, text) = vup_value(description.strip_prefix("进驻发电站时，每")?)?;
+    let (per, text) = vup_value(text.strip_prefix("架无人机上限")?)?;
+    let (cap, "）") = vup_value(text.strip_prefix("无人机充能速度（最多")?)? else { return None };
+    Some(((capacity.max(0) / positive_units(step)?) as f64 * positive_percent(per)?).min(positive_percent(cap)?))
+}
+
+fn trading_partner_formula_speed(
+    buff: &ActiveBuff, context: &RoomMemberContext<'_>,
+) -> Option<f64> {
+    let (name, text) = kw_value(buff.description.strip_prefix("进驻制造站时，若")?)?;
+    let (formula, text) = kw_value(text.strip_prefix("在贸易站，则")?)?;
+    let (rate, "") = vup_value(text.strip_prefix("类配方的生产力")?)? else { return None };
+    if [name, formula].iter().any(|text| text.is_empty() || text.contains(['<', '>']))
+        || buff.targets.is_empty()
+    {
+        return None;
+    }
+    let value = positive_percent(rate)?;
+    let active = buff_targets_match(&buff.targets, context.formula_type)
+        && context.manufacture_partner_presence && stationed_name(context, name, Some("TRADING"));
+    Some(if active { value } else { 0.0 })
 }
 
 fn training_room_speed_value(description: &str, level: i64) -> Option<f64> {
@@ -966,17 +999,6 @@ fn conditional_speed_value(
             .min(number_after(description, "最多").unwrap_or(5).max(0));
         return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count as f64);
     }
-    if description.contains("无人机上限") && description.contains("无人机充能速度") {
-        let context = context?;
-        let step = number_after(description, "每").unwrap_or(10).max(1);
-        let per = percent_after(description, description.find("每")?)?;
-        let cap = description
-            .find("最多")
-            .and_then(|pos| percent_after(description, pos))
-            .unwrap_or(0.25);
-        let steps = (context.labor_capacity.max(0) / step) as f64;
-        return Some((steps * per).min(cap));
-    }
     if description.contains("订单获取效率")
         && description.contains("全部归零")
         && description.contains("每人为自身")
@@ -1563,13 +1585,11 @@ fn trade_limit_speed_value(buff_id: &str, description: &str, limit: i64) -> Opti
     }
     let limit_anchor = description.find("订单上限")?;
     if buff_id.starts_with("trade_ord_spd_variable3") {
-        let step = number_after(description, "每")?.max(1) as f64;
-        let per = percent_after(description, limit_anchor)?;
-        let cap = description
-            .find("最多提供")
-            .and_then(|pos| percent_after(description, pos))
-            .unwrap_or(1.0);
-        return Some(((limit / step).floor() * per).min(cap));
+        let text = description.strip_prefix("进驻贸易站时，当前贸易站内干员提升的每")?;
+        let (step, text) = vup_value(text)?;
+        let (per, text) = vup_value(text.strip_prefix("个订单上限，提供")?)?;
+        let (cap, "效率") = vup_value(text.strip_prefix("订单获取效率，最多提供")?)? else { return None };
+        return Some(((limit / positive_units(step)? as f64).floor() * positive_percent(per)?).min(positive_percent(cap)?));
     }
     let per = percent_after(description, limit_anchor)?;
     Some(limit * per)
@@ -1749,6 +1769,7 @@ impl<'a> RoomEfficiency<'a> {
         let warmup = self.warmup_secs.get(&inst).copied().unwrap_or(0);
         let partner = || elapsed.and_then(|context| partner_speed_value(group, desc, inst, context));
         let speed = match (elapsed, group) {
+            (_, "power_rec_drone") => Fixed(drone_capacity_speed(desc, self.context?.labor_capacity)?),
             (Some(context), group) if group.starts_with("train_spd") => {
                 // 训练目标缺失时必须清除旧速度。
                 Variable(training_speed_value(buff, context, self.pool).unwrap_or_default())
@@ -1766,14 +1787,7 @@ impl<'a> RoomEfficiency<'a> {
                 })
             }
             (Some(context), "manu_formula_spd_P") => {
-                Fixed(if context.formula_type == Some("M_EXP")
-                    && context.manufacture_partner_presence
-                    && stationed_name(context, "古米", Some("TRADING"))
-                {
-                    percent_after(desc, 0).unwrap_or_default()
-                } else {
-                    0.0
-                })
+                Fixed(trading_partner_formula_speed(buff, context)?)
             }
             (Some(context), "manu_prod_spd&fraction") => Variable(manufacture_member_speed_value(desc, context)?),
             (Some(context), "manu_token_prod_spd") => {

@@ -39,13 +39,16 @@ pub fn init_card(
         _ => return Err(RuleError::bad_request("assist 必须是数组")),
     };
     let detail = detail_const(package);
-    if assists.len() > detail.assist_limit as usize || assists.len() != resolved_assists.len() {
+    if (!assists.is_empty() && assists.len() > detail.natural("AssistCharLimit")?)
+        || assists.len() != resolved_assists.len()
+    {
         return Err(RuleError::bad_request("保全派驻助战数量无效"));
     }
-    if slots.len() + assists.len() != detail.init_char_count as usize {
+    let init_char_count = detail.count("InitCharCount")?;
+    if slots.len() + assists.len() != init_char_count {
         return Err(RuleError::bad_request(format!(
             "保全派驻初始编队须包含 {} 名干员",
-            detail.init_char_count
+            init_char_count
         )));
     }
     let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
@@ -244,13 +247,16 @@ pub(super) fn begin_halftime(
     package: Option<&Package>,
     current: &mut Value,
     seed: u64,
-) {
-    let candidate = build_recruit_candidate(state, package, current, seed);
+) -> RuleResult {
+    let detail = detail_const(package);
+    let count = detail.count("CharRecruitTimes")?;
+    let candidate = build_recruit_candidate(state, package, current, seed, detail.count("CharRecruitChoiceCount")?);
     current["halftime"] = json!({
-        "count": detail_const(package).recruit_times,
+        "count": count,
         "candidate": candidate,
         "canGiveUp": true,
     });
+    Ok(())
 }
 
 pub(super) fn repair_halftime(
@@ -283,7 +289,8 @@ pub(super) fn repair_halftime(
             rounds
         );
         let seed = tower_seed(&uid, 0, at_i64(status, "start"), &tag);
-        current["halftime"]["candidate"] = build_recruit_candidate(state, package, current, seed);
+        let Ok(choices) = detail_const(package).count("CharRecruitChoiceCount") else { return };
+        current["halftime"]["candidate"] = build_recruit_candidate(state, package, current, seed, choices);
     }
     current["halftime"]["canGiveUp"] = json!(true);
 }
@@ -326,7 +333,8 @@ pub fn recruit(
         current["status"]["state"] = json!("STANDBY");
         current["halftime"] = super::empty_halftime();
     } else {
-        let candidate = build_recruit_candidate(state, package, current, seed);
+        let choices = detail_const(package).count("CharRecruitChoiceCount")?;
+        let candidate = build_recruit_candidate(state, package, current, seed, choices);
         current["halftime"]["candidate"] = candidate;
         current["halftime"]["count"] = json!(rounds - 1);
     }
@@ -362,6 +370,7 @@ fn build_recruit_candidate(
     package: Option<&Package>,
     current: &Value,
     seed: u64,
+    choices: usize,
 ) -> Value {
     let used: BTreeSet<_> = current["cards"].object_values()
         .filter(|card| at_str(card, "type") != "NPC")
@@ -409,7 +418,7 @@ fn build_recruit_candidate(
             families.insert(candidate.family.clone());
             true
         })
-        .take(detail_const(package).recruit_choice as usize)
+        .take(choices)
         .map(|candidate| candidate_group(candidate.card))
         .collect();
     Value::Array(choices)

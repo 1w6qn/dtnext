@@ -119,51 +119,43 @@ pub struct TowerSweepOutcome {
     pub best: i64,
 }
 
-#[derive(Debug, Clone)]
-struct DetailConst {
-    unlock_stage: String,
-    unlock_modules: usize,
-    init_char_count: i64,
-    subcard_stage: i64,
-    record_no_reset_start: i64,
-    lower_item: String,
-    higher_item: String,
-    lower_limit: i64,
-    higher_limit: i64,
-    sweep_cost: i64,
-    squad_mem_start: i64,
-    recruit_times: i64,
-    recruit_choice: i64,
-    assist_limit: i64,
-    sweep_start: i64,
-    sweep_open_normal: i64,
-    sweep_open_hard: i64,
+#[derive(Clone, Copy)]
+struct DetailConst<'a>(Option<Record<'a>>);
+
+fn detail_const(package: Option<&Package>) -> DetailConst<'_> {
+    DetailConst(package.and_then(|pkg| pkg.root_record(TOWER_TABLE, TOWER_CLASS))
+        .and_then(|root| root.table("DetailConst")))
 }
 
-fn detail_const(package: Option<&Package>) -> DetailConst {
-    let detail = package
-        .and_then(|pkg| pkg.root_record(TOWER_TABLE, TOWER_CLASS))
-        .and_then(|root| root.table("DetailConst"));
-    let number = |key, default| detail.and_then(|row| row.i64(key)).unwrap_or(default);
-    let text = |key, default: &str| detail.and_then(|row| row.str(key)).unwrap_or(default).to_owned();
-    DetailConst {
-        unlock_stage: text("UnlockLevelId", "main_01-05"),
-        unlock_modules: number("UnlockModuleNumRequirement", 1).max(0) as usize,
-        init_char_count: number("InitCharCount", 20).max(1),
-        subcard_stage: number("SubcardStageSort", 4),
-        record_no_reset_start: number("RecordNoResetStartTime", 1_776_283_200),
-        lower_item: text("LowerItemId", "mod_update_token_1"),
-        higher_item: text("HigherItemId", "mod_update_token_2"),
-        lower_limit: number("LowerItemLimit", 60),
-        higher_limit: number("HigherItemLimit", 24),
-        sweep_cost: number("SweepCostCount", 2),
-        squad_mem_start: number("SquadMemStartTime", 0),
-        recruit_times: number("CharRecruitTimes", 2).max(1),
-        recruit_choice: number("CharRecruitChoiceCount", 5).max(1),
-        assist_limit: number("AssistCharLimit", 1).max(0),
-        sweep_start: number("SweepStartTime", 0).max(0),
-        sweep_open_normal: number("SweepOpenOrdinaryLayer", 1).max(1),
-        sweep_open_hard: number("SweepOpenDifficultLayer", 1).max(1),
+impl<'a> DetailConst<'a> {
+    fn number(self, field: &str) -> Option<i64> {
+        self.0?.i64(field)
+    }
+
+    fn positive(self, field: &str) -> Option<i64> {
+        self.number(field).filter(|&n| n > 0)
+    }
+
+    fn natural(self, field: &str) -> RuleResult<usize> {
+        self.number(field).and_then(|n| n.try_into().ok())
+            .ok_or_else(|| RuleError::internal(format!("保全派驻 DetailConst.{field} 缺失或无效")))
+    }
+
+    fn count(self, field: &str) -> RuleResult<usize> {
+        self.positive(field).and_then(|n| n.try_into().ok())
+            .ok_or_else(|| RuleError::internal(format!("保全派驻 DetailConst.{field} 缺少正数")))
+    }
+
+    fn text(self, field: &str) -> RuleResult<&'a str> {
+        self.0.and_then(|row| row.str(field))
+            .ok_or_else(|| RuleError::internal(format!("保全派驻 DetailConst.{field} 缺失")))
+    }
+
+    fn sweep_available(self, hard: bool, best: i64, now: i64) -> bool {
+        self.positive("SweepStartTime").is_some_and(|ts| now >= ts)
+            && self.positive("SweepCostCount").is_some()
+            && self.positive(if hard { "SweepOpenDifficultLayer" } else { "SweepOpenOrdinaryLayer" })
+                .is_some_and(|minimum| best >= minimum)
     }
 }
 
@@ -267,7 +259,7 @@ pub(crate) fn next_idle_check(state: &mut PlayerState, package: &Package, now: i
     let next_period = period_end(period_start(now)).saturating_add(1);
     seasons.0.iter()
         .flat_map(|season| [season.start, season.end.saturating_add(1)])
-        .chain([next_period, detail.sweep_start, detail.record_no_reset_start])
+        .chain([next_period]).chain(detail.positive("SweepStartTime")).chain(detail.positive("RecordNoResetStartTime"))
         .filter(|&ts| ts > now)
         .min()
 }
@@ -366,7 +358,7 @@ struct PeriodTally<'a> {
 }
 
 impl<'a> PeriodTally<'a> {
-    fn new(detail: &'a DetailConst, root: &Value, (low, high): (i64, i64)) -> Self {
+    fn new(detail: DetailConst<'a>, root: &Value, (low, high): (i64, i64)) -> RuleResult<Self> {
         let items = &root["season"]["period"]["items"];
         let quota = |id: &'a str, limit: i64, pending| {
             let used = at_i64(items, id).max(0);
@@ -377,10 +369,17 @@ impl<'a> PeriodTally<'a> {
                 pending,
             }
         };
-        Self {
-            low: quota(&detail.lower_item, detail.lower_limit, low),
-            high: quota(&detail.higher_item, detail.higher_limit, high),
-        }
+        let configured = |id_key, limit_key, pending| -> RuleResult<RewardQuota<'a>> {
+            let id = detail.text(id_key)?;
+            let limit = detail.number(limit_key).filter(|&n| n >= 0)
+                .ok_or_else(|| RuleError::internal(format!("保全派驻 DetailConst.{limit_key} 缺失或无效")))?;
+            RuleError::internal_if(id.is_empty(), "保全派驻酬劳物品配置为空")?;
+            Ok(quota(id, limit, pending))
+        };
+        let low = configured("LowerItemId", "LowerItemLimit", low)?;
+        let high = configured("HigherItemId", "HigherItemLimit", high)?;
+        RuleError::internal_if(low.id == high.id, "保全派驻两档酬劳物品相同")?;
+        Ok(Self { low, high })
     }
 
     fn add_drop(&mut self, entry: LevelDrop) -> Option<TallyDrop> {
@@ -426,7 +425,7 @@ fn accumulate_level_drops(
     level_id: &str,
 ) -> RuleResult<Vec<TallyDrop>> {
     let detail = detail_const(package);
-    let mut tally = PeriodTally::new(&detail, root, current_tally(state, root));
+    let mut tally = PeriodTally::new(detail, root, current_tally(state, root))?;
     let out = level_drops(package, level_id)
         .into_iter()
         .filter_map(|entry| tally.add_drop(entry))
@@ -454,7 +453,7 @@ fn settle_tally(
         ext_remove(state, &["tower", CURRENT_REWARD])?;
         return Ok(Vec::new());
     }
-    let granted = PeriodTally::new(&detail, root, (low, high)).deposit(root);
+    let granted = PeriodTally::new(detail, root, (low, high))?.deposit(root);
     rewards::grant_rewards(state, package, now, &granted)?;
     ext_remove(state, &["tower", CURRENT_REWARD])?;
     Ok(granted)
@@ -462,20 +461,20 @@ fn settle_tally(
 
 fn sweep_tally(
     package: Option<&Package>,
-    detail: &DetailConst,
+    detail: DetailConst<'_>,
     root: &mut Value,
     levels: &[String],
-) -> Vec<GrantedItem> {
-    let mut tally = PeriodTally::new(detail, root, (0, 0));
+) -> RuleResult<Vec<GrantedItem>> {
+    let mut tally = PeriodTally::new(detail, root, (0, 0))?;
     for level_id in levels {
         for entry in level_drops(package, level_id) {
             let _ = tally.add_drop(entry);
         }
     }
     if tally.low.pending == 0 && tally.high.pending == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    tally.deposit(root)
+    Ok(tally.deposit(root))
 }
 
 #[derive(Debug, Clone)]
@@ -672,11 +671,15 @@ impl Rng {
     }
 }
 
-fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailConst) -> bool {
-    let cleared = detail.unlock_stage.is_empty()
-        || stage_cleared(state, &detail.unlock_stage);
-    if !cleared || detail.unlock_modules == 0 {
-        return cleared;
+fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: DetailConst<'_>) -> RuleResult<bool> {
+    let stage = detail.text("UnlockLevelId")?;
+    let cleared = stage.is_empty() || stage_cleared(state, stage);
+    if !cleared {
+        return Ok(false);
+    }
+    let modules = detail.natural("UnlockModuleNumRequirement")?;
+    if modules == 0 {
+        return Ok(true);
     }
     let chars = state.get(&["troop", "chars"]).unwrap_or_default();
     let unlocked = chars.object_values().filter(|char| {
@@ -689,7 +692,7 @@ fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailCon
             })
         })
     });
-    unlocked.take(detail.unlock_modules).count() == detail.unlock_modules
+    Ok(unlocked.take(modules).count() == modules)
 }
 
 fn training_completed(root: &Value, tower: &str) -> bool {
@@ -700,7 +703,7 @@ fn training_completed(root: &Value, tower: &str) -> bool {
 pub(crate) fn seed_maxed_unlocks(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let pkg = Some(package);
     let mut ids = some_or!(package.keys(TOWER_TABLE, TOWERS), return Ok(()));
-    if !tower_unlocked(state, package, &detail_const(pkg)) {
+    if !tower_unlocked(state, package, detail_const(pkg))? {
         return Ok(());
     }
     let mut root = read_tower(state);
@@ -744,7 +747,7 @@ pub fn create_game(
     let pkg = some_or!(package, return Ok(false));
     let area = some_or!(tower_record(package, tower), return Ok(false));
     let levels = tower_levels(package, tower, is_hard);
-    if levels.is_empty() || !tower_unlocked(state, pkg, &detail_const(package)) {
+    if levels.is_empty() || !tower_unlocked(state, pkg, detail_const(package))? {
         return Ok(false);
     }
     let training = is_training_tower(package, tower);
@@ -976,15 +979,15 @@ pub fn battle_finish(
         } else {
             let detail = detail_const(package);
             let next_id = at_str(&current["layer"][next], "id");
-            if level_sort(package, next_id) == detail.subcard_stage {
+            if level_sort(package, next_id) == detail.positive("SubcardStageSort").or_internal("保全派驻缺少导能配件甄选层数")? {
                 current["status"]["state"] = json!("SUB_GOD_CARD_RECRUIT");
-                if now < detail.sweep_start {
+                if detail.positive("SweepStartTime").is_some_and(|start| now < start) {
                     outcome.trap = parse_trap(&report);
                     current["trap"] = json!(outcome.trap);
                 }
             } else {
                 current["status"]["state"] = json!("RECRUIT");
-                begin_halftime(state, package, current, seed);
+                begin_halftime(state, package, current, seed)?;
             }
         }
         if !training {

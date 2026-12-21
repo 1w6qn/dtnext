@@ -360,7 +360,7 @@ pub(crate) fn settle(
             *used = json!(2);
         }
     }
-    common::record_history(outer, &detail, THEME, brief, success, now);
+    common::record_history(pkg, outer, &detail, THEME, brief, success, now);
     sync_grades(outer, &detail, now);
     let endings = ending_clears(state, outer, "NORMAL");
     open_clear_bands(outer, &detail, now, &endings);

@@ -46,11 +46,11 @@ pub(super) fn ensure_period(
         let detail = detail_const(package);
         for id in &info.towers {
             if let Some(record) = root["outer"]["towers"].get_mut(id) {
-                refresh_sweep_flags(state, package, info, id, record, now, &detail);
+                refresh_sweep_flags(state, package, info, id, record, now, detail);
             }
         }
         let mut saved = root["season"].take();
-        ensure_season_missions(package, info, &mut saved, &root["outer"]["towers"], now);
+        ensure_season_missions(package, detail, info, &mut saved, &root["outer"]["towers"], now);
         root["season"] = saved;
     }
     Ok(season)
@@ -82,14 +82,6 @@ fn mode_fields(hard: bool) -> (&'static str, &'static str, &'static str) {
         ("hardBest", "noAssistHardBest", "canSweepHard")
     } else {
         ("best", "noAssistBest", "canSweep")
-    }
-}
-
-fn sweep_open(detail: &DetailConst, hard: bool) -> i64 {
-    if hard {
-        detail.sweep_open_hard
-    } else {
-        detail.sweep_open_normal
     }
 }
 
@@ -137,13 +129,13 @@ fn reset_cycle_records(
 }
 
 fn uses_historical_records(
-    package: Option<&Package>,
+    detail: DetailConst<'_>,
     season: &SeasonInfo,
     tower: &str,
     now: i64,
 ) -> bool {
     season.replicated_towers.iter().any(|id| id == tower)
-        && now >= detail_const(package).record_no_reset_start
+        && detail.positive("RecordNoResetStartTime").is_some_and(|start| now >= start)
 }
 
 fn cycle_best(state: &mut PlayerState, tower: &str, field: &str) -> i64 {
@@ -171,14 +163,14 @@ fn refresh_sweep_flags(
     tower: &str,
     record: &mut Value,
     now: i64,
-    detail: &DetailConst,
+    detail: DetailConst<'_>,
 ) {
-    let historical = uses_historical_records(package, season, tower, now);
+    let historical = uses_historical_records(detail, season, tower, now);
     for hard in [false, true] {
         let (_, _, flag) = mode_fields(hard);
         let best = sweep_best(state, tower, hard, historical)
             .min(tower_levels(package, tower, hard).len() as i64);
-        record[flag] = json!(now >= detail.sweep_start && best >= sweep_open(detail, hard));
+        record[flag] = json!(detail.sweep_available(hard, best, now));
     }
 }
 
@@ -253,7 +245,7 @@ fn update_records(
         update(state, NO_ASSIST_RECORDS, best_field)?;
         update(state, CYCLE_RECORDS, no_assist_field)?;
     }
-    refresh_sweep_flags(state, package, season, tower, record, now, &detail_const(package));
+    refresh_sweep_flags(state, package, season, tower, record, now, detail_const(package));
     Ok(())
 }
 
@@ -269,7 +261,7 @@ fn remember_squad(
     }
     push_unique(&mut root["season"]["passWithGodCard"][god_card], tower);
     let squad = &root["outer"]["squad"];
-    if now < detail_const(package).squad_mem_start
+    if !detail_const(package).positive("SquadMemStartTime").is_some_and(|start| now >= start)
         || !squad.as_array().is_some_and(|slots| !slots.is_empty())
     {
         return;
@@ -297,7 +289,7 @@ pub(crate) fn seed_template_milestones(
 ) -> RuleResult {
     let pkg = Some(package);
     let Some(season) = current_season(pkg, now) else { return Ok(()) };
-    if !tower_unlocked(state, package, &detail_const(pkg)) {
+    if !tower_unlocked(state, package, detail_const(pkg))? {
         return Ok(());
     }
     let mut root = read_tower(state);
@@ -347,7 +339,8 @@ pub fn layer_reward(
         store_tower(state, root)?;
         return Ok(Vec::new());
     };
-    let mut best = if uses_historical_records(package, &season, &tower, now) {
+    let detail = detail_const(package);
+    let mut best = if uses_historical_records(detail, &season, &tower, now) {
         at_i64(&root["outer"]["towers"][&tower], "best")
     } else {
         cycle_best(state, &tower, "best")
@@ -378,8 +371,7 @@ pub fn layer_reward(
     let granted = claim_layer_rewards(package, &mut root, &tower, wanted)?;
     if new_record {
         if let Some(record) = root["outer"]["towers"].get_mut(&tower) {
-            let detail = detail_const(package);
-            refresh_sweep_flags(state, package, &season, &tower, record, now, &detail);
+            refresh_sweep_flags(state, package, &season, &tower, record, now, detail);
         }
     }
     grant_rewards(state, package, now, &granted)?;
@@ -453,21 +445,23 @@ pub fn sweep_game(
     let outcome = 'sweep: {
         let Some(season) = season.filter(|info| info.towers.contains(&tower)) else { break 'sweep None };
         let detail = detail_const(package);
-        let historical = uses_historical_records(package, &season, &tower, now);
+        let historical = uses_historical_records(detail, &season, &tower, now);
         let levels = tower_levels(package, &tower, hard);
         let best = sweep_best(state, &tower, hard, historical).min(levels.len() as i64);
-        if now < detail.sweep_start || best < sweep_open(&detail, hard) {
+        if !detail.sweep_available(hard, best, now) {
             break 'sweep None;
         }
-        let Some(costs) = sweep_costs(state, &detail, item_id, inst_ids, now) else {
+        let Some(costs) = sweep_costs(state, detail, item_id, inst_ids, now) else {
             break 'sweep None;
         };
+        let lower = detail.text("LowerItemId")?;
+        let higher = detail.text("HigherItemId")?;
         let tally = |root: &Value| {
             let items = &root["season"]["period"]["items"];
-            (at_i64(items, &detail.lower_item), at_i64(items, &detail.higher_item))
+            (at_i64(items, lower), at_i64(items, higher))
         };
         let before = tally(&root);
-        let payout = sweep_tally(package, &detail, &mut root, &levels[..best.max(0) as usize]);
+        let payout = sweep_tally(package, detail, &mut root, &levels[..best.max(0) as usize])?;
         if payout.is_empty() {
             break 'sweep None;
         }
@@ -485,7 +479,7 @@ pub fn sweep_game(
             let granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared)?;
             grant_rewards(state, package, now, &granted)?;
         }
-        if now >= detail.record_no_reset_start {
+        if detail.positive("RecordNoResetStartTime").is_some_and(|start| now >= start) {
             advance_floor_missions(&season, &mut root["season"], "", hard, 0, best);
             if best == levels.len() as i64 {
                 advance_full_clear_missions(&season, &mut root["season"], &tower, "", &[]);
@@ -504,12 +498,12 @@ pub fn sweep_game(
 
 fn sweep_costs(
     state: &mut PlayerState,
-    detail: &DetailConst,
+    detail: DetailConst<'_>,
     item_id: Option<&str>,
     inst_ids: &[i64],
     now: i64,
 ) -> Option<BTreeMap<i64, i64>> {
-    if item_id.map(str::trim) != Some(SWEEP_ITEM) || inst_ids.len() as i64 != detail.sweep_cost {
+    if item_id.map(str::trim) != Some(SWEEP_ITEM) || inst_ids.len() as i64 != detail.positive("SweepCostCount")? {
         return None;
     }
     let mut costs = BTreeMap::new();
@@ -571,6 +565,7 @@ pub fn season_mission_award(
 
 fn ensure_season_missions(
     package: Option<&Package>,
+    detail: DetailConst<'_>,
     info: &SeasonInfo,
     season: &mut Value,
     tower_history: &Value,
@@ -598,7 +593,7 @@ fn ensure_season_missions(
         }
         if def.template == "TowerSettlePass" {
             let tower = param(def, 1);
-            if uses_historical_records(package, info, tower, now) {
+            if uses_historical_records(detail, info, tower, now) {
                 let total = tower_levels(package, tower, false).len() as i64;
                 if total > 0 && at_i64(&tower_history[tower], "best") >= total {
                     entry["value"] = json!(target);
