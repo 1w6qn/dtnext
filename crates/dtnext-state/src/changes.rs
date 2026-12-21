@@ -57,16 +57,18 @@ impl PlayerState {
         let mut entries = Vec::new();
         for part in self.parts.iter_mut().filter(|p| p.persist_dirty) {
             let old = current.index.get(&part.key.name).map(|&i| &mut current.parts[i]);
+            if old.as_ref().is_some_and(|old| part.shares_content(old)) {
+                continue;
+            }
+            let key = Arc::clone(&part.key);
+            let tree = part.tree_ref()?;
             if let Some(old) = old {
-                if part.shares_content(old) || old.tree_ref()?.same_ordered_values(part.tree_ref()?) {
+                if old.tree_ref()?.same_ordered_values(tree) {
                     continue;
                 }
-            } else {
-                part.tree_ref()?;
             }
-            let tree = part.tree.as_ref().expect("parsed partition");
-            Self::validate_partition_with(&part.key.name, || Cow::Owned(tree.to_value()))?;
-            entries.push((Arc::clone(&part.key), Arc::clone(tree)));
+            Self::validate_partition_with(&key.name, || Cow::Owned(tree.to_value()))?;
+            entries.push((key, Arc::clone(tree)));
         }
         Ok(ChangedPartitions { entries, depth })
     }

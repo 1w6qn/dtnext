@@ -105,13 +105,12 @@ impl Edit {
         });
         result.model_clear = matches!(outcome.end, End::Perfect | End::Cleared);
         let plan = Plan::create(&s, &old.observation, actions, skills, outcome)?;
-        plan.check(&s, &b)?;
         result.map = board_map(&s.board);
         result.max_base = s.max_base;
         result.maxed = c.roster().maxed;
         result.warnings = s.warnings.iter().cloned().collect();
         result.stop = "edited";
-        result.use_plan(&s, plan);
+        result.use_plan(&s, plan)?;
         result.elapsed_us = micros(started.elapsed());
         review(&s, &mut result)?;
         if let Some(path) = self.out {
@@ -163,26 +162,25 @@ pub(super) fn review(s: &Stage, result: &mut Solved) -> Result<()> {
             }
         }
     }
-    let members:Vec<_>=plan.observation.committed.iter().chain(&plan.actions).filter_map(|action|{
-        let op=s.ops.iter().find(|op|op.member.id==action.operator)?;
-        Some(json!({"id":op.member.id, "name":op.name, "phase":op.member.phase, "level":op.member.level,"cost":op.cost}))
-    }).collect();
+    let mut members = Vec::new();
+    for action in plan.deployments() {
+        let op = s.operator(&action.operator)?;
+        members.push(json!({
+            "id":op.member.id, "name":op.name, "phase":op.member.phase,
+            "level":op.member.level, "cost":op.cost
+        }));
+    }
+    let available = |before: Option<u32>| {
+        s.ops.iter().filter(move |op| {
+            !plan.observation.disabled.contains(&op.member.id)
+                && !plan.deployments().any(|a| {
+                    before.is_none_or(|tick| a.tick < tick) && a.operator == op.member.id
+                })
+        })
+    };
     let leak = match (end.first_leak, world.leak_resources) {
         (Some(i), Some((dp, slots, cell))) => {
-            let reserve = s
-                .ops
-                .iter()
-                .filter(|op| {
-                    !plan.observation.disabled.contains(&op.member.id)
-                        && !plan
-                            .observation
-                            .committed
-                            .iter()
-                            .chain(&plan.actions)
-                            .any(|a| a.tick < i.tick && a.operator == op.member.id)
-                })
-                .map(|op| op.cost)
-                .min();
+            let reserve = available(Some(i.tick)).map(|op| op.cost).min();
             let advice = if end.first_death.is_some_and(|loss| loss.tick < i.tick) {
                 "先看首个倒地，提前治疗或调整承伤顺序"
             } else if slots == 0 {
@@ -201,19 +199,7 @@ pub(super) fn review(s: &Stage, result: &mut Solved) -> Result<()> {
         (None, None) => Value::Null,
         _ => bail!("漏敌事件与资源记录不符"),
     };
-    let mut alternatives: Vec<_> = s
-        .ops
-        .iter()
-        .filter(|op| {
-            !plan.observation.disabled.contains(&op.member.id)
-                && !plan
-                    .observation
-                    .committed
-                    .iter()
-                    .chain(&plan.actions)
-                    .any(|a| a.operator == op.member.id)
-        })
-        .collect();
+    let mut alternatives: Vec<_> = available(None).collect();
     alternatives.sort_by(|a, b| (a.cost, &a.member.id).cmp(&(b.cost, &b.member.id)));
     let choices: Vec<_> = alternatives
         .into_iter()

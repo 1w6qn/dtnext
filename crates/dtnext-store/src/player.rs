@@ -42,16 +42,10 @@ operations! {
 
 impl PlayerStore {
     pub fn redb(path: &Path, cache: usize) -> Result<Self> {
-        if let Some(dir) = path.parent() {
-            crate::validate_player_store_directory(dir)?;
-        }
         Ok(Self(Backend::Redb(RedbPlayer::open(path, cache)?)))
     }
 
     pub fn sqlite(path: &Path, cache: usize) -> Result<Self> {
-        if let Some(dir) = path.parent() {
-            crate::validate_player_store_directory(dir)?;
-        }
         Ok(Self(Backend::Sqlite(Sqlite::open(path, cache)?)))
     }
 
@@ -69,12 +63,7 @@ impl PlayerStore {
         parts: &[(String, Vec<u8>)],
         removed: &[String],
     ) -> Result<()> {
-        let encoded = crate::codec::encode_parts(parts)?;
-        let parts = encoded.as_slice();
-        match &self.0 {
-            Backend::Redb(db) => db.save_player(uid, seq, parts, removed, &[], redb::Durability::None),
-            Backend::Sqlite(db) => db.save_player(uid, seq, parts, removed, &[], false),
-        }
+        self.write_player(uid, seq, parts, removed, &[], redb::Durability::None)
     }
 
     /// 玩家分区和关联记录必须在同一事务中落盘，避免重复领取邮件等奖励。
@@ -86,11 +75,28 @@ impl PlayerStore {
         removed: &[String],
         aux: &[(String, Vec<u8>)],
     ) -> Result<()> {
+        self.write_player(uid, seq, parts, removed, aux, redb::Durability::Immediate)
+    }
+
+    fn write_player(
+        &self,
+        uid: &str,
+        seq: u64,
+        parts: &[(String, Vec<u8>)],
+        removed: &[String],
+        aux: &[(String, Vec<u8>)],
+        durability: redb::Durability,
+    ) -> Result<()> {
+        if parts.is_empty() && removed.is_empty() && aux.is_empty() {
+            return Ok(());
+        }
         let encoded = crate::codec::encode_parts(parts)?;
-        let parts = encoded.as_slice();
         match &self.0 {
-            Backend::Redb(db) => db.save_player(uid, seq, parts, removed, aux, redb::Durability::Immediate),
-            Backend::Sqlite(db) => db.save_player(uid, seq, parts, removed, aux, true),
+            Backend::Redb(db) => db.save_player(uid, seq, &encoded, removed, aux, durability),
+            Backend::Sqlite(db) => {
+                let full = matches!(durability, redb::Durability::Immediate);
+                db.save_player(uid, seq, &encoded, removed, aux, full)
+            }
         }
     }
 }

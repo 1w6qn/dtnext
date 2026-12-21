@@ -13,42 +13,25 @@ impl ShardWorker {
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
     pub(super) fn depot_voucher_detail(&mut self, uid: &str, now: i64, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if item_id == dtnext_rules::shop_buy::REVIEW_SKIN_VOUCHER {
-            let detail = dtnext_rules::shop_buy::review_skin_voucher_detail(
-                self.resources.package.as_deref(), &self.resources.shop, now,
-            ).unwrap_or_else(|| serde_json::json!({}));
-            return ShardReply::json(&detail);
-        }
-        let body = dtnext_rules::voucher_info(
-            self.resources.package.as_deref(),
-            self.resources.voucher.as_deref(),
-            item_id,
-        )
-        .map(|info| dtnext_rules::detail_json(&info))
-        .unwrap_or_else(|| serde_json::json!({}));
-        ShardReply::json(&body)
+        let package = self.resources.package.as_deref();
+        let detail = if item_id == dtnext_rules::shop_buy::REVIEW_SKIN_VOUCHER {
+            dtnext_rules::shop_buy::review_skin_voucher_detail(package, &self.resources.shop, now)
+        } else {
+            dtnext_rules::voucher_info(package, self.resources.voucher.as_deref(), item_id)
+                .map(|info| dtnext_rules::detail_json(&info))
+        };
+        ShardReply::json(&detail.unwrap_or_else(|| serde_json::json!({})))
     }
 
-    pub(super) fn depot_char_gacha_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
+    pub(super) fn depot_voucher_info(
+        &mut self,
+        uid: &str,
+        item_id: &str,
+        lookup: fn(Option<&Package>, Option<&dtnext_rules::VoucherTable>, &str) -> Option<Value>,
+    ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::char_info_json(
-            self.resources.package.as_deref(),
-            self.resources.voucher.as_deref(),
-            item_id,
-        )
-        .unwrap_or(serde_json::Value::Null);
-        ShardReply::json(&serde_json::Map::from_iter([("info".to_owned(), info)]))
-    }
-
-    pub(super) fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::depot::material_info_json_with_table(
-            self.resources.package.as_deref(),
-            self.resources.voucher.as_deref(),
-            item_id,
-        )
-        .unwrap_or(serde_json::Value::Null);
-        ShardReply::json(&serde_json::Map::from_iter([("info".to_owned(), info)]))
+        let info = lookup(self.resources.package.as_deref(), self.resources.voucher.as_deref(), item_id);
+        ShardReply::json(&serde_json::Map::from_iter([("info".into(), info.unwrap_or(Value::Null))]))
     }
 
     fn commit_depot_request(
@@ -110,11 +93,17 @@ impl ShardWorker {
                 item_id,
                 inst_id,
                 char_id,
-            )
-            .map_err(ShardError::from)?
+            )?
             .unwrap_or_default();
             Ok(item_list("items", outcome.reward_items))
         })
+    }
+
+    fn voucher_rng(&self, uid: &str, now: i64, item_id: &str, count: i64) -> dtnext_rules::VoucherRng {
+        let seq = self.store.as_ref()
+            .map(ShardStore::next_seq)
+            .unwrap_or(self.synthesis_seq.wrapping_add(1));
+        dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(uid, seq, now, item_id, count))
     }
 
     pub(super) fn depot_use_char_voucher(
@@ -125,24 +114,16 @@ impl ShardWorker {
         inst_id: Option<&str>,
     ) -> ShardResult {
         let voucher = self.resources.voucher.clone();
-        let seq = self
-            .store
-            .as_ref()
-            .map(ShardStore::next_seq)
-            .unwrap_or(self.synthesis_seq.wrapping_add(1));
+        let mut rng = self.voucher_rng(uid, now, item_id, 1);
         self.commit_depot_request(uid, now, OP_DEPOT_USE_CHAR_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
-            let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
-                uid, seq, now, item_id, 1,
-            ));
             let picked = dtnext_rules::plan_char_voucher(
                 Some(package),
                 voucher.as_deref(),
                 item_id,
                 &mut rng,
-            )
-            .map_err(ShardError::from)?;
-            let mut char_get = Vec::<serde_json::Value>::new();
+            )?;
+            let mut char_get = Vec::new();
             if let Some(picked) = &picked {
                 if let Some(outcome) = dtnext_rules::depot::apply_char_voucher_with_table(
                     state,
@@ -152,9 +133,7 @@ impl ShardWorker {
                     item_id,
                     inst_id,
                     picked,
-                )
-                .map_err(ShardError::from)?
-                {
+                )? {
                     char_get.push(Self::char_get_json(&outcome));
                 }
             }
@@ -171,17 +150,10 @@ impl ShardWorker {
         count: Option<i64>,
     ) -> ShardResult {
         let voucher = self.resources.voucher.clone();
-        let seq = self
-            .store
-            .as_ref()
-            .map(ShardStore::next_seq)
-            .unwrap_or(self.synthesis_seq.wrapping_add(1));
+        let use_count = count.unwrap_or(1);
+        let mut rng = self.voucher_rng(uid, now, item_id, use_count);
         self.commit_depot_request(uid, now, OP_DEPOT_USE_MATERIAL_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
-            let use_count = count.unwrap_or(1);
-            let mut rng = dtnext_rules::VoucherRng::new(dtnext_rules::voucher_seed(
-                uid, seq, now, item_id, use_count,
-            ));
             let picks = dtnext_rules::depot::prepare_material_voucher_with_table(
                 state,
                 Some(package),
@@ -191,8 +163,7 @@ impl ShardWorker {
                 inst_id,
                 use_count,
                 &mut rng,
-            )
-            .map_err(ShardError::from)?
+            )?
             .unwrap_or_default();
             let outcome = dtnext_rules::depot::apply_material_voucher_with_table(
                 state,
@@ -202,8 +173,7 @@ impl ShardWorker {
                 item_id,
                 inst_id,
                 &picks,
-            )
-            .map_err(ShardError::from)?
+            )?
             .unwrap_or_default();
             Ok(item_list("itemGet", outcome.reward_items))
         })
@@ -217,8 +187,7 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
     ) -> ShardResult {
         self.commit_depot_request(uid, now, OP_DEPOT_USE_FULL_POTENTIAL, |state, package| {
-            dtnext_rules::use_full_potential(state, package, now, item_id, char_inst_id)
-                .map_err(ShardError::from)?;
+            dtnext_rules::use_full_potential(state, package, now, item_id, char_inst_id)?;
             Ok(Value::Object(serde_json::Map::new()))
         })
     }
@@ -255,7 +224,7 @@ impl ShardWorker {
         self.commit_depot_request(uid, now, OP_DEPOT_USE_OPTION_VOUCHER, |state, package| {
             let outcome = dtnext_rules::depot::use_option_voucher_with_items(
                 state, package, voucher.as_deref(), now, item_id, inst_id, voucher_count, choices,
-            ).map_err(ShardError::from)?.unwrap_or_default();
+            )?.unwrap_or_default();
             Ok(item_list("itemGet", outcome.reward_items))
         })
     }

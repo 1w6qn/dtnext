@@ -5,12 +5,45 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Backend {
     Redb,
     Sqlite,
 }
 impl Backend {
+    fn filename(self) -> &'static str {
+        match self {
+            Self::Redb => crate::PLAYER_DB_FILE,
+            Self::Sqlite => crate::SQLITE_SHARD_FILE,
+        }
+    }
+
+    fn validate_schema(self, path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
+        match self {
+            Self::Redb => crate::redb_backend::validate_schema(path, check),
+            Self::Sqlite => crate::sqlite::validate_schema(path, check),
+        }
+    }
+
+    pub(super) fn prepare_open(self, path: &Path) -> Result<bool> {
+        if let Some(dir) = path.parent() {
+            let installed = inspect_directory(dir, None)?;
+            if path == dir.join(self.filename()) {
+                ensure!(
+                    installed.is_none_or(|backend| backend == self),
+                    "mixed player-store backends at {}",
+                    dir.display()
+                );
+                return Ok(installed.is_some());
+            }
+        }
+        let exists = preflight(path, self)?;
+        if exists {
+            self.validate_schema(path, None)?;
+        }
+        Ok(exists)
+    }
+
     fn marker(self) -> &'static [u8] {
         match self {
             Self::Redb => b"DTNEXT-PLAYER-STORE\nschema=2\npartitions=1\nbackend=redb\n",
@@ -40,8 +73,7 @@ fn present(path: &Path) -> Result<bool> {
     }
 }
 
-/// Check only files; never create a directory, lock file, SQLite shm, or database.
-/// Returns whether a current-format database already exists.
+/// 仅检查文件及格式标记，避免创建目录、数据库或 SQLite 共享内存。
 pub(crate) fn preflight(path: &Path, backend: Backend) -> Result<bool> {
     let exists = present(path)?;
     let marker = sidecar(path);
@@ -62,8 +94,7 @@ pub(crate) fn preflight(path: &Path, backend: Backend) -> Result<bool> {
     Ok(exists)
 }
 
-/// Publish only after a genuinely new database has durably initialized its schema.
-/// A crash before publication leaves an unmarked database which is deliberately refused.
+/// 初始化落盘后才发布标记，崩溃留下的无标记数据库不可复用。
 pub(crate) fn publish(path: &Path, backend: Backend) -> Result<()> {
     let marker = sidecar(path);
     ensure!(
@@ -86,26 +117,30 @@ pub(crate) fn publish(path: &Path, backend: Backend) -> Result<()> {
     Ok(())
 }
 
-/// Validate one shard without opening any database for writing.
-/// Empty directories are allowed. Old baseline files and orphaned logs are not.
+/// 新分片可以没有基线，但不接受孤立的日志。
 pub fn validate_player_store_directory(dir: &Path) -> Result<()> {
     validate_player_store_owners(dir, None)
 }
 
 /// 在只读预检中同时核对可见玩家的分片归属；修复后的完整目录另由分片层校验。
 pub fn validate_player_store_owners(dir: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
-    let redb = dir.join(crate::PLAYER_DB_FILE);
-    let sqlite = dir.join(crate::SQLITE_SHARD_FILE);
-    let has_redb = preflight(&redb, Backend::Redb)?;
-    let has_sqlite = preflight(&sqlite, Backend::Sqlite)?;
-    ensure!(
-        !(has_redb && has_sqlite),
-        "mixed player-store backends at {}",
-        dir.display()
-    );
+    inspect_directory(dir, check).map(|_| ())
+}
+
+fn inspect_directory(dir: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<Option<Backend>> {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let backend = match (
+        preflight(&dir.join(crate::PLAYER_DB_FILE), Backend::Redb)?,
+        preflight(&dir.join(crate::SQLITE_SHARD_FILE), Backend::Sqlite)?,
+    ) {
+        (true, true) => anyhow::bail!("mixed player-store backends at {}", dir.display()),
+        (true, false) => Some(Backend::Redb),
+        (false, true) => Some(Backend::Sqlite),
+        (false, false) => None,
+    };
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("inspect {}", dir.display())),
     };
     for entry in entries {
@@ -116,7 +151,7 @@ pub fn validate_player_store_owners(dir: &Path, check: Option<&dyn Fn(&str) -> R
             || name == "state.sqlite3-shm"
             || name == "state.sqlite3-journal";
         ensure!(
-            !sqlite_sidecar || has_sqlite,
+            !sqlite_sidecar || backend == Some(Backend::Sqlite),
             "SQLite baseline missing at {}",
             dir.display()
         );
@@ -127,23 +162,19 @@ pub fn validate_player_store_owners(dir: &Path, check: Option<&dyn Fn(&str) -> R
         );
         let app_wal = name.starts_with("wal-") && name.ends_with(".log");
         ensure!(
-            !app_wal || has_redb || has_sqlite,
+            !app_wal || backend.is_some(),
             "application WAL has no current-format player baseline at {}",
             dir.display()
         );
     }
     crate::wal::validate_directory_format(dir)?;
-    if has_redb {
-        crate::redb_backend::validate_schema(&redb, check)?;
+    if let Some(kind) = backend {
+        kind.validate_schema(&dir.join(kind.filename()), check)?;
     }
-    if has_sqlite {
-        crate::sqlite::validate_schema(&sqlite, check)?;
-    }
-    Ok(())
+    Ok(backend)
 }
 
-/// Startup preflight: call before opening config/account databases or other mutable state.
-/// Only player shard directories are in scope; imports and JSON exports are not disk stores.
+/// 启动预检只遍历分片目录，不把导入文件和导出的 JSON 当成数据库。
 pub fn validate_player_store_root(root: &Path) -> Result<()> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

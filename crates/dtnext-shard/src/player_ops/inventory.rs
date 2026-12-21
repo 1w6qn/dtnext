@@ -46,12 +46,14 @@ player_operation! {
 
 player_operation! {
     DepotCharGachaInfo { item_id: String }
-    [Skip] |worker, uid, _now| worker.depot_char_gacha_info(uid, &item_id)
+    [Skip] |worker, uid, _now|
+        worker.depot_voucher_info(uid, &item_id, dtnext_rules::char_info_json)
 }
 
 player_operation! {
     DepotMaterialInfo { item_id: String }
-    [Skip] |worker, uid, _now| worker.depot_material_info(uid, &item_id)
+    [Skip] |worker, uid, _now|
+        worker.depot_voucher_info(uid, &item_id, dtnext_rules::depot::material_info_json_with_table)
 }
 
 player_operation! {

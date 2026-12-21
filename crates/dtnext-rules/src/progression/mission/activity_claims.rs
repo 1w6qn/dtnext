@@ -2,6 +2,7 @@ use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
 
 use super::*;
+use crate::activities::missions::stage_records;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 
@@ -294,24 +295,22 @@ pub(super) fn confirm_loaded_activity_mission(
         return Ok(());
     }
     let is_act54side = meta.mission_group == crate::act54side::ID;
+    let is_act32side = meta.mission_group == crate::act32side::ID;
     if is_act54side {
         if !crate::act54side::entered(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
             return Ok(());
         }
-        out.changed |= act54side::refresh_mission(state, pkg, meta)?;
-    }
-    let is_act32side = meta.mission_group == crate::act32side::ID;
-    if is_act32side {
-        if !crate::act32side::unlocked(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
+        out.changed |= stage_records::refresh_capped(state, pkg, meta)?;
+    } else if is_act32side || meta.mission_group == crate::act36side::ID {
+        let available = if is_act32side {
+            crate::act32side::unlocked(state)
+        } else {
+            crate::act36side::entered(state)
+        };
+        if !available || !activity_reward_window_open(state, pkg, now, meta, group) {
             return Ok(());
         }
-        out.changed |= act32side::update_mission(state, pkg, meta, None)?;
-    }
-    if meta.mission_group == crate::act36side::ID {
-        if !crate::act36side::entered(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
-            return Ok(());
-        }
-        out.changed |= act36side::update_mission(state, pkg, meta, None)?;
+        out.changed |= stage_records::update_cumulative(state, pkg, meta, None)?;
     }
     let is_act24side = act24side::is_edition(&meta.mission_group);
     let is_act27side = crate::act27side::is_activity(&meta.mission_group);

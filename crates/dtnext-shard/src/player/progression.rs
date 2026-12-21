@@ -9,170 +9,6 @@ use dtnext_data::Package;
 use dtnext_rules::activity_checkin::CheckinAction;
 
 impl PlayerWorker {
-    /// 单领只回增量，周期档位由客户端另行兑换。
-    pub(crate) fn confirm_mission_response(
-        &mut self,
-        now: i64,
-        mission_id: &str,
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_mission(
-            &mut self.player, package, now, mission_id,
-        ).map_err(ShardError::from)?;
-        tracing::info!(
-            mission = %mission_id,
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "confirmMission"
-        );
-        Ok(self.delta_reply(response::confirm_mission_body))
-    }
-
-    pub(crate) fn confirm_mission_list_response(
-        &mut self,
-        now: i64,
-        mission_ids: &[String],
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_mission_list(
-            &mut self.player,
-            package,
-            now,
-            mission_ids,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            count = mission_ids.len(),
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "confirmMissionList"
-        );
-        let items = serde_json::to_vec(&outcome.items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::confirm_mission_list_body(&items, part.as_bytes())))
-    }
-
-    pub(crate) fn auto_confirm_missions_response(
-        &mut self,
-        now: i64,
-        mission_type: &str,
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = dtnext_rules::mission::auto_confirm_missions(
-            &mut self.player,
-            package,
-            now,
-            mission_type,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            mission_type = %mission_type,
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "autoConfirmMissions"
-        );
-        let items = serde_json::to_vec(&outcome.items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::auto_confirm_missions_body(
-            &items,
-            part.as_bytes(),
-        )))
-    }
-
-    /// 任务组奖励须包含 MissionGroupRewards.charGet。
-    pub(crate) fn confirm_mission_group_response(
-        &mut self,
-        now: i64,
-        group_id: &str,
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_mission_group(
-            &mut self.player,
-            package,
-            now,
-            group_id,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            group = %group_id,
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "confirmMissionGroup"
-        );
-        let items = serde_json::to_vec(&outcome.group_rewards)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::confirm_mission_group_body(
-            &items,
-            part.as_bytes(),
-        )))
-    }
-
-    pub(crate) fn confirm_multi_group_mission_list_response(
-        &mut self,
-        now: i64,
-        mission_ids: &[String],
-        group_ids: &[String],
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务组奖励"))?;
-        let outcome = dtnext_rules::mission::confirm_multi_group_missions(
-            &mut self.player,
-            package,
-            now,
-            mission_ids,
-            group_ids,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            missions = mission_ids.len(),
-            groups = group_ids.len(),
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "confirmMultiGroupMissionList"
-        );
-        let items = serde_json::to_vec(&outcome.reward_items)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::confirm_multi_group_mission_list_body(
-            &items,
-            part.as_bytes(),
-        )))
-    }
-
-    pub(crate) fn exchange_mission_rewards_response(
-        &mut self,
-        now: i64,
-        reward_id: &str,
-        package: Option<&Package>,
-    ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法兑换任务奖励"))?;
-        let outcome = dtnext_rules::mission::exchange_mission_rewards(
-            &mut self.player,
-            package,
-            now,
-            reward_id,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            reward = %reward_id,
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "exchangeMissionRewards"
-        );
-        Ok(self.delta_reply(response::exchange_mission_rewards_body))
-    }
-
     pub(crate) fn reslock_response(
         &mut self,
         kind: dtnext_rules::ReslockKind,
@@ -190,25 +26,14 @@ impl PlayerWorker {
             inst_id,
             count,
             now,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         tracing::info!(op = kind.wire(), item_id, count = moved, "reslock");
-        let part = self.take_delta_part();
-        let bytes = match kind {
-            dtnext_rules::ReslockKind::LockInventory => {
-                response::reslock_lock_inventory_body(part.as_bytes())
-            }
-            dtnext_rules::ReslockKind::UnlockInventory => {
-                response::reslock_unlock_inventory_body(part.as_bytes())
-            }
-            dtnext_rules::ReslockKind::LockConsumable => {
-                response::reslock_lock_consumable_body(part.as_bytes())
-            }
-            dtnext_rules::ReslockKind::UnlockConsumable => {
-                response::reslock_unlock_consumable_body(part.as_bytes())
-            }
-        };
-        Ok(ShardReply::plain(bytes))
+        Ok(self.delta_reply(match kind {
+            dtnext_rules::ReslockKind::LockInventory => response::reslock_lock_inventory_body,
+            dtnext_rules::ReslockKind::UnlockInventory => response::reslock_unlock_inventory_body,
+            dtnext_rules::ReslockKind::LockConsumable => response::reslock_lock_consumable_body,
+            dtnext_rules::ReslockKind::UnlockConsumable => response::reslock_unlock_consumable_body,
+        }))
     }
 
     pub(crate) fn medal_reward_response(
@@ -220,20 +45,14 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验勋章"))?;
         let outcome =
-            dtnext_rules::medal::reward_medal_v2(&mut self.player, package, now, medal_id, group)
-                .map_err(ShardError::from)?;
+            dtnext_rules::medal::reward_medal_v2(&mut self.player, package, now, medal_id, group)?;
         tracing::info!(
             medal_id,
             items = outcome.items.len(),
             finished = outcome.finished,
             "rewardMedal"
         );
-        let items = serde_json::to_vec(&outcome.items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::medal_reward_medal_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&outcome.items, response::medal_reward_medal_body)
     }
 
     pub(crate) fn medal_set_custom_data_response(
@@ -241,16 +60,14 @@ impl PlayerWorker {
         index: Option<&str>,
         data: &serde_json::Value,
     ) -> ShardResult {
-        let changed = dtnext_rules::medal::set_custom_data_v2(&mut self.player, index, data)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::medal::set_custom_data_v2(&mut self.player, index, data)?;
         tracing::info!(changed, "setMedalCustomData");
         Ok(self.delta_reply(response::medal_set_custom_data_body))
     }
 
     pub(crate) fn check_in_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算签到"))?;
-        let outcome =
-            dtnext_rules::check_in(&mut self.player, package, now).map_err(ShardError::from)?;
+        let outcome = dtnext_rules::check_in(&mut self.player, package, now)?;
         tracing::info!(
             sign_in = outcome.sign_in.len(),
             subscription = outcome.subscription.len(),
@@ -265,8 +82,7 @@ impl PlayerWorker {
                 package,
                 now,
                 "TotalCheckinCount",
-            )
-            .map_err(ShardError::from)?;
+            )?;
         }
         let sign_in = serde_json::to_vec(&outcome.sign_in)?;
         let subscription = serde_json::to_vec(&outcome.subscription)?;
@@ -286,15 +102,9 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let reward = dtnext_rules::chain_login_reward(&mut self.player, package, now, index)
-            .map_err(ShardError::from)?;
+        let reward = dtnext_rules::chain_login_reward(&mut self.player, package, now, index)?;
         tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
-        let reward = serde_json::to_vec(&reward)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::activity_get_chain_log_in_reward_body(
-            &reward,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&reward, response::activity_get_chain_log_in_reward_body)
     }
 
     pub(crate) fn chain_login_final_rewards_response(
@@ -304,15 +114,9 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let rewards = dtnext_rules::chain_login_final_rewards(&mut self.player, package, now)
-            .map_err(ShardError::from)?;
+        let rewards = dtnext_rules::chain_login_final_rewards(&mut self.player, package, now)?;
         tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
-        let rewards = serde_json::to_vec(&rewards)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::activity_get_chain_log_in_final_rewards_body(
-            &rewards,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&rewards, response::activity_get_chain_log_in_final_rewards_body)
     }
 
     pub(crate) fn open_server_checkin_reward_response(
@@ -323,20 +127,13 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let reward =
-            dtnext_rules::open_server_checkin_reward(&mut self.player, package, now, index)
-                .map_err(ShardError::from)?;
+        let reward = dtnext_rules::open_server_checkin_reward(&mut self.player, package, now, index)?;
         tracing::info!(
             index,
             claimed = reward.is_some(),
             "getOpenServerCheckInReward"
         );
-        let reward = serde_json::to_vec(&reward)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::activity_get_open_server_check_in_reward_body(
-            &reward,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&reward, response::activity_get_open_server_check_in_reward_body)
     }
 
     pub(crate) fn activity_checkin_response(
@@ -359,8 +156,7 @@ impl PlayerWorker {
             switch_releases,
             totals,
             seed,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         // 首次响应丢失后重试，仍重送该活动的状态和余额。
         let forced: &[&[&str]] = match action {
             CheckinAction::PrayReward { activity_id: Some(id), .. } =>
@@ -385,12 +181,8 @@ impl PlayerWorker {
         };
         if matches!(action, CheckinAction::FloatParade { .. }) {
             let part = self.take_delta_part_with_forced(forced);
-            let encode = |key: &str| {
-                serde_json::to_vec(&fields[key])
-                    .map_err(|error| ShardError::internal(error.to_string()))
-            };
-            let awards = encode("awards")?;
-            let zone_awards = encode("zoneAwards")?;
+            let awards = serde_json::to_vec(&fields["awards"])?;
+            let zone_awards = serde_json::to_vec(&fields["zoneAwards"])?;
             return Ok(ShardReply::plain(response::activity_float_parade_raffle_body(
                 &awards,
                 &zone_awards,
@@ -406,18 +198,11 @@ impl PlayerWorker {
         group_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理累计签到领奖"))?;
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理累计签到领奖"))?;
         let items =
-            dtnext_rules::long_term_check_in_reward(&mut self.player, package, now, group_id)
-                .map_err(ShardError::from)?;
+            dtnext_rules::long_term_check_in_reward(&mut self.player, package, now, group_id)?;
         tracing::info!(group_id, rewards = items.len(), "recvLongTermCheckInReward");
-        let rewards = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::user_recv_long_term_check_in_reward_body(
-            &rewards,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&items, response::user_recv_long_term_check_in_reward_body)
     }
 
     pub(crate) fn team_collection_reward_response(
@@ -426,26 +211,18 @@ impl PlayerWorker {
         reward_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验团队收集奖励"))?;
-        let items = dtnext_rules::team_collection_reward(&mut self.player, package, now, reward_id)
-            .map_err(ShardError::from)?;
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验团队收集奖励"))?;
+        let items = dtnext_rules::team_collection_reward(&mut self.player, package, now, reward_id)?;
         tracing::info!(
             reward_id,
             items = items.len(),
             "receiveTeamCollectionReward"
         );
-        let items = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::user_receive_team_collection_reward_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&items, response::user_receive_team_collection_reward_body)
     }
 
     pub(crate) fn story_review_mark_acce_known_response(&mut self) -> ShardResult {
-        let changed =
-            dtnext_rules::mark_story_acce_known(&mut self.player).map_err(ShardError::from)?;
+        let changed = dtnext_rules::mark_story_acce_known(&mut self.player)?;
         tracing::info!(changed, "markStoryAcceKnown");
         Ok(self.delta_reply(response::storyreview_mark_acce_known_body))
     }
@@ -456,8 +233,7 @@ impl PlayerWorker {
         story_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let read_count = dtnext_rules::read_story(&mut self.player, package, now, story_id)
-            .map_err(ShardError::from)?;
+        let read_count = dtnext_rules::read_story(&mut self.player, package, now, story_id)?;
         tracing::info!(story_id, read_count, "readStory");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::storyreview_read_story_body(
@@ -472,9 +248,7 @@ impl PlayerWorker {
         story_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let unlock_ts =
-            dtnext_rules::unlock_story_by_coin(&mut self.player, package, now, story_id)
-                .map_err(ShardError::from)?;
+        let unlock_ts = dtnext_rules::unlock_story_by_coin(&mut self.player, package, now, story_id)?;
         tracing::info!(story_id, unlock_ts, "unlockStoryByCoin");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::storyreview_unlock_story_by_coin_body(
@@ -489,15 +263,9 @@ impl PlayerWorker {
         group_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let items = dtnext_rules::reward_group(&mut self.player, package, now, group_id)
-            .map_err(ShardError::from)?;
+        let items = dtnext_rules::reward_group(&mut self.player, package, now, group_id)?;
         tracing::info!(group_id, items = items.len(), "rewardGroup");
-        let items = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::storyreview_reward_group_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&items, response::storyreview_reward_group_body)
     }
 
     pub(crate) fn story_review_trail_reward_response(
@@ -509,14 +277,18 @@ impl PlayerWorker {
     ) -> ShardResult {
         let outcome = dtnext_rules::trail_reward(&mut self.player, package, now, group_id, reward_ids)?;
         tracing::info!(group_id, items = outcome.items.len(), "trailReward");
-        let items = serde_json::to_vec(&outcome.items)?;
-        let push = push::append_encoded(None, outcome.push_messages)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::storyreview_trail_reward_body(
-            &items,
-            push.as_deref(),
-            part.as_bytes(),
-        )))
+        self.trail_reward_reply(&outcome.items, outcome.push_messages, response::storyreview_trail_reward_body)
+    }
+
+    pub(crate) fn trail_reward_reply(
+        &mut self,
+        items: &[impl serde::Serialize],
+        messages: Vec<serde_json::Value>,
+        encode: fn(&[u8], Option<&[u8]>, &[u8]) -> Vec<u8>,
+    ) -> ShardResult {
+        let items = serde_json::to_vec(items)?;
+        let push = push::append_encoded(None, messages)?;
+        Ok(ShardReply::plain(encode(&items, push.as_deref(), self.take_delta_part().as_bytes())))
     }
 
     pub(crate) fn finish_story_response(
@@ -525,12 +297,9 @@ impl PlayerWorker {
         story_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let items = dtnext_rules::finish_story(&mut self.player, package, now, story_id)
-            .map_err(ShardError::from)?;
+        let items = dtnext_rules::finish_story(&mut self.player, package, now, story_id)?;
         tracing::info!(story_id, items = items.len(), "finishStory");
-        let items = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::story_finish_story_body(&items, part.as_bytes())))
+        self.json_delta_reply(&items, response::story_finish_story_body)
     }
 
     pub(crate) fn sp_char_mission_reward_response(
@@ -548,8 +317,7 @@ impl PlayerWorker {
             now,
             char_id,
             mission_id,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         tracing::info!(
             char_id,
             mission_id,
@@ -557,12 +325,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "getSpCharMissionReward"
         );
-        let items = serde_json::to_vec(&outcome.items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::char_build_get_sp_char_mission_reward_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&outcome.items, response::char_build_get_sp_char_mission_reward_body)
     }
 
     pub(crate) fn addon_story_unlock_response(
@@ -574,8 +337,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法解锁密录"))?;
         let medals =
-            dtnext_rules::addon_story_unlock(&mut self.player, package, now, char_id, story_id)
-                .map_err(ShardError::from)?;
+            dtnext_rules::addon_story_unlock(&mut self.player, package, now, char_id, story_id)?;
         tracing::info!(char_id, story_id, medals = ?medals, "addonStoryUnlock");
         let push = if medals.is_empty() {
             b"[]".to_vec()
@@ -597,19 +359,15 @@ impl PlayerWorker {
         squad_id: i64,
         slots: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
         let changed =
-            dtnext_rules::squad_formation(&mut self.player, package.as_deref(), squad_id, slots)
-                .map_err(ShardError::from)?;
+            dtnext_rules::squad_formation(&mut self.player, self.package.as_deref(), squad_id, slots)?;
         tracing::info!(squad_id, changed, "squadFormation");
         Ok(self.delta_reply(response::quest_squad_formation_body))
     }
 
     pub(crate) fn change_squad_name_response(&mut self, squad_id: i64, name: &str) -> ShardResult {
-        let package = self.package.clone();
         let changed =
-            dtnext_rules::change_squad_name(&mut self.player, package.as_deref(), squad_id, name)
-                .map_err(ShardError::from)?;
+            dtnext_rules::change_squad_name(&mut self.player, self.package.as_deref(), squad_id, name)?;
         tracing::info!(squad_id, changed, "changeSquadName");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::quest_change_squad_name_body(
@@ -624,8 +382,7 @@ impl PlayerWorker {
         package: Option<&Package>,
         now: i64,
     ) -> ShardResult {
-        let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, now, stage_id)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, now, stage_id)?;
         tracing::info!(stage_id, changed, "unlockHideStage");
         Ok(self.delta_reply(response::quest_unlock_hide_stage_body))
     }
@@ -636,15 +393,10 @@ impl PlayerWorker {
         selected: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验六星关卡"))?;
-        dtnext_rules::edit_stage_six_star_tag(&mut self.player, package, stage_id, selected)
-            .map_err(ShardError::from)?;
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验六星关卡"))?;
+        dtnext_rules::edit_stage_six_star_tag(&mut self.player, package, stage_id, selected)?;
         tracing::info!(stage_id, runes = selected.len(), "editStageSixStarTag");
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::quest_edit_stage_six_star_tag_body(
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(response::quest_edit_stage_six_star_tag_body))
     }
 
     pub(crate) fn confirm_six_star_reward_response(
@@ -654,23 +406,16 @@ impl PlayerWorker {
         reward_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理六星里程碑"))?;
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理六星里程碑"))?;
         let items = dtnext_rules::confirm_six_star_reward(
             &mut self.player,
             package,
             now,
             group_id,
             reward_ids,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         tracing::info!(group_id, rewards = items.len(), "confirmSixStarReward");
-        let items = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::quest_confirm_six_star_reward_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&items, response::quest_confirm_six_star_reward_body)
     }
 
     pub(crate) fn finish_story_stage_response(
@@ -680,8 +425,7 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> Result<(ShardReply, Option<&'static str>), ShardError> {
         let notices = dtnext_rules::system_push::RequestNotices::capture(&mut self.player);
-        let outcome = dtnext_rules::finish_story_stage(&mut self.player, package, now, stage_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::finish_story_stage(&mut self.player, package, now, stage_id)?;
         let counter = match package {
             Some(package) if outcome.changed => {
                 dtnext_rules::activity_checkin::all_player::record_stage_clear(
@@ -690,8 +434,7 @@ impl PlayerWorker {
                     now,
                     stage_id,
                     false,
-                )
-                .map_err(ShardError::from)?
+                )?
             }
             _ => None,
         };
@@ -737,15 +480,9 @@ impl PlayerWorker {
         now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let items = dtnext_rules::mainline_cache(&mut self.player, package, now)
-            .map_err(ShardError::from)?;
+        let items = dtnext_rules::mainline_cache(&mut self.player, package, now)?;
         tracing::info!(items = items.len(), "getMainlineCache");
-        let items = serde_json::to_vec(&items)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::quest_get_mainline_cache_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&items, response::quest_get_mainline_cache_body)
     }
 
     pub(crate) fn get_cow_level_reward_response(
@@ -754,15 +491,9 @@ impl PlayerWorker {
         stage_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let rewards = dtnext_rules::cow_level_reward(&mut self.player, package, now, stage_id)
-            .map_err(ShardError::from)?;
+        let rewards = dtnext_rules::cow_level_reward(&mut self.player, package, now, stage_id)?;
         tracing::info!(stage_id, rewards = rewards.len(), "getCowLevelReward");
-        let rewards = serde_json::to_vec(&rewards)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::quest_get_cow_level_reward_body(
-            &rewards,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&rewards, response::quest_get_cow_level_reward_body)
     }
 
     pub(crate) fn get_mainline_record_rewards_response(
@@ -772,15 +503,8 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome =
-            dtnext_rules::mainline_record_rewards(&mut self.player, package, now, stage_ids)
-                .map_err(ShardError::from)?;
+            dtnext_rules::mainline_record_rewards(&mut self.player, package, now, stage_ids)?;
         tracing::info!(items = outcome.items.len(), "getMainlineRecordRewards");
-        let items = serde_json::to_vec(&outcome.reward_items)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::quest_get_mainline_record_rewards_body(
-            &items,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&outcome.reward_items, response::quest_get_mainline_record_rewards_body)
     }
 }

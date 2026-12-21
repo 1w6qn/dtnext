@@ -311,21 +311,21 @@ impl Obj {
     }
 
     pub(crate) fn value_bytes(&self, segments: &[String]) -> Option<Vec<u8>> {
-        let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
-                _ => return None,
-            }
-        }
+        let value = self.get_at(segments)?;
         let mut out = Vec::new();
-        cur.encode(&mut out);
+        value.encode(&mut out);
         Some(out)
     }
 }
 
 impl Val {
+    pub(crate) fn as_object(&self) -> Option<&Arc<Obj>> {
+        match self {
+            Self::Obj(obj) => Some(obj),
+            _ => None,
+        }
+    }
+
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Val::Int(n) => write_i64(out, *n),
@@ -483,24 +483,13 @@ fn count_array_items(bytes: &[u8]) -> Option<usize> {
 }
 
 impl Obj {
-    pub(crate) fn get_at(&self, segments: &[&str]) -> Option<&Val> {
+    pub(crate) fn get_at(&self, segments: &[impl AsRef<str>]) -> Option<&Val> {
         let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
-                _ => return None,
-            }
+        let mut value = self.get(head.as_ref())?;
+        for segment in rest {
+            value = value.as_object()?.get(segment.as_ref())?;
         }
-        Some(cur)
-    }
-
-    pub(crate) fn value_at(&self, segments: &[&str]) -> Option<Value> {
-        self.get_at(segments).map(Val::to_value)
-    }
-
-    pub(crate) fn contains_at(&self, segments: &[&str]) -> bool {
-        segments.is_empty() || self.get_at(segments).is_some()
+        Some(value)
     }
 
     pub(crate) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut Val)> {
@@ -548,27 +537,24 @@ impl Obj {
         self.child_mut(head)?.remove_at(rest)
     }
 
-    /// 设置嵌套路径（中间缺失的键按空对象补齐）；返回是否真的改变。
-    pub(crate) fn set_at(&mut self, segments: &[&str], val: Val) -> Result<bool> {
-        let Some((head, rest)) = segments.split_first() else {
-            bail!("empty state path");
-        };
-        if rest.is_empty() {
-            if let Some(old) = self.get(head) {
-                if old.matches_write(&val) {
-                    return Ok(false);
+    pub(crate) fn set_at(&mut self, parents: &[&str], key: &str, value: Val) -> Result<()> {
+        let mut target = self;
+        for &name in parents {
+            let index = match target.position(name) {
+                Some(index) => index,
+                None => {
+                    let index = target.len();
+                    target.append(Arc::from(name), entry_head(name), Val::Obj(Arc::new(Obj::empty())));
+                    index
                 }
-            }
-            self.set(head, val);
-            return Ok(true);
+            };
+            let Val::Obj(child) = &mut target.entries[index].val else {
+                bail!("state path {parents:?} hits a non-object at {name}");
+            };
+            target = Arc::make_mut(child);
         }
-        if self.get(head).is_none() {
-            self.set(head, Val::Obj(Arc::new(Obj::empty())));
-        }
-        match self.child_mut(head) {
-            Some(inner) => inner.set_at(rest, val),
-            _ => bail!("state path {segments:?} hits a non-object"),
-        }
+        target.set(key, value);
+        Ok(())
     }
 }
 

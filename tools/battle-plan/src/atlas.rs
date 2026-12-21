@@ -26,11 +26,7 @@ pub(super) fn card(s: &Stage, p: &Plan, cert: Option<&Certificate>) -> Result<Va
         .collect();
     let mut ops = Vec::new();
     for a in &p.actions {
-        let o = s
-            .ops
-            .iter()
-            .find(|o| o.member.id == a.operator)
-            .context("unknown_operator")?;
+        let o = s.operator(&a.operator)?;
         let skill = (o.income.is_some() || o.skill.is_some()).then(|| o.member.skill.unwrap_or(1));
         ops.push(
             json!({"name":o.name,"id":o.member.id,"phase":o.member.phase,

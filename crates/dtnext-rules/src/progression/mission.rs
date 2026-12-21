@@ -44,8 +44,8 @@ pub use dtnext_rules_core::mission::{
 
 use crate::activities::missions::stage_clear::StageMissionActivity;
 use crate::activities::missions::{
-    act19side, act20side, act21side, act24side, act25side, act27side, act29side, act32side, act36side,
-    act3d0_daily, act42side, act44side, act45side, act53side, act54side, act9d0, activity_reward_window_open,
+    act19side, act20side, act21side, act24side, act25side, act27side, act29side, act32side,
+    act3d0_daily, act42side, act44side, act45side, act53side, act9d0, activity_reward_window_open,
     default_activity, mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
     update_act13d5_missions,
 };

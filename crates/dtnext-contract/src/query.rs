@@ -15,23 +15,24 @@ pub(crate) fn fields<'a, const N: usize>(
     encoding: Encoding,
 ) -> Option<[Cow<'a, str>; N]> {
     let mut values = std::array::from_fn(|_| Cow::Borrowed(""));
-    if raw.is_empty() {
-        return (N == 0).then_some(values);
-    }
-    let mut seen = [false; N];
+    let mut missing = names.map(Some);
     for (position, pair) in raw.split('&').enumerate() {
         let (key, value) = pair.split_once('=')?;
-        let index = names.iter().position(|&name| name == key)?;
-        if seen[index] || (ordered && index != position) {
-            return None;
-        }
+        let index = if ordered {
+            if names.get(position) != Some(&key) {
+                return None;
+            }
+            position
+        } else {
+            missing.iter().position(|&name| name == Some(key))?
+        };
+        missing[index] = None;
         values[index] = match encoding {
             Encoding::Raw => Cow::Borrowed(value),
             Encoding::Percent { max_value_bytes } => decode_percent(value, max_value_bytes)?,
         };
-        seen[index] = true;
     }
-    seen.iter().all(|&present| present).then_some(values)
+    missing.iter().all(Option::is_none).then_some(values)
 }
 
 fn decode_percent(value: &str, max_value_bytes: usize) -> Option<Cow<'_, str>> {

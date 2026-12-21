@@ -154,19 +154,20 @@ impl Partition {
         out
     }
 
-    fn tree_ref(&mut self) -> Result<&Obj> {
-        if self.tree.is_none() {
-            let tree = match self.raw.as_ref() {
-                Some(raw) => raw.parse_object()?,
-                None => Obj::empty(),
-            };
-            // 解析导入字节可能规范化对象的键。由槽树编码的压缩字节可跨只读访问复用。
-            if !matches!(self.raw, Some(Raw::Packed { from_tree: true, .. })) {
-                self.raw = None;
-            }
-            self.tree = Some(Arc::new(tree));
+    fn tree_ref(&mut self) -> Result<&Arc<Obj>> {
+        let slot = match &mut self.tree {
+            Some(tree) => return Ok(tree),
+            slot @ None => slot,
+        };
+        let tree = match &self.raw {
+            Some(raw) => raw.parse_object()?,
+            None => Obj::empty(),
+        };
+        // 导入字节解析后可能规范化键，只有槽树自身编码的压缩字节可跨只读访问复用。
+        if !matches!(self.raw, Some(Raw::Packed { from_tree: true, .. })) {
+            self.raw = None;
         }
-        Ok(self.tree.as_deref().expect("tree is present"))
+        Ok(slot.insert(Arc::new(tree)))
     }
 
     /// 快照共享期间只在写入所属分区时复制槽树。

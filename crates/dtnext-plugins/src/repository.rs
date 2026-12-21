@@ -41,14 +41,12 @@ pub fn version(s: &str) -> Option<[u32; 3]> {
     let mut parts = s.split('.');
     let mut result = [0; 3];
     for n in &mut result {
-        let p = parts.next()?;
-        if p.is_empty()
-            || !p.bytes().all(|b| b.is_ascii_digit())
-            || (p.len() > 1 && p.starts_with('0'))
-        {
-            return None;
-        }
-        *n = p.parse().ok()?;
+        let part = parts.next()?;
+        *n = match part.as_bytes() {
+            [b'0'] => 0,
+            [b'1'..=b'9', ..] => part.parse().ok()?,
+            _ => return None,
+        };
     }
     parts.next().is_none().then_some(result)
 }
@@ -84,7 +82,7 @@ fn validate(index: &Index, at: u64) -> Result<()> {
     require(index.format == 1, "unsupported plugin repository format")?;
     require(index.generation > 0, "invalid repository generation")?;
     require(
-        index.expires_at > at && index.expires_at - at <= 7 * 86400,
+        signing::valid_expiry(index.expires_at, at),
         "repository index expired or expires beyond seven days",
     )?;
     require(index.releases.len() <= 128, "too many plugin releases")?;

@@ -453,27 +453,10 @@ pub(in crate::rlv2) fn finish_initial_event(
     let mut candidate = state.fork();
     match event["type"].as_str() {
         Some("GAME_INIT_MODE_RELIC") => {
-            let detail = pkg
-                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-                .ok_or_else(|| RuleError::internal("古堡主题内容缺失"))?;
-            let items = event
-                .pointer("/content/initModeRelic/items")
-                .and_then(Value::as_array)
-                .cloned()
-                .ok_or_else(out_of_order)?;
-            pending.remove(0);
-            for id in items {
-                grant_reward_item(
-                    &mut candidate,
-                    pkg,
-                    THEME,
-                    &detail,
-                    &mut player,
-                    &mut current,
-                    &json!({"id":id,"count":1}),
-                    now,
-                )?;
-            }
+            let event = pending.remove(0);
+            super::super::opening::grant_mode_relics(
+                &mut candidate, pkg, now, THEME, &mut current, &mut player, &event,
+            )?;
         }
         Some("GAME_INIT_TEAM") => {
             let team =

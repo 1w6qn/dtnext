@@ -1,5 +1,5 @@
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, resolve_assist_snapshot, PostContext};
+use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_rules::halfidle::{Action, Upgrade};
 use dtnext_shard::player_ops::halfidle::Halfidle;
@@ -65,22 +65,12 @@ pub(crate) async fn set_assist_char(
     ctx: PostContext<'_>,
     r: request::Act1VHalfIdleSetAssistRequest,
 ) -> PlayerResponse {
-    let snapshot = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &r.assist_friend,
-    )
-    .await
-    {
-        Ok(snapshot) => snapshot,
-        Err(response) => return response,
-    };
-    let friend = if snapshot.is_null() { snapshot } else { json!({"assistChar": snapshot}) };
-    ctx.player()
-        .execute(Halfidle {
+    ctx.execute_with_assist(&r.assist_friend, |snapshot| {
+        let friend = if snapshot.is_null() { snapshot } else { json!({"assistChar": snapshot}) };
+        Halfidle {
             activity_id: r.activity_id,
             command: Action::SetAssist { index: r.index, friend },
-        })
-        .await
+        }
+    })
+    .await
 }

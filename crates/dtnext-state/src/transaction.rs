@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use crate::{Obj, PlayerState, Raw, Val};
+use crate::{Obj, PlayerState, Raw};
 
 /// 记录分区当前的存储表示，不触发解析，也不延长快照缓冲的生命周期。
 pub struct PartitionStamp(PartitionSource);
@@ -56,11 +56,7 @@ impl PlayerState {
 
     /// 仅标识分区内的对象，缺失或非对象时不能复用计算结果。
     pub fn object_stamp(&mut self, path: &[&str]) -> Option<ObjectStamp> {
-        let (head, rest) = path.split_first()?;
-        let index = *self.index.get(*head)?;
-        let Val::Obj(obj) = self.parts[index].tree_ref().ok()?.get_at(rest)? else {
-            return None;
-        };
+        let obj = self.slot_at(path)?.as_object()?;
         Some(ObjectStamp(Arc::downgrade(obj)))
     }
 

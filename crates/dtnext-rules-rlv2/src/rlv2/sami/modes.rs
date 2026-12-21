@@ -310,54 +310,26 @@ pub(in crate::rlv2) fn finish_opening(
     pkg: &crate::Context<'_>,
     now: i64,
     mut current: Value,
-) -> Result<Option<Vec<Value>>, RuleError> {
-    let pending = current["player"]["pending"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let event = pending.first().cloned().unwrap_or(Value::Null);
-    let Some(kind @ ("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) = event["type"].as_str() else {
-        if !crate::rlv2::recruit::initial_tickets_processed(pending, &current) {
-            return Err(RuleError::bad_request("请先完成萨米初始招募与装备选择"));
-        }
-        return Ok(None);
-    };
+    event: Value,
+) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
-    let mut player = current["player"].take();
-    if let Some(queue) = player["pending"].as_array_mut() {
-        queue.remove(0);
-    }
-    let mut pushes = Vec::new();
-    if kind == "GAME_INIT_TEAM" {
+    let pushes = if event["type"] == "GAME_INIT_TEAM" {
         let character = crate::ext::ext_get(&mut candidate, INTERVIEW_CHAR)
             .ok_or_else(|| RuleError::internal("缺少待加入的访谈对象"))?;
         current["troop"]["chars"]["1"] = character;
         ext_remove(&mut candidate, INTERVIEW_CHAR)?;
+        Vec::new()
     } else {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("缺少萨米主题内容"))?;
-        for id in event["content"]["initModeRelic"]["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            pushes.extend(grant_reward_item(
-                &mut candidate,
-                pkg,
-                THEME,
-                &detail,
-                &mut player,
-                &mut current,
-                &json!({"id":id,"count":1}),
-                now,
-            )?);
-        }
-    }
-    current["player"] = player;
+        let mut player = current["player"].take();
+        let pushes = super::super::opening::grant_mode_relics(
+            &mut candidate, pkg, now, THEME, &mut current, &mut player, &event,
+        )?;
+        current["player"] = player;
+        pushes
+    };
     candidate.set_value(&["rlv2", "current"], current)?;
     *state = candidate;
-    Ok(Some(pushes))
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn boss_stage(current: &Value, entropy: u64) -> Option<&'static str> {

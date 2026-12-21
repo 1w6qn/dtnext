@@ -109,12 +109,7 @@ impl ShardWorker {
                     map_config,
                     pool_config,
                 )?;
-                let push_bytes = serde_json::to_vec(&pushes)?;
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_create_game_body(
-                    &push_bytes,
-                    part.as_bytes(),
-                ))))
+                Ok((true, player.json_delta_reply(&pushes, response::rlv2_create_game_body)?))
             },
         )?;
         tracing::info!(theme, mode, mode_grade, "rlv2 createGame");
@@ -160,8 +155,7 @@ impl ShardWorker {
                 let before = player.player.version();
                 dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, package, now, select)?;
                 let changed = player.player.version() != before;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_choose_initial_recruit_set_body(part.as_bytes()))))
+                Ok((changed, player.delta_reply(response::rlv2_choose_initial_recruit_set_body)))
             },
         )
     }
@@ -634,8 +628,7 @@ impl ShardWorker {
             |player, package| {
                 let changed = dtnext_rules::rlv2::bank_put(&mut player.player, package, now)?;
                 tracing::info!(changed, "rlv2 bankPut");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_bank_put_body(part.as_bytes()))))
+                Ok((changed, player.delta_reply(response::rlv2_bank_put_body)))
             },
         )
     }
@@ -651,8 +644,7 @@ impl ShardWorker {
             |player, package| {
                 let changed = dtnext_rules::rlv2::bank_withdraw(&mut player.player, package, count)?;
                 tracing::info!(changed, count, "rlv2 bankWithdraw");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_bank_withdraw_body(part.as_bytes()))))
+                Ok((changed, player.delta_reply(response::rlv2_bank_withdraw_body)))
             },
         )
     }
@@ -663,8 +655,7 @@ impl ShardWorker {
             |player, _| {
                 let changed = dtnext_rules::rlv2::confirm_trader_return(&mut player.player)?;
                 tracing::info!(changed, "rlv2 confirmTraderReturn");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_confirm_trader_return_body(part.as_bytes()))))
+                Ok((changed, player.delta_reply(response::rlv2_confirm_trader_return_body)))
             },
         )
     }
@@ -869,12 +860,7 @@ impl ShardWorker {
             |player, package| {
                 let pushes =
                     dtnext_rules::rlv2::scrap_change_vehicle(&mut player.player, package, inst_id)?;
-                let push_bytes = serde_json::to_vec(&pushes)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_scrap_change_vehicle_body(
-                    &push_bytes,
-                    part.as_bytes(),
-                )))
+                player.json_delta_reply(&pushes, response::rlv2_scrap_change_vehicle_body)
             },
         )
     }
@@ -887,12 +873,7 @@ impl ShardWorker {
             |player, package| {
                 let pushes =
                     dtnext_rules::rlv2::scrap_discard(&mut player.player, &rogue_context(package), now, inst_id)?;
-                let push_bytes = serde_json::to_vec(&pushes)?;
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_scrap_lose_scrap_body(
-                    &push_bytes,
-                    part.as_bytes(),
-                ))))
+                Ok((true, player.json_delta_reply(&pushes, response::rlv2_scrap_lose_scrap_body)?))
             },
         )
     }
@@ -910,11 +891,7 @@ impl ShardWorker {
             OP_RLV2_UNLOCK_BUFF,
             |player, package| {
                 let changed = dtnext_rules::rlv2::unlock_buff(&mut player.player, package, theme, buff, now)?;
-                let part = player.take_delta_part();
-                Ok((
-                    changed,
-                    ShardReply::plain(response::rlv2_unlock_buff_body(part.as_bytes())),
-                ))
+                Ok((changed, player.delta_reply(response::rlv2_unlock_buff_body)))
             },
         )
     }
@@ -926,8 +903,7 @@ impl ShardWorker {
             uid, now, OP_RLV2_REFRESH_MONTH_MISSION,
             |staged, package| {
                 let changed = dtnext_rules::rlv2::refresh_month_mission(&mut staged.player, package, now, theme, index)?;
-                let part = staged.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_refresh_month_mission_body(part.as_bytes()))))
+                Ok((changed, staged.delta_reply(response::rlv2_refresh_month_mission_body)))
             },
         )
     }
@@ -997,12 +973,7 @@ impl ShardWorker {
                     choice,
                     leave,
                 )?;
-                let push_bytes = serde_json::to_vec(&pushes)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_sacrifice_choice_body(
-                    &push_bytes,
-                    part.as_bytes(),
-                )))
+                player.json_delta_reply(&pushes, response::rlv2_sacrifice_choice_body)
             },
         )
     }

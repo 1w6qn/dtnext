@@ -77,12 +77,8 @@ pub fn sheet(s: &Stage, p: &Plan) -> Result<()> {
         })
         .collect::<Vec<_>>();
     let mut steps = Vec::new();
-    for (i, a) in p.observation.committed.iter().chain(&p.actions).enumerate() {
-        let op = s
-            .ops
-            .iter()
-            .find(|o| o.member.id == a.operator)
-            .context("unknown_operator")?;
+    for (i, a) in p.deployments().enumerate() {
+        let op = s.operator(&a.operator)?;
         let pos = s.board.cell(a.row, a.col).context("invalid_coordinate")? as usize;
         let label = format!("{:02}", i + 1);
         cells[pos].clone_from(&label);
@@ -90,7 +86,7 @@ pub fn sheet(s: &Stage, p: &Plan) -> Result<()> {
             format!(
                 " · S{} Lv{}",
                 op.member.skill.unwrap_or(1),
-                op.member.skill_level.unwrap_or_default()
+                op.member.skill_level.context("已建模技能缺少等级")?
             )
         } else {
             String::new()
@@ -109,12 +105,8 @@ pub fn sheet(s: &Stage, p: &Plan) -> Result<()> {
             ),
         ));
     }
-    for a in p.observation.skills.iter().chain(&p.skills) {
-        let op = s
-            .ops
-            .iter()
-            .find(|o| o.member.id == a.operator)
-            .context("unknown_operator")?;
+    for a in p.activations() {
+        let op = s.operator(&a.operator)?;
         steps.push((
             a.tick,
             format!("★   {} 开启 S{}", op.name, op.member.skill.unwrap_or(1)),

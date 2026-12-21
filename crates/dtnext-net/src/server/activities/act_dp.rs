@@ -1,5 +1,5 @@
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, resolve_assist_snapshot, PostContext};
+use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::ActDpCommand;
 
@@ -7,20 +7,12 @@ pub(crate) async fn battle_start(
     ctx: PostContext<'_>,
     req: request::ActVasebreakerBattleStartRequest,
 ) -> PlayerResponse {
-    let assist_friend = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &req.assist_friend,
-    )
+    ctx.execute_with_assist(&req.assist_friend, |assist_friend| ActDpCommand::Start {
+        stage_id: req.stage_id,
+        squad: req.squad,
+        assist_friend,
+    })
     .await
-    {
-        Ok(assist_friend) => assist_friend,
-        Err(response) => return response,
-    };
-    ctx.player()
-        .execute(ActDpCommand::Start { stage_id: req.stage_id, squad: req.squad, assist_friend })
-        .await
 }
 
 pub(crate) async fn battle_finish(

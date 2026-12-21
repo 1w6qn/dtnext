@@ -225,19 +225,6 @@ impl ShardWorker {
         }
     }
 
-    pub(super) fn commit_current_mission_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
-    ) -> ShardResult {
-        self.commit_event_request(uid, now, operation, |player, package| {
-            if let Some(package) = package { dtnext_rules::mission::refresh_mission_period(&mut player.player, package, now)?; }
-            action(player, package)
-        })
-    }
-
     pub(super) fn commit_campaign_request(
         &mut self,
         uid: &str,

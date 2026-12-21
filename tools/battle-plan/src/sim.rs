@@ -153,9 +153,7 @@ impl Pick {
     pub fn decode(a: &Deploy, s: &Stage) -> Result<Self> {
         Ok(Self {
             op: s
-                .ops
-                .iter()
-                .position(|o| o.member.id == a.operator)
+                .operator_index(&a.operator)
                 .context("unknown_or_ineligible_operator")?,
             cell: s
                 .board
@@ -233,6 +231,14 @@ pub struct Plan {
     pub fingerprint: String,
 }
 impl Plan {
+    pub(crate) fn deployments(&self) -> impl Iterator<Item = &Deploy> {
+        self.observation.committed.iter().chain(&self.actions)
+    }
+
+    pub(crate) fn activations(&self) -> impl Iterator<Item = &Activation> {
+        self.observation.skills.iter().chain(&self.skills)
+    }
+
     pub fn create(
         s: &Stage,
         obs: &Observation,
@@ -540,11 +546,7 @@ impl World {
         );
         w.correct(s, o.dp, &o.operator_hp, &o.enemy_hp, b)?;
         for id in &o.disabled {
-            let idx = s
-                .ops
-                .iter()
-                .position(|v| v.member.id == *id)
-                .context("unknown_disabled_operator")?;
+            let idx = s.operator_index(id).context("unknown_disabled_operator")?;
             ensure!(!w.disabled[idx], "duplicate_or_committed_operator");
             w.disabled[idx] = true;
         }

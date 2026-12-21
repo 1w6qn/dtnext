@@ -31,8 +31,7 @@ impl ObjectRow<'_> {
     }
 
     pub fn field_count(&self) -> Option<usize> {
-        let Val::Obj(row) = self.0 else { return None };
-        Some(row.len())
+        Some(self.0.as_object()?.len())
     }
 
     /// 整对象写入会比较编码顺序，跳过写入前也要排除额外字段或不同键序。
@@ -47,8 +46,7 @@ impl ObjectRow<'_> {
     }
 
     fn field(&self, name: &str) -> Option<&Val> {
-        let Val::Obj(row) = self.0 else { return None };
-        row.get(name)
+        self.0.as_object()?.get(name)
     }
 
     /// 借用数组的 JSON 字节，供调用方按所需字段解码。
@@ -73,26 +71,22 @@ impl ObjectRow<'_> {
 }
 
 impl PlayerState {
-    fn partition_tree(&mut self, key: &str) -> Option<&Obj> {
+    fn partition_tree(&mut self, key: &str) -> Option<&Arc<Obj>> {
         self.parts[*self.index.get(key)?].tree_ref().ok()
     }
 
-    fn slot_at(&mut self, path: &[&str]) -> Option<&Val> {
-        let (head, rest) = path.split_first()?;
-        if rest.is_empty() {
-            return None;
+    pub(super) fn slot_at(&mut self, path: &[&str]) -> Option<&Val> {
+        match path {
+            [head, _, ..] => self.partition_tree(head)?.get_at(&path[1..]),
+            _ => None,
         }
-        self.partition_tree(head)?.get_at(rest)
     }
 
     fn object_at(&mut self, path: &[&str]) -> Option<&Obj> {
-        let (head, rest) = path.split_first()?;
-        let root = self.partition_tree(head)?;
-        if rest.is_empty() {
-            return Some(root);
+        match path {
+            [head] => Some(self.partition_tree(head)?),
+            _ => Some(self.slot_at(path)?.as_object()?),
         }
-        let Val::Obj(object) = root.get_at(rest)? else { return None };
-        Some(object)
     }
 
     /// 借用分区内的单个成员。非对象仍视为存在，字段读取返回 None。
@@ -131,7 +125,7 @@ impl PlayerState {
             return Ok(false);
         }
         let part = &mut self.parts[idx];
-        if part.has_reusable_content() && !part.tree_ref()?.contains_at(rest) {
+        if part.has_reusable_content() && part.tree_ref()?.get_at(rest).is_none() {
             return Ok(false);
         }
         let Some(removed) = part.tree_mut()?.remove_at(rest) else {
@@ -156,12 +150,10 @@ impl PlayerState {
     }
 
     pub fn get(&mut self, path: &[&str]) -> Option<Value> {
-        let (head, rest) = path.split_first()?;
-        let tree = self.partition_tree(head)?;
-        if rest.is_empty() {
-            return Some(tree.to_value());
+        match path {
+            [head] => Some(self.partition_tree(head)?.to_value()),
+            _ => self.slot_at(path).map(Val::to_value),
         }
-        tree.value_at(rest)
     }
 
     pub fn get_i64(&mut self, path: &[&str]) -> Option<i64> {
@@ -181,8 +173,7 @@ impl PlayerState {
     ) -> Option<T> {
         let rows = self.object_at(path)?;
         rows.entries().find_map(|(key, value)| {
-            let Val::Obj(row) = value else { return None };
-            let text = row.get(field)?.string_value()?;
+            let text = value.as_object()?.get(field)?.string_value()?;
             select(key, &text)
         })
     }
@@ -193,7 +184,7 @@ impl PlayerState {
         chars.entries().any(|(_, value)| {
             let Val::Obj(row) = value else { return false };
             row.get("charId").and_then(Val::string_value).as_deref() == Some(char_id)
-                || row.contains_at(&["tmpl", char_id])
+                || row.get_at(&["tmpl", char_id]).is_some()
         })
     }
 
@@ -220,19 +211,10 @@ impl PlayerState {
     }
 
     pub fn contains(&mut self, path: &[&str]) -> bool {
-        let Some((head, rest)) = path.split_first() else {
-            return false;
-        };
-        let Some(&idx) = self.index.get(*head) else {
-            return false;
-        };
-        if rest.is_empty() {
-            return true;
+        match path {
+            [head] => self.index.contains_key(*head),
+            _ => self.slot_at(path).is_some(),
         }
-        let Ok(tree) = self.parts[idx].tree_ref() else {
-            return false;
-        };
-        tree.contains_at(rest)
     }
 
     pub fn array_len(&mut self, path: &[&str]) -> Option<usize> {
@@ -289,23 +271,20 @@ impl PlayerState {
         let (head, rest) = path
             .split_first()
             .ok_or_else(|| anyhow!("empty state path"))?;
-        if rest.is_empty() {
+        let Some((&key, parents)) = rest.split_last() else {
             let mut bytes = Vec::new();
             next.encode(&mut bytes);
             return self.replace_partition(head, bytes);
-        }
+        };
         let idx = self.ensure_partition(head)?;
         let part = &mut self.parts[idx];
-        let unchanged = part.has_reusable_content()
-            && part
-                .tree_ref()?
-                .get_at(rest)
-                .is_some_and(|old| old.matches_write(&next));
-        let changed = !unchanged && part.tree_mut()?.set_at(rest, next)?;
-        if changed {
-            self.mark_dirty(idx, rest);
+        // 先比较再取得写权限，同值写入不分离共享树，也不让压缩缓存失效。
+        if part.tree_ref()?.get_at(rest).is_some_and(|old| old.matches_write(&next)) {
+            return Ok(false);
         }
-        Ok(changed)
+        part.tree_mut()?.set_at(parents, key, next)?;
+        self.mark_dirty(idx, rest);
+        Ok(true)
     }
 
     pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>) -> Result<bool> {
@@ -330,7 +309,8 @@ impl PlayerState {
     }
 
     pub fn set_i64(&mut self, path: &[&str], value: i64) -> Result<bool> {
-        self.set_value(path, Value::from(value))
+        ensure_unowned_write(path)?;
+        self.set_leaf(path, Val::Int(value))
     }
 
     fn ensure_partition(&mut self, key: &str) -> Result<usize> {

@@ -249,6 +249,79 @@ pub(super) fn resolve_initial_relic<'a>(
     matches.next().is_none().then_some((key.as_str(), item))
 }
 
+pub(super) fn finish_mapped_opening(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    theme: &str,
+    mut current: Value,
+    mut player: Value,
+    event: Value,
+) -> Result<Vec<Value>, RuleError> {
+    let mut candidate = state.fork();
+    let pushes = if event["type"] == "GAME_INIT_TEAM" {
+        let path = ["rlv2", "run", "mappedCharacter"];
+        let character = crate::ext::ext_get(&mut candidate, &path)
+            .ok_or_else(|| RuleError::bad_request("没有待加入的映射对象"))?;
+        current["troop"]["chars"]["1"] = character;
+        crate::ext::ext_remove(&mut candidate, &path)?;
+        candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
+        Vec::new()
+    } else {
+        let pushes = grant_mode_relics(
+            &mut candidate, pkg, now, theme, &mut current, &mut player, &event,
+        )?;
+        for part in ["inventory", "module", "buff"] {
+            candidate.set_value(&["rlv2", "current", part], current[part].take())?;
+        }
+        pushes
+    };
+    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    *state = candidate;
+    Ok(pushes)
+}
+
+pub(super) fn grant_mode_relics(
+    state: &mut PlayerState,
+    pkg: &crate::Context<'_>,
+    now: i64,
+    theme: &str,
+    current: &mut Value,
+    player: &mut Value,
+    event: &Value,
+) -> Result<Vec<Value>, RuleError> {
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, theme)
+        .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
+    let items = event["content"]["initModeRelic"]["items"]
+        .as_array()
+        .ok_or_else(|| RuleError::internal("开局藏品列表缺失"))?;
+    let mut pushes = Vec::new();
+    let mut grant = |id: &str, count: i64| -> Result<(), RuleError> {
+        pushes.extend(super::battle_reward::grant_reward_item(
+            state, pkg, theme, &detail, player, current, &json!({"id":id,"count":count}), now,
+        )?);
+        Ok(())
+    };
+    for item in items {
+        let id = item.as_str().filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::internal("开局藏品编号缺失"))?;
+        grant(id, 1)?;
+        if theme == "rogue_2" {
+            for buff in relic_buffs(pkg, theme, id)
+                .into_iter()
+                .flatten()
+                .filter(|buff| buff.key == "immediate_reward")
+            {
+                if let Some(reward) = buff.text("id") {
+                    grant(&reward, buff.num("count").unwrap_or(1.0) as i64)?;
+                }
+            }
+        }
+    }
+    Ok(pushes)
+}
+
 pub(super) fn init_relic_items(
     state: &mut PlayerState,
     pkg: &Package,

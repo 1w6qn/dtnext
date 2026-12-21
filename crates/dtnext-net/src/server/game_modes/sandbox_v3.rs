@@ -4,7 +4,7 @@ use dtnext_shard::player_ops::sandbox::SandboxV3 as SandboxCommand;
 use serde_json::json;
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, resolve_assist_snapshot};
+use crate::server::PostContext;
 
 use super::sandbox_command as command;
 
@@ -61,33 +61,24 @@ pub(crate) async fn init_recruit(
     ctx: PostContext<'_>,
     req: request::SandboxV3InitRecruitRequest,
 ) -> PlayerResponse {
-    let mut args = json!({"topicId": req.topic_id, "ownChars": req.own_chars, "assistFriend": req.assist_friend});
-    if !args["assistFriend"].is_null() {
-        let friend = &args["assistFriend"];
-        let assist = match resolve_assist_snapshot(
-            ctx.state.as_ref(),
-            ctx.uid.as_str(),
-            ctx.clock.server_time_seconds(),
-            friend,
-        )
-        .await
-        {
-            Ok(assist) => assist,
-            Err(response) => return response,
-        };
-        args["assistFriend"] = json!({
-            "uid": friend["uid"],
-            "assistSlotIndex": friend["assistSlotIndex"],
-            "charId": assist["charId"],
+    let friend = &req.assist_friend;
+    ctx.execute_with_assist(friend, |snapshot| {
+        let mut args = json!({
+            "topicId": req.topic_id,
+            "ownChars": req.own_chars,
+            "assistFriend": null,
         });
-        args["assistSnapshot"] = assist;
-    }
-    ctx.player()
-        .execute(SandboxCommand {
-            action: Action::InitRecruit,
-            args,
-        })
-        .await
+        if !snapshot.is_null() {
+            args["assistFriend"] = json!({
+                "uid": friend["uid"],
+                "assistSlotIndex": friend["assistSlotIndex"],
+                "charId": snapshot["charId"],
+            });
+            args["assistSnapshot"] = snapshot;
+        }
+        SandboxCommand { action: Action::InitRecruit, args }
+    })
+    .await
 }
 
 command!(next_day, SandboxV3NextDayRequest, NextDay);

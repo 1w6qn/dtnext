@@ -57,18 +57,13 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
     }
     let mut actions = Vec::new();
     let mut squad = Vec::new();
-    for action in obs.committed.iter().chain(&plan.actions) {
+    for action in plan.deployments() {
         let id = &action.operator;
         let (instance, ch) = entries
             .get(id.as_str())
             .with_context(|| format!("存档未持有 {id}"))?;
         let inst_id = instance.parse::<u32>().context("干员实例号无效")?;
-        let m = &s
-            .ops
-            .iter()
-            .find(|op| op.member.id == *id)
-            .context("方案干员不符合本关要求")?
-            .member;
+        let m = &s.operator(id)?.member;
         let potential = m.potential_rank.context("缺少自有潜能，不能向游戏提交")?;
         ensure!(
             inst_id > 0
@@ -135,7 +130,7 @@ pub(super) fn seal(c: &Catalog, s: &Stage, plan: &Plan, path: &Path) -> Result<V
         actions.push((action.tick,json!({"type":"deploy","charId":id,
             "at":f64::from(action.tick)/f64::from(FPS),"row":action.row,"col":action.col,"direction":action.facing})));
     }
-    for skill in obs.skills.iter().chain(&plan.skills) {
+    for skill in plan.activations() {
         actions.push((
             skill.tick,
             json!({"type":"skill","charId":skill.operator,

@@ -1,4 +1,4 @@
-fn word<const N: usize>(buf: &[u8], pos: usize) -> Option<[u8; N]> {
+pub(crate) fn word<const N: usize>(buf: &[u8], pos: usize) -> Option<[u8; N]> {
     buf.get(pos..)?.get(..N)?.try_into().ok()
 }
 
@@ -45,6 +45,13 @@ pub fn read_table(buf: &[u8], offset: usize) -> Option<usize> {
     offset
         .checked_add(u32le(buf, offset)? as usize)
         .filter(|&pos| pos < buf.len())
+}
+
+pub(crate) fn vector_layout(buf: &[u8], pos: usize, stride: usize) -> Option<(usize, usize)> {
+    let len = u32le(buf, pos)? as usize;
+    let start = pos + 4;
+    let end = start.checked_add(len.checked_mul(stride)?)?;
+    (end <= buf.len()).then_some((len, start))
 }
 
 pub fn read_vec(buf: &[u8], offset: usize) -> Option<(usize, usize)> {

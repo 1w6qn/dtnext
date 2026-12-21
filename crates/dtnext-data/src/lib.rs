@@ -270,7 +270,7 @@ impl Package {
         let class_name = table.containers.get(field)?.class.as_deref()?;
         let class = self.schema.class(class_name)?;
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        List::from_vector(buf, offset, class, &self.schema)
+        List::from_vector(buf, offset, Kind::VecTable, Some(class), &self.schema)
     }
 
     pub fn record_string_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
@@ -280,7 +280,7 @@ impl Package {
             return None;
         }
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
-        List::from_string_vector(buf, offset, &self.schema)
+        List::from_vector(buf, offset, Kind::VecStr, None, &self.schema)
     }
 
     /// 按基础包索引顺序遍历单条记录容器，跳过不可读记录。保留原始键，不叠加自定义内容。

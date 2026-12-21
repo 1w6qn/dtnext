@@ -392,6 +392,16 @@ pub struct Stage {
 }
 
 impl Stage {
+    pub(crate) fn operator_index(&self, id: &str) -> Option<usize> {
+        // 干员池按 ID 从 BTreeMap 生成，关卡规则筛选时保留原顺序。
+        self.ops.binary_search_by(|op| op.member.id.as_str().cmp(id)).ok()
+    }
+
+    pub(crate) fn operator(&self, id: &str) -> Result<&Operator> {
+        let index = self.operator_index(id).with_context(|| format!("本关没有可用干员 {id}"))?;
+        Ok(&self.ops[index])
+    }
+
     pub fn load_variant(c: &Catalog, e: &Entry, b: &Budget, variant: Option<u64>) -> Result<Self> {
         if b.should_stop() {
             bail!("interrupted")

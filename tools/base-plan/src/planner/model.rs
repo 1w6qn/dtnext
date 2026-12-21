@@ -1,16 +1,37 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use dtnext_data::Package;
-use dtnext_rules_base::{self as rules, building_timeline::BuildingTickResources};
-use dtnext_state::PlayerState;
+use dtnext_rules_base::{
+    self as rules, building_skills::{active_buffs, ActiveBuff}, building_timeline::BuildingTickResources,
+};
+use dtnext_state::{ObjectRow, PlayerState};
 
 use super::{
     current_formula, free_formula, ids, level, orundum, Model, Objective, Options, Production,
     ProductionMode, Room, RoomProduction, GOLD_BAR,
 };
 
+fn operator_training<'a>(op: &'a ObjectRow<'_>, key: &str) -> Result<(Cow<'a, str>, i64, i64)> {
+    let id = op.get_str("charId").with_context(|| format!("干员实例 {key} 缺少 charId"))?;
+    let level = op.get_i64("level").with_context(|| format!("干员 {id} 缺少 level"))?;
+    let phase = op.get_i64("evolvePhase").with_context(|| format!("干员 {id} 缺少 evolvePhase"))?;
+    Ok((id, level, phase))
+}
+
 impl<'a> Model<'a> {
+    pub(super) fn operator_buffs(
+        &self,
+        state: &mut PlayerState,
+        key: &str,
+        kind: &str,
+    ) -> Result<Vec<ActiveBuff>> {
+        let op = state.object_row(&["troop", "chars", key])
+            .with_context(|| format!("存档缺少干员实例 {key}"))?;
+        let (id, level, phase) = operator_training(&op, key)?;
+        Ok(active_buffs(self.package, &id, level, phase, kind, false))
+    }
+
     pub(super) fn from_building(
         package: &'a Package,
         options: &'a Options,
@@ -192,21 +213,9 @@ impl<'a> Model<'a> {
             let Some(op) = state.object_row(&["troop", "chars", &key]) else {
                 continue;
             };
-            let Some(char_id) = op.get_str("charId") else {
-                continue;
-            };
-            let level = op.get_i64("level").unwrap_or_default();
-            let phase = op.get_i64("evolvePhase").unwrap_or_default();
+            let (char_id, level, phase) = operator_training(&op, &key)?;
             for kind in ["MANUFACTURE", "TRADING", "CONTROL", "DORMITORY"] {
-                let skills = rules::building_skills::active_buffs(
-                    package,
-                    &char_id,
-                    level,
-                    phase,
-                    kind,
-                    false,
-                )
-                .len();
+                let skills = active_buffs(package, &char_id, level, phase, kind, false).len();
                 shortlist.entry(kind).or_default().push((id, skills));
             }
         }

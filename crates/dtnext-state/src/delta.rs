@@ -44,8 +44,9 @@ impl PlayerState {
                 continue;
             };
             let part = &mut self.parts[index];
-            if rest.is_empty() && part.whole {
-                continue; // dirty_entries 已经投影了整个分区。
+            // 整分区已覆盖该路径的所有子字段。
+            if part.whole {
+                continue;
             }
             let mut full: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
             if rest.is_empty() {
@@ -158,7 +159,7 @@ impl PlayerState {
             let Ok(root) = self.parts[idx].tree_ref() else {
                 continue;
             };
-            let mut parent = root;
+            let mut parent = root.as_ref();
             let mut current = None;
             let mut depth = 1;
             for key in segments {
@@ -188,7 +189,7 @@ impl PlayerState {
                     && (self.contains(&[CHAR_ROTATION, STORED_PRESET_RANDOM])
                         || self.contains(&[CHAR_ROTATION, CLIENT_PRESET_RANDOM]))
                 {
-                    continue; // the surviving alias still supplies the client field
+                    continue; // 另一个存档键仍会投影成同一客户端字段。
                 }
             }
             project_appearance_path(&mut removed.path[..depth]);

@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use simd_json::{Node, StaticNode, Tape};
-use std::{any::TypeId, cell::RefCell, io::Read};
+use std::{any::TypeId, cell::RefCell};
 
 pub const DEPTH_LIMIT: usize = 127;
 
@@ -21,42 +21,28 @@ thread_local! {
 }
 
 pub fn from_slice<T: DeserializeOwned + 'static>(input: &[u8]) -> serde_json::Result<T> {
-    // 结构化目标直接解码，避免先构造完整 Value 再走第二遍反序列化。
-    if TypeId::of::<T>() == TypeId::of::<Value>()
-        && !input.starts_with(b"\xef\xbb\xbf")
-        && !input.windows(2).any(|pair| pair == b"\\u")
+    if TypeId::of::<T>() != TypeId::of::<Value>()
+        || input.starts_with(b"\xef\xbb\xbf")
+        || input.windows(2).any(|pair| pair == b"\\u")
     {
-        let value = if input.len() <= REUSABLE_INPUT_LIMIT {
-            BUFFERS.with(|buffers| {
-                let mut buffers = buffers.borrow_mut();
-                let (scratch, simd) = &mut *buffers;
-                scratch.clear();
-                scratch.extend_from_slice(input);
-                let tape = simd_json::to_tape_with_buffers(scratch, simd).ok()?;
-                decode_value(tape)
-            })
-        } else {
-            let mut scratch = input.to_vec();
-            simd_json::to_tape(&mut scratch).ok().and_then(decode_value)
-        };
-        if let Some(value) = value {
-            return Ok(value);
-        }
+        return serde_json::from_slice(input);
     }
-    serde_json::from_slice(input)
+
+    let decode = |(scratch, parser): &mut (Vec<u8>, simd_json::Buffers)| {
+        scratch.clear();
+        scratch.extend_from_slice(input);
+        decode_value(simd_json::to_tape_with_buffers(scratch, parser).ok()?)
+    };
+    let value = if input.len() <= REUSABLE_INPUT_LIMIT {
+        BUFFERS.with(|buffers| decode(&mut buffers.borrow_mut()))
+    } else {
+        decode(&mut Default::default())
+    };
+    value.map_or_else(|| serde_json::from_slice(input), Ok)
 }
 
 pub fn from_str<T: DeserializeOwned + 'static>(input: &str) -> serde_json::Result<T> {
     from_slice(input.as_bytes())
-}
-
-/// Use for finite, caller-bounded streams. This consumes the whole stream.
-pub fn from_reader<R: Read, T: DeserializeOwned + 'static>(mut reader: R) -> serde_json::Result<T> {
-    let mut input = Vec::new();
-    reader
-        .read_to_end(&mut input)
-        .map_err(serde_json::Error::io)?;
-    from_slice(&input)
 }
 
 fn decode_value<T: DeserializeOwned>(tape: Tape<'_>) -> Option<T> {
@@ -74,8 +60,7 @@ fn decode_value<T: DeserializeOwned>(tape: Tape<'_>) -> Option<T> {
                 ends[depth] = index + count;
                 depth += 1;
             }
-            // Default serde_json does not round all floats like simd-json.
-            // Signed integer zero can denote the floating-point value -0.
+            // 浮点舍入和 -0 的表示以 serde_json 为准。
             Node::Static(StaticNode::F64(_) | StaticNode::I64(0)) => return None,
             _ => {}
         }

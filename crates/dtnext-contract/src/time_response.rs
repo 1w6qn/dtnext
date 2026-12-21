@@ -1,17 +1,17 @@
-/// server_time 响应体（无 type 字段，根/game 路由）。
-pub fn server_time_body(server_time: i64) -> Vec<u8> {
-    format!(
-        "{{\"status\":0,\"msg\":\"OK\",\"data\":{{\"serverTime\":{},\"isHoliday\":false}}}}",
-        server_time
-    )
-    .into_bytes()
+pub enum ServerTimeRoute {
+    Game,
+    Auth,
 }
 
-/// server_time 响应体（auth 路由，带 type 字段）。
-pub fn server_time_body_auth(server_time: i64) -> Vec<u8> {
-    format!(
-        "{{\"status\":0,\"type\":\"A\",\"msg\":\"OK\",\"data\":{{\"serverTime\":{},\"isHoliday\":false}}}}",
-        server_time
-    )
-    .into_bytes()
+impl ServerTimeRoute {
+    pub fn body(self, server_time: i64) -> Vec<u8> {
+        let kind = match self {
+            Self::Game => "",
+            Self::Auth => r#""type":"A","#,
+        };
+        format!(
+            r#"{{"status":0,{kind}"msg":"OK","data":{{"serverTime":{server_time},"isHoliday":false}}}}"#
+        )
+        .into_bytes()
+    }
 }

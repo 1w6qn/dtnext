@@ -1,5 +1,5 @@
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, resolve_assist_snapshot, PostContext};
+use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{Act42D0, Act42D0Command};
 
@@ -7,58 +7,34 @@ pub(crate) async fn battle_start(
     ctx: PostContext<'_>,
     req: request::Act42D0NormalBattleStartRequest,
 ) -> PlayerResponse {
-    let assist_friend = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &req.assist_friend,
-    )
+    ctx.execute_with_assist(&req.assist_friend, |assist_friend| Act42D0 {
+        activity_id: req.act_id,
+        command: Act42D0Command::Start {
+            stage_id: req.stage_id,
+            challenge: false,
+            buffs: req.buffs.unwrap_or_default(),
+            squad: req.squad,
+            assist_friend,
+        },
+    })
     .await
-    {
-        Ok(snapshot) => snapshot,
-        Err(response) => return response,
-    };
-    ctx.player()
-        .execute(Act42D0 {
-            activity_id: req.act_id,
-            command: Act42D0Command::Start {
-                stage_id: req.stage_id,
-                challenge: false,
-                buffs: req.buffs.unwrap_or_default(),
-                squad: req.squad,
-                assist_friend,
-            },
-        })
-        .await
 }
 
 pub(crate) async fn challenge_start(
     ctx: PostContext<'_>,
     req: request::Act42D0ChallengeBattleStartRequest,
 ) -> PlayerResponse {
-    let assist_friend = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &req.assist_friend,
-    )
+    ctx.execute_with_assist(&req.assist_friend, |assist_friend| Act42D0 {
+        activity_id: req.act_id,
+        command: Act42D0Command::Start {
+            stage_id: req.stage_id,
+            challenge: true,
+            buffs: Vec::new(),
+            squad: req.squad,
+            assist_friend,
+        },
+    })
     .await
-    {
-        Ok(snapshot) => snapshot,
-        Err(response) => return response,
-    };
-    ctx.player()
-        .execute(Act42D0 {
-            activity_id: req.act_id,
-            command: Act42D0Command::Start {
-                stage_id: req.stage_id,
-                challenge: true,
-                buffs: Vec::new(),
-                squad: req.squad,
-                assist_friend,
-            },
-        })
-        .await
 }
 
 pub(crate) async fn battle_finish(

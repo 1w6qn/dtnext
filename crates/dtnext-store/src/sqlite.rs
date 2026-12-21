@@ -5,19 +5,13 @@ use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
 
-use super::{decode_seq, PlayerSnapshot};
+use super::{decode_seq, PlayerSnapshot, FORMAT_VALUE};
 
 const APP_ID: i64 = 0x4454_4e58;
 const SCHEMA_VERSION: i64 = 2;
-const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
 
-/// Immutable read-only URI deliberately ignores SQLite WAL and never creates shm files.
-/// The schema is checkpointed before the v2 sidecar is published and never migrates.
+/// 格式标记发布前已完成检查点，预检用 immutable 只读基线，避免创建共享内存。
 pub(crate) fn validate_schema(path: &Path, check: Option<&dyn Fn(&str) -> Result<()>>) -> Result<()> {
-    ensure!(
-        crate::format::preflight(path, crate::format::Backend::Sqlite)?,
-        "player store is missing"
-    );
     let absolute = path.canonicalize()?;
     let raw = absolute
         .to_str()
@@ -76,10 +70,7 @@ pub(super) struct Sqlite {
 
 impl Sqlite {
     pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
-        let existing = crate::format::preflight(path, crate::format::Backend::Sqlite)?;
-        if existing {
-            validate_schema(path, None)?;
-        }
+        let existing = crate::format::Backend::Sqlite.prepare_open(path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -173,26 +164,19 @@ impl Sqlite {
         Ok(max)
     }
 
-    pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT seq FROM player_meta WHERE uid=?1")?;
+    fn player_seq(conn: &Connection, uid: &str) -> Result<Option<u64>> {
+        let mut stmt = conn.prepare_cached("SELECT seq FROM player_meta WHERE uid=?1")?;
         let seq: Option<Vec<u8>> = stmt.query_row([uid], |row| row.get(0)).optional()?;
-        Ok(decode_seq(seq.as_deref())
-            .with_context(|| format!("read player sequence for {uid}"))?
-            .is_some())
+        decode_seq(seq.as_deref()).with_context(|| format!("read player sequence for {uid}"))
+    }
+
+    pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
+        Ok(Self::player_seq(&self.conn, uid)?.is_some())
     }
 
     pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
         let tx = self.conn.unchecked_transaction()?;
-        let seq: Option<Vec<u8>> = tx
-            .query_row("SELECT seq FROM player_meta WHERE uid=?1", [uid], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        let Some(seq) = decode_seq(seq.as_deref())
-            .with_context(|| format!("read player sequence for {uid}"))?
-        else {
+        let Some(seq) = Self::player_seq(&tx, uid)? else {
             return Ok(None);
         };
         let parts = {
@@ -221,9 +205,6 @@ impl Sqlite {
         aux: &[(String, Vec<u8>)],
         full: bool,
     ) -> Result<()> {
-        if parts.is_empty() && removed.is_empty() && aux.is_empty() {
-            return Ok(());
-        }
         let tx = self.write(full)?;
         if !parts.is_empty() || !removed.is_empty() {
             let mut put = tx.prepare_cached(

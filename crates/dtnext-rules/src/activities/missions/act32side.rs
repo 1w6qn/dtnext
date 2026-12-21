@@ -1,4 +1,4 @@
-use super::*;
+use super::{stage_records, Package, PlayerState, RuleError};
 use crate::act32side::{playing, rewarding, stage_belongs, unlocked, ID};
 
 pub fn refresh_act32side_missions(
@@ -33,47 +33,9 @@ fn update_board(
     if !unlocked(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, ID) else {
-        return Ok(());
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(());
-    }
-    for meta in &missions {
-        update_mission(state, pkg, meta, cleared)?;
-    }
-    ensure_group_marker(state, ID)?;
-    complete_rewardless_activity_group(state, ID, &group)
-}
-
-pub(crate) fn update_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-    cleared: Option<&str>,
-) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
-        return Ok(false);
-    }
-    let saved = saved_value(state, meta).max(0);
-    let target = target_of(meta);
-    let value = match (meta.template.as_str(), param_at(meta, 0)) {
-        ("CompleteAnyStage", "0") => saved.max(stage_progress(state, meta)),
-        ("CompleteStageAct", "0") => {
-            let stages = param_at(meta, 1).split('^');
-            let increment =
-                i64::from(cleared.is_some_and(|stage| stages.clone().any(|id| id == stage)));
-            // 导入档可能只有任务累计或只有逐关通关次数，保留能恢复出的较高进度。
-            let count = stages
-                .map(|id| stage_complete_times(state, id).max(0))
-                .fold(0, i64::saturating_add);
-            saved.saturating_add(increment).max(count)
-        }
-        _ => return Ok(false),
-    };
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+    stage_records::refresh_group(state, pkg, ID, |state, pkg, meta| {
+        stage_records::update_cumulative(state, pkg, meta, cleared)
+    })
 }
 
 pub(crate) fn claim_open(

@@ -1,4 +1,3 @@
-use super::battle_support::resolve_assist_snapshot;
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
@@ -147,20 +146,13 @@ pub(crate) async fn v2_battle_start(
     ctx: PostContext<'_>,
     req: request::CrisisV2BattleStartRequest,
 ) -> PlayerResponse {
-    let player = ctx.player();
-    let assist =
-        match resolve_assist_snapshot(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await {
-            Ok(assist) => assist,
-            Err(response) => return response,
-        };
-    player
-        .execute(player_ops::crisis::CrisisV2BattleStart {
-            map_id: req.map_id,
-            rune_slots: req.rune_slots,
-            squad: req.squad,
-            assist,
-        })
-        .await
+    ctx.execute_with_assist(&req.assist_friend, |assist| player_ops::crisis::CrisisV2BattleStart {
+        map_id: req.map_id,
+        rune_slots: req.rune_slots,
+        squad: req.squad,
+        assist,
+    })
+    .await
 }
 
 crate::bindings::player_commands! {

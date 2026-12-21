@@ -395,7 +395,7 @@ impl Solved {
             plan: None,
         }
     }
-    fn finish(&mut self, r: Report<Plan, i64>, prep: &Prepared) {
+    fn finish(&mut self, r: Report<Plan, i64>, prep: &Prepared) -> Result<()> {
         self.map = board_map(&prep.stage.board);
         self.elapsed_us = micros(r.elapsed);
         self.overrun_us = micros(r.overrun);
@@ -408,19 +408,30 @@ impl Solved {
         if let Some(v) = r.best {
             self.quality = Some(quality(v.quality));
             self.model_clear = v.quality.is_complete();
-            self.use_plan(&prep.stage, v.plan);
+            self.use_plan(&prep.stage, v.plan)?;
         }
+        Ok(())
     }
-    fn use_plan(&mut self, stage: &Stage, plan: Plan) {
-            self.guide=plan.actions.iter().filter_map(|a|{
-                let op=stage.ops.iter().find(|op|op.member.id==a.operator)?;
-                Some(json!({"tick":a.tick,"seconds":(a.tick as f64/FPS as f64*100.).round()/100.,
-                    "name":op.name,"id":op.member.id,"phase":op.member.phase,"level":op.member.level,
-                    "potential_rank":op.member.potential_rank,"module":op.member.module,"tile":op.tile,
-                    "favor_points":op.member.favor_points,"attack":op.attack,"hp":op.hp,"defense":op.defense,
-                    "cost":op.cost,"row":a.row,"col":a.col,"facing":a.facing,"skill":op.member.skill_level.filter(|l|*l>0).map(|_|op.member.skill.unwrap_or(1)),"skill_level":op.member.skill_level,"income_skill":op.income,"combat_skill":op.skill.as_ref().map(|v|v.id())}))
-            }).collect();
-            self.plan = Some(plan);
+    fn use_plan(&mut self, stage: &Stage, plan: Plan) -> Result<()> {
+        let mut guide = Vec::with_capacity(plan.actions.len());
+        for action in &plan.actions {
+            let op = stage.operator(&action.operator)?;
+            let member = &op.member;
+            let skill = member.skill_level.filter(|&rank| rank > 0).map(|_| member.skill.unwrap_or(1));
+            let seconds = (f64::from(action.tick) / f64::from(FPS) * 100.).round() / 100.;
+            guide.push(json!({
+                "tick":action.tick, "seconds":seconds, "name":op.name, "id":member.id,
+                "phase":member.phase, "level":member.level, "potential_rank":member.potential_rank,
+                "module":member.module, "tile":op.tile, "favor_points":member.favor_points,
+                "attack":op.attack, "hp":op.hp, "defense":op.defense, "cost":op.cost,
+                "row":action.row, "col":action.col, "facing":action.facing,
+                "skill":skill, "skill_level":member.skill_level, "income_skill":op.income,
+                "combat_skill":op.skill.as_ref().map(|v| v.id())
+            }));
+        }
+        self.guide = guide;
+        self.plan = Some(plan);
+        Ok(())
     }
 }
 
@@ -500,7 +511,7 @@ fn solve(
         r.elapsed = b.elapsed();
         r.overrun = b.deadline().map_or(Duration::ZERO, |d| d.elapsed());
     }
-    out.finish(r, &prep);
+    out.finish(r, &prep)?;
     if let Some(reason) = reason {out.stop=reason;}
     out.attempts = u64::from(engine.attempts());
     if let Some(err) = engine.last_error {

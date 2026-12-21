@@ -1,4 +1,3 @@
-use super::battle_support::resolve_assist_snapshot;
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
@@ -25,24 +24,12 @@ pub(crate) async fn vec_break_original_battle_start(
     ctx: PostContext<'_>,
     req: request::VecBreakStartBattleRequest,
 ) -> PlayerResponse {
-    let assist_char = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &req.assist_friend,
-    )
+    ctx.execute_with_assist(&req.assist_friend, |assist_char| player_ops::vec_break::VecBreakOriginalStart {
+        stage_id: req.stage_id,
+        squad: req.squad,
+        assist_char,
+    })
     .await
-    {
-        Ok(assist_char) => assist_char,
-        Err(response) => return response,
-    };
-    ctx.player()
-        .execute(player_ops::vec_break::VecBreakOriginalStart {
-            stage_id: req.stage_id,
-            squad: req.squad,
-            assist_char,
-        })
-        .await
 }
 
 crate::bindings::player_commands! {
@@ -80,25 +67,13 @@ pub(crate) async fn vec_break_v2_battle_start(
     ctx: PostContext<'_>,
     req: request::VecBreakV2OffenseStartBattleRequest,
 ) -> PlayerResponse {
-    let assist_char = match resolve_assist_snapshot(
-        &ctx.state,
-        &ctx.uid,
-        ctx.clock.server_time_seconds(),
-        &req.assist_friend,
-    )
+    ctx.execute_with_assist(&req.assist_friend, |assist_char| player_ops::vec_break::VecBreakOffenseStart {
+        activity_id: req.activity_id,
+        stage_id: req.stage_id,
+        squad: req.squad,
+        assist_char,
+    })
     .await
-    {
-        Ok(assist_char) => assist_char,
-        Err(response) => return response,
-    };
-    ctx.player()
-        .execute(player_ops::vec_break::VecBreakOffenseStart {
-            activity_id: req.activity_id,
-            stage_id: req.stage_id,
-            squad: req.squad,
-            assist_char,
-        })
-        .await
 }
 
 crate::bindings::player_commands! {

@@ -73,11 +73,16 @@ fn valid_text(s: &str, max: usize) -> bool {
 }
 
 pub fn valid_id(id: &str) -> bool {
-    (1..=48).contains(&id.len())
-        && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    let Some((&first, rest)) = id.as_bytes().split_first() else {
+        return false;
+    };
+    id.len() <= 48
+        && first.is_ascii_lowercase()
+        && rest.iter().all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+pub(crate) fn valid_expiry(expires_at: u64, now: u64) -> bool {
+    (1..=7 * 86_400).contains(&expires_at.saturating_sub(now))
 }
 
 fn validate(c: &Catalog, now: u64) -> Result<()> {
@@ -87,7 +92,7 @@ fn validate(c: &Catalog, now: u64) -> Result<()> {
         "invalid catalog generation",
     )?;
     require(
-        c.expires_at > now && c.expires_at - now <= 7 * 86400,
+        valid_expiry(c.expires_at, now),
         "expired catalog or expiry beyond seven days",
     )?;
     require(c.plugins.len() <= 12, "too many plugins")?;

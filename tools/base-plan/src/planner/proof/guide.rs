@@ -10,7 +10,12 @@ pub(super) struct Guide {
 }
 
 // 候补只按估算心情筛选，实际消耗由规则结算。
-fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &mut Vec<Action>) {
+fn relieve(
+    model: &Model<'_>,
+    state: &mut PlayerState,
+    shift: Shift,
+    actions: &mut Vec<Action>,
+) -> Result<()> {
     let shift_ap =
         (shift.end - shift.start) as f64 * rules::mood::MOOD_AP_PER_POINT as f64 / 3600.0;
     let minimum_relief_ap = shift_ap * 0.8;
@@ -66,19 +71,8 @@ fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &m
             {
                 continue;
             }
-            let Some(op) = state.get(&["troop", "chars", &key]) else {
-                continue;
-            };
-            let buffs = rules::building_skills::active_buffs(
-                model.package,
-                op["charId"].as_str().unwrap_or_default(),
-                level(&op),
-                op["evolvePhase"].as_i64().unwrap_or_default(),
-                &r.kind,
-                false,
-            );
             let mut score = 0.0_f64;
-            for b in buffs {
+            for b in model.operator_buffs(state, &key, &r.kind)? {
                 let group = rules::buff_group_key(&b.buff_id);
                 if r.kind == "MANUFACTURE" && !b.targets.iter().any(|t| t == target) {
                     continue;
@@ -132,6 +126,7 @@ fn relieve(model: &Model<'_>, state: &mut PlayerState, shift: Shift, actions: &m
         relief.push(Action::Assign(r.id.clone(), team));
     }
     actions.extend(relief);
+    Ok(())
 }
 
 impl Frame {
@@ -240,7 +235,7 @@ fn production_teams(
     shift: Shift,
     profile: &rules::room_speed::ManufactureSpeedCeiling,
     control: &Room,
-) -> Vec<Vec<Action>> {
+) -> Result<Vec<Vec<Action>>> {
     let mut crew = profile.control.clone();
     for id in room_ids(sample, &control.id) {
         if crew.len() < control.seats && !crew.contains(&id) {
@@ -278,17 +273,7 @@ fn production_teams(
         {
             continue;
         }
-        let Some(op) = sample.get(&["troop", "chars", &key]) else {
-            continue;
-        };
-        let buffs = rules::building_skills::active_buffs(
-            model.package,
-            op["charId"].as_str().unwrap_or_default(),
-            level(&op),
-            op["evolvePhase"].as_i64().unwrap_or_default(),
-            "MANUFACTURE",
-            false,
-        );
+        let buffs = model.operator_buffs(sample, &key, "MANUFACTURE")?;
         if buffs.iter().any(|b| b.description.contains("归零")) {
             continue;
         }
@@ -325,7 +310,7 @@ fn production_teams(
         next.push(Action::Assign(r.id.clone(), team));
         variants.push(next.clone());
     }
-    variants
+    Ok(variants)
 }
 
 impl Guide {
@@ -416,19 +401,27 @@ impl Guide {
         }
         if base.len() == 2 && limit >= 18 {
             let mut state = best.state.fork();
-            let scan = |prefix: &str, state: &mut PlayerState| {
-                model.shortlist.get("TRADING").into_iter().flatten().filter_map(|&(id, _)| {
-                    let operator = state.get(&["troop", "chars", &id.to_string()])?;
-                    let skills = rules::building_skills::active_buffs(model.package,
-                        operator["charId"].as_str()?, level(&operator),
-                        operator["evolvePhase"].as_i64().unwrap_or_default(), "TRADING", false);
-                    skills.iter().any(|b| b.buff_id.starts_with(prefix)).then_some(id)
-                }).collect::<Vec<_>>()
-            };
-            let pairs = [
-                (scan("trade_ord_law", &mut state), scan("trade_ord_against", &mut state)),
-                (scan("trade_ord_long", &mut state), scan("trade_ord_wt&cost", &mut state)),
-            ];
+            let mut law = Vec::new();
+            let mut against = Vec::new();
+            let mut long = Vec::new();
+            let mut warmup = Vec::new();
+            for &(id, skills) in model.shortlist.get("TRADING").into_iter().flatten() {
+                if skills == 0 {
+                    continue;
+                }
+                let buffs = model.operator_buffs(&mut state, &id.to_string(), "TRADING")?;
+                for (prefix, candidates) in [
+                    ("trade_ord_law", &mut law),
+                    ("trade_ord_against", &mut against),
+                    ("trade_ord_long", &mut long),
+                    ("trade_ord_wt&cost", &mut warmup),
+                ] {
+                    if buffs.iter().any(|b| b.buff_id.starts_with(prefix)) {
+                        candidates.push(id);
+                    }
+                }
+            }
+            let pairs = [(law, against), (long, warmup)];
             let floor = (lines.len() + 8).min(limit);
             'supply: for r in model.rooms.iter().filter(|r| r.auto_assignment && r.kind == "TRADING" && r.seats >= 2) {
                 let original = room_ids(&mut state, &r.id);
@@ -512,28 +505,16 @@ impl Guide {
                     continue;
                 }
                 if r.kind == "TRADING" {
-                    if let Some(op) = sample.get(&["troop", "chars", &id.to_string()]) {
-                        let buffs = rules::building_skills::active_buffs(
-                            model.package,
-                            op["charId"].as_str().unwrap_or_default(),
-                            level(&op),
-                            op["evolvePhase"].as_i64().unwrap_or(0),
-                            &r.kind,
-                            false,
-                        );
-                        if buffs
+                    let buffs = model.operator_buffs(&mut sample, &id.to_string(), &r.kind)?;
+                    if buffs.iter().any(|b| b.buff_id.starts_with("trade_ord_against")) {
+                        breach.insert(id);
+                    }
+                    if buffs.iter().any(|b| {
+                        ["trade_ord_long", "trade_ord_closure", "trade_ord_pepe"]
                             .iter()
-                            .any(|b| b.buff_id.starts_with("trade_ord_against"))
-                        {
-                            breach.insert(id);
-                        }
-                        if buffs.iter().any(|b| {
-                            ["trade_ord_long", "trade_ord_closure", "trade_ord_pepe"]
-                                .iter()
-                                .any(|prefix| b.buff_id.starts_with(prefix))
-                        }) {
-                            special.insert(id);
-                        }
+                            .any(|prefix| b.buff_id.starts_with(prefix))
+                    }) {
+                        special.insert(id);
                     }
                 }
                 for (pos, &old) in team.iter().enumerate() {
@@ -636,7 +617,7 @@ impl Guide {
                 .iter()
                 .find(|r| r.auto_assignment && r.kind == "CONTROL"),
         ) {
-            let variants = production_teams(model, &mut sample, first_shift, profile, control);
+            let variants = production_teams(model, &mut sample, first_shift, profile, control)?;
             // 用同一位高价订单干员搭配不同房间的违约订单干员。后者能提高每单消耗的
             // 赤金数量，在制造加速后可以少留一批尚未变现的库存。
             let mut paired = Vec::new();
@@ -787,17 +768,7 @@ impl Guide {
                 if skills == 0 {
                     continue;
                 }
-                let Some(op) = state.get(&["troop", "chars", &id.to_string()]) else {
-                    continue;
-                };
-                let buffs = rules::building_skills::active_buffs(
-                    model.package,
-                    op["charId"].as_str().unwrap_or_default(),
-                    level(&op),
-                    op["evolvePhase"].as_i64().unwrap_or_default(),
-                    kind,
-                    false,
-                );
+                let buffs = model.operator_buffs(&mut state, &id.to_string(), kind)?;
                 if buffs.iter().any(|b| {
                     matches!(
                         rules::buff_group_key(&b.buff_id),
@@ -909,7 +880,7 @@ impl Guide {
             for (i, actions) in line.iter_mut().enumerate() {
                 if expired(deadline) { return Ok(None); }
                 if rotate && i > 0 {
-                    relieve(model, &mut node.state, shifts[i], actions);
+                    relieve(model, &mut node.state, shifts[i], actions)?;
                 }
                 if i == 0 {
                     if let Some((_, cached)) = self.first.iter().find(|(a, _)| a == actions) {

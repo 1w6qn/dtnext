@@ -9,8 +9,7 @@ impl PlayerWorker {
         theme_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let changed = dtnext_rules::set_home_theme(&mut self.player, package, theme_id)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::set_home_theme(&mut self.player, package, theme_id)?;
         tracing::info!(theme = %theme_id, changed, "homeThemeChange");
         Ok(self.delta_reply(response::home_theme_change_body))
     }
@@ -20,15 +19,13 @@ impl PlayerWorker {
         bg_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let changed = dtnext_rules::set_background(&mut self.player, package, bg_id)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::set_background(&mut self.player, package, bg_id)?;
         tracing::info!(background = %bg_id, changed, "setBackground");
         Ok(self.delta_reply(response::set_background_body))
     }
 
     pub(crate) fn set_low_power_response(&mut self, new_value: i64) -> ShardResult {
-        let changed =
-            dtnext_rules::set_low_power(&mut self.player, new_value).map_err(ShardError::from)?;
+        let changed = dtnext_rules::set_low_power(&mut self.player, new_value)?;
         tracing::info!(new_value, changed, "setLowPower");
         Ok(self.delta_reply(response::set_low_power_body))
     }
@@ -40,8 +37,7 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome =
-            dtnext_rules::npc_audio_change_lan(&mut self.player, package, char_id, voice_lan)
-                .map_err(ShardError::from)?;
+            dtnext_rules::npc_audio_change_lan(&mut self.player, package, char_id, voice_lan)?;
         tracing::info!(char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::npc_audio_change_lan_body(
@@ -62,8 +58,7 @@ impl PlayerWorker {
         preset_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let changed = dtnext_rules::set_current(&mut self.player, package, preset_id)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::set_current(&mut self.player, package, preset_id)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationSetCurrent");
         Ok(self.delta_reply(response::char_rotation_set_current_body))
     }
@@ -72,8 +67,7 @@ impl PlayerWorker {
         &mut self,
         package: Option<&Package>,
     ) -> ShardResult {
-        let inst_id =
-            dtnext_rules::create_preset(&mut self.player, package).map_err(ShardError::from)?;
+        let inst_id = dtnext_rules::create_preset(&mut self.player, package)?;
         tracing::info!(inst_id = %inst_id, "charRotationCreatePreset");
         let part = self.take_delta_part();
         let inst_bytes = serde_json::to_vec(&inst_id)?;
@@ -84,8 +78,7 @@ impl PlayerWorker {
     }
 
     pub(crate) fn char_rotation_delete_preset_response(&mut self, preset_id: &str) -> ShardResult {
-        let changed =
-            dtnext_rules::delete_preset(&mut self.player, preset_id).map_err(ShardError::from)?;
+        let changed = dtnext_rules::delete_preset(&mut self.player, preset_id)?;
         tracing::info!(inst_id = %preset_id, changed, "charRotationDeletePreset");
         Ok(self.delta_reply(response::char_rotation_delete_preset_body))
     }
@@ -97,8 +90,7 @@ impl PlayerWorker {
         data: &serde_json::Value,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::update_preset(&mut self.player, package, preset_id, flag, data)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::update_preset(&mut self.player, package, preset_id, flag, data)?;
         tracing::info!(inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::char_rotation_update_preset_body(
@@ -113,8 +105,7 @@ impl PlayerWorker {
         content: &serde_json::Value,
         package: Option<&Package>,
     ) -> ShardResult {
-        let changed = dtnext_rules::edit_name_card(&mut self.player, package, flag, content)
-            .map_err(ShardError::from)?;
+        let changed = dtnext_rules::edit_name_card(&mut self.player, package, flag, content)?;
         tracing::info!(flag, changed, "editNameCard");
         Ok(self.delta_reply(response::business_card_edit_name_card_body))
     }
@@ -126,26 +117,22 @@ impl PlayerWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-        let package = self
-            .package
-            .clone()
+        let package = self.package.as_deref()
             .ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
         let req = dtnext_rules::UseItemRequest::new(item_id, inst_id.map(str::to_owned), count);
-        let outcome = dtnext_rules::use_item(&package, &mut self.player, now, &req)?;
-        self.item_receipt(outcome, response::use_item_body)
+        let outcome = dtnext_rules::use_item(package, &mut self.player, now, &req)?;
+        self.json_delta_reply(&outcome.items, response::use_item_body)
     }
 
     pub(crate) fn set_assist_char_list_response(
         &mut self,
         assist_char_list: &[serde_json::Value],
     ) -> ShardResult {
-        let package = self.package.clone();
         let outcome = dtnext_rules::set_assist_char_list(
             &mut self.player,
-            package.as_deref(),
+            self.package.as_deref(),
             assist_char_list,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         tracing::info!(count = outcome.count, "setAssistCharList");
         Ok(self.delta_reply(response::set_assist_char_list_body))
     }
@@ -171,22 +158,22 @@ impl PlayerWorker {
     }
 
     pub(crate) fn receive_social_point_response(&mut self) -> ShardResult {
-        let package = self.package.clone();
-        let outcome = dtnext_rules::receive_social_point(&mut self.player, package.as_deref())
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::receive_social_point(&mut self.player, self.package.as_deref())?;
         tracing::info!(point = outcome.point, "receiveSocialPoint");
-        let reward = if outcome.point > 0 {
-            serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":outcome.point}])
+        self.social_point_reply(outcome.point, response::receive_social_point_body)
+    }
+
+    pub(super) fn social_point_reply(
+        &mut self,
+        count: i64,
+        encode: fn(&[u8], &[u8]) -> Vec<u8>,
+    ) -> ShardResult {
+        let rewards = if count > 0 {
+            serde_json::json!([{"id": "SOCIAL_PT", "type": "SOCIAL_PT", "count": count}])
         } else {
             serde_json::json!([])
         };
-        let reward =
-            serde_json::to_vec(&reward).map_err(|err| ShardError::internal(err.to_string()))?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::receive_social_point_body(
-            &reward,
-            part.as_bytes(),
-        )))
+        self.json_delta_reply(&rewards, encode)
     }
 
     pub(crate) fn change_secretary_response(
@@ -199,13 +186,8 @@ impl PlayerWorker {
             self.package.as_deref(),
             char_inst_id,
             skin_id.unwrap_or_default(),
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            applied = applied,
-            char_inst_id = char_inst_id,
-            "changeSecretary"
-        );
+        )?;
+        tracing::info!(applied, char_inst_id, "changeSecretary");
         Ok(self.delta_reply(response::change_secretary_body))
     }
 
@@ -215,26 +197,20 @@ impl PlayerWorker {
         avatar_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        dtnext_rules::change_avatar(&mut self.player, package, avatar_type, avatar_id)
-            .map_err(ShardError::from)?;
-        tracing::info!(
-            avatar_type = avatar_type,
-            avatar_id = avatar_id,
-            "changeAvatar"
-        );
+        dtnext_rules::change_avatar(&mut self.player, package, avatar_type, avatar_id)?;
+        tracing::info!(avatar_type, avatar_id, "changeAvatar");
         Ok(self.delta_reply(response::change_avatar_body))
     }
 
     pub(crate) fn change_resume_response(&mut self, resume: &str) -> ShardResult {
-        dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
+        dtnext_rules::change_resume(&mut self.player, resume)?;
         tracing::info!("changeResume");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::change_resume_body(0, part.as_bytes())))
     }
 
     pub(crate) fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
-        let result =
-            dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
+        let result = dtnext_rules::bind_nick_name(&mut self.player, nick_name)?;
         tracing::info!(result, "bindNickName");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::bind_nick_name_body(result, part.as_bytes())))
@@ -248,8 +224,7 @@ impl PlayerWorker {
         nick_name: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let package =
-            package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用改名卡"))?;
+        let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用改名卡"))?;
         let outcome = dtnext_rules::use_rename_card(
             package,
             &mut self.player,
@@ -257,8 +232,7 @@ impl PlayerWorker {
             item_id,
             inst_id,
             nick_name,
-        )
-        .map_err(ShardError::from)?;
+        )?;
         tracing::info!(item_id, result = outcome.result, "useRenameCard");
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::use_rename_card_body(
@@ -268,8 +242,7 @@ impl PlayerWorker {
     }
 
     pub(crate) fn buy_ap_response(&mut self, now: i64, package: Option<&Package>) -> ShardResult {
-        let outcome =
-            dtnext_rules::buy_ap(package, &mut self.player, now).map_err(ShardError::from)?;
+        let outcome = dtnext_rules::buy_ap(package, &mut self.player, now)?;
         let result = if outcome.allowed { 0 } else { 1 };
         tracing::info!(allowed = outcome.allowed, ap = outcome.ap, "buyAp");
         let part = self.take_delta_part();
@@ -281,8 +254,7 @@ impl PlayerWorker {
         count: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::exchange_diamond_shard(package, &mut self.player, count)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::exchange_diamond_shard(package, &mut self.player, count)?;
         match outcome {
             dtnext_rules::DiamondShardOutcome::Insufficient => {
                 tracing::info!(count = count, "exchangeDiamondShard insufficient");
@@ -290,9 +262,7 @@ impl PlayerWorker {
                     "result": 1,
                     "errMsg": dtnext_rules::DIAMOND_SHARD_INSUFFICIENT_MSG,
                 });
-                let bytes = serde_json::to_vec(&body)
-                    .map_err(|err| ShardError::internal(err.to_string()))?;
-                Ok(ShardReply::plain(bytes))
+                ShardReply::json(&body)
             }
             dtnext_rules::DiamondShardOutcome::Ok { shard } => {
                 tracing::info!(count = count, shard = shard, "exchangeDiamondShard");
@@ -309,21 +279,19 @@ impl PlayerWorker {
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用物品"))?;
         let requests = parse_use_item_requests(items)
-            .ok_or_else(|| ShardError::from(dtnext_rules::RuleError::bad_request("非法参数")))?;
+            .ok_or_else(|| dtnext_rules::RuleError::bad_request("非法参数"))?;
         let outcome = dtnext_rules::use_items(package, &mut self.player, now, &requests)?;
         tracing::info!(count = outcome.items.len(), "useItems");
-        self.item_receipt(outcome, response::use_items_body)
+        self.json_delta_reply(&outcome.items, response::use_items_body)
     }
 
-    fn item_receipt(
+    pub(crate) fn json_delta_reply(
         &mut self,
-        outcome: dtnext_rules::UseItemOutcome,
-        body: fn(&[u8], &[u8]) -> Vec<u8>,
+        field: &(impl serde::Serialize + ?Sized),
+        encode: fn(&[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
-        let granted = serde_json::to_vec(&outcome.items)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(body(&granted, part.as_bytes())))
+        let json = serde_json::to_vec(field)?;
+        Ok(ShardReply::plain(encode(&json, self.take_delta_part().as_bytes())))
     }
 }
 

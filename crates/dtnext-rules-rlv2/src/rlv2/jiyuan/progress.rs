@@ -135,38 +135,6 @@ pub(in crate::rlv2) fn monthly_tickets(
     }).collect()
 }
 
-pub(in crate::rlv2) fn finish_opening_event(
-    state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, mut current: Value, mut player: Value,
-) -> Result<Vec<Value>, RuleError> {
-    let mut candidate = state.fork();
-    let event = player["pending"].as_array_mut().filter(|pending| !pending.is_empty())
-        .ok_or_else(|| RuleError::bad_request("没有待确认的界园开局步骤"))?.remove(0);
-    let mut pushes = Vec::new();
-    if event["type"].as_str() == Some("GAME_INIT_TEAM") {
-        let path = ["rlv2", "run", "mappedCharacter"];
-        let character = crate::ext::ext_get(&mut candidate, &path)
-            .ok_or_else(|| RuleError::bad_request("没有待加入的界园游客"))?;
-        current["troop"]["chars"]["1"] = character;
-        crate::ext::ext_remove(&mut candidate, &path)?;
-        candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
-    } else {
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("界园主题内容缺失"))?;
-        for id in event["content"]["initModeRelic"]["items"].as_array().into_iter().flatten() {
-            pushes.extend(super::super::battle_reward::grant_reward_item(
-                &mut candidate, pkg, THEME, &detail, &mut player, &mut current,
-                &json!({"id":id,"count":1}), now,
-            )?);
-        }
-        for part in ["inventory", "module", "buff"] {
-            candidate.set_value(&["rlv2", "current", part], current[part].take())?;
-        }
-    }
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
-    *state = candidate;
-    Ok(pushes)
-}
-
 pub(in crate::rlv2) fn record_month_floor(
     state: &mut PlayerState, pkg: &Package, current: &Value, floor: i64,
 ) -> Result<(), RuleError> {

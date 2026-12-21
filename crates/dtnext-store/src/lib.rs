@@ -13,6 +13,8 @@ pub use config_store::{ConfigStore, ConfigWrite};
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
 pub use redb_backend::{committed_local_backup, committed_local_player, PLAYER_DB_FILE, PlayerSnapshotReader, SnapshotPartition, read_player_snapshot};
 
+const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
+
 /// 缺行表示没有基线，已存在的序号必须是完整的 8 字节小端整数。
 pub fn decode_seq(row: Option<&[u8]>) -> anyhow::Result<Option<u64>> {
     row.map(decode_seq_bytes).transpose()

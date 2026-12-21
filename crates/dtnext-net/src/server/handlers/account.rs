@@ -1,14 +1,14 @@
 use super::*;
 use crate::bindings::PlayerResponse;
-use dtnext_contract::{BodyError, request, time_response};
+use dtnext_contract::{BodyError, request, time_response::ServerTimeRoute};
 use dtnext_shard::player_ops::sync::AccountSync;
 
 pub(crate) async fn server_time(ctx: GetContext<'_>) -> PlayerResponse {
-    json_ok(time_response::server_time_body(ctx.now))
+    json_ok(ServerTimeRoute::Game.body(ctx.now))
 }
 
 pub(crate) async fn server_time_auth(ctx: GetContext<'_>) -> PlayerResponse {
-    json_ok(time_response::server_time_body_auth(ctx.now))
+    json_ok(ServerTimeRoute::Auth.body(ctx.now))
 }
 
 pub(crate) async fn login(

@@ -6,7 +6,7 @@ use std::fmt;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{Map, Value};
 
-use crate::fbo::{field_pos, read_int, read_table, read_vec, string_bytes, u16le, u32le, vtable};
+use crate::fbo::{field_pos, read_int, read_table, string_bytes, u16le, vector_layout, vtable, word};
 use crate::schema::{ClassDef, Kind, Schema, SchemaField};
 
 const JSON_MAX_DEPTH: usize = 40;
@@ -85,12 +85,13 @@ impl<'a> Record<'a> {
         Some((value, field))
     }
 
-    pub fn str(&self, name: &str) -> Option<&'a str> {
+    fn scalar(&self, name: &str, kind: Kind) -> Option<ValueRef<'a>> {
         let (value, field) = self.field_value(name)?;
-        if field.kind != Kind::Str {
-            return None;
-        }
-        value.str()
+        (field.kind == kind).then_some(value)
+    }
+
+    pub fn str(&self, name: &str) -> Option<&'a str> {
+        self.scalar(name, Kind::Str)?.str()
     }
 
     pub fn i64(&self, name: &str) -> Option<i64> {
@@ -102,27 +103,15 @@ impl<'a> Record<'a> {
     }
 
     pub fn f32(&self, name: &str) -> Option<f32> {
-        let (value, field) = self.field_value(name)?;
-        if field.kind != Kind::F32 {
-            return None;
-        }
-        value.f32()
+        self.scalar(name, Kind::F32)?.f32()
     }
 
     pub fn f64(&self, name: &str) -> Option<f64> {
-        let (value, field) = self.field_value(name)?;
-        if field.kind != Kind::F64 {
-            return None;
-        }
-        value.f64()
+        self.scalar(name, Kind::F64)?.f64()
     }
 
     pub fn bool(&self, name: &str) -> Option<bool> {
-        let (value, field) = self.field_value(name)?;
-        if field.kind != Kind::Bool {
-            return None;
-        }
-        value.bool()
+        self.scalar(name, Kind::Bool)?.bool()
     }
 
     pub fn table(&self, name: &str) -> Option<Record<'a>> {
@@ -155,13 +144,10 @@ impl<'a> Record<'a> {
                     .collect();
             }
         };
-        let (len, start) = read_vec(buf, pos)?;
-        if start.checked_add(len.checked_mul(4)?)? > buf.len() {
-            return None;
-        }
+        let (len, start) = vector_layout(buf, read_table(buf, pos)?, 4)?;
         let mut rows: Vec<Vec<i64>> = Vec::with_capacity(len);
         for row in 0..len {
-            let elem = start.checked_add(row.checked_mul(4)?)?;
+            let elem = start + row * 4;
             let table = read_table(buf, elem)?;
             let entry = usize::from(u16le(vtable(buf, table)?, 4)?);
             if entry == 0 {
@@ -169,13 +155,11 @@ impl<'a> Record<'a> {
                 continue;
             }
             let field_pos = table.checked_add(entry)?;
-            let (inner_len, inner_start) = read_vec(buf, field_pos)?;
-            if inner_start.checked_add(inner_len.checked_mul(width as usize)?)? > buf.len() {
-                return None;
-            }
+            let (inner_len, inner_start) =
+                vector_layout(buf, read_table(buf, field_pos)?, usize::from(width))?;
             let mut values: Vec<i64> = Vec::with_capacity(inner_len);
             for index in 0..inner_len {
-                let off = inner_start.checked_add(index.checked_mul(width as usize)?)?;
+                let off = inner_start + index * usize::from(width);
                 values.push(read_int(buf, off, width)?);
             }
             rows.push(values);
@@ -325,6 +309,7 @@ enum ListSource<'a> {
         buf: &'a [u8],
         start: usize,
         len: usize,
+        stride: usize,
     },
     Json {
         values: &'a [Value],
@@ -365,58 +350,19 @@ impl<'a> List<'a> {
         self.records().find(|row| row.str(field) == Some(value))
     }
 
-    fn new(
+    pub(crate) fn from_vector(
         buf: &'a [u8],
         pos: usize,
         kind: Kind,
         class: Option<&'a ClassDef>,
         schema: &'a Schema,
     ) -> Option<Self> {
-        let (len, start) = read_vec(buf, pos)?;
         let stride = elem_stride(kind)?;
-        if start.checked_add(len.checked_mul(stride)?)? > buf.len() {
-            return None;
-        }
+        let (len, start) = vector_layout(buf, pos, stride)?;
         Some(Self {
-            source: ListSource::FlatBuffer { buf, start, len },
+            source: ListSource::FlatBuffer { buf, start, len, stride },
             kind,
             class,
-            schema,
-        })
-    }
-
-    /// 字典里的列表偏移指向向量长度字段。
-    pub(crate) fn from_vector(
-        buf: &'a [u8],
-        vec_pos: usize,
-        class: &'a ClassDef,
-        schema: &'a Schema,
-    ) -> Option<Self> {
-        let len = u32le(buf, vec_pos)? as usize;
-        let start = vec_pos.checked_add(4)?;
-        if start.checked_add(len.checked_mul(4)?)? > buf.len() {
-            return None;
-        }
-        Some(Self {
-            source: ListSource::FlatBuffer { buf, start, len },
-            kind: Kind::VecTable,
-            class: Some(class),
-            schema,
-        })
-    }
-
-    pub(crate) fn from_string_vector(
-        buf: &'a [u8], vec_pos: usize, schema: &'a Schema,
-    ) -> Option<Self> {
-        let len = u32le(buf, vec_pos)? as usize;
-        let start = vec_pos.checked_add(4)?;
-        if start.checked_add(len.checked_mul(4)?)? > buf.len() {
-            return None;
-        }
-        Some(Self {
-            source: ListSource::FlatBuffer { buf, start, len },
-            kind: Kind::VecStr,
-            class: None,
             schema,
         })
     }
@@ -434,24 +380,28 @@ impl<'a> List<'a> {
 
     fn elem(&self, i: usize) -> Option<ValueRef<'a>> {
         match self.source {
-            ListSource::FlatBuffer { buf, start, len } => {
+            ListSource::FlatBuffer { buf, start, len, stride } => {
                 if i >= len {
                     return None;
                 }
                 Some(ValueRef::FlatBuffer {
                     buf,
-                    pos: start + i * elem_stride(self.kind)?,
+                    pos: start + i * stride,
                 })
             }
             ListSource::Json { values, .. } => Some(ValueRef::Json(values.get(i)?)),
         }
     }
 
-    pub fn str(&self, i: usize) -> Option<&'a str> {
-        if self.kind != Kind::VecStr {
+    fn typed_elem(&self, i: usize, kind: Kind) -> Option<ValueRef<'a>> {
+        if self.kind != kind {
             return None;
         }
-        self.elem(i)?.str()
+        self.elem(i)
+    }
+
+    pub fn str(&self, i: usize) -> Option<&'a str> {
+        self.typed_elem(i, Kind::VecStr)?.str()
     }
 
     pub fn i64(&self, i: usize) -> Option<i64> {
@@ -466,31 +416,19 @@ impl<'a> List<'a> {
     }
 
     pub fn f32(&self, i: usize) -> Option<f32> {
-        if self.kind != Kind::VecF32 {
-            return None;
-        }
-        self.elem(i)?.f32()
+        self.typed_elem(i, Kind::VecF32)?.f32()
     }
 
     pub fn bool(&self, i: usize) -> Option<bool> {
-        if self.kind != Kind::VecBool {
-            return None;
-        }
-        self.elem(i)?.bool()
+        self.typed_elem(i, Kind::VecBool)?.bool()
     }
 
     pub fn f64(&self, i: usize) -> Option<f64> {
-        if self.kind != Kind::VecF64 {
-            return None;
-        }
-        self.elem(i)?.f64()
+        self.typed_elem(i, Kind::VecF64)?.f64()
     }
 
     pub fn table(&self, i: usize) -> Option<Record<'a>> {
-        if self.kind != Kind::VecTable {
-            return None;
-        }
-        self.elem(i)?.table(self.class?, self.schema)
+        self.typed_elem(i, Kind::VecTable)?.table(self.class?, self.schema)
     }
 }
 
@@ -518,9 +456,7 @@ impl<'a> ValueRef<'a> {
 
     fn f32(self) -> Option<f32> {
         match self {
-            Self::FlatBuffer { buf, pos } => Some(f32::from_le_bytes(
-                buf.get(pos..pos.checked_add(4)?)?.try_into().ok()?,
-            )),
+            Self::FlatBuffer { buf, pos } => Some(f32::from_le_bytes(word(buf, pos)?)),
             Self::Json(value) => {
                 let number = value.as_f64()? as f32;
                 number.is_finite().then_some(number)
@@ -530,9 +466,7 @@ impl<'a> ValueRef<'a> {
 
     fn f64(self) -> Option<f64> {
         match self {
-            Self::FlatBuffer { buf, pos } => Some(f64::from_le_bytes(
-                buf.get(pos..pos.checked_add(8)?)?.try_into().ok()?,
-            )),
+            Self::FlatBuffer { buf, pos } => Some(f64::from_le_bytes(word(buf, pos)?)),
             Self::Json(value) => value.as_f64(),
         }
     }
@@ -552,7 +486,9 @@ impl<'a> ValueRef<'a> {
         schema: &'a Schema,
     ) -> Option<List<'a>> {
         match self {
-            Self::FlatBuffer { buf, pos } => List::new(buf, pos, kind, class, schema),
+            Self::FlatBuffer { buf, pos } => {
+                List::from_vector(buf, read_table(buf, pos)?, kind, class, schema)
+            }
             Self::Json(value) => Some(List {
                 source: ListSource::Json {
                     values: value.as_array()?,

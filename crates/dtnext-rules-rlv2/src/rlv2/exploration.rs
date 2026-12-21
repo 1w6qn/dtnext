@@ -9,80 +9,64 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     if theme == "rogue_1" && super::phantom_opening::finish_initial_event(state, pkg, now)? {
         return Ok(Vec::new());
     }
-    let mut player = common::require_player(state)?;
-    if player.get("state").and_then(Value::as_str) != Some("INIT") {
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
+    if player["state"] != "INIT" {
         return Err(RuleError::bad_request("集成战略对局已进入地图"));
     }
-    let pending = common::pending_slice(&player);
-    if theme == "rogue_3" {
-        let current = state.get(&["rlv2", "current"]).unwrap_or_default();
-        if let Some(pushes) = super::sami_modes::finish_opening(state, pkg, now, current)? {
-            return Ok(pushes);
-        }
-    }
+    let pending = player["pending"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("开局事件队列缺失"))?;
     let first = pending.first().and_then(|event| event["type"].as_str());
-    if theme == "rogue_5" {
-        let current = state.get(&["rlv2", "current"]).unwrap_or_default();
-        if matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM")) {
-            if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
-                return super::jiyuan_progress::finish_opening_event(state, pkg, now, current, player);
+    let special = matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
+    if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
+        match theme.as_str() {
+            "rogue_2" | "rogue_5" if special => {
+                let event = pending.remove(0);
+                return super::opening::finish_mapped_opening(
+                    state, pkg, now, &theme, current, player, event,
+                );
             }
-        }
-        super::recruit::require_initial_tickets(pending, &current)?;
-    }
-    if theme == super::sarkaz_mechanics::THEME {
-        let current = super::sarkaz_mechanics::current(state)?;
-        match first {
-            Some("GAME_INIT_TEAM") => {
-                super::sarkaz_mechanics::finish_narrator(state, pkg, current)?;
-                return Ok(Vec::new());
+            "rogue_3" => {
+                let event = pending.remove(0);
+                current["player"] = player;
+                return super::sami_modes::finish_opening(state, pkg, now, current, event);
             }
-            Some("GAME_INIT_MODE_RELIC") => {
-                super::sarkaz_progress::finish_initial_holdings(state, pkg, now, current)?;
+            super::sarkaz_mechanics::THEME => {
+                if first == Some("GAME_INIT_TEAM") {
+                    super::sarkaz_mechanics::finish_narrator(state, pkg, current)?;
+                } else {
+                    super::sarkaz_progress::finish_initial_holdings(state, pkg, now, current)?;
+                }
                 return Ok(Vec::new());
             }
             _ => {}
         }
-        super::recruit::require_initial_tickets(pending, &current)?;
     }
-    let current = state.get(&["rlv2", "current"]).unwrap_or_default();
-    let special = theme == "rogue_2"
-        && matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
-    if special && matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
-        return super::caerula_modes::finish_opening_event(state, pkg, now, current, player);
-    }
-    if theme == "rogue_2" {
-        super::recruit::require_initial_tickets(pending, &current)?;
-    }
-    let mode_relic = first == Some("GAME_INIT_MODE_RELIC");
-    if mode_relic {
-        if let Some(events) = player["pending"].as_array_mut() {
-            events.remove(0);
+    match theme.as_str() {
+        "rogue_2" | "rogue_5" | super::sarkaz_mechanics::THEME => {
+            super::recruit::require_initial_tickets(pending, &current)?;
         }
+        "rogue_3" if !super::recruit::initial_tickets_processed(pending, &current) => {
+            return Err(RuleError::bad_request("请先完成萨米初始招募与装备选择"));
+        }
+        _ => {}
+    }
+    if first == Some("GAME_INIT_MODE_RELIC") {
+        pending.remove(0);
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(Vec::new());
     }
     let consumed = pending.len() as i64;
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
-    let mode_grade = state
-        .get(&["rlv2", "current", "game", "modeGrade"])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
+    let mode_grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
     let map_seed = seed(now, &theme, &mode_grade.to_string());
     let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
-    let mut map = state
-        .get(&["rlv2", "current", "map"])
-        .unwrap_or_else(|| json!({ "zones": {} }));
-    if map.get("zones").and_then(Value::as_object).is_none() {
-        map["zones"] = json!({});
-    }
+    let mut map = current.get("map").cloned().unwrap_or_else(|| json!({}));
     merge_generated_zones(&mut map, &generated);
     // 迷雾主题：难度 >=12 进层先 -1，再按新 vision 揭示入口列（官方 1671 grade15→vision2 仅 x0）。
-    let mut module = state
-        .get(&["rlv2", "current", "module"])
-        .unwrap_or_else(|| json!({}));
+    let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
     if theme == super::sarkaz_mechanics::THEME {
-        let mut current = super::sarkaz_mechanics::current(state)?;
         super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
         super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
         super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
@@ -93,9 +77,6 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         super::caerula_progress::note_zone(state, &current, 1)?;
         super::caerula_difficulty::grant_floor_dice(pkg, &current, &mut module);
     } else if theme == "rogue_3" {
-        let mut current = state
-            .get(&["rlv2", "current"])
-            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
         current["player"] = player;
         super::sami_chaos::enter_zone(&mut current, pkg, 1);
         super::sami_progress::enter_zone(state, pkg, &mut current, 1);
@@ -103,12 +84,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         player = current["player"].take();
         module = current["module"].take();
     }
-    if truth.is_some() {
-        crate::ext::ext_set(
-            state,
-            &["rlv2", "truth", "1"],
-            truth.clone().unwrap_or(Value::Null),
-        )?;
+    if let Some(truth) = truth {
+        crate::ext::ext_set(state, &["rlv2", "truth", "1"], truth)?;
         if theme != "rogue_1" {
             reveal_entry_layer(state, "1", &mut map, vision_value(&module))?;
         }
@@ -137,7 +114,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
-    if special {
+    if theme == "rogue_2" && special {
         super::caerula_modes::record_month_floor(state, &current, pkg, 1)?;
     }
     state.set_value(&["rlv2", "current", "map"], map)?;
@@ -148,24 +125,23 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         let detail = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
-        if let Some(mut current) = state.get(&["rlv2", "current"]) {
-            run_counter_add(state, &["enteredZones", "zone_1"], 1);
-            super::jiyuan_progress::record_month_floor(state, pkg, &current, 1)?;
-            let event = super::jiyuan_copper::enter_floor(state, pkg, &mut current, now, 1)?;
-            current["player"]["pending"] = json!([event]);
-            current["player"]["state"] = json!("PENDING");
-            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-            super::recruit::reward_stashed_recruit_on_floor(
-                state,
-                pkg,
-                &detail,
-                &mut current,
-                1,
-                now,
-            )?;
-            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
-        }
+        let mut current = common::require_current(state)?;
+        run_counter_add(state, &["enteredZones", "zone_1"], 1);
+        super::jiyuan_progress::record_month_floor(state, pkg, &current, 1)?;
+        let event = super::jiyuan_copper::enter_floor(state, pkg, &mut current, now, 1)?;
+        current["player"]["pending"] = json!([event]);
+        current["player"]["state"] = json!("PENDING");
+        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        super::recruit::reward_stashed_recruit_on_floor(
+            state,
+            pkg,
+            &detail,
+            &mut current,
+            1,
+            now,
+        )?;
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
     }
     super::sami_modes::refresh_investigation_tasks(state, pkg)?;
     Ok(Vec::new())

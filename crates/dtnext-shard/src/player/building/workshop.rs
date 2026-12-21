@@ -1,8 +1,12 @@
 use super::PlayerWorker;
-use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
+use crate::{anyhow_to_shard, business_error, ShardReply, ShardResult};
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
+
+fn workshop_material(id: &str, count: i64) -> Option<serde_json::Value> {
+    (count > 0).then(|| serde_json::json!({"type": 3, "id": id, "count": count}))
+}
 
 impl PlayerWorker {
     /// 加工结果直接投影已结算的主产物、副产物和心情返还，不重新计算或发放。
@@ -12,17 +16,11 @@ impl PlayerWorker {
             applied = outcome.applied,
             "workshopSynthesis applied"
         );
-        let bundle = |id: &str, count| serde_json::json!({"type": 3, "id": id, "count": count});
-        let results = match outcome.item_id.as_deref() {
-            Some(id) if outcome.gained > 0 => serde_json::to_vec(&bundle(id, outcome.gained))?,
-            _ => b"null".to_vec(),
-        };
-        let additional: Vec<_> = outcome
-            .bonus
-            .iter()
-            .filter(|(_, count)| *count > 0)
-            .map(|(id, count)| bundle(id, *count))
+        let results = outcome.item_id.as_deref().and_then(|id| workshop_material(id, outcome.gained));
+        let additional: Vec<_> = outcome.bonus.iter()
+            .filter_map(|(id, count)| workshop_material(id, *count))
             .collect();
+        let results = serde_json::to_vec(&results)?;
         let additional = serde_json::to_vec(&additional)?;
         let part = self.take_delta_part();
         Ok(ShardReply::plain(response::workshop_synthesis_body(
@@ -61,19 +59,13 @@ impl PlayerWorker {
             count = outcome.product_count,
             "workshopDecomposition"
         );
-        // 原生分解回调直接用 results 的实际入账数量生成奖励展示，而不是流水增量。
-        // 同版家具分解主产物为家具零件（MATERIAL）；不重新计算或再次入账。
-        let results = if outcome.applied && outcome.product_count > 0 {
-            serde_json::to_vec(&serde_json::json!({
-                "type": 3,
-                "id": outcome.product_id,
-                "count": outcome.product_count,
-            }))?
+        // 客户端直接用 results 展示家具零件的实际入账数量。
+        let results = if outcome.applied {
+            workshop_material(&outcome.product_id, outcome.product_count)
         } else {
-            b"null".to_vec()
+            None
         };
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::workshop_decomposition_body(&results, part.as_bytes())))
+        self.json_delta_reply(&results, response::workshop_decomposition_body)
     }
 
     pub(crate) fn save_diy_preset_solution_response(
@@ -124,8 +116,7 @@ impl PlayerWorker {
         music_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_bgm(&mut self.player, package, now, music_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::change_bgm(&mut self.player, package, now, music_id)?;
         if let Some(reject) = outcome.reject {
             tracing::warn!(music = music_id, reject = ?reject, "changeBGM rejected");
             return Err(business_error(errors::BGM_UNKNOWN));
@@ -139,8 +130,7 @@ impl PlayerWorker {
     }
 
     pub(crate) fn get_thumbnail_url_response(&mut self, solution_ids: &[i64]) -> ShardResult {
-        // The response is a list of strings without IDs; keep its positions aligned
-        // with the request even when a preset does not have a thumbnail.
+        // 回包只含 URL，无缩略图的方案也要占位，保持与请求顺序一致。
         let urls: Vec<String> = solution_ids
             .iter()
             .map(|id| {
@@ -149,7 +139,7 @@ impl PlayerWorker {
                     .unwrap_or_default()
             })
             .collect();
-        let urls = serde_json::to_vec(&urls).map_err(|err| ShardError::internal(err.to_string()))?;
+        let urls = serde_json::to_vec(&urls)?;
         Ok(ShardReply::plain(response::get_thumbnail_url_body(
             &urls,
             dtnext_contract::encode::EMPTY_DELTA,

@@ -1,11 +1,11 @@
 use super::PlayerWorker;
-use crate::{ShardError, ShardReply, ShardResult};
+use crate::{ShardReply, ShardResult};
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::construction::{BuildReject, UpgradeReject};
 use dtnext_rules::{furniture::FurnitureIndex, RuleError};
 
-// Both native completion callbacks test only result == 0; 1 selects their labor-sync failure path.
+// 建造和升级回调都把非零 result 视作无人机同步失败。
 const LABOR_SYNC_FAILED_RESULT: &[u8] = b"1";
 
 impl PlayerWorker {
@@ -16,9 +16,7 @@ impl PlayerWorker {
         room_slot_ids: &[String],
     ) -> ShardResult {
         let rewards = dtnext_rules::recycle::settle(&mut self.player, package, now, room_slot_ids)?;
-        let rewards = serde_json::to_vec(&rewards)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::settle_recycle_room_body(&rewards, part.as_bytes())))
+        self.json_delta_reply(&rewards, response::settle_recycle_room_body)
     }
 
     pub(crate) fn boost_recycle_room_response(
@@ -37,8 +35,7 @@ impl PlayerWorker {
         slot_id: &str,
         char_inst_id: Option<i64>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::set_private_dorm_owner(&mut self.player, slot_id, char_inst_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::set_private_dorm_owner(&mut self.player, slot_id, char_inst_id)?;
         tracing::info!(
             slot = slot_id,
             char_inst_id = char_inst_id,
@@ -157,9 +154,7 @@ impl PlayerWorker {
             },
             |outcome| outcome.0,
         )?;
-        let payback = serde_json::to_vec(&payback)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::degrade_room_body(&payback, part.as_bytes())))
+        self.json_delta_reply(&payback, response::degrade_room_body)
     }
 
     pub(crate) fn build_room_response(

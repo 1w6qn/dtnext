@@ -1,6 +1,5 @@
 use super::*;
 use crate::act55side::{entered, rewarding, ID};
-use crate::activities::missions::act55side::refresh_mission;
 
 pub(super) fn confirm(
     state: &mut PlayerState,
@@ -25,7 +24,7 @@ pub(super) fn confirm(
         .filter(|id| seen.insert(*id))
     {
         if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            out.changed |= refresh_mission(state, pkg, meta)?;
+            out.changed |= stage_records::refresh_capped(state, pkg, meta)?;
             confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
         }
     }

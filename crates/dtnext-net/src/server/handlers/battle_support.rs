@@ -116,19 +116,30 @@ pub(in crate::server) async fn finish_battle_reply(
     shard_reply(out, status)
 }
 
-pub(in crate::server) async fn resolve_assist_snapshot(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    friend: &serde_json::Value,
-) -> Result<serde_json::Value, PlayerResponse> {
-    use serde_json::Value;
-
-    if friend.is_null() {
-        return Ok(Value::Null);
+impl PostContext<'_> {
+    pub(in crate::server) async fn execute_with_assist<C>(
+        self,
+        friend: &serde_json::Value,
+        command: impl FnOnce(serde_json::Value) -> C,
+    ) -> PlayerResponse
+    where
+        C: dtnext_shard::PlayerOperation<Output = dtnext_shard::ShardReply>,
+    {
+        let player = self.player();
+        let snapshot = if friend.is_null() {
+            serde_json::Value::Null
+        } else {
+            let identity = match parse_native_assist(player.uid, friend) {
+                Ok(identity) => identity,
+                Err(response) => return response,
+            };
+            match load_assist_snapshot(&self.state, player.now, &identity).await {
+                Ok(snapshot) => snapshot,
+                Err(response) => return response,
+            }
+        };
+        player.execute(command(snapshot)).await
     }
-    let identity = parse_native_assist(uid, friend)?;
-    load_assist_snapshot(state, now, &identity).await
 }
 
 fn parse_native_assist<'a>(

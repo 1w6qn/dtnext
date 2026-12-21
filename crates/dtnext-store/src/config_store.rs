@@ -5,6 +5,7 @@ use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinitio
 
 use crate::redb_backend::{open_database, scan_rows, RowTable};
 
+const RELEASE_MARKER: &str = "resources/current";
 const CONFIG: RowTable = TableDefinition::new("config");
 
 pub struct ConfigStore {
@@ -33,8 +34,35 @@ impl ConfigStore {
         K: AsRef<str>,
         V: AsRef<[u8]>,
     {
+        self.write_rows(rows, None)
+    }
+
+    /// 发布标记和配置行同事务落盘。同一发布保留人工定制，标记本身不计入变更数。
+    pub fn config_apply_release(
+        &self,
+        id: &str,
+        values: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<usize> {
+        anyhow::ensure!(!id.is_empty(), "empty resource release id");
+        anyhow::ensure!(
+            !values.contains_key(RELEASE_MARKER),
+            "resource configs cannot replace the release marker"
+        );
+        let rows = values.iter().map(|(key, value)| (key, ConfigWrite::Replace(value)));
+        self.write_rows(rows, Some(id))
+    }
+
+    fn write_rows<K, V>(
+        &self,
+        rows: impl IntoIterator<Item = (K, ConfigWrite<V>)>,
+        release: Option<&str>,
+    ) -> Result<usize>
+    where
+        K: AsRef<str>,
+        V: AsRef<[u8]>,
+    {
         let mut rows = rows.into_iter().peekable();
-        if rows.peek().is_none() {
+        if release.is_none() && rows.peek().is_none() {
             return Ok(0);
         }
         let mut txn = self.db.begin_write()?;
@@ -42,6 +70,12 @@ impl ConfigStore {
         let mut updated = 0;
         {
             let mut table = txn.open_table(CONFIG)?;
+            if let Some(id) = release {
+                if table.get(RELEASE_MARKER)?.is_some_and(|row| row.value() == id.as_bytes()) {
+                    return Ok(0);
+                }
+                table.insert(RELEASE_MARKER, id.as_bytes())?;
+            }
             for (key, write) in rows {
                 let key = key.as_ref();
                 let saved = table.get(key)?;
@@ -60,7 +94,7 @@ impl ConfigStore {
                 updated += 1;
             }
         }
-        if updated > 0 {
+        if updated > 0 || release.is_some() {
             txn.commit()?;
         }
         Ok(updated)
@@ -81,46 +115,6 @@ impl ConfigStore {
             Err(redb::TableError::TableDoesNotExist(_)) => Ok(None),
             Err(error) => Err(error.into()),
         }
-    }
-
-    /// 原子应用一个资源发布的配置行，并立即 fsync 发布标记 `resources/current`。
-    /// 同一发布不再覆盖配置库中的人工定制；新发布仅替换列明的 key，不删除其它行。
-    /// 返回实际变更的配置行数（不含发布标记）；任何失败都不会提交部分行或标记。
-    pub fn config_apply_release(
-        &self,
-        id: &str,
-        values: &std::collections::BTreeMap<String, Vec<u8>>,
-    ) -> Result<usize> {
-        anyhow::ensure!(!id.is_empty(), "empty resource release id");
-        anyhow::ensure!(
-            !values.contains_key("resources/current"),
-            "resource configs cannot replace the release marker"
-        );
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        let updated = {
-            let mut table = txn.open_table(CONFIG)?;
-            if table
-                .get("resources/current")?
-                .is_some_and(|current| current.value() == id.as_bytes())
-            {
-                return Ok(0);
-            }
-            let mut updated = 0usize;
-            for (key, value) in values {
-                let unchanged = table
-                    .get(key.as_str())?
-                    .is_some_and(|current| current.value() == value.as_slice());
-                if !unchanged {
-                    table.insert(key.as_str(), value.as_slice())?;
-                    updated += 1;
-                }
-            }
-            table.insert("resources/current", id.as_bytes())?;
-            updated
-        };
-        txn.commit()?;
-        Ok(updated)
     }
 
     pub fn config_keys(&self, prefix: &str) -> Result<Vec<String>> {

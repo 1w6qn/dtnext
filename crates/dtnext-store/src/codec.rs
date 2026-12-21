@@ -41,11 +41,11 @@ struct Inventory {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Status {
-    wallet: [Option<i64>; 16],
+    wallet: [Option<i64>; WALLET_FIELDS.len()],
     profile: Map<String, Value>,
 }
 
-// Explicit absence/null distinction avoids manufacturing fields when a record is projected back.
+// 还原存档时必须区分缺失字段与显式 null。
 #[derive(Serialize, Deserialize)]
 enum Field<T> {
     Absent,
@@ -89,6 +89,7 @@ fn object(value: Value, label: &str) -> Result<Map<String, Value>> {
         _ => anyhow::bail!("{label} must be an object"),
     }
 }
+
 fn take<T>(
     map: &mut Map<String, Value>,
     key: &str,
@@ -100,6 +101,7 @@ fn take<T>(
         Some(value) => Field::Value(parse(value)?),
     })
 }
+
 fn put<T>(
     map: &mut Map<String, Value>,
     key: &str,
@@ -110,23 +112,22 @@ fn put<T>(
         !map.contains_key(key),
         "reserved save field duplicated: {key}"
     );
-    match value {
-        Field::Absent => {}
-        Field::Null => {
-            map.insert(key.into(), Value::Null);
-        }
-        Field::Value(value) => {
-            map.insert(key.into(), encode(value)?);
-        }
-    }
+    let value = match value {
+        Field::Absent => return Ok(()),
+        Field::Null => Value::Null,
+        Field::Value(value) => encode(value)?,
+    };
+    map.insert(key.into(), value);
     Ok(())
 }
+
 fn text(value: Value) -> Result<String> {
     match value {
         Value::String(value) => Ok(value),
         _ => anyhow::bail!("battle identifier must be text"),
     }
 }
+
 fn integer(value: Value) -> Result<i64> {
     value
         .as_i64()
@@ -147,15 +148,11 @@ impl BattleRecord {
     }
     fn materialize(self) -> Result<Value> {
         let mut map = self.facts;
-        put(&mut map, "battleId", self.battle_id, |value| {
-            Ok(value.into())
-        })?;
-        put(&mut map, "stageId", self.stage_id, |value| Ok(value.into()))?;
-        put(&mut map, "ts", self.started_at, |value| Ok(value.into()))?;
-        put(&mut map, "settled", self.settlement, |value| {
-            Ok(value.into())
-        })?;
-        put(&mut map, "entry", self.entry, |value| Ok(value.into()))?;
+        put(&mut map, "battleId", self.battle_id, |v| Ok(v.into()))?;
+        put(&mut map, "stageId", self.stage_id, |v| Ok(v.into()))?;
+        put(&mut map, "ts", self.started_at, |v| Ok(v.into()))?;
+        put(&mut map, "settled", self.settlement, |v| Ok(v.into()))?;
+        put(&mut map, "entry", self.entry, |v| Ok(v.into()))?;
         Ok(Value::Object(map))
     }
 }
@@ -233,9 +230,9 @@ fn encode(name: &str, json: &[u8]) -> Result<Vec<u8>> {
         }
         STATUS => {
             let mut profile = object(dtnext_json::from_slice(json)?, "status")?;
-            let mut wallet = [None; 16];
-            for (index, field) in WALLET_FIELDS.iter().enumerate() {
-                wallet[index] = profile.remove(*field).map(integer).transpose()?;
+            let mut wallet = [None; WALLET_FIELDS.len()];
+            for (slot, field) in wallet.iter_mut().zip(WALLET_FIELDS) {
+                *slot = profile.remove(field).map(integer).transpose()?;
             }
             serde_json::to_writer(&mut bytes, &Status { wallet, profile })?
         }
@@ -291,13 +288,13 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         STATUS => {
             let stored: Status = dtnext_json::from_slice(payload)?;
             let mut map = stored.profile;
-            for (index, field) in WALLET_FIELDS.iter().enumerate() {
+            for (field, value) in WALLET_FIELDS.into_iter().zip(stored.wallet) {
                 ensure!(
-                    !map.contains_key(*field),
+                    !map.contains_key(field),
                     "wallet field leaked into profile: {field}"
                 );
-                if let Some(value) = stored.wallet[index] {
-                    map.insert((*field).into(), value.into());
+                if let Some(value) = value {
+                    map.insert(field.into(), value.into());
                 }
             }
             Value::Object(map)
