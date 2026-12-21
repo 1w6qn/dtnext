@@ -1247,11 +1247,19 @@ fn warehouse_capacity_speed_value(buff_id: &str, description: &str, capacity: i6
         return Some(0.0);
     }
     if buff_id.starts_with("manu_prod_spd_variable3") {
-        let low = percent_after(description, description.find("格以下")?)?;
-        let high = percent_after(description, description.find("大于")?)?;
-        let below = capacity.min(16.0);
-        let above = (capacity - 16.0).max(0.0);
-        return Some(below * low + above * high);
+        let text = description.strip_prefix("进驻制造站时，当前制造站内干员根据自身提升的仓库容量提供一定的生产力。提升")?;
+        let (cutoff, text) = vup_value(text)?;
+        let (low, text) = vup_value(text.strip_prefix("格以下的，每格仓库容量提供")?)?;
+        let (above_cutoff, text) = vup_value(text.strip_prefix("生产力；提升大于")?)?;
+        let (high, text) = vup_value(text.strip_prefix("格的，每格仓库容量提供")?)?;
+        if cutoff != above_cutoff || !cutoff.bytes().all(|byte| byte.is_ascii_digit())
+            || text != "生产力（无法与<$cc.m.var1><@cc.rem>回收利用</></>叠加，且优先生效）"
+        {
+            return None;
+        }
+        let cutoff = cutoff.parse::<u32>().ok()? as f64;
+        return Some(capacity.min(cutoff) * positive_percent(low)?
+            + (capacity - cutoff).max(0.0) * positive_percent(high)?);
     }
     let anchor = description.find("每格仓库容量")?;
     Some(capacity * percent_after(description, anchor)?)

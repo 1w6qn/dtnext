@@ -5,7 +5,8 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::room::room_members;
@@ -17,24 +18,8 @@ pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDE
 
 pub use dtnext_rules_core::tables::CLUE_TABLE;
 
-/// 缺表/缺字段时的官方缺省值（与 clue_data.json 实测一致）。
-const DEFAULT_INVENTORY_LIMIT: i64 = 10;
-const DEFAULT_OUTPUT_BASIC_BONUS: i64 = 20;
-const DEFAULT_TRANSFER_BONUS: i64 = 20;
-const DEFAULT_RECYCLE_BONUS: i64 = 5;
-const DEFAULT_EXPIRED_DAYS: i64 = 10;
-const DEFAULT_FACTIONS: [&str; 7] = [
-    "RHINE",
-    "PENGUIN",
-    "BLACKSTEEL",
-    "URSUS",
-    "GLASGOW",
-    "KJERAG",
-    "RHODES",
-];
-const DEFAULT_RECEIVE_BONUS: [i64; 3] = [15, 10, 5];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClueConstants {
     pub inventory_limit: i64,
     pub output_basic_bonus: i64,
@@ -42,18 +27,17 @@ pub struct ClueConstants {
     pub recycle_bonus: i64,
     pub expired_days: i64,
     pub factions: Vec<String>,
+    clue_point_limit: Option<i64>,
+    receive_bonuses: Option<BTreeMap<i64, i64>>,
 }
 
 impl Default for ClueConstants {
+    // 无包模式沿用历史 clue_data；挂包后的搜集工作点和接收档位只认该包。
     fn default() -> Self {
-        Self {
-            inventory_limit: DEFAULT_INVENTORY_LIMIT,
-            output_basic_bonus: DEFAULT_OUTPUT_BASIC_BONUS,
-            transfer_bonus: DEFAULT_TRANSFER_BONUS,
-            recycle_bonus: DEFAULT_RECYCLE_BONUS,
-            expired_days: DEFAULT_EXPIRED_DAYS,
-            factions: DEFAULT_FACTIONS.iter().map(|f| f.to_string()).collect(),
-        }
+        static BASELINE: OnceLock<ClueConstants> = OnceLock::new();
+        BASELINE.get_or_init(|| dtnext_json::from_slice(include_bytes!(
+            "../../../data/rule-data/clue-no-package-defaults.json"
+        )).expect("bundled no-package clue defaults")).clone()
     }
 }
 
@@ -62,18 +46,38 @@ impl ClueConstants {
         self.expired_days.max(1) * 86_400
     }
 
-    /// 本日接收第 n 张好友线索的信用（n 从 1 起；第 4 张起 0）。
-    pub fn receive_bonus(&self, nth: i64) -> i64 {
-        if nth <= 0 || nth as usize > DEFAULT_RECEIVE_BONUS.len() {
-            return 0;
-        }
-        DEFAULT_RECEIVE_BONUS[(nth - 1) as usize]
+    pub fn receive_bonus(&self, nth: i64) -> RuleResult<i64> {
+        let rows = self.receive_bonuses.as_ref().or_internal("内容包线索接收奖励表缺失或档位无效")?;
+        Ok(rows.get(&nth).copied().unwrap_or_default())
+    }
+
+    fn point_limit(&self) -> RuleResult<i64> {
+        self.clue_point_limit.or_internal("内容包线索搜集所需工作点无效")
     }
 }
 
+fn receive_bonuses(root: Record<'_>) -> Option<BTreeMap<i64, i64>> {
+    let rows = root.list("ReceiveTimeBonus")?;
+    let mut bonuses = BTreeMap::new();
+    for index in 0..rows.len() {
+        let row = rows.table(index)?;
+        let nth = row.i64("ReceiveTimes").filter(|n| *n > 0)?;
+        let bonus = row.i64_or_zero("ReceiveBonus");
+        if bonus < 0 || bonuses.insert(nth, bonus).is_some() {
+            return None;
+        }
+    }
+    Some(bonuses)
+}
+
 pub fn load_clue_constants(package: &Package) -> ClueConstants {
-    let mut out = ClueConstants::default();
-    let root = some_or!(package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS), return out);
+    let root = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS);
+    let mut out = ClueConstants {
+        clue_point_limit: root.and_then(|row| row.i64("CluePointLimit")).filter(|n| *n > 0),
+        receive_bonuses: root.and_then(receive_bonuses),
+        ..ClueConstants::default()
+    };
+    let Some(root) = root else { return out };
     if let Some(v) = root.i64("InventoryLimit").filter(|v| *v > 0) {
         out.inventory_limit = v;
     }
@@ -569,27 +573,28 @@ fn gathering_speed(package: &Package) -> i64 {
         .unwrap_or(100)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
-enum GuaranteeFaction {
-    Rhine,
-    Rhodes,
-}
-
-impl GuaranteeFaction {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Rhine => "RHINE",
-            Self::Rhodes => "RHODES",
-        }
+fn solo_clue_rule<'a>(package: &'a Package, buff: &ActiveBuff) -> Option<(&'a str, i64)> {
+    let text = buff.description.strip_prefix(
+        "进驻会客室时，如果会客室内只有自身处于工作状态时，连续消耗超过<@cc.kw>",
+    )?;
+    let (points, tail) = text.split_once("</>点心情下一次<@cc.kw>必定</>获得<@cc.kw>")?;
+    let name = tail.strip_suffix("</>的线索")?;
+    if !points.bytes().all(|byte| byte.is_ascii_digit()) || name.is_empty() {
+        return None;
     }
+    let threshold = points.parse::<i64>().ok()?.checked_mul(MOOD_AP_PER_POINT)?;
+    let clues = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)?;
+    let mut matches = clues.records("Clues").filter(|row| row.str("ClueName") == Some(name));
+    let faction = matches.next()?.nonempty_str("ClueType")?;
+    (threshold > 0 && matches.all(|row| row.str("ClueType") == Some(faction)))
+        .then_some((faction, threshold))
 }
 
 #[derive(Deserialize, Serialize)]
 struct SoloRun {
     members: Vec<i64>,
     inst: i64,
-    faction: GuaranteeFaction,
+    faction: String,
     warmup_start: Option<i64>,
     through: i64,
     consumed: f64,
@@ -597,6 +602,7 @@ struct SoloRun {
 
 struct SoloConsumption {
     run: SoloRun,
+    threshold_ap: i64,
     ap: f64,
     ap_at: f64,
     scale: f64,
@@ -627,14 +633,12 @@ impl SoloConsumption {
         let inst = sole?;
         let key = inst.to_string();
         let operator = Operator::read(state, &key)?;
-        // 2.7.91 内容包：两档均为严格超过 16 心情，分别保证莱茵生命、罗德岛制药。
-        let faction = operator.buffs(package, "MEETING", false, true)
-        .iter()
-        .find_map(|buff| match buff.buff_id.as_str() {
-            "meet_spd&condChar_mustget[000]" => Some(GuaranteeFaction::Rhine),
-            "meet_spd&condChar_mustget[100]" => Some(GuaranteeFaction::Rhodes),
-            _ => None,
-        })?;
+        let buffs = operator.buffs(package, "MEETING", false, true);
+        let mut rules = buffs.iter().filter(|buff| buff.family().is("meet_spd&condChar_mustget"));
+        let (faction, threshold_ap) = solo_clue_rule(package, rules.next()?)?;
+        if !rules.all(|buff| solo_clue_rule(package, buff) == Some((faction, threshold_ap))) {
+            return None;
+        }
         let base = ["building", "chars", key.as_str()];
         let ap = state.get_f64(&[base[0], base[1], base[2], "ap"])?;
         let ap_at = state.get_f64(&[base[0], base[1], base[2], "lastApAddTime"])?;
@@ -674,13 +678,14 @@ impl SoloConsumption {
         let run = SoloRun {
             members,
             inst,
-            faction,
+            faction: faction.to_owned(),
             warmup_start,
             through,
             consumed: previous.map_or(0.0, |run| run.consumed),
         };
         Some(Self {
             run,
+            threshold_ap,
             ap,
             ap_at,
             scale,
@@ -697,9 +702,9 @@ impl SoloConsumption {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 struct PendingGuarantee {
-    faction: GuaranteeFaction,
+    faction: String,
     /// 已被某一条满库滞留线索锁定；未锁定的保底不能用于先前完成的线索。
     held: bool,
 }
@@ -731,9 +736,9 @@ impl GuaranteeAccrual {
         let after = solo.ap_at(now);
         if self.pending.is_none() {
             solo.run.consumed += (solo.ap_at(solo.run.through) - after).max(0.0);
-            if solo.run.consumed > (16 * MOOD_AP_PER_POINT) as f64 {
+            if solo.run.consumed > solo.threshold_ap as f64 {
                 self.pending = Some(PendingGuarantee {
-                    faction: solo.run.faction,
+                    faction: solo.run.faction.clone(),
                     held: false,
                 });
                 solo.run.consumed = 0.0;
@@ -745,18 +750,16 @@ impl GuaranteeAccrual {
         }
     }
 
-    fn finish_clue(&mut self, already_held: bool, full: bool) -> Option<&'static str> {
+    fn finish_clue(&mut self, already_held: bool, full: bool) -> Option<String> {
         let pending = self
             .pending
             .as_mut()
             .filter(|pending| pending.held == already_held)?;
         if full {
             pending.held = true;
-            Some(pending.faction.as_str())
+            Some(pending.faction.clone())
         } else {
-            let faction = pending.faction.as_str();
-            self.pending = None;
-            Some(faction)
+            self.pending.take().map(|pending| pending.faction)
         }
     }
 
@@ -801,12 +804,10 @@ pub(crate) fn next_clue_completion_at(
         return Ok(None);
     }
     let earliest = some_or!(cursor.checked_add(1), return Ok(None));
-    let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
+    let slots = some_or!(state.object_keys(&["building", "rooms", "MEETING"]).filter(|rooms| !rooms.is_empty()), return Ok(None));
+    let threshold = constants.point_limit()?;
     let mut next = None;
-    for slot in state
-        .object_keys(&["building", "rooms", "MEETING"])
-        .unwrap_or_default()
-    {
+    for slot in slots {
         let room = some_or!(state.get(&["building", "rooms", "MEETING", &slot]), continue);
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
         let remaining = threshold.saturating_sub(room["processPoint"].i64_or_zero());
@@ -917,8 +918,8 @@ pub(crate) fn accrue_meeting_interval(
     let calendar = fixed_calendar.unwrap_or(now);
     let mut outcome = MeetingAccrual::default();
     let package = some_or!(package, return Ok(outcome));
-    let slot_keys = some_or!(state.object_keys(&["building", "rooms", "MEETING"]), return Ok(outcome));
-    let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
+    let slot_keys = some_or!(state.object_keys(&["building", "rooms", "MEETING"]).filter(|rooms| !rooms.is_empty()), return Ok(outcome));
+    let threshold = constants.point_limit()?;
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
     let use_tendency = tendency_enabled(state);
     let earliest_work = ELAPSED_IDLE.enabled_at(state).map(|since| {
@@ -994,7 +995,7 @@ pub(crate) fn accrue_meeting_interval(
             let weighted = if use_tendency {
                 tendency::complete(
                     state, package, constants, &slot_id, &room,
-                    (completed_at, fixed_calendar.unwrap_or(completed_at)), draw, faction, (held, full),
+                    (completed_at, fixed_calendar.unwrap_or(completed_at)), draw, faction.as_deref(), (held, full),
                 )?
             } else {
                 None
@@ -1008,7 +1009,7 @@ pub(crate) fn accrue_meeting_interval(
             let (clue, _) = make_clue(
                 state, constants, calendar,
                 if stable_serial.is_some() { draw } else { (now, salt) },
-                stable_serial, weighted.as_deref().or(faction),
+                stable_serial, weighted.as_deref().or(faction.as_deref()),
             )?;
             own.push(clue);
             produced += 1;
@@ -1570,12 +1571,13 @@ fn receive_clue_to_stock_inner(
         }
         let clue = receive.remove(index);
         own.push(clue);
-        let bonus = constants.receive_bonus(receive_count.saturating_add(1));
+        let nth = receive_count.saturating_add(1);
+        let bonus = constants.receive_bonus(nth)?;
         credits = credits.saturating_add(bonus);
         if wire_counter {
-            receive_count = receive_count.saturating_add(1).min(i64::from(i32::MAX));
-        } else if bonus > 0 {
-            receive_count += 1;
+            receive_count = nth.min(i64::from(i32::MAX));
+        } else if constants.receive_bonuses.as_ref().is_some_and(|rows| rows.range(nth..).next().is_some()) {
+            receive_count = nth;
         }
         outcome.received += 1;
     }
