@@ -148,12 +148,8 @@ impl FloorConfig {
 
 fn can_draw(theme: &str, zone: i64, ty: i64) -> bool {
     match (theme, zone) {
-        ("rogue_4", 2..) => {
-            let layout = rogue4_layout(zone);
-            ANY4.contains(&ty)
-                && !layout.forbidden.contains(&ty)
-                && layout.columns.iter().any(|column| column.types == ANY4)
-        }
+        ("rogue_4", 2..) => rogue4_allowed(zone, ty)
+            && rogue4_layout(zone).iter().any(|column| matches!(column, R4Column::Draw)),
         ("rogue_6", 1) => ROGUE6_F1_NEAR.contains(&ty) || ROGUE6_F1_FAR.contains(&ty),
         ("rogue_6", 2..) => rogue6_types(zone).iter().any(|&(kind, _, _)| kind == ty),
         _ => column_weights(theme, zone)

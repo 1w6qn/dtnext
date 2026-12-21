@@ -149,10 +149,7 @@ pub(in crate::rlv2) fn apply_floor_toll(pkg: &Package, current: &Value, player: 
     let pct = DifficultyEffects::for_run(pkg, current)
         .floor_gold_pct
         .clamp(0, 100);
-    let gold = player
-        .pointer("/property/gold")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    let gold = player["property"]["gold"].i64_or_zero()
         .max(0);
     let loss = (i128::from(gold) * i128::from(pct) / 100) as i64;
     add_property_i64(player, "gold", -loss);
@@ -160,10 +157,7 @@ pub(in crate::rlv2) fn apply_floor_toll(pkg: &Package, current: &Value, player: 
 
 /// 稀有度使用内容包下标（4 = 五星，5 = 六星）；初始区不加价。
 pub(in crate::rlv2) fn recruit_hope_surcharge(pkg: &Package, current: &Value, rarity: i64) -> i64 {
-    if current
-        .pointer("/player/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    if current["player"]["cursor"]["zone"].i64_or_zero()
         == 0
     {
         return 0;

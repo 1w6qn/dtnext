@@ -2,78 +2,78 @@
 
 use serde_json::{Map, Value};
 
-use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_250};
+use super::catalog::{furniture, material, rarity_shop, Group, Offer, Token, PRICES_250};
 pub(super) use crate::act17side::{ORIGINAL_SHOP as ORIGINAL, REISSUE_SHOP as REISSUE};
 
 const FURNITURE: &[Offer] = &[
-    ("furni_goldBoat_wallpaper_01", "FURN", 1, 70, 1),
-    ("furni_goldBoat_floor_01", "FURN", 1, 70, 1),
-    ("furni_goldBoat_chair_01", "FURN", 1, 60, 1),
-    ("furni_goldBoat_carpet_L_01", "FURN", 1, 50, 1),
-    ("furni_goldBoat_carpet_S_01", "FURN", 1, 20, 1),
+    furniture("furni_goldBoat_wallpaper_01", 70),
+    furniture("furni_goldBoat_floor_01", 70),
+    furniture("furni_goldBoat_chair_01", 60),
+    furniture("furni_goldBoat_carpet_L_01", 50),
+    furniture("furni_goldBoat_carpet_S_01", 20),
     ("furni_goldBoat_ceilingDeco_S_01", "FURN", 1, 40, 2),
     ("furni_goldBoat_ceilingLight_S_01", "FURN", 1, 30, 2),
 ];
 
 const ORIGINAL_GOLD: &[Offer] = &[
     ("7003", "TKT_GACHA", 1, 150, 3),
-    ("mod_unlock_token", "MATERIAL", 1, 75, 3),
-    ("30145", "MATERIAL", 1, 100, 5),
-    ("30094", "MATERIAL", 1, 35, 10),
-    ("30104", "MATERIAL", 1, 35, 10),
-    ("31014", "MATERIAL", 1, 30, 10),
-    ("30014", "MATERIAL", 1, 25, 10),
+    material("mod_unlock_token", 75, 3),
+    material("30145", 100, 5),
+    material("30094", 35, 10),
+    material("30104", 35, 10),
+    material("31014", 30, 10),
+    material("30014", 25, 10),
 ];
 
 const ORIGINAL_PURPLE: &[Offer] = &[
-    ("31043", "MATERIAL", 1, 12, 15),
-    ("31033", "MATERIAL", 1, 10, 15),
-    ("30053", "MATERIAL", 1, 10, 15),
-    ("30073", "MATERIAL", 1, 8, 15),
+    material("31043", 12, 15),
+    material("31033", 10, 15),
+    material("30053", 10, 15),
+    material("30073", 8, 15),
     ("4001", "GOLD", 5_000, 7, 120),
     ("2004", "CARD_EXP", 2, 5, 30),
     ("2003", "CARD_EXP", 2, 3, 50),
     ("2002", "CARD_EXP", 2, 1, 150),
-    ("3303", "MATERIAL", 1, 4, 25),
-    ("3302", "MATERIAL", 1, 2, 50),
+    material("3303", 4, 25),
+    material("3302", 2, 50),
 ];
 
 const ORIGINAL_GRAY: &[Offer] = &[
-    ("30012", "MATERIAL", 1, 2, 40),
-    ("30022", "MATERIAL", 1, 3, 30),
-    ("30032", "MATERIAL", 1, 3, 30),
-    ("30042", "MATERIAL", 1, 3, 25),
-    ("30052", "MATERIAL", 1, 3, 25),
-    ("30062", "MATERIAL", 1, 4, 20),
-    ("3261", "MATERIAL", 1, 6, 5),
+    material("30012", 2, 40),
+    material("30022", 3, 30),
+    material("30032", 3, 30),
+    material("30042", 3, 25),
+    material("30052", 3, 25),
+    material("30062", 4, 20),
+    material("3261", 6, 5),
     ("3401", "MATERIAL", 10, 2, 200),
     ("4001", "GOLD", 20, 1, -1),
 ];
 
 const REISSUE_GOLD: &[Offer] = &[
     ("7003", "TKT_GACHA", 1, 150, 3),
-    ("30115", "MATERIAL", 1, 100, 1),
-    ("30084", "MATERIAL", 1, 35, 3),
-    ("30044", "MATERIAL", 1, 40, 3),
-    ("30014", "MATERIAL", 1, 70, 3),
+    material("30115", 100, 1),
+    material("30084", 35, 3),
+    material("30044", 40, 3),
+    material("30014", 70, 3),
 ];
 
 const REISSUE_PURPLE: &[Offer] = &[
-    ("30093", "MATERIAL", 1, 12, 5),
-    ("31013", "MATERIAL", 1, 12, 5),
+    material("30093", 12, 5),
+    material("31013", 12, 5),
     ("4001", "GOLD", 5_000, 7, 20),
     ("2004", "CARD_EXP", 2, 5, 5),
     ("2003", "CARD_EXP", 2, 3, 10),
     ("2002", "CARD_EXP", 2, 1, 20),
-    ("3303", "MATERIAL", 1, 4, 10),
-    ("3302", "MATERIAL", 1, 2, 20),
+    material("3303", 4, 10),
+    material("3302", 2, 20),
 ];
 
 const REISSUE_GRAY: &[Offer] = &[
-    ("30012", "MATERIAL", 1, 2, 8),
-    ("30022", "MATERIAL", 1, 3, 8),
-    ("30052", "MATERIAL", 1, 3, 8),
-    ("3261", "MATERIAL", 1, 6, 5),
+    material("30012", 2, 8),
+    material("30022", 3, 8),
+    material("30052", 3, 8),
+    material("3261", 6, 5),
     ("4001", "GOLD", 20, 1, -1),
 ];
 

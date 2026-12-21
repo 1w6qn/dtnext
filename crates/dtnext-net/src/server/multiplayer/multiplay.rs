@@ -21,29 +21,14 @@ async fn room_command(
 
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
-crate::bindings::player_commands! {
-    copy_squad(request: request::Act17D1CopySquadRequest) => Multiplay {
-        action: Action::CopySquad,
-        args: json!({"activityId": request.activity_id, "stageGroupId": request.stage_group_id}),
-    };
-    squad_formation(request: request::Act17D1EditSquadRequest) => Multiplay {
-        action: Action::SquadFormation,
-        args: json!({
-            "activityId": request.activity_id,
-            "stageGroupId": request.stage_group_id,
-            "index": request.index,
-            "slots": request.slots,
-        }),
-    };
-    set_squad_name(request: request::Act17D1RenameSquadRequest) => Multiplay {
-        action: Action::SetSquadName,
-        args: json!({
-            "activityId": request.activity_id,
-            "stageGroupId": request.stage_group_id,
-            "index": request.index,
-            "name": request.name,
-        }),
-    };
+crate::bindings::json_commands! {
+    operation Multiplay;
+    copy_squad(Act17D1CopySquadRequest) => Action::CopySquad,
+        { "activityId": activity_id, "stageGroupId": stage_group_id };
+    squad_formation(Act17D1EditSquadRequest) => Action::SquadFormation,
+        { "activityId": activity_id, "stageGroupId": stage_group_id, "index": index, "slots": slots };
+    set_squad_name(Act17D1RenameSquadRequest) => Action::SetSquadName,
+        { "activityId": activity_id, "stageGroupId": stage_group_id, "index": index, "name": name };
 }
 
 pub(crate) async fn create_team(
@@ -130,38 +115,11 @@ pub(crate) async fn battle_start(
         .await
 }
 
-pub(crate) async fn battle_finish(
-    ctx: PostContext<'_>,
-    request: request::Act17D1BattleFinishRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id});
-    status(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::BattleFinish,
-        args,
-    )
-    .await
-}
-
-pub(crate) async fn get_forbidden_status(
-    ctx: PostContext<'_>,
-    request: request::Act17D1GetForbiddenStatusRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id});
-    status(
-        ctx.state.as_ref(),
-        ctx.uid.as_str(),
-        now,
-        ctx.host,
-        Action::GetForbiddenStatus,
-        args,
-    )
-    .await
+crate::bindings::json_commands! {
+    call status;
+    battle_finish(Act17D1BattleFinishRequest) => Action::BattleFinish, { "activityId": activity_id };
+    get_forbidden_status(Act17D1GetForbiddenStatusRequest) => Action::GetForbiddenStatus,
+        { "activityId": activity_id };
 }
 
 pub(crate) async fn upload_client_log(
@@ -361,14 +319,9 @@ async fn lobby_status(
     }
 }
 
-async fn status(
-    state: &ServerState,
-    uid: &str,
-    now: i64,
-    host: &str,
-    action: Action,
-    args: Value,
-) -> PlayerResponse {
+async fn status(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> PlayerResponse {
+    let state = ctx.state.as_ref();
+    let uid = ctx.uid.as_str();
     let mut fields = match command_fields(state, uid, now, action, args).await {
         Ok(fields) => fields,
         Err(response) => return response,
@@ -391,7 +344,7 @@ async fn status(
             .and_then(Value::as_bool)
             .unwrap_or(true)
             || policy.close
-            || state.multiplay.address(host).is_none();
+            || state.multiplay.address(ctx.host).is_none();
         return json_ok(
             dtnext_contract::response::multiplay_get_forbidden_status_body(
                 fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),

@@ -222,9 +222,7 @@ fn technology_plan(data: Record<'_>, level: i64) -> RuleResult<(i64, Vec<&str>)>
                 continue;
             }
             let price = row.i64_or_zero("TokenCost");
-            if price < 0 || row.str("TechId") != Some(*id) {
-                return Err(RuleError::internal("Invalid SandBox technology row"));
-            }
+            RuleError::internal_if(price < 0 || row.str("TechId") != Some(*id), "Invalid SandBox technology row")?;
             cost = cost
                 .checked_add(price).or_internal("SandBox technology cost overflow")?;
             unlocked.insert(*id);

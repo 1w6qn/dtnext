@@ -131,28 +131,18 @@ pub fn buy_goods(
         .checked_mul(count)
         .filter(|amount| *amount <= MAX_COUNT).or_bad_request("机密圣所兑换数量超出上限")?;
     match good.item_type.as_str() {
-        "CHAR_SKIN"
-            if state
-                .get_i64(&["skin", "characterSkins", &good.item_id])
-                .is_some_and(|owned| owned > 0) =>
-        {
-            return Err(RuleError::bad_request("已拥有该时装"));
-        }
-        "GOLD"
-            if state.get_i64_or_zero(&["status", "gold"])
-                .checked_add(amount)
-                .is_none() =>
-        {
-            return Err(RuleError::bad_request("龙门币数量超出上限"));
-        }
-        "MATERIAL" | "CARD_EXP"
-            if state
-                .inventory_count(&good.item_id)
-                .checked_add(amount)
-                .is_none_or(|total| total > MAX_COUNT) =>
-        {
-            return Err(RuleError::bad_request("物品数量超出上限"));
-        }
+        "CHAR_SKIN" => RuleError::reject_if(
+            state.get_i64(&["skin", "characterSkins", &good.item_id]).is_some_and(|owned| owned > 0),
+            "已拥有该时装",
+        )?,
+        "GOLD" => RuleError::reject_if(
+            state.get_i64_or_zero(&["status", "gold"]).checked_add(amount).is_none(),
+            "龙门币数量超出上限",
+        )?,
+        "MATERIAL" | "CARD_EXP" => RuleError::reject_if(
+            state.inventory_count(&good.item_id).checked_add(amount).is_none_or(|total| total > MAX_COUNT),
+            "物品数量超出上限",
+        )?,
         _ => {}
     }
     let reward = RewardBundle::new(&good.item_id, amount, &good.item_type);

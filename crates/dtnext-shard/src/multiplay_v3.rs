@@ -8,10 +8,6 @@ use dtnext_store::wal::AppendDurability;
 use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
-    pub(super) fn refresh_multiplay_v3(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY_V3, multiplay_v3::refresh)
-    }
-
     pub(super) fn multiplay_v3_command(
         &mut self,
         uid: &str,

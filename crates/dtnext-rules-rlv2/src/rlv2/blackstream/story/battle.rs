@@ -120,10 +120,7 @@ pub(in crate::rlv2) fn after_battle(
         let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         pushes.extend(crate::rlv2::blackstream_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
-        state.set_value(
-            &["rlv2", "current", "inventory"],
-            current["inventory"].take(),
-        )?;
+        state.save_part("inventory", current["inventory"].take())?;
         pushes.extend(notify_ending(player, "ro6_ending_4"));
         pushes.push(push::random_relic(id));
     }

@@ -55,8 +55,7 @@ pub(crate) fn refresh_claim(
     meta: &MissionDef,
     group: &GroupDef,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
+    if !mission_active(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
     {
         return Ok(false);
@@ -228,8 +227,7 @@ fn update_on_event(
     meta: &MissionDef,
     advance: Advance,
 ) -> RuleResult {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
+    if !mission_active(state, pkg, meta)
         || !group.mission_ids.contains(&meta.id)
         || !group_unlocked(state, group)
     {

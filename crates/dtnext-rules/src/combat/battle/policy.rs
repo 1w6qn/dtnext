@@ -26,18 +26,16 @@ pub(super) struct AtStart {
 fn decode(bytes: &[u8]) -> RuleResult<Timeline> {
     let timeline: Timeline = dtnext_json::from_slice(bytes)
         .map_err(|e| RuleError::internal(format!("invalid battle-policy rule data: {e}")))?;
-    if [
-        timeline.free_practice_since,
-        timeline.full_failure_refund_since,
-        timeline.net_ap_favor_since,
-    ]
-    .into_iter()
-    .any(|ts| ts < 0)
-    {
-        return Err(RuleError::internal(
-            "battle-policy dates must be Unix seconds >= 0",
-        ));
-    }
+    RuleError::internal_if(
+        [
+            timeline.free_practice_since,
+            timeline.full_failure_refund_since,
+            timeline.net_ap_favor_since,
+        ]
+        .into_iter()
+        .any(|ts| ts < 0),
+        "battle-policy dates must be Unix seconds >= 0",
+    )?;
     Ok(timeline)
 }
 

@@ -60,9 +60,7 @@ pub(super) fn check_restrictions(
                         .and_then(|entries| entries.iter().find(|row| row["key"] == "value"))
                         .and_then(|row| row["value"].as_u64())
                         .or_internal("危机合约 V2 编队人数指标缺少上限")?;
-                    if actors.clone().count() as u64 > limit {
-                        return Err(RuleError::bad_request("危机合约 V2 编队超出指标人数上限"));
-                    }
+                    RuleError::reject_if(actors.clone().count() as u64 > limit, "危机合约 V2 编队超出指标人数上限")?;
                 }
                 "char_exclude" => {
                     let selector = &effect["selector"];

@@ -66,8 +66,7 @@ pub(in crate::rlv2) fn enter_hidden(
         ("zone_portal_end_2", 4012),
         ("zone_portal_end_3", 4013),
     ];
-    let source_zone = player
-        .pointer("/cursor/zone").and_then(Value::as_i64).or_bad_request("当前来源区域无效")?;
+    let source_zone = player["cursor"]["zone"].as_i64().or_bad_request("当前来源区域无效")?;
     let source_position = player
         .pointer("/cursor/position").cloned().filter(Value::is_object).or_bad_request("当前来源位置无效")?;
     let target_key = HIDDEN_ZONE_NUMBER

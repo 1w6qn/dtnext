@@ -1,3 +1,16 @@
+mod act3d0;
+mod act5d0;
+mod act9d0;
+mod act12d6;
+mod act42d0;
+mod act_dp;
+
+pub use act3d0::Act3D0;
+pub use act5d0::Act5D0ClaimReward;
+pub use act9d0::Act9D0ReadNews;
+pub use act12d6::Act12D6;
+pub use act42d0::Act42D0;
+
 mod commands;
 pub use commands::*;
 
@@ -33,22 +46,10 @@ player_operation! { |uid, now|
             player.json_delta_reply(&items, response::user_recv_long_term_check_in_reward_body)
         });
     Act5D1 { action: Act5D1Action } [Skip] => act5d1(action);
-    Act42D0 { activity_id: String, command: Act42D0Command } [Ordinary] => act42d0_command(&activity_id, command);
-    Act12D6 { activity_id: String, command: Act12D6Command } [Ordinary] => act12d6_command(&activity_id, command);
-}
-
-player_operation! {
-    impl ActDpCommand [Ordinary]
-    |worker, uid, now, command| worker.act_dp_command(uid, now, command)
 }
 
 player_operation! { |uid, now|
-    Act9D0ReadNews { activity_id: String, news_ids: Vec<String> } [Ordinary] =>
-        act9d0_read_news(&activity_id, &news_ids);
-    Act3D0 { activity_id: String, command: Act3D0Command } [Ordinary] => act3d0_command(&activity_id, command);
     Act3D0GachaInfo { activity_id: String } [Skip] => act3d0_gacha_info(&activity_id);
-    Act5D0ClaimReward { activity_id: String, reward_id: String } [Ordinary] =>
-        act5d0_claim_reward(&activity_id, &reward_id);
     StoryCollectionLegacy { activity_id: String, command: StoryCollectionLegacyCommand } [Ordinary] =>
         story_collection_legacy(&activity_id, command);
     ActivityChainLogInReward { index: i64 } [Ordinary] =>
@@ -108,8 +109,7 @@ player_operation! { |uid, now|
                 &mut player.player, &invite_type, &invite_id, operate,
             )?;
             operation_info!(worker, invite_type, invite_id, operate, changed, "switchInviteAccept");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::invite_switch_accept_body(0, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::invite_switch_accept_body(0, delta)))
         });
     TemplateTrapSetSquad { trap_domain_id: Option<String>, trap_squad: Option<Vec<String>> } [Ordinary] =>
         template_trap_set_trap_squad(trap_domain_id.as_deref(), trap_squad.as_deref());
@@ -119,9 +119,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_PERFORMANCE_STORY_START, |staged, package| {
             let changed = rules::start_story(&mut staged.player, package, &story_id)?;
             operation_info!(worker, story_id, changed, "startPerformanceStory");
-            Ok(ShardReply::plain(response::performance_story_start_story_body(
-                staged.take_delta_part().as_bytes(),
-            )))
+            Ok(staged.delta_reply(response::performance_story_start_story_body))
         });
 }
 
@@ -138,8 +136,7 @@ impl ShardWorker {
             let out = apply(&mut worker.player, package)?;
             let result = i64::from(out.reward_items.is_empty());
             let reward = serde_json::to_vec(&out.reward_items)?;
-            let delta = worker.take_delta_part();
-            Ok(ShardReply::plain(response_body(result, &reward, delta.as_bytes())))
+            Ok(worker.delta_reply(|delta| response_body(result, &reward, delta)))
         })
     }
 

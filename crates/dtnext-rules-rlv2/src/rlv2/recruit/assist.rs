@@ -7,7 +7,7 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         .and_then(Value::as_str)
         == Some("INIT")
         && ticket.field_bool("needAssist") == Some(true)
-        && (!matches!(current.pointer("/game/theme").and_then(Value::as_str), Some("rogue_1" | "rogue_6"))
+        && (!matches!(current["game"]["theme"].as_str(), Some("rogue_1" | "rogue_6"))
             || ticket["index"]
                 .as_str()
                 .is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
@@ -194,10 +194,7 @@ pub fn get_ticket_assist_list(
         ticket[key][profession] = Value::Array(entries);
     }
     current["inventory"]["recruit"][ticket_index] = ticket;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
+    state.save_part("inventory", current["inventory"].take())?;
     save_ticket_recruit_effects(
         state,
         ticket_index,
@@ -472,16 +469,13 @@ fn recruit_assist_char_inner(
     }
     crate::rlv2::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
-        state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+        state.save_part("module", &current["module"])?;
     }
 
     remove_recruit_pending(&mut player, ticket_index);
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        &current["inventory"],
-    )?;
-    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+    state.save_part("player", player)?;
+    state.save_part("inventory", &current["inventory"])?;
+    state.save_part("troop", &current["troop"])?;
     crate::rlv2::sarkaz_mechanics::refresh_troop(state, pkg)?;
     scrap::on_recruit(state)?;
     crate::rlv2::training::recruit(state, &current, &result, candle)?;

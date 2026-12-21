@@ -86,17 +86,13 @@ fn refresh_group(
     Ok(())
 }
 
-fn active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
-    state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
-}
-
 pub(crate) fn update_cumulative(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
     cleared: Option<&str>,
 ) -> RuleResult<bool> {
-    if !active(state, pkg, meta) {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let saved = saved_value(state, meta).max(0);
@@ -121,7 +117,7 @@ pub(crate) fn refresh_capped(
     pkg: &Package,
     meta: &MissionDef,
 ) -> RuleResult<bool> {
-    if !active(state, pkg, meta) {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let recorded = match (meta.template.as_str(), param_at(meta, 0)) {

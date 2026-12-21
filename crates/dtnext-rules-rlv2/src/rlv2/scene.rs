@@ -116,10 +116,7 @@ pub(super) fn scene_choice_available(
             .and_then(|(_, rest)| rest.split_once("</>").map(|(value, _)| value))
             .and_then(|value| value.parse::<i64>().ok())
             .unwrap_or(i64::MAX);
-        let vision = current
-            .pointer("/module/vision/value")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let vision = current["module"]["vision"]["value"].i64_or_zero();
         return vision > required && choice_costs_affordable(current, player, &choice.description);
     }
     if condition.contains("持有")
@@ -135,34 +132,14 @@ pub(super) fn scene_choice_available(
         let Some((name, _)) = rest.split_once("</>") else {
             return false;
         };
-        let Some(items) = detail.list("Items") else {
+        let Some((id, _)) = dtnext_data::record::key_values(detail.list("Items"))
+            .find(|(_, item)| item.str("Name") == Some(name))
+        else {
             return false;
         };
-        let item_id = (0..items.len()).find_map(|index| {
-            let item = items.table(index)?;
-            let value = item.table("Value")?;
-            (value.str("Name") == Some(name))
-                .then(|| item.str("Key").map(str::to_string))
-                .flatten()
-        });
-        let Some(item_id) = item_id else {
-            return false;
-        };
-        let inventory = current.get("inventory");
-        return inventory
-            .and_then(|inventory| inventory.pointer(&format!("/consumable/{item_id}")))
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-            > 0
-            || inventory
-                .and_then(|inventory| inventory.get("relic"))
-                .and_then(Value::as_object)
-                .is_some_and(|relics| {
-                    relics
-                        .values()
-                        .any(|relic| relic.field_str("id") == Some(&item_id))
-                })
-            || scrap::has_instance(current, &item_id);
+        return current["inventory"].pointer(&format!("/consumable/{id}"))
+            .and_then(Value::as_i64).unwrap_or(0) > 0
+            || has_relic(current, id) || scrap::has_instance(current, id);
     }
     if choice.locked.starts_with("（需要<@ro4.lose>") && choice.locked.ends_with("源石锭）") {
         return choice_costs_affordable(current, player, &choice.locked)
@@ -204,7 +181,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
         let context = tail.split(['，', '。', '；']).next().unwrap_or_default();
         let amount = token.parse::<i64>().ok();
         if description[..start].ends_with("抗干扰指数为<@ro3.lose>") {
-            if amount.is_none() || amount != current.pointer("/module/vision/value").and_then(Value::as_i64) {
+            if amount.is_none() || amount != current["module"]["vision"]["value"].as_i64() {
                 return false;
             }
             offset = context_end;
@@ -225,46 +202,23 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
                 .and_then(|zone| current.pointer(&format!("/module/sky/zones/{zone}/ap")))
                 .and_then(Value::as_i64).unwrap_or(0)
         } else if context.contains("源石锭") {
-            player
-                .pointer("/property/gold")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["gold"].i64_or_zero()
         } else if context.contains("目标生命上限") || context.contains("目标生命值上限") {
-            player
-                .pointer("/property/hp/max")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["hp"]["max"].i64_or_zero()
         } else if context.contains("目标生命") || context.contains("生命值") {
-            player
-                .pointer("/property/hp/current")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["hp"]["current"].i64_or_zero()
         } else if context.contains("希望") {
             available_hope(player)
         } else if context.contains("掷骰次数") {
-            current
-                .pointer("/module/dice/count")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            current["module"]["dice"]["count"].i64_or_zero()
         } else if context.contains("抗干扰指数") {
-            current
-                .pointer("/module/vision/value")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            current["module"]["vision"]["value"].i64_or_zero()
         } else if context.contains("灯火") {
-            current
-                .pointer("/module/san/sanity")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            current["module"]["san"]["sanity"].i64_or_zero()
         } else if context.contains("护盾") {
-            player
-                .pointer("/property/shield")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["shield"].i64_or_zero()
         } else if context.contains("构想") || context.contains("思绪") {
-            current
-                .pointer("/module/fragment/fragments")
-                .and_then(Value::as_object)
+            current["module"]["fragment"]["fragments"].as_object()
                 .map(|fragments| {
                     fragments
                         .values()
@@ -313,9 +267,14 @@ pub(super) fn scene_choice_available_id(
     detail: &Record<'_>,
     choice_id: &str,
 ) -> bool {
+    find_choice(detail, choice_id)
+        .is_some_and(|choice| scene_choice_available(current, player, detail, &choice))
+}
+
+pub(super) fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceRow> {
     dtnext_data::record::key_values(detail.list("Choices"))
-        .find(|(id, _)| *id == choice_id)
-        .is_some_and(|(id, value)| scene_choice_available(current, player, detail, &choice_row(id, value)))
+        .find(|(key, _)| *key == id)
+        .map(|(_, value)| choice_row(id, value))
 }
 
 pub(super) fn theme_number(theme: &str) -> i64 {
@@ -327,24 +286,17 @@ pub(super) fn theme_number(theme: &str) -> i64 {
 
 pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let Some(list) = detail.list("Items") else {
-        return out;
-    };
     let prefix = format!("{theme}_");
-    for entry in list.records() {
-        let Some(key) = entry.str("Key") else {
+    for (key, value) in dtnext_data::record::key_values(detail.list("Items")) {
+        if !key.starts_with(&prefix) {
             continue;
-        };
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
+        }
         let ty = value.i64_or_zero("Type");
         let rarity = value.i64_or_zero("Rarity");
         let matched = match kind {
             "relic" => {
                 ty == 9
                     && rarity >= 2
-                    && key.starts_with(&prefix)
                     && !key.contains("_boss_")
                     && !(theme == "rogue_1" && phantom_endings::route_item(key))
                     && !(theme == "rogue_2" && caerula_story::quest_relic(key))
@@ -356,13 +308,13 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
                             .is_some_and(|id| id.starts_with("relic_final_")))
             }
             "totem" => {
-                ty == 25 && key.starts_with(&prefix)
+                ty == 25
                     && !(theme == "rogue_3" && key.contains("_boss"))
             }
-            "ticket" => ty == 7 && key.starts_with(&prefix),
-            "tool" => ty == 13 && key.starts_with(&prefix),
-            "vision" => ty == 28 && key.starts_with(&prefix) && (theme != "rogue_3" || key == "rogue_3_vision_item"),
-            "fragment" => ty == 33 && key.starts_with(&prefix),
+            "ticket" => ty == 7,
+            "tool" => ty == 13,
+            "vision" => ty == 28 && (theme != "rogue_3" || key == "rogue_3_vision_item"),
+            "fragment" => ty == 33,
             _ => false,
         };
         if matched {
@@ -435,48 +387,24 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     if theme == "rogue_1" {
         return all;
     }
-    let base = if themed.is_empty() {
-        all.clone()
-    } else {
-        themed
+    let base = if themed.is_empty() { all } else { themed };
+    // 部分主题的 wish 对应 chest，expedition 对应 scout。原名优先。
+    let families: &[&str] = match node_type {
+        EV_REST => &["_rest"],
+        EV_WISH => &["_wish", "_chest"],
+        EV_SACRIFICE => &["_sacrifice"],
+        EV_PORTAL => &["_portal"],
+        262_144 if theme == "rogue_6" => &["_sala"],
+        8_388_608 if theme == "rogue_6" => &["_final"],
+        EV_EVACUATE if theme == "rogue_6" => &["_evacuate"],
+        EV_EXPEDITION => &["_expedition", "_scout"],
+        EV_STORY | EV_STORY_HIDDEN => &["_story"],
+        _ => &[],
     };
-    let keyword = match node_type {
-        EV_REST => Some("rest"),
-        EV_WISH => Some("wish"),
-        EV_SACRIFICE => Some("sacrifice"),
-        EV_PORTAL => Some("portal"),
-        262_144 if theme == "rogue_6" => Some("sala"),
-        8_388_608 if theme == "rogue_6" => Some("final"),
-        EV_EVACUATE if theme == "rogue_6" => Some("evacuate"),
-        EV_EXPEDITION => Some("expedition"),
-        EV_STORY | EV_STORY_HIDDEN => Some("story"),
-        _ => None,
-    };
-    if let Some(keyword) = keyword {
-        let needle = format!("_{keyword}");
-        let hit: Vec<String> = base
-            .iter()
-            .filter(|scene| scene.contains(&needle))
-            .cloned()
-            .collect();
+    for &needle in families {
+        let hit: Vec<_> = base.iter().filter(|scene| scene.contains(needle)).cloned().collect();
         if !hit.is_empty() {
             return hit;
-        }
-        // rogue_3/4/5 的 wish 对应 chest 家族；3/4/5/6 的 expedition 对应 scout。
-        let alt = match keyword {
-            "wish" => Some("_chest"),
-            "expedition" => Some("_scout"),
-            _ => None,
-        };
-        if let Some(alt) = alt {
-            let hit: Vec<String> = base
-                .iter()
-                .filter(|scene| scene.contains(alt))
-                .cloned()
-                .collect();
-            if !hit.is_empty() {
-                return hit;
-            }
         }
     }
     let special = [
@@ -533,14 +461,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         })
         .cloned()
         .collect();
-    if !generic.is_empty() {
-        return generic;
-    }
-    if base.is_empty() {
-        all
-    } else {
-        base
-    }
+    if generic.is_empty() { base } else { generic }
 }
 
 pub(super) fn build_scene_content(
@@ -574,10 +495,7 @@ pub(super) fn build_scene_content(
     }
 
     if theme == "rogue_6" && node_type == 32 {
-        let zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let zone = player["cursor"]["zone"].i64_or_zero();
         scenes.retain(|id| match id.as_str() {
             "scene_ro6_normal2_enter" => (1002..=1004).contains(&zone),
             "scene_ro6_normal5_enter" => zone == 1003,
@@ -587,10 +505,7 @@ pub(super) fn build_scene_content(
         });
     }
     if theme == "rogue_6" && node_type == EV_PORTAL {
-        let zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let zone = player["cursor"]["zone"].i64_or_zero();
         scenes.retain(|id| {
             id.strip_prefix("scene_ro6_portal")
                 .and_then(|tail| tail.as_bytes().first().copied())
@@ -615,7 +530,7 @@ pub(super) fn build_scene_content(
         .to_string();
     let family_prefix = format!("choice_{stem}_");
     let all_choices = detail_choices(detail);
-    let exact = encounter::scene_choices(detail, &scene_id);
+    let exact = encounter::scene_choices(detail, &scene_id, &all_choices);
     let selected: Vec<&ChoiceRow> = if let Some((options, count, _)) = rest {
         let ids = options.map(|suffix| format!("{family_prefix}{suffix}"));
         let mut selected: Vec<_> = pool_pick_indices(
@@ -698,9 +613,7 @@ pub(super) fn build_scene_content(
         .flatten();
     let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
         buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8")
-            && current
-                .pointer("/module/scrap/inventory")
-                .and_then(Value::as_object)
+            && current["module"]["scrap"]["inventory"].as_object()
                 .is_some_and(|items| !items.is_empty())
     } else {
         false

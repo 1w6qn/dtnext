@@ -59,8 +59,7 @@ impl PlayerWorker {
             reject = ?outcome,
             "cleanRoomSlot"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::clean_room_slot_body(i64::from(outcome.is_some()), part.as_bytes())))
+        Ok(self.delta_reply(|delta| response::clean_room_slot_body(i64::from(outcome.is_some()), delta)))
     }
 
     pub(crate) fn upgrade_room_response(
@@ -95,8 +94,7 @@ impl PlayerWorker {
             Some(UpgradeReject::CannotAfford { id, .. }) if id == "labor"
         )
         .then_some(LABOR_SYNC_FAILED_RESULT);
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::upgrade_room_body(labor_failure, part.as_bytes())))
+        Ok(self.delta_reply(|delta| response::upgrade_room_body(labor_failure, delta)))
     }
 
     pub(crate) fn complete_upgrade_room_response(
@@ -182,7 +180,6 @@ impl PlayerWorker {
             Some(BuildReject::CannotAfford { id, .. }) if id == "labor"
         )
         .then_some(LABOR_SYNC_FAILED_RESULT);
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::build_room_body(labor_failure, part.as_bytes())))
+        Ok(self.delta_reply(|delta| response::build_room_body(labor_failure, delta)))
     }
 }

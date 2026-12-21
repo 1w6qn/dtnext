@@ -3,7 +3,7 @@ use dtnext_rules_core::prelude::*;
 use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
-    RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
+    RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, pick_n, recruit, relic_buffs,
     rng_below, rng_chance, seed,
 };
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
@@ -33,7 +33,7 @@ fn reveal_paid_path(zone_id: &str) -> [&str; 4] {
 }
 
 fn is_rl06(current: &Value) -> bool {
-    current.pointer("/game/theme").and_then(Value::as_str) == Some(THEME)
+    current["game"]["theme"].as_str() == Some(THEME)
 }
 
 fn held_buffs(pkg: &Package, current: &Value, id: &str) -> Vec<RelicBuff> {
@@ -174,7 +174,7 @@ impl RecruitEffects {
         if source["charId"] != candidate["charId"] || !self.allows_direct_recruit(pkg, candidate) {
             return;
         }
-        super::super::recruit::project_direct_upgrade(source, candidate);
+        recruit::project_direct_upgrade(source, candidate);
         if candidate["type"].as_str() != Some(TICKET_DIRECT) {
             candidate["type"] = json!(BAND_DIRECT);
         }
@@ -205,7 +205,7 @@ impl RecruitEffects {
             .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
             .and_then(|record| record.int_lists("MaxLevel"))
             .unwrap_or_default();
-        let baseline = super::super::recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
+        let baseline = recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
         for field in [
             "type",
             "evolvePhase",
@@ -312,25 +312,7 @@ pub(in crate::rlv2) fn ordinary_battle_rewards(
         return;
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("battle-ticket|{battle_id}")));
-    let tickets: Vec<_> = item_pool(detail, THEME, "ticket")
-        .into_iter()
-        .filter(|id| {
-            id.strip_prefix("rogue_6_recruit_ticket_")
-                .is_some_and(|id| {
-                    matches!(
-                        id,
-                        "pioneer"
-                            | "warrior"
-                            | "tank"
-                            | "sniper"
-                            | "medic"
-                            | "support"
-                            | "caster"
-                            | "special"
-                    )
-                })
-        })
-        .collect();
+    let tickets = recruit::profession_tickets(detail, THEME);
     if let Some(id) = tickets.get(rng_below(&mut rng, tickets.len())) {
         add(id, 1);
     }
@@ -353,14 +335,14 @@ pub(in crate::rlv2) fn command_recovery(
                         .saturating_add(buff.num("count").unwrap_or_default() as i64)
                         .min(max);
                     hp["current"] = json!(after);
-                    earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + after - before);
+                    earn["hp"] = json!(earn["hp"].i64_or_zero() + after - before);
                 }
                 ("battle_extra_drop", Some("rogue_6_shield")) => {
                     let before = property["shield"].i64_or_zero();
                     if before < buff.num("has_less").unwrap_or_default() as i64 {
                         let amount = buff.num("count").unwrap_or_default() as i64;
                         property["shield"] = json!(before.saturating_add(amount));
-                        earn["shield"] = json!(earn["shield"].as_i64().unwrap_or(0) + amount);
+                        earn["shield"] = json!(earn["shield"].i64_or_zero() + amount);
                     }
                 }
                 _ => {}
@@ -482,7 +464,7 @@ pub(in crate::rlv2) fn on_enter_floor(
             .as_object()
             .cloned()
             .unwrap_or_default();
-        let first = super::super::recruit::next_troop_inst(state, &next)?;
+        let first = recruit::next_troop_inst(state, &next)?;
         for (offset, id) in ids.iter().enumerate() {
             let inst = first.checked_add(offset as i64).or_internal("对局干员实例编号已耗尽")?;
             let character = super::super::mercenary::character(pkg, id, inst)

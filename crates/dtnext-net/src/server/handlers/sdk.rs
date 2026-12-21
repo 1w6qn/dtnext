@@ -132,51 +132,20 @@ pub(crate) async fn user_authenticate_identity(
     managed(ctx, Sdk::UserAuthenticateIdentity, |accounts| accounts.verify_identity(req)).await
 }
 
-pub(crate) async fn user_login_by_sms_code(
-    ctx: PostContext<'_>,
-    req: request::UserLoginBySmsRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserLoginBySmsCode, req, Accounts::login_by_sms).await
+macro_rules! blocking_accounts {
+    ($($name:ident($input:ident) => $handler:ident, $method:ident;)+) => {$(
+        pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$input) -> PlayerResponse {
+            blocking(ctx, Sdk::$handler, req, Accounts::$method).await
+        }
+    )+};
 }
 
-pub(crate) async fn user_register(
-    ctx: PostContext<'_>,
-    req: request::UserRegisterRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserRegister, req, Accounts::register).await
-}
-
-pub(crate) async fn user_check_id_card(
-    ctx: PostContext<'_>,
-    req: request::UserCheckIdCardRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserCheckIdCard, req, Accounts::check_id_card).await
-}
-
-pub(crate) async fn user_update_agreement(
-    ctx: PostContext<'_>,
-    req: request::UserUpdateAgreementRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserUpdateAgreement, req, Accounts::update_agreement).await
-}
-
-pub(crate) async fn user_change_password(
-    ctx: PostContext<'_>,
-    req: request::UserChangePasswordRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserChangePassword, req, Accounts::change_password).await
-}
-
-pub(crate) async fn user_change_phone(
-    ctx: PostContext<'_>,
-    req: request::UserChangePhoneRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserChangePhone, req, Accounts::change_phone).await
-}
-
-pub(crate) async fn user_change_phone_check(
-    ctx: PostContext<'_>,
-    req: request::UserChangePhoneCheckRequest,
-) -> PlayerResponse {
-    blocking(ctx, Sdk::UserChangePhoneCheck, req, Accounts::change_phone_check).await
+blocking_accounts! {
+    user_login_by_sms_code(UserLoginBySmsRequest) => UserLoginBySmsCode, login_by_sms;
+    user_register(UserRegisterRequest) => UserRegister, register;
+    user_check_id_card(UserCheckIdCardRequest) => UserCheckIdCard, check_id_card;
+    user_update_agreement(UserUpdateAgreementRequest) => UserUpdateAgreement, update_agreement;
+    user_change_password(UserChangePasswordRequest) => UserChangePassword, change_password;
+    user_change_phone(UserChangePhoneRequest) => UserChangePhone, change_phone;
+    user_change_phone_check(UserChangePhoneCheckRequest) => UserChangePhoneCheck, change_phone_check;
 }

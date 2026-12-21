@@ -177,11 +177,10 @@ fn validate_squad(
             }).filter(|id| instance > 0 && !id.is_empty()).or_bad_request("阵地足球编队干员不存在")?;
         RuleError::reject_if(!operators.insert(character), "阵地足球编队包含重复干员")?;
     }
-    if operators.is_empty()
-        || assist_friend.is_some_and(|id| id.is_empty() || operators.contains(id))
-    {
-        return Err(RuleError::bad_request("阵地足球编队或助战不合法"));
-    }
+    RuleError::reject_if(
+        operators.is_empty() || assist_friend.is_some_and(|id| id.is_empty() || operators.contains(id)),
+        "阵地足球编队或助战不合法",
+    )?;
     Ok(())
 }
 

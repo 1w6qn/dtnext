@@ -4,7 +4,7 @@ use crate::activities::shared::currency::ShopCoin;
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
@@ -56,19 +56,14 @@ fn credit_currency(state: &mut PlayerState, edition: &str, shop: &str, count: i6
     wallet.sync_existing_activity(state, balance, false)
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: STAGE_PREFIX,
     zone_prefixes: [RERUN, ORIGINAL],
     retro: Archive::ListedStage(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: |state| super::passed(state, super::MAIN_ENTRY),
+    allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
 };
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || edition_at(package, now, false))
-}
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
     if stage.stage_id.starts_with(STAGE_PREFIX) && edition_at(package, now, false) == Some(ORIGINAL)

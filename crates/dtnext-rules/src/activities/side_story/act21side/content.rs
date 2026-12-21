@@ -1,3 +1,4 @@
+use crate::activities::shared::content::pairs;
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
@@ -94,8 +95,8 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
     let constants = detail
         .table("ConstData")
         .ok_or_else(|| invalid_content("ConstData"))?;
-    let avg = records(detail, "AvgTaskMap", |_, row| required(row, "TaskAvg"))?;
-    let battle = records(detail, "BattleTaskMap", |_, row| required(row, "StageId"))?;
+    let avg = records(detail, "AvgTaskMap", |_, row| row.nonempty_str("TaskAvg"))?;
+    let battle = records(detail, "BattleTaskMap", |_, row| row.nonempty_str("StageId"))?;
     let tasks = records(detail, "TaskInfoMap", |id, row| {
         let kind = match row.i64("TaskType")? {
             1 => TaskKind::Battle {
@@ -107,8 +108,8 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
             _ => return None,
         };
         Some(Task {
-            ring: required(row, "TaskRingId")?,
-            point: required(row, "PlaceId")?,
+            ring: row.nonempty_str("TaskRingId")?,
+            point: row.nonempty_str("PlaceId")?,
             kind,
         })
     })?;
@@ -121,10 +122,10 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
             };
             Some(Area {
                 unlock,
-                stage: required(row, "UnlockStage"),
+                stage: row.nonempty_str("UnlockStage"),
             })
         })?,
-        points: records(detail, "PointDataMap", |_, row| required(row, "AreaId"))?,
+        points: records(detail, "PointDataMap", |_, row| row.nonempty_str("AreaId"))?,
         cards: records(detail, "CharCardMap", read_card)?,
         rings: records(detail, "TaskRingMap", |_, row| {
             let logic = match row.i64("LogicType")? {
@@ -135,7 +136,7 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
             };
             let reward = RewardBundle::from_record(package, row.table("Item")?);
             (!reward.id.is_empty() && reward.count > 0).then_some(Ring {
-                card: required(row, "CharCardId")?,
+                card: row.nonempty_str("CharCardId")?,
                 logic,
                 tasks: strings(row, "TaskIdList")?,
                 reward,
@@ -144,16 +145,16 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
         tasks,
         item_cards: records(detail, "ItemCardInfoMap", |_, row| {
             Some(ItemCard {
-                script: required(row, "OptionScript")?,
+                script: row.nonempty_str("OptionScript")?,
             })
         })?,
         options: records(detail, "OptionInfoMap", |_, row| {
             Some(OptionInfo {
-                script: required(row, "OptionScript")?,
-                next_script: required(row, "OptionGoToScript"),
+                script: row.nonempty_str("OptionScript")?,
+                next_script: row.nonempty_str("OptionGoToScript"),
                 leave: row.bool("IsLeaveOption").unwrap_or_default(),
                 need_comment_like: row.bool("NeedCommentLike").unwrap_or_default(),
-                require_card: required(row, "RequireCardId"),
+                require_card: row.nonempty_str("RequireCardId"),
             })
         })?,
         operas: records(detail, "OperaInfoMap", |_, row| {
@@ -163,8 +164,8 @@ pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
         })?,
         comments: records(detail, "OperaCommentInfoMap", |_, row| {
             Some(Comment {
-                opera: required(row, "ReferenceOperaId")?,
-                card: required(row, "CommentCharId")?,
+                opera: row.nonempty_str("ReferenceOperaId")?,
+                card: row.nonempty_str("CommentCharId")?,
             })
         })?,
         opera_daily_num: constants
@@ -283,16 +284,13 @@ fn records<'a, T>(
     read: impl Fn(&'a str, Record<'a>) -> Option<T>,
 ) -> RuleResult<BTreeMap<&'a str, T>> {
     let list = row.list(field).ok_or_else(|| invalid_content(field))?;
-    (0..list.len())
-        .map(|index| {
-            (|| {
-                let entry = list.table(index)?;
-                let key = required(entry, "Key")?;
-                Some((key, read(key, entry.table("Value")?)?))
-            })()
-            .ok_or_else(|| invalid_content(field))
+    pairs(list)
+        .map(|entry| {
+            let (key, value) = entry?;
+            Some((key, read(key, value)?))
         })
-        .collect()
+        .collect::<Option<_>>()
+        .ok_or_else(|| invalid_content(field))
 }
 
 fn strings<'a>(row: Record<'a>, field: &str) -> Option<Vec<&'a str>> {
@@ -300,10 +298,6 @@ fn strings<'a>(row: Record<'a>, field: &str) -> Option<Vec<&'a str>> {
         return Some(Vec::new());
     };
     (0..list.len()).map(|index| list.str(index)).collect()
-}
-
-fn required<'a>(row: Record<'a>, field: &str) -> Option<&'a str> {
-    row.str(field).filter(|value| !value.is_empty())
 }
 
 fn invalid_content(field: &str) -> RuleError {

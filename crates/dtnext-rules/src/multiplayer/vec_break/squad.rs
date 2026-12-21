@@ -62,12 +62,10 @@ pub(super) fn player_squad(
 ) -> RuleResult<(Vec<Value>, Vec<Value>)> {
     let model = squad.as_object().or_bad_request("矢量突破编队格式无效")?;
     for field in ["squadId", "name"] {
-        if model
-            .get(field)
-            .is_some_and(|value| !value.is_null() && !value.is_string())
-        {
-            return Err(RuleError::bad_request("矢量突破编队格式无效"));
-        }
+        RuleError::reject_if(
+            model.get(field).is_some_and(|value| !value.is_null() && !value.is_string()),
+            "矢量突破编队格式无效",
+        )?;
     }
     let raw_slots = model.get("slots").or_bad_request("矢量突破编队缺少槽位")?;
     let slots = squad::parse_slots(raw_slots)?;

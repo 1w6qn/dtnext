@@ -14,17 +14,13 @@ fn out_of_order() -> RuleError {
 }
 
 fn highest_clear(outer: &Value) -> Option<i64> {
-    let grades = outer
-        .pointer("/record/modeGrade/NORMAL")
-        .and_then(Value::as_object);
+    let grades = outer["record"]["modeGrade"]["NORMAL"].as_object();
     let clears_by_mode = grades
         .into_iter()
         .flat_map(|grades| grades.iter())
         .filter(|(_, count)| count.i64_or_zero() > 0)
         .filter_map(|(grade, _)| grade.parse::<i64>().ok());
-    let endings = outer
-        .pointer("/record/bandGrade")
-        .and_then(Value::as_object);
+    let endings = outer["record"]["bandGrade"].as_object();
     let clears = endings
         .into_iter()
         .flat_map(|bands| bands.values())
@@ -37,19 +33,11 @@ fn highest_clear(outer: &Value) -> Option<i64> {
 
 fn played_normal(state: &mut PlayerState, outer: &Value) -> bool {
     crate::ext::ext_get_i64(state, PLAYED) == Some(1)
-        || outer
-            .pointer("/record/modeCnt/NORMAL")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero()
             > 0
-        || outer
-            .pointer("/record/stageCnt")
-            .and_then(Value::as_object)
+        || outer["record"]["stageCnt"].as_object()
             .is_some_and(|rows| !rows.is_empty())
-        || outer
-            .pointer("/bp/point")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        || outer["bp"]["point"].i64_or_zero()
             > 0
 }
 
@@ -77,10 +65,7 @@ pub(in crate::rlv2) fn check_entry(
         .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
         .and_then(|root| root.table("Constant")?.i64(cooldown_field))
         .unwrap_or(60);
-    let previous = outer
-        .pointer("/record/last")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let previous = outer["record"]["last"].i64_or_zero();
     RuleError::reject_if(previous > 0 && now < previous.saturating_add(cooldown), "古堡尚在重新开局冷却中")?;
     let id = args.predefined_id.as_deref().unwrap_or_default();
     let grade = args.mode_grade;
@@ -110,13 +95,9 @@ pub(in crate::rlv2) fn check_entry(
             if grade == 0
                 && enroll_time(detail, "rogue_1_enroll_1").is_some_and(|time| now >= time)
                 && (highest_clear(&outer).is_some()
-                    || outer
-                        .pointer("/record/bandCnt")
-                        .and_then(Value::as_object)
+                    || outer["record"]["bandCnt"].as_object()
                         .is_some_and(|rows| !rows.is_empty())
-                    || outer
-                        .pointer("/collect/mode/CHALLENGE/state")
-                        .and_then(Value::as_i64)
+                    || outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64()
                         == Some(1)) =>
         {
             Ok(())
@@ -334,15 +315,8 @@ pub(in crate::rlv2) fn prepare(
             .map_or_else(|| has_reached_zone3(&outer["record"]), |flag| flag > 0);
     game["outer"] = json!({"support":support});
     let mut rng = SeededRng::new(seed(now, THEME, &game.to_string()));
-    let mut events = Vec::new();
-    let relics = mode_relics(detail, game, &mut rng);
-    if !relics.is_empty() {
-        events.push((
-            "GAME_INIT_MODE_RELIC",
-            "initModeRelic",
-            json!({"items":relics}),
-        ));
-    }
+    let mut events = OpeningEvents::default();
+    events.mode_relics(&mode_relics(detail, game, &mut rng));
     let team = predefined_team(pkg, detail, game)?;
     if !team.is_empty() {
         let previews: Vec<_> = team
@@ -353,64 +327,27 @@ pub(in crate::rlv2) fn prepare(
                 })
             })
             .collect();
-        events.push((
-            "GAME_INIT_TEAM",
-            "initTeam",
-            json!({"chars":previews,"team":game["predefined"]}),
-        ));
+        events.push("GAME_INIT_TEAM", "initTeam", json!({"chars":previews,"team":game["predefined"]}));
         crate::ext::ext_set(state, INITIAL_TEAM, json!(team))?;
     }
-    let bands: Map<_, _> = vec_strings(init, "InitialBandRelic")
-        .into_iter()
-        .filter(|id| !normal || outer["collect"]["band"][id]["state"].as_i64() == Some(1))
-        .enumerate()
-        .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1})))
-        .collect();
-    RuleError::internal_if(bands.is_empty(), "古堡没有可用分队")?;
-    events.push(("GAME_INIT_RELIC", "initRelic", json!({"items":bands})));
+    let bands = band_options(vec_strings(init, "InitialBandRelic").into_iter()
+        .filter(|id| !normal || outer["collect"]["band"][id]["state"].as_i64() == Some(1)));
+    RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "古堡没有可用分队")?;
+    events.bands(bands);
     if support {
         let choices = startbuff_choices(pkg, THEME, detail, now, pool_config);
-        if choices
-            .as_object()
-            .is_some_and(|choices| !choices.is_empty())
-        {
-            events.push((
-                "GAME_INIT_SUPPORT",
-                "initSupport",
-                json!({"scene":{
-                    "id":startbuff_scene(THEME),"choices":choices,
-                }}),
-            ));
+        if choices.as_object().is_some_and(|choices| !choices.is_empty()) {
+            events.support(THEME, choices, 0);
         }
     }
     let random_unlocked = !normal
         || played_normal(state, &outer)
         || outer["collect"]["recruitSet"][RANDOM_GROUP]["state"].as_i64() == Some(1);
-    let groups: Vec<_> = vec_strings(init, "InitialRecruitGroup")
-        .into_iter()
-        .filter(|id| random_unlocked || id != RANDOM_GROUP)
-        .collect();
+    let groups = recruit_groups(init, random_unlocked);
     if !groups.is_empty() {
-        events.push((
-            "GAME_INIT_RECRUIT_SET",
-            "initRecruitSet",
-            json!({"option":groups}),
-        ));
-        events.push((
-            "GAME_INIT_RECRUIT",
-            "initRecruit",
-            json!({"tickets":[],"showChar":[],"team":null}),
-        ));
+        events.recruit(groups, None);
     }
-    let total = events.len();
-    Ok(events
-        .into_iter()
-        .enumerate()
-        .map(|(i, (kind, field, mut content))| {
-            content["step"] = json!([i + 1, total]);
-            pending_event(kind, i as i64 + 1, json!({(field):content}))
-        })
-        .collect())
+    Ok(events.finish(THEME))
 }
 
 pub(in crate::rlv2) fn finish_initial_event(
@@ -446,9 +383,7 @@ pub(in crate::rlv2) fn finish_initial_event(
             pending.remove(0);
         }
         Some("GAME_INIT_RECRUIT") => {
-            let tickets = event
-                .pointer("/content/initRecruit/tickets")
-                .and_then(Value::as_array)
+            let tickets = event["content"]["initRecruit"]["tickets"].as_array()
                 .filter(|tickets| !tickets.is_empty())
                 .ok_or_else(out_of_order)?;
             if !tickets.iter().all(|ticket| {
@@ -465,12 +400,9 @@ pub(in crate::rlv2) fn finish_initial_event(
         }
         _ => return Err(out_of_order()),
     }
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
-    candidate.set_value(
-        &["rlv2", "current", "inventory"],
-        &current["inventory"],
-    )?;
-    candidate.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+    candidate.save_part("player", player)?;
+    candidate.save_part("inventory", &current["inventory"])?;
+    candidate.save_part("troop", &current["troop"])?;
     *state = candidate;
     Ok(true)
 }
@@ -541,11 +473,8 @@ pub(in crate::rlv2) fn choose_support(
             now,
         )?
     };
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
+    state.save_part("player", player)?;
+    state.save_part("inventory", current["inventory"].take())?;
     Ok(SelectChoiceOutcome {
         items: vec![item],
         push_messages,
@@ -617,7 +546,7 @@ fn assign_rewards(
 }
 
 pub(in crate::rlv2) fn refresh_mission(state: &mut PlayerState, pkg: &Package, player: &mut Value) {
-    let Some(game) = state.get(&["rlv2", "current", "game"]) else {
+    let Some(game) = state.run_part("game") else {
         return;
     };
     if game["theme"] != THEME || game["mode"] != "CHALLENGE" {

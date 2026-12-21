@@ -1,6 +1,6 @@
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{
-    ensure_active, flag, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
+    ensure_active, flag, list, number, record_ap, rift_dialogue, roll, story, unlock_node, Context,
     MAIN_LAYOUT,
 };
 use crate::sandbox_v2::battle;
@@ -781,10 +781,6 @@ fn text<'a, I: serde_json::value::Index>(value: &'a Value, key: I) -> Result<&'a
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| anyhow!("missing sandbox event identifier"))
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 pub(super) fn array_mut(value: &mut Value) -> &mut Vec<Value> {

@@ -1,0 +1,61 @@
+use anyhow::{Context as _, Result};
+use dtnext_rules_core::prelude::*;
+
+pub(super) const PARTITION: &str = "sandboxPerm";
+
+pub(super) struct Context<'a, Mode = ()> {
+    pub player: &'a mut PlayerState,
+    pub package: &'a Package,
+    pub template_shop: Option<&'a crate::TemplateShopTables>,
+    pub topic: &'a str,
+    pub data: &'a Value,
+    pub items: &'a Value,
+    pub basic: &'a Value,
+    pub save: Value,
+    pub private: Value,
+    pub uid: &'a str,
+    pub now: i64,
+    pub mode: Mode,
+}
+
+impl<Mode> Context<'_, Mode> {
+    pub fn finish_private(self, extension: &str, previous: Value) -> Result<()> {
+        if self.private != previous {
+            self.player.set_value(&["dnExt", extension, self.topic], self.private)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn root_defaults(player: &mut PlayerState) -> Result<()> {
+    if !player.contains(&[PARTITION, "isClose"]) {
+        player.set_value(&[PARTITION, "isClose"], json!(false))?;
+    }
+    Ok(())
+}
+
+pub(super) fn number(value: &Value) -> i64 {
+    value.i64_or_zero()
+}
+
+pub(super) fn flag(value: &Value) -> bool {
+    value.as_bool().unwrap_or_else(|| number(value) != 0)
+}
+
+pub(super) fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+pub(super) fn items(package: &Package, items: Value) -> Result<Map<String, Value>> {
+    use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE;
+
+    let Value::Object(mut items) = items else {
+        anyhow::bail!("缺少生息演算道具表");
+    };
+    for (id, row) in &mut items {
+        let kind = package.enum_text(SANDBOX_ITEM_TYPE, &row["itemType"])
+            .with_context(|| format!("生息演算道具 {id} 的类型无效"))?;
+        row["itemType"] = kind.into();
+    }
+    Ok(items)
+}

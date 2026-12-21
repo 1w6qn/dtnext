@@ -15,10 +15,13 @@ pub(crate) const RETRO: &str = "permanent_sidestory_3_Code_Of_Brawl";
 const KIND: &str = "TYPE_ACT5D0";
 const MILESTONE: &str = "point_reward";
 
-const STAGES: sidestory::SideStoryStages = sidestory::SideStoryStages {
+pub(in crate::activities) const STAGES: sidestory::SideStoryStages = sidestory::SideStoryStages {
     prefix: "act5d0_",
     zone_prefixes: [RERUN, ORIGINAL],
     retro: sidestory::Archive::Activity(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: accessible,
+    allowed: |state, _, archived| !archived || retro_open(state),
 };
 
 pub fn stage_belongs(stage_id: &str) -> bool {
@@ -33,37 +36,12 @@ pub(crate) fn accessible(state: &mut PlayerState) -> bool {
     sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
-pub(crate) fn retro_stage(package: &Package, stage_id: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage_id, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage_id, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage_id: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(stage_id)
-        || (accessible(state) && (!retro_stage(package, stage_id, now) || retro_open(state)))
-}
-
 pub fn retro_open(state: &mut PlayerState) -> bool {
     retro::block_open(state, RETRO)
 }
 
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_open_entries(
-        state,
-        package,
-        now,
-        ["act5d0_01", "act5d0_ex01"],
-        stage_open,
-        player_stage_open,
-    )
+    STAGES.seed_entries(state, package, now, ["act5d0_01", "act5d0_ex01"])
 }
 
 pub(crate) fn token_id(id: &str) -> Option<&'static str> {

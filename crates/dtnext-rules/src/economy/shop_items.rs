@@ -227,9 +227,7 @@ fn plan_reward(
     depth: usize,
     plan: &mut Vec<PlannedReward>,
 ) -> RuleResult {
-    if reward.id.is_empty() || !(1..=MAX_COUNT).contains(&reward.count) {
-        return Err(RuleError::internal("商店奖励物品或数量配置无效"));
-    }
+    RuleError::internal_if(reward.id.is_empty() || !(1..=MAX_COUNT).contains(&reward.count), "商店奖励物品或数量配置无效")?;
     if reward.item_type == "UNI_COLLECTION" {
         RuleError::internal_if(depth >= 8, "商店家具收藏包嵌套过深")?;
         let package = package.or_internal("商店家具收藏包需要内容包")?;
@@ -272,13 +270,10 @@ fn plan_reward(
         }
         if reward.item_type == "CHAR" {
             let package = package.or_internal("商店干员奖励需要内容包")?;
-            if reward.count > 8
-                || package
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
-                    .is_none()
-            {
-                return Err(RuleError::internal("商店干员奖励配置缺失或数量超限"));
-            }
+            RuleError::internal_if(
+                reward.count > 8 || package.record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id).is_none(),
+                "商店干员奖励配置缺失或数量超限",
+            )?;
         }
         None
     };

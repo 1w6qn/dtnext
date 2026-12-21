@@ -12,36 +12,21 @@ crate::bindings::player_commands! {
     cancel_normal_gacha(request::CancelNormalGachaRequest => player_ops::recruit::RecruitCancel { slot_id });
     buy_recruit_slot(request::BuyRecruitSlotRequest => player_ops::recruit::RecruitBuySlot { slot_id });
     refresh_tags(request::RefreshTagsGachaRequest => player_ops::recruit::RecruitRefreshTags { slot_id });
-}
-
-pub(crate) async fn normal_gacha(
-    ctx: PostContext<'_>,
-    req: request::NormalGachaRequest,
-) -> PlayerResponse {
-    // 特殊招募池不属于普通标签。
-    if !matches!(req.special_tag_id, None | Some(-1 | 0)) {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(player_ops::recruit::RecruitNormal {
-            slot_id: req.slot_id,
-            tag_list: req.tag_list,
-            duration: req.duration,
-        })
-        .await
-}
-
-pub(crate) async fn boost_normal_gacha(
-    ctx: PostContext<'_>,
-    req: request::BoostNormalGachaRequest,
-) -> PlayerResponse {
-    if req.buy.is_some_and(|buy| buy != 0) {
-        return bad_request();
-    }
-
-    ctx.player()
-        .execute(player_ops::recruit::RecruitBoost {
-            slot_id: req.slot_id,
-        })
-        .await
+    normal_gacha(req: request::NormalGachaRequest) prepare {
+        // 特殊招募池不属于普通标签。
+        if !matches!(req.special_tag_id, None | Some(-1 | 0)) {
+            return bad_request();
+        }
+    } => player_ops::recruit::RecruitNormal {
+        slot_id: req.slot_id,
+        tag_list: req.tag_list,
+        duration: req.duration,
+    };
+    boost_normal_gacha(req: request::BoostNormalGachaRequest) prepare {
+        if req.buy.is_some_and(|buy| buy != 0) {
+            return bad_request();
+        }
+    } => player_ops::recruit::RecruitBoost {
+        slot_id: req.slot_id,
+    };
 }

@@ -1,5 +1,5 @@
 use super::PlayerWorker;
-use crate::{ShardError, ShardReply, ShardResult};
+use crate::{ShardError, ShardResult};
 use dtnext_contract::response;
 use dtnext_data::Package;
 
@@ -83,9 +83,6 @@ impl PlayerWorker {
         if !outcome.applied {
             return Err(dtnext_rules::RuleError::bad_request("没有可领取的专精训练，请刷新训练室").into());
         }
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::complete_upgrade_specialization_body(
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(response::complete_upgrade_specialization_body))
     }
 }

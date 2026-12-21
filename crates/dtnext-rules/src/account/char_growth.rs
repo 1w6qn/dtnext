@@ -30,17 +30,11 @@ pub struct GrowthOutcome {
 
 impl GrowthOutcome {
     fn empty(char_inst_id: i64) -> Self {
-        Self {
-            changed: false,
-            char_inst_id,
-        }
+        Self { changed: false, char_inst_id }
     }
 
     fn done(char_inst_id: i64) -> Self {
-        Self {
-            changed: true,
-            char_inst_id,
-        }
+        Self { changed: true, char_inst_id }
     }
 }
 
@@ -445,76 +439,58 @@ impl UpgradeGoldQuote {
     }
 }
 
-pub fn upgrade_char(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    char_inst_id: i64,
-    exp_mats: &[(String, i64)],
-) -> RuleResult<GrowthOutcome> {
-    let package = package.or_internal("内容包缺失，无法读取升级曲线")?;
-    let Some(char) = char_object(state, char_inst_id) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    if is_special_operator(package, &char_id) {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
-    let Some(max_level) = phase_max_level(package, &char_id, phase) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let Some(maps) = const_maps(package) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
+pub(crate) fn trainable_char(
+    state: &mut PlayerState, package: &Package, inst: i64,
+) -> Option<(Map<String, Value>, String)> {
+    let char = char_object(state, inst)?;
+    let id = char_id_of(&char)?;
+    (!is_special_operator(package, &id)).then_some((char, id))
+}
+
+struct TrainingPlan {
+    char_id: String,
+    cards: Vec<(String, i64)>,
+    gold: i64,
+    level: i64,
+    exp: i64,
+    previous_level: i64,
+    previous_exp: i64,
+    used: i64,
+}
+
+fn training_plan(
+    state: &mut PlayerState, package: &Package, inst: i64, exp_mats: &[(String, i64)],
+) -> Option<TrainingPlan> {
+    let (char, char_id) = trainable_char(state, package, inst)?;
+    let phase = char.field_i64("evolvePhase").unwrap_or(0).max(0);
+    let max_level = phase_max_level(package, &char_id, phase)?;
+    let maps = const_maps(package)?;
     let mut cards: Vec<(String, i64)> = Vec::new();
     let mut exp_total = 0i64;
     for (item_id, count) in exp_mats {
         if *count <= 0 {
-            return Ok(GrowthOutcome::empty(char_inst_id));
+            return None;
         }
-        let Some(gain) = exp_item_gain(package, item_id) else {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        };
-        let Some(added) = gain.checked_mul(*count) else {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        };
-        let Some(total) = exp_total.checked_add(added) else {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        };
-        exp_total = total;
-        match cards.iter_mut().find(|(id, _)| id == item_id) {
-            Some((_, total)) => {
-                let Some(merged) = total.checked_add(*count) else {
-                    return Ok(GrowthOutcome::empty(char_inst_id));
-                };
-                *total = merged;
-            }
-            None => cards.push((item_id.clone(), *count)),
+        let gain = exp_item_gain(package, item_id)?;
+        exp_total = exp_total.checked_add(gain.checked_mul(*count)?)?;
+        if let Some((_, total)) = cards.iter_mut().find(|(id, _)| id == item_id) {
+            *total = total.checked_add(*count)?;
+        } else {
+            cards.push((item_id.clone(), *count));
         }
     }
-    if exp_total == 0 {
-        return Ok(GrowthOutcome::empty(char_inst_id));
+    let previous_level = char.field_i64("level").unwrap_or(0);
+    let previous_exp = char.field_i64("exp").unwrap_or(0);
+    let mut level = previous_level.max(1);
+    if exp_total == 0 || level >= max_level {
+        return None;
     }
-    let mut level = char_i64(&char, "level").unwrap_or(1).max(1);
-    if level > max_level {
-        level = max_level;
-    }
-    let mut exp = char_i64(&char, "exp").unwrap_or(0).max(0);
+    let mut exp = previous_exp.max(0);
     let mut remaining = exp_total;
     let mut gold_quote = UpgradeGoldQuote::default();
-    if level >= max_level {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
     while remaining > 0 && level < max_level {
-        let Some(need) = level_exp(&maps, phase, level).filter(|need| *need > 0) else {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        };
-        let Some(cost) = level_gold(&maps, phase, level) else {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        };
+        let need = level_exp(&maps, phase, level).filter(|need| *need > 0)?;
+        let cost = level_gold(&maps, phase, level)?;
         if exp >= need {
             exp -= need;
             level += 1;
@@ -534,20 +510,34 @@ pub fn upgrade_char(
         exp = 0;
     }
     let gold = gold_quote.charge();
-    for (item_id, count) in &cards {
-        if state.inventory_count(item_id) < *count {
-            return Ok(GrowthOutcome::empty(char_inst_id));
-        }
+    if cards.iter().any(|(id, count)| state.inventory_count(id) < *count) {
+        return None;
     }
     let have_gold = state.get_i64_or_zero(&["status", "gold"]);
     if gold > 0 && have_gold < gold {
-        return Ok(GrowthOutcome::empty(char_inst_id));
+        return None;
     }
+    Some(TrainingPlan {
+        char_id, cards, gold, level, exp, previous_level, previous_exp, used: exp_total - remaining,
+    })
+}
+
+pub fn upgrade_char(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    char_inst_id: i64,
+    exp_mats: &[(String, i64)],
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法读取升级曲线")?;
+    let Some(plan) = training_plan(state, package, char_inst_id, exp_mats) else {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    };
+    let TrainingPlan { char_id, cards, gold, level, exp, previous_level, previous_exp, used } = plan;
     let costs = cards.iter().map(|(id, count)| (id.as_str(), false, *count));
     dtnext_rules_core::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, gold)]))?;
-    let previous_level = char_i64(&char, "level").unwrap_or(0);
     let level_changed = level != previous_level;
-    let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
+    let exp_changed = exp != previous_exp;
     if level_changed {
         set_char_value(state, char_inst_id, "level", json!(level))?;
     }
@@ -556,11 +546,62 @@ pub fn upgrade_char(
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     record_char_growth(state, package, now, char_inst_id, CharGrowth::Training {
-        exp: exp_total - remaining,
+        exp: used,
         gold,
         previous_level: level_changed.then_some(previous_level),
     })?;
     Ok(GrowthOutcome::done(char_inst_id))
+}
+
+struct Evolution {
+    char_id: String,
+    previous: i64,
+    phase: i64,
+    gold: Option<i64>,
+}
+
+impl Evolution {
+    fn apply(self, state: &mut PlayerState, package: &Package, now: i64, inst: i64) -> RuleResult<GrowthOutcome> {
+        let Self { char_id, previous, phase, gold } = self;
+        set_char_value(state, inst, "evolvePhase", json!(phase))?;
+        set_char_value(state, inst, "level", json!(1))?;
+        set_char_value(state, inst, "exp", json!(0))?;
+        if phase >= 2 {
+            set_char_value(state, inst, "skin", json!(format!("{char_id}#2")))?;
+        }
+        reconcile_skills(state, package, inst, &char_id)?;
+        reconcile_equips(state, inst, &char_id, &char_equips(package, &char_id))?;
+        record_char_growth(state, package, now, inst, CharGrowth::Evolve { previous, phase, gold })?;
+        Ok(GrowthOutcome::done(inst))
+    }
+}
+
+fn evolution_plan(
+    state: &mut PlayerState, package: &Package, inst: i64, phase: i64,
+) -> Option<(Evolution, Vec<CharCostItem>)> {
+    let (char, char_id) = trainable_char(state, package, inst)?;
+    let previous = char.field_i64("evolvePhase").unwrap_or(0).max(0);
+    // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
+    if previous.checked_add(1)? != phase {
+        return None;
+    }
+    let phases = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)?.list("Phases")?;
+    if phase as usize >= phases.len() {
+        return None;
+    }
+    let cap = phases.table(previous as usize)?.i64("MaxLevel").filter(|level| *level > 0)?;
+    if char.field_i64("level").unwrap_or(1) < cap {
+        return None;
+    }
+    let mut costs = Vec::new();
+    if let Some(list) = phases.table(phase as usize).and_then(|row| row.list("EvolveCost")) {
+        merge_costs(&mut costs, cost_items(package, list).filter(|item| !item.id.is_empty()));
+    }
+    let gold = evolve_gold(package, &char_id, phase)?;
+    if gold > 0 {
+        costs.push(CharCostItem { id: GOLD_ITEM.into(), ty: GOLD_TYPE.into(), count: gold });
+    }
+    costs_affordable(state, &costs).then_some((Evolution { char_id, previous, phase, gold: Some(gold) }, costs))
 }
 
 pub fn evolve_char(
@@ -571,95 +612,37 @@ pub fn evolve_char(
     dest_evolve_phase: i64,
 ) -> RuleResult<GrowthOutcome> {
     let package = package.or_internal("内容包缺失，无法读取精英化配置")?;
-    let Some(char) = char_object(state, char_inst_id) else {
+    let Some((plan, costs)) = evolution_plan(state, package, char_inst_id, dest_evolve_phase) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    if is_special_operator(package, &char_id) {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let current_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
-    // 只扣目标阶段材料，跨阶段会漏扣中间阶段的费用。
-    if current_phase.checked_add(1) != Some(dest_evolve_phase) {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let Some(phases) = record.list("Phases") else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    if dest_evolve_phase as usize >= phases.len() {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let Some(phase_cap) = phases
-        .table(current_phase as usize)
-        .and_then(|phase| phase.i64("MaxLevel"))
-        .filter(|value| *value > 0)
-    else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let level = char_i64(&char, "level").unwrap_or(1);
-    if level < phase_cap {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let mut costs: Vec<CharCostItem> = Vec::new();
-    if let Some(list) = phases
-        .table(dest_evolve_phase as usize)
-        .and_then(|phase| phase.list("EvolveCost"))
-    {
-        merge_costs(
-            &mut costs,
-            cost_items(package, list).filter(|item| !item.id.is_empty()),
-        );
-    }
-    let Some(gold) = evolve_gold(package, &char_id, dest_evolve_phase) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    if gold > 0 {
-        costs.push(CharCostItem {
-            id: GOLD_ITEM.to_string(),
-            ty: GOLD_TYPE.to_string(),
-            count: gold,
-        });
-    }
-    if !costs_affordable(state, &costs) {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
     pay_costs(state, package, now, &costs)?;
-    set_char_value(state, char_inst_id, "evolvePhase", json!(dest_evolve_phase))?;
-    set_char_value(state, char_inst_id, "level", json!(1))?;
-    set_char_value(state, char_inst_id, "exp", json!(0))?;
-    if dest_evolve_phase >= 2 {
-        set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
-    }
-    reconcile_skills(state, package, char_inst_id, &char_id)?;
-    reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    record_char_growth(state, package, now, char_inst_id, CharGrowth::Evolve {
-        previous: current_phase,
-        phase: dest_evolve_phase,
-        gold: Some(gold),
-    })?;
-    Ok(GrowthOutcome::done(char_inst_id))
+    plan.apply(state, package, now, char_inst_id)
 }
 
-fn prepare_voucher(
-    state: &mut PlayerState,
-    package: &Package,
-    char_inst_id: i64,
-    item_id: &str,
-    family: &str,
-    item_inst_id: &str,
-    now: i64,
-) -> Option<(Map<String, Value>, String, String)> {
-    let char = char_object(state, char_inst_id)?;
-    let char_id = char_id_of(&char)?;
-    if is_special_operator(package, &char_id) {
-        return None;
-    }
+#[derive(Clone, Copy)]
+enum Voucher {
+    Elite,
+    MaxLevel,
+    Specialize(i64),
+}
+
+enum VoucherEffect {
+    Evolve(Evolution),
+    Level { previous: i64, level: i64 },
+    Skill { char: Map<String, Value>, template: Option<String>, skills: Vec<Value> },
+}
+
+fn voucher_effect(
+    state: &mut PlayerState, package: &Package, now: i64, char_inst_id: i64,
+    item_id: &str, item_inst_id: &str, voucher: Voucher,
+) -> Option<(String, VoucherEffect)> {
+    let (char, char_id) = trainable_char(state, package, char_inst_id)?;
     let rarity = rarity_index(package, &char_id)?;
+    let family = match voucher {
+        Voucher::Elite => VOUCHER_ELITE_II,
+        Voucher::MaxLevel => VOUCHER_LEVELMAX,
+        Voucher::Specialize(_) => VOUCHER_SPECIALLEVELMAX,
+    };
     if !voucher_matches(package, item_id, family, rarity) {
         return None;
     }
@@ -683,7 +666,65 @@ fn prepare_voucher(
     if count < 1 || (expire_at > 0 && expire_at <= now) {
         return None;
     }
-    Some((char, char_id, inst_id))
+    let phase = char.field_i64("evolvePhase").unwrap_or(0);
+    let effect = match voucher {
+        Voucher::Elite if phase < 2 => VoucherEffect::Evolve(Evolution {
+            char_id, previous: phase, phase: 2, gold: None,
+        }),
+        Voucher::MaxLevel => {
+            let level = phase_max_level(package, &char_id, phase.max(0))?;
+            let previous = char.field_i64("level").unwrap_or(1);
+            // 满级时客户端隐藏入口，重复请求也不能扣券。
+            if previous >= level {
+                return None;
+            }
+            VoucherEffect::Level { previous, level }
+        }
+        Voucher::Specialize(skill_index) => {
+            let (_, template, profile) = dtnext_rules_core::character::active_profile_ref(&char)?;
+            let template = template.map(str::to_owned);
+            let mut skills = profile.field_array("skills")?.clone();
+            let skill = skills.get_mut(usize::try_from(skill_index).ok()?)?.as_object_mut()?;
+            if skill.field_i64("unlock") != Some(1) || skill.field_i64("state").unwrap_or(0) != 0
+                || skill.field_i64("completeUpgradeTime").unwrap_or(-1) > 0
+                || skill.field_i64("specializeLevel").unwrap_or(0) >= 3
+            {
+                return None;
+            }
+            skill.insert("specializeLevel".into(), json!(3));
+            skill.insert("state".into(), json!(0));
+            skill.insert("completeUpgradeTime".into(), json!(-1));
+            VoucherEffect::Skill { char, template, skills }
+        }
+        Voucher::Elite => return None,
+    };
+    Some((inst_id, effect))
+}
+
+fn use_voucher(
+    state: &mut PlayerState, package: Option<&Package>, now: i64, inst: i64,
+    item_id: &str, item_inst_id: &str, voucher: Voucher,
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验证书")?;
+    let Some((key, effect)) = voucher_effect(state, package, now, inst, item_id, item_inst_id, voucher) else {
+        return Ok(GrowthOutcome::empty(inst));
+    };
+    dtnext_rules_core::item::Resource::Consumable(item_id, &key).debit(state, None, item_id, 1)?;
+    match effect {
+        VoucherEffect::Evolve(plan) => return plan.apply(state, package, now, inst),
+        VoucherEffect::Level { previous, level } => {
+            set_char_value(state, inst, "level", json!(level))?;
+            set_char_value(state, inst, "exp", json!(0))?;
+            record_char_growth(state, package, now, inst, CharGrowth::MaxLevelVoucher { previous })?;
+        }
+        VoucherEffect::Skill { char, template, skills } => {
+            dtnext_rules_core::character::set_profile_value(
+                state, inst, &char, template.as_deref(), "skills", Value::Array(skills),
+            )?;
+            dtnext_rules_core::mission::on_upgrade_specialization(state, package, 3)?;
+        }
+    }
+    Ok(GrowthOutcome::done(inst))
 }
 
 pub fn evolve_char_use_item(
@@ -694,36 +735,7 @@ pub fn evolve_char_use_item(
     item_inst_id: &str,
     now: i64,
 ) -> RuleResult<GrowthOutcome> {
-    let package = package.or_internal("内容包缺失，无法校验证书")?;
-    let Some((char, char_id, inst_id)) = prepare_voucher(
-        state,
-        package,
-        char_inst_id,
-        item_id,
-        VOUCHER_ELITE_II,
-        item_inst_id,
-        now,
-    )
-    else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let phase = char_i64(&char, "evolvePhase").unwrap_or(0);
-    if phase >= 2 {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
-    set_char_value(state, char_inst_id, "evolvePhase", json!(2))?;
-    set_char_value(state, char_inst_id, "level", json!(1))?;
-    set_char_value(state, char_inst_id, "exp", json!(0))?;
-    set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
-    reconcile_skills(state, package, char_inst_id, &char_id)?;
-    reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
-    record_char_growth(state, package, now, char_inst_id, CharGrowth::Evolve {
-        previous: phase,
-        phase: 2,
-        gold: None,
-    })?;
-    Ok(GrowthOutcome::done(char_inst_id))
+    use_voucher(state, package, now, char_inst_id, item_id, item_inst_id, Voucher::Elite)
 }
 
 pub fn upgrade_char_level_max_use_item(
@@ -734,34 +746,7 @@ pub fn upgrade_char_level_max_use_item(
     item_inst_id: &str,
     now: i64,
 ) -> RuleResult<GrowthOutcome> {
-    let package = package.or_internal("内容包缺失，无法校验证书")?;
-    let Some((char, char_id, inst_id)) = prepare_voucher(
-        state,
-        package,
-        char_inst_id,
-        item_id,
-        VOUCHER_LEVELMAX,
-        item_inst_id,
-        now,
-    )
-    else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
-    let Some(max_level) = phase_max_level(package, &char_id, phase) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    // 满级时客户端隐藏入口，重复请求也不能扣券。
-    if char_i64(&char, "level").unwrap_or(1) >= max_level {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
-    set_char_value(state, char_inst_id, "level", json!(max_level))?;
-    set_char_value(state, char_inst_id, "exp", json!(0))?;
-    record_char_growth(state, package, now, char_inst_id, CharGrowth::MaxLevelVoucher {
-        previous: char_i64(&char, "level").unwrap_or(1),
-    })?;
-    Ok(GrowthOutcome::done(char_inst_id))
+    use_voucher(state, package, now, char_inst_id, item_id, item_inst_id, Voucher::MaxLevel)
 }
 
 pub fn upgrade_specialized_skill_use_item(
@@ -773,56 +758,5 @@ pub fn upgrade_specialized_skill_use_item(
     item_inst_id: &str,
     now: i64,
 ) -> RuleResult<GrowthOutcome> {
-    let package = package.or_internal("内容包缺失，无法校验证书")?;
-    let Some((char, _char_id, inst_id)) = prepare_voucher(
-        state,
-        package,
-        char_inst_id,
-        item_id,
-        VOUCHER_SPECIALLEVELMAX,
-        item_inst_id,
-        now,
-    ) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let Some((_, template, profile)) = dtnext_rules_core::character::active_profile(&char) else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    let mut skills = profile.field_array("skills")
-        .cloned()
-        .unwrap_or_default();
-    if skill_index < 0 || skill_index as usize >= skills.len() {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    let Some(skill) = skills[skill_index as usize].as_object_mut() else {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    };
-    if skill.field_i64("unlock").unwrap_or(0) != 1 {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    if skill.field_i64("state").unwrap_or(0) != 0
-        || skill.field_i64("completeUpgradeTime").unwrap_or(-1) > 0
-    {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    if skill.field_i64("specializeLevel")
-        .unwrap_or(0)
-        >= 3
-    {
-        return Ok(GrowthOutcome::empty(char_inst_id));
-    }
-    skill.insert("specializeLevel".to_string(), json!(3));
-    skill.insert("state".to_string(), json!(0));
-    skill.insert("completeUpgradeTime".to_string(), json!(-1));
-    dtnext_rules_core::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
-    dtnext_rules_core::character::set_profile_value(
-        state,
-        char_inst_id,
-        &char,
-        template.as_deref(),
-        "skills",
-        Value::Array(skills.into_iter().collect()),
-    )?;
-    dtnext_rules_core::mission::on_upgrade_specialization(state, package, 3)?;
-    Ok(GrowthOutcome::done(char_inst_id))
+    use_voucher(state, package, now, char_inst_id, item_id, item_inst_id, Voucher::Specialize(skill_index))
 }

@@ -35,22 +35,11 @@ pub(crate) fn record_act24side_battle(
         return Ok(());
     }
     // 以开战时的期次计算活动战报，结算发生在关卡关闭边界之后仍算同一期。
-    let Some(activity) = pkg.record(ACTIVITY_TABLE, "BasicInfo", battle.id) else {
-        return Ok(());
-    };
-    let (Some(start), Some(end)) = (activity.i64("StartTime"), activity.i64("EndTime")) else {
-        return Ok(());
-    };
-    if !(start..=end).contains(&battle.started) {
+    if !crate::activities::shared::window::ActivityPeriod::Play.is_open(pkg, battle.id, battle.started) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, battle.id) else {
-        return Ok(());
-    };
-    if group_unlocked(state, &group) {
-        for mission in &missions {
-            update_mission(state, pkg, mission, Some(battle))?;
-        }
+    for meta in &unlocked_missions(state, pkg, battle.id) {
+        update_mission(state, pkg, meta, Some(battle))?;
     }
     Ok(())
 }
@@ -61,9 +50,7 @@ pub(crate) fn update_mission(
     meta: &MissionDef,
     battle: Option<&MissionBattle<'_>>,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let saved = saved_value(state, meta).max(0);

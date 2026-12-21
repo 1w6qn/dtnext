@@ -12,10 +12,6 @@ pub(super) fn operation(version: Version) -> u16 {
 }
 
 impl ShardWorker {
-    pub(super) fn refresh_vec_break(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_VEC_BREAK, vec_break::refresh)
-    }
-
     pub(super) fn vec_break_change_buff(
         &mut self,
         uid: &str,

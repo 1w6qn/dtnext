@@ -50,12 +50,10 @@ impl Constants {
             caps.push((key, cap));
         }
         caps.sort_unstable_by_key(|entry| entry.0);
-        if caps.is_empty()
-            || caps[0].0 != 0
-            || caps.windows(2).any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Err(RuleError::internal("回溯等级上限缺少基础档或含重复等级"));
-        }
+        RuleError::internal_if(
+            caps.is_empty() || caps[0].0 != 0 || caps.windows(2).any(|pair| pair[0].0 == pair[1].0),
+            "回溯等级上限缺少基础档或含重复等级",
+        )?;
         Ok(Self {
             initial,
             per_week,
@@ -222,9 +220,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
     let mut retro = object(partition(state, "retro")?, "retro")?;
-    if state.contains(&["dnExt"]) && state.object_len(&["dnExt"]).is_none() {
-        return Err(RuleError::internal("回溯存档结构损坏：dnExt"));
-    }
+    RuleError::internal_if(state.contains(&["dnExt"]) && state.object_len(&["dnExt"]).is_none(), "回溯存档结构损坏：dnExt")?;
     let original_marker = state.get(&["dnExt", "retro"]);
     let participated = state.get(&["dnExt", "act9d0", "participated"]);
     let mut marker = object(original_marker.clone(), "dnExt.retro")?;
@@ -243,9 +239,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Pl
             value.as_i64().or_internal("回溯周刷新锚非法")
         })
         .transpose()?;
-    if stored_week.is_some_and(|stored| stored > current_week) {
-        return Err(RuleError::bad_request("回溯刷新时间早于已记录的游戏周"));
-    }
+    RuleError::reject_if(stored_week.is_some_and(|stored| stored > current_week), "回溯刷新时间早于已记录的游戏周")?;
 
     let mut outcome = RetroRefresh {
         seeded: coin.is_none(),

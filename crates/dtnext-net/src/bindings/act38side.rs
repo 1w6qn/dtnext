@@ -11,45 +11,27 @@ use crate::server::bad_request;
 const FIREWORK_UPDATE: UpdatePolicy =
     UpdatePolicy::ordinary(OP_ACT38SIDE, "烟花筹委会内容包不可用");
 
-pub(crate) async fn get_info(
-    ctx: PostContext<'_>,
-    request: request::FireworkPuzzleGetInfoRequest,
-) -> PlayerResponse {
-    let command = GetInfo { activity_id: request.activity_id };
-    let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::get_info, encode_info);
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn complete_puzzle(
-    ctx: PostContext<'_>,
-    request: request::FireworkCompletePuzzleRequest,
-) -> PlayerResponse {
-    let Ok(solution) = serde_json::from_value(request.solution_list) else {
-        return bad_request();
-    };
-    let command = CompletePuzzle {
+crate::bindings::player_commands! {
+    get_info(request: request::FireworkPuzzleGetInfoRequest) =>
+        PlayerUpdate::new(FIREWORK_UPDATE, act38side::get_info, encode_info).bind(GetInfo { activity_id: request.activity_id });
+    complete_puzzle(request: request::FireworkCompletePuzzleRequest) prepare {
+        let Ok(solution) = serde_json::from_value(request.solution_list) else {
+            return bad_request();
+        };
+    } => PlayerUpdate::new(FIREWORK_UPDATE, act38side::complete_puzzle, encode_completed).bind(CompletePuzzle {
         activity_id: request.activity_id,
         puzzle_id: request.puzzle_id,
         solution,
-    };
-    let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::complete_puzzle, encode_completed);
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn use_hint(
-    ctx: PostContext<'_>,
-    request: request::FireworkUseHintRequest,
-) -> PlayerResponse {
-    let Ok(solution) = serde_json::from_value(request.solution_list) else {
-        return bad_request();
-    };
-    let command = UseHint {
+    });
+    use_hint(request: request::FireworkUseHintRequest) prepare {
+        let Ok(solution) = serde_json::from_value(request.solution_list) else {
+            return bad_request();
+        };
+    } => PlayerUpdate::new(FIREWORK_UPDATE, act38side::use_hint, encode_hint).bind(UseHint {
         activity_id: request.activity_id,
         puzzle_id: request.puzzle_id,
         solution,
-    };
-    let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::use_hint, encode_hint);
-    ctx.player().update(update, command).await
+    });
 }
 
 fn encode_info(info: PuzzleInfo, delta: &[u8]) -> serde_json::Result<Vec<u8>> {

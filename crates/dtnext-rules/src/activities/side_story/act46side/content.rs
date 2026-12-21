@@ -1,3 +1,4 @@
+use crate::activities::shared::content::identifiers as strings;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
 
@@ -129,16 +130,6 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
 
 fn integers(list: List<'_>) -> Option<Vec<i64>> {
     (0..list.len()).map(|index| list.i64(index)).collect()
-}
-
-fn strings(list: List<'_>) -> Option<Vec<String>> {
-    (0..list.len())
-        .map(|index| {
-            list.str(index)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-        })
-        .collect()
 }
 
 fn invalid_content(id: &str) -> RuleError {

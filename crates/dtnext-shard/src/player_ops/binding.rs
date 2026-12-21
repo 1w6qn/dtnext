@@ -72,6 +72,31 @@ macro_rules! player_operation {
     (@output $output:ty) => { $output };
 }
 
+macro_rules! activity_operation {
+    ($name:ident $fields:tt [$operation:ident, $missing:literal]
+        |$player:ident, $package:ident, $uid:ident, $now:ident| $body:block
+    ) => {
+        player_operation! {
+            $name $fields [Ordinary] |worker, $uid, $now|
+                worker.commit_package_request(
+                    $uid, $now, $crate::persist::$operation, $missing,
+                    |$player, $package| $body,
+                )
+        }
+    };
+    (impl $command:ty [$operation:ident, $missing:literal]
+        |$player:ident, $package:ident, $uid:ident, $now:ident, $value:ident| $body:block
+    ) => {
+        player_operation! {
+            impl $command [Ordinary] |worker, $uid, $now, $value|
+                worker.commit_package_request(
+                    $uid, $now, $crate::persist::$operation, $missing,
+                    |$player, $package| $body,
+                )
+        }
+    };
+}
+
 // 同一枚举的各变体共享周期和投递策略，字段声明同时用于分发解构。
 macro_rules! player_commands {
     ($command:ident [$periods:ident] |$worker:ident, $uid:ident, $now:ident|

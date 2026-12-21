@@ -19,9 +19,7 @@ fn available<'a>(
     id: &str,
 ) -> RuleResult<Record<'a>> {
     let detail = detail(package, id).or_bad_request("未知的旧故事集活动")?;
-    if !super::reward_open(package, id, now) || !super::entered(state) {
-        return Err(RuleError::bad_request("旧故事集尚未解锁或领奖期已结束"));
-    }
+    RuleError::reject_if(!super::reward_open(package, id, now) || !super::entered(state), "旧故事集尚未解锁或领奖期已结束")?;
     Ok(detail)
 }
 

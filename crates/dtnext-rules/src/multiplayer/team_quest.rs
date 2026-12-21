@@ -355,13 +355,10 @@ pub fn claim(
     let milestone = object(&mut value)?;
     let points = milestone.field_i64("point").unwrap_or(0);
     if let Some(id) = milestone_id {
-        if !content
-            .milestones
-            .iter()
-            .any(|row| row.id == id && points >= row.need_point_cnt)
-        {
-            return Err(RuleError::bad_request("共竞目标里程碑不存在或积分不足"));
-        }
+        RuleError::reject_if(
+            !content.milestones.iter().any(|row| row.id == id && points >= row.need_point_cnt),
+            "共竞目标里程碑不存在或积分不足",
+        )?;
     }
     let got = milestone.entry("got").or_insert(json!([]));
     let got = got.as_array_mut().or_internal("共竞目标里程碑领取记录无效")?;

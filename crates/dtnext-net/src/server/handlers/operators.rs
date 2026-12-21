@@ -19,37 +19,20 @@ crate::bindings::player_commands! {
         player_ops::operators::SetCharVoiceLan { char_list, voice_lan });
     batch_set_char_voice_lan(request::BatchSetCharVoiceLanRequest =>
         player_ops::operators::BatchSetCharVoiceLan { voice_lan });
-}
-
-pub(crate) async fn change_mark_star(
-    ctx: PostContext<'_>,
-    req: request::ChangeMarkStarRequest,
-) -> PlayerResponse {
-    let serde_json::Value::Object(marks) = req.set else {
-        return bad_request();
+    change_mark_star(req: request::ChangeMarkStarRequest) prepare {
+        let serde_json::Value::Object(marks) = req.set else {
+            return bad_request();
+        };
+    } => player_ops::operators::ChangeMarkStar { marks };
+    upgrade_char(req: request::UpgradeCharRequest) prepare {
+        let exp_mats = match aggregate_exp_materials(&req.exp_mats) {
+            Some(mats) => mats,
+            None => return bad_request(),
+        };
+    } => player_ops::operators::UpgradeChar {
+        char_inst_id: req.char_inst_id,
+        exp_mats,
     };
-    ctx.player()
-        .execute(player_ops::operators::ChangeMarkStar { marks })
-        .await
-}
-
-pub(crate) async fn upgrade_char(
-    ctx: PostContext<'_>,
-    req: request::UpgradeCharRequest,
-) -> PlayerResponse {
-    let exp_mats = match aggregate_exp_materials(&req.exp_mats) {
-        Some(mats) => mats,
-        None => return bad_request(),
-    };
-    ctx.player()
-        .execute(player_ops::operators::UpgradeChar {
-            char_inst_id: req.char_inst_id,
-            exp_mats,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     evolve_char(request::EvolveCharRequest => player_ops::operators::EvolveChar { char_inst_id, dest_evolve_phase });
     evolve_char_use_item(req: request::EvolveCharUseItemRequest) =>
         player_ops::operators::EvolveCharUseItem {

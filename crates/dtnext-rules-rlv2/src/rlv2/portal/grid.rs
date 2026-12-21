@@ -12,6 +12,7 @@ use crate::rlv2::map::rogue6::{
 };
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::common::{self, RunState};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod dynamics;
@@ -555,7 +556,7 @@ pub(in crate::rlv2) fn enter(
     zone_key: i64,
     now: i64,
 ) -> RuleResult {
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
+    if current["game"]["theme"].as_str() != Some("rogue_6") {
         return Err(RuleError::bad_request("黑潭仅适用于 rogue_6"));
     }
     let (zone_id, family) = resolve_target(detail, choice).or_bad_request("该选项不是黑潭入口")?;
@@ -564,9 +565,7 @@ pub(in crate::rlv2) fn enter(
     let module_key = zone_id.clone();
     let grid = current.pointer("/module/gridZone").or_bad_request("当前对局没有网格区域模块")?;
     if grid.field_object("zones").is_none()
-        || current
-            .pointer("/map/zones")
-            .and_then(Value::as_object)
+        || current["map"]["zones"].as_object()
             .is_none()
     {
         return Err(RuleError::bad_request("当前网格区域数据无效"));
@@ -674,7 +673,7 @@ pub(in crate::rlv2) fn complete_domain_node(
     current: &Value,
     player: &mut Value,
 ) -> RuleResult {
-    let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+    let zone = player["cursor"]["zone"].i64_or_zero();
     let Some(var) = variation(current, zone) else { return Ok(()) };
     let Some(node) = player.pointer("/cursor/position").and_then(node_index) else { return Ok(()) };
     let (zone, node) = (zone.to_string(), node.to_string());
@@ -885,9 +884,7 @@ fn node_index(position: &Value) -> Option<i64> {
 }
 
 fn node_kind(map_node: &Value, grid_node: &Value) -> Option<i64> {
-    grid_node
-        .pointer("/content/kind")
-        .and_then(Value::as_i64)
+    grid_node["content"]["kind"].as_i64()
         .or_else(|| map_node.field_i64("type"))
 }
 
@@ -1060,27 +1057,22 @@ fn prepare_route(
     if player.field_str("state") != Some("WAIT_MOVE") || has_pending(player) {
         return Err(RuleError::bad_request("当前不处于网格移动状态"));
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
+    if current["game"]["theme"].as_str() != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
     RuleError::reject_if(scrap::overloaded(current), "零件箱超载，无法移动")?;
-    let zone = player
-        .pointer("/cursor/zone")
-        .and_then(Value::as_i64).filter(|zone| *zone > 0).or_bad_request("当前区域无效")?;
+    let zone = player["cursor"]["zone"].as_i64().filter(|zone| *zone > 0).or_bad_request("当前区域无效")?;
     let position = player.pointer("/cursor/position").or_bad_request("当前网格位置无效")?;
     let origin = node_index(position).or_bad_request("当前网格位置无效")?
         .to_string();
-    let zones = current
-        .pointer("/map/zones").and_then(Value::as_object).or_bad_request("当前网格地图不存在")?;
+    let zones = current["map"]["zones"].as_object().or_bad_request("当前网格地图不存在")?;
     let map_key = zone.to_string();
     let zone_map = zones.get(&map_key).or_bad_request("当前网格地图不存在")?;
     let module_key = zone_map["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let module_zone = current
         .pointer(&format!("/module/gridZone/zones/{module_key}")).or_bad_request("当前网格节点状态不存在")?;
-    let grid_nodes = module_zone
-        .pointer("/nodes").and_then(Value::as_object).or_bad_request("当前网格节点状态无效")?;
-    let map_nodes = zone_map
-        .pointer("/nodes").and_then(Value::as_object).or_bad_request("当前网格地图节点无效")?;
+    let grid_nodes = module_zone["nodes"].as_object().or_bad_request("当前网格节点状态无效")?;
+    let map_nodes = zone_map["nodes"].as_object().or_bad_request("当前网格地图节点无效")?;
     let occupied = dynamics::bandits(state, &map_key);
     if !map_nodes
         .get(&origin)
@@ -1147,15 +1139,11 @@ fn prepare_route(
     {
         None
     } else {
-        grid_node
-            .pointer("/content/savage/stageId")
-            .and_then(Value::as_str)
+        grid_node["content"]["savage"]["stageId"].as_str()
             .or_else(|| map_node.field_str("stage"))
             .map(str::to_owned)
     };
-    let remaining_ap = current
-        .pointer("/module/gridZone/stepRemain")
-        .and_then(Value::as_i64).filter(|ap| cost >= 0 && *ap >= cost).or_bad_request("网格行动力不足")?
+    let remaining_ap = current["module"]["gridZone"]["stepRemain"].as_i64().filter(|ap| cost >= 0 && *ap >= cost).or_bad_request("网格行动力不足")?
         - cost;
     Ok(MovePlan {
         route,
@@ -1308,7 +1296,7 @@ struct TemporaryEdge {
 }
 
 fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> RuleResult<TemporaryEdge> {
-    let mut map = state.get(&["rlv2", "current", "map"]).or_bad_request("当前地图缺失")?;
+    let mut map = state.run_part("map").or_bad_request("当前地图缺失")?;
     let nodes = map
         .pointer_mut(&format!("/zones/{}/nodes", plan.map_key))
         .and_then(Value::as_object_mut).or_bad_request("当前网格地图节点无效")?;
@@ -1332,7 +1320,7 @@ fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> RuleResult
     let original = from.get("next").cloned().unwrap_or_else(|| json!([]));
     // 此边只供通用终点处理读取，实际移动已在计划里校验过。
     from["next"] = json!([plan.destination]);
-    state.set_value(&["rlv2", "current", "map"], map)?;
+    state.save_part("map", map)?;
     Ok(TemporaryEdge {
         next: original,
         covered_stage,
@@ -1627,11 +1615,11 @@ fn finish_grid_route(
     pushes.push(push::node_change(changed));
     crate::rlv2::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
-    state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
-    state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("map", current["map"].take())?;
+    state.save_part("module", current["module"].take())?;
+    state.save_part("player", player)?;
     if let Some(inventory) = current.get_mut("inventory") {
-        state.set_value(&["rlv2", "current", "inventory"], inventory.take())?;
+        state.save_part("inventory", inventory.take())?;
     }
     Ok(pushes)
 }
@@ -1643,9 +1631,7 @@ pub(in crate::rlv2) fn leave_if_exhausted(
     player: &mut Value,
     zone: i64,
 ) -> RuleResult<bool> {
-    if current
-        .pointer("/module/gridZone/stepRemain")
-        .and_then(Value::as_i64)
+    if current["module"]["gridZone"]["stepRemain"].as_i64()
         == Some(0)
         && !has_pending(player)
     {
@@ -1840,10 +1826,10 @@ fn reopen_current_merchant(
     }));
     player["pending"] = Value::Array(pending);
     player["state"] = json!("PENDING");
-    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("module", current["module"].take())?;
+    candidate.save_part("player", player)?;
     if let Some(inventory) = current.get_mut("inventory") {
-        candidate.set_value(&["rlv2", "current", "inventory"], inventory.take())?;
+        candidate.save_part("inventory", inventory.take())?;
     }
     pushes.push(push::node_arrive(kind));
     *state = candidate;
@@ -1873,19 +1859,16 @@ pub(crate) fn move_and_battle_start(
 }
 
 pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<Value>> {
-    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut current = common::require_current(state)?;
     let mut player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
+    if current["game"]["theme"].as_str() != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
     if player.field_str("state") != Some("WAIT_MOVE") || has_pending(&player) {
         return Err(RuleError::bad_request("当前不能消耗网格空步"));
     }
     RuleError::reject_if(scrap::overloaded(&current), "零件箱超载，无法消耗网格空步")?;
-    let remain = current
-        .pointer("/module/gridZone/stepRemain")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let remain = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
     RuleError::reject_if(remain <= 0, "网格行动力不足")?;
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
     let mut candidate = state.fork();
@@ -1894,23 +1877,21 @@ pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResul
     let mut pushes = Vec::new();
     if crate::rlv2::blackstream_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
-        candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
-        candidate.set_value(&["rlv2", "current", "player"], player)?;
+        candidate.save_part("map", current["map"].take())?;
+        candidate.save_part("player", player)?;
     }
-    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    candidate.save_part("module", current["module"].take())?;
     *state = candidate;
     Ok(pushes)
 }
 
 pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<Value>> {
-    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut current = common::require_current(state)?;
     let player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
+    if current["game"]["theme"].as_str() != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
-    if current
-        .pointer("/module/gridZone/needConfirmStepZero")
-        .and_then(Value::as_bool)
+    if current["module"]["gridZone"]["needConfirmStepZero"].as_bool()
         != Some(true)
     {
         return Ok(Vec::new());
@@ -1926,10 +1907,10 @@ pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     let mut pushes = Vec::new();
     if crate::rlv2::blackstream_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
-        candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+        candidate.save_part("map", current["map"].take())?;
     }
-    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("module", current["module"].take())?;
+    candidate.save_part("player", player)?;
     *state = candidate;
     Ok(pushes)
 }

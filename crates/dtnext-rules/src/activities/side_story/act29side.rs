@@ -16,9 +16,9 @@ use content::{Activity, FAVOR, InvestigationKind, TYPE};
 
 pub(crate) use content::{ORIGINAL, RERUN, active_id};
 pub use drops::stage_belongs;
+pub(in crate::activities) use drops::STAGES;
 pub(crate) use drops::{
-    RETRO, adjust_stage_drops, favor_bonus, grant_activity_item, player_stage_open, retro_stage,
-    seed_stage_entries, stage_open,
+    RETRO, adjust_stage_drops, favor_bonus, grant_activity_item, seed_stage_entries,
 };
 
 pub(crate) const MEDAL_FORMS: &str = "Act29SideSyncthesizeMelody";

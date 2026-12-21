@@ -13,20 +13,15 @@ crate::bindings::player_commands! {
         };
     choose_pool_up(request::ChoosePoolUpRequest => player_ops::gacha::GachaChoosePoolUp { pool_id, choose_char });
     get_free_char(request::GetFreeCharRequest => player_ops::gacha::GachaFreeChar { pool_id });
-}
-
-pub(crate) async fn ten_advanced_gacha(
-    ctx: PostContext<'_>,
-    req: request::TenAdvancedGachaRequest,
-) -> PlayerResponse {
-    let Some(item_list) = ticket_items(req.item_list) else {
-        return crate::server::bad_request();
-    };
-    ctx.player().execute(player_ops::gacha::GachaTenAdvanced {
+    ten_advanced_gacha(req: request::TenAdvancedGachaRequest) prepare {
+        let Some(item_list) = ticket_items(req.item_list) else {
+            return crate::server::bad_request();
+        };
+    } => player_ops::gacha::GachaTenAdvanced {
         pool_id: req.pool_id,
         use_tkt: req.use_tkt,
         item_list,
-    }).await
+    };
 }
 
 fn ticket_items(value: serde_json::Value) -> Option<Vec<(String, i64)>> {

@@ -63,9 +63,7 @@ pub(crate) fn grant_bundles(
                 grant_gallery_item(state, Some(package), now, &reward)?;
             }
             _ => {
-                if !grant_reward(state, Some(package), now, &reward)? {
-                    return Err(RuleError::internal("形艺奖励未实际发放"));
-                }
+                RuleError::internal_if(!grant_reward(state, Some(package), now, &reward)?, "形艺奖励未实际发放")?;
             }
         }
         dtnext_rules_core::reward::merge_item(
@@ -107,9 +105,7 @@ fn grant_gallery_item(
             }
         }
         "STICKER" => {
-            if item_definition(package, "STICKER", &reward.id).is_none() {
-                return Err(RuleError::internal("形艺收藏贴配置无效"));
-            }
+            RuleError::internal_if(item_definition(package, "STICKER", &reward.id).is_none(), "形艺收藏贴配置无效")?;
             if draft.get(&["gallery", "stickerMap", &reward.id]).is_none() {
                 draft.set_i64(&["gallery", "stickerMap", &reward.id], now)?;
             }

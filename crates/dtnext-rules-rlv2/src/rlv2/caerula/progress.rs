@@ -348,10 +348,7 @@ pub(crate) fn settle(
     };
     let mode = current["game"]["mode"].str_or_empty();
     let grade = current["game"]["modeGrade"].i64_or_zero();
-    let zone = current
-        .pointer("/player/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero();
     if matches!(mode, "EASY" | "NORMAL") && zone > 0 {
         let zone = if zone == 7 {
             crate::ext::ext_get(state, &["rlv2", "portal", "hidden", "7"])
@@ -461,13 +458,9 @@ fn settle_bands(
         return Ok(());
     }
     let band = &mut outer["collect"]["band"];
-    let hp = brief
-        .pointer("/endProperty/hp")
-        .and_then(Value::as_i64)
+    let hp = brief["endProperty"]["hp"].as_i64()
         .or_else(|| {
-            current
-                .pointer("/player/property/hp/current")
-                .and_then(Value::as_i64)
+            current["player"]["property"]["hp"]["current"].as_i64()
         })
         .unwrap_or(0);
     open(band, 4, hp >= 10);

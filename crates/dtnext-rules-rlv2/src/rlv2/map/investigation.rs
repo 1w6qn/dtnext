@@ -112,7 +112,7 @@ pub(in crate::rlv2) fn generate_investigation(
     let seed = fnv1a(seed, &format!("map|investigation|{id}|{floor}"));
     let layout = columns(id, floor, seed, rules);
     let heights = layout.iter().map(|&(_, height)| height).collect();
-    let mut grid = Grid::new(seed, &floor.to_string(), floor, floor, heights, None);
+    let mut grid = Grid::new(seed, floor, heights);
     for (x, &(slot, height)) in layout.iter().enumerate() {
         for y in 0..height {
             let key = format!("investigation|{x}|{y}");
@@ -146,13 +146,9 @@ pub(in crate::rlv2) fn generate_investigation(
             if x + 1 == layout.len() {
                 grid.set_zone_end(x, y);
             }
-            if x == 0 {
-                grid.set_visibility(x, y, 0);
-            } else {
-                grid.mask_node(x, y, hidden_kind_of(ty));
-            }
         }
     }
+    grid.mask_sami();
     let vertical = match id {
         7 => Vertical::None,
         10 => Vertical::ChanceFrom(1, 0.5),

@@ -9,30 +9,14 @@ use super::{
     retro_unlocked, stage_belongs, stage_clear, sync_map, task_path,
 };
 
-pub(super) const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: "act21side_",
     zone_prefixes: [RERUN, ORIGINAL],
     retro: Archive::Activity(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: |state| stage_clear(state, ENTRY_STAGE),
+    allowed: |state, _, archived| !archived || retro_unlocked(state),
 };
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(id)
-        || (stage_clear(state, ENTRY_STAGE)
-            && (!retro_stage(package, id, now) || retro_unlocked(state)))
-}
 
 pub(super) fn seed_stage_entries(
     state: &mut PlayerState,
@@ -48,7 +32,7 @@ pub(super) fn seed_stage_entries(
         package,
         now,
         ["act21side_st01", "act21side_ex01", "act21side_s01"],
-        |_, id| stage_open(package, id, now) == Some(true),
+        |_, id| STAGES.open(package, id, now) == Some(true),
     )
 }
 
@@ -65,7 +49,7 @@ pub(crate) fn escort_task(
     id: &str,
     now: i64,
 ) -> RuleResult<Option<String>> {
-    let mode = if retro_stage(package, id, now) {
+    let mode = if STAGES.is_retro(package, id, now) {
         Some(RETRO)
     } else {
         edition_at(package, now, false)
@@ -116,7 +100,7 @@ pub(crate) fn complete_escort(
     if !meets_objective(id, rank, stats) {
         return Ok(());
     }
-    let mode = if retro_stage(package, id, started_at) {
+    let mode = if STAGES.is_retro(package, id, started_at) {
         RETRO
     } else {
         edition_at(package, started_at, false).or_internal("护卫战斗缺少开战期次")?

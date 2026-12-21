@@ -1,4 +1,4 @@
-use super::{battle, economy, flag, Action, Context};
+use super::{battle, economy, flag, list, number, Action, Context};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use std::sync::LazyLock;
@@ -206,7 +206,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
         )?;
         ctx.save["base"] = MAIN_LAYOUT["base"].clone();
         ctx.save["quest"] = MAIN_LAYOUT["quest"].clone();
-        ctx.initial_completed_lines = Some(&MAIN_LAYOUT["quest"]["complete"]);
+        ctx.mode.initial_completed_lines = Some(&MAIN_LAYOUT["quest"]["complete"]);
         ctx.save["buff"]["rune"] = MAIN_LAYOUT["buff"].clone();
         ctx.save["challenge"]["unlock"] = MAIN_LAYOUT["challengeUnlock"].clone();
         for key in ["drink", "extraDrink"] {
@@ -717,10 +717,6 @@ fn ensure_active(ctx: &Context<'_>) -> Result<()> {
         "sandbox battle is in progress"
     );
     Ok(())
-}
-
-fn number(value: &Value) -> i64 {
-    value.i64_or_zero()
 }
 
 fn zone_push(topic: &str, zone: &str) -> Value {

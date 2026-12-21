@@ -1,3 +1,4 @@
+use super::shared::content::Schedule;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::BattleMissionCtx;
 use dtnext_rules_core::report::{decrypt_battle_data, report_fields};
@@ -12,6 +13,29 @@ pub mod act9d0;
 pub mod act_dp;
 pub mod mainline_clue;
 pub mod mainss;
+
+#[derive(Clone, Copy)]
+struct BattleActivity<'a> {
+    id: &'a str,
+    detail: Record<'a>,
+    schedule: Schedule,
+}
+
+fn battle_activities<'a>(
+    package: &'a Package,
+    field: &'static str,
+    schedule: impl Fn(&str) -> Option<Schedule> + 'a,
+) -> impl Iterator<Item = BattleActivity<'a>> + 'a {
+    let details = super::shared::tables::detail_list(package, field);
+    dtnext_data::record::rows(details).filter_map(move |row| {
+        let id = row.str("Key")?;
+        Some(BattleActivity {
+            id,
+            schedule: schedule(id)?,
+            detail: row.table("Value")?,
+        })
+    })
+}
 
 fn matching_report(data: &str, login_time: i64, battle_id: &str, stage_id: &str) -> Option<Value> {
     let report = decrypt_battle_data(data, login_time).ok()?;

@@ -1,9 +1,9 @@
 mod social;
 
 use crate::activities::response_field;
-use crate::player_ops::side_story::{Act20SideCommand, Act20SideScope};
+use super::{Act20SideCommand, Act20SideScope};
 use crate::reply::required_i64;
-use crate::{ShardError, ShardResult, ShardWorker, persist, response};
+use crate::{ShardError, persist, response};
 use dtnext_rules::act20side;
 use serde_json::Value;
 
@@ -14,23 +14,16 @@ enum Reply {
     Finish { retro: bool },
 }
 
-impl ShardWorker {
-    pub(crate) fn refresh_act20side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_ACT20SIDE, act20side::refresh)
-    }
-
-    pub(crate) fn act20side_command(
-        &mut self,
-        uid: &str,
-        now: i64,
-        mut command: Act20SideCommand,
-    ) -> ShardResult {
-        if self.store.is_none() {
+player_operation! {
+    impl Act20SideCommand [Ordinary]
+    |worker, uid, now, mut_command| {
+        let mut command = mut_command;
+        if worker.store.is_none() {
             if let Act20SideCommand::Judge { candidates, .. } = &mut command {
                 candidates.clear();
             }
         }
-        self.commit_package_request(uid, now, persist::OP_ACT20SIDE, "理想城内容包不可用", |player, package| {
+        worker.commit_package_request(uid, now, persist::OP_ACT20SIDE, "理想城内容包不可用", |player, package| {
             let reply = match &command {
                 Act20SideCommand::BattleCar { .. } => Reply::Delta(response::act20side_battle_car_body),
                 Act20SideCommand::ExhibitionCar { .. } => Reply::Delta(response::act20side_exhibition_car_body),

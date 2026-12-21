@@ -27,24 +27,14 @@ crate::bindings::player_commands! {
         BuildingCommand::SettleRecycleRoom {
             room_slot_ids: req.room_slot_id_list,
         };
-}
-
-pub(crate) async fn boost_recycle_room(
-    ctx: PostContext<'_>,
-    req: request::BuildingBoostRecycleRequest,
-) -> PlayerResponse {
-    let Some(costs) = parse_recycle_cost_items(&req.cost_item_list) else {
-        return bad_request();
+    boost_recycle_room(req: request::BuildingBoostRecycleRequest) prepare {
+        let Some(costs) = parse_recycle_cost_items(&req.cost_item_list) else {
+            return bad_request();
+        };
+    } => BuildingCommand::BoostRecycleRoom {
+        room_slot_id: req.room_slot_id,
+        costs,
     };
-    ctx.player()
-        .execute(BuildingCommand::BoostRecycleRoom {
-            room_slot_id: req.room_slot_id,
-            costs,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     settle_sale(req: request::BuildingSettleSaleRequest) => BuildingCommand::SettleSale {
         room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
     };
@@ -73,59 +63,32 @@ crate::bindings::player_commands! {
     set_building_assist(request::BuildingSetAssistRequest =>
         player_ops::building::SetBuildingAssist { slot_type, char_inst_id });
     buy_labor(request::BuildingBuyLaborRequest => player_ops::building::BuyLabor { buy_count, cost_ap });
-}
-
-pub(crate) async fn set_private_dorm_owner(
-    ctx: PostContext<'_>,
-    req: request::BuildingPayloadSetPrivateDormOwnerRequest,
-) -> PlayerResponse {
-    // 客户端存在 charInstId 和 charInsId 两种拼写。
-    let char_inst_id = req.char_inst_id.or(req.char_ins_id);
-    ctx.player()
-        .execute(player_ops::building::SetPrivateDormOwner {
-            slot_id: req.slot_id,
-            char_inst_id,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
+    set_private_dorm_owner(req: request::BuildingPayloadSetPrivateDormOwnerRequest) prepare {
+        // 客户端存在 charInstId 和 charInsId 两种拼写。
+        let char_inst_id = req.char_inst_id.or(req.char_ins_id);
+    } => player_ops::building::SetPrivateDormOwner {
+        slot_id: req.slot_id,
+        char_inst_id,
+    };
     clean_room_slot(request::BuildingCleanRoomRequest => player_ops::building::CleanRoomSlot { room_slot_id });
     get_daily_clue(_: request::BuildingMeetingClueGetDailyClueRequest) =>
         player_ops::building::Clue { op: ClueOp::Daily };
-}
-
-pub(crate) async fn receive_clue_to_stock(
-    ctx: PostContext<'_>,
-    req: request::BuildingMeetingClueReceiveClueToStockRequest,
-) -> PlayerResponse {
-    // 旧客户端可能用单个 id 代替 clues 列表。
-    let mut clue_ids = req.clues.unwrap_or_default();
-    if clue_ids.is_empty() {
-        if let Some(id) = req.id {
-            clue_ids.push(id);
+    receive_clue_to_stock(req: request::BuildingMeetingClueReceiveClueToStockRequest) prepare {
+        // 旧客户端可能用单个 id 代替 clues 列表。
+        let mut clue_ids = req.clues.unwrap_or_default();
+        if clue_ids.is_empty() {
+            if let Some(id) = req.id {
+                clue_ids.push(id);
+            }
         }
-    }
-    ctx.player()
-        .execute(player_ops::building::Clue {
-            op: ClueOp::Receive { clue_ids },
-        })
-        .await
-}
-
-pub(crate) async fn put_clue_to_the_board(
-    ctx: PostContext<'_>,
-    req: request::BuildingMeetingCluePutClueToTheBoardRequest,
-) -> PlayerResponse {
-    let op = ClueOp::PutBoard {
-        clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+    } => player_ops::building::Clue {
+        op: ClueOp::Receive { clue_ids },
     };
-    ctx.player()
-        .execute(player_ops::building::Clue { op })
-        .await
-}
-
-crate::bindings::player_commands! {
+    put_clue_to_the_board(req: request::BuildingMeetingCluePutClueToTheBoardRequest) prepare {
+        let op = ClueOp::PutBoard {
+            clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+        };
+    } => player_ops::building::Clue { op };
     put_clue_to_the_board_auto(_: request::BuildingMeetingClueAutoEquipCluesRequest) =>
         player_ops::building::Clue {
             op: ClueOp::PutBoardAuto,
@@ -134,33 +97,16 @@ crate::bindings::player_commands! {
         player_ops::building::Clue {
             op: ClueOp::TakeBoard { ty: req.ty },
         };
-}
-
-pub(crate) async fn delete_own_clue(
-    ctx: PostContext<'_>,
-    req: request::BuildingMeetingClueDeleteOwnClueRequest,
-) -> PlayerResponse {
-    let op = ClueOp::DeleteOwn {
-        clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-    };
-    ctx.player()
-        .execute(player_ops::building::Clue { op })
-        .await
-}
-
-pub(crate) async fn delete_receive_clue(
-    ctx: PostContext<'_>,
-    req: request::BuildingMeetingClueDeleteReceiveClueRequest,
-) -> PlayerResponse {
-    let op = ClueOp::DeleteReceive {
-        clue_id: req.clue_id.or(req.id).unwrap_or_default(),
-    };
-    ctx.player()
-        .execute(player_ops::building::Clue { op })
-        .await
-}
-
-crate::bindings::player_commands! {
+    delete_own_clue(req: request::BuildingMeetingClueDeleteOwnClueRequest) prepare {
+        let op = ClueOp::DeleteOwn {
+            clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+        };
+    } => player_ops::building::Clue { op };
+    delete_receive_clue(req: request::BuildingMeetingClueDeleteReceiveClueRequest) prepare {
+        let op = ClueOp::DeleteReceive {
+            clue_id: req.clue_id.or(req.id).unwrap_or_default(),
+        };
+    } => player_ops::building::Clue { op };
     get_clue_box(_: request::BuildingGetClueBoxRequest) =>
         player_ops::building::Clue { op: ClueOp::Box };
     get_meetingroom_reward(_: request::BuildingGetMeetingroomRewardRequest) =>
@@ -184,22 +130,12 @@ crate::bindings::player_commands! {
         player_ops::building::UpgradeDiyLevel {};
     workshop_decomposition(request::BuildingWorkshopDecompositionRequest =>
         player_ops::building::WorkshopDecomposition { furni_id, times });
-}
-
-pub(crate) async fn change_preset_name(
-    ctx: PostContext<'_>,
-    req: request::BuildingDIYRenamePresetSolutionRequest,
-) -> PlayerResponse {
-    let slot_id = req
-        .slot_id
-        .or_else(|| req.solution_id.map(|value| value.to_string()));
-    let name = req.name.or(req.preset_name);
-    ctx.player()
-        .execute(player_ops::building::ChangePresetName { slot_id, name })
-        .await
-}
-
-crate::bindings::player_commands! {
+    change_preset_name(req: request::BuildingDIYRenamePresetSolutionRequest) prepare {
+        let slot_id = req
+            .slot_id
+            .or_else(|| req.solution_id.map(|value| value.to_string()));
+        let name = req.name.or(req.preset_name);
+    } => player_ops::building::ChangePresetName { slot_id, name };
     save_diy_preset_solution(req: request::BuildingDIYSavePresetSolutionRequest) =>
         player_ops::building::SaveDiyPresetSolution {
             payload: serde_json::json!({
@@ -212,27 +148,17 @@ crate::bindings::player_commands! {
         };
     change_diy_solution(request::BuildingDIYChangeDIYSolutionRequest =>
         player_ops::building::ChangeDiySolution { room_slot_id, solution });
-}
-
-pub(crate) async fn edit_lock_queue(
-    ctx: PostContext<'_>,
-    req: request::BuildingSaveDormLockRequest,
-) -> PlayerResponse {
-    let lock_pos = if req.lock_pos.is_null() {
-        None
-    } else {
-        Some(req.lock_pos)
+    edit_lock_queue(req: request::BuildingSaveDormLockRequest) prepare {
+        let lock_pos = if req.lock_pos.is_null() {
+            None
+        } else {
+            Some(req.lock_pos)
+        };
+    } => player_ops::building::EditLockQueue {
+        lock_pos,
+        slot_id: req.slot_id,
+        locked: req.locked,
     };
-    ctx.player()
-        .execute(player_ops::building::EditLockQueue {
-            lock_pos,
-            slot_id: req.slot_id,
-            locked: req.locked,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     upgrade_specialization(request::UpgradeSpecializationRequest =>
         player_ops::building::UpgradeSpecialization { char_inst_id, skill_index, target_level });
     complete_upgrade_specialization(_: request::CompleteUpgradeSpecializationRequest) =>

@@ -190,9 +190,7 @@ fn validate_assist_options(
     if skill_index >= 0 {
         let skill = profile.field_array("skills")
             .and_then(|skills| skills.get(skill_index as usize));
-        if !skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)) {
-            return Err(RuleError::bad_request("助战技能不存在或尚未解锁"));
-        }
+        RuleError::reject_if(!skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)), "助战技能不存在或尚未解锁")?;
         let definition = if template == char_id {
             package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         } else {
@@ -217,14 +215,10 @@ fn validate_assist_options(
     }
     if let Some(equip_id) = slot_string(options, "currentEquip")? {
         let equip = profile.get("equip").and_then(|equips| equips.get(equip_id));
-        if !equip.is_some_and(|equip| equip.field_i64("locked") == Some(0)) {
-            return Err(RuleError::bad_request("助战模组未拥有或尚未解锁"));
-        }
+        RuleError::reject_if(!equip.is_some_and(|equip| equip.field_i64("locked") == Some(0)), "助战模组未拥有或尚未解锁")?;
         let equip = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).or_bad_request("助战模组不存在")?;
         let equip_template = equip.nonempty_str("TmplId").unwrap_or(char_id);
-        if equip.str("CharId") != Some(char_id) || equip_template != template {
-            return Err(RuleError::bad_request("助战模组不属于所选干员职业"));
-        }
+        RuleError::reject_if(equip.str("CharId") != Some(char_id) || equip_template != template, "助战模组不属于所选干员职业")?;
     }
     Ok(())
 }

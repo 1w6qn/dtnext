@@ -19,14 +19,8 @@ pub(crate) fn refresh(
     if activity_id != ACTIVITY_ID || !claim_open(state, pkg, now) {
         return Ok(0);
     }
-    let Some((group, missions)) = activity_missions(pkg, ACTIVITY_ID) else {
-        return Ok(0);
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(0);
-    }
     let mut touched = 0;
-    for meta in &missions {
+    for meta in &unlocked_missions(state, pkg, ACTIVITY_ID) {
         if meta.template == REWARD_TEMPLATE && param_at(meta, 1) != topic_id {
             continue;
         }
@@ -42,24 +36,12 @@ pub(crate) fn refresh_mission(
     pkg: &Package,
     meta: &MissionDef,
 ) -> RuleResult<Option<bool>> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(None);
     }
     let (target, value) = match (meta.template.as_str(), param_at(meta, 0)) {
         ("CompleteAnyStage", "0") => (1, stage_progress(state, meta)),
-        ("CompleteStageAct", "0") => {
-            // 首开关卡独占这些 ID，通关次数包含代理连战中的每场成功结算。
-            let count = param_at(meta, 1)
-                .split('^')
-                .filter_map(|stage| {
-                    stage_cleared(state, stage)
-                        .then(|| stage_complete_times(state, stage).max(0))
-                })
-                .fold(0_i64, i64::saturating_add);
-            (target_of(meta), count)
-        }
+        ("CompleteStageAct", "0") => (target_of(meta), stage_completions(state, meta)),
         (REWARD_TEMPLATE, "0") => {
             let Some(progress) = reward_progress(state, meta) else {
                 return Ok(None);

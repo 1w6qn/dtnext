@@ -174,9 +174,7 @@ pub(crate) fn grant_points(
     if reward.id != content::POINT {
         return Ok(false);
     }
-    if !package.is_some_and(|package| missions_open(state, package, now)) {
-        return Err(RuleError::bad_request("联锁竞赛奖励期已关闭"));
-    }
+    RuleError::reject_if(!package.is_some_and(|package| missions_open(state, package, now)), "联锁竞赛奖励期已关闭")?;
     ensure_save(state)?;
     let current = state.get_i64_or_zero(POINTS).max(0);
     state.set_i64(POINTS, current.saturating_add(reward.count))?;
@@ -379,9 +377,7 @@ pub fn set_defend(
     defend: bool,
 ) -> RuleResult {
     let activity = activity_for_player(state, package, activity_id, now, false)?;
-    if edit_stage(state, package, &activity, now, stage_id)?.0 != Kind::Outpost {
-        return Err(RuleError::bad_request("只有据点可驻守"));
-    }
+    RuleError::reject_if(edit_stage(state, package, &activity, now, stage_id)?.0 != Kind::Outpost, "只有据点可驻守")?;
     let path = defend_path(stage_id);
     let candidate_path = ["interlock", "candidates", stage_id];
     let special = special_defend(state);

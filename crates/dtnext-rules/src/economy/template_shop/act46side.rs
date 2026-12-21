@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_250};
+use super::catalog::{furniture, material, rarity_shop, Group, Offer, Token, PRICES_250};
 pub(super) use crate::act46side::currency::{CURRENCIES, RERUN_SHOP};
 
 const START: i64 = 1_795_291_200;
@@ -11,37 +11,37 @@ const END: i64 = 1_796_500_799;
 const GROUPS: [&[Offer]; 4] = [
     &[
         ("7003", "TKT_GACHA", 1, 150, 3),
-        ("30165", "MATERIAL", 1, 100, 1),
-        ("30054", "MATERIAL", 1, 35, 3),
-        ("31034", "MATERIAL", 1, 40, 3),
-        ("31074", "MATERIAL", 1, 40, 3),
-        ("furni_tradeLounge_carpet_01", "FURN", 1, 55, 1),
-        ("furni_tradeLounge_projector_01", "FURN", 1, 65, 1),
-        ("furni_tradeLounge_coffeeTable_01", "FURN", 1, 70, 1),
-        ("furni_tradeLounge_wallpaper_01", "FURN", 1, 75, 1),
-        ("furni_tradeLounge_floor_01", "FURN", 1, 75, 1),
+        material("30165", 100, 1),
+        material("30054", 35, 3),
+        material("31034", 40, 3),
+        material("31074", 40, 3),
+        furniture("furni_tradeLounge_carpet_01", 55),
+        furniture("furni_tradeLounge_projector_01", 65),
+        furniture("furni_tradeLounge_coffeeTable_01", 70),
+        furniture("furni_tradeLounge_wallpaper_01", 75),
+        furniture("furni_tradeLounge_floor_01", 75),
     ],
     &[
-        ("31063", "MATERIAL", 1, 12, 5),
-        ("31103", "MATERIAL", 1, 12, 5),
+        material("31063", 12, 5),
+        material("31103", 12, 5),
         ("4001", "GOLD", 5000, 7, 20),
         ("2004", "CARD_EXP", 2, 5, 5),
         ("2003", "CARD_EXP", 2, 3, 10),
         ("2002", "CARD_EXP", 2, 1, 20),
-        ("3303", "MATERIAL", 1, 4, 10),
-        ("3302", "MATERIAL", 1, 2, 20),
+        material("3303", 4, 10),
+        material("3302", 2, 20),
     ],
     &[
-        ("30022", "MATERIAL", 1, 3, 8),
-        ("30042", "MATERIAL", 1, 3, 8),
-        ("30062", "MATERIAL", 1, 4, 8),
-        ("3271", "MATERIAL", 1, 6, 5),
+        material("30022", 3, 8),
+        material("30042", 3, 8),
+        material("30062", 4, 8),
+        material("3271", 6, 5),
     ],
     &[
-        ("30103", "MATERIAL", 1, 40, -1),
-        ("30093", "MATERIAL", 1, 35, -1),
-        ("30083", "MATERIAL", 1, 30, -1),
-        ("30073", "MATERIAL", 1, 25, -1),
+        material("30103", 40, -1),
+        material("30093", 35, -1),
+        material("30083", 30, -1),
+        material("30073", 25, -1),
         ("4001", "GOLD", 20, 1, -1),
     ],
 ];

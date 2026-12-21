@@ -54,9 +54,7 @@ pub(super) fn grant_first_clear(
         return Ok(None);
     };
     let reward = RewardBundle::new("4002", count, "DIAMOND");
-    if !crate::grant_reward(state, Some(package), now, &reward)? {
-        return Err(RuleError::internal("无法发放促融共竞首通奖励"));
-    }
+    RuleError::internal_if(!crate::grant_reward(state, Some(package), now, &reward)?, "无法发放促融共竞首通奖励")?;
     Ok(Some(GrantedItem {
         id: reward.id,
         count: reward.count,

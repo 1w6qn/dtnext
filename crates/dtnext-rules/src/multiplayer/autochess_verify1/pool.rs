@@ -161,9 +161,7 @@ fn diy_card(
         .or_bad_request("卫戍协议甄选棋位无效")?;
     let rows = &catalog.activity.char_shop_chess_datas;
     let row = &rows[chess_id];
-    if id.is_empty() || rows.values().any(|row| text(row, "charId") == id) {
-        return Err(RuleError::bad_request("该干员不能加入甄选编队"));
-    }
+    RuleError::reject_if(id.is_empty() || rows.values().any(|row| text(row, "charId") == id), "该干员不能加入甄选编队")?;
     let mut slot = card(chess_id, DIY);
     slot["diyChar"] = json!(id);
     slot["diyOrigChessId"] = json!(origin);

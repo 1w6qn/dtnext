@@ -1,5 +1,67 @@
 use dtnext_rules_core::prelude::*;
 
+pub(super) trait RunState {
+    fn run_part(&mut self, section: &str) -> Option<Value>;
+    fn save_part(&mut self, section: &str, value: impl std::borrow::Borrow<Value>) -> RuleResult;
+    fn save_present(&mut self, current: &Value, sections: &[&str]) -> RuleResult;
+    fn save_changed(&mut self, current: &Value, section: &str, before: &Option<Value>) -> RuleResult;
+}
+
+impl RunState for PlayerState {
+    fn run_part(&mut self, section: &str) -> Option<Value> {
+        self.get(&["rlv2", "current", section])
+    }
+
+    fn save_part(&mut self, section: &str, value: impl std::borrow::Borrow<Value>) -> RuleResult {
+        self.set_value(&["rlv2", "current", section], value)?;
+        Ok(())
+    }
+
+    fn save_present(&mut self, current: &Value, sections: &[&str]) -> RuleResult {
+        for &key in sections {
+            if let Some(value) = current.get(key) {
+                self.save_part(key, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_changed(&mut self, current: &Value, section: &str, before: &Option<Value>) -> RuleResult {
+        if current.get(section) != before.as_ref() {
+            self.save_present(current, &[section])?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn transaction<T>(
+    state: &mut PlayerState,
+    apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
+) -> RuleResult<T> {
+    let mut candidate = state.fork();
+    let outcome = apply(&mut candidate)?;
+    *state = candidate;
+    Ok(outcome)
+}
+
+pub(super) fn refresh_missions(state: &mut PlayerState, pkg: &Package) -> RuleResult {
+    super::sami_modes::refresh_investigation_tasks(state, pkg)?;
+    super::jiyuan_progress::update_challenge(state, pkg)?;
+    super::sarkaz_challenge::update(state, pkg)
+}
+
+pub(super) fn resolve_event<T>(
+    state: &mut PlayerState,
+    pkg: &Package,
+    apply: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
+) -> RuleResult<T> {
+    transaction(state, |candidate| {
+        let result = apply(candidate)?;
+        refresh_missions(candidate, pkg)?;
+        Ok(result)
+    })
+}
+
 pub(super) fn member_form_id(member: &Value) -> Option<&str> {
     member["currentTmpl"]
         .as_str()
@@ -97,7 +159,7 @@ pub(super) fn challenge_completed(outer: &Value, id: &str) -> bool {
         || outer["challenge"]["reward"][id].as_i64() == Some(1)
 }
 
-fn no_run() -> RuleError {
+pub(super) fn no_run() -> RuleError {
     RuleError::bad_request("当前没有进行中的集成战略对局")
 }
 
@@ -115,7 +177,7 @@ pub(super) fn require_current(state: &mut PlayerState) -> RuleResult<Value> {
 }
 
 pub(super) fn require_player(state: &mut PlayerState) -> RuleResult<Value> {
-    state.get(&["rlv2", "current", "player"]).ok_or_else(no_run)
+    state.run_part("player").ok_or_else(no_run)
 }
 
 pub(super) fn player_from_current(current: &Value) -> RuleResult<Value> {
@@ -138,9 +200,9 @@ pub(super) fn pending_events(player: &Value) -> Vec<Value> {
     pending_slice(player).to_vec()
 }
 
-pub(super) fn pending_event(event_type: &str, step: i64, content: Value) -> Value {
+pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Value {
     json!({
-        "index": format!("e_{}", step - 1),
+        "index": format!("e_{index}"),
         "type": event_type,
         "content": content,
     })

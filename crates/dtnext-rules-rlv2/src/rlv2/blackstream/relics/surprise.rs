@@ -51,12 +51,9 @@ pub(in crate::rlv2) fn enter(
     player["pending"] = json!([event]);
     set_event_seq(state, seq + 1)?;
     scrap::removal_delta(state, &current)?;
-    state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("module", current["module"].take())?;
+    state.save_part("inventory", current["inventory"].take())?;
+    state.save_part("player", player)?;
     Ok(pushes)
 }
 

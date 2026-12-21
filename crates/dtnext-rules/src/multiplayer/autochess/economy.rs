@@ -930,9 +930,7 @@ impl Economy {
         inst_id: i32,
         chess_id: &str,
     ) -> RuleResult {
-        if !shop.squad.contains_key(shop.normal_id(chess_id)) {
-            return Err(RuleError::bad_request("卫戍协议变换干员不在本局棋池"));
-        }
+        RuleError::reject_if(!shop.squad.contains_key(shop.normal_id(chess_id)), "卫戍协议变换干员不在本局棋池")?;
         let identifier = number(&shop.season["charChessDataDict"][chess_id], "identifier")?;
         let sold_price = number(shop.char_price(chess_id)?, "chessSoldPrice")?;
         let replacement_inst_id = self.allocate_id()?;
@@ -969,9 +967,7 @@ impl Economy {
             let mut equipment = self
                 .equipment
                 .get(id).cloned().or_internal("缺少卫戍协议复制目标的装备")?;
-            if !next.equipment_available(context.season, &equipment.chess_id) {
-                return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
-            }
+            RuleError::reject_if(!next.equipment_available(context.season, &equipment.chess_id), "卫戍协议装备调配池已用尽")?;
             equipment.inst_id = next.allocate_id()?;
             copied_equipment.push(equipment.inst_id);
             next.receive_equipment(equipment);
@@ -991,9 +987,7 @@ impl Economy {
         chess_id: &str,
     ) -> RuleResult<bool> {
         let shop = Shop::for_effect(context)?;
-        if !shop.squad.contains_key(shop.normal_id(chess_id)) {
-            return Err(RuleError::bad_request("卫戍协议奖励干员不在本局棋池"));
-        }
+        RuleError::reject_if(!shop.squad.contains_key(shop.normal_id(chess_id)), "卫戍协议奖励干员不在本局棋池")?;
         let mut next = self.clone();
         if next.try_acquire_character(&shop, chess_id)?.is_none() {
             return Ok(false);

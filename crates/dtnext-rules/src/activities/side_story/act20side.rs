@@ -158,28 +158,14 @@ pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
         .is_some_and(|rows| content::strings(rows).any(|id| id == stage))
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: "act20side_",
     zone_prefixes: [RERUN, ORIGINAL],
     retro: Archive::Activity(PERMANENT),
+    active_id,
+    entered: |_| true,
+    allowed: |state, _, archived| !archived || retro_unlocked(state),
 };
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || active_id(package, now))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || active_id(package, now))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !retro_stage(package, stage, now) || retro_unlocked(state)
-}
 
 pub(crate) fn retro_unlocked(state: &mut PlayerState) -> bool {
     state
@@ -375,7 +361,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
                     "act20side_mo01",
                 ] {
                     if !state.contains(&["dungeon", "stages", stage])
-                        && stage_open(package, stage, now) == Some(true)
+                        && STAGES.open(package, stage, now) == Some(true)
                         && resolve_stage_at(package, stage, now).is_some_and(|row| {
                             stage_conditions_satisfied(state, &row.unlock_conditions)
                         })

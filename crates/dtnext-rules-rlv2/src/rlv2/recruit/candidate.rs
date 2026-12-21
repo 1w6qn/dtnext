@@ -254,9 +254,7 @@ pub(super) fn candidate_effects(
     ticket_index: &str,
     candidate_key: &str,
 ) -> crate::rlv2::recruit_effects::CandidateEffects {
-    let theme = current
-        .pointer("/game/theme")
-        .and_then(Value::as_str)
+    let theme = current["game"]["theme"].as_str()
         .unwrap_or_default();
     if theme == "rogue_6" {
         return crate::rlv2::recruit_effects::CandidateEffects::default();

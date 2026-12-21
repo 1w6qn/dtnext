@@ -662,7 +662,7 @@ pub(super) fn confirm(
     let index = pending.len().saturating_sub(existing);
     pending.insert(
         index,
-        pending_event("SCENE", seq + 1, json!({"scene":scene})),
+        pending_event("SCENE", seq, json!({"scene":scene})),
     );
     current["player"] = player;
     crate::ext::ext_remove(state, path)?;

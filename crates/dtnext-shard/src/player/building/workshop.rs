@@ -22,13 +22,9 @@ impl PlayerWorker {
             .collect();
         let results = serde_json::to_vec(&results)?;
         let additional = serde_json::to_vec(&additional)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::workshop_synthesis_body(
-            &results,
-            &additional,
-            outcome.ap_restore,
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(|delta| {
+            response::workshop_synthesis_body(&results, &additional, outcome.ap_restore, delta)
+        }))
     }
 
     pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {

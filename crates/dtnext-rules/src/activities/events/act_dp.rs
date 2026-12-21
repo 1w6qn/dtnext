@@ -1,9 +1,9 @@
+use super::{BattleActivity as Activity, Schedule};
 use std::collections::BTreeSet;
 use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
@@ -20,14 +20,6 @@ const TYPE: &str = "ACT_DP";
 pub const MAIN_ENTRY: &str = "main_01-10";
 const PENDING: &[&str] = &["actDp", "pending"];
 const RECEIPT: &[&str] = &["actDp", "receipt"];
-
-struct Activity<'a> {
-    id: &'a str,
-    detail: Record<'a>,
-    start: i64,
-    end: i64,
-    reward_end: i64,
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,38 +72,7 @@ pub fn is_activity(package: &Package, id: &str) -> bool {
 }
 
 fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
-    let details = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("ActVasebreakerData"));
-    rows(details).filter_map(|row| {
-        let id = row.str("Key")?;
-        let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-        let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
-        Some(Activity {
-            id,
-            detail: row.table("Value")?,
-            start,
-            end,
-            reward_end,
-        })
-    })
-}
-
-impl<'a> Activity<'a> {
-    fn entry(&self, field: &str, key: &str) -> Option<Record<'a>> {
-        rows(self.detail.list(field))
-            .find(|row| row.str("Key") == Some(key))?
-            .table("Value")
-    }
-
-    fn stage_ids(&self) -> impl Iterator<Item = &'a str> + use<'a> {
-        rows(self.detail.list("StageAdditionDataMap")).filter_map(|row| row.str("Key"))
-    }
-
-    fn milestones(&self) -> impl Iterator<Item = Record<'a>> + use<'a> {
-        rows(self.detail.list("MilestoneList"))
-    }
+    super::battle_activities(package, "ActVasebreakerData", move |id| Schedule::verified(package, id, TYPE))
 }
 
 fn stage_activity_id(stage_id: &str) -> Option<&str> {
@@ -137,7 +98,7 @@ fn open_stage(
     stage_id: &str,
     now: i64,
 ) -> Option<StandardBattleStage> {
-    if !(activity.start..=activity.end).contains(&now)
+    if !activity.schedule.playing(now)
         || !in_window(
             package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id),
             now,
@@ -147,7 +108,7 @@ fn open_stage(
     }
     let stage = resolve_stage_at(package, stage_id, now)?;
     let zone = &stage.zone_id;
-    (activity.entry("ZoneAdditionDataMap", zone).is_some()
+    (activity.detail.dict_record("ZoneAdditionDataMap", zone).is_some()
         && in_window(package.record("zone_table", "ZoneValidInfo", zone), now)
         && stage_conditions_satisfied(state, &stage.unlock_conditions))
     .then_some(stage)
@@ -170,8 +131,8 @@ fn unlock_stages(
     now: i64,
 ) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
-    if (activity.start..=activity.end).contains(&now) {
-        for stage in activity.stage_ids() {
+    if activity.schedule.playing(now) {
+        for stage in activity.detail.records("StageAdditionDataMap").filter_map(|row| row.str("Key")) {
             let path = ["dungeon", "stages", stage];
             if !state.contains(&path) && open_stage(state, package, activity, stage, now).is_some()
             {
@@ -186,7 +147,7 @@ fn unlock_stages(
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     if stage_rank(state, MAIN_ENTRY) >= 2 {
-        for activity in activities(package).filter(|a| (a.start..=a.reward_end).contains(&now)) {
+        for activity in activities(package).filter(|a| a.schedule.rewarding(now)) {
             initialize(state, activity.id)?;
             unlocked.extend(unlock_stages(state, package, &activity, now)?);
         }
@@ -241,8 +202,7 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     let activity = activities(package)
         .find(|activity| id == Some(activity.id) && stage_rank(state, MAIN_ENTRY) >= 2)
         .or_bad_request("逐影集趣未解锁")?;
-    let config = activity
-        .entry("StageAdditionDataMap", stage_id)
+    let config = activity.detail.dict_record("StageAdditionDataMap", stage_id)
         .filter(|_| open_stage(state, package, &activity, stage_id, now).is_some())
         .or_bad_request("逐影关卡未解锁或尚未开放")?;
     let assist = request.assist_friend.field_str("charId");
@@ -329,7 +289,7 @@ fn settle_points(
     rank: i64,
     previous: i64,
 ) -> RuleResult<i64> {
-    let Some(drop) = activity.entry("StageDropDataMap", stage_id) else {
+    let Some(drop) = activity.detail.dict_record("StageDropDataMap", stage_id) else {
         return Ok(0);
     };
     let drop_count = |field| drop.i64(field).unwrap_or(0).max(0);
@@ -346,7 +306,7 @@ fn settle_points(
     let path = ["activity", TYPE, activity.id, "milestone", "point"];
     let current = state.get_i64_or_zero(&path).max(0);
     let cap = activity
-        .milestones()
+        .detail.records("MilestoneList")
         .filter_map(|row| row.i64("TokenNum"))
         .max()
         .unwrap_or(0);
@@ -433,8 +393,7 @@ pub fn finish(
     };
     let Some(activity) = activities(package).find(|a| {
         stage_activity_id(&battle.stage_id) == Some(a.id)
-            && (a.start..=a.end).contains(&battle.started_at)
-            && (battle.started_at..=a.reward_end).contains(&now)
+            && a.schedule.accepts_result(battle.started_at, now)
     }) else {
         return Ok(Finish::default());
     };
@@ -508,15 +467,15 @@ pub fn claim(
     milestone_id: Option<&str>,
 ) -> RuleResult<Claim> {
     let activity = activities(package)
-        .find(|a| a.id == id && (a.start..=a.reward_end).contains(&now))
+        .find(|a| a.id == id && a.schedule.rewarding(now))
         .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
     let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let mut available: Vec<_> = activity
-        .milestones()
+        .detail.records("MilestoneList")
         .filter_map(|row| {
             let key = row.str("MilestoneId")?;
             let needed = row.i64("TokenNum")?;
-            let avail_time = row.i64("AvailTime").unwrap_or(activity.start);
+            let avail_time = row.i64("AvailTime").unwrap_or(activity.schedule.start);
             (needed > 0
                 && needed <= point
                 && now >= avail_time

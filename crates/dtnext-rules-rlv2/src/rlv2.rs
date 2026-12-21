@@ -70,7 +70,7 @@ mod scene;
 
 use content::{
     RelicBuff,
-    band_ref_rows,
+    active_relic_buffs, band_ref_rows,
     find_relic,
     relic_buffs,
     roguelike_item_type,
@@ -88,7 +88,6 @@ use inventory::{
     count_exploration_item,
     gain_exploration_relic,
     has_relic,
-    inventory_obj,
     next_slot_index,
 };
 use opening::{
@@ -104,7 +103,7 @@ use opening::{
     normalize_mode_name,
     pick_band_grant,
     startbuff_choices,
-    startbuff_scene,
+    band_options, recruit_groups, OpeningEvents,
 };
 pub use opening::ensure_outer_theme;
 use random::{
@@ -180,7 +179,7 @@ use battle::battle_id_for;
 use battle_reward::grant_reward_item;
 use common::{
     current_theme, default_ending, mode_id, next_event_index, pending_event, run_counter_add, seed,
-    set_event_seq,
+    set_event_seq, RunState,
 };
 use dice::{
     challenge_group, free_reroll_available, group_for_choice, roll_dice_result, sancheck_group,

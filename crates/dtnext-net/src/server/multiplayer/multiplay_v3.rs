@@ -6,20 +6,15 @@ use dtnext_shard::player_ops::multiplay::MultiplayV3;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::multiplay_v3::BattleStart;
 use crate::server::PostContext;
 use crate::server::{
     bad_request, json_ok, send_to_shard, shard_reply, social,
 };
 use crate::state::ServerState;
 
-pub(crate) async fn get_info(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3QueryGetInfoRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id});
-    update_and_deliver(&ctx, now, Action::GetInfo, args).await
+crate::bindings::json_commands! {
+    call update_and_deliver;
+    get_info(ActMultiV3QueryGetInfoRequest) => Action::GetInfo, { "activityId": activity_id };
 }
 
 crate::bindings::json_commands! {
@@ -60,32 +55,13 @@ crate::bindings::player_commands! {
     };
 }
 
-pub(crate) async fn create_team(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3CreateTeamRequest,
-) -> PlayerResponse {
-    V3.handle(&ctx, &request.activity_id, Request::Create).await
-}
-
-pub(crate) async fn join_team(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3JoinTeamRequest,
-) -> PlayerResponse {
-    V3.handle(&ctx, &request.activity_id, Request::Join(request.team_id)).await
-}
-
-pub(crate) async fn start_match(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3StartMatchRequest,
-) -> PlayerResponse {
-    V3.handle(&ctx, &request.activity_id, Request::Match(request.option)).await
-}
-
-pub(crate) async fn query_match(
-    ctx: PostContext<'_>,
-    request: request::ActMultiV3QueryMatchRequest,
-) -> PlayerResponse {
-    V3.handle(&ctx, &request.activity_id, Request::Query(request.need_leave == Some(1))).await
+super::lobby::lobby_commands! {
+    V3(req) {
+        create_team(ActMultiV3CreateTeamRequest) => Request::Create;
+        join_team(ActMultiV3JoinTeamRequest) => Request::Join(req.team_id);
+        start_match(ActMultiV3StartMatchRequest) => Request::Match(req.option);
+        query_match(ActMultiV3QueryMatchRequest) => Request::Query(req.need_leave == Some(1));
+    }
 }
 
 pub(crate) async fn battle_start(
@@ -93,23 +69,8 @@ pub(crate) async fn battle_start(
     request: request::ActMultiV3BattleStartRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
-    let args =
-        match ctx
-            .state
-            .multiplay_v3
-            .start_battle(uid, &request.activity_id, &request.scene_id)
-        {
-            Some(battle) => battle_args(state, uid, &request.activity_id, &battle),
-            None => json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
-        };
-    player
-        .execute(MultiplayV3 {
-            action: Action::BattleStart,
-            args,
-        })
-        .await
+    let args = V3.start_args(&ctx, &request.activity_id, &request.scene_id);
+    player.execute(MultiplayV3 { action: Action::BattleStart, args }).await
 }
 
 pub(crate) async fn battle_finish(
@@ -117,24 +78,7 @@ pub(crate) async fn battle_finish(
     request: request::ActMultiV3BattleFinishRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    let uid = ctx.uid.as_str();
-    let args = match ctx
-        .state
-        .multiplay_v3
-        .finish_battle(uid, &request.activity_id)
-    {
-        Some(finish) => {
-            let mut args = battle_args(
-                ctx.state.as_ref(),
-                uid,
-                &request.activity_id,
-                &finish.battle,
-            );
-            args["outcome"] = finish.outcome;
-            args
-        }
-        None => json!({"activityId": request.activity_id}),
-    };
+    let args = V3.finish_args(&ctx, &request.activity_id);
     update_and_deliver(&ctx, now, Action::BattleFinish, args).await
 }
 
@@ -188,23 +132,6 @@ async fn update_and_deliver(
         tracing::warn!(uid = %ctx.uid, "multiplay V3 social delivery deferred");
     }
     shard_reply(out, 200)
-}
-
-fn battle_args(state: &ServerState, uid: &str, activity: &str, battle: &BattleStart) -> Value {
-    let is_friend = state
-        .social
-        .read(|social| social.has_friend(uid, &battle.partner_uid));
-    json!({
-        "activityId": activity,
-        "sceneId": battle.scene_id,
-        "stageId": battle.stage_id,
-        "modeId": battle.mode_id,
-        "partnerUid": battle.partner_uid,
-        "mentor": battle.mentor,
-        "photoPlayers": battle.photo_players,
-        "reverse": battle.reverse,
-        "isFriend": is_friend,
-    })
 }
 
 async fn command(

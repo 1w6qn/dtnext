@@ -300,9 +300,7 @@ fn selection<'a>(
 ) -> RuleResult<Selection<'a>> {
     let stage = catalog::stage(data, season, stage_id, kind)
         .or_bad_request("危机合约 V1 关卡与类型不匹配")?;
-    if kind != StageKind::Training && !tables.v1_rules.battle_open(now) {
-        return Err(RuleError::bad_request("危机合约 V1 作战期未开放"));
-    }
+    RuleError::reject_if(kind != StageKind::Training && !tables.v1_rules.battle_open(now), "危机合约 V1 作战期未开放")?;
     let (group, rotation) = match kind {
         StageKind::Permanent => (catalog::permanent(season), None),
         StageKind::Temporary => {
@@ -312,13 +310,10 @@ fn selection<'a>(
             (catalog::rotation_group(season, &r.id), Some(r.id.as_str()))
         }
         StageKind::Training => {
-            if !tables
-                .v1_rules
-                .training_at(data, season, now)
-                .contains(&stage_id)
-            {
-                return Err(RuleError::bad_request("危机合约 V1 训练关当前未开放"));
-            }
+            RuleError::reject_if(
+                !tables.v1_rules.training_at(data, season, now).contains(&stage_id),
+                "危机合约 V1 训练关当前未开放",
+            )?;
             let runes = catalog::groups(&data["trainingInfo"]["runeInfo"], stage_id)
                 .filter_map(Value::as_str)
                 .collect();
@@ -419,11 +414,10 @@ pub fn v1_battle_start_live(
     let mut score = 0i64;
     let mut used_benefit = false;
     for id in runes {
-        if !selection.runes.contains(id.as_str()) || !selected.insert(id.as_str()) {
-            return Err(RuleError::bad_request(
-                "危机合约 V1 合约重复或不属于当前关卡",
-            ));
-        }
+        RuleError::reject_if(
+            !selection.runes.contains(id.as_str()) || !selected.insert(id.as_str()),
+            "危机合约 V1 合约重复或不属于当前关卡",
+        )?;
         let definition = &data["stageRune"][stage_id][id];
         let key = json_str(definition, "mutexGroupKey");
         RuleError::reject_if(!key.is_empty() && !mutex.insert(key), "危机合约 V1 选择了互斥合约")?;
@@ -522,18 +516,14 @@ pub fn v1_battle_finish_live(
         .or_bad_request("危机合约 V1 没有可结算的战斗凭证")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(battle_data, pending.login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V1 战斗数据解密失败"))?;
-    if report["battleId"].as_str() != Some(&pending.battle_id) {
-        return Err(RuleError::bad_request("危机合约 V1 战斗标识不匹配"));
-    }
+    RuleError::reject_if(report["battleId"].as_str() != Some(&pending.battle_id), "危机合约 V1 战斗标识不匹配")?;
     let rank = report["completeState"]
         .as_i64().filter(|rank| (1..=3).contains(rank)).or_bad_request("危机合约 V1 战斗完成状态非法")?;
     let (data, season, season_id) = season_data(tables)?;
-    if report
-        .get("stageId")
-        .is_some_and(|id| id.as_str() != Some(&pending.stage_id))
-    {
-        return Err(RuleError::bad_request("危机合约 V1 战报关卡不匹配"));
-    }
+    RuleError::reject_if(
+        report.get("stageId").is_some_and(|id| id.as_str() != Some(&pending.stage_id)),
+        "危机合约 V1 战报关卡不匹配",
+    )?;
     let selection = selection(
         tables,
         data,
@@ -542,9 +532,7 @@ pub fn v1_battle_finish_live(
         &pending.stage_id,
         pending.stage_kind,
     )?;
-    if selection.rotation != pending.rotation.as_deref() {
-        return Err(RuleError::bad_request("危机合约 V1 战斗凭证的轮换已变更"));
-    }
+    RuleError::reject_if(selection.rotation != pending.rotation.as_deref(), "危机合约 V1 战斗凭证的轮换已变更")?;
     let cleared = rank == 3 && !super::abandoned(&report);
     let mut root = read_crisis(state);
     let mut out = CrisisV1Finish {
@@ -576,9 +564,7 @@ pub fn v1_battle_finish_live(
         StageKind::Temporary => {
             let season_state = ensure_v1_season(&mut root, season_id);
             let current = &mut season_state["temporary"];
-            if current["schedule"].as_str() != pending.rotation.as_deref() {
-                return Err(RuleError::bad_request("危机合约 V1 开战轮换已刷新"));
-            }
+            RuleError::reject_if(current["schedule"].as_str() != pending.rotation.as_deref(), "危机合约 V1 开战轮换已刷新")?;
             out.before = point_at(current);
             if cleared {
                 record_clear(
@@ -653,11 +639,7 @@ pub fn v1_unlock_rune_live(
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     check_season(requested, season_id)?;
-    if !tables.v1_rules.battle_open(now) || rune_ids.is_empty() {
-        return Err(RuleError::bad_request(
-            "危机合约 V1 合约解锁未开放或列表为空",
-        ));
-    }
+    RuleError::reject_if(!tables.v1_rules.battle_open(now) || rune_ids.is_empty(), "危机合约 V1 合约解锁未开放或列表为空")?;
     let group = catalog::permanent(season)
         .filter(|g| stage_id.is_none_or(|id| g["stageId"].as_str() == Some(id)))
         .or_bad_request("危机合约 V1 常驻关卡非法")?;

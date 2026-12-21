@@ -415,8 +415,7 @@ pub fn node_mission(
     action: NodeMissionAction,
 ) -> RuleResult<bool> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有水月与深蓝之树对局")?;
-    let mut player = state
-        .get(&["rlv2", "current", "player"])
+    let mut player = state.run_part("player")
         .unwrap_or_default();
     let status = player["nodeMission"]["state"].as_i64();
     match action {
@@ -451,7 +450,7 @@ pub fn node_mission(
             player["state"] = json!("PENDING");
             player["pending"] =
                 json!([{"index":format!("e_{seq}"),"type":"SCENE","content":{"scene":reward}}]);
-            state.set_value(&["rlv2", "current", "player"], player)?;
+            state.save_part("player", player)?;
             set_event_seq(state, seq + 1)?;
             run_counter_add(state, &["nodeMissions"], 1);
         }

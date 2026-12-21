@@ -56,8 +56,7 @@ player_commands! {
             commit_observed_exploration(OP_RLV2_GIVE_UP_GAME, Action::Leave, None, |player, package| {
                 let outcome = rogue::give_up_game(&mut player.player, package, now)?;
                 let changed = matches!(outcome, rogue::GiveUpOutcome::Cleared);
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_give_up_game_body(b"\"ok\"", part.as_bytes()))))
+                Ok((changed, player.delta_reply(|delta| response::rlv2_give_up_game_body(b"\"ok\"", delta))))
             });
         FinishEvent =>
             commit_observed_exploration(OP_RLV2_FINISH_EVENT, Action::Event, None, |player, package| {
@@ -88,10 +87,7 @@ player_commands! {
                 )?;
                 let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
                 let targets = to_vec(&outcome.targets)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_use_totem_body(
-                    &targets, part.as_bytes(), pushes.as_deref(),
-                )))
+                Ok(player.delta_reply(|delta| response::rlv2_use_totem_body(&targets, delta, pushes.as_deref())))
             });
         MoveAndBattleStart {
             to: serde_json::Value,
@@ -106,10 +102,7 @@ player_commands! {
                     &mut player.player, &rogue_context(package), now, index, sub,
                 )?;
                 operation_info!("rlv2", index, sub, "rlv2 chooseBattleReward");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_choose_battle_reward_body(
-                    &to_vec(&pushes)?, part.as_bytes(),
-                ))))
+                Ok((changed, player.json_delta_reply(&pushes, response::rlv2_choose_battle_reward_body)?))
             });
         FinishBattleReward =>
             commit_observed_exploration(OP_RLV2_FINISH_BATTLE_REWARD, Action::Event, None, |player, package| {
@@ -117,18 +110,14 @@ player_commands! {
                 let pushes = rogue::finish_battle_reward(&mut player.player, &rogue_context(package), now)?;
                 let changed = player.player.version() != version;
                 operation_info!("rlv2", "rlv2 finishBattleReward");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_finish_battle_reward_body(
-                    &to_vec(&pushes)?, part.as_bytes(),
-                ))))
+                Ok((changed, player.json_delta_reply(&pushes, response::rlv2_finish_battle_reward_body)?))
             });
         MoveTo { to: serde_json::Value } =>
             commit_observed_exploration(OP_RLV2_MOVE_TO, Action::Move, None, |player, package| {
                 let version = player.player.version();
                 rogue::move_to(&mut player.player, &rogue_context(package), now, &to)?;
                 let changed = player.player.version() != version;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_move_to_body(None, part.as_bytes()))))
+                Ok((changed, player.delta_reply(|delta| response::rlv2_move_to_body(None, delta))))
             });
         SelectChoice { choice: String } =>
             commit_observed_exploration(OP_RLV2_SELECT_CHOICE, Action::Branch, Some(&choice), |player, package| {
@@ -211,8 +200,7 @@ player_commands! {
                 let pushes = rogue::dice_choice(&mut player.player, &rogue_context(package), now, &choice)?;
                 let pushes = rlv2_optional_push_bytes(&pushes)?;
                 operation_info!("rlv2", choice, "rlv2 diceChoice");
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_dice_choice_body(pushes.as_deref(), part.as_bytes()))))
+                Ok((true, player.delta_reply(|delta| response::rlv2_dice_choice_body(pushes.as_deref(), delta))))
             });
         /// 结算响应需要下发完整的 current 以及 outer 中当前主题的五个分区。
         GameSettle => rlv2_game_settle();
@@ -223,17 +211,13 @@ player_commands! {
                     &mut player.player, &rogue_context(package), now, &buy, &recycle, leave,
                 )?;
                 operation_info!("rlv2", buy = buy.len(), recycle = recycle.len(), leave, changed, "rlv2 shopAction");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_shop_action_body(
-                    &to_vec(&pushes)?, part.as_bytes(),
-                ))))
+                Ok((changed, player.json_delta_reply(&pushes, response::rlv2_shop_action_body)?))
             });
         /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
         RefreshShop =>
             commit_rlv2_progression_request(OP_RLV2_REFRESH_SHOP, |player, package| {
                 let changed = rogue::refresh_shop(&mut player.player, package, now)?;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_refresh_shop_body(None, part.as_bytes()))))
+                Ok((changed, player.delta_reply(|delta| response::rlv2_refresh_shop_body(None, delta))))
             });
         BankPut =>
             commit_rlv2_progression_request(OP_RLV2_BANK_PUT, |player, package| {
@@ -277,10 +261,7 @@ player_commands! {
             commit_user_request_checked(OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL, |player, _| {
                 let changed = rogue::choose_initial_explore_tool(&mut player.player, now, &select)?;
                 operation_info!("rlv2", changed, select, "rlv2 chooseInitialExploreTool");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_choose_initial_explore_tool_body(None,
-                    part.as_bytes(),
-                )))
+                Ok(player.delta_reply(|delta| response::rlv2_choose_initial_explore_tool_body(None, delta)))
             });
         /// 即使只消费展示标记，客户端也需要完整的 current.player。
         ConfirmZoneReward { item_type: String } =>
@@ -321,13 +302,7 @@ player_commands! {
                 let scrap = to_vec(&outcome.scrap)?;
                 let legacy = to_vec(&outcome.legacy)?;
                 let pushes = to_vec(&outcome.push_messages)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_scrap_identify_body(
-                    &scrap,
-                    &legacy,
-                    &pushes,
-                    part.as_bytes(),
-                )))
+                Ok(player.delta_reply(|delta| response::rlv2_scrap_identify_body(&scrap, &legacy, &pushes, delta)))
             });
         ScrapSacrificeChoice { choice: Option<String>, leave: bool } =>
             commit_rlv2_scrap_request(OP_RLV2_SCRAP_SACRIFICE_CHOICE, |player, package| {
@@ -355,23 +330,20 @@ player_commands! {
                 let version = player.player.version();
                 let items = rogue::claim_samples(&mut player.player, &rogue_context(pkg), now, &theme, &rewards)?;
                 let changed = version != player.player.version();
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_claim_samples_body(&to_vec(&items)?, part.as_bytes()))))
+                Ok((changed, player.json_delta_reply(&items, response::rlv2_claim_samples_body)?))
             });
         PurchaseLevels { theme: String, reward: String, cost: i64 } =>
             commit_rlv2_progression_request(OP_RLV2_PURCHASE_LEVELS, |player, pkg| {
                 let version = player.player.version();
                 let items = rogue::purchase_levels(&mut player.player, &rogue_context(pkg), now, &theme, &reward, cost)?;
                 let changed = version != player.player.version();
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_purchase_levels_body(&to_vec(&items)?, part.as_bytes()))))
+                Ok((changed, player.json_delta_reply(&items, response::rlv2_purchase_levels_body)?))
             });
         LeaveSpecialZone => rlv2_leave_special_zone();
         GridZoneMoveTo { route: serde_json::Value } =>
             commit_observed_exploration(OP_RLV2_GRID_ZONE_MOVE_TO, Action::Move, None, |player, package| {
                 let pushes = rogue::grid_move_to(&mut player.player, &rogue_context(package), now, &route)?;
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&to_vec(&pushes)?, part.as_bytes()))))
+                Ok((true, player.json_delta_reply(&pushes, response::rlv2_grid_zone_move_to_body)?))
             });
         GridZoneMoveAndBattleStart {
             route: serde_json::Value,

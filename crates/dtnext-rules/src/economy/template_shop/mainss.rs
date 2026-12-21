@@ -1,3 +1,4 @@
+use super::catalog::{furniture, material, shop_groups, Fields, Group, Offer};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
 use crate::grant::grant_activity_rewards;
@@ -7,74 +8,49 @@ const EP15: &str = "act2mainss";
 const AP_SAMPLE: &str = "ap_supply_lt_010";
 
 // 离解复合首开货单由 PRTS 库存及价格表恢复，商品编号按货单顺序并与历史购买记录对照。
-// 每行依次为物品 ID、类型、单份数量、单价和库存，-1 代表不限购。
-type Offer = (&'static str, &'static str, i64, i64, i64);
 const GOLD: &[Offer] = &[
     ("char_378_asbest@whirlwind#3", "CHAR_SKIN", 1, 500, 1),
     ("tm_mainline_1", "HOME_THEME", 1, 500, 1),
     (AP_SAMPLE, "AP_SUPPLY", 1, 7, 20),
-    ("mod_unlock_token", "MATERIAL", 1, 100, 2),
-    ("30155", "MATERIAL", 1, 200, 2),
-    ("31034", "MATERIAL", 1, 75, 3),
-    ("30104", "MATERIAL", 1, 65, 3),
-    ("furni_kaltsroom_ceilinglight_01", "FURN", 1, 60, 1),
-    ("furni_kaltsroom_carpet_01", "FURN", 1, 80, 1),
-    ("furni_kaltsroom_sample_02", "FURN", 1, 110, 1),
-    ("furni_kaltsroom_display_01", "FURN", 1, 125, 1),
-    ("furni_kaltsroom_sample_01", "FURN", 1, 125, 1),
-    ("furni_kaltsroom_cabinet_01", "FURN", 1, 180, 1),
+    material("mod_unlock_token", 100, 2),
+    material("30155", 200, 2),
+    material("31034", 75, 3),
+    material("30104", 65, 3),
+    furniture("furni_kaltsroom_ceilinglight_01", 60),
+    furniture("furni_kaltsroom_carpet_01", 80),
+    furniture("furni_kaltsroom_sample_02", 110),
+    furniture("furni_kaltsroom_display_01", 125),
+    furniture("furni_kaltsroom_sample_01", 125),
+    furniture("furni_kaltsroom_cabinet_01", 180),
 ];
 const PURPLE: &[Offer] = &[
-    ("mod_update_token_2", "MATERIAL", 1, 30, 8),
-    ("mod_update_token_1", "MATERIAL", 1, 10, 40),
-    ("30063", "MATERIAL", 1, 25, 5),
-    ("31083", "MATERIAL", 1, 25, 5),
-    ("31053", "MATERIAL", 1, 20, 5),
+    material("mod_update_token_2", 30, 8),
+    material("mod_update_token_1", 10, 40),
+    material("30063", 25, 5),
+    material("31083", 25, 5),
+    material("31053", 20, 5),
     ("4001", "GOLD", 2000, 5, 20),
     ("2004", "CARD_EXP", 1, 5, 10),
     ("2003", "CARD_EXP", 2, 5, 20),
-    ("3303", "MATERIAL", 1, 6, 10),
+    material("3303", 6, 10),
     ("3302", "MATERIAL", 2, 6, 20),
-    ("30012", "MATERIAL", 1, 3, 10),
-    ("30032", "MATERIAL", 1, 4, 10),
-    ("30042", "MATERIAL", 1, 6, 10),
+    material("30012", 3, 10),
+    material("30032", 4, 10),
+    material("30042", 6, 10),
     ("3401", "MATERIAL", 10, 4, 20),
 ];
 const UNLIMITED: &[Offer] = &[
     ("itempack_main_1", "ITEM_PACK", 1, 100, -1),
-    ("30073", "MATERIAL", 1, 50, -1),
+    material("30073", 50, -1),
     ("4001", "GOLD", 10, 1, -1),
 ];
 
 pub(super) fn ep15_catalog() -> Value {
-    let mut number = 0;
-    let groups: Vec<_> = [GOLD, PURPLE, UNLIMITED]
-        .into_iter()
-        .enumerate()
-        .map(|(index, offers)| {
-            let group = index + 1;
-            let goods: Vec<_> = offers
-                .iter()
-                .map(|&(id, ty, count, price, stock)| {
-                    number += 1;
-                    json!({
-                        "goodId": format!("{EP15}_{number}"),
-                        "sortId": number,
-                        "goodType": "NORMAL",
-                        "item": {"id": id, "type": ty, "count": count},
-                        "price": price,
-                        "availCount": stock,
-                    })
-                })
-                .collect();
-            json!({
-                "shopGroupId": format!("{EP15}_tag_{group}"),
-                "sortId": group,
-                "bkgIconId": (group == 3).then_some("mainss_exclusive"),
-                "shopGood": goods,
-            })
-        })
-        .collect();
+    let groups = [GOLD, PURPLE, UNLIMITED].map(Group::new);
+    let mut groups = shop_groups(EP15, None, &groups, Fields::Compact);
+    for (index, group) in groups.values_mut().enumerate() {
+        group["bkgIconId"] = json!((index == 2).then_some("mainss_exclusive"));
+    }
     super::normalize_shop(
         EP15_SHOP,
         &json!({

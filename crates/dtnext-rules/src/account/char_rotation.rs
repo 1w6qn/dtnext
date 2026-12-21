@@ -419,11 +419,10 @@ pub fn create_preset(state: &mut PlayerState, package: Option<&Package>) -> Rule
 
 pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> RuleResult<bool> {
     let path = ["charRotation", "preset", preset_id];
-    if state.get_str(&["charRotation", "current"]).as_deref() == Some(preset_id)
-        && state.contains(&path)
-    {
-        return Err(RuleError::bad_request("不能删除正在使用的界面配置"));
-    }
+    RuleError::reject_if(
+        state.get_str(&["charRotation", "current"]).as_deref() == Some(preset_id) && state.contains(&path),
+        "不能删除正在使用的界面配置",
+    )?;
     Ok(state.remove_value_with_delta(&path)?)
 }
 

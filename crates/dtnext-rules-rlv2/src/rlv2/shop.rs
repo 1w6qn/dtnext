@@ -158,7 +158,7 @@ pub(super) fn build_shop_content(
             return relic_pool.clone();
         }
         if kind == "ticket" && theme_no == 5 {
-            return super::jiyuan_mechanics::profession_tickets(detail);
+            return recruit::profession_tickets(detail, "rogue_5");
         }
         item_pool(detail, theme, kind).into_iter().filter(|id| available(id)).collect()
     };
@@ -800,7 +800,7 @@ pub fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
     if !map_node["type"].as_i64().is_some_and(is_rl06_merchant) {
         return;
     }
-    let Some((position, mut shop)) = current.pointer("/player/pending").and_then(Value::as_array)
+    let Some((position, mut shop)) = current["player"]["pending"].as_array()
         .and_then(|pending| {
             let position = find_shop_event(pending)?;
             Some((position, shop_content(&pending[position])?))
@@ -851,7 +851,7 @@ pub(super) fn configure_rl06_shop(
         shop["canBattle"] = json!(false);
         shop["hasBoss"] = json!(false);
     }
-    if current.pointer("/game/mode").and_then(Value::as_str) == Some("MONTH_TEAM") {
+    if current["game"]["mode"].as_str() == Some("MONTH_TEAM") {
         shop["bank"]["open"] = json!(false);
         shop["bank"]["canPut"] = json!(false);
         shop["bank"]["canWithdraw"] = json!(false);
@@ -992,9 +992,7 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
     }
     let gold_id = shop_gold_id(detail, "rogue_6");
     let mut recycle = Vec::new();
-    if let Some(inventory) = current
-        .pointer("/module/scrap/inventory")
-        .and_then(Value::as_object)
+    if let Some(inventory) = current["module"]["scrap"]["inventory"].as_object()
     {
         for (inst_id, scrap) in inventory {
             let Some(item_id) = scrap.field_str("id") else {
@@ -1329,7 +1327,7 @@ fn hire_shop_good(
     {
         return Ok(false);
     }
-    let chars = current.pointer("/troop/chars").and_then(Value::as_object).or_internal("对局编队缺失")?;
+    let chars = current["troop"]["chars"].as_object().or_internal("对局编队缺失")?;
     let inst = super::recruit::next_troop_inst(state, chars)?;
     let mut character = super::mercenary::character(pkg, id, inst).or_internal("佣兵养成数据缺失")?;
     if !pay_shop_price(state, player, current, detail, "rogue_6", &gold, cost) {
@@ -1359,9 +1357,7 @@ fn sync_sarkaz_recycle(shop: &mut Value, current: &Value, detail: &Record<'_>) {
     shop["recycleCount"] = json!(remaining);
 
     let gold = shop_gold_id(detail, super::sarkaz_mechanics::THEME);
-    let mut slots: Vec<_> = current
-        .pointer("/module/fragment/fragments")
-        .and_then(Value::as_object)
+    let mut slots: Vec<_> = current["module"]["fragment"]["fragments"].as_object()
         .into_iter()
         .flatten()
         .filter(|(_, fragment)| fragment["used"].as_bool() != Some(true))
@@ -1406,7 +1402,7 @@ fn recycle_sarkaz_fragment(
         .filter(|fragment| fragment["used"].as_bool() != Some(true))
         .or_bad_request("没有这缕可回购的思绪")?;
     let weight = fragment["weight"].as_i64().or_bad_request("思绪负荷缺失")?;
-    let gold = player.pointer("/property/gold").and_then(Value::as_i64).or_bad_request("源石锭余额缺失")?;
+    let gold = player["property"]["gold"].as_i64().or_bad_request("源石锭余额缺失")?;
 
     player["property"]["gold"] = json!(gold.saturating_add(sarkaz_recycle_price(weight)));
     fragment["used"] = json!(true);
@@ -1722,26 +1718,9 @@ fn apply_shop_action(
             pushes.extend(advance.pushes);
             map_changed = advance.map_changed;
         } else if !still_pending {
-            let advance = advance_after_node_leave(
-                state,
-                pkg,
-                now,
-                &theme,
-                &detail,
-                &mut current,
-                &mut player,
-                &event_index,
-            )?;
-            map_changed = advance.map_changed;
-            pushes.extend(advance.pushes);
-            if advance.map_changed {
-                let mut pending = player.field_array("pending")
-                    .cloned()
-                    .unwrap_or_default();
-                pending.extend(advance.events);
-                player["pending"] = Value::Array(pending);
-                player["state"] = json!(advance.next_state);
-            }
+            map_changed = advance_after_node_leave(
+                state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
+            )?.apply_transition(&mut player, &mut pushes);
         }
     }
 
@@ -1752,7 +1731,7 @@ fn apply_shop_action(
         map_changed |= super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     if current.get("buff") != buff_before.as_ref() {
-        state.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
+        state.save_part("buff", &current["buff"])?;
     }
     current["player"] = player.clone();
     if theme == "rogue_3" && module_before.as_ref().map(super::exploration::vision_value)
@@ -1761,7 +1740,7 @@ fn apply_shop_action(
         super::exploration::refresh_cursor_fog(state, &mut current)?;
     }
     if matches!(theme.as_str(), super::sarkaz_mechanics::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
-        state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+        state.save_part("troop", &current["troop"])?;
     }
     if theme == "rogue_2" && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
         player["state"] = json!("PENDING");
@@ -1770,51 +1749,29 @@ fn apply_shop_action(
     scrap::removal_delta(state, &current)?;
     // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
     if !ticket_indexes.is_empty() {
-        state.set_value(&["rlv2", "current", "player"], &player)?;
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
-        if current.get("module") != module_before.as_ref() {
-            if let Some(module) = current.get("module").cloned() {
-                state.set_value(&["rlv2", "current", "module"], module)?;
-            }
-        }
-        if current.get("map") != map_before.as_ref() {
-            if let Some(map) = current.get("map").cloned() {
-                state.set_value(&["rlv2", "current", "map"], map)?;
-            }
-        }
+        state.save_part("player", &player)?;
+        state.save_present(&current, &["inventory"])?;
+        state.save_changed(&current, "module", &module_before)?;
+        state.save_changed(&current, "map", &map_before)?;
         for ticket_index in ticket_indexes {
             active_recruit_ticket(state, pkg, now, &ticket_index)?;
         }
-        current = state
-            .get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
-        player = current
-            .get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
+        current = common::require_current(state)?;
+        player = common::player_from_current(&current)?;
         map_changed |= current.get("map") != map_before.as_ref();
     }
 
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     if employ && bought > 0 {
         state.set_value(
             &["rlv2", "current", "troop", "chars"],
             current["troop"]["chars"].take(),
         )?;
     }
-    if current.get("inventory") != inventory_before.as_ref() {
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
-    }
-    if current.get("module") != module_before.as_ref() {
-        if let Some(module) = current.get("module").cloned() {
-            state.set_value(&["rlv2", "current", "module"], module)?;
-        }
-    }
+    state.save_changed(&current, "inventory", &inventory_before)?;
+    state.save_changed(&current, "module", &module_before)?;
     if map_changed || current.get("map") != map_before.as_ref() {
-        if let Some(map) = current.get("map").cloned() {
-            state.set_value(&["rlv2", "current", "map"], map)?;
-        }
+        state.save_present(&current, &["map"])?;
     }
     if bought > 0 && !employ {
         run_counter_add(state, &["shopBuy"], bought);
@@ -1996,10 +1953,10 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             return Ok(false);
         }
         project_rl06_shelf(&mut current, &zone, &node, &shop);
-        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        state.save_part("module", current["module"].take())?;
         replace_shop_content(&mut pending[shop_position], shop);
         player["pending"] = Value::Array(pending);
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
         return Ok(true);
     }
     let pool_config = active_pool_config(state, &theme)?;
@@ -2022,9 +1979,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
                 super::jiyuan_mechanics::project_sky_shelf(&mut current, &zone, &node, &shop);
                 replace_shop_content(&mut pending[shop_position], shop);
                 player["pending"] = json!(pending);
-                state.set_value(&["rlv2", "current", "player"], player)?;
-                state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
-                state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+                state.save_part("player", player)?;
+                state.save_part("inventory", current["inventory"].take())?;
+                state.save_part("module", current["module"].take())?;
                 run_counter_add(state, &["shopRefresh"], 1);
                 return Ok(true);
             }
@@ -2090,12 +2047,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
             &["rlv2", "shopRefresh"],
             json!({ "event": event_index_text, "generation": 1 }),
         )?;
-        state.set_value(&["rlv2", "current", "player"], player)?;
-        if current.get("module") != module_before.as_ref() {
-            if let Some(module) = current.get("module").cloned() {
-                state.set_value(&["rlv2", "current", "module"], module)?;
-            }
-        }
+        state.save_part("player", player)?;
+        state.save_changed(&current, "module", &module_before)?;
         super::common::run_counter_add(state, &["shopRefresh"], 1);
         return Ok(true);
     }
@@ -2144,12 +2097,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     player["pending"] = Value::Array(pending);
     player["state"] = json!("PENDING");
     current["player"] = player.clone();
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    if current.get("inventory") != inventory_before.as_ref() {
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
-    }
+    state.save_part("player", player)?;
+    state.save_changed(&current, "inventory", &inventory_before)?;
     super::common::run_counter_add(state, &["shopRefresh"], 1);
     Ok(true)
 }
@@ -2251,7 +2200,7 @@ pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
     );
     player["pending"] = Value::Array(pending);
     current["player"] = player.clone();
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     crate::ext::ext_set(
         state,
         &["rlv2", "battle"],

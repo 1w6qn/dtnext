@@ -337,10 +337,7 @@ pub(in crate::rlv2) fn after_battle(
         return Ok(Vec::new());
     }
     gain_exploration_relic(state, pkg, &mut current, THEME, KNIGHT_LOST, now)?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        &current["inventory"],
-    )?;
+    state.save_part("inventory", &current["inventory"])?;
     Ok(preview_ending(&current, player).into_iter().collect())
 }
 

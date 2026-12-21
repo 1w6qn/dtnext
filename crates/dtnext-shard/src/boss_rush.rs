@@ -3,15 +3,9 @@ use dtnext_rules::boss_rush;
 use serde_json::to_vec;
 use crate::activities::push;
 
-use super::{
-    persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
-};
+use super::{persist, random_battle_id, response, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_boss_rush(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_BOSS_RUSH, boss_rush::refresh)
-    }
-
     pub(super) fn boss_rush_command(
         &mut self,
         uid: &str,

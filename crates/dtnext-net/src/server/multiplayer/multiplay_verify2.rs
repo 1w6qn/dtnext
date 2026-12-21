@@ -2,52 +2,31 @@ use super::lobby::{Lobby::Verify2, Request};
 use dtnext_contract::request;
 use dtnext_rules::multiplay_verify2::Action;
 use dtnext_shard::player_ops::multiplay::MultiplayVerify2;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
-use crate::multiplay_v3::BattleStart;
 
 crate::bindings::json_commands! {
     operation MultiplayVerify2;
     get_info(Act2VMultiQueryGetInfoRequest) => Action::GetInfo, { "activityId": activity_id };
+    report(Act2VMultiReportRequest) => Action::Report, { "activityId": activity_id, "reasons": reasons };
+    guide_battle_start(Act2VMultiGuideBattleStartRequest) => Action::GuideBattleStart,
+        { "activityId": activity_id, "stageId": stage_id };
     set_squads(Act2VMultiSetSquadsRequest) => Action::SetSquads,
         { "activityId": activity_id, "preferSlots": prefer_slots, "backupSlots": backup_slots };
 }
 
-pub(crate) async fn create_team(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiCreateTeamRequest,
-) -> PlayerResponse {
-    Verify2.handle(&ctx, &request.activity_id, Request::Create).await
-}
-
-pub(crate) async fn join_team(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiJoinTeamRequest,
-) -> PlayerResponse {
-    Verify2.handle(&ctx, &request.activity_id, Request::Join(request.team_id)).await
-}
-
-pub(crate) async fn start_match(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiStartMatchRequest,
-) -> PlayerResponse {
-    Verify2.handle(&ctx, &request.activity_id, Request::Match(request.option)).await
-}
-
-pub(crate) async fn query_match(
-    ctx: PostContext<'_>,
-    request: request::Act2VMultiQueryMatchRequest,
-) -> PlayerResponse {
-    Verify2.handle(&ctx, &request.activity_id, Request::Query(request.need_leave == Some(1))).await
+super::lobby::lobby_commands! {
+    Verify2(req) {
+        create_team(Act2VMultiCreateTeamRequest) => Request::Create;
+        join_team(Act2VMultiJoinTeamRequest) => Request::Join(req.team_id);
+        start_match(Act2VMultiStartMatchRequest) => Request::Match(req.option);
+        query_match(Act2VMultiQueryMatchRequest) => Request::Query(req.need_leave == Some(1));
+    }
 }
 
 crate::bindings::player_commands! {
-    guide_battle_start(request: request::Act2VMultiGuideBattleStartRequest) => MultiplayVerify2 {
-        action: Action::GuideBattleStart,
-        args: json!({"activityId": request.activity_id, "stageId": request.stage_id}),
-    };
     guide_battle_finish(request: request::Act2VMultiGuideBattleFinishRequest) => MultiplayVerify2 {
         action: Action::GuideBattleFinish,
         args: json!({
@@ -67,21 +46,8 @@ pub(crate) async fn battle_start(
     request: request::Act2VMultiBattleStartRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let uid = ctx.uid.as_str();
-    let args = ctx
-        .state
-        .multiplay_v3
-        .start_battle(uid, &request.activity_id, &request.scene_id)
-        .map_or_else(
-            || json!({"activityId":request.activity_id,"sceneId":request.scene_id}),
-            |battle| battle_args(&request.activity_id, &battle),
-        );
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::BattleStart,
-            args,
-        })
-        .await
+    let args = Verify2.start_args(&ctx, &request.activity_id, &request.scene_id);
+    player.execute(MultiplayVerify2 { action: Action::BattleStart, args }).await
 }
 
 pub(crate) async fn battle_finish(
@@ -89,39 +55,6 @@ pub(crate) async fn battle_finish(
     request: request::Act2VMultiBattleFinishRequest,
 ) -> PlayerResponse {
     let player = ctx.player();
-    let uid = ctx.uid.as_str();
-    let state = ctx.state.as_ref();
-    let mut args = json!({"activityId":request.activity_id});
-    if let Some(finish) = ctx
-        .state
-        .multiplay_v3
-        .finish_battle(uid, &request.activity_id)
-    {
-        args = battle_args(&request.activity_id, &finish.battle);
-        args["outcome"] = finish.outcome;
-        args["isFriend"] = json!(
-            state
-                .social
-                .read(|social| social.has_friend(uid, &finish.battle.partner_uid))
-        );
-    }
-    player
-        .execute(MultiplayVerify2 {
-            action: Action::BattleFinish,
-            args,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
-    report(request: request::Act2VMultiReportRequest) => MultiplayVerify2 {
-        action: Action::Report,
-        args: json!({"activityId": request.activity_id, "reasons": request.reasons}),
-    };
-}
-
-pub(crate) fn battle_args(activity: &str, battle: &BattleStart) -> Value {
-    json!({"activityId":activity,"sceneId":battle.scene_id,"stageId":battle.stage_id,
-        "modeId":battle.mode_id,"partnerUid":battle.partner_uid,"mentor":battle.mentor,
-        "randomStage":battle.random_stage})
+    let args = Verify2.finish_args(&ctx, &request.activity_id);
+    player.execute(MultiplayVerify2 { action: Action::BattleFinish, args }).await
 }

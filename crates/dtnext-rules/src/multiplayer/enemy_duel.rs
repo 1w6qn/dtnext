@@ -89,9 +89,7 @@ pub fn execute(
     } else {
         activity.end
     };
-    if !entry_unlocked(state) || !(activity.start..=end).contains(&now) {
-        return Err(RuleError::bad_request("争锋频道当前未开放"));
-    }
+    RuleError::reject_if(!entry_unlocked(state) || !(activity.start..=end).contains(&now), "争锋频道当前未开放")?;
     initialize(state, activity, now)?;
     daily_refresh(state, activity.id, now)?;
     match action {

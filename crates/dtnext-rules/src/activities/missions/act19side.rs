@@ -42,13 +42,8 @@ fn update_missions(
     if !entered(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, edition) else {
-        return Ok(());
-    };
-    if group_unlocked(state, &group) {
-        for meta in &missions {
-            update_mission(state, pkg, meta, battle)?;
-        }
+    for meta in &unlocked_missions(state, pkg, edition) {
+        update_mission(state, pkg, meta, battle)?;
     }
     Ok(())
 }
@@ -59,9 +54,7 @@ pub(crate) fn update_mission(
     meta: &MissionDef,
     battle: Option<(&str, i64)>,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let saved = saved_value(state, meta).max(0);
@@ -85,32 +78,6 @@ pub(crate) fn update_mission(
         _ => return Ok(false),
     };
     write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
-}
-
-pub(crate) fn claim_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    let mut rewards = Vec::new();
-    for reward in &meta.rewards {
-        // 历史任务表中的类型值在现行 schema 下可能被译为其它枚举名。
-        let item_type = match reward.id.as_str() {
-            id if id.starts_with("furni_") => "FURN".to_owned(),
-            "char_135_halo" => "CHAR".to_owned(),
-            id => dtnext_rules_core::item::item_type_name(pkg, id)
-                .ok_or_else(|| RuleError::internal(format!("绿野幻梦任务奖励定义缺失：{id}")))?,
-        };
-        let reward = RewardBundle::new(&reward.id, reward.count, item_type);
-        if meta.mission_group == RERUN && reward.item_type == "FURN" {
-            rewards.extend(dtnext_rules_core::reward::replicate_furniture(
-                state, pkg, RERUN, &reward,
-            )?);
-        } else {
-            rewards.push(reward);
-        }
-    }
-    Ok(rewards)
 }
 
 pub(crate) fn claim_open(

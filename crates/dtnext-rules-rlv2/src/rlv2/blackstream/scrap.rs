@@ -98,9 +98,7 @@ fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> i64 {
 }
 
 fn relic_ids(current: &Value) -> impl Iterator<Item = &str> {
-    current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    current["inventory"]["relic"].as_object()
         .into_iter()
         .flat_map(|rows| rows.values())
         .filter_map(|v| v.get("id")?.as_str())
@@ -108,7 +106,7 @@ fn relic_ids(current: &Value) -> impl Iterator<Item = &str> {
 
 fn effective_buffs(pkg: &Package, current: &Value, key: &str) -> Vec<RelicBuff> {
     let mut ids: BTreeSet<_> = relic_ids(current).collect();
-    if let Some(id) = current.pointer("/game/relic/id").and_then(Value::as_str) {
+    if let Some(id) = current["game"]["relic"]["id"].as_str() {
         ids.insert(id);
     }
     ids.into_iter()
@@ -352,9 +350,7 @@ fn add_value(item: &mut Value, delta: i64) {
 
 fn remove(current: &mut Value, inst: &str) -> RuleResult<(Value, bool)> {
     let scrap = scrap_mut(current)?;
-    let active = scrap
-        .pointer("/activeVehicle/instId")
-        .and_then(Value::as_str)
+    let active = scrap["activeVehicle"]["instId"].as_str()
         == Some(inst);
     let item = scrap
         .get_mut("inventory")
@@ -422,15 +418,13 @@ pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> RuleRes
 
 fn live(state: &mut PlayerState) -> RuleResult<Value> {
     let current = state.get(&["rlv2", "current"]).or_bad_request("没有进行中的探索")?;
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
+    if current["game"]["theme"].as_str() != Some(THEME)
         || read_scrap(&current).is_none()
     {
         return Err(RuleError::bad_request("该操作仅适用于黑流树海"));
     }
-    let status = current.pointer("/player/state").and_then(Value::as_str);
-    let blocked = current
-        .pointer("/player/pending")
-        .and_then(Value::as_array)
+    let status = current["player"]["state"].as_str();
+    let blocked = current["player"]["pending"].as_array()
         .is_some_and(|p| {
             p.iter().any(|v| {
                 matches!(
@@ -471,9 +465,7 @@ pub fn scrap_change_vehicle(
 fn at_shop(current: &Value) -> Option<(String, String, i64)> {
     let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(current)?;
     let node_type = map_node.field_i64("type")?;
-    let pending = current
-        .pointer("/player/pending")
-        .and_then(Value::as_array)?;
+    let pending = current["player"]["pending"].as_array()?;
     if !matches!(node_type, 8 | 4096 | SECRET_SHOP)
         || pending.first().and_then(|event| event["type"].as_str()) != Some("BATTLE_SHOP")
     {
@@ -636,10 +628,10 @@ pub fn scrap_discard(
     }
     save(state, &current)?;
     if player != current["player"] {
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
     }
     if current["inventory"].is_object() {
-        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
+        state.save_part("inventory", &current["inventory"])?;
     }
     Ok(pushes)
 }
@@ -732,7 +724,7 @@ pub fn scrap_identify(
         super::super::shop::sync_rl06_scrap_recycle(shop, &current, &detail);
     }
     if player != current["player"] {
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
     }
     Ok(result)
 }
@@ -784,17 +776,11 @@ pub(in crate::rlv2) fn apply_leak_penalty(current: &Value, player: &mut Value, l
         .count() as i64;
     let extra = leaked.max(0).saturating_mul(copies);
     let shield = extra.min(
-        player
-            .pointer("/property/shield")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        player["property"]["shield"].i64_or_zero()
             .max(0),
     );
     let hp = (extra - shield).min(
-        player
-            .pointer("/property/hp/current")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        player["property"]["hp"]["current"].i64_or_zero()
             .max(0),
     );
     if shield > 0 {
@@ -897,7 +883,7 @@ pub(in crate::rlv2) fn on_new_floor(
             pushes.extend(gain(state, pkg, current, id, now)?);
         }
     }
-    let floor = current.pointer("/player/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+    let floor = current["player"]["cursor"]["zone"].i64_or_zero();
     pushes.extend(grant_floor_scrap(state, pkg, current, floor, now)?);
     Ok(pushes)
 }
@@ -966,13 +952,10 @@ pub(in crate::rlv2) fn movement_effects(
                 Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
                 Some("rogue_6_scrap_G_10") if distance > 0 => -2,
                 Some("rogue_6_scrap_G_14")
-                    if distance > 0 && player
-                        .pointer("/property/gold")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
+                    if distance > 0 && player["property"]["gold"].i64_or_zero()
                         > 0 =>
                 {
-                    if player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0) > 0 {
+                    if player["property"]["gold"].i64_or_zero() > 0 {
                         add_property_i64(player, "gold", -1);
                         run_counter_add(state, &["goldSpent"], 1);
                     }
@@ -1008,18 +991,12 @@ pub(in crate::rlv2) fn movement_effects(
     RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
     match id.as_str() {
         "rogue_6_scrap_M_09" => {
-            let max = player
-                .pointer("/property/population/max")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let max = player["property"]["population"]["max"].i64_or_zero();
             player["property"]["population"]["max"] = json!(max.saturating_add(2));
         }
         "rogue_6_scrap_M_10" => add_property_i64(player, "gold", 4),
         "rogue_6_scrap_M_12" => {
-            let remaining = current
-                .pointer("/module/gridZone/stepRemain")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let remaining = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
             current["module"]["gridZone"]["stepRemain"] = json!(remaining.saturating_add(3));
         }
         _ => {}
@@ -1052,10 +1029,7 @@ pub(in crate::rlv2) fn movement_effects(
     if node_kind == 67_108_864 {
         if let Some(passive) = first_instance(current, "rogue_6_scrap_P_07") {
             remove(current, &passive)?;
-            let zone = player
-                .pointer("/cursor/zone")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let zone = player["cursor"]["zone"].i64_or_zero();
             let mut revealed = Vec::new();
             if let Some(nodes) = current
                 .pointer_mut(&format!("/map/zones/{zone}/nodes"))
@@ -1375,10 +1349,10 @@ pub fn scrap_sacrifice_choice(
         });
         player["pending"] = Value::Array(pending);
         if super::super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-            state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+            state.save_part("module", current["module"].take())?;
+            state.save_part("map", current["map"].take())?;
         }
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
         return Ok(pushes);
     }
     let inst = choice.filter(|id| !id.is_empty()).or_bad_request("未选择要交换的零件")?;
@@ -1428,10 +1402,10 @@ pub fn scrap_sacrifice_choice(
         });
         player["pending"] = Value::Array(pending);
         if super::super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-            state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+            state.save_part("module", current["module"].take())?;
+            state.save_part("map", current["map"].take())?;
         }
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
     }
     run_counter_add(state, &["scrapExchanges"], 1);
     Ok(pushes)

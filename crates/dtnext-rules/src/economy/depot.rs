@@ -476,13 +476,9 @@ fn expand_reward(
         }
     };
     let pack = package.record(ITEM_TABLE, container, &item.id).or_bad_request("凭证奖励包配置缺失")?;
-    if item.ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()) {
-        return Err(RuleError::bad_request("凭证奖励包标识不匹配"));
-    }
+    RuleError::reject_if(item.ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()), "凭证奖励包标识不匹配")?;
     let list = pack.list(content_field).or_bad_request("凭证奖励包内容配置缺失")?;
-    if list.is_empty() || list.len() > MAX_VOUCHER_BATCH as usize {
-        return Err(RuleError::bad_request("凭证奖励包内容为空或过大"));
-    }
+    RuleError::reject_if(list.is_empty() || list.len() > MAX_VOUCHER_BATCH as usize, "凭证奖励包内容为空或过大")?;
     for index in 0..list.len() {
         let row = list.table(index).or_bad_request("收藏包内容非法")?;
         let id = row.str("Id").or_bad_request("收藏包物品不存在")?;
@@ -550,9 +546,7 @@ fn grant_voucher_rewards<'a>(
         } else {
             None
         };
-        if current.is_some_and(|current| current.checked_add(count).is_none()) {
-            return Err(RuleError::bad_request("凭证奖励库存溢出"));
-        }
+        RuleError::reject_if(current.is_some_and(|current| current.checked_add(count).is_none()), "凭证奖励库存溢出")?;
         if ty == "CHAR" {
             char_count = char_count
                 .checked_add(count).or_bad_request("干员数量溢出")?;

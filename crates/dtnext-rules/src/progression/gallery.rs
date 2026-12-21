@@ -180,11 +180,7 @@ fn validate_element(
 ) -> RuleResult<(Value, String)> {
     let id = string(element, "id")?;
     let ty = type_name(package, element.get("type").unwrap_or(&Value::Null))?;
-    if (ty == "CHAR_SKIN") != skin {
-        return Err(RuleError::bad_request(
-            "干员服装只能放在 charSkin，装饰元素只能放在 decorList",
-        ));
-    }
+    RuleError::reject_if((ty == "CHAR_SKIN") != skin, "干员服装只能放在 charSkin，装饰元素只能放在 decorList")?;
     let definition = item_definition(package, &ty, id)
         .ok_or_else(|| RuleError::bad_request(format!("未知版面素材：{id}")))?;
     if !owns_item(state, package, &ty, id, now) || blocked(state, package, &ty, id)? {
@@ -198,12 +194,10 @@ fn validate_element(
     let pos = element
         .field_array("pos").filter(|v| v.len() == 2).or_bad_request("版面元素 pos 必须有两个坐标")?;
     for value in pos {
-        if !value
-            .as_f64()
-            .is_some_and(|v| v.is_finite() && (v as f32).is_finite())
-        {
-            return Err(RuleError::bad_request("版面元素坐标必须是有限单精度数值"));
-        }
+        RuleError::reject_if(
+            !value.as_f64().is_some_and(|v| v.is_finite() && (v as f32).is_finite()),
+            "版面元素坐标必须是有限单精度数值",
+        )?;
     }
     let scale = element
         .get("scale")
@@ -214,12 +208,8 @@ fn validate_element(
         .or_internal("内容包缺少版面素材缩放限制")?;
     let min = limits.f32("MinScale").map(f64::from).or_internal("版面素材最小缩放无效")?;
     let max = limits.f32("MaxScale").map(f64::from).or_internal("版面素材最大缩放无效")?;
-    if !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
-        return Err(RuleError::internal("版面素材缩放配置无效"));
-    }
-    if scale + SCALE_EPSILON < min || scale - SCALE_EPSILON > max {
-        return Err(RuleError::bad_request("版面元素缩放超出官方范围"));
-    }
+    RuleError::internal_if(!min.is_finite() || !max.is_finite() || min <= 0.0 || max < min, "版面素材缩放配置无效")?;
+    RuleError::reject_if(scale + SCALE_EPSILON < min || scale - SCALE_EPSILON > max, "版面元素缩放超出官方范围")?;
     Ok((
         json!({"id": id, "type": element["type"], "sub": sub, "pos": pos, "scale": scale}),
         ty,

@@ -10,7 +10,7 @@ use bag::BagSlot;
 use dtnext_rules_core::prelude::*;
 use crate::TemplateShopTables;
 
-const PARTITION: &str = "sandboxPerm";
+use super::sandbox::{flag, list, number, root_defaults, Context, PARTITION};
 const TEMPLATE: &str = "SANDBOX_V3";
 const BAND_SELECT: i64 = 0;
 const INIT_GAP: i64 = 1;
@@ -76,7 +76,7 @@ impl Content {
         if topics.as_object().is_none_or(Map::is_empty) {
             return Ok(None);
         }
-        let items = super::sandbox_items(package, root["itemData"].take())?;
+        let items = super::sandbox::items(package, root["itemData"].take())?;
         let toolkit_ids = items.iter()
             .filter(|(_, row)| row["itemType"] == "TOOLKIT")
             .map(|(id, _)| id.clone())
@@ -121,20 +121,6 @@ impl Content {
     }
 }
 
-struct Context<'a> {
-    player: &'a mut PlayerState,
-    package: &'a Package,
-    template_shop: Option<&'a TemplateShopTables>,
-    topic: &'a str,
-    data: &'a Value,
-    items: &'a Value,
-    basic: &'a Value,
-    save: Value,
-    private: Value,
-    uid: &'a str,
-    now: i64,
-}
-
 fn stage<'a>(ctx: &Context<'a>) -> Result<(&'a Value, &'a Value)> {
     let node_id = string(&ctx.save["current"], "nodeId")?;
     let node = ctx.data["mainMapData"]["nodes"]
@@ -148,18 +134,6 @@ fn stage<'a>(ctx: &Context<'a>) -> Result<(&'a Value, &'a Value)> {
 
 fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key].as_str().with_context(|| format!("缺少 {key}"))
-}
-
-fn number(value: &Value) -> i64 {
-    value.i64_or_zero()
-}
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().unwrap_or_else(|| number(value) != 0)
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 fn add_count(wallet: &mut Value, id: &str, count: i64, max: i64) -> Result<i64> {
@@ -207,13 +181,6 @@ fn seed(uid: &str, topic: &str, run: i64, tag: &str) -> u64 {
 
 fn roll(seed: &mut u64, upper: u64) -> u64 {
     crate::random::next_u64(seed) % upper.max(1)
-}
-
-fn root_defaults(player: &mut PlayerState) -> Result<()> {
-    if !player.contains(&[PARTITION, "isClose"]) {
-        player.set_value(&[PARTITION, "isClose"], json!(false))?;
-    }
-    Ok(())
 }
 
 fn map_music_available(data: &Value, level: i64) -> bool {
@@ -328,12 +295,7 @@ pub fn apply(
     let previous = player.get(&path).unwrap_or_default();
     let previous_private = player.get(&private_path).unwrap_or_else(|| json!({}));
     let mut ctx = Context {
-        player,
-        package,
-        template_shop,
-        topic,
-        uid,
-        now,
+        player, package, template_shop, topic, uid, now, mode: (),
         data: &content.topics[topic],
         basic: &content.basic[topic],
         items: &content.items,
@@ -379,10 +341,8 @@ pub fn apply(
     if ctx.save != previous {
         ctx.player
             .set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&ctx.save))?;
-        ctx.player.set_value(&path, ctx.save)?;
+        ctx.player.set_value(&path, ctx.save.take())?;
     }
-    if ctx.private != previous_private {
-        ctx.player.set_value(&private_path, ctx.private)?;
-    }
+    ctx.finish_private("sandboxV3", previous_private)?;
     Ok(response)
 }

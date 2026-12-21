@@ -12,21 +12,17 @@ struct SearchReward {
     item_type: Option<String>,
 }
 
-pub(crate) async fn daily_mission_random(
-    ctx: PostContext<'_>,
-    req: request::Act13SideDailyMissionSearchRequest,
-) -> PlayerResponse {
-    let Ok(reward) = serde_json::from_value::<Option<SearchReward>>(req.reward) else {
-        return bad_request();
+crate::bindings::player_commands! {
+    daily_mission_random(req: request::Act13SideDailyMissionSearchRequest) prepare {
+        let Ok(reward) = serde_json::from_value::<Option<SearchReward>>(req.reward) else {
+            return bad_request();
+        };
+        let (reward_id, reward_type) =
+            reward.map(|reward| (reward.id, reward.item_type)).unwrap_or_default();
+    } => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::Search { org_id: req.org_id, reward_id, reward_type },
     };
-    let (reward_id, reward_type) =
-        reward.map(|reward| (reward.id, reward.item_type)).unwrap_or_default();
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::Search { org_id: req.org_id, reward_id, reward_type },
-        })
-        .await
 }
 
 crate::bindings::scoped_commands! {

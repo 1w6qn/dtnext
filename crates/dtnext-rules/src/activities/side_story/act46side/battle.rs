@@ -94,19 +94,17 @@ pub(crate) fn player_stage_open(
     stage: &str,
     now: i64,
 ) -> bool {
-    sidestory::player_stage_open(
-        state, stage_belongs(stage), entry_unlocked, || retro_stage(package, stage, now), RETRO,
-    )
+    !stage_belongs(stage)
+        || (entry_unlocked(state) && (!retro_stage(package, stage, now) || retro::block_open(state, RETRO)))
 }
 
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_open_entries(
+    sidestory::seed_stage_entries(
         state,
         package,
         now,
         ["act46side_st01", "act46side_ex01", "act46side_s01"],
-        stage_open,
-        player_stage_open,
+        |state, id| player_stage_open(state, package, id, now) && stage_open(package, id, now) == Some(true),
     )
 }
 

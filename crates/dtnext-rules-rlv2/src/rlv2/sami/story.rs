@@ -605,7 +605,7 @@ pub(in crate::rlv2) fn expedition_choice(
     } else {
         "PENDING"
     });
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(())
 }
 

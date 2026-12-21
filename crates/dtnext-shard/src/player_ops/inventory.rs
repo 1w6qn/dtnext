@@ -8,8 +8,7 @@ player_operation! { |uid, now|
             let outcome = rules::buy_ap(package, &mut player.player, now)?;
             let result = if outcome.allowed { 0 } else { 1 };
             operation_info!("player::account", allowed = outcome.allowed, ap = outcome.ap, "buyAp");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::buy_ap_body(result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::buy_ap_body(result, delta)))
         });
     ExchangeDiamondShard { count: i64 } [Ordinary] =>
         commit_user_request_checked(persist::OP_EXCHANGE_DIAMOND_SHARD, |player, package| {

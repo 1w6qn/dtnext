@@ -493,11 +493,7 @@ fn check_campaign_unlock(
     };
     for field in fields {
         let required_stage = constants.str(field).unwrap_or("");
-        if required_stage.is_empty()
-            || !stage_cleared(state, required_stage)
-        {
-            return Err(RuleError::bad_request("剿灭前置主线尚未通关"));
-        }
+        RuleError::reject_if(required_stage.is_empty() || !stage_cleared(state, required_stage), "剿灭前置主线尚未通关")?;
     }
     // 客户端以 dungeon.stages 的存在表示已解锁；服务端按真实条件判断，旧档缺键由刷新补齐。
     let stage = crate::battle::resolve_stage(package, stage_id).or_bad_request("剿灭关卡配置缺失")?;

@@ -6,7 +6,7 @@ mod settlement;
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, bail, ensure};
 use dtnext_rules_core::prelude::*;
-use super::{Action, Context, economy, flag, world};
+use super::{Action, Context, economy, flag, list, number as num, world};
 use crate::grant;
 
 pub(super) use challenge::refresh as refresh_challenge;
@@ -53,14 +53,6 @@ pub(super) fn ensure_can_advance(ctx: &Context<'_>, dungeon: &str) -> Result<()>
         "敌袭已抵达驻地，请先迎敌"
     );
     Ok(())
-}
-
-fn num(value: &Value) -> i64 {
-    value.i64_or_zero()
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {

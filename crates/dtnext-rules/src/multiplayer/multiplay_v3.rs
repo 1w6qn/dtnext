@@ -331,9 +331,7 @@ fn admission(
     let required_stars = number(constants, "TeamUnlockParam");
     if required_stars > 0 {
         let stage = constants["TeamUnlockStageId"].as_str().or_internal("促融共竞缺少入门训练关卡")?;
-        if stage_value(state, id, stage, "star") < required_stars {
-            return Err(RuleError::bad_request("请先完成促融共竞入门训练"));
-        }
+        RuleError::reject_if(stage_value(state, id, stage, "star") < required_stars, "请先完成促融共竞入门训练")?;
     }
     let mut stages = BTreeMap::new();
     let mut mode_squads = BTreeMap::new();
@@ -402,13 +400,9 @@ fn admission(
         }
         let mentor = number(option, "mentorType");
         let reverse = number(option, "reverse");
-        if !(0..=2).contains(&mentor) || !(0..=1).contains(&reverse) {
-            return Err(RuleError::bad_request("无效的匹配身份或互选设置"));
-        }
+        RuleError::reject_if(!(0..=2).contains(&mentor) || !(0..=1).contains(&reverse), "无效的匹配身份或互选设置")?;
         RuleError::reject_if(mentor == 1 && !mentor_open(state, season), "教练身份尚未解锁")?;
-        if reverse == 1 && !reverse_unlocked && !(id == "act2multi" && mentor == 2) {
-            return Err(RuleError::bad_request("互选模式尚未解锁"));
-        }
+        RuleError::reject_if(reverse == 1 && !reverse_unlocked && !(id == "act2multi" && mentor == 2), "互选模式尚未解锁")?;
         state.set_value(
             &["activity", FAMILY, id, "match", "lastModeList"],
             json!(selected),

@@ -80,12 +80,12 @@ pub(crate) fn generate_castle_zone(
     } else {
         None
     };
-    let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
+    let mut grid = Grid::new(seed, zone, heights);
     grid.variation = variation;
     let raging = grid.variation.iter().any(|id| id == RAGE);
-    let last = grid.heights.len() - 1;
+    let last = grid.columns.len() - 1;
     for x in 0..=last {
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("castle|node|{x}|{y}"));
             let ty = if Some(x) == extra_battle {
                 BATTLE_NORMAL
@@ -235,12 +235,12 @@ fn assign_stages(grid: &mut Grid, detail: &Record<'_>, zone: i64, challenge: u8,
     } else {
         midgame_boss_pool(detail)
     };
-    for x in 0..grid.heights.len() {
+    for x in 0..grid.columns.len() {
         let mut normal = normal.clone();
         let mut elite = elite.clone();
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("castle|stage|{x}|{y}"));
-            let pool = match grid.types[x][y] {
+            let pool = match grid.columns[x][y].kind {
                 BATTLE_NORMAL => &mut normal,
                 BATTLE_ELITE => &mut elite,
                 BATTLE_BOSS => {

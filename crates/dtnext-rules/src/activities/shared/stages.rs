@@ -5,7 +5,12 @@ use dtnext_rules_core::stage::{
 };
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
 use super::sidestory::SideStory;
-use crate::act20side;
+use crate::{
+    act5d0::STAGES as ACT5D0, act19side::STAGES as ACT19, act20side::STAGES as ACT20, act21side::STAGES as ACT21,
+    act25side::content::STAGES as ACT25, act27side::event::STAGES as ACT27,
+    act29side::STAGES as ACT29, act38side::STAGES as ACT38, act42side::economy::STAGES as ACT42,
+    act44side::STAGES as ACT44,
+};
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};
 use crate::act3d0::battle::{
@@ -57,17 +62,10 @@ pub(crate) fn stage_record_at<'a>(
         || crate::act9d0::retro_stage(package, stage_id, now)
         || crate::act11d0::retro_stage(package, stage_id, now)
         || crate::act13d5::retro_stage(package, stage_id, now)
-        || crate::act5d0::retro_stage(package, stage_id, now)
-        || act20side::retro_stage(package, stage_id, now)
-        || crate::act19side::retro_stage(package, stage_id, now)
-        || crate::act21side::retro_stage(package, stage_id, now)
-        || crate::act25side::content::retro_stage(package, stage_id, now)
-        || volcano::retro_stage(package, stage_id, now)
-        || crate::act29side::retro_stage(package, stage_id, now)
+        || [&ACT5D0, &ACT20, &ACT19, &ACT21, &ACT25, &ACT27, &ACT29]
+            .iter().any(|story| story.is_retro(package, stage_id, now))
         || crate::act35side::retro_stage(package, stage_id, now)
-        || crate::act38side::retro_stage(package, stage_id, now)
-        || crate::act42side::economy::retro_stage(package, stage_id, now)
-        || crate::act44side::retro_stage(package, stage_id, now)
+        || [&ACT38, &ACT42, &ACT44].iter().any(|story| story.is_retro(package, stage_id, now))
         || snow_mountain::retro_stage(package, stage_id, now)
     {
         package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage_id)
@@ -178,21 +176,16 @@ pub(crate) fn resolve_player_stage_at(
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act13d5::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act5d0::player_stage_open(state, package, &stage.stage_id, now)
+        || !ACT5D0.player_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_item_unlocked(state, package, &stage.stage_id)
-        || !crate::act19side::player_stage_open(state, package, &stage.stage_id, now)
-        || !act20side::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
-        || !volcano::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
+        || [&ACT19, &ACT20, &ACT21, &ACT25, &ACT27, &ACT29]
+            .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || !crate::act35side::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act38side::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
-        || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
+        || [&ACT38, &ACT42, &ACT44]
+            .iter().any(|story| !story.player_open(state, package, &stage.stage_id, now))
         || SideStory::for_stage(&stage.stage_id).is_some_and(|story| !story.can_start(state, &stage.stage_id))
         || !snow_mountain::player_stage_open(state, package, &stage.stage_id, now)
         || (story_collection::stage_belongs(package, &stage.stage_id)
@@ -205,81 +198,36 @@ pub(crate) fn resolve_player_stage_at(
 
 // 常驻关可能没有时间窗，EndTs 非正表示开放后常驻。此处只拦截整段在未来的窗口。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
-    if let Some(open) = crate::mainss::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::april_fool::rap_stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(story) = SideStory::for_stage(stage_id) {
-        return !(story.open)(package, stage_id, now);
-    }
-    if let Some(open) = story_collection::stage_gate(package, stage_id, now) {
-        return !open;
-    }
-    if act32side::stage_belongs(stage_id) {
-        return !crystal_arrow::stage_open(package, stage_id, now);
-    }
-    if let Some(open) = crate::act38side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act42side::economy::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if crate::act45side::stage_belongs(stage_id) {
-        return !crate::act45side::stage_open(package, stage_id, now);
-    }
-    if let Some(open) = crate::act25side::content::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = volcano::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if crate::act36side::is_stage(stage_id) {
-        return !crate::act36side::stage_open(package, stage_id, now);
-    }
-    if let Some(open) = crate::act24side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act21side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act19side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act5d0::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some() {
-        return false;
-    }
-    if let Some(open) = crate::act13d5::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act13side::zone_open(package, now, stage_id) {
-        return !open;
-    }
-    if let Some(open) = act20side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act35side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act29side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::act44side::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = snow_mountain::stage_open(package, stage_id, now) {
-        return !open;
-    }
-    if let Some(open) = crate::default_activity::stage_open(package, stage_id, now)
-        .or_else(|| crate::act9d0::stage_open(package, stage_id, now))
-    {
+    let open = crate::mainss::stage_open(package, stage_id, now)
+        .or_else(|| crate::april_fool::rap_stage_open(package, stage_id, now))
+        .or_else(|| SideStory::for_stage(stage_id).map(|story| (story.open)(package, stage_id, now)))
+        .or_else(|| story_collection::stage_gate(package, stage_id, now))
+        .or_else(|| act32side::stage_belongs(stage_id).then(|| crystal_arrow::stage_open(package, stage_id, now)))
+        .or_else(|| ACT38.open(package, stage_id, now))
+        .or_else(|| ACT42.open(package, stage_id, now))
+        .or_else(|| crate::act45side::stage_belongs(stage_id).then(|| crate::act45side::stage_open(package, stage_id, now)))
+        .or_else(|| ACT25.open(package, stage_id, now))
+        .or_else(|| ACT27.open(package, stage_id, now))
+        .or_else(|| crate::act36side::is_stage(stage_id).then(|| crate::act36side::stage_open(package, stage_id, now)))
+        .or_else(|| crate::act24side::stage_open(package, stage_id, now))
+        .or_else(|| ACT21.open(package, stage_id, now))
+        .or_else(|| ACT19.open(package, stage_id, now))
+        .or_else(|| crate::act11d0::stage_open(package, stage_id, now))
+        .or_else(|| ACT5D0.open(package, stage_id, now))
+        .or_else(|| {
+            (crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some())
+                .then_some(true)
+        })
+        .or_else(|| crate::act13d5::stage_open(package, stage_id, now))
+        .or_else(|| crate::act13side::zone_open(package, now, stage_id))
+        .or_else(|| ACT20.open(package, stage_id, now))
+        .or_else(|| crate::act35side::stage_open(package, stage_id, now))
+        .or_else(|| ACT29.open(package, stage_id, now))
+        .or_else(|| ACT44.open(package, stage_id, now))
+        .or_else(|| snow_mountain::stage_open(package, stage_id, now))
+        .or_else(|| crate::default_activity::stage_open(package, stage_id, now))
+        .or_else(|| crate::act9d0::stage_open(package, stage_id, now));
+    if let Some(open) = open {
         return !open;
     }
     if crate::default_activity::stage_belongs(stage_id) {

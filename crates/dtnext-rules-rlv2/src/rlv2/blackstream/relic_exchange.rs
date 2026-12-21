@@ -61,7 +61,7 @@ pub(in crate::rlv2) fn enqueue(
         _ => return Err(RuleError::bad_request("当前不能选择该收藏品交换")),
     };
     if origin["type"].as_str() != Some("SCENE")
-        || origin.pointer("/content/scene/id").and_then(Value::as_str) != Some(scene.as_str())
+        || origin["content"]["scene"]["id"].as_str() != Some(scene.as_str())
     {
         return Err(RuleError::bad_request("收藏品交换选项与当前场景不符"));
     }
@@ -183,6 +183,6 @@ pub(in crate::rlv2) fn resolve(
         pending.remove(pending_index + 1);
     }
     pending[pending_index] = next;
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(Vec::new())
 }

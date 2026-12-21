@@ -23,10 +23,7 @@ fn leave_special(
     current: &mut Value,
     player: &mut Value,
 ) -> RuleResult<bool> {
-    let zone = player
-        .pointer("/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let zone = player["cursor"]["zone"].i64_or_zero();
     if grid::leave(state, current, player, zone)? {
         return Ok(true);
     }
@@ -37,15 +34,12 @@ fn leave_special(
 }
 
 pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    let mut candidate = state.fork();
-    leave_special_zone_inner(&mut candidate, pkg, now)?;
-    *state = candidate;
-    Ok(())
+    common::transaction(state, |state| leave_special_zone_inner(state, pkg, now))
 }
 
 fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
-    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
-    let mut player = current.get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
     // 返回来源地图会消耗返回点，必须先保留当前节点尚未完成的选择。
     if player["state"] != "WAIT_MOVE"
         || player["pending"].as_array().is_some_and(|events| !events.is_empty())
@@ -59,7 +53,7 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
     let inventory_before = current.get("inventory").cloned();
     RuleError::reject_if(!leave_special(state, pkg, &mut current, &mut player)?, "当前不在可离开的特殊区域")?;
     current["player"] = player.clone();
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
+    if current["game"]["theme"].as_str() == Some("rogue_5") {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5").or_internal("界园内容包缺失")?;
         let advance = super::choice::advance_after_sky_return(
             state, pkg, now, &detail, &mut current, &mut player, "sky-return",
@@ -67,18 +61,9 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, n
         player["state"] = json!(advance.next_state);
         player["pending"] = json!(advance.events);
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    if current.get("inventory") != inventory_before.as_ref() {
-        if let Some(inventory) = current.get("inventory").cloned() {
-            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-        }
-    }
-    if let Some(map) = current.get("map").cloned() {
-        state.set_value(&["rlv2", "current", "map"], map)?;
-    }
-    if let Some(module) = current.get("module").cloned() {
-        state.set_value(&["rlv2", "current", "module"], module)?;
-    }
+    state.save_part("player", player)?;
+    state.save_changed(&current, "inventory", &inventory_before)?;
+    state.save_present(&current, &["map", "module"])?;
     Ok(())
 }
 

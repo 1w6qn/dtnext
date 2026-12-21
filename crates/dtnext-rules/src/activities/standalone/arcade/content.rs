@@ -1,3 +1,5 @@
+use crate::activities::shared::content::Schedule;
+use crate::activities::shared::milestone::Milestone;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::item_type_name;
 use std::collections::BTreeMap;
@@ -96,18 +98,6 @@ pub(super) struct Badge {
     pub tiers: Vec<BadgeTier>,
 }
 
-pub(super) struct Milestone {
-    pub id: String,
-    pub points: i64,
-    pub reward: RewardBundle,
-}
-
-pub(super) struct Schedule {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
-
 pub(super) struct Activity {
     pub schedule: Schedule,
     pub score_limit: i64,
@@ -127,13 +117,7 @@ impl Activity {
 }
 
 pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
-    let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
-    Some(Schedule {
-        start,
-        end,
-        reward_end,
-    })
+    Schedule::verified(package, id, TYPE)
 }
 
 pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {

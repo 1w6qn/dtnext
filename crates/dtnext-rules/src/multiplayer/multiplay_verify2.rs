@@ -62,9 +62,7 @@ pub fn execute(
     action: Action,
     args: &Value,
 ) -> RuleResult<Value> {
-    if args["activityId"] != ID || !reward_open(package, now) || !entered(state) {
-        return Err(RuleError::bad_request("罗德岛促融共竞入口未开放"));
-    }
+    RuleError::reject_if(args["activityId"] != ID || !reward_open(package, now) || !entered(state), "罗德岛促融共竞入口未开放")?;
     if matches!(
         action,
         Action::CreateTeam

@@ -1,6 +1,6 @@
+use crate::activities::shared::content::{rows, positive, Schedule as Window};
 use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -10,14 +10,6 @@ pub(super) const TYPE: &str = "TYPE_ACT24SIDE";
 pub(super) const ORIGINAL: &str = "act24side";
 pub(super) const RERUN: &str = "act24sre";
 pub(super) const IDS: [&str; 3] = [RERUN, ORIGINAL, COLLAB_SEQUEL];
-
-
-#[derive(Clone, Copy)]
-pub(super) struct Window {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
 
 pub(super) struct Activity<'a> {
     pub window: Window,
@@ -79,12 +71,8 @@ pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
     }
     let row = package.record(TABLE, "BasicInfo", id)?;
     let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)?;
-    let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
-    (kind == TYPE).then_some(Window {
-        start,
-        end,
-        reward_end,
-    })
+    let window = Window::read(row)?;
+    (kind == TYPE).then_some(window)
 }
 
 pub(super) fn active(package: &Package, stage: &str, now: i64) -> Option<&'static str> {
@@ -94,7 +82,7 @@ pub(super) fn active(package: &Package, stage: &str, now: i64) -> Option<&'stati
         &[RERUN, ORIGINAL]
     };
     editions.iter().copied()
-        .find(|id| window(package, id).is_some_and(|w| (w.start..=w.end).contains(&now)))
+        .find(|id| window(package, id).is_some_and(|w| w.playing(now)))
 }
 
 pub(super) fn stage_open(
@@ -176,22 +164,15 @@ fn read_activity<'a>(
     {
         return None;
     }
-    let cannot_use_tools =
-        constants
-            .list("StageCanNotUseToTool")
-            .map_or_else(BTreeSet::new, |stages| {
-                (0..stages.len())
-                    .filter_map(|index| stages.str(index))
-                    .collect()
-            });
+    let cannot_use_tools = dtnext_data::record::strings(constants.list("StageCanNotUseToTool")).collect();
     let hunt_entries = read_hunt_entries(row)?;
     let hunt_reward = match constants.i64_or_zero("HunterGuideRewardItemCount")
     {
         0 => None,
         count if count > 0 => Some(RewardBundle::new(
-            name(constants, "HunterGuideRewardItemId")?,
+            constants.nonempty_str("HunterGuideRewardItemId")?,
             count,
-            name(constants, "HunterGuideRewardItemType")?,
+            constants.nonempty_str("HunterGuideRewardItemType")?,
         )),
         _ => return None,
     };
@@ -208,14 +189,14 @@ fn read_activity<'a>(
         hunt_entries,
         hunt_reward,
         stage_unlock_items: dictionary(row, "StageIdToUnlockItemIdDict", |entry| {
-            name(entry, "Value")
+            entry.nonempty_str("Value")
         })?,
     })
 }
 
 fn read_tool<'a>(package: &'a Package, row: Record<'a>) -> Option<Tool<'a>> {
     // 官表的 ToolStageId 为空，解锁关卡取对应版本的道具说明。
-    let stage_id = name(row, "ToolStageId")
+    let stage_id = row.nonempty_str("ToolStageId")
         .or_else(|| match row.str("ToolId")? {
             "tool_trap" => Some("act24side_02"),
             "tool_wirebug" => Some("act24side_03"),
@@ -251,7 +232,7 @@ fn read_boxes<'a>(package: &'a Package, row: Record<'a>) -> Option<BTreeMap<&'a 
         entry.list("Value")
     })?;
     dictionary(row, "MeldingGachaBoxDataList", |entry| {
-        let id = name(entry, "Key")?;
+        let id = entry.nonempty_str("Key")?;
         let info = entry.table("Value")?;
         let mut items: Vec<_> = rows(*goods.get(id)?)
             .map(|good| read_good(package, id, good?))
@@ -283,10 +264,10 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         return None;
     }
     Some(Good {
-        id: name(row, "GoodId")?,
+        id: row.nonempty_str("GoodId")?,
         order: positive(row, "OrderId")?,
         reward: RewardBundle::new(
-            name(row, "ItemId")?,
+            row.nonempty_str("ItemId")?,
             positive(row, "PerCount")?,
             package.enum_name(ITEM_TYPE, row.i64("ItemType")?)?,
         ),
@@ -303,7 +284,7 @@ fn read_drop<'a>(package: &'a Package, row: Record<'a>) -> Option<Drop<'a>> {
         _ => return None,
     };
     Some(Drop {
-        id: name(row, "Id")?,
+        id: row.nonempty_str("Id")?,
         item_type: package.enum_name(ITEM_TYPE, row.i64("Type")?)?,
         kind,
         occurrence: package.enum_name(
@@ -323,19 +304,7 @@ fn dictionary<'a, V>(
         .flat_map(rows)
         .map(|entry| {
             let entry = entry?;
-            Some((name(entry, "Key")?, read(entry)?))
+            Some((entry.nonempty_str("Key")?, read(entry)?))
         })
         .collect()
-}
-
-fn rows(list: List<'_>) -> impl Iterator<Item = Option<Record<'_>>> {
-    (0..list.len()).map(move |index| list.table(index))
-}
-
-fn name<'a>(row: Record<'a>, field: &str) -> Option<&'a str> {
-    row.str(field).filter(|value| !value.is_empty())
-}
-
-fn positive(row: Record<'_>, field: &str) -> Option<i64> {
-    row.i64(field).filter(|&value| value > 0)
 }

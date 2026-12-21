@@ -7,7 +7,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
-use crate::grant::grant_rewards_with_chars;
+use crate::activities::shared::milestone;
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
 
@@ -40,10 +40,7 @@ pub struct Finish {
     pub unlock_badges: Vec<String>,
 }
 
-pub struct Claim {
-    pub milestone_list: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::activities::shared::milestone::Claim;
 
 fn entry_unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
@@ -55,7 +52,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     }
     for (id, _) in content::details(package) {
         if content::schedule(package, id)
-            .is_some_and(|schedule| (schedule.start..=schedule.reward_end).contains(&now))
+            .is_some_and(|schedule| schedule.rewarding(now))
             && state
                 .get(&["activity", TYPE, id])
                 .is_none_or(|value| value.is_null())
@@ -83,7 +80,7 @@ pub fn start(
     assist_friend: Option<&str>,
 ) -> RuleResult<String> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.schedule.start..=activity.schedule.end).contains(&now) || !entry_unlocked(state) {
+    if !activity.schedule.playing(now) || !entry_unlocked(state) {
         return Err(RuleError::bad_request("视相博物馆关卡未开放"));
     }
     let stage = activity
@@ -344,7 +341,7 @@ pub(crate) fn has_all_badges(
     activity_id: &str,
 ) -> Option<bool> {
     let schedule = content::schedule(package, activity_id)?;
-    if !(schedule.start..=schedule.reward_end).contains(&now) {
+    if !schedule.rewarding(now) {
         return None;
     }
     let activity = content::load(package, activity_id).ok()?;
@@ -369,47 +366,32 @@ pub fn claim(
     milestones: Option<&[String]>,
 ) -> RuleResult<Claim> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.schedule.start..=activity.schedule.reward_end).contains(&now)
+    if !activity.schedule.rewarding(now)
         || !entry_unlocked(state)
     {
         return Err(RuleError::bad_request("博物馆兑换台未开放"));
     }
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
-    let mut got = match state.get(&got_path) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<String>>(value)?,
-    };
+    let got = milestone::claimed(state, &got_path)?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
-    if let Some(ids) = milestones {
-        for id in ids {
-            if !activity
-                .milestones
-                .iter()
-                .any(|row| row.id == *id && row.points <= points)
-            {
-                return Err(RuleError::bad_request("博物馆兑换台奖励不存在或积分不足"));
-            }
+    for id in milestones.into_iter().flatten() {
+        if !milestone::request_reachable(&activity.milestones, Some(id), points) {
+            return Err(RuleError::bad_request("博物馆兑换台奖励不存在或积分不足"));
         }
     }
-    let mut milestone_list = Vec::new();
-    let mut rewards = Vec::new();
-    for row in activity.milestones {
-        if row.points <= points
-            && !got.contains(&row.id)
-            && milestones.is_none_or(|ids| ids.contains(&row.id))
-        {
-            milestone_list.push(row.id);
-            rewards.push(row.reward);
-        }
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !milestone_list.is_empty() {
-        got.extend(milestone_list.iter().cloned());
-        state.set_value(&got_path, json!(got))?;
+    let claim = milestone::grant_reached(
+        state,
+        package,
+        now,
+        &got_path,
+        got,
+        activity.milestones,
+        |id| milestones.is_none_or(|ids| ids.contains(id)),
+        points,
+        |_, _, reward| Ok([reward]),
+    )?;
+    if !claim.milestone_list.is_empty() {
         crate::system_push::settle_activity_medals(state, package, now, activity_id)?;
     }
-    Ok(Claim {
-        milestone_list,
-        items,
-    })
+    Ok(claim)
 }

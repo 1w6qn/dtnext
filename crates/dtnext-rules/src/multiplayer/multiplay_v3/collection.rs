@@ -68,12 +68,10 @@ pub(super) fn set_buff(state: &mut PlayerState, season: &Season, args: &Value) -
     let unlocked = state
         .get(&["activity", FAMILY, &season.id, "troop", "buff", "unlock"])
         .unwrap_or_default();
-    if !season.data["MapModeDataDict"][mode].is_object()
-        || !unlocked.array_items()
-            .any(|id| id == buff)
-    {
-        return Err(RuleError::bad_request("促融共竞编队效果未解锁"));
-    }
+    RuleError::reject_if(
+        !season.data["MapModeDataDict"][mode].is_object() || !unlocked.array_items().any(|id| id == buff),
+        "促融共竞编队效果未解锁",
+    )?;
     state.set_value(
         &[
             "activity", FAMILY, &season.id, "troop", "squads", mode, "buffId",

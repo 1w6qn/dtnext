@@ -26,13 +26,8 @@ fn update_group(
     playing: bool,
     battle: Option<&BattleMissionCtx>,
 ) -> RuleResult {
-    let Some((group, missions)) = activity_missions(package, event::ID) else {
-        return Ok(());
-    };
-    if group_unlocked(state, &group) {
-        for meta in &missions {
-            act9d0::update_mission(state, package, meta, playing, battle)?;
-        }
+    for meta in &unlocked_missions(state, package, event::ID) {
+        act9d0::update_mission(state, package, meta, playing, battle)?;
     }
     Ok(())
 }

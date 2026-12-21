@@ -96,31 +96,19 @@ pub(crate) fn generate_zone(
         )));
     }
     let default = FloorConfig::default();
-    let override_rules = config.and_then(|config| config.floor(zone));
-    let rules = override_rules.unwrap_or(&default);
-    if theme == "rogue_5" {
-        let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
-        return Ok((rogue5::generate(&detail, zone, seed, rules, rogue5_options)?, None));
-    }
-    let mist = theme == "rogue_3";
-    if zone == 1 {
-        let grid = match theme {
-            "rogue_2" => grid_rogue2(&detail, seed, rules),
-            "rogue_3" => grid_rogue3(&detail, seed, rules),
-            "rogue_4" => grid_rogue4(&detail, seed, rules),
-            other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
-        };
-        let truth = mist.then(|| grid.truth());
-        return Ok((grid.into_zone(), truth));
-    }
-    let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
-    let grid = match theme {
-        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules, 0),
-        "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
-        "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
-        other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
+    let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
+    let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
+    let grid = match (theme, zone) {
+        ("rogue_2", 1) => grid_rogue2(&detail, seed, rules),
+        ("rogue_3", 1) => grid_rogue3(&detail, seed, rules),
+        ("rogue_4", 1) => grid_rogue4(&detail, seed, rules),
+        ("rogue_2", _) => grid_rogue2_zone(&detail, zone, seed, rules, 0),
+        ("rogue_3", _) => grid_rogue3_zone(&detail, zone, seed, rules),
+        ("rogue_4", _) => grid_rogue4_zone_inner(&detail, zone, seed, rules, false),
+        ("rogue_5", _) => return Ok((rogue5::generate(&detail, zone, seed, rules, rogue5_options)?, None)),
+        _ => return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}"))),
     };
-    let truth = mist.then(|| grid.truth());
+    let truth = (theme == "rogue_3").then(|| grid.truth());
     Ok((grid.into_zone(), truth))
 }
 
@@ -135,7 +123,7 @@ pub(crate) fn generate_rogue2_run_zone(detail: &Record<'_>, zone: i64, seed: u64
 }
 
 pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
-    let mut grid = Grid::new(seed, "7", 7, 7, vec![2, 2, 2, 1], None);
+    let mut grid = Grid::new(seed, 7, vec![2, 2, 2, 1]);
     for y in 0..2 {
         grid.set_type(0, y, WISH);
         for x in 1..=2 {
@@ -164,128 +152,71 @@ pub(crate) fn generate_rogue3_portal_zone(
     seed: u64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Option<(Value, Value)> {
-    let (floor, heights) = match zone_id {
-        "zone_s_3_1a_1" => (3, vec![2, 3]),
-        "zone_s_2_2a_2" => (2, vec![2, 2, 2]),
-        _ => {
-            let mut parts = zone_id.split('_');
-            if parts.next() != Some("zone") || parts.next() != Some("s") {
-                return None;
-            }
-            let floor = parts.next()?.parse::<i64>().ok()?;
-            if !(2..=6).contains(&floor) {
-                return None;
-            }
-            let layout = parts.next()?;
-            let heights = match layout {
-                "1a" => vec![2, 3],
-                "1b" => vec![2, 3, 2],
-                "1c" => vec![2, 2, 2],
-                "1d" => vec![2, 3, 1],
-                "1e" => vec![2, 2, 1],
-                "2a" | "2c" => vec![2, 2, 2],
-                "2b" => vec![3, 3],
-                "3a" => vec![3, 1],
-                "3b" => vec![3, 2],
-                "3c" => vec![2, 3],
-                _ => return None,
-            };
-            let key = zone_index.to_string();
-            let mut grid = Grid::new(seed, &key, zone_index, zone_index, heights, None);
-            let last = grid.heights.len() - 1;
-            for x in 0..=last {
-                for y in 0..grid.heights[x] {
-                    let mut rng = Rng::new(seed, &format!("sami|portal|{zone_id}|{x}|{y}"));
-                    let ty = match (layout, x) {
-                        ("2b", _) => BATTLE_SHOP,
-                        ("2a" | "2c", _) => [INCIDENT, REST, SACRIFICE][rng.below(3)],
-                        ("3a", x) if x == last => WISH,
-                        (id, x) if id.starts_with('3') || x == 0 => [BATTLE_NORMAL, BATTLE_ELITE][rng.below(2)],
-                        (_, x) if x == last => [INCIDENT, ENTERTAINMENT][rng.below(2)],
-                        _ => [BATTLE_NORMAL, INCIDENT, REST, EXPEDITION][rng.below(4)],
-                    };
-                    grid.set_type(x, y, ty);
-                    if let Some(stage) = portal_stage(detail, floor, ty, seed, zone_index, &format!("{x}:{y}"), pool_config) {
-                        grid.set_stage(x, y, stage);
-                    }
-                    if x > 0 {
-                        grid.mask_node(x, y, hidden_kind_of(ty));
-                    } else {
-                        grid.set_visibility(x, y, 0);
-                    }
-                    if x == last {
-                        grid.set_zone_end(x, y);
-                    }
-                }
-            }
-            grid.build_edges(false, Vertical::None, &FloorConfig::default());
-            return Some(project_sami_portal(grid, zone_id));
-        }
+    let mut parts = zone_id.strip_prefix("zone_s_")?.split('_');
+    let floor = parts.next()?.parse::<i64>().ok().filter(|floor| (2..=6).contains(floor))?;
+    let layout = parts.next()?;
+    let heights = match layout {
+        "1a" | "3c" => vec![2, 3],
+        "1b" => vec![2, 3, 2],
+        "1c" | "2a" | "2c" => vec![2, 2, 2],
+        "1d" => vec![2, 3, 1],
+        "1e" => vec![2, 2, 1],
+        "2b" => vec![3, 3],
+        "3a" => vec![3, 1],
+        "3b" => vec![3, 2],
+        _ => return None,
     };
-    let key = zone_index.to_string();
-    let mut grid = Grid::new(seed, &key, zone_index, zone_index, heights, None);
+    let mut grid = Grid::new(seed, zone_index, heights);
+    let last = grid.columns.len() - 1;
+    let mut fixed_rng = Rng::new(seed, &format!("portal|types|{zone_index}"));
+    for (x, column) in grid.columns.iter_mut().enumerate() {
+        for (y, node) in column.iter_mut().enumerate() {
+            let mut rng = Rng::new(seed, &format!("sami|portal|{zone_id}|{x}|{y}"));
+            node.kind = match zone_id {
+                "zone_s_3_1a_1" => match (x, y) {
+                    (0, 0) | (1, 2) => BATTLE_ELITE,
+                    (0, 1) => BATTLE_NORMAL,
+                    (1, 0) => [EXPEDITION, BATTLE_ELITE][fixed_rng.below(2)],
+                    _ => [EXPEDITION, BATTLE_NORMAL][fixed_rng.below(2)],
+                },
+                "zone_s_2_2a_2" => match (x, y) {
+                    (0, 1) | (2, _) => REST,
+                    _ => INCIDENT,
+                },
+                _ => match (layout, x) {
+                    ("2b", _) => BATTLE_SHOP,
+                    ("2a" | "2c", _) => [INCIDENT, REST, SACRIFICE][rng.below(3)],
+                    ("3a", x) if x == last => WISH,
+                    (id, x) if id.starts_with('3') || x == 0 => [BATTLE_NORMAL, BATTLE_ELITE][rng.below(2)],
+                    (_, x) if x == last => [INCIDENT, ENTERTAINMENT][rng.below(2)],
+                    _ => [BATTLE_NORMAL, INCIDENT, REST, EXPEDITION][rng.below(4)],
+                },
+            };
+            node.stage = portal_stage(detail, floor, node.kind, seed, zone_index, &format!("{x}:{y}"), pool_config);
+            node.zone_end = x == last;
+        }
+    }
     match zone_id {
         "zone_s_3_1a_1" => {
-            for (x, y, ty) in [(0, 0, BATTLE_ELITE), (0, 1, BATTLE_NORMAL)] {
-                grid.set_type(x, y, ty);
-                if let Some(stage) = portal_stage(
-                    detail,
-                    floor,
-                    ty,
-                    seed,
-                    zone_index,
-                    &format!("{x}:{y}"),
-                    pool_config,
-                ) {
-                    grid.set_stage(x, y, stage);
-                }
-            }
-
-            let mut type_rng = Rng::new(seed, &format!("portal|types|{zone_index}"));
-            let node_100 = if type_rng.below(2) == 0 {
-                EXPEDITION
-            } else {
-                BATTLE_ELITE
-            };
-            let node_101 = if type_rng.below(2) == 0 {
-                EXPEDITION
-            } else {
-                BATTLE_NORMAL
-            };
-            for (y, ty) in [(0, node_100), (1, node_101), (2, BATTLE_ELITE)] {
-                grid.set_type(1, y, ty);
-                if let Some(stage) = portal_stage(
-                    detail,
-                    floor,
-                    ty,
-                    seed,
-                    zone_index,
-                    &format!("1:{y}"),
-                    pool_config,
-                ) {
-                    grid.set_stage(1, y, stage);
-                }
-                grid.mask_node(1, y, 2);
-                grid.set_zone_end(1, y);
+            for node in &mut grid.columns[1] {
+                node.visibility = Some(2);
             }
             grid.add_edge(0, 0, 1, 0, false);
             grid.add_edge(0, 0, 1, 1, false);
             grid.add_edge(0, 1, 1, 2, false);
         }
         "zone_s_2_2a_2" => {
-            grid.set_type(0, 0, INCIDENT);
-            grid.set_type(0, 1, REST);
             for y in 0..2 {
-                grid.set_type(1, y, INCIDENT);
-                grid.mask_node(1, y, 1);
-                grid.set_type(2, y, REST);
-                grid.mask_node(2, y, 1);
-                grid.set_zone_end(2, y);
-                grid.add_edge(0, y, 1, y, false);
-                grid.add_edge(1, y, 2, y, false);
+                for x in 1..=2 {
+                    grid.columns[x][y].visibility = Some(1);
+                    grid.add_edge(x - 1, y, x, y, false);
+                }
             }
         }
-        _ => return None,
+        _ => {
+            grid.mask_sami();
+            grid.build_edges(false, Vertical::None, &FloorConfig::default());
+        }
     }
     Some(project_sami_portal(grid, zone_id))
 }
@@ -314,37 +245,20 @@ pub(crate) fn generate_rogue4_hidden_zone(
 ) -> Option<Value> {
     if zone_id == "zone_portal_travel_1" {
         let mut grid = grid_rogue4_zone_inner(detail, 4, seed, &FloorConfig::default(), true);
-        grid.key = zone_index.to_string();
-        grid.index = zone_index;
+        grid.zone = zone_index;
         return Some(grid.into_zone_with_id(zone_id));
     }
-    const NORMAL: i64 = 16;
-    const SHOP: i64 = 8;
-    const BATTLE: i64 = 1;
-    const ELITE: i64 = 2;
-    const DUEL: i64 = 262_144;
-    const INCIDENT: i64 = 32;
-    const WISH: i64 = 512;
-    const STORY: i64 = 32_768;
-    const BOSS: i64 = 4;
     let layouts: &[&[&[i64]]] = &[
-        &[&[NORMAL], &[SHOP], &[BATTLE, BATTLE], &[INCIDENT]],
-        &[&[DUEL], &[WISH, WISH], &[ELITE]],
-        &[&[BATTLE, BATTLE], &[WISH], &[ELITE]],
-        &[&[BATTLE], &[WISH], &[ELITE]],
-        &[&[ELITE, ELITE], &[STORY, STORY], &[BOSS]],
+        &[&[REST], &[SHOP], &[BATTLE_NORMAL, BATTLE_NORMAL], &[INCIDENT]],
+        &[&[DUEL], &[WISH, WISH], &[BATTLE_ELITE]],
+        &[&[BATTLE_NORMAL, BATTLE_NORMAL], &[WISH], &[BATTLE_ELITE]],
+        &[&[BATTLE_NORMAL], &[WISH], &[BATTLE_ELITE]],
+        &[&[BATTLE_ELITE, BATTLE_ELITE], &[STORY, STORY], &[BATTLE_BOSS]],
         &[&[INCIDENT], &[INCIDENT], &[INCIDENT], &[STORY]],
     ];
     let layout = *layouts.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
-    let mut grid = Grid::new(
-        seed,
-        &zone_index.to_string(),
-        zone_index,
-        zone_index,
-        heights,
-        None,
-    );
+    let mut grid = Grid::new(seed, zone_index, heights);
     let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
     let elite_floor = if layout_index == 4 { 4 } else { source_floor };
     let mut elite = stage_pool(detail, &format!("ro4_e_{elite_floor}_"));
@@ -377,13 +291,13 @@ pub(crate) fn generate_rogue4_hidden_zone(
                     assign_shop_stage(&mut grid, detail, "rogue_4", source_floor, x, y);
                     continue;
                 }
-                &BATTLE => &normal,
-                &ELITE => &elite,
+                &BATTLE_NORMAL => &normal,
+                &BATTLE_ELITE => &elite,
                 &DUEL => &duel,
-                &BOSS => &boss,
+                &BATTLE_BOSS => &boss,
                 _ => continue,
             };
-            if *ty == BOSS {
+            if *ty == BATTLE_BOSS {
                 if let Some(stage) = ed3_boss.as_ref() {
                     grid.set_stage(x, y, stage.clone());
                     continue;
@@ -395,13 +309,7 @@ pub(crate) fn generate_rogue4_hidden_zone(
             }
         }
     }
-    for x in 0..layout.len().saturating_sub(1) {
-        for y in 0..layout[x].len() {
-            for next_y in 0..layout[x + 1].len() {
-                grid.add_edge(x, y, x + 1, next_y, false);
-            }
-        }
-    }
+    grid.build_edges(true, Vertical::None, &FloorConfig::default());
     Some(grid.into_zone_with_id(zone_id))
 }
 
@@ -551,194 +459,156 @@ fn weighted_stage(
 enum Vertical {
     None,
     From(usize),
-    Chance(f64),
     ChanceFrom(usize, f64),
+}
+
+struct Node {
+    kind: i64,
+    stage: Option<String>,
+    visibility: Option<i64>,
+    zone_end: bool,
+    next: Vec<(usize, usize, bool)>,
+}
+
+impl Node {
+    fn add_edge(&mut self, x: usize, y: usize, key: bool) {
+        if let Some(edge) = self.next.iter_mut().find(|edge| (edge.0, edge.1) == (x, y)) {
+            edge.2 |= key;
+        } else {
+            self.next.push((x, y, key));
+        }
+    }
+
+    fn project(mut self, x: usize, y: usize, index: &str) -> Value {
+        // 层尾节点不公开纵向边。迷雾只遮蔽下发内容，预分配关卡仍保留在真相中。
+        if self.zone_end {
+            self.next.clear();
+        }
+        self.next.sort_by_key(|&(tx, ty, _)| (tx, ty));
+        let next = self.next.into_iter().map(|(x, y, key)| {
+            let mut edge = json!({"x":x,"y":y});
+            if key {
+                edge["key"] = json!(true);
+            }
+            edge
+        }).collect::<Vec<_>>();
+        let hidden = self.visibility.is_some_and(|value| value != 0);
+        let mut node = json!({
+            "index": index, "pos": {"x":x,"y":y}, "next": next,
+            "type": if hidden { UNKNOWN } else { self.kind },
+        });
+        if let Some(stage) = self.stage.filter(|_| !hidden) {
+            node["stage"] = Value::String(stage);
+        }
+        if let Some(visibility) = self.visibility {
+            node["visibility"] = json!(visibility);
+        }
+        if self.zone_end {
+            node["zone_end"] = json!(true);
+        }
+        node
+    }
 }
 
 struct Grid {
     seed: u64,
-    key: String,
     zone: i64,
-    index: i64,
-    zone_type: Option<i64>,
     variation: Vec<String>,
-    heights: Vec<usize>,
-    types: Vec<Vec<i64>>,
-    stages: Vec<Vec<Option<String>>>,
-    /// 迷雾主题的服务端真相：公开节点被覆盖成 UNKNOWN 前的真实类型（不进 wire）。
-    real_types: Vec<Vec<i64>>,
-    /// 迷雾主题的服务端真相：隐藏战斗节点在生成时预分配的关卡，供 finishBattleReward 拷贝。
-    real_stages: Vec<Vec<Option<String>>>,
-    visibility: Vec<Vec<Option<i64>>>,
-    zone_end: Vec<Vec<bool>>,
-    next: Vec<Vec<Vec<(usize, usize, bool)>>>,
+    columns: Vec<Vec<Node>>,
 }
 
 impl Grid {
-    fn new(
-        seed: u64,
-        key: &str,
-        zone: i64,
-        index: i64,
-        heights: Vec<usize>,
-        zone_type: Option<i64>,
-    ) -> Self {
-        let types = heights.iter().map(|h| vec![INCIDENT; *h]).collect();
-        let stages = heights.iter().map(|h| vec![None; *h]).collect();
-        let real_types = heights.iter().map(|h| vec![INCIDENT; *h]).collect();
-        let real_stages = heights.iter().map(|h| vec![None; *h]).collect();
-        let visibility = heights.iter().map(|h| vec![None; *h]).collect();
-        let zone_end = heights.iter().map(|h| vec![false; *h]).collect();
-        let next = heights.iter().map(|h| vec![Vec::new(); *h]).collect();
-        Self {
-            seed,
-            key: key.to_string(),
-            zone,
-            index,
-            zone_type,
-            variation: Vec::new(),
-            heights,
-            types,
-            stages,
-            real_types,
-            real_stages,
-            visibility,
-            zone_end,
-            next,
-        }
+    fn new(seed: u64, zone: i64, heights: Vec<usize>) -> Self {
+        let columns = heights.into_iter().map(|height| {
+            (0..height).map(|_| Node {
+                kind: INCIDENT,
+                stage: None,
+                visibility: None,
+                zone_end: false,
+                next: Vec::new(),
+            }).collect()
+        }).collect();
+        Self { seed, zone, columns, variation: Vec::new() }
     }
 
     fn set_type(&mut self, x: usize, y: usize, ty: i64) {
-        self.types[x][y] = ty;
-        self.real_types[x][y] = ty;
+        self.columns[x][y].kind = ty;
     }
 
     fn set_stage(&mut self, x: usize, y: usize, stage: String) {
-        self.stages[x][y] = Some(stage.clone());
-        self.real_stages[x][y] = Some(stage);
+        self.columns[x][y].stage = Some(stage);
     }
 
-    fn mask_node(&mut self, x: usize, y: usize, hidden_kind: i64) {
-        self.types[x][y] = UNKNOWN;
-        self.stages[x][y] = None;
-        self.visibility[x][y] = Some(hidden_kind);
+    fn mask_sami(&mut self) {
+        for (x, column) in self.columns.iter_mut().enumerate() {
+            for node in column {
+                node.visibility = Some(if x == 0 { 0 } else { hidden_kind_of(node.kind) });
+            }
+        }
     }
 
     fn truth(&self) -> Value {
         let mut nodes = Map::new();
-        for x in 0..self.heights.len() {
-            for y in 0..self.heights[x] {
-                let mut node = Map::new();
-                node.insert("type".into(), json!(self.real_types[x][y]));
-                if let Some(stage) = &self.real_stages[x][y] {
-                    node.insert("stage".into(), json!(stage));
+        for (x, column) in self.columns.iter().enumerate() {
+            for (y, cell) in column.iter().enumerate() {
+                let mut node = json!({"type":cell.kind});
+                if let Some(stage) = &cell.stage {
+                    node["stage"] = json!(stage);
                 }
-                nodes.insert(format!("{}", x * 100 + y), Value::Object(node));
+                nodes.insert((x * 100 + y).to_string(), node);
             }
         }
-        json!({ "nodes": Value::Object(nodes) })
-    }
-
-    fn set_visibility(&mut self, x: usize, y: usize, value: i64) {
-        self.visibility[x][y] = Some(value);
+        json!({"nodes":nodes})
     }
 
     fn set_zone_end(&mut self, x: usize, y: usize) {
-        self.zone_end[x][y] = true;
+        self.columns[x][y].zone_end = true;
     }
 
     fn add_edge(&mut self, x: usize, y: usize, tx: usize, ty: usize, key: bool) {
-        for edge in self.next[x][y].iter_mut() {
-            if edge.0 == tx && edge.1 == ty {
-                if key {
-                    edge.2 = true;
-                }
-                return;
-            }
-        }
-        self.next[x][y].push((tx, ty, key));
+        self.columns[x][y].add_edge(tx, ty, key);
     }
 
     fn build_edges(&mut self, full: bool, vertical: Vertical, rules: &FloorConfig) {
         let full = full && rules.forward_edge_percent.is_none();
         let forward = rules.forward_edge_percent.map_or(0.5, percent);
-        let vertical = match (vertical, rules.vertical_edge_percent) {
-            (Vertical::Chance(_), Some(p)) => Vertical::Chance(percent(p)),
-            (Vertical::ChanceFrom(start, _) | Vertical::From(start), Some(p)) => {
-                Vertical::ChanceFrom(start, percent(p))
-            }
-            (vertical, _) => vertical,
-        };
-        for x in 0..self.heights.len().saturating_sub(1) {
-            let cur = self.heights[x];
-            let nxt = self.heights[x + 1];
-            for y in 0..cur {
-                if full {
-                    for ty in 0..nxt {
-                        self.add_edge(x, y, x + 1, ty, false);
-                    }
-                    continue;
+        let zone = self.zone;
+        for x in 0..self.columns.len().saturating_sub(1) {
+            let nxt = self.columns[x + 1].len();
+            let column = &mut self.columns[x];
+            let mut covered = vec![false; nxt];
+            for (y, node) in column.iter_mut().enumerate() {
+                let mut targets: Vec<_> = (0..nxt).collect();
+                if !full {
+                    let mut rng = Rng::new(self.seed, &format!("map|edge|{zone}|{zone}|{x}|{y}"));
+                    let take = if nxt >= 2 && rng.chance(forward) { 2 } else { 1 };
+                    targets.sort_by_key(|&ty| (y.abs_diff(ty), ty));
+                    targets.truncate(take);
                 }
-                let mut rng = Rng::new(
-                    self.seed,
-                    &format!("map|edge|{}|{}|{x}|{y}", self.key, self.zone),
-                );
-                let take = if nxt >= 2 && rng.chance(forward) {
-                    2
-                } else {
-                    1
-                };
-                let mut cand: Vec<usize> = (0..nxt).collect();
-                cand.sort_by_key(|&ty| (y.abs_diff(ty), ty));
-                for &ty in cand.iter().take(take) {
-                    self.add_edge(x, y, x + 1, ty, false);
+                for ty in targets {
+                    node.add_edge(x + 1, ty, false);
+                    covered[ty] = true;
                 }
             }
-            for ty in 0..nxt {
-                let covered = (0..cur).any(|y| {
-                    self.next[x][y]
-                        .iter()
-                        .any(|&(tx, tty, _)| tx == x + 1 && tty == ty)
-                });
-                if covered {
-                    continue;
+            for (ty, reached) in covered.into_iter().enumerate() {
+                if !reached {
+                    let y = ty.min(column.len().saturating_sub(1));
+                    column[y].add_edge(x + 1, ty, false);
                 }
-                let y = (0..cur).min_by_key(|&y| (y.abs_diff(ty), y)).unwrap_or(0);
-                self.add_edge(x, y, x + 1, ty, false);
             }
         }
-        match vertical {
-            Vertical::None => {}
-            Vertical::From(start) => {
-                for x in start..self.heights.len() {
-                    for y in 0..self.heights[x].saturating_sub(1) {
-                        self.add_edge(x, y, x, y + 1, true);
-                        self.add_edge(x, y + 1, x, y, true);
-                    }
-                }
-            }
-            Vertical::Chance(p) => {
-                for x in 0..self.heights.len() {
-                    for y in 0..self.heights[x].saturating_sub(1) {
-                        let mut rng =
-                            Rng::new(self.seed, &format!("map|vert|{}|{x}|{y}", self.key));
-                        if rng.chance(p) {
-                            self.add_edge(x, y, x, y + 1, true);
-                            self.add_edge(x, y + 1, x, y, true);
-                        }
-                    }
-                }
-            }
-            Vertical::ChanceFrom(start, p) => {
-                for x in start..self.heights.len() {
-                    for y in 0..self.heights[x].saturating_sub(1) {
-                        let mut rng =
-                            Rng::new(self.seed, &format!("map|vert|{}|{x}|{y}", self.key));
-                        if rng.chance(p) {
-                            self.add_edge(x, y, x, y + 1, true);
-                            self.add_edge(x, y + 1, x, y, true);
-                        }
-                    }
+
+        let (start, chance) = match vertical {
+            Vertical::None => return,
+            Vertical::From(start) => (start, None),
+            Vertical::ChanceFrom(start, p) => (start, Some(p)),
+        };
+        let chance = rules.vertical_edge_percent.map(percent).or(chance);
+        for (x, column) in self.columns.iter_mut().enumerate().skip(start) {
+            for y in 0..column.len().saturating_sub(1) {
+                if chance.is_none_or(|p| Rng::new(self.seed, &format!("map|vert|{zone}|{x}|{y}")).chance(p)) {
+                    column[y].add_edge(x, y + 1, true);
+                    column[y + 1].add_edge(x, y, true);
                 }
             }
         }
@@ -751,55 +621,16 @@ impl Grid {
 
     fn into_zone_with_id(self, zone_id: &str) -> Value {
         let mut nodes = Map::new();
-        for x in 0..self.heights.len() {
-            for y in 0..self.heights[x] {
-                let index = format!("{}", x * 100 + y);
-                // 终点节点不写任何出边（抓包 rogue_1 500 / rogue_2 400 / rogue_3 300,301 的 next 均为空，
-                // 即使同列还有另一个终点也不保留纵向边）。
-                let mut next = if self.zone_end[x][y] {
-                    Vec::new()
-                } else {
-                    self.next[x][y].clone()
-                };
-                next.sort_by_key(|&(tx, ty, _)| (tx, ty));
-                let next_json: Vec<Value> = next
-                    .into_iter()
-                    .map(|(tx, ty, key)| {
-                        if key {
-                            json!({ "x": tx, "y": ty, "key": true })
-                        } else {
-                            json!({ "x": tx, "y": ty })
-                        }
-                    })
-                    .collect();
-                let mut node = Map::new();
-                node.insert("index".into(), json!(index));
-                node.insert("pos".into(), json!({ "x": x, "y": y }));
-                node.insert("next".into(), Value::Array(next_json));
-                node.insert("type".into(), json!(self.types[x][y]));
-                if let Some(stage) = &self.stages[x][y] {
-                    node.insert("stage".into(), json!(stage));
-                }
-                if let Some(visibility) = self.visibility[x][y] {
-                    node.insert("visibility".into(), json!(visibility));
-                }
-                if self.zone_end[x][y] {
-                    node.insert("zone_end".into(), json!(true));
-                }
-                nodes.insert(index, Value::Object(node));
+        for (x, column) in self.columns.into_iter().enumerate() {
+            for (y, cell) in column.into_iter().enumerate() {
+                let index = (x * 100 + y).to_string();
+                let node = cell.project(x, y, &index);
+                nodes.insert(index, node);
             }
         }
-        let mut zone = Map::new();
-        zone.insert("id".into(), json!(zone_id));
-        zone.insert("index".into(), json!(self.index));
-        zone.insert("nodes".into(), Value::Object(nodes));
-        zone.insert("variation".into(), json!(self.variation));
-        if let Some(ty) = self.zone_type {
-            zone.insert("type".into(), json!(ty));
-        }
-        let mut zones = Map::new();
-        zones.insert(self.key.clone(), Value::Object(zone));
-        json!({ "zones": zones })
+        json!({"zones":{(self.zone.to_string()):{
+            "id":zone_id, "index":self.zone, "nodes":nodes, "variation":self.variation
+        }}})
     }
 }
 
@@ -888,7 +719,7 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
 fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|y_size|rogue_2|1|2");
     let x2 = if rng.chance(0.5) { 3 } else { 1 };
-    let mut grid = Grid::new(seed, "1", 1, 1, vec![1, 2, x2, 2, 1], None);
+    let mut grid = Grid::new(seed, 1, vec![1, 2, x2, 2, 1]);
     if x2 == 3 {
         grid.variation = vec![
             String::from("rogue_2_variation_5"),
@@ -903,7 +734,7 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     }
     let mut shop_used = false;
     for x in 1..=3 {
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_2|1|{x}|{y}"));
             let table = column_weights("rogue_2", 1);
             let table = if shop_used {
@@ -924,13 +755,13 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid.set_type(4, 0, BATTLE_SHOP);
     assign_shop_stage(&mut grid, detail, "rogue_2", 1, 4, 0);
     grid.set_zone_end(4, 0);
-    grid.build_edges(false, Vertical::Chance(0.3), rules);
+    grid.build_edges(false, Vertical::ChanceFrom(0, 0.3), rules);
     if !grid.variation.is_empty() {
         let mut rng = Rng::new(seed, "map|variation_edge|rogue_2|1");
-        let ty = rng.below(grid.heights[1]);
+        let ty = rng.below(grid.columns[1].len());
         grid.add_edge(0, 0, 1, ty, true);
         // 覆盖边密度时，幻觉的锁路不能吃掉入口最后一条免费出边。
-        if rules.forward_edge_percent.is_some() && grid.next[0][0].iter().all(|edge| edge.2) {
+        if rules.forward_edge_percent.is_some() && grid.columns[0][0].next.iter().all(|edge| edge.2) {
             grid.add_edge(0, 0, 1, 1 - ty, false);
         }
     }
@@ -954,7 +785,7 @@ fn sami_opening_heights(seed: u64) -> Vec<usize> {
 }
 
 fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, "1", 1, 1, sami_opening_heights(seed), None);
+    let mut grid = Grid::new(seed, 1, sami_opening_heights(seed));
     let normal = stage_pool(detail, "ro3_n_1_");
     let n = normal.len();
     if n > 0 {
@@ -967,7 +798,7 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid.set_type(0, 0, BATTLE_NORMAL);
     grid.set_type(0, 1, BATTLE_NORMAL);
     for x in 1..=2 {
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_3|1|{x}|{y}"));
             let ty = pick_weighted(&mut rng, column_weights("rogue_3", 1), rules);
             grid.set_type(x, y, ty);
@@ -980,20 +811,11 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     }
     grid.build_edges(false, Vertical::From(1), rules);
     for x in 1..=2 {
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             list_assign_battle_stage(&mut grid, detail, "rogue_3", 1, seed, x, y);
         }
     }
-    for x in 0..grid.heights.len() {
-        for y in 0..grid.heights[x] {
-            if x == 0 {
-                grid.set_visibility(x, y, 0);
-                continue;
-            }
-            let hidden_kind = hidden_kind_of(grid.real_types[x][y]);
-            grid.mask_node(x, y, hidden_kind);
-        }
-    }
+    grid.mask_sami();
     grid.set_zone_end(3, 0);
     grid.set_zone_end(3, 1);
     grid
@@ -1008,7 +830,7 @@ fn list_assign_battle_stage(
     x: usize,
     y: usize,
 ) {
-    let ty = grid.real_types[x][y];
+    let ty = grid.columns[x][y].kind;
     assign_battle_stage(grid, detail, theme, zone, seed, x, y, ty);
 }
 
@@ -1019,7 +841,7 @@ fn hidden_kind_of(ty: i64) -> i64 {
 fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|rogue4|first-floor");
     let heights = vec![2, 2 + rng.below(2), 2 + rng.below(2), 1];
-    let mut grid = Grid::new(seed, "1", 1, 1, heights.clone(), None);
+    let mut grid = Grid::new(seed, 1, heights.clone());
     let normal = stage_pool(detail, "ro4_n_1_");
     let elite = stage_pool(detail, "ro4_e_1_");
     for (x, height) in heights.into_iter().take(3).enumerate() {
@@ -1144,9 +966,9 @@ fn fill_mid_columns(
     rules: &FloorConfig,
 ) {
     let weights = column_weights(theme, zone);
-    let columns = grid.heights.len().saturating_sub(1);
+    let columns = grid.columns.len().saturating_sub(1);
     for x in 0..columns {
-        for y in 0..grid.heights[x] {
+        for y in 0..grid.columns[x].len() {
             let mut rng = Rng::new(seed, &format!("map|node_type|{theme}|{zone}|{x}|{y}"));
             let ty = pick_weighted(&mut rng, weights, rules);
             grid.set_type(x, y, ty);
@@ -1159,7 +981,7 @@ fn fill_mid_columns(
 }
 
 fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail: &[i64]) {
-    let last = grid.heights.len() - 1;
+    let last = grid.columns.len() - 1;
     let n = theme_number(theme);
     let boss = first_stage(detail, &format!("ro{n}_b_{zone}"));
     for (y, &ty) in tail.iter().enumerate() {
@@ -1179,7 +1001,7 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
 /// 层尾依据抓包。第六层缺少样本，暂按第七层处理。
 fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
     if zone == 6 {
-        let mut grid = Grid::new(seed, "6", 6, 6, vec![1, 1, 1, 1], None);
+        let mut grid = Grid::new(seed, 6, vec![1, 1, 1, 1]);
         for (x, node) in [BATTLE_SHOP, REST, BATTLE_NORMAL, BATTLE_BOSS].into_iter().enumerate() {
             grid.set_type(x, 0, node);
         }
@@ -1199,7 +1021,7 @@ fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
     heights.extend((0..bonus_columns).map(|position| 1 + Rng::new(seed, &format!("map|echo|{zone}|{position}")).below(max_branch)));
     heights.push(tail.len());
-    let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
+    let mut grid = Grid::new(seed, zone, heights);
     fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);
     fill_tail(&mut grid, detail, "rogue_2", zone, &tail);
     grid.build_edges(false, Vertical::ChanceFrom(1, 0.3), rules);
@@ -1222,7 +1044,7 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
         zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules)
     };
     heights.push(tail.len());
-    let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
+    let mut grid = Grid::new(seed, zone, heights);
     fill_mid_columns(&mut grid, detail, "rogue_3", zone, seed, rules);
     if zone >= 6 {
         grid.set_type(0, 0, BATTLE_SHOP);
@@ -1238,16 +1060,7 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     }
     fill_tail(&mut grid, detail, "rogue_3", zone, &tail);
     grid.build_edges(false, Vertical::From(1), rules);
-    for x in 0..grid.heights.len() {
-        for y in 0..grid.heights[x] {
-            if x == 0 {
-                grid.set_visibility(x, y, 0);
-                continue;
-            }
-            let hidden_kind = hidden_kind_of(grid.real_types[x][y]);
-            grid.mask_node(x, y, hidden_kind);
-        }
-    }
+    grid.mask_sami();
     grid
 }
 
@@ -1264,241 +1077,121 @@ const ANY4: [i64; 10] = [
     PORTAL,
 ];
 
-struct R4Column {
-    rows: usize,
-    types: Vec<i64>,
+#[derive(Clone, Copy)]
+enum R4Column {
+    Fixed(&'static [i64]),
+    Draw,
 }
 
-fn r4_col(rows: usize, types: &[i64]) -> R4Column {
-    R4Column {
-        rows,
-        types: types.to_vec(),
+impl R4Column {
+    fn rows(self) -> usize {
+        match self {
+            Self::Fixed(types) => types.len(),
+            Self::Draw => 2,
+        }
     }
 }
 
-struct R4Layout {
-    columns: Vec<R4Column>,
-    max_branches: usize,
-    forbidden: Vec<i64>,
-    required: Vec<i64>,
-    boss_stage: Option<&'static str>,
-    /// 「前 N 列中战斗节点恰有 M 列」约束（zone_4）。
-    battle_columns: Option<(usize, usize)>,
+fn rogue4_layout(zone: i64) -> &'static [R4Column] {
+    use R4Column::{Draw, Fixed};
+    const START: R4Column = Fixed(&[BATTLE_NORMAL, INCIDENT, BATTLE_NORMAL]);
+    const MIX: R4Column = Fixed(&[ALCHEMY]);
+    const BOSS: R4Column = Fixed(&[BATTLE_BOSS]);
+    match zone {
+        2 => &[Fixed(&[STORY]), Draw, Draw, Draw, MIX],
+        3 => &[START, Draw, Draw, Draw, MIX, BOSS],
+        4 => &[START, Draw, Draw, Draw, Fixed(&[WISH]), MIX],
+        5 => &[START, Draw, Draw, Draw, Draw, MIX, Fixed(&[STORY]), BOSS],
+        6 | 7 => &[
+            Fixed(&[BATTLE_SHOP]),
+            Fixed(&[INCIDENT, REST]),
+            Fixed(&[BATTLE_NORMAL, BATTLE_ELITE]),
+            Fixed(&[ALCHEMY, ALCHEMY]),
+            BOSS,
+        ],
+        _ => &[BOSS],
+    }
 }
 
-fn rogue4_layout(zone: i64) -> R4Layout {
-    let any = || r4_col(2, &ANY4);
-    let layout = match zone {
-        2 => R4Layout {
-            columns: vec![
-                r4_col(1, &[STORY]),
-                any(),
-                any(),
-                any(),
-                r4_col(1, &[ALCHEMY]),
-            ],
-            max_branches: 3,
-            forbidden: vec![DUEL, PORTAL],
-            required: vec![],
-            boss_stage: None,
-            battle_columns: None,
-        },
-        3 => R4Layout {
-            columns: vec![
-                r4_col(3, &[BATTLE_NORMAL, INCIDENT]),
-                any(),
-                any(),
-                any(),
-                r4_col(1, &[ALCHEMY]),
-                r4_col(1, &[BATTLE_BOSS]),
-            ],
-            max_branches: 4,
-            forbidden: vec![],
-            required: vec![SACRIFICE],
-            boss_stage: None,
-            battle_columns: None,
-        },
-        4 => R4Layout {
-            columns: vec![
-                r4_col(3, &[BATTLE_NORMAL, INCIDENT]),
-                any(),
-                any(),
-                any(),
-                r4_col(1, &[WISH]),
-                r4_col(1, &[ALCHEMY]),
-            ],
-            max_branches: 4,
-            forbidden: vec![],
-            required: vec![],
-            boss_stage: None,
-            battle_columns: Some((4, 2)),
-        },
-        5 => R4Layout {
-            columns: vec![
-                r4_col(3, &[BATTLE_NORMAL, INCIDENT]),
-                any(),
-                any(),
-                any(),
-                any(),
-                r4_col(1, &[ALCHEMY]),
-                r4_col(1, &[STORY]),
-                r4_col(1, &[BATTLE_BOSS]),
-            ],
-            max_branches: 4,
-            forbidden: vec![],
-            required: vec![DUEL],
-            boss_stage: Some("ro4_b_4"),
-            battle_columns: None,
-        },
-        6 => R4Layout {
-            columns: vec![
-                r4_col(1, &[BATTLE_SHOP]),
-                r4_col(2, &[INCIDENT, REST, WISH, ENTERTAINMENT]),
-                r4_col(2, &[BATTLE_NORMAL, BATTLE_ELITE]),
-                r4_col(2, &[ALCHEMY]),
-                r4_col(1, &[BATTLE_BOSS]),
-            ],
-            max_branches: 2,
-            forbidden: vec![PORTAL],
-            required: vec![],
-            boss_stage: Some("ro4_b_6"),
-            battle_columns: None,
-        },
-        7 => R4Layout {
-            columns: vec![
-                r4_col(1, &[BATTLE_SHOP]),
-                r4_col(2, &[INCIDENT, REST, WISH, ENTERTAINMENT]),
-                r4_col(2, &[BATTLE_NORMAL, BATTLE_ELITE]),
-                r4_col(2, &[ALCHEMY]),
-                r4_col(1, &[BATTLE_BOSS]),
-            ],
-            max_branches: 2,
-            forbidden: vec![PORTAL],
-            required: vec![],
-            boss_stage: Some("ro4_b_7"),
-            battle_columns: None,
-        },
-        _ => R4Layout {
-            columns: vec![r4_col(1, &[BATTLE_BOSS])],
-            max_branches: 1,
-            forbidden: vec![],
-            required: vec![],
-            boss_stage: Some("ro4_b_8"),
-            battle_columns: None,
-        },
-    };
-    layout
-}
-
-fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
-    grid_rogue4_zone_inner(detail, zone, seed, rules, false)
+fn rogue4_allowed(zone: i64, ty: i64) -> bool {
+    ANY4.contains(&ty) && !matches!((zone, ty), (2, DUEL | PORTAL) | (6 | 7, PORTAL))
 }
 
 fn grid_rogue4_zone_inner(
     detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, travel: bool,
 ) -> Grid {
-    let mut layout = rogue4_layout(zone);
-    if travel {
-        layout.battle_columns = None;
-        layout.forbidden.push(PORTAL);
-    }
-    let heights: Vec<usize> = layout.columns.iter().map(|c| c.rows).collect();
-    let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
-    let normal = stage_pool(detail, &format!("ro4_n_{zone}_"));
-    let elite = stage_pool(detail, &format!("ro4_e_{zone}_"));
+    let columns = rogue4_layout(zone);
+    let heights = columns.iter().map(|column| column.rows()).collect();
+    let mut grid = Grid::new(seed, zone, heights);
+    let mut normal = stage_pool(detail, &format!("ro4_n_{zone}_")).into_iter().cycle();
+    let mut elite = stage_pool(detail, &format!("ro4_e_{zone}_")).into_iter().cycle();
     let mut duel = stage_pool(detail, "ro4_duel_");
     duel.retain(|id| id != "ro4_duel_b");
-    let boss = layout
-        .boss_stage
-        .map(str::to_string)
-        .or_else(|| {
+    let boss = match zone {
+        2..=4 => {
             let mut rng = Rng::new(seed, "map|rogue4|mid-boss");
-            let bosses = ["ro4_b_1", "ro4_b_2", "ro4_b_3"].map(str::to_owned);
-            pick_stage(&mut rng, &bosses)
-        });
-    let mut required_left: Vec<i64> = layout
-        .required
-        .iter()
-        .copied()
-        .filter(|ty| !layout.forbidden.contains(ty))
-        .collect();
-    let mut normal_idx = 0usize;
-    let mut elite_idx = 0usize;
-    let battle_column = layout.battle_columns.map(|(within, _)| {
-        let mut rng = Rng::new(seed, "map|rogue4|fourth-floor-battle-column");
-        rng.below(within - 1) + 1
+            ["ro4_b_1", "ro4_b_2", "ro4_b_3"][rng.below(3)]
+        }
+        5 => "ro4_b_4",
+        6 => "ro4_b_6",
+        7 => "ro4_b_7",
+        _ => "ro4_b_8",
+    };
+    let mut required = match zone {
+        3 => Some(SACRIFICE),
+        5 => Some(DUEL),
+        _ => None,
+    };
+    // 四层前四列恰有两列战斗，入口固定，另选一列。
+    let battle_column = (zone == 4 && !travel).then(|| {
+        Rng::new(seed, "map|rogue4|fourth-floor-battle-column").below(3) + 1
     });
-    for (x, column) in layout.columns.iter().enumerate() {
-        for y in 0..column.rows {
-            let mut rng = Rng::new(seed, &format!("map|node_type|rogue_4|{zone}|{x}|{y}"));
-            let mut ty = column.types[y % column.types.len()];
-            if column.types.len() > 1 && column.types == ANY4 {
-                let pool: Vec<i64> = ANY4
-                    .iter()
-                    .copied()
-                    .filter(|ty| !layout.forbidden.contains(ty))
-                    .filter(|ty| {
-                        battle_column.is_none_or(|battle| {
-                            matches!(*ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
-                        })
-                    })
-                    .collect();
-                ty = if pool.is_empty() {
-                    INCIDENT
-                } else {
-                    pick_uniform(&mut rng, &pool, rules)
-                };
-            }
-            if let Some(index) = required_left.iter().position(|required| *required == ty) {
-                required_left.remove(index);
-            } else if let Some(want) = required_left.first().copied()
-                .filter(|_| x > 0 && column.types == ANY4) {
-                ty = want;
-                required_left.remove(0);
-            }
+    for (x, column) in columns.iter().enumerate() {
+        let pool: Vec<_> = ANY4.iter().copied()
+            .filter(|&ty| rogue4_allowed(zone, ty) && !(travel && ty == PORTAL))
+            .filter(|&ty| battle_column.is_none_or(|battle| {
+                matches!(ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
+            }))
+            .collect();
+        for y in 0..column.rows() {
+            let ty = match column {
+                R4Column::Fixed(kinds) => kinds[y],
+                R4Column::Draw => {
+                    let mut rng = Rng::new(seed, &format!("map|node_type|rogue_4|{zone}|{x}|{y}"));
+                    let draw = pick_uniform(&mut rng, &pool, rules);
+                    required.take().unwrap_or(draw)
+                }
+            };
             grid.set_type(x, y, ty);
-            match ty {
-                BATTLE_SHOP => assign_shop_stage(&mut grid, detail, "rogue_4", zone, x, y),
-                BATTLE_NORMAL => {
-                    if !normal.is_empty() {
-                        let stage = normal[normal_idx % normal.len()].clone();
-                        grid.set_stage(x, y, stage);
-                        normal_idx += 1;
-                    }
-                }
-                BATTLE_ELITE => {
-                    if !elite.is_empty() {
-                        let stage = elite[elite_idx % elite.len()].clone();
-                        grid.set_stage(x, y, stage);
-                        elite_idx += 1;
-                    }
-                }
+            let stage = match ty {
+                BATTLE_SHOP => shop_stage(detail, "rogue_4", zone),
+                BATTLE_NORMAL => normal.next(),
+                BATTLE_ELITE => elite.next(),
                 DUEL => {
                     let mut rng = Rng::new(seed, &format!("map|duel_stage|rogue_4|{zone}|{x}|{y}"));
-                    if let Some(stage) = pick_stage(&mut rng, &duel) {
-                        grid.set_stage(x, y, stage);
-                    }
+                    pick_stage(&mut rng, &duel)
                 }
-                BATTLE_BOSS => {
-                    if let Some(stage) = &boss {
-                        grid.set_stage(x, y, stage.clone());
-                    }
-                }
-                _ => {}
+                BATTLE_BOSS => Some(boss.to_owned()),
+                _ => None,
+            };
+            if let Some(stage) = stage {
+                grid.set_stage(x, y, stage);
             }
-            if x + 1 == layout.columns.len() {
+            if x + 1 == columns.len() {
                 grid.set_zone_end(x, y);
             }
         }
     }
     let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, 0.5) };
     grid.build_edges(false, vertical, rules);
-    if layout.max_branches > 0 {
-        for x in 0..grid.next.len() {
-            for y in 0..grid.next[x].len() {
-                grid.next[x][y].truncate(layout.max_branches);
-            }
-        }
+    let limit = match zone {
+        2 => 3,
+        3..=5 => 4,
+        6 | 7 => 2,
+        _ => 1,
+    };
+    for node in grid.columns.iter_mut().flatten() {
+        node.next.truncate(limit);
     }
     grid
 }

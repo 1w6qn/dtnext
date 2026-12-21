@@ -29,19 +29,12 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return;
     };
-    let normal_ending = outer
-        .pointer("/record/endingCnt/NORMAL")
-        .and_then(Value::as_object)
+    let normal_ending = outer["record"]["endingCnt"]["NORMAL"].as_object()
         .is_some_and(|counts| counts.values().any(|count| count.i64_or_zero() > 0));
     let normal_run = normal_ending
-        || outer
-            .pointer("/record/modeCnt/NORMAL")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
+        || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero()
             > 0
-        || outer
-            .pointer("/collect/mode/MONTH_TEAM/state")
-            .and_then(Value::as_i64)
+        || outer["collect"]["mode"]["MONTH_TEAM"]["state"].as_i64()
             == Some(1);
     let has_saved_access = outer["collect"]["mode"][CHALLENGE]["state"].as_i64() == Some(1);
     let challenge_open = (normal_ending || has_saved_access)

@@ -922,21 +922,19 @@ fn start_capture(
         dex.encounter = None;
     }
     if let Some(encounter) = &dex.encounter {
-        if encounter.map_id != map_id
-            || (target != 0
-                && encounter
-                    .pheromone
-                    .as_ref()
-                    .is_none_or(|spawn| spawn.id != target)
-                && !encounter
-                    .creatures
-                    .iter()
-                    .any(|creature| creature.unique_id == target))
-        {
-            return Err(RuleError::bad_request(
-                "Another ArkDex encounter is pending",
-            ));
-        }
+        RuleError::reject_if(
+            encounter.map_id != map_id
+                || (target != 0
+                    && encounter
+                        .pheromone
+                        .as_ref()
+                        .is_none_or(|spawn| spawn.id != target)
+                    && !encounter
+                        .creatures
+                        .iter()
+                        .any(|creature| creature.unique_id == target)),
+            "Another ArkDex encounter is pending",
+        )?;
     } else if args.get("pheromone").is_some() {
         let Some(pheromone) = requested_pheromone(dex, now, args)? else {
             return Ok(json!({"code": 201}));

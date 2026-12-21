@@ -107,11 +107,7 @@ impl PlayerWorker {
         }
         let delivered_bytes = serde_json::to_vec(&map)?;
         tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::delivery_batch_order_body(
-            &delivered_bytes,
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(|delta| response::delivery_batch_order_body(&delivered_bytes, delta)))
     }
 
     /// 客户端响应类只有 result:int（无自定义内容），这里恒回 0（与服务端权威结果无关）。
@@ -163,8 +159,7 @@ impl PlayerWorker {
             ts,
         )
         .map_err(ShardError::from)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::accelerate_order_body(0, part.as_bytes())))
+        Ok(self.delta_reply(|delta| response::accelerate_order_body(0, delta)))
     }
 
     pub(crate) fn change_strategy_response(

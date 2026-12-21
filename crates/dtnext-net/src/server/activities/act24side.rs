@@ -12,55 +12,32 @@ crate::bindings::scoped_commands! {
     }
 }
 
-pub(crate) async fn alchemy(
-    ctx: PostContext<'_>,
-    req: request::Act24SideAlchemyRequest,
-) -> PlayerResponse {
-    let Ok(items) = serde_json::from_value(req.items) else {
-        return bad_request();
+crate::bindings::player_commands! {
+    alchemy(req: request::Act24SideAlchemyRequest) prepare {
+        let Ok(items) = serde_json::from_value(req.items) else {
+            return bad_request();
+        };
+    } => Act24Side {
+        activity_id: req.activity_id,
+        command: Act24SideCommand::Alchemy { gacha_box: req.gacha_box, items },
     };
-    ctx.player()
-        .execute(Act24Side {
-            activity_id: req.activity_id,
-            command: Act24SideCommand::Alchemy { gacha_box: req.gacha_box, items },
-        })
-        .await
-}
-
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act24sideBattleStartRequest,
-) -> PlayerResponse {
-    ctx.start_battle_with_assist(&req.assist_friend, |assist| {
-        Act24Side {
-            activity_id: req.activity_id,
-            command: Act24SideCommand::BattleStart {
-                stage_id: req.stage_id,
-                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
-                squad: req.squad,
-                assist_friend: assist.assist_friend,
-                provider_uid: assist.provider_uid,
-                provider_is_friend: assist.provider_is_friend,
-                is_replay: req.is_replay.unwrap_or(false),
-            },
-        }
-    })
-    .await
-}
-
-pub(crate) async fn battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act24sideBattleFinishRequest,
-) -> PlayerResponse {
-    ctx.finish_battle(
-        "act24side",
-        Act24Side {
-            activity_id: req.activity_id,
-            command: Act24SideCommand::BattleFinish {
-                data: req.data,
-                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-            },
+    battle_start(req: request::Act24sideBattleStartRequest, start_battle_with_assist(assist)) => Act24Side {
+        activity_id: req.activity_id,
+        command: Act24SideCommand::BattleStart {
+            stage_id: req.stage_id,
+            use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+            squad: req.squad,
+            assist_friend: assist.assist_friend,
+            provider_uid: assist.provider_uid,
+            provider_is_friend: assist.provider_is_friend,
+            is_replay: req.is_replay.unwrap_or(false),
         },
-    )
-    .await
+    };
+    battle_finish(req: request::Act24sideBattleFinishRequest, finish_battle("act24side")) => Act24Side {
+        activity_id: req.activity_id,
+        command: Act24SideCommand::BattleFinish {
+            data: req.data,
+            battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
+        },
+    };
 }

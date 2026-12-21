@@ -1,3 +1,4 @@
+use crate::activities::shared::content::rows as tables;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -179,8 +180,4 @@ fn prices(list: List<'_>) -> Option<Vec<i64>> {
     (0..list.len())
         .map(|idx| list.i64(idx).filter(|price| *price > 0))
         .collect()
-}
-
-fn tables(list: List<'_>) -> impl Iterator<Item = Option<Record<'_>>> {
-    (0..list.len()).map(move |idx| list.table(idx))
 }

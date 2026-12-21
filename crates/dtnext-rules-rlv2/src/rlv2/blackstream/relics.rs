@@ -304,7 +304,7 @@ pub(in crate::rlv2) fn gain(
                     pushes.push(push::relic_assigned(id, assigned));
                 }
                 if current["troop"].is_object() {
-                    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+                    state.save_part("troop", &current["troop"])?;
                 }
                 mark_used(current, id);
             }
@@ -312,7 +312,7 @@ pub(in crate::rlv2) fn gain(
                 if let Some(types) = effect.text("node") {
                     let zone = player["cursor"]["zone"].i64_or_zero().to_string();
                     if reveal_node_types(&mut current["map"]["zones"][zone], &types) {
-                        state.set_value(&["rlv2", "current", "map"], &current["map"])?;
+                        state.save_part("map", &current["map"])?;
                     }
                 }
             }

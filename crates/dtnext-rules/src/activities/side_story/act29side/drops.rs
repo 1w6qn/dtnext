@@ -42,40 +42,21 @@ pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: "act29side_",
     zone_prefixes: [RERUN, ORIGINAL],
     retro: Archive::Activity(RETRO),
+    active_id,
+    entered: |state| crate::activities::shared::sidestory::stage_cleared(state, ENTRY_STAGE),
+    allowed: |state, _, archived| !archived || retro::block_open(state, RETRO),
 };
 
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || active_id(package, now))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || active_id(package, now))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(stage)
-        || (crate::activities::shared::sidestory::stage_cleared(state, ENTRY_STAGE)
-            && (!retro_stage(package, stage, now)
-                || retro::block_open(state, RETRO)))
-}
-
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    crate::activities::shared::sidestory::seed_open_entries(
+    STAGES.seed_entries(
         state,
         package,
         now,
         ["act29side_st01", "act29side_ex01", "act29side_s01"],
-        stage_open,
-        player_stage_open,
     )
 }
 

@@ -5,29 +5,14 @@ use dtnext_shard::player_ops::pay::{
     PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList, PayPollUnconfirmedOrders,
 };
 
-pub(crate) async fn get_unconfirmed(
-    ctx: PostContext<'_>,
-    _: request::PayGetUnconfirmedOrderIdListRequest,
-) -> PlayerResponse {
-    ctx.player().execute(PayGetUnconfirmedOrderIdList {}).await
-}
-pub(crate) async fn poll_unconfirmed_orders(
-    ctx: PostContext<'_>,
-    _: request::PayPollUnconfirmedOrdersRequest,
-) -> PlayerResponse {
-    ctx.player().execute(PayPollUnconfirmedOrders {}).await
+crate::bindings::player_commands! {
+    get_unconfirmed(_: request::PayGetUnconfirmedOrderIdListRequest) => PayGetUnconfirmedOrderIdList {};
+    poll_unconfirmed_orders(_: request::PayPollUnconfirmedOrdersRequest) => PayPollUnconfirmedOrders {};
+    confirm_order(req: request::PayConfirmOrderRequest) => PayConfirmOrder {
+        order_id: req.order_id,
+    };
 }
 
-pub(crate) async fn confirm_order(
-    ctx: PostContext<'_>,
-    req: request::PayConfirmOrderRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(PayConfirmOrder {
-            order_id: req.order_id,
-        })
-        .await
-}
 pub(crate) async fn create_order(
     ctx: PostContext<'_>,
     req: request::PayCreateOrderRequest,

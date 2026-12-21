@@ -6,12 +6,8 @@ pub fn refresh_act45side_missions(state: &mut PlayerState, pkg: &Package, now: i
     if !active(pkg, now, true) || !entered(state) {
         return Ok(());
     }
-    if let Some((group, missions)) = activity_missions(pkg, ID) {
-        if group_unlocked(state, &group) {
-            for meta in &missions {
-                update(state, pkg, meta)?;
-            }
-        }
+    for meta in &unlocked_missions(state, pkg, ID) {
+        update(state, pkg, meta)?;
     }
     Ok(())
 }
@@ -30,9 +26,7 @@ pub(crate) fn record_act45side_battle(
 }
 
 pub(crate) fn update(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let target = target_of(meta);
@@ -42,12 +36,7 @@ pub(crate) fn update(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) 
     let value = match (meta.template.as_str(), param_at(meta, 0)) {
         ("CompleteAnyStage", "0") => stage_progress(state, meta),
         // 活动只有一期，任务关卡清单中的成功场次可从关卡存档重建。
-        ("CompleteStageAct", "0") => param_at(meta, 1)
-            .split('^')
-            .filter_map(|stage| {
-                stage_cleared(state, stage).then(|| stage_complete_times(state, stage).max(0))
-            })
-            .fold(0_i64, i64::saturating_add),
+        ("CompleteStageAct", "0") => stage_completions(state, meta),
         _ => return Ok(false),
     };
     let saved = saved_value(state, meta);

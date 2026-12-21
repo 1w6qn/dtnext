@@ -131,15 +131,9 @@ pub fn upgrade_skill(
     target_level: i64,
 ) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法读取技能升级配置")?;
-    let Some(char) = char_object(state, char_inst_id) else {
+    let Some((char, char_id)) = crate::char_growth::trainable_char(state, package, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let Some(char_id) = char_id_of(&char) else {
-        return Ok(CharOutcome::empty(char_inst_id));
-    };
-    if dtnext_rules_core::special_operator::is_special_operator(package, &char_id) {
-        return Ok(CharOutcome::empty(char_inst_id));
-    }
     let current = char_i64(&char, "mainSkillLvl").unwrap_or(1);
     let Some(plan) = skill_upgrade_plan(package, &char_id, current, target_level) else {
         return Ok(CharOutcome::empty(char_inst_id));
@@ -576,9 +570,7 @@ pub fn change_mark_star(
     state: &mut PlayerState,
     marks: &Map<String, Value>,
 ) -> RuleResult<CharOutcome> {
-    if marks.values().any(|value| !matches!(value.as_i64(), Some(0 | 1))) {
-        return Err(RuleError::bad_request("星标值必须为整数 0 或 1"));
-    }
+    RuleError::reject_if(marks.values().any(|value| !matches!(value.as_i64(), Some(0 | 1))), "星标值必须为整数 0 或 1")?;
     let mut changed = false;
     let keys = state.object_keys(&["troop", "chars"]).unwrap_or_default();
     for key in keys {

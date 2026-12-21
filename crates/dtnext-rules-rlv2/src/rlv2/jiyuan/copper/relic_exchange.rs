@@ -82,7 +82,7 @@ pub(in crate::rlv2) fn enqueue(
 ) -> RuleResult<Value> {
     let trade = Trade::from_choice(choice).or_bad_request("当前不能选择该收藏品交换")?;
     if scene["type"].as_str() != Some("SCENE")
-        || scene.pointer("/content/scene/id").and_then(Value::as_str) != Some(trade.origin())
+        || scene["content"]["scene"]["id"].as_str() != Some(trade.origin())
     {
         return Err(RuleError::bad_request("收藏品交换选项与当前场景不符"));
     }
@@ -90,7 +90,7 @@ pub(in crate::rlv2) fn enqueue(
     let seq = next_event_index(state)?;
     let event = pending_event(
         "SACRIFICE",
-        seq + 1,
+        seq,
         json!({"sacrifice": {"type": 0, "priceId": "", "cost": 0}}),
     );
     ext_set(
@@ -171,7 +171,7 @@ pub(in crate::rlv2) fn resolve(
         let seq = next_event_index(&mut candidate)?;
         player["pending"][0] = pending_event(
             "SCENE",
-            seq + 1,
+            seq,
             json!({"scene": {
                 "id": scene,
                 "choices": {(accept.as_str()): 1},
@@ -183,7 +183,7 @@ pub(in crate::rlv2) fn resolve(
         crate::rlv2::settle::mark_traded_relic(&mut candidate, pkg, &current, id)?;
     }
     ext_remove(&mut candidate, EXCHANGE)?;
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("player", player)?;
     *state = candidate;
     Ok(Vec::new())
 }

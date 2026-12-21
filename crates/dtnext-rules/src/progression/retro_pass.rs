@@ -31,11 +31,10 @@ pub fn retro_pass_reward(
         return Ok(Vec::new());
     };
     let permissions = permissions.as_array().or_internal("retro.rewardPerm must be a string array")?;
-    if permissions.iter().any(|value| !value.is_string()) {
-        return Err(RuleError::internal(
-            "retro.rewardPerm must contain only strings",
-        ));
-    }
+    RuleError::internal_if(
+        permissions.iter().any(|value| !value.is_string()),
+        "retro.rewardPerm must contain only strings",
+    )?;
     let permitted = permissions
         .iter()
         .any(|value| value.as_str() == Some(retro_id));

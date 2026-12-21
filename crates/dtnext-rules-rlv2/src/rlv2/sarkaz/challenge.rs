@@ -39,8 +39,7 @@ pub(in crate::rlv2) fn initialise(current: &mut Value) {
 }
 
 pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> RuleResult {
-    if state
-        .get(&["rlv2", "current", "game"])
+    if state.run_part("game")
         .and_then(|game| challenge_id(&game))
         .is_none()
     {

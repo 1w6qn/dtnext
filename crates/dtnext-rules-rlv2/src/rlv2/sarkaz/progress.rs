@@ -15,9 +15,7 @@ fn constant(pkg: &Package) -> Option<Record<'_>> {
 }
 
 fn normal_cleared(outer: &Value) -> bool {
-    outer
-        .pointer("/record/endingCnt/NORMAL")
-        .and_then(Value::as_object)
+    outer["record"]["endingCnt"]["NORMAL"].as_object()
         .is_some_and(|rows| rows.values().any(|count| count.i64_or_zero() > 0))
         || best_normal_grade(outer).is_some()
 }
@@ -300,9 +298,7 @@ pub(crate) fn settle(
         }
     }
     if mode == "NORMAL" {
-        let inventory = current
-            .pointer("/inventory/relic")
-            .and_then(Value::as_object);
+        let inventory = current["inventory"]["relic"].as_object();
         let mut obtained = crate::ext::ext_get(state, &["rlv2", "run", "sarkaz", "relics"])
             .and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
@@ -357,15 +353,9 @@ fn increment(slot: &mut Value, count: i64) {
 fn visited_zone(current: &Value, id: &str) -> bool {
     let zones = &current["map"]["zones"];
     let is_zone = |key: String| zones[&key]["id"].as_str() == Some(id);
-    current
-        .pointer("/player/cursor/zone")
-        .and_then(Value::as_i64)
+    current["player"]["cursor"]["zone"].as_i64()
         .is_some_and(|zone| is_zone(zone.to_string()))
-        || current
-            .pointer("/player/trace")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        || current["player"]["trace"].array_items()
             .filter_map(|row| row["zone"].as_i64())
             .any(|zone| is_zone(zone.to_string()))
 }

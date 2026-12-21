@@ -5,13 +5,7 @@ use crate::act29side::{active_id, daily_completed, ORIGINAL, RERUN};
 const DAILY: &str = "Act29SideCompleteDailyInvest";
 
 pub(crate) fn act29side_reward_edition(pkg: &Package, now: i64) -> Option<&'static str> {
-    [ORIGINAL, RERUN].into_iter().find(|id| {
-        pkg.record(ACTIVITY_TABLE, "BasicInfo", id)
-            .is_some_and(|activity| {
-                matches!((activity.i64("StartTime"), activity.i64("RewardEndTime")),
-                    (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
-            })
-    })
+    crate::activities::shared::window::edition_at(pkg, now, true, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn is_edition(id: &str) -> bool {
@@ -29,29 +23,6 @@ pub(crate) fn claim_open(
     id: &str,
 ) -> bool {
     act29side_reward_edition(pkg, now) == Some(id) && unlocked(state)
-}
-
-pub(crate) fn claim_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    let mut out = Vec::new();
-    for reward in &meta.rewards {
-        if matches!(
-            reward.id.as_str(),
-            "act29side_token_erin" | "act29side_token_erin_rep_1"
-        ) {
-            out.push(RewardBundle::new(&reward.id, reward.count, "ACTIVITY_ITEM"));
-        } else if meta.mission_group == RERUN && reward.item_type == "FURN" {
-            out.extend(dtnext_rules_core::reward::replicate_furniture(
-                state, pkg, RERUN, reward,
-            )?);
-        } else {
-            out.push(reward.clone());
-        }
-    }
-    Ok(out)
 }
 
 pub(crate) fn refresh_act29side_missions(
@@ -132,14 +103,9 @@ pub(crate) fn record_act29side_battle(
     let Some(id) = active_id(pkg, started_at) else {
         return Ok(());
     };
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
-    if group_unlocked(state, &group) {
-        for meta in &missions {
-            if meta.count_end_ts < 0 || started_at <= meta.count_end_ts {
-                update(state, pkg, meta, Some((stage, rank, extra_info)))?;
-            }
+    for meta in &unlocked_missions(state, pkg, id) {
+        if meta.count_end_ts < 0 || started_at <= meta.count_end_ts {
+            update(state, pkg, meta, Some((stage, rank, extra_info)))?;
         }
     }
     Ok(())
@@ -151,9 +117,7 @@ fn update(
     meta: &MissionDef,
     battle: Option<(&str, i64, &Value)>,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let param = |index| param_at(meta, index);

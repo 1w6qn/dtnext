@@ -1,7 +1,7 @@
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 
 pub(crate) use super::content::edition;
@@ -28,36 +28,20 @@ pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: "act27side_",
     zone_prefixes: [RERUN, ORIGINAL],
     retro: Archive::ListedStage(RETRO),
+    active_id: |pkg, now| edition(pkg, now, false),
+    entered: |_| true,
+    allowed: |state, _, archived| {
+        if archived {
+            sidestory::archive_unlocked(state, RETRO)
+        } else {
+            entered(state)
+        }
+    },
 };
-
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || edition(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || edition(package, now, false))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    if !stage_belongs(stage) {
-        return true;
-    }
-    if retro_stage(package, stage, now) {
-        return state
-            .get(&["retro", "block", RETRO, "open"])
-            .is_some_and(|open| open.as_bool() == Some(true) || open.as_i64() == Some(1));
-    }
-    entered(state)
-}
 
 pub(crate) fn apply_original_challenge(
     package: &Package,

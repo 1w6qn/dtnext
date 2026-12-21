@@ -1,43 +1,31 @@
-use crate::player_ops::activity::Act12D6Command;
+use super::Act12D6Command;
 use dtnext_rules::act12d6;
 use serde_json::Value;
 use crate::activities::response_field;
 use crate::reply::required_i64;
 
-use crate::{
-    ShardError, ShardResult, ShardWorker, persist, random_battle_id, response,
-};
+use crate::{ShardError, random_battle_id, response};
 
-impl ShardWorker {
-    pub(crate) fn refresh_act12d6(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_ACT12D6, act12d6::refresh)
-    }
-
-    pub(crate) fn act12d6_command(
-        &mut self,
-        uid: &str,
-        now: i64,
-        activity_id: &str,
-        command: Act12D6Command,
-    ) -> ShardResult {
-        self.commit_package_request(uid, now, persist::OP_ACT12D6, "灰蕈迷境内容包不可用", |player, package| {
-            let encoder = Reply::for_command(&command);
-            let nonce = match command {
-                Act12D6Command::Create { .. } | Act12D6Command::BattleStart { .. } => {
-                    random_battle_id()
-                }
-                _ => String::new(),
-            };
-            let value = act12d6::execute(
-                &mut player.player,
-                package,
-                now,
-                activity_id,
-                command,
-                &nonce,
-            )?;
-            encoder.encode(&value, player.take_delta_part().as_bytes())
-        })
+activity_operation! {
+    Act12D6 { activity_id: String, command: Act12D6Command }
+    [OP_ACT12D6, "灰蕈迷境内容包不可用"] |player, package, uid, now| {
+        let activity_id = activity_id.as_str();
+        let encoder = Reply::for_command(&command);
+        let nonce = match command {
+            Act12D6Command::Create { .. } | Act12D6Command::BattleStart { .. } => {
+                random_battle_id()
+            }
+            _ => String::new(),
+        };
+        let value = act12d6::execute(
+            &mut player.player,
+            package,
+            now,
+            activity_id,
+            command,
+            &nonce,
+        )?;
+        encoder.encode(&value, player.take_delta_part().as_bytes())
     }
 }
 

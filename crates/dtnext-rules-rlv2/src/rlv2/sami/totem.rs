@@ -229,16 +229,14 @@ pub fn use_totem(
         return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
     };
     RuleError::reject_if(first == second, "同一块密文板不能重复宣告")?;
-    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut current = common::require_current(state)?;
     RuleError::reject_if(current["player"]["state"].as_str() != Some("WAIT_MOVE"), "当前无法在地图宣告密文板")?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("萨米内容包缺少主题数据")?;
     let data = pkg
         .record(RLV2_TABLE, RLV2_MODULES, THEME)
         .and_then(|m| m.table("TotemBuff")).or_internal("萨米内容包缺少密文板数据")?;
     let boards = data.list("TotemBuffDatas").or_internal("萨米内容包缺少密文板配置")?;
-    let inventory = current
-        .pointer("/module/totem/totemPiece")
-        .and_then(Value::as_array).or_bad_request("当前没有可宣告的密文板")?;
+    let inventory = current["module"]["totem"]["totemPiece"].as_array().or_bad_request("当前没有可宣告的密文板")?;
     let piece = |index: &str| {
         let (slot, entry) = inventory.iter().enumerate().find(|(_, entry)| {
             entry["index"].as_str() == Some(index) && !entry["used"].as_bool().unwrap_or(false)

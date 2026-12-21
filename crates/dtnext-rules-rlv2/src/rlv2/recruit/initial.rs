@@ -16,6 +16,17 @@ pub(super) const RL06_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
 const RL06_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
 const RL06_RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 
+pub(in crate::rlv2) fn profession_ticket(theme: &str, id: &str) -> bool {
+    let suffix = id.strip_prefix(theme).and_then(|s| s.strip_prefix("_recruit_ticket_"));
+    PROFESSIONS.iter().any(|&(_, job)| Some(job) == suffix)
+}
+
+pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>, theme: &str) -> Vec<String> {
+    item_pool(detail, theme, "ticket").into_iter()
+        .filter(|id| profession_ticket(theme, id))
+        .collect()
+}
+
 fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     let Some(tickets) = detail.list("RecruitTickets") else {
         return Vec::new();
@@ -200,9 +211,7 @@ fn initial_recruit_bonus_tickets(
     group: &str,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
-    let Some(relics) = current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    let Some(relics) = current["inventory"]["relic"].as_object()
     else {
         return Vec::new();
     };
@@ -333,7 +342,7 @@ fn show_blackstream_practitioner(
     detail: &Record<'_>,
     init: &mut Map<String, Value>,
 ) {
-    let Some(team) = current.pointer("/game/predefined").and_then(Value::as_str) else {
+    let Some(team) = current["game"]["predefined"].as_str() else {
         return;
     };
     let Some(chars) = detail.dict_record("MonthSquad", team).and_then(|row| row.list("TeamChars"))
@@ -389,9 +398,7 @@ fn choose_initial_recruit_set_inner(
     };
     if player["state"].as_str() != Some("INIT")
         || first["type"].as_str() != Some("GAME_INIT_RECRUIT_SET")
-        || !first
-            .pointer("/content/initRecruitSet/option")
-                        .and_then(Value::as_array)
+        || !first["content"]["initRecruitSet"]["option"].as_array()
                         .is_some_and(|options| options.iter().any(|value| value.as_str() == Some(select)))
     {
         return Ok(false);
@@ -454,8 +461,7 @@ fn choose_initial_recruit_set_inner(
     ));
     RuleError::internal_if(picked.is_empty(), "开局招募组合没有可用招募券")?;
 
-    let mut inventory = state
-        .get(&["rlv2", "current", "inventory"])
+    let mut inventory = state.run_part("inventory")
         .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
     let mut recruit_map = inventory.field_object("recruit")
         .cloned()
@@ -498,8 +504,8 @@ fn choose_initial_recruit_set_inner(
     if theme != "rogue_2" {
         crate::rlv2::settle::record_opening(state, &inventory, select)?;
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    state.save_part("player", player)?;
+    state.save_part("inventory", inventory)?;
     Ok(true)
 }
 
@@ -531,18 +537,16 @@ pub(in crate::rlv2) fn require_initial_tickets(pending: &[Value], current: &Valu
 }
 
 pub(super) fn blackstream_initial_ticket_ready(current: &Value, id: &str) -> bool {
-    if current.pointer("/player/state").and_then(Value::as_str) != Some("INIT") {
+    if current["player"]["state"].as_str() != Some("INIT") {
         return false;
     }
-    let Some(events) = current.pointer("/player/pending").and_then(Value::as_array) else {
+    let Some(events) = current["player"]["pending"].as_array() else {
         return false;
     };
     let Some(tickets) = events.iter().find_map(|event| {
         (event["type"].as_str() == Some("GAME_INIT_RECRUIT"))
             .then(|| {
-                event
-                    .pointer("/content/initRecruit/tickets")
-                    .and_then(Value::as_array)
+                event["content"]["initRecruit"]["tickets"].as_array()
             })
             .flatten()
     }) else {

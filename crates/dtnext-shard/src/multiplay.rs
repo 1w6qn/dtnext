@@ -5,14 +5,6 @@ use serde_json::Value;
 use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
-    pub(super) fn refresh_multiplay(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_open_activity(
-            uid, now, persist::OP_MULTIPLAY,
-            |_, now| multiplay::reward_window_open(now),
-            multiplay::refresh,
-        )
-    }
-
     pub(super) fn multiplay_command(
         &mut self,
         uid: &str,

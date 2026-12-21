@@ -46,8 +46,7 @@ impl PlayerWorker {
             "batchChangeWorkChar applied"
         );
         let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_count);
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::batch_change_work_char_body(part.as_bytes(), push.as_deref())))
+        Ok(self.delta_reply(|delta| response::batch_change_work_char_body(delta, push.as_deref())))
     }
 
     pub(crate) fn batch_rest_char_response(
@@ -64,8 +63,7 @@ impl PlayerWorker {
             "batchRestChar applied"
         );
         let push = crate::building::batch_push("buildingBatchRestChar", outcome.removed + outcome.filled);
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::batch_rest_char_body(part.as_bytes(), push.as_deref())))
+        Ok(self.delta_reply(|delta| response::batch_rest_char_body(delta, push.as_deref())))
     }
 
     pub(crate) fn use_one_preset_queue_response(

@@ -1,8 +1,102 @@
 //! 活动入口各自决定刷新时机；分片在候选态运行规则，检查式提交后才发布。
 
+use crate::persist::*;
 use crate::{anyhow_to_shard, Package, PlayerState, RuleError, ShardError, ShardWorker};
+use dtnext_rules::{self as rules, mission::main_buff};
 
 impl ShardWorker {
+    pub(crate) fn refresh_online_activities(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        self.refresh_crisis_v2(uid, now)?;
+        self.refresh_open_activity(
+            uid, now, OP_WOLUMONDE_REFRESH,
+            rules::act11d0::missions_available, rules::mission::refresh_wolumonde,
+        )?;
+        self.refresh_act5d0(uid, now)?;
+        self.refresh_act5d1(uid, now)?;
+        self.commit_activity_refresh(uid, now, OP_ACT12SIDE, rules::act12side::refresh)?;
+        self.refresh_act24side(uid, now)?;
+        self.commit_activity_refresh(uid, now, OP_ACT25SIDE, rules::act25side::refresh)?;
+        self.refresh_open_activity(
+            uid, now, OP_ACT27SIDE,
+            |package, now| rules::act27side::reward_edition(package, now).is_some(),
+            |state, package, now| rules::act27side::refresh(state, package, now, None),
+        )?;
+        self.commit_activity_refresh(uid, now, OP_ACT13D5, rules::act13d5::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT13SIDE, rules::act13side::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT17SIDE, rules::act17side::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT19SIDE, rules::act19side::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT20SIDE, rules::act20side::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT29SIDE, rules::act29side::refresh)?;
+        self.refresh_open_activity(
+            uid, now, OP_ACT32SIDE,
+            rules::act32side::rewarding, rules::act32side::refresh,
+        )?;
+        self.refresh_activity_if_needed(
+            uid, now, OP_ACT9D0,
+            rules::act9d0::needs_refresh, rules::act9d0::refresh,
+        )?;
+        self.refresh_default_activity(uid, now)?;
+        self.commit_activity_refresh(uid, now, OP_ACT21SIDE, rules::act21side::refresh)?;
+        self.refresh_open_activity(uid, now, OP_ACT3D0, rules::act3d0::has_open_rewards, rules::act3d0::refresh)?;
+        self.commit_activity_refresh(
+            uid, now, OP_ACT35SIDE,
+            |state, package, now| rules::act35side::refresh(state, package, now, None),
+        )?;
+        self.commit_activity_refresh(uid, now, OP_ACT36SIDE, rules::act36side::refresh)?;
+        self.refresh_act38side(uid, now)?;
+        self.commit_activity_refresh(uid, now, OP_ACT42SIDE, rules::act42side::refresh)?;
+        self.refresh_open_activity(
+            uid, now, OP_ACT44SIDE,
+            rules::act44side::may_refresh,
+            |state, package, now| rules::act44side::refresh(state, package, now, None),
+        )?;
+        self.refresh_act45side(uid, now)?;
+        self.refresh_open_activity(
+            uid, now, OP_ACT46SIDE,
+            rules::act46side::may_refresh,
+            |state, package, now| rules::act46side::refresh(state, package, now, None),
+        )?;
+        self.refresh_act54side(uid, now)?;
+        self.refresh_open_activity(
+            uid, now, OP_STORY_COLLECTION,
+            rules::story_collection::has_open_rewards, rules::story_collection::refresh,
+        )?;
+        self.refresh_arcade(uid, now)?;
+        self.commit_activity_refresh(uid, now, OP_ACT_FOOTBALL, rules::football::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_HALFIDLE, rules::halfidle::refresh)?;
+        self.refresh_activity_if_needed(
+            uid, now, OP_MAINLINE_BP,
+            rules::mainline_bp::needs_refresh, rules::mainline_bp::refresh,
+        )?;
+        self.refresh_activity_if_needed(uid, now, OP_MAIN_BUFF, main_buff::needs_refresh, main_buff::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_MAINSS, rules::mainss::refresh)?;
+        Ok(())
+    }
+
+    pub(crate) fn refresh_online_modes(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        self.commit_activity_refresh(uid, now, OP_VEC_BREAK, rules::vec_break::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_BOSS_RUSH, rules::boss_rush::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT_DP, rules::act_dp::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT42D0, rules::act42d0::refresh)?;
+        self.commit_activity_refresh(uid, now, OP_ACT12D6, rules::act12d6::refresh)?;
+        self.refresh_open_activity(
+            uid, now, OP_MULTIPLAY,
+            |_, now| rules::multiplay::reward_window_open(now), rules::multiplay::refresh,
+        )?;
+        self.commit_activity_refresh(uid, now, OP_MULTIPLAY_V3, rules::multiplay_v3::refresh)?;
+        self.refresh_open_activity(
+            uid, now, OP_MULTIPLAY_VERIFY2,
+            rules::multiplay_verify2::reward_open, rules::multiplay_verify2::refresh,
+        )?;
+        self.refresh_team_quest(uid, now)?;
+        self.refresh_activity_if_needed(
+            uid, now, OP_INTERLOCK,
+            rules::interlock::needs_refresh, rules::interlock::refresh,
+        )?;
+        self.refresh_open_activity(uid, now, OP_ARKODC, rules::arkodc::rewarding, rules::arkodc::refresh)?;
+        Ok(())
+    }
+
     pub(crate) fn commit_activity_refresh<T>(
         &mut self,
         uid: &str,

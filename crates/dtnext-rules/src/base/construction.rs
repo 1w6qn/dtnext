@@ -569,18 +569,16 @@ fn first_base_rule(package: &Package) -> std::sync::Arc<RuleResult<Option<FirstB
         let bytes = package.rule_data(FIRST_BASE_RULE_DATA).unwrap_or(FIRST_BASE_RULE_BUNDLED);
         let rule: FirstBaseRule = dtnext_json::from_slice(bytes)
             .map_err(|error| RuleError::internal(format!("invalid building-first-unlock: {error}")))?;
-        if rule.content_hash.len() != 64
-            || !rule.content_hash.bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || rule.stage_id.trim().is_empty()
-            || rule.default_layout.trim().is_empty()
-            || rule.initial_level.get() != FIRST_CONTROL_LEVEL
-            || !rule.sources.iter().any(|source| !source.trim().is_empty())
-        {
-            return Err(RuleError::internal(
-                "building-first-unlock requires a canonical package hash, stage, layout, first phase and source",
-            ));
-        }
+        RuleError::internal_if(
+            rule.content_hash.len() != 64
+                || !rule.content_hash.bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                || rule.stage_id.trim().is_empty()
+                || rule.default_layout.trim().is_empty()
+                || rule.initial_level.get() != FIRST_CONTROL_LEVEL
+                || !rule.sources.iter().any(|source| !source.trim().is_empty()),
+            "building-first-unlock requires a canonical package hash, stage, layout, first phase and source",
+        )?;
         if rule.content_hash != package.content_hash {
             return Ok(None);
         }
@@ -594,14 +592,12 @@ fn first_base_rule(package: &Package) -> std::sync::Arc<RuleResult<Option<FirstB
                         == Some("MAIN")
             });
         let first_phase = room_phase(package, "CONTROL", i64::from(rule.initial_level.get()));
-        if !native_stage || first_phase.is_none()
-            || !control_slot_id(package)
-                .is_some_and(|slot| layout_has_unique_control(package, &rule.default_layout, slot))
-        {
-            return Err(RuleError::internal(
-                "building-first-unlock does not match the native stage or control-room layout",
-            ));
-        }
+        RuleError::internal_if(
+            !native_stage || first_phase.is_none()
+                || !control_slot_id(package)
+                    .is_some_and(|slot| layout_has_unique_control(package, &rule.default_layout, slot)),
+            "building-first-unlock does not match the native stage or control-room layout",
+        )?;
         Ok(Some(rule))
     })
 }

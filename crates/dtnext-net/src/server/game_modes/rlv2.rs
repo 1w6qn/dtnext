@@ -144,19 +144,15 @@ pub(crate) async fn get_ticket_assist_list(
     .await
 }
 
-pub(crate) async fn scrap_change_vehicle(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeChangeVehicleRequest,
-) -> PlayerResponse {
-    let inst_id = if req.to_walk {
-        None
-    } else {
-        let Some(inst_id) = req.scrap_inst_id else {
-            return bad_request();
+crate::bindings::player_commands! {
+    scrap_change_vehicle(req: request::RoguelikeChangeVehicleRequest) prepare {
+        let inst_id = if req.to_walk {
+            None
+        } else {
+            let Some(inst_id) = req.scrap_inst_id else {
+                return bad_request();
+            };
+            Some(inst_id)
         };
-        Some(inst_id)
-    };
-    ctx.player()
-        .execute(Rlv2Command::ScrapChangeVehicle { inst_id })
-        .await
+    } => Rlv2Command::ScrapChangeVehicle { inst_id };
 }

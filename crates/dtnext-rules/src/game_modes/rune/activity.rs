@@ -96,13 +96,10 @@ pub(super) fn check_unlocked(
     ids: &[String],
 ) -> RuleResult {
     let stage = &tables.stages[stage_id];
-    if stage
-        .runes
-        .iter()
-        .any(|rune| ids.contains(&rune.id) && !is_unlocked(state, stage, rune))
-    {
-        return Err(RuleError::bad_request("所选常驻合约尚未解锁"));
-    }
+    RuleError::reject_if(
+        stage.runes.iter().any(|rune| ids.contains(&rune.id) && !is_unlocked(state, stage, rune)),
+        "所选常驻合约尚未解锁",
+    )?;
     Ok(())
 }
 

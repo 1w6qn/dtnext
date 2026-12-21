@@ -1,5 +1,5 @@
 use crate::player_ops::activity::ActivityMissionClaim;
-use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, main_buff, mission_only};
+use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, mission_only};
 
 use crate::{
     persist, response, ShardError, ShardReply, ShardResult,
@@ -7,12 +7,6 @@ use crate::{
 };
 
 impl ShardWorker {
-    pub(crate) fn refresh_main_buff(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_MAIN_BUFF, main_buff::needs_refresh, main_buff::refresh,
-        )
-    }
-
     pub(crate) fn refresh_collection(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.refresh_activity_if_needed(
             uid, now, persist::OP_COLLECTION, collection::needs_refresh, collection::refresh,

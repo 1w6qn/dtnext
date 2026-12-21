@@ -2,7 +2,7 @@ mod achievement;
 mod base;
 mod kitchen;
 
-use super::{Action, Context};
+use super::{number, Action, Context};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
@@ -228,10 +228,6 @@ fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
         .as_str()
         .filter(|value| !value.is_empty())
         .with_context(|| format!("missing sandbox V2 {field}"))
-}
-
-fn number(value: &Value) -> i64 {
-    value.i64_or_zero()
 }
 
 fn quantity(req: &Value, limit: i64) -> Result<i64> {

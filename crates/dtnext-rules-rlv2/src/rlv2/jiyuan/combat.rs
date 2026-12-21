@@ -856,8 +856,8 @@ pub(in crate::rlv2) fn settle_battle_loot(
         .min(facts.sculptures_alive.saturating_mul(cost).max(0));
     if loss > 0 {
         add_hp(player, "current", -loss);
-        earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0).saturating_sub(loss));
-        earn["damage"] = json!(earn["damage"].as_i64().unwrap_or(0).saturating_add(loss));
+        earn["hp"] = json!(earn["hp"].i64_or_zero().saturating_sub(loss));
+        earn["damage"] = json!(earn["damage"].i64_or_zero().saturating_add(loss));
     }
     ((gold.max(0), facts.sculpture_loot * 4), loss > 0)
 }
@@ -900,7 +900,7 @@ pub(in crate::rlv2) fn duel_rewards(
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
     let key = format!("duel|{battle_id}");
     let roll = seed(now, THEME, &key);
-    let tickets = super::super::jiyuan_mechanics::profession_tickets(detail);
+    let tickets = recruit::profession_tickets(detail, THEME);
     let mut rewards = Vec::new();
     let mut reward = |items: Vec<Value>| {
         if !items.is_empty() {

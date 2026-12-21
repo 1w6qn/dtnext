@@ -39,10 +39,7 @@ pub struct Settlement {
     pub rewards: Vec<Value>,
 }
 
-pub struct Claim {
-    pub milestone_list: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::activities::shared::milestone::Claim;
 
 pub fn is_activity(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
@@ -370,38 +367,29 @@ pub fn claim(
     RuleError::reject_if(!passed(state, data.entry_stage), "请先完成 SL-ST-1")?;
     let points = points(state, id);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let claimed = state
-        .get(&path)
-        .filter(|value| !value.is_null())
-        .map(serde_json::from_value::<Vec<String>>)
-        .transpose()
-        .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?
-        .unwrap_or_default();
+    let claimed = milestone::claimed(state, &path)
+        .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?;
     let milestones = content::milestones(package, id)?;
     if !milestone::request_reachable(&milestones, milestone_id, points) {
         return Err(RuleError::bad_request("营业奖励档位不存在或消费券不足"));
     }
-    let (milestone_list, items) = milestone::grant_reached(
+    milestone::grant_reached(
         state,
         package,
         now,
         &path,
         claimed,
         milestones,
-        milestone_id,
+        |key| milestone_id.is_none_or(|id| id == key),
         points,
-        |state, reward| {
+        |state, _, reward| {
             if id == RERUN && reward.item_type == "FURN" {
-                event::convert_furniture(state, package, reward)
+                event::convert_furniture(state, package, &reward)
             } else {
-                Ok(vec![reward.clone()])
+                Ok(vec![reward])
             }
         },
-    )?;
-    Ok(Claim {
-        milestone_list,
-        items,
-    })
+    )
 }
 
 pub(crate) fn medal_progress(

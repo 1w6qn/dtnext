@@ -1,73 +1,73 @@
 use dtnext_rules_core::prelude::*;
-use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_200};
+use super::catalog::{furniture, material, rarity_shop, Group, Offer, Token, PRICES_200};
 
 pub(super) const ORIGINAL: &str = "shop_act13side";
 const RERUN: &str = "shop_act13sre";
 
 // 两期价格与库存取 PRTS 商业展销表，家具编号顺序按存档 act13side_11 至 _15 核对。
 const FURNITURE: &[Offer] = &[
-    ("furni_kazimierz_downlight_01", "FURN", 1, 75, 1),
-    ("furni_kazimierz_chair2_R_01", "FURN", 1, 75, 1),
-    ("furni_kazimierz_chair_R_01", "FURN", 1, 90, 1),
-    ("furni_kazimierz_partition_01", "FURN", 1, 160, 1),
-    ("furni_kazimierz_wallpaper_01", "FURN", 1, 85, 1),
-    ("furni_kazimierz_floor_01", "FURN", 1, 85, 1),
-    ("furni_kazimierz_LED_F_01", "FURN", 1, 100, 1),
+    furniture("furni_kazimierz_downlight_01", 75),
+    furniture("furni_kazimierz_chair2_R_01", 75),
+    furniture("furni_kazimierz_chair_R_01", 90),
+    furniture("furni_kazimierz_partition_01", 160),
+    furniture("furni_kazimierz_wallpaper_01", 85),
+    furniture("furni_kazimierz_floor_01", 85),
+    furniture("furni_kazimierz_LED_F_01", 100),
 ];
 const ORIGINAL_GOLD: &[Offer] = &[
     ("7003", "TKT_GACHA", 1, 150, 3),
-    ("mod_unlock_token", "MATERIAL", 1, 75, 2),
-    ("30125", "MATERIAL", 1, 100, 5),
-    ("30044", "MATERIAL", 1, 45, 10),
-    ("30104", "MATERIAL", 1, 40, 10),
-    ("30084", "MATERIAL", 1, 40, 10),
-    ("30014", "MATERIAL", 1, 30, 10),
+    material("mod_unlock_token", 75, 2),
+    material("30125", 100, 5),
+    material("30044", 45, 10),
+    material("30104", 40, 10),
+    material("30084", 40, 10),
+    material("30014", 30, 10),
 ];
 const ORIGINAL_PURPLE: &[Offer] = &[
-    ("30053", "MATERIAL", 1, 13, 15),
-    ("31053", "MATERIAL", 1, 12, 15),
-    ("31013", "MATERIAL", 1, 12, 15),
-    ("30103", "MATERIAL", 1, 15, 15),
+    material("30053", 13, 15),
+    material("31053", 12, 15),
+    material("31013", 12, 15),
+    material("30103", 15, 15),
     ("4001", "GOLD", 5000, 7, 120),
     ("2004", "CARD_EXP", 2, 5, 30),
     ("2003", "CARD_EXP", 2, 3, 50),
     ("2002", "CARD_EXP", 2, 1, 150),
-    ("3303", "MATERIAL", 1, 4, 25),
-    ("3302", "MATERIAL", 1, 2, 50),
+    material("3303", 4, 25),
+    material("3302", 2, 50),
 ];
 const ORIGINAL_GREY: &[Offer] = &[
-    ("30012", "MATERIAL", 1, 3, 40),
-    ("30022", "MATERIAL", 1, 4, 30),
-    ("30032", "MATERIAL", 1, 4, 30),
-    ("30042", "MATERIAL", 1, 5, 25),
-    ("30052", "MATERIAL", 1, 5, 25),
-    ("30062", "MATERIAL", 1, 6, 20),
-    ("3211", "MATERIAL", 1, 6, 4),
+    material("30012", 3, 40),
+    material("30022", 4, 30),
+    material("30032", 4, 30),
+    material("30042", 5, 25),
+    material("30052", 5, 25),
+    material("30062", 6, 20),
+    material("3211", 6, 4),
     ("3401", "MATERIAL", 10, 2, 200),
     ("4001", "GOLD", 20, 1, -1),
 ];
 const RERUN_GOLD: &[Offer] = &[
     ("7003", "TKT_GACHA", 1, 150, 3),
-    ("30145", "MATERIAL", 1, 100, 1),
-    ("31024", "MATERIAL", 1, 35, 3),
-    ("30084", "MATERIAL", 1, 35, 3),
-    ("30014", "MATERIAL", 1, 25, 3),
+    material("30145", 100, 1),
+    material("31024", 35, 3),
+    material("30084", 35, 3),
+    material("30014", 25, 3),
 ];
 const RERUN_PURPLE: &[Offer] = &[
-    ("30043", "MATERIAL", 1, 10, 5),
-    ("31023", "MATERIAL", 1, 10, 5),
+    material("30043", 10, 5),
+    material("31023", 10, 5),
     ("4001", "GOLD", 5000, 7, 20),
     ("2004", "CARD_EXP", 2, 5, 5),
     ("2003", "CARD_EXP", 2, 3, 10),
     ("2002", "CARD_EXP", 2, 1, 20),
-    ("3303", "MATERIAL", 1, 4, 10),
-    ("3302", "MATERIAL", 1, 2, 20),
+    material("3303", 4, 10),
+    material("3302", 2, 20),
 ];
 const RERUN_GREY: &[Offer] = &[
-    ("30052", "MATERIAL", 1, 3, 8),
-    ("30042", "MATERIAL", 1, 3, 8),
-    ("30012", "MATERIAL", 1, 2, 8),
-    ("3211", "MATERIAL", 1, 6, 5),
+    material("30052", 3, 8),
+    material("30042", 3, 8),
+    material("30012", 2, 8),
+    material("3211", 6, 5),
     ("4001", "GOLD", 20, 1, -1),
 ];
 

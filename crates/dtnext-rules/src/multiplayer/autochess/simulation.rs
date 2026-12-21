@@ -621,9 +621,7 @@ fn schedule(
             },
         );
     }
-    if schedule.is_empty() || boss_id.is_empty() {
-        return Err(RuleError::internal("invalid AutoChess simulation schedule"));
-    }
+    RuleError::internal_if(schedule.is_empty() || boss_id.is_empty(), "invalid AutoChess simulation schedule")?;
     Ok((boss_id, schedule))
 }
 
@@ -782,9 +780,7 @@ fn compose_run(
         },
     ))
     .map_err(|_| RuleError::internal("invalid AutoChess enemy type count"))?;
-    if enemy_count > 8 {
-        return Err(RuleError::internal("invalid AutoChess enemy type count"));
-    }
+    RuleError::internal_if(enemy_count > 8, "invalid AutoChess enemy type count")?;
     let types = rows(&data.shared, "enemyTypeDatas")?;
     let random_types = rows(season, "specialEnemyRandomTypeDict")?;
     for _ in 0..enemy_count {

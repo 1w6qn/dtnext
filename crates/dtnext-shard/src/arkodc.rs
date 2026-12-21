@@ -5,14 +5,6 @@ use dtnext_rules::arkodc;
 use super::{persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_arkodc(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_open_activity(
-            uid, now, persist::OP_ARKODC,
-            arkodc::rewarding,
-            arkodc::refresh,
-        )
-    }
-
     pub(super) fn arkodc_command(
         &mut self,
         uid: &str,

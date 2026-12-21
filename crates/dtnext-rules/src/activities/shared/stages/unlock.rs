@@ -4,6 +4,7 @@ use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{UnlockIndex, DUNGEON};
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use super::*;
+use crate::activities::shared::sidestory::SideStoryStages;
 
 // 先收集再写入，避免一次通关递归解锁下一层。额外免理智次数由活动单独维护。
 pub(crate) fn scan_unlock_chain(
@@ -97,33 +98,17 @@ fn can_unlock(
     {
         return false;
     }
-    if let Some(open) = crate::act5d0::stage_open(package, stage_id, now) {
-        if !open || !crate::act5d0::player_stage_open(state, package, stage_id, now) {
+    if let Some(open) = ACT5D0.open(package, stage_id, now) {
+        if !open || !ACT5D0.player_open(state, package, stage_id, now) {
             return false;
         }
     }
-    if act20side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !act20side::player_stage_open(state, package, stage_id, now))
-    {
-        return false;
-    }
-    if crate::act19side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act19side::player_stage_open(state, package, stage_id, now))
-    {
-        return false;
-    }
-    if crate::act21side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act21side::player_stage_open(state, package, stage_id, now))
-    {
-        return false;
-    }
-    if crate::act25side::content::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act25side::content::player_stage_open(state, package, stage_id, now))
-    {
+    let blocked = |state: &mut PlayerState, story: &SideStoryStages| {
+        story.belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !story.player_open(state, package, stage_id, now))
+    };
+    if [&ACT20, &ACT19, &ACT21, &ACT25].into_iter().any(|story| blocked(state, story)) {
         return false;
     }
     if stage_id.starts_with("act50side_")
@@ -132,10 +117,7 @@ fn can_unlock(
     {
         return false;
     }
-    if volcano::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !volcano::player_stage_open(state, package, stage_id, now))
-    {
+    if blocked(state, &ACT27) {
         return false;
     }
     if crate::act35side::stage_open(package, stage_id, now)
@@ -143,10 +125,7 @@ fn can_unlock(
     {
         return false;
     }
-    if crate::act29side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act29side::player_stage_open(state, package, stage_id, now))
-    {
+    if blocked(state, &ACT29) {
         return false;
     }
     if act32side::stage_belongs(stage_id)
@@ -154,22 +133,7 @@ fn can_unlock(
     {
         return false;
     }
-    if crate::act38side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act38side::player_stage_open(state, package, stage_id, now))
-    {
-        return false;
-    }
-    if crate::act42side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act42side::player_stage_open(state, package, stage_id, now))
-    {
-        return false;
-    }
-    if crate::act44side::stage_belongs(stage_id)
-        && (stage_not_open_yet(package, stage_id, now)
-            || !crate::act44side::player_stage_open(state, package, stage_id, now))
-    {
+    if [&ACT38, &ACT42, &ACT44].into_iter().any(|story| blocked(state, story)) {
         return false;
     }
     if snow_mountain::stage_belongs(stage_id)

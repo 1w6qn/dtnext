@@ -3,11 +3,9 @@ use serde_json::{Value, to_vec};
 
 pub(crate) mod checkin;
 mod default_activity;
-mod events;
 mod mission;
 pub(crate) mod push;
 mod refresh;
-pub(crate) mod side_story;
 
 pub(crate) fn response_field(body: &Value, activity: &str, field: &str) -> ShardResult<Vec<u8>> {
     let value = body

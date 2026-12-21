@@ -72,7 +72,7 @@ pub(in crate::rlv2) fn after_action(
     player: &mut Value,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
+    if current["game"]["theme"].as_str() != Some(THEME)
         || player.field_str("state") != Some("WAIT_MOVE")
         || player.field_array("pending")
             .is_none_or(|events| !events.is_empty())
@@ -88,30 +88,20 @@ pub(in crate::rlv2) fn after_action(
         super::super::blackstream_bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
         pushes.push(push::node_change(revealed));
     }
-    if current
-            .pointer("/module/gridZone/stepRemain")
-            .and_then(Value::as_i64)
+    if current["module"]["gridZone"]["stepRemain"].as_i64()
             != Some(0)
     {
         return Ok(map_changed);
     }
-    let mut zone = player
-        .pointer("/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or_default();
+    let mut zone = player["cursor"]["zone"].i64_or_zero();
     let returned = super::super::portal::grid_leave_if_exhausted(state, current, player, zone)?;
     if returned {
-        if current
-            .pointer("/module/gridZone/stepRemain")
-            .and_then(Value::as_i64)
+        if current["module"]["gridZone"]["stepRemain"].as_i64()
             != Some(0)
         {
             return Ok(true);
         }
-        zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or_default();
+        zone = player["cursor"]["zone"].i64_or_zero();
     }
     if !(1000..=1005).contains(&zone)
         || hunt_waiting(state)
@@ -158,12 +148,10 @@ pub(in crate::rlv2) fn start_hunt(
     let stage = hunt.field_str("stage")
         .unwrap_or_default();
     RuleError::reject_if(requested != stage || stage.is_empty(), "请求关卡与当前追猎不匹配")?;
-    let mut player = state.get(&["rlv2", "current", "player"]).or_internal("缺少玩家状态")?;
+    let mut player = state.run_part("player").or_internal("缺少玩家状态")?;
     let event = player.pointer_mut("/pending/0").or_bad_request("追猎尚未就绪")?;
     if event.get("index") != hunt.get("event")
-        || event
-            .pointer("/content/battle/state")
-            .and_then(Value::as_i64)
+        || event["content"]["battle"]["state"].as_i64()
             != Some(0)
     {
         return Err(RuleError::bad_request("追猎尚未就绪或已经启动"));
@@ -192,7 +180,7 @@ pub(in crate::rlv2) fn start_hunt(
             "position":{"x":node_id / 100,"y":node_id % 100},"hunt":true,"huntBoss":hunt["boss"]
         }),
     )?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     state.set_value(
         &[
             "rlv2",
@@ -270,9 +258,7 @@ pub(in crate::rlv2) fn hunt_reward(detail: &Record<'_>, now: i64, stage: &str) -
 }
 
 fn relics(current: &Value) -> impl Iterator<Item = &str> {
-    current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    current["inventory"]["relic"].as_object()
         .into_iter()
         .flat_map(|items| items.values())
         .filter_map(|item| item.get("id")?.as_str())
@@ -499,9 +485,7 @@ pub(in crate::rlv2) fn enter_floor(
 }
 
 pub(in crate::rlv2) fn take_recall(state: &mut PlayerState, current: &mut Value) -> RuleResult<bool> {
-    let slot = current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    let slot = current["inventory"]["relic"].as_object()
         .and_then(|relics| {
             relics.iter().find(|(_, relic)| {
                 relic.field_str("id") == Some("rogue_6_relic_artifact_5")
@@ -690,10 +674,7 @@ pub(in crate::rlv2) fn clear_weather(
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 8);
         match buff.text("id").as_deref() {
             Some("rogue_6_ap") => {
-                let ap = current
-                    .pointer("/module/gridZone/stepRemain")
-                    .and_then(Value::as_i64)
-                    .unwrap_or_default();
+                let ap = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
                 current["module"]["gridZone"]["stepRemain"] = json!(ap.saturating_add(count));
             }
             Some("pool_treasure") => {
@@ -706,14 +687,11 @@ pub(in crate::rlv2) fn clear_weather(
         }
     }
     current["module"]["weather"] = json!(weather);
-    state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
+    state.save_part("module", current["module"].take())?;
+    state.save_part("inventory", current["inventory"].take())?;
     run_counter_add(state, &["weatherCleared"], 1);
     run_counter_add(state, &["domains", "clear", &clear.main_id], 1);
-    if matches!(current.pointer("/game/mode").and_then(Value::as_str), Some("NORMAL" | "MONTH_TEAM")) {
+    if matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "MONTH_TEAM")) {
         (pkg.services.weather_clear)(state, pkg, now, THEME)?;
     }
     Ok(messages)

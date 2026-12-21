@@ -74,7 +74,7 @@ impl Content {
             return Ok(Some(Self {
                 topics: root["detail"]["sandboxV2TemplateData"].take(),
                 basic: root["basicInfo"].take(),
-                items: Value::Object(super::super::sandbox_items(package, root["itemData"].take())?),
+                items: Value::Object(super::super::sandbox::items(package, root["itemData"].take())?),
                 racing,
             }));
         }
@@ -114,7 +114,7 @@ impl Content {
                 .collect()
         };
         let basic = read_rows("BasicInfo")?;
-        let items = super::super::sandbox_items(package, Value::Object(read_rows("ItemData")?))?;
+        let items = super::super::sandbox::items(package, Value::Object(read_rows("ItemData")?))?;
         Ok(Some(Self {
             topics: Value::Object(topics),
             basic: Value::Object(basic),

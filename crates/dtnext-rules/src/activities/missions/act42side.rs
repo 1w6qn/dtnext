@@ -1,7 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
-use crate::act42side::content::{self, ORIGINAL, RERUN};
-use crate::act42side::economy::{ORIGINAL_COIN, RERUN_COIN};
+use crate::act42side::content;
 
 fn unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, "main_01-10")
@@ -22,34 +21,7 @@ pub(crate) fn refresh_gunsmith_missions(
     if !unlocked(state) {
         return Ok(());
     }
-    if let Some((group, missions)) = activity_missions(pkg, edition) {
-        if group_unlocked(state, &group) {
-            for meta in missions {
-                refresh_mission(state, pkg, &meta)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn refresh_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
-        return Ok(false);
-    }
-    let saved = saved_value(state, meta);
-    // 首开的指定关卡任务读共享通关等级。复刻及累计通关任务只读本期战斗写入的进度。
-    let value = if meta.mission_group == ORIGINAL && meta.template == "CompleteAnyStage" {
-        saved.max(stage_progress(state, meta))
-    } else {
-        saved
-    };
-    set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
+    stage_clear::refresh_edition(state, pkg, edition)
 }
 
 pub(crate) fn record_gunsmith_battle(
@@ -62,64 +34,5 @@ pub(crate) fn record_gunsmith_battle(
     if !crate::act42side::stage_belongs(stage) || !matches!(rank, 2 | 3) || !unlocked(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, edition) else {
-        return Ok(());
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(());
-    }
-    for meta in missions {
-        let required_rank = match (meta.template.as_str(), param_at(&meta, 0)) {
-            ("CompleteAnyStage", "0") => param_at(&meta, 2).parse().ok(),
-            ("CompleteStageAct", "0") => Some(2),
-            ("CompleteStageAct", "1") => param_at(&meta, 3).parse().ok(),
-            _ => None,
-        };
-        if !required_rank.is_some_and(|required| rank >= required)
-            || !param_at(&meta, 1)
-                .split('^')
-                .any(|stage_id| stage_id == stage)
-            || state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-            || !conditions_met(state, pkg, &meta)
-        {
-            continue;
-        }
-        let saved = saved_value(state, &meta);
-        set_node(
-            state,
-            &meta,
-            MISSION_STATE_ACTIVE,
-            target_of(&meta),
-            saved.saturating_add(1),
-        )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn claim_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    RuleError::internal_if(meta.rewards.is_empty(), "哄睡指标缺少奖励定义")?;
-    let mut rewards = Vec::new();
-    for reward in &meta.rewards {
-        // 历史任务表沿用旧物品类型编号，按活动代币、干员或家具实际归属发放。
-        let item_type = match reward.id.as_str() {
-            ORIGINAL_COIN | RERUN_COIN => "ACTIVITY_ITEM",
-            "char_4194_rmixer" => "CHAR",
-            "mod_unlock_token" => "MATERIAL",
-            id if id.starts_with("furni_") => "FURN",
-            _ => return Err(RuleError::internal("哄睡指标奖励类型无效")),
-        };
-        let reward = RewardBundle::new(&reward.id, reward.count, item_type);
-        if meta.mission_group == RERUN && item_type == "FURN" {
-            rewards.extend(dtnext_rules_core::reward::replicate_furniture(
-                state, pkg, RERUN, &reward,
-            )?);
-        } else {
-            rewards.push(reward);
-        }
-    }
-    Ok(rewards)
+    stage_clear::record_clear(state, pkg, edition, stage, rank)
 }

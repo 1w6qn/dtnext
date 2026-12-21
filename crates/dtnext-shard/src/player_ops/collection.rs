@@ -78,19 +78,15 @@ player_operation! { |uid, now|
         commit_event_request(persist::OP_STORY_REVIEW_READ, |player, package| {
             let read_count = rules::read_story(&mut player.player, package, now, &story_id)?;
             operation_info!("player::progression", story_id, read_count, "readStory");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::storyreview_read_story_body(
-                read_count.unwrap_or(0), part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| response::storyreview_read_story_body(read_count.unwrap_or(0), delta)))
         });
     StoryReviewUnlock { story_id: String } [Ordinary] =>
         commit_event_request(persist::OP_STORY_REVIEW_UNLOCK_BY_COIN, |player, package| {
             let unlock_ts = rules::unlock_story_by_coin(&mut player.player, package, now, &story_id)?;
             operation_info!("player::progression", story_id, unlock_ts, "unlockStoryByCoin");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::storyreview_unlock_story_by_coin_body(
-                unlock_ts.unwrap_or(0), part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| {
+                response::storyreview_unlock_story_by_coin_body(unlock_ts.unwrap_or(0), delta)
+            }))
         });
     StoryReviewRewardGroup { group_id: String } [Ordinary] =>
         commit_event_request(persist::OP_STORY_REVIEW_REWARD_GROUP, |player, package| {
@@ -130,12 +126,7 @@ player_operation! { |uid, now|
                     &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": medals } }]),
                 )?
             };
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::char_build_addon_story_unlock_body(
-                b"null",
-                &push,
-                part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| response::char_build_addon_story_unlock_body(b"null", &push, delta)))
         });
     RetroUnlockBlock { retro_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_RETRO_UNLOCK_BLOCK, |player, package| {
@@ -145,8 +136,7 @@ player_operation! { |uid, now|
                 retro_id, unlocked = outcome.unlocked, coin = outcome.coin, "unlockRetroBlock",
             );
             let result = if outcome.unlocked { 0 } else { 1 };
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::retro_unlock_block_body(result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::retro_unlock_block_body(result, delta)))
         });
     RetroTrailReward { retro_id: String, reward_id: String } [Ordinary] =>
         commit_event_request(persist::OP_RETRO_TRAIL_REWARD, |player, package| {

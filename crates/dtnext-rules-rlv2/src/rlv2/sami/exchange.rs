@@ -65,7 +65,7 @@ pub(in crate::rlv2) fn enqueue(
         return Err(RuleError::bad_request("失与得选项与当前场景不符"));
     }
     let seq = next_event_index(state)?;
-    let event = pending_event("SACRIFICE", seq + 1, json!({"sacrifice":{
+    let event = pending_event("SACRIFICE", seq, json!({"sacrifice":{
         "type": i64::from(family == TOTEM_FAMILY), "priceId":"", "cost":0
     }}));
     crate::ext::ext_set(
@@ -130,7 +130,7 @@ pub(in crate::rlv2) fn resolve(
     }
     player["pending"][0] = scene;
     crate::ext::ext_remove(state, EXCHANGE)?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(Vec::new())
 }
 

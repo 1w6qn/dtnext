@@ -579,7 +579,7 @@ pub(crate) fn cash_good_sellable(good: &Value) -> bool {
     true
 }
 
-fn value_i64(value: &Value) -> Option<i64> {
+pub(super) fn value_i64(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_f64().map(|f| f.round() as i64))
@@ -1020,31 +1020,15 @@ pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) 
     let Some(node) = state.get(&["shop", store]) else {
         return 0;
     };
-    let Some(map) = node.as_object() else {
-        return 0;
+    let count = |rows: &[Value]| {
+        rows.iter().filter(|row| row.field_str("id") == Some(good_id))
+            .filter_map(|row| row.field_i64("count")).fold(0, i64::max)
     };
-    let mut best = 0;
-    let mut entries: Vec<&Value> = Vec::new();
-    if let Some(info) = map.field_array("info") {
-        for item in info {
-            entries.push(item);
-        }
-    } else {
-        for sub in map.values() {
-            if let Some(info) = sub.field_array("info") {
-                for item in info {
-                    entries.push(item);
-                }
-            }
-        }
+    match node.field_array("info") {
+        Some(rows) => count(rows),
+        None => node.object_values().filter_map(|sub| sub.field_array("info"))
+            .map(|rows| count(rows)).max().unwrap_or(0),
     }
-    for item in entries {
-        if item.field_str("id") == Some(good_id) {
-            let count = item.field_i64("count").unwrap_or(0);
-            best = best.max(count);
-        }
-    }
-    best
 }
 
 /// 未接入外部支付时，保留客户端货架结构，隐藏只能现金购买的商品。

@@ -181,9 +181,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
             && crate::rlv2::blackstream_difficulty::DifficultyEffects::for_run(pkg, current)
                 .resident_camps;
     let radius = view_radius(state, pkg, current);
-    let run_start = current
-        .pointer("/game/start")
-        .and_then(Value::as_i64)
+    let run_start = current["game"]["start"].as_i64()
         .unwrap_or(0);
     let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));
     let current = current.as_object_mut().or_internal("当前对局状态无效")?;
@@ -266,7 +264,7 @@ pub(super) fn step_bandits(
     if before.is_empty() {
         return Ok(());
     }
-    let eye = module.pointer("/weather/eye").and_then(Value::as_str).map(str::to_owned);
+    let eye = module["weather"]["eye"].as_str().map(str::to_owned);
     let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
     let module_key = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let (nodes, grid) = nodes_mut(map, module, zone_key)?;

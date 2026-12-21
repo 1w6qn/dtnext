@@ -35,9 +35,7 @@ fn empty_squads() -> Vec<Value> {
 
 pub(super) fn edit(state: &mut PlayerState, action: Action, args: &Value) -> RuleResult<Value> {
     let group = field(args, "stageGroupId")?;
-    if !catalog().stages.iter().any(|stage| stage.group_id == group) {
-        return Err(RuleError::bad_request("未知多维合作测试区域"));
-    }
+    RuleError::reject_if(!catalog().stages.iter().any(|stage| stage.group_id == group), "未知多维合作测试区域")?;
     let path = ["activity", FAMILY, ID, "troop", group];
     let mut troop = state.get(&path).unwrap_or_default();
     let mut squads = troop.field_array("squads")

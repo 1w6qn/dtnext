@@ -529,11 +529,10 @@ fn battle_finish_checked(
     } else {
         matches!(pending["entry"].as_str(), Some("quest" | "standard"))
     };
-    if checks_origin && archive::origin_matches(&pending["replayOrigin"], package) == Some(false) {
-        return Err(RuleError::bad_request(
-            "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
-        ));
-    }
+    RuleError::reject_if(
+        checks_origin && archive::origin_matches(&pending["replayOrigin"], package) == Some(false),
+        "当前内容与开战版本不同，未结算或发奖。请恢复开战时的资源和自定义内容，再提交本场。",
+    )?;
     if activity::requires_special_entry(package, stage_id) {
         return Ok(StandardBattleFinishOutcome::rejected());
     }
@@ -605,9 +604,7 @@ fn battle_finish_checked(
     let passed = complete_state >= 2;
     if continuous && passed {
         let deferred = pending["apFailReturn"].as_i64().or_internal("连续代理凭证缺少延后扣除的理智")?;
-        if !continuous::debit_ap(state, Some(package), now, deferred)? {
-            return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
-        }
+        RuleError::reject_if(!continuous::debit_ap(state, Some(package), now, deferred)?, "剩余理智不足以结算本场连续代理")?;
         if pending["continuousApShield"].as_bool() == Some(true) {
             state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }

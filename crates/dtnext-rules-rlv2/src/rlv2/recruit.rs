@@ -16,6 +16,7 @@ mod stash;
 use initial::{blackstream_initial_ticket_ready, RL06_RANDOM_TICKET};
 pub(super) use initial::{
     battle_recruit_ticket_pool, initial_tickets_processed, require_initial_tickets,
+    profession_ticket, profession_tickets,
 };
 pub use initial::choose_initial_recruit_set;
 use effects::{
@@ -126,9 +127,9 @@ fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> Rule
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
     finish_ticket_recruit_effects(state, id, None, false)?;
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    state.save_part("inventory", current["inventory"].take())?;
     if remove_recruit_pending(&mut current["player"], id) {
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+        state.save_part("player", current["player"].take())?;
     }
     Ok(())
 }
@@ -328,8 +329,8 @@ fn recruit_char_inner(
     if ticket_state != 1 {
         return Ok(RecruitOutcome::empty());
     }
-    let is_blackstream = current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6");
-    if (is_blackstream || current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_1"))
+    let is_blackstream = current["game"]["theme"].as_str() == Some("rogue_6");
+    if (is_blackstream || current["game"]["theme"].as_str() == Some("rogue_1"))
         && ticket["from"].as_str() == Some("initial")
         && !blackstream_initial_ticket_ready(&current, ticket_index)
     {
@@ -468,10 +469,10 @@ fn recruit_char_inner(
         record_recruit(state, &current, &ticket, &result, cost)?;
     }
     ticket["result"] = result.clone();
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_2") && !upgrade && !cure_only {
+    if current["game"]["theme"].as_str() == Some("rogue_2") && !upgrade && !cure_only {
         run_counter_add(state, &["recruits"], 1);
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
+    if current["game"]["theme"].as_str() == Some("rogue_6")
         && ticket["from"].as_str() != Some("initial")
     {
         run_counter_add(state, &["recruits"], 1);
@@ -508,7 +509,7 @@ fn recruit_char_inner(
         );
     }
     if current["module"] != module_before {
-        state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+        state.save_part("module", &current["module"])?;
     }
     remove_recruit_pending(&mut player, ticket_index);
     current["player"] = player;
@@ -518,9 +519,9 @@ fn recruit_char_inner(
         .cloned()
         .unwrap_or_else(|| json!({}));
     let troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    state.set_value(&["rlv2", "current", "troop"], troop)?;
+    state.save_part("player", player)?;
+    state.save_part("inventory", inventory)?;
+    state.save_part("troop", troop)?;
     super::sarkaz_mechanics::refresh_troop(state, pkg)?;
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !custom_only && !upgrade {
@@ -561,7 +562,7 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> RuleResult<boo
             if !remove_recruit_pending(&mut current["player"], id) {
                 return Ok(false);
             }
-            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+            state.save_part("player", current["player"].take())?;
             return Ok(true);
         }
         if matches!(theme, "rogue_1" | "rogue_6")

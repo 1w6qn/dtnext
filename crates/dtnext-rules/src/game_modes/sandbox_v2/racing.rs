@@ -34,7 +34,7 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
     {
         return;
     }
-    let Some(rule) = ctx.racing else { return };
+    let Some(rule) = ctx.mode.racing else { return };
     let level = ctx.save["base"]["baseLv"].i64_or_zero();
     let Some(cap) = rule.rearing_capacity(level) else { return };
     let preview_expanded = ctx.data["baseUpdate"].array_items()

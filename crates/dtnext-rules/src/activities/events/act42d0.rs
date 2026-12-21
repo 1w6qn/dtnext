@@ -1,3 +1,4 @@
+use super::{BattleActivity as Activity, Schedule};
 use std::collections::BTreeSet;
 use crate::grant::grant_rewards_with_chars;
 use crate::activities::shared::medals::Act42D0Battle;
@@ -18,35 +19,12 @@ const TYPE: &str = "TYPE_ACT42D0";
 const EXT: &str = "act42d0";
 pub const MAIN_ENTRY: &str = "main_03-08";
 
-#[derive(Clone, Copy)]
-struct Activity<'a> {
-    id: &'a str,
-    detail: Record<'a>,
-    start: i64,
-    end: i64,
-    reward_end: i64,
-}
-
 fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
-    let details = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("TypeAct42D0Data"));
-    rows(details).filter_map(|row| {
-        let id = row.str("Key")?;
+    super::battle_activities(package, "TypeAct42D0Data", move |id| {
         let basic = package.record(TABLE, "BasicInfo", id)?;
-        let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
-        (basic
-            .i64("Type")
-            .and_then(|ty| package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, ty))
-            == Some(TYPE))
-            .then_some(Activity {
-                id,
-                detail: row.table("Value")?,
-                start,
-                end,
-                reward_end,
-            })
+        let schedule = Schedule::read(basic)?;
+        let kind = package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?)?;
+        (kind == TYPE).then_some(schedule)
     })
 }
 
@@ -121,7 +99,7 @@ fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Rule
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if unlocked(state) {
-        for activity in activities(package).filter(|a| (a.start..=a.reward_end).contains(&now)) {
+        for activity in activities(package).filter(|a| a.schedule.rewarding(now)) {
             initialize(state, activity, now)?;
         }
     }
@@ -211,7 +189,7 @@ pub fn start(
     request: Start<'_>,
 ) -> RuleResult<bool> {
     let Some(activity) = activities(package)
-        .find(|a| a.id == request.activity_id && (a.start..=a.end).contains(&now))
+        .find(|a| a.id == request.activity_id && a.schedule.playing(now))
         .filter(|_| unlocked(state))
     else {
         return Ok(false);
@@ -280,9 +258,7 @@ pub fn finish(
             .filter(|receipt| battle_report(&receipt.battle, challenge, data).is_some())
             .map(|receipt| receipt.outcome).or_bad_request("纷争演绎战报与开战记录不匹配");
     };
-    if !(activity.start..=activity.end).contains(&battle.started_at)
-        || !(battle.started_at..=activity.reward_end).contains(&now)
-    {
+    if !activity.schedule.accepts_result(battle.started_at, now) {
         return Err(RuleError::bad_request("纷争演绎战斗已过期"));
     }
     merge_activity_battle_stats(&mut report, Some(battle_data));
@@ -343,7 +319,7 @@ pub fn claim(
     milestones: &[String],
 ) -> RuleResult<Claim> {
     let activity = activities(package)
-        .find(|a| a.id == activity_id && (a.start..=a.reward_end).contains(&now))
+        .find(|a| a.id == activity_id && a.schedule.rewarding(now))
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
     let points = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone"]);
     let got_path = ["activity", TYPE, activity.id, "milestoneRecv"];

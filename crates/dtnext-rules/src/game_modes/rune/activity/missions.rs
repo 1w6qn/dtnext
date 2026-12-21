@@ -414,12 +414,10 @@ pub fn claim(
             RuleError::reject_if(selected.is_empty(), "初代危机合约任务组不在当前周期")?;
         }
     }
-    if selected
-        .iter()
-        .any(|id| !active.iter().any(|mission| mission.id == *id))
-    {
-        return Err(RuleError::bad_request("初代危机合约任务不在当前周期"));
-    }
+    RuleError::reject_if(
+        selected.iter().any(|id| !active.iter().any(|mission| mission.id == *id)),
+        "初代危机合约任务不在当前周期",
+    )?;
     let mut totals = Rewards { coin: 0, pt: 0 };
     let mut receivable = BTreeSet::new();
     let mut earned = Vec::new();

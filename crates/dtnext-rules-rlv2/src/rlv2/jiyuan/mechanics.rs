@@ -109,9 +109,7 @@ pub(in crate::rlv2) fn candled(char: &Value) -> bool {
 }
 
 fn stash_available(current: &Value) -> bool {
-    current
-        .pointer("/inventory/stashRecruit")
-        .and_then(Value::as_array)
+    current["inventory"]["stashRecruit"].as_array()
         .is_some_and(|stash| !stash.is_empty())
 }
 
@@ -132,9 +130,7 @@ pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, cho
         _ if recall_choice(choice) => has_relic(current, INSTRUMENT) && !has_relic(current, DOLL),
         "choice_ro5_camp1_3" | "choice_ro5_camp2_3" => {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "jiyuanBorrowed"]).is_none()
-                && current
-                    .pointer("/troop/chars")
-                    .and_then(Value::as_object)
+                && current["troop"]["chars"].as_object()
                     .is_some_and(|chars| chars.values().any(|ch| !candled(ch)))
         }
         "choice_ro5_camp1_2" | "choice_ro5_camp2_2" => learned(state, "rogue_5_outbuff_9"),
@@ -185,33 +181,21 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
         "choice_ro5_camp1_5" | "choice_ro5_camp2_5" => {
             has_relic(current, BOARD) && !has_relic(current, SCROLL) && !has_relic(current, PAINT)
         }
-        "choice_ro5_end2_1" => current
-            .pointer("/troop/chars")
-            .and_then(Value::as_object)
+        "choice_ro5_end2_1" => current["troop"]["chars"].as_object()
             .is_some_and(|chars| chars.values().any(candled)),
         "choice_ro5_scout_6" => {
             !has_relic(current, SCROLL)
-                && current
-                    .pointer("/troop/expeditionDetails")
-                    .and_then(Value::as_object)
+                && current["troop"]["expeditionDetails"].as_object()
                     .is_some_and(|rows| rows.values().any(|v| v.as_i64() == Some(GUIDED)))
         }
-        "choice_ro5_bosslokk_1" => current
-            .pointer("/troop/chars")
-            .and_then(Value::as_object)
+        "choice_ro5_bosslokk_1" => current["troop"]["chars"].as_object()
             .is_some_and(|chars| chars.values().filter(|ch| candled(ch)).count() >= 5),
         "choice_ro5_bosslokk_3" => {
-            player
-                .pointer("/property/hp/max")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["hp"]["max"].i64_or_zero()
                 >= 15
         }
         "choice_ro5_bosslokk_4" => {
-            player
-                .pointer("/property/hp/current")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            player["property"]["hp"]["current"].i64_or_zero()
                 > 3
         }
         _ => return None,
@@ -219,91 +203,59 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
 }
 
 pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (stem, opts): (&str, &[u8]) = match scene {
-        "scene_ro5_gild8_enter" => ("gild8", &[1, 6, 7, 8, 9, 10, 11, 2, 3]),
-        "scene_ro5_gild8_1" | "scene_ro5_gild8_2" | "scene_ro5_gild8_4" => ("gild8", &[5]),
-        id if id.starts_with("scene_ro5_gild") => {
-            let (stem, step) = id.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
-            if !matches!(stem.strip_prefix("gild")?.parse::<u8>().ok()?, 1..=7) {
+    let (stem, step) = scene.strip_prefix("scene_ro5_")?.rsplit_once('_')?;
+    let opts: &[u8] = match (stem, step) {
+        ("gild8", "enter") => &[1, 6, 7, 8, 9, 10, 11, 2, 3],
+        ("gild8", "1" | "2" | "4") => &[5],
+        (id, _) if id.starts_with("gild") => {
+            if !matches!(id.strip_prefix("gild")?.parse::<u8>().ok()?, 1..=7) {
                 return None;
             }
-            let choices: &[u8] = match step {
+            match step {
                 "enter" => &[1, 2, 3, 4],
                 "2" => &[5, 6, 7, 8],
                 "3" => &[9, 10, 11, 8],
                 "1" | "4" | "5" => return Some(vec!["choice_leave".into()]),
                 _ => return None,
-            };
-            (stem, choices)
+            }
         }
-        "scene_ro5_end1_enter" => ("end1", &[1, 2, 3, 4]),
-        "scene_ro5_end2_enter" => ("end2", &[1]),
-        "scene_ro5_end2_1" => ("end2", &[2]),
-        "scene_ro5_end3_enter" => ("end3", &[1]),
-        "scene_ro5_end4_enter" => ("end4", &[1, 2, 8]),
-        "scene_ro5_end4_1" => ("end4", &[4, 5, 6, 7, 10]),
-        "scene_ro5_end4_2" => ("end4", &[3]),
-        "scene_ro5_end4_3" => ("end4", &[9]),
-        "scene_ro5_market_enter" => ("market", &[1, 2, 3, 4, 5, 6, 7, 30, 31, 36, 39, 43]),
-        "scene_ro5_market_19" => ("market", &[32, 34]),
-        "scene_ro5_market_20" => ("market", &[33]),
-        "scene_ro5_market_23" => ("market", &[37, 38]),
-        "scene_ro5_market_24" => ("market", &[33]),
-        "scene_ro5_bosslokk_enter" => ("bosslokk", &[1, 3, 4, 5]),
-        "scene_ro5_bosslokk_1" => ("bosslokk", &[2]),
-        "scene_ro5_bosslokk_2" | "scene_ro5_bosslokk_3" => {
-            return Some(vec!["choice_leave".into()]);
-        }
-        "scene_ro5_heaven3_enter" => {
+        ("end1", "enter") => &[1, 2, 3, 4],
+        ("end2" | "end3", "enter") => &[1],
+        ("end2", "1") => &[2],
+        ("end4", "enter") => &[1, 2, 8],
+        ("end4", "1") => &[4, 5, 6, 7, 10],
+        ("end4", "2") => &[3],
+        ("end4", "3") => &[9],
+        ("market", "enter") => &[1, 2, 3, 4, 5, 6, 7, 30, 31, 36, 39, 43],
+        ("market", "19") => &[32, 34],
+        ("market", "20" | "24") => &[33],
+        ("market", "23") => &[37, 38],
+        ("bosslokk", "enter") => &[1, 3, 4, 5],
+        ("bosslokk", "1") => &[2],
+        ("heaven3", "enter") => {
             return Some(vec!["choice_ro5_heaven3_1".into(), "choice_leave".into()]);
         }
-        "scene_ro5_heaven3_1"
-        | "scene_ro5_camp1_1"
-        | "scene_ro5_camp2_1"
-        | "scene_ro5_camp1_3"
-        | "scene_ro5_camp2_3"
-        | "scene_ro5_end1_1"
-        | "scene_ro5_end1_2"
-        | "scene_ro5_end3_1" => return Some(vec!["choice_leave".into()]),
-        "scene_ro5_scout_enter" => ("scout", &[1, 2, 3, 4, 5]),
-        "scene_ro5_chest_enter" => ("chest", &[1, 2]),
-        "scene_ro5_chest_1" => return Some(vec!["choice_leave".into()]),
-        "scene_ro5_scout_4" => ("scout", &[6]),
-        "scene_ro5_scout_1" | "scene_ro5_scout_2" | "scene_ro5_scout_3" | "scene_ro5_scout_5"
-        | "scene_ro5_scout_6" => return Some(vec!["choice_leave".into()]),
-        "scene_ro5_camp1_enter" => ("camp1", &[1, 2, 3, 4, 5, 6]),
-        "scene_ro5_camp2_enter" => ("camp2", &[1, 2, 3, 4, 5, 6]),
-        "scene_ro5_camp1_2" => ("camp1", &[7, 8]),
-        "scene_ro5_camp2_2" => ("camp2", &[7, 8]),
-        "scene_ro5_sala1_enter" => ("sala1", &[1, 3, 4]),
-        "scene_ro5_sala2_enter" => ("sala2", &[1, 3, 4]),
-        "scene_ro5_sala1_1" => ("sala1", &[2]),
-        "scene_ro5_sala2_1" => ("sala2", &[2]),
-        "scene_ro5_sala1_3" => ("sala1", &[5]),
-        "scene_ro5_sala2_3" => ("sala2", &[5]),
-        "scene_ro5_portal1_enter" => ("portal1", &[1, 3, 5]),
-        "scene_ro5_portal1_1" => ("portal1", &[2]),
-        "scene_ro5_portal1_2" => ("portal1", &[4]),
-        "scene_ro5_portal1_3" => ("portal1", &[6]),
-        "scene_ro5_portal2_enter" => ("portal2", &[1, 2, 5, 7]),
-        "scene_ro5_portal2_1" => ("portal2", &[3]),
-        "scene_ro5_portal2_2" => ("portal2", &[4]),
-        "scene_ro5_portal2_3" => ("portal2", &[6]),
-        "scene_ro5_portal2_4" => ("portal2", &[8]),
-        "scene_ro5_portal3_enter" => ("portal3", &[1, 2, 5, 7]),
-        "scene_ro5_portal3_1" => ("portal3", &[3]),
-        "scene_ro5_portal3_2" => ("portal3", &[4]),
-        "scene_ro5_portal3_3" => ("portal3", &[6]),
-        "scene_ro5_portal3_4" => ("portal3", &[8]),
-        "scene_ro5_portalcopper_enter" => ("portalcopper", &[1, 2, 5, 7]),
-        "scene_ro5_portalcopper_1" => ("portalcopper", &[3]),
-        "scene_ro5_portalcopper_2" => ("portalcopper", &[4]),
-        "scene_ro5_portalcopper_3" => ("portalcopper", &[6]),
-        "scene_ro5_portalcopper_4" => ("portalcopper", &[8]),
-        "scene_ro5_portalboss_enter" => ("portalboss", &[1, 2, 5]),
-        "scene_ro5_portalboss_1" => ("portalboss", &[3]),
-        "scene_ro5_portalboss_2" => ("portalboss", &[4]),
-        "scene_ro5_portalboss_3" => ("portalboss", &[6]),
+        ("bosslokk", "2" | "3")
+        | ("heaven3" | "chest" | "end3", "1")
+        | ("camp1" | "camp2", "1" | "3")
+        | ("end1", "1" | "2")
+        | ("scout", "1" | "2" | "3" | "5" | "6") => return Some(vec!["choice_leave".into()]),
+        ("scout", "enter") => &[1, 2, 3, 4, 5],
+        ("scout", "4") => &[6],
+        ("chest", "enter") => &[1, 2],
+        ("camp1" | "camp2", "enter") => &[1, 2, 3, 4, 5, 6],
+        ("camp1" | "camp2", "2") => &[7, 8],
+        ("sala1" | "sala2", "enter") => &[1, 3, 4],
+        ("sala1" | "sala2", "1") => &[2],
+        ("sala1" | "sala2", "3") => &[5],
+        ("portal1", "enter") => &[1, 3, 5],
+        ("portal1", "1") => &[2],
+        ("portal2" | "portal3" | "portalcopper", "enter") => &[1, 2, 5, 7],
+        ("portal2" | "portal3" | "portalcopper", "4") => &[8],
+        ("portalboss", "enter") => &[1, 2, 5],
+        ("portal2" | "portal3" | "portalcopper" | "portalboss", "1") => &[3],
+        ("portal1" | "portal2" | "portal3" | "portalcopper" | "portalboss", "2") => &[4],
+        ("portal1" | "portal2" | "portal3" | "portalcopper" | "portalboss", "3") => &[6],
         _ => return None,
     };
     Some(
@@ -539,9 +491,7 @@ pub(in crate::rlv2) fn choice_stage(
                 .record(RLV2_TABLE, RLV2_MODULES, THEME)
                 .and_then(|row| row.table("Candle"))
                 .and_then(|row| row.list("CandleBattleStageIdList")).or_internal("明烛试炼关卡配置缺失")?;
-            let double = current
-                .pointer("/player/cursor/zone")
-                .and_then(Value::as_i64)
+            let double = current["player"]["cursor"]["zone"].as_i64()
                 .unwrap_or(1)
                 >= 4;
             let stages: Vec<_> = dtnext_data::record::strings(Some(id_list))
@@ -634,10 +584,7 @@ pub(in crate::rlv2) fn settle_stele(
         .unwrap()
         .remove(&ink);
     state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &ink])?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
+    state.save_part("inventory", current["inventory"].take())?;
     Ok(())
 }
 
@@ -698,33 +645,11 @@ pub(in crate::rlv2) fn battle_rewards(
         return rewards;
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("battle-reward|{battle}")));
-    let tickets = profession_tickets(detail);
+    let tickets = recruit::profession_tickets(detail, THEME);
     if !tickets.is_empty() {
         rewards.push(reward(rewards.len(), &tickets[rng_below(&mut rng, tickets.len())], 1));
     }
     rewards
-}
-
-pub(in crate::rlv2) fn profession_tickets(detail: &Record<'_>) -> Vec<String> {
-    item_pool(detail, THEME, "ticket")
-        .into_iter()
-        .filter(|id| {
-            id.strip_prefix("rogue_5_recruit_ticket_")
-                .is_some_and(|id| {
-                    matches!(
-                        id,
-                        "pioneer"
-                            | "warrior"
-                            | "tank"
-                            | "sniper"
-                            | "medic"
-                            | "support"
-                            | "caster"
-                            | "special"
-                    )
-                })
-        })
-        .collect()
 }
 
 const SHOP_REFRESH_LIMIT: i64 = 3;
@@ -750,7 +675,7 @@ fn sold_out(shop: &Value) -> bool {
 pub(in crate::rlv2) fn on_purchase(current: &Value, shop: &mut Value) {
     // 仅由最后一笔成功购买触发。额外次数随本店快照保存，刷新后恢复普通报价。
     if has_relic(current, SHUTTLE) && sold_out(shop) {
-        shop["refreshCnt"] = json!(shop["refreshCnt"].as_i64().unwrap_or(0) + 1);
+        shop["refreshCnt"] = json!(shop["refreshCnt"].i64_or_zero() + 1);
         shop["refreshCost"] = json!(0);
         shop["showRefresh"] = json!(true);
     }
@@ -958,10 +883,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     }
     let stock_seed = format!("sky-shop|{zone}|{node}|{}", round + 1);
     let mut rng = SeededRng::new(seed(now, THEME, &stock_seed));
-    let tickets: Vec<_> = item_pool(detail, THEME, "ticket").into_iter()
-        .filter(|id| id.strip_prefix("rogue_5_recruit_ticket_").is_some_and(|suffix| {
-            matches!(suffix, "pioneer" | "warrior" | "tank" | "sniper" | "medic" | "support" | "caster" | "special")
-        })).collect();
+    let tickets = recruit::profession_tickets(detail, THEME);
     if let Some(index) = pool_index(&mut rng, &tickets, pool_config.as_ref(), item_pool_kind("ticket")) {
         let ticket = super::super::battle_reward::recruit_ticket_variant(
             pkg, current, THEME, &tickets[index], "shop",
@@ -1058,7 +980,7 @@ pub(in crate::rlv2) fn expedition_choice(
         player["pending"][0] =
             super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq);
         set_event_seq(state, seq + 1)?;
-        state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
+        state.save_part("troop", current["troop"].take())?;
     }
     player["state"] = json!(
         if player["pending"].as_array().is_some_and(|p| p.is_empty()) {
@@ -1067,7 +989,7 @@ pub(in crate::rlv2) fn expedition_choice(
             "PENDING"
         }
     );
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(())
 }
 
@@ -1106,7 +1028,7 @@ pub(in crate::rlv2) fn final_roster(
     current: &mut Value,
     choice: &str,
 ) -> RuleResult {
-    let chars = current.pointer("/troop/chars").and_then(Value::as_object).or_internal("当前队伍缺失")?;
+    let chars = current["troop"]["chars"].as_object().or_internal("当前队伍缺失")?;
     let mut guided = Vec::new();
     let mut removed = Vec::new();
     let mut details = Map::new();
@@ -1145,7 +1067,7 @@ pub(in crate::rlv2) fn final_roster(
     }
     current["troop"]["expedition"] = json!(removed);
     current["troop"]["expeditionDetails"] = json!(details);
-    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+    state.save_part("troop", &current["troop"])?;
     Ok(())
 }
 
@@ -1278,15 +1200,15 @@ pub(in crate::rlv2) fn on_new_floor(
             let before = player["property"]["gold"].i64_or_zero();
             grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
             if reward["id"] == "rogue_5_gold" {
-                reward["count"] = json!(player["property"]["gold"].as_i64().unwrap_or_default() - before);
+                reward["count"] = json!(player["property"]["gold"].i64_or_zero() - before);
             }
         }
-        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
+        state.save_part("inventory", &current["inventory"])?;
     }
     if !back.is_empty() {
         current["troop"]["expeditionReturn"] = json!({"char": back, "rewards": rewards});
         current["troop"]["hasExpeditionReturn"] = json!(true);
-        state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+        state.save_part("troop", &current["troop"])?;
     }
     Ok(())
 }
@@ -1431,7 +1353,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
     if survivors.is_empty() {
         return Ok(0);
     }
-    let Some(mut troop) = state.get(&["rlv2", "current", "troop"]) else {
+    let Some(mut troop) = state.run_part("troop") else {
         return Ok(0);
     };
     let normal = state
@@ -1460,7 +1382,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
         }
     }
     if gained > 0 {
-        state.set_value(&["rlv2", "current", "troop"], troop)?;
+        state.save_part("troop", troop)?;
     }
     Ok(gained)
 }

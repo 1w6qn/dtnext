@@ -315,11 +315,7 @@ pub fn record_delivered_assist(
 }
 
 fn validate_event_id(event_id: &str) -> RuleResult {
-    if event_id.is_empty() || event_id.len() > MAX_EVENT_ID_BYTES {
-        return Err(RuleError::bad_request(
-            "助战信用事实缺少稳定事件标识或标识过长",
-        ));
-    }
+    RuleError::reject_if(event_id.is_empty() || event_id.len() > MAX_EVENT_ID_BYTES, "助战信用事实缺少稳定事件标识或标识过长")?;
     Ok(())
 }
 

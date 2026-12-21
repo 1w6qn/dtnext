@@ -21,8 +21,8 @@ pub(super) fn activate_and_save(
     if !activate_recruit_ticket_in_current(state, pkg, now, id, current)? {
         return Ok(false);
     }
-    state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    state.save_part("player", current["player"].take())?;
+    state.save_part("inventory", current["inventory"].take())?;
     Ok(true)
 }
 

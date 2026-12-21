@@ -433,7 +433,7 @@ fn can_alchemy(current: &Value) -> bool {
 }
 
 pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
-    pending_event("ALCHEMY", index + 1, json!({
+    pending_event("ALCHEMY", index, json!({
         "alchemy": {"canAlchemy": can_alchemy(current), "isEnd": false}
     }))
 }
@@ -467,7 +467,7 @@ pub(in crate::rlv2) fn enqueue_exchange(
     state: &mut PlayerState, current: &Value, origin: &Value,
 ) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
-    let event = pending_event("SACRIFICE", seq + 1, json!({
+    let event = pending_event("SACRIFICE", seq, json!({
         "sacrifice":{"type":0,"priceId":"","cost":0}
     }));
     crate::ext::ext_set(state, EXCHANGE, json!({
@@ -515,7 +515,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         refresh_fragment_weights(pkg, &mut current);
         update_troop_weights(pkg, &mut current);
         super::super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
-        pending_event("SCENE", seq + 1, json!({"scene":{
+        pending_event("SCENE", seq, json!({"scene":{
             "id":scene,"choices":{(&option):1},
             "choiceAdditional":{(&option):{"rewards":[{"id":reward["id"],"type":"ITEM","count":1}]}},
             "independent":false,
@@ -757,7 +757,7 @@ pub fn alchemy(
         .expect("validated pending");
     pending.insert(
         0,
-        pending_event("ALCHEMY_REWARD", event + 1, json!({
+        pending_event("ALCHEMY_REWARD", event, json!({
             "alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}
         })),
     );

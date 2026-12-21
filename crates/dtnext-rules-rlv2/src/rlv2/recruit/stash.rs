@@ -21,18 +21,16 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     zone: i64,
     now: i64,
 ) -> RuleResult<bool> {
-    let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
+    let Some(theme) = current["game"]["theme"].as_str() else {
         return Ok(false);
     };
     if theme != "rogue_5" {
         return Ok(false);
     }
     let inventory = &current["inventory"];
-    let Some(relics) = inventory.field_object("relic") else {
+    if inventory.field_object("relic").is_none() {
         return Ok(false);
-    };
-    let mut entries: Vec<_> = relics.iter().collect();
-    entries.sort_by(|left, right| left.0.cmp(right.0));
+    }
     let limit = crate::rlv2::training_effects::stash_limit(detail, theme, inventory, 0).max(0) as usize;
     let mut stash = inventory.field_array("stashRecruit")
         .cloned()
@@ -42,16 +40,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     }
     let pool_config = active_pool_config(state, theme)?;
     let mut changed = false;
-    for (slot, relic) in entries {
-        if relic["used"].as_bool() == Some(true) {
-            continue;
-        }
-        let Some(id) = relic["id"].as_str() else {
-            continue;
-        };
-        let Some(buffs) = relic_buffs(pkg, theme, id) else {
-            continue;
-        };
+    for (slot, buffs) in active_relic_buffs(pkg, current, theme) {
         for (buff_index, buff) in buffs.iter().enumerate() {
             if buff.key != "zone_into_reward_stash_recruit" {
                 continue;
@@ -116,9 +105,7 @@ fn stashed_ticket_id<'a>(detail: &Record<'a>, ticket_id: &str) -> RuleResult<Opt
 }
 
 pub(in crate::rlv2) fn stashed_ticket_count(current: &Value) -> usize {
-    current
-        .pointer("/inventory/stashRecruit")
-        .and_then(Value::as_array)
+    current["inventory"]["stashRecruit"].as_array()
         .map_or(0, Vec::len)
 }
 
@@ -183,7 +170,7 @@ pub fn use_stashed_ticket(
                 events.remove(0);
                 let next = if events.is_empty() { "WAIT_MOVE" } else { "PENDING" };
                 player["state"] = json!(next);
-                state.set_value(&["rlv2", "current", "player"], player)?;
+                state.save_part("player", player)?;
                 return Ok(true);
             }
             let count = events[0]["content"]["useStashedTicket"]["count"].as_i64()
@@ -217,7 +204,7 @@ pub fn use_stashed_ticket(
                 events[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
             }
             // 旧存档可能从待办队列推导下一事件编号，先反映本次用券。
-            state.set_value(&["rlv2", "current", "player"], &player)?;
+            state.save_part("player", &player)?;
         }
         current["player"] = player;
         let index = add_recruit_ticket_entry(current, stored_id, now, TicketSource::Stash)?;

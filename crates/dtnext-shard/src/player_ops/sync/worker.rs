@@ -17,14 +17,6 @@ impl ShardWorker {
         Ok(())
     }
 
-    pub(crate) fn refresh_story_collections(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_open_activity(
-            uid, now, persist::OP_STORY_COLLECTION,
-            dtnext_rules::story_collection::has_open_rewards,
-            dtnext_rules::story_collection::refresh,
-        )
-    }
-
     pub(crate) fn refresh_backflow(&mut self, uid: &str, now: i64, login: bool) -> Result<(), ShardError> {
         if self.resources.package.is_none() { return Ok(()); }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -59,9 +51,5 @@ impl ShardWorker {
             )?;
         }
         Ok(())
-    }
-
-    pub(crate) fn refresh_mainss(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_MAINSS, dtnext_rules::mainss::refresh)
     }
 }

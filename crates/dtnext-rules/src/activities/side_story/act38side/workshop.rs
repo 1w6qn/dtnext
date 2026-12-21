@@ -11,8 +11,8 @@ pub enum Action<'a> {
 
 pub(super) fn available(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     content::edition_at(package, now, false).is_some()
-        || (battle::retro_stage(package, ENTRY_STAGE, now)
-            && battle::player_stage_open(state, package, ENTRY_STAGE, now))
+        || (battle::STAGES.is_retro(package, ENTRY_STAGE, now)
+            && battle::STAGES.player_open(state, package, ENTRY_STAGE, now))
 }
 
 fn table(package: &Package) -> RuleResult<Record<'_>> {

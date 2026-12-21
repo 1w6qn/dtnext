@@ -281,7 +281,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
             .pointer_mut("/pending/0/content/battle/unKeepBuff")
             .and_then(Value::as_array_mut).or_internal("理想域战斗效果投影缺失")?;
         buffs.append(&mut runes);
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
     }
     if main.is_some() && weather.fertile_at(node) {
         snapshot["fertileHope"] = json!(true);

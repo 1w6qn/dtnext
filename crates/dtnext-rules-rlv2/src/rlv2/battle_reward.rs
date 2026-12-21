@@ -47,19 +47,7 @@ pub(super) fn recruit_ticket_variant(
             }
         }
     }
-    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries()
-        .collect();
-    relics.sort_by(|left, right| left.0.cmp(right.0));
-    for (_, relic) in relics {
-        if relic["used"].as_bool() == Some(true) {
-            continue;
-        }
-        let Some(id) = relic["id"].as_str() else {
-            continue;
-        };
-        let Some(buffs) = relic_buffs(pkg, theme, id) else {
-            continue;
-        };
+    for (_, buffs) in active_relic_buffs(pkg, current, theme) {
         if let Some(variant) = buffs.into_iter().find_map(|buff| {
             if buff.key != "change_reward" || buff.text("from").as_deref() != Some(ticket_id) {
                 return None;
@@ -163,19 +151,7 @@ pub(super) fn append_recruit_ticket_rewards(
     }
     let mut extra_options = 0usize;
     let mut extra_tickets = 0usize;
-    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries()
-        .collect();
-    relics.sort_by(|left, right| left.0.cmp(right.0));
-    for (slot, relic) in relics {
-        if relic["used"].as_bool() == Some(true) {
-            continue;
-        }
-        let Some(id) = relic["id"].as_str() else {
-            continue;
-        };
-        let Some(buffs) = relic_buffs(pkg, theme, id) else {
-            continue;
-        };
+    for (slot, buffs) in active_relic_buffs(pkg, &current, theme) {
         for (index, buff) in buffs.iter().enumerate() {
             match buff.key.as_str() {
                 "battle_extra_recruit_ticket" => {
@@ -609,10 +585,7 @@ pub(super) fn grant_reward_item(
             }
         }
         "SPECIAL_ZONE_AP" if theme == "rogue_6" => {
-            let remaining = current
-                .pointer("/module/gridZone/stepRemain")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let remaining = current["module"]["gridZone"]["stepRemain"].i64_or_zero();
             current["module"]["gridZone"]["stepRemain"] =
                 json!(remaining.saturating_add(count).max(0));
         }
@@ -629,15 +602,9 @@ pub(super) fn grant_reward_item(
                     .as_ref()
                     .and_then(|c| c.i64("ChestKeyCnt"))
                     .unwrap_or(1);
-                let mut inv = inventory_obj(current);
-                let mut consumable = inv.field_object("consumable")
-                    .cloned()
-                    .unwrap_or_default();
-                let have = consumable.get(&key_id).and_then(Value::as_i64).unwrap_or(0);
+                let have = current["inventory"]["consumable"][&key_id].i64_or_zero();
                 if key_cnt > 0 && have >= key_cnt {
-                    consumable.insert(key_id.clone(), json!(have - key_cnt));
-                    inv["consumable"] = Value::Object(consumable);
-                    current["inventory"] = inv;
+                    current["inventory"]["consumable"][&key_id] = json!(have - key_cnt);
                     super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", key_cnt);
                     if theme == "rogue_2" && roguelike_item_type(pkg, detail, relic_id).as_deref() == Some("RELIC") {
                         pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &json!({"id":relic_id,"count":1}), now)?);
@@ -940,9 +907,7 @@ pub fn choose_battle_reward(
     refresh_cursor_fog(state, &mut current)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
-    super::sami_modes::refresh_investigation_tasks(state, pkg)?;
-    super::jiyuan_progress::update_challenge(state, pkg)?;
-    super::sarkaz_challenge::update(state, pkg)?;
+    common::refresh_missions(state, pkg)?;
     Ok((true, pushes))
 }
 
@@ -952,13 +917,7 @@ pub fn finish_battle_reward(
     pkg: &crate::Context<'_>,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidate = state.fork();
-    let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
-    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
-    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
-    super::sarkaz_challenge::update(&mut candidate, pkg)?;
-    *state = candidate;
-    Ok(pushes)
+    common::resolve_event(state, pkg, |state| finish_battle_reward_inner(state, pkg, now))
 }
 
 fn finish_battle_reward_inner(
@@ -997,28 +956,10 @@ fn finish_battle_reward_inner(
     let troop_before = current.get("troop").cloned();
     let mut map_changed = false;
     let mut pushes = Vec::new();
-    let still_pending = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
     if !still_pending {
-        let advance = advance_after_node_leave(
-            state,
-            pkg,
-            now,
-            &theme,
-            &detail,
-            &mut current,
-            &mut player,
-            &event_index,
-        )?;
-        map_changed = advance.map_changed;
-        pushes = advance.pushes;
-        if advance.map_changed {
-            let mut pending = player.field_array("pending")
-                .cloned()
-                .unwrap_or_default();
-            pending.extend(advance.events);
-            player["pending"] = Value::Array(pending);
-            player["state"] = json!(advance.next_state);
-        }
+        map_changed = advance_after_node_leave(
+            state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
+        )?.apply_transition(&mut player, &mut pushes);
     }
 
     if theme == "rogue_6" {
@@ -1026,31 +967,22 @@ fn finish_battle_reward_inner(
             super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     current["player"] = player.clone();
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     if map_changed {
         scrap::removal_delta(state, &current)?;
-        state.set_value(&["rlv2", "current", "map"], &current["map"])?;
+        state.save_part("map", &current["map"])?;
         if theme == "rogue_6" {
-            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+            state.save_part("module", &current["module"])?;
         }
     }
-    if theme == "rogue_5" {
-        if current.get("module") != module_before.as_ref() {
-            state.set_value(&["rlv2", "current", "module"], &current["module"])?;
-        }
-        if current.get("inventory") != inventory_before.as_ref() {
-            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
-        }
-    }
-    if theme == super::sarkaz_mechanics::THEME {
-        for (section, before) in [
-            ("module", module_before.as_ref()),
-            ("inventory", inventory_before.as_ref()),
-            ("troop", troop_before.as_ref()),
-        ] {
-            if current.get(section) != before {
-                state.set_value(&["rlv2", "current", section], &current[section])?;
+    if matches!(theme.as_str(), "rogue_5" | super::sarkaz_mechanics::THEME) {
+        for (section, before) in [("module", module_before), ("inventory", inventory_before)] {
+            if current.get(section) != before.as_ref() {
+                state.save_part(section, &current[section])?;
             }
+        }
+        if theme == super::sarkaz_mechanics::THEME && current.get("troop") != troop_before.as_ref() {
+            state.save_part("troop", &current["troop"])?;
         }
     }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
@@ -1058,7 +990,7 @@ fn finish_battle_reward_inner(
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
         refresh_cursor_fog(state, &mut refreshed)?;
         if map_changed || refreshed.get("map") != current.get("map") {
-            state.set_value(&["rlv2", "current", "map"], &refreshed["map"])?;
+            state.save_part("map", &refreshed["map"])?;
         }
     }
     Ok(pushes)

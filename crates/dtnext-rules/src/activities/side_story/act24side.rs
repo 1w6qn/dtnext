@@ -39,7 +39,7 @@ pub(crate) fn favor(id: &str) -> &'static [&'static str] {
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for id in IDS {
         if content::window(package, id)
-            .is_some_and(|window| (window.start..=window.reward_end).contains(&now))
+            .is_some_and(|window| window.rewarding(now))
             && entered(state)
         {
             let activity = content::load(package, id)?;
@@ -129,12 +129,12 @@ fn unlocked_activity<'a>(
     rewards_only: bool,
 ) -> RuleResult<Activity<'a>> {
     let activity = content::load(package, id)?;
-    let end = if rewards_only {
-        activity.window.reward_end
+    let open = if rewards_only {
+        activity.window.rewarding(now)
     } else {
-        activity.window.end
+        activity.window.playing(now)
     };
-    if !(activity.window.start..=end).contains(&now)
+    if !open
         || !entered(state)
         || state
             .get(&["activity", TYPE, id, "globalBan"])

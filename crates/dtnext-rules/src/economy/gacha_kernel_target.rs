@@ -188,9 +188,7 @@ impl Draw<'_> {
         if rank == SIX_STAR {
             match self.hint() {
                 Hint::Either => {
-                    if !self.rule.up.iter().any(|id| id == char_id) {
-                        return Err(RuleError::internal("首次双UP选调结果不在当期双UP中"));
-                    }
+                    RuleError::internal_if(!self.rule.up.iter().any(|id| id == char_id), "首次双UP选调结果不在当期双UP中")?;
                     self.ledger.first = Some(char_id.to_string());
                 }
                 Hint::Other(id) => {

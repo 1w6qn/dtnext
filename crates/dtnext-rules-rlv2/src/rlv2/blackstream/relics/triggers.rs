@@ -500,13 +500,13 @@ pub(in crate::rlv2) fn battle_drops(
         if let Some(group) = rewards.iter_mut().find(|group| {
             group["items"][0]["id"]
                 .as_str()
-                .is_some_and(ordinary_ticket)
+                .is_some_and(|id| recruit::profession_ticket(THEME, id))
         }) {
             if let Some(items) = group["items"].as_array_mut() {
                 let available: Vec<_> = item_pool(detail, THEME, "ticket")
                     .into_iter()
                     .filter(|id| {
-                        ordinary_ticket(id)
+                        recruit::profession_ticket(THEME, id)
                             && !items.iter().any(|item| item["id"].as_str() == Some(id))
                     })
                     .collect();
@@ -557,21 +557,4 @@ pub(in crate::rlv2) fn battle_drops(
             .collect();
         rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
     }
-}
-
-fn ordinary_ticket(id: &str) -> bool {
-    id.strip_prefix("rogue_6_recruit_ticket_")
-        .is_some_and(|id| {
-            matches!(
-                id,
-                "pioneer"
-                    | "warrior"
-                    | "tank"
-                    | "sniper"
-                    | "medic"
-                    | "support"
-                    | "caster"
-                    | "special"
-            )
-        })
 }

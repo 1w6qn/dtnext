@@ -9,13 +9,7 @@ pub fn refresh_act5d0(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleR
     if !accessible(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(());
-    }
-    for meta in &missions {
+    for meta in &unlocked_missions(state, pkg, id) {
         if state_of(state, &meta.ty, &meta.id) < MISSION_STATE_ACTIVE
             && conditions_met(state, pkg, meta)
         {
@@ -42,14 +36,8 @@ pub(crate) fn record_act5d0_battle(
     if !accessible(state) {
         return Ok(());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(());
-    };
-    if !group_unlocked(state, &group) {
-        return Ok(());
-    }
     // 两期关卡存档共用，评定只根据本期实际发生的战斗推进。
-    for meta in &missions {
+    for meta in &unlocked_missions(state, pkg, id) {
         if achieved(meta, stage_id, rank, stats)
             && state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED
             && !progress_full(state, meta)

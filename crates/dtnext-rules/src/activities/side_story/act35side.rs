@@ -13,8 +13,8 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::grant::grant_rewards_with_chars;
-use content::{Activity, Challenge, Milestone, ACTIVITY_TYPE};
+use crate::activities::shared::milestone;
+use content::{Activity, Challenge, ACTIVITY_TYPE};
 use course::{Course, Phase};
 use shop::ShopCounters;
 
@@ -55,10 +55,7 @@ pub struct Settlement {
     pub unlocked: Vec<String>,
 }
 
-pub struct Claim {
-    pub milestone_list: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::activities::shared::milestone::Claim;
 
 #[derive(Serialize, Deserialize)]
 struct RunState {
@@ -523,14 +520,9 @@ pub fn claim(
         }
     }
     let got_path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"];
-    let mut got = milestone_got(state, activity_id)?;
+    let got = milestone_got(state, activity_id)?;
     let points = state.get_i64_or_zero(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"]);
-    if milestone_id.is_some_and(|id| {
-        !activity
-            .milestones
-            .iter()
-            .any(|row| row.id == id && row.points <= points)
-    }) {
+    if !milestone::request_reachable(&activity.milestones, milestone_id, points) {
         return Err(RuleError::bad_request("结业奖励不存在或经验不足"));
     }
     let original_got = if activity.is_replicate {
@@ -538,43 +530,30 @@ pub fn claim(
     } else {
         Vec::new()
     };
-    let mut milestone_list = Vec::new();
-    let mut rewards = Vec::new();
-    for row in activity.milestones {
-        if row.points > points
-            || got.contains(&row.id)
-            || milestone_id.is_some_and(|id| id != row.id)
-        {
-            continue;
-        }
-        rewards.push(repeat_reward(&row, &original_got).unwrap_or(row.reward));
-        milestone_list.push(row.id);
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !milestone_list.is_empty() {
-        got.extend(milestone_list.iter().cloned());
-        state.set_value(&got_path, json!(got))?;
-    }
-    Ok(Claim {
-        milestone_list,
-        items,
-    })
+    milestone::grant_reached(
+        state,
+        package,
+        now,
+        &got_path,
+        got,
+        activity.milestones,
+        |key| milestone_id.is_none_or(|id| id == key),
+        points,
+        |_, key, reward| {
+            let converted = original_got.iter().any(|id| id == key)
+                .then(|| repeat_reward(&reward.id)).flatten();
+            Ok([converted.unwrap_or(reward)])
+        },
+    )
 }
 
 fn milestone_got(state: &mut PlayerState, activity_id: &str) -> RuleResult<Vec<String>> {
-    state
-        .get(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
-        .filter(|value| !value.is_null())
-        .map(decode)
-        .transpose()
-        .map(Option::unwrap_or_default)
+    milestone::claimed(state, &["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
+        .map_err(invalid_save)
 }
 
-fn repeat_reward(milestone: &Milestone, original_got: &[String]) -> Option<RewardBundle> {
-    if !original_got.contains(&milestone.id) {
-        return None;
-    }
-    let count = match milestone.reward.id.as_str() {
+fn repeat_reward(id: &str) -> Option<RewardBundle> {
+    let count = match id {
         "furni_citizengarden_ceilingplant_01" => 65,
         "furni_citizengarden_sink_01" => 100,
         "furni_citizengarden_bench_01" | "furni_citizengarden_jewelcat_01" => 125,
@@ -583,7 +562,10 @@ fn repeat_reward(milestone: &Milestone, original_got: &[String]) -> Option<Rewar
     Some(RewardBundle::new("REP_COIN", count, "REP_COIN"))
 }
 
+fn invalid_save(error: serde_json::Error) -> RuleError {
+    RuleError::internal(format!("宝石铭刻存档结构无效: {error}"))
+}
+
 fn decode<T: DeserializeOwned>(value: Value) -> RuleResult<T> {
-    serde_json::from_value(value)
-        .map_err(|error| RuleError::internal(format!("宝石铭刻存档结构无效: {error}")))
+    serde_json::from_value(value).map_err(invalid_save)
 }

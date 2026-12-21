@@ -366,12 +366,10 @@ pub fn refresh_v2_progress(state: &mut PlayerState, tables: &CrisisTables, now: 
         return Ok(());
     }
     let mut shop = read_shop(state, true)?;
-    if shop
-        .get("progressInfo")
-        .is_some_and(|progress| !progress.is_object())
-    {
-        return Err(RuleError::internal("危机合约V2阶梯购买记录无效"));
-    }
+    RuleError::internal_if(
+        shop.get("progressInfo").is_some_and(|progress| !progress.is_object()),
+        "危机合约V2阶梯购买记录无效",
+    )?;
     if tables.v2_schedule.reference_now(now) >= catalog.coin_transfer_ts
         && ext_get(state, &["crisis", "v2ShopCoinTransferred"]).is_none()
     {
@@ -411,9 +409,7 @@ pub fn buy_v2(
         .iter()
         .find(|group| group.progress_id == good_id || group.good_id == good_id)
     {
-        if count != 1 || perm.is_some_and(|flag| flag != 0 && flag != 1) {
-            return Err(RuleError::bad_request("危机合约V2阶梯商品每次只能兑换一档"));
-        }
+        RuleError::reject_if(count != 1 || perm.is_some_and(|flag| flag != 0 && flag != 1), "危机合约V2阶梯商品每次只能兑换一档")?;
         let package = package
             .filter(|package| catalog.progress_open(tables, now) && group.supported(package))
             .or_bad_request("危机合约V2阶梯商品未开放或缺少内容包")?;

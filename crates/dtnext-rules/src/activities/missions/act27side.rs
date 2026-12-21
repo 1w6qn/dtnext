@@ -34,12 +34,8 @@ pub(crate) fn record_act27side_battle(
     id: &str,
     battle: &Act27sideBattle<'_>,
 ) -> RuleResult {
-    if let Some((group, missions)) = activity_missions(pkg, id) {
-        if group_unlocked(state, &group) {
-            for meta in &missions {
-                update(state, pkg, meta, Some(battle))?;
-            }
-        }
+    for meta in &unlocked_missions(state, pkg, id) {
+        update(state, pkg, meta, Some(battle))?;
     }
     Ok(())
 }
@@ -50,9 +46,7 @@ pub(crate) fn update(
     meta: &MissionDef,
     battle: Option<&Act27sideBattle<'_>>,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let saved = saved_value(state, meta);

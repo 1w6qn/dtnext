@@ -1,3 +1,4 @@
+use crate::activities::shared::content::Schedule;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
@@ -6,23 +7,11 @@ pub(super) use crate::activities::shared::tables::dictionary as dict;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use super::{ORIGINAL, RERUN, TYPE};
 
-pub(super) struct Schedule {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
-
 pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     if ![ORIGINAL, RERUN].contains(&id) {
         return None;
     }
-    let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
-    Some(Schedule {
-        start,
-        end,
-        reward_end,
-    })
+    Schedule::verified(package, id, TYPE)
 }
 
 pub(super) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

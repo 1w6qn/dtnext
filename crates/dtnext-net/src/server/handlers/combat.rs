@@ -118,13 +118,7 @@ crate::bindings::player_commands! {
         player_ops::battle::QuestGetBattleReplay { stage_id });
     quest_save_battle_replay(request::SaveBattleReplayRequest =>
         player_ops::battle::QuestSaveBattleReplay { battle_id, battle_replay });
-}
-
-pub(crate) async fn campaign_v2_battle_start(
-    ctx: PostContext<'_>,
-    req: request::CampaignStartBattleRequest,
-) -> PlayerResponse {
-    ctx.start_battle_with_assist(&req.assist_friend, |assist| {
+    campaign_v2_battle_start(req: request::CampaignStartBattleRequest, start_battle_with_assist(assist)) =>
         player_ops::campaign::CampaignV2BattleStart {
             start_ts: req.start_ts,
             stage_id: req.stage_id,
@@ -134,41 +128,17 @@ pub(crate) async fn campaign_v2_battle_start(
             provider_uid: assist.provider_uid,
             provider_is_friend: assist.provider_is_friend,
             is_replay: req.is_replay.unwrap_or(false),
-        }
-    })
-    .await
-}
-
-pub(crate) async fn campaign_v2_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::CampaignFinishBattleRequest,
-) -> PlayerResponse {
-    ctx.finish_battle(
-        "campaign",
-        player_ops::campaign::CampaignV2BattleFinish { data: req.data },
-    )
-    .await
-}
-
-crate::bindings::player_commands! {
+        };
+    campaign_v2_battle_finish(req: request::CampaignFinishBattleRequest, finish_battle("campaign")) =>
+        player_ops::campaign::CampaignV2BattleFinish { data: req.data };
     training_ground_battle_start(request::TrainingCampStartBattleRequest =>
         player_ops::battle::TrainingGroundBattleStart { stage_id });
-}
-
-pub(crate) async fn training_ground_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::TrainingCampBattleFinishRequest,
-) -> PlayerResponse {
-    // 结算上下文兼容两种形状：新版 battleData.isCheat、旧版扁平 isCheat。
-    let is_cheat = req.is_cheat.or_else(|| {
-        req.battle_data.get("isCheat").and_then(serde_json::Value::as_str).map(str::to_string)
-    });
-    ctx.player()
-        .execute(player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat })
-        .await
-}
-
-crate::bindings::player_commands! {
+    training_ground_battle_finish(req: request::TrainingCampBattleFinishRequest) prepare {
+        // 结算上下文兼容两种形状：新版 battleData.isCheat、旧版扁平 isCheat。
+        let is_cheat = req.is_cheat.or_else(|| {
+            req.battle_data.get("isCheat").and_then(serde_json::Value::as_str).map(str::to_string)
+        });
+    } => player_ops::battle::TrainingGroundBattleFinish { data: req.data, is_cheat };
     battle_sweep(req: request::CampaignSweepRequest) => player_ops::campaign::CampaignBattleSweep {
         stage_id: req.stage_id,
         item_id: req.item_id.unwrap_or_default(),

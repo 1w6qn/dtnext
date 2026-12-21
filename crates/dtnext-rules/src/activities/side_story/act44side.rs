@@ -12,9 +12,9 @@ use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
 
 pub use battle::stage_belongs;
+pub(in crate::activities) use battle::STAGES;
 pub(crate) use battle::{
-    adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
-    stage_variant,
+    adjust_drops, favor_bonus, seed_stage_entries, stage_variant,
 };
 pub use content::is_activity;
 use content::Activity;
@@ -298,10 +298,7 @@ pub(crate) fn replicate_reward(
     }
 }
 
-pub struct Claim {
-    pub milestone_list: Vec<String>,
-    pub items: Vec<Value>,
-}
+pub use crate::activities::shared::milestone::Claim;
 
 pub fn claim(
     state: &mut PlayerState,
@@ -319,28 +316,18 @@ pub fn claim(
         return Err(RuleError::bad_request("奖励档位不存在或宝物袋不足"));
     }
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
-    let got: Vec<String> = state
-        .get(&got_path)
-        .filter(|value| !value.is_null())
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(invalid_game)?
-        .unwrap_or_default();
-    let (milestone_list, items) = milestone::grant_reached(
+    let got = milestone::claimed(state, &got_path).map_err(invalid_game)?;
+    milestone::grant_reached(
         state,
         package,
         now,
         &got_path,
         got,
         activity.milestones,
-        milestone_id,
+        |key| milestone_id.is_none_or(|id| id == key),
         points,
-        |state, reward| replicate_reward(state, package, activity_id, reward),
-    )?;
-    Ok(Claim {
-        milestone_list,
-        items,
-    })
+        |state, _, reward| replicate_reward(state, package, activity_id, &reward),
+    )
 }
 
 pub(crate) fn milestone_points(state: &mut PlayerState, id: &str) -> Option<i64> {

@@ -14,9 +14,7 @@ pub fn start(
                 row.pointer("/trainingData/trainingConstData")
             }
         }).or_internal("missing AutoChess training data")?;
-    if constants.field_str("trStageId") != Some(stage_id) || battle_id.is_empty() {
-        return Err(RuleError::bad_request("无效的卫戍协议教程关卡"));
-    }
+    RuleError::reject_if(constants.field_str("trStageId") != Some(stage_id) || battle_id.is_empty(), "无效的卫戍协议教程关卡")?;
     let login_time = dtnext_rules_core::report::login_time_of(state);
     if let Some(pending) = state.get(&["dnExt", "autochess", "training", "pending"]) {
         if pending.field_str("activityId") == Some(activity_id)
@@ -60,9 +58,7 @@ pub fn finish(
         .filter(|value| (1..=3).contains(value)).or_bad_request("教程战报状态非法")?;
     let battle_id = pending.field_str("battleId")
         .filter(|id| !id.is_empty()).or_internal("missing training battle id")?;
-    if !valid_battle_context(args.pointer("/battleData/isCheat"), battle_id) {
-        return Err(RuleError::bad_request("教程战报校验失败"));
-    }
+    RuleError::reject_if(!valid_battle_context(args.pointer("/battleData/isCheat"), battle_id), "教程战报校验失败")?;
     if training.get("pending").is_none() {
         RuleError::reject_if(pending.field_i64("completeState") != Some(complete), "重复教程战报不一致")?;
         return Ok(dtnext_rules_core::report::empty_battle_finish());

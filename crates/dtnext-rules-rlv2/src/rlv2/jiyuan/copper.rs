@@ -124,10 +124,7 @@ fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> RuleResult {
 }
 
 fn grade(current: &Value) -> i64 {
-    current
-        .pointer("/game/modeGrade")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    current["game"]["modeGrade"].i64_or_zero()
 }
 
 fn initial_bag(
@@ -137,9 +134,7 @@ fn initial_bag(
     coins: &BTreeMap<&str, Record<'_>>,
     now: i64,
 ) -> RuleResult {
-    if current
-        .pointer("/module/copper/bag")
-        .and_then(Value::as_object)
+    if current["module"]["copper"]["bag"].as_object()
         .is_some_and(|bag| !bag.is_empty())
     {
         return Ok(());
@@ -421,8 +416,8 @@ pub(in crate::rlv2) fn reroll_node(
     let coin = &mut current["module"]["copper"]["bag"][slot];
     coin["countDown"] = json!(coin["countDown"].as_i64().unwrap_or(1).saturating_sub(1));
     project_node_refresh(pkg, &mut current);
-    candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
-    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    candidate.save_part("map", current["map"].take())?;
+    candidate.save_part("module", current["module"].take())?;
     *state = candidate;
     Ok(true)
 }
@@ -432,9 +427,7 @@ fn drawn(coin: &Value) -> bool {
 }
 
 fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
-    current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    current["inventory"]["relic"].as_object()
         .into_iter()
         .flat_map(|relics| relics.values())
         .filter_map(|relic| relic["id"].as_str())
@@ -713,7 +706,7 @@ fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> RuleResult<Value>
     let seq = next_event_index(state)?;
     Ok(pending_event(
         "DRAW_COPPER",
-        seq + 1,
+        seq,
         json!({"drawCopper": result}),
     ))
 }
@@ -779,9 +772,7 @@ fn gain_floor_wrath(
     now: i64,
 ) -> RuleResult {
     let grade = grade(current);
-    let wrath_count = current
-        .pointer("/module/wrath/wraths")
-        .and_then(Value::as_array)
+    let wrath_count = current["module"]["wrath"]["wraths"].as_array()
         .map_or(0, Vec::len);
     current["module"]["wrath"]["newWrath"] = json!(-1);
     let trigger = if grade >= 2 {
@@ -963,7 +954,7 @@ pub(in crate::rlv2) fn offer_coin(
         after,
         pending_event(
             "CHANGE_COPPER",
-            seq + 1,
+            seq,
             json!({"changeCopper": {"newCopper": proposed}}),
         ),
     );
@@ -1005,7 +996,7 @@ pub(in crate::rlv2) fn gild_event(
     )?;
     Ok(pending_event(
         "GILD_COPPER",
-        seq + 1,
+        seq,
         json!({"gildCopper": {"type": id, "cost": cost, "priceId": GOLD}}),
     ))
 }
@@ -1133,7 +1124,7 @@ pub fn copper_command(
         CopperCommand::ConfirmDraw => {
             let event = remove_event(&mut current, "DRAW_COPPER")?;
             if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
-                candidate.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
+                candidate.save_part("buff", &current["buff"])?;
             } else {
                 settle_draw(&mut candidate, pkg, &coins, &mut current, &event, now)?;
             }
@@ -1141,9 +1132,7 @@ pub fn copper_command(
         CopperCommand::Change { index } => {
             let event = remove_event(&mut current, "CHANGE_COPPER")?;
             if !index.is_empty() {
-                let id = event
-                    .pointer("/content/changeCopper/newCopper")
-                    .and_then(Value::as_str).or_internal("新通宝缺失")?;
+                let id = event["content"]["changeCopper"]["newCopper"].as_str().or_internal("新通宝缺失")?;
                 let item = current
                     .pointer_mut("/module/copper/bag")
                     .and_then(Value::as_object_mut)
@@ -1180,7 +1169,7 @@ pub fn copper_command(
                     .as_array_mut()
                     .expect("validated pending")
                     .insert(0, origin);
-                candidate.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+                candidate.save_part("player", current["player"].take())?;
                 *state = candidate;
                 return Ok(result);
             } else {
@@ -1268,14 +1257,11 @@ pub fn copper_command(
     let map_before = current["map"].clone();
     project_node_refresh(pkg, &mut current);
     if current["map"] != map_before {
-        candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+        candidate.save_part("map", current["map"].take())?;
     }
-    candidate.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-    candidate.set_value(
-        &["rlv2", "current", "inventory"],
-        current["inventory"].take(),
-    )?;
+    candidate.save_part("player", current["player"].take())?;
+    candidate.save_part("module", current["module"].take())?;
+    candidate.save_part("inventory", current["inventory"].take())?;
     super::super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(result)
@@ -1506,7 +1492,7 @@ fn apply_reward_buffs(
         )?;
         if id == GOLD {
             player["property"]["gold"] =
-                json!(player["property"]["gold"].as_i64().unwrap_or(0).max(0));
+                json!(player["property"]["gold"].i64_or_zero().max(0));
         }
     }
     current["player"] = player;
@@ -1518,9 +1504,7 @@ pub(in crate::rlv2) fn active_buffs(pkg: &Package, current: &Value) -> Vec<Relic
         return Vec::new();
     };
     let coins = records(&module, "CopperData");
-    current
-        .pointer("/module/copper/bag")
-        .and_then(Value::as_object)
+    current["module"]["copper"]["bag"].as_object()
         .into_iter()
         .flat_map(|bag| bag.values())
         .flat_map(|item| {

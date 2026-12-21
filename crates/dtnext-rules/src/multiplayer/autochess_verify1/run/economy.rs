@@ -656,12 +656,10 @@ impl Run {
             return Err(RuleError::bad_request("本回合法术次数已用完"));
         }
         let targets = args["charChessInsts"].as_array().or_bad_request("无效的卫戍法术目标")?;
-        if targets
-            .iter()
-            .any(|id| !self.chars().iter().any(|row| row["instId"] == *id))
-        {
-            return Err(RuleError::bad_request("卫戍法术目标不存在"));
-        }
+        RuleError::reject_if(
+            targets.iter().any(|id| !self.chars().iter().any(|row| row["instId"] == *id)),
+            "卫戍法术目标不存在",
+        )?;
         let mut activated = false;
         let effect = text(row, "effectId");
         for rule in catalog.activity.effect_buff_info_data_dict[effect].array_items()

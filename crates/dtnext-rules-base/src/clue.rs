@@ -1486,13 +1486,7 @@ fn clue_uid(value: &Value) -> Option<String> {
 fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> RuleResult {
     RuleError::reject_if(!gift.is_object() || !giftable_clue(gift, now), "线索不存在、已过期或正在使用")?;
     let faction = gift.field_str("type");
-    if !constants
-        .factions
-        .iter()
-        .any(|known| Some(known.as_str()) == faction)
-    {
-        return Err(RuleError::bad_request("线索阵营无效"));
-    }
+    RuleError::reject_if(!constants.factions.iter().any(|known| Some(known.as_str()) == faction), "线索阵营无效")?;
     let valid_number = gift.field_i64("number").is_some_and(|number| (1..=i64::from(i32::MAX)).contains(&number));
     if !valid_number
         || gift.get("uid").and_then(clue_uid).is_none()
@@ -1559,9 +1553,7 @@ pub fn prepare_clue_gift(
 ) -> RuleResult<Value> {
     let source_uid = state
         .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索赠送来源账号无效")?;
-    if clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid {
-        return Err(RuleError::bad_request("线索赠送目标无效"));
-    }
+    RuleError::reject_if(clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid, "线索赠送目标无效")?;
     let (slot_id, old) =
         load_meeting(state).or_bad_request("会客室不存在")?;
     let mut room = old.clone();

@@ -9,9 +9,9 @@ use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::sidestory::stage_cleared as passed;
 
 pub use battle::stage_belongs;
+pub(in crate::activities) use battle::STAGES;
 pub(crate) use battle::{
-    adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
-    stage_variant,
+    adjust_drops, favor_bonus, seed_stage_entries, stage_variant,
 };
 pub(crate) use content::{
     currency_balance, edition_at, grant_currency, shop_currency, sync_currency,

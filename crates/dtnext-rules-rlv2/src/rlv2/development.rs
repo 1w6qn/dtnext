@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::common::RunState;
 use dtnext_data::List;
 use super::{buff_unlocked, current_theme, RLV2_TABLE};
 
@@ -113,7 +114,7 @@ pub(super) fn difficulty_active(
     unlocked: Option<&Value>,
     id: &str,
 ) -> bool {
-    current.pointer("/game/mode").and_then(Value::as_str) == Some("NORMAL")
+    current["game"]["mode"].as_str() == Some("NORMAL")
         && buff_unlocked(unlocked, id)
         && grade_reached(pkg, THEME, id, current["game"]["modeGrade"].as_i64())
 }
@@ -338,7 +339,7 @@ pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, pla
 }
 
 fn phantom_run_unlocked(state: &mut PlayerState) -> Option<Value> {
-    let game = state.get(&["rlv2", "current", "game"])?;
+    let game = state.run_part("game")?;
     if game["theme"] != "rogue_1" || !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
         return None;
     }

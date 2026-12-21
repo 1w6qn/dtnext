@@ -74,28 +74,20 @@ impl TemplateShopTables {
             shops.insert(shop_id, shop);
         }
         for shop_id in [act13d5::ORIGINAL_SHOP, act13d5::RERUN_SHOP] {
-            shops
-                .entry(shop_id.to_string())
-                .or_insert_with(|| casimir::catalog(shop_id));
+            shops.entry(shop_id).or_insert_with(|| casimir::catalog(shop_id));
         }
         deepsea::add_fallbacks(&mut shops);
         act19side::add_fallbacks(&mut shops);
         act25side::add_fallbacks(&mut shops);
-        shops
-            .entry(volcano_event::ORIGINAL_SHOP)
-            .or_insert_with(volcano::catalog);
-        shops
-            .entry(act29side::ORIGINAL_SHOP.to_owned())
-            .or_insert_with(act29side::original_catalog);
-        shops
-            .entry(act45side::SHOP_ID)
-            .or_insert_with(act45side::catalog);
-        shops
-            .entry(act46side::RERUN_SHOP.to_owned())
-            .or_insert_with(act46side::rerun_catalog);
-        shops
-            .entry(crate::act55side::SHOP)
-            .or_insert_with(act55side::catalog);
+        for (id, catalog) in [
+            (volcano_event::ORIGINAL_SHOP, volcano::catalog as fn() -> Value),
+            (act29side::ORIGINAL_SHOP, act29side::original_catalog),
+            (act45side::SHOP_ID, act45side::catalog),
+            (act46side::RERUN_SHOP, act46side::rerun_catalog),
+            (crate::act55side::SHOP, act55side::catalog),
+        ] {
+            shops.entry(id).or_insert_with(catalog);
+        }
         let historical: Map<String, Value> =
             dtnext_json::from_str(include_str!("../../../../data/act9d0/shops.json"))
                 .expect("内置别传商店货单");
@@ -245,119 +237,51 @@ pub struct GoodListOutcome {
     pub next_sync_time: i64,
 }
 
-fn keyed(value: Option<&Value>, key_field: &str) -> Map<String, Value> {
-    let mut out = Map::new();
-    match value {
-        Some(Value::Object(map)) => {
-            for (key, item) in map {
-                out.insert(key.clone(), item.clone());
-            }
-        }
-        Some(Value::Array(items)) => {
-            for (index, item) in items.iter().enumerate() {
-                let key = item
-                    .get(key_field)
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| index.to_string());
-                out.insert(key, item.clone());
-            }
-        }
-        _ => {}
+fn keyed(value: &Value, key: &str) -> Map<String, Value> {
+    if let Value::Object(map) = value {
+        return map.clone();
     }
-    out
+    value.array_items().enumerate().map(|(index, row)| {
+        let id = row.field_str(key).map(str::to_owned).unwrap_or_else(|| index.to_string());
+        let value = if key == "progressGoodId" {
+            row.get("items").cloned().unwrap_or_else(|| json!([]))
+        } else {
+            row.clone()
+        };
+        (id, value)
+    }).collect()
 }
 
-fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
-    match value {
-        Some(Value::Array(items)) => {
-            let mut out = Map::new();
-            for (index, item) in items.iter().enumerate() {
-                let key = item.field_str("progressGoodId")
-                    .map(str::to_string)
-                    .unwrap_or_else(|| index.to_string());
-                let tiers = item
-                    .get("items")
-                    .cloned()
-                    .unwrap_or_else(|| Value::Array(Vec::new()));
-                out.insert(key, tiers);
-            }
-            out
+fn copy_fields(target: &mut Value, source: &Value, fields: &[&str]) {
+    for &field in fields {
+        if let Some(value) = source.get(field) {
+            target[field] = value.clone();
         }
-        Some(Value::Object(map)) => map.clone(),
-        _ => Map::new(),
     }
 }
 
 fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
-    let mut shop = Map::new();
-    let normalized_id = raw.field_str("shopId").unwrap_or(shop_id);
-    shop.insert("shopId".to_string(), json!(normalized_id));
-    for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet", "dtnextAct9d0ProgressCharacter", "dtnextAct9d0DirectFurniture"] {
-        if let Some(value) = raw.get(field) {
-            shop.insert(field.to_string(), value.clone());
-        }
-    }
-    let price = raw
-        .get("price")
-        .cloned()
-        .unwrap_or_else(|| json!({ "id": "", "count": 0, "type": "" }));
-    shop.insert("price".to_string(), price);
-    for field in ["startTime", "endTime", "groupExtraData"] {
-        if let Some(value) = raw.get(field) {
-            shop.insert(field.to_string(), value.clone());
-        }
-    }
-    shop.insert(
-        "allPriceDict".to_string(),
-        raw.get("allPriceDict")
-            .cloned()
-            .unwrap_or_else(|| json!([])),
-    );
+    let mut shop = json!({"shopId": raw.field_str("shopId").unwrap_or(shop_id)});
+    copy_fields(&mut shop, raw, &[
+        "shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet",
+        "dtnextAct9d0ProgressCharacter", "dtnextAct9d0DirectFurniture",
+    ]);
+    shop["price"] = raw.get("price").cloned().unwrap_or_else(|| json!({"id": "", "count": 0, "type": ""}));
+    copy_fields(&mut shop, raw, &["startTime", "endTime", "groupExtraData"]);
+    shop["allPriceDict"] = raw.get("allPriceDict").cloned().unwrap_or_else(|| json!([]));
     let mut groups = Map::new();
-    for (index, (fallback_id, group)) in keyed(raw.get("shopGroup"), "shopGroupId")
-        .into_iter()
-        .enumerate()
-    {
-        let mut normalized = Map::new();
-        let group_key = group.field_str("shopGroupId")
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                if fallback_id.is_empty() {
-                    index.to_string()
-                } else {
-                    fallback_id
-                }
-            });
-        normalized.insert("shopGroupId".to_string(), json!(group_key.clone()));
-        for field in [
-            "sortId",
-            "preGroup",
-            "bkgIconId",
-            "lockDesc",
-            "startTime",
-            "endTime",
-        ] {
-            if let Some(value) = group.get(field) {
-                normalized.insert(field.to_string(), value.clone());
-            }
-        }
-        normalized.insert(
-            "shopGood".to_string(),
-            Value::Object(keyed(group.get("shopGood"), "goodId")),
-        );
-        normalized.insert(
-            "progressGoods".to_string(),
-            Value::Object(progress_tiers(group.get("progressGoods"))),
-        );
-        groups.insert(group_key, Value::Object(normalized));
+    for (index, (fallback, group)) in keyed(&raw["shopGroup"], "shopGroupId").into_iter().enumerate() {
+        let id = group.field_str("shopGroupId").map(str::to_owned)
+            .unwrap_or_else(|| if fallback.is_empty() { index.to_string() } else { fallback });
+        let mut row = json!({"shopGroupId": id});
+        copy_fields(&mut row, &group, &["sortId", "preGroup", "bkgIconId", "lockDesc", "startTime", "endTime"]);
+        row["shopGood"] = Value::Object(keyed(&group["shopGood"], "goodId"));
+        row["progressGoods"] = Value::Object(keyed(&group["progressGoods"], "progressGoodId"));
+        groups.insert(id, row);
     }
-    shop.insert("shopGroup".to_string(), Value::Object(groups));
-    shop.insert(
-        "accumulativePrizeGoods".to_string(),
-        Value::Object(keyed(raw.get("accumulativePrizeGoods"), "prizeId")),
-    );
-    Value::Object(shop)
+    shop["shopGroup"] = Value::Object(groups);
+    shop["accumulativePrizeGoods"] = Value::Object(keyed(&raw["accumulativePrizeGoods"], "prizeId"));
+    shop
 }
 
 fn shop_entry<'a>(root: &'a mut Value, shop_id: &str) -> &'a mut Map<String, Value> {
@@ -440,9 +364,7 @@ impl TemplateShopTables {
         {
             return Err(purchase_rejected());
         }
-        let Some(shop) = self.shops.get(shop_id) else {
-            return Err(purchase_rejected());
-        };
+        let shop = self.shops.get(shop_id).ok_or_else(purchase_rejected)?;
         let local_act9d0 = shop["dtnextAct9d0Wallet"].as_bool() == Some(true);
         let log_rejection = |phase| {
             if local_act9d0 { tracing::warn!(phase, "local act9d0 template shop purchase rejected"); }
@@ -460,9 +382,7 @@ impl TemplateShopTables {
         }
         let mainss_rewards = mainss::ShopRewards::for_shop(shop_id);
         if mainss_rewards.is_some() {
-            let Some(package) = package else {
-                return Err(purchase_rejected());
-            };
+            let package = package.ok_or_else(purchase_rejected)?;
             if !crate::mainss::sync_shop(state, package, now, shop_id)? {
                 return Err(purchase_rejected());
             }
@@ -488,9 +408,7 @@ impl TemplateShopTables {
             None => None,
         };
         if shop_id == crate::act32side::SHOP {
-            let Some(package) = package.filter(|package| crate::act32side::rewarding(package, now)) else {
-                return Err(purchase_rejected());
-            };
+            let package = package.filter(|package| crate::act32side::rewarding(package, now)).ok_or_else(purchase_rejected)?;
             if !crate::act32side::unlocked(state) {
                 return Err(purchase_rejected());
             }
@@ -654,12 +572,9 @@ impl TemplateShopTables {
                         .or_internal("模板商店阶梯顺序无效")?;
                     RuleError::internal_if(!orders.insert(order), "模板商店阶梯顺序重复")?;
                 }
-                let Some(tier) = tiers
+                let tier = tiers
                     .iter()
-                    .find(|tier| tier.field_i64("order") == Some(order))
-                else {
-                    return Err(purchase_rejected());
-                };
+                    .find(|tier| tier.field_i64("order") == Some(order)).ok_or_else(purchase_rejected)?;
                 let next_order = orders
                     .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
                     .next()
@@ -671,10 +586,7 @@ impl TemplateShopTables {
                     view.item = tier["item"]["id"].as_str().map(str::to_owned);
                     view.units = tier["item"]["count"].as_i64();
                 }
-                rewards
-                    .push(item_bundle(tier.get("item").ok_or_else(|| {
-                        RuleError::internal("模板商店阶梯奖励缺失")
-                    })?)?);
+                rewards.push(item_bundle(tier.get("item").or_internal("模板商店阶梯奖励缺失")?)?);
                 (
                     price,
                     Some((
@@ -692,19 +604,14 @@ impl TemplateShopTables {
                     view.limit = good["availCount"].as_i64().filter(|v| *v > 0);
                     if view.limit.is_some_and(|n| bought >= n) { view.status = "已兑完"; }
                 }
-                let Some(total) = bought
+                let total = bought
                     .checked_add(count)
-                    .filter(|total| bought >= 0 && *total <= i64::from(i32::MAX))
-                else {
-                    return Err(purchase_rejected());
-                };
+                    .filter(|total| bought >= 0 && *total <= i64::from(i32::MAX)).ok_or_else(purchase_rejected)?;
                 let avail = good.field_i64("availCount").or_internal("模板商店限购配置缺失")?;
                 if avail > 0 && total > avail {
                     return Err(purchase_rejected());
                 }
-                let Some(price) = configured_price(good)?.checked_mul(count) else {
-                    return Err(purchase_rejected());
-                };
+                let price = configured_price(good)?.checked_mul(count).ok_or_else(purchase_rejected)?;
                 let mut reward = item_bundle(
                     good.get("item").or_internal("模板商店奖励缺失")?,
                 )?;
@@ -740,13 +647,10 @@ impl TemplateShopTables {
                     let cap = if avail > 0 { avail.min(bound) } else { bound };
                     view.maximum = if unique_skin { 1 } else { (cap - bought).min(bound / reward.count) };
                 }
-                let Some(amount) = reward
+                let amount = reward
                     .count
                     .checked_mul(count)
-                    .filter(|n| *n <= i64::from(i32::MAX))
-                else {
-                    return Err(purchase_rejected());
-                };
+                    .filter(|n| *n <= i64::from(i32::MAX)).ok_or_else(purchase_rejected)?;
                 let conversion = if shop_id == ACT12_RERUN_SHOP_ID && reward.item_type == "FURN" {
                     self.act12sre_furniture_conversion(&root, package, &reward, bought, amount)?
                 } else {
@@ -1380,13 +1284,10 @@ pub(crate) fn grant_template_rewards(
         if reward.item_type == "CHAR" {
             let package =
                 package.or_internal("模板商店干员奖励需要内容包")?;
-            if reward.count > 8
-                || package
-                    .record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id)
-                    .is_none()
-            {
-                return Err(RuleError::internal("模板商店干员奖励无效"));
-            }
+            RuleError::internal_if(
+                reward.count > 8 || package.record(CHARACTER_TABLE, CHARS_CONTAINER, &reward.id).is_none(),
+                "模板商店干员奖励无效",
+            )?;
             for _ in 0..reward.count {
                 let received =
                     crate::char_grant::grant_char(state, package, now, &reward.id, "NORMAL")?;

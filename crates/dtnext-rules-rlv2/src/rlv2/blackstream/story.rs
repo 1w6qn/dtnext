@@ -362,10 +362,7 @@ pub(in crate::rlv2) fn allowed(current: &Value, choice: &str) -> bool {
     let has = |id| has_relic(current, id);
     match choice {
         "choice_ro6_end1_1" => {
-            current
-                .pointer("/player/property/gold")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            current["player"]["property"]["gold"].i64_or_zero()
                 >= 50
         }
         "choice_ro6_end2_5" => has(PACT),
@@ -387,10 +384,7 @@ pub(in crate::rlv2) fn allowed(current: &Value, choice: &str) -> bool {
                 })
         }
         "choice_ro6_wish_3" | "choice_ro6_wish_8" => {
-            current
-                .pointer("/player/property/gold")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            current["player"]["property"]["gold"].i64_or_zero()
                 >= 4
         }
         "choice_ro6_wish_6" | "choice_ro6_wish_7" | "choice_ro6_wish_11" => {
@@ -495,9 +489,7 @@ pub(in crate::rlv2) fn resolve(
         map_changed: false,
     };
     if let Some(cost) = ritual_cost(choice) {
-        let slot = current
-            .pointer("/inventory/relic")
-            .and_then(Value::as_object)
+        let slot = current["inventory"]["relic"].as_object()
             .and_then(|items| {
                 items
                     .iter()

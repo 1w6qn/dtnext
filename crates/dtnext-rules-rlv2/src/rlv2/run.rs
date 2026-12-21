@@ -12,10 +12,7 @@ pub fn create_game(
     map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
 ) -> RuleResult<Vec<Value>> {
-    let mut candidate = state.fork();
-    let pushes = create_game_inner(&mut candidate, pkg, now, args, map_config, pool_config)?;
-    *state = candidate;
-    Ok(pushes)
+    common::transaction(state, |state| create_game_inner(state, pkg, now, args, map_config, pool_config))
 }
 
 fn create_game_inner(
@@ -324,34 +321,14 @@ fn legacy_opening_pending(
         "rogue_5" if special => super::jiyuan_progress::opening_relics(mode, predefined),
         _ => &[],
     };
-    let mut total_step =
-        3i64 + i64::from(!mode_relics.is_empty()) + i64::from(mapped_character.is_some());
-    if !gift_items.is_empty() {
-        total_step += 1;
-    }
-    if support {
-        total_step += 1;
-    }
-    if explore_tool_items.is_some() {
-        total_step += 1;
-    }
-    let mut pending: Vec<Value> = Vec::new();
-    let mut step = 1i64;
-    if !mode_relics.is_empty() {
-        pending.push(pending_event(
-            "GAME_INIT_MODE_RELIC",
-            step,
-            json!({"initModeRelic":{"step":[step,total_step],"items":mode_relics}}),
-        ));
-        step += 1;
-    }
+    let mut events = OpeningEvents::default();
+    events.mode_relics(mode_relics);
     if let Some(character) = mapped_character {
         let template = match theme {
             "rogue_2" | "rogue_5" => &Value::Null,
             _ => &character["currentTmpl"],
         };
-        let team = json!({
-            "step": [step, total_step],
+        events.push("GAME_INIT_TEAM", "initTeam", json!({
             "team": predefined,
             "chars": [{
                 "charId": character["charId"],
@@ -359,91 +336,22 @@ fn legacy_opening_pending(
                 "uniEquipIdOfChar": character["currentEquip"],
                 "type": "MONTHLY",
             }],
-        });
-        pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam": team})));
-        step += 1;
+        }));
     }
-    pending.push(pending_event(
-        "GAME_INIT_RELIC",
-        step,
-        json!({
-            "initRelic": {
-                "step": [step, total_step],
-                "items": if special && theme != "rogue_2" {
-                    Value::Object(vec_strings(init, "InitialBandRelic").into_iter().enumerate()
-                        .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1}))).collect())
-                } else {
-                    init_relic_items(state, pkg, theme, detail, init, mode)
-                },
-            }
-        }),
-    ));
-    step += 1;
-    if !gift_items.is_empty() {
-        pending.push(pending_event(
-            "GAME_INIT_GIFT",
-            step,
-            json!({ "initGift": { "step": [step, total_step], "items": gift_items } }),
-        ));
-        step += 1;
-    }
+    events.bands(if special && theme != "rogue_2" {
+        band_options(vec_strings(init, "InitialBandRelic"))
+    } else {
+        init_relic_items(state, pkg, theme, detail, init, mode)
+    });
+    events.gifts(gift_items);
     if support {
-        pending.push(pending_event(
-            "GAME_INIT_SUPPORT",
-            step,
-            json!({
-                "initSupport": {
-                    "step": [step, total_step],
-                    "scene": {
-                        "id": startbuff_scene(theme),
-                        "choices": support_choices,
-                    }
-                }
-            }),
-        ));
-        step += 1;
+        events.support(theme, support_choices, 0);
     }
-    let mut recruit_options = vec_strings(init, "InitialRecruitGroup");
-    if theme == "rogue_2" && !special
-        && state.get_i64(&["rlv2", "outer", theme, "collect", "recruitSet", "recruit_group_random", "state"]) != Some(1)
-    {
-        recruit_options.retain(|id| id != "recruit_group_random");
-    }
-    pending.push(pending_event(
-        "GAME_INIT_RECRUIT_SET",
-        step,
-        json!({
-            "initRecruitSet": {
-                "step": [step, total_step],
-                "option": recruit_options,
-            }
-        }),
-    ));
-    step += 1;
-    pending.push(pending_event(
-        "GAME_INIT_RECRUIT",
-        step,
-        json!({
-            "initRecruit": {
-                "step": [step, total_step],
-                "tickets": [],
-                "showChar": [],
-                "team": special.then_some(predefined),
-            }
-        }),
-    ));
-    step += 1;
+    let random = theme != "rogue_2" || special
+        || state.get_i64(&["rlv2", "outer", theme, "collect", "recruitSet", "recruit_group_random", "state"]) == Some(1);
+    events.recruit(recruit_groups(init, random), special.then_some(predefined));
     if let Some(items) = explore_tool_items {
-        pending.push(pending_event(
-            "GAME_INIT_EXPLORE_TOOL",
-            step,
-            json!({
-                "initExploreTool": {
-                    "step": [step, total_step],
-                    "items": items,
-                }
-            }),
-        ));
+        events.push("GAME_INIT_EXPLORE_TOOL", "initExploreTool", json!({"items":items}));
     }
 
     let outer = if legacy.is_empty() {
@@ -451,7 +359,7 @@ fn legacy_opening_pending(
     } else {
         json!({ "support": support, "legacy": legacy })
     };
-    (pending, outer)
+    (events.finish(theme), outer)
 }
 
 pub fn choose_initial_relic(
@@ -490,8 +398,7 @@ pub fn choose_initial_relic(
     // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
     let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, key, pool_config.as_ref());
 
-    let mut inventory = state
-        .get(&["rlv2", "current", "inventory"])
+    let mut inventory = state.run_part("inventory")
         .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
     let mut relic_map = inventory.field_object("relic")
         .cloned()
@@ -505,14 +412,13 @@ pub fn choose_initial_relic(
         obj.insert("relic".into(), Value::Object(relic_map));
     }
 
-    let mut troop = state.get(&["rlv2", "current", "troop"]).unwrap_or_else(|| json!({"chars":{}}));
+    let mut troop = state.run_part("troop").unwrap_or_else(|| json!({"chars":{}}));
     if theme != super::sarkaz_mechanics::THEME {
         super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
     }
 
     let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-    let mut module = state
-        .get(&["rlv2", "current", "module"])
+    let mut module = state.run_part("module")
         .unwrap_or_else(|| json!({}));
     if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
         for buff in buffs {
@@ -591,7 +497,7 @@ pub fn choose_initial_relic(
         }
     }
     if theme == "rogue_3" && granted_id == "rogue_3_band_12" {
-        let game = state.get(&["rlv2", "current", "game"]).unwrap_or_default();
+        let game = state.run_part("game").unwrap_or_default();
         let slots = if game["predefined"].as_str() == Some("rogue_3_challenge_12") { 6 } else { 3 };
         let mut current = json!({"game":game,"player":player,"inventory":inventory,"module":module});
         for slot in 0..slots {
@@ -627,10 +533,10 @@ pub fn choose_initial_relic(
         return Ok(pushes);
     }
     super::recruit_effects::freeze_caerula_tactical_upgrades(state, pkg, &granted_id)?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    state.set_value(&["rlv2", "current", "module"], module)?;
-    state.set_value(&["rlv2", "current", "troop"], troop)?;
+    state.save_part("player", player)?;
+    state.save_part("inventory", inventory)?;
+    state.save_part("module", module)?;
+    state.save_part("troop", troop)?;
     Ok(Vec::new())
 }
 
@@ -679,10 +585,8 @@ pub fn choose_initial_explore_tool(
     } else {
         add_explore_tool(&mut current, &item_id, count, now);
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    if let Some(inventory) = current.get("inventory").cloned() {
-        state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    }
+    state.save_part("player", player)?;
+    state.save_present(&current, &["inventory"])?;
     Ok(true)
 }
 

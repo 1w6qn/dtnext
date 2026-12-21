@@ -163,9 +163,7 @@ pub(crate) fn seed_template_completion(
         if stage_cleared(&root, id) {
             continue;
         }
-        if grant_first_clear_reward(&mut draft, now, reward)?.is_empty() {
-            return Err(RuleError::internal("训练场模板的首通奖励未实际发放"));
-        }
+        RuleError::internal_if(grant_first_clear_reward(&mut draft, now, reward)?.is_empty(), "训练场模板的首通奖励未实际发放")?;
         record_first_clear(&mut root, id, now);
     }
     store(&mut draft, root)?;

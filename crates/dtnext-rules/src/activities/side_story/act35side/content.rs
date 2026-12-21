@@ -1,3 +1,5 @@
+use crate::activities::shared::content::{rows, positive, identifiers, pairs};
+use crate::activities::shared::milestone::Milestone;
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 use dtnext_data::List;
@@ -55,12 +57,6 @@ pub(super) struct Card {
 pub(super) struct Recipe {
     pub inputs: BTreeMap<String, i64>,
     pub outputs: BTreeMap<String, i64>,
-}
-
-pub(super) struct Milestone {
-    pub id: String,
-    pub points: i64,
-    pub reward: RewardBundle,
 }
 
 struct Schedule {
@@ -196,14 +192,7 @@ fn read_activity(
 }
 
 fn read_challenge(row: Record<'_>) -> Option<Challenge> {
-    let list = row.list("RoundIdList")?;
-    let round_ids: Vec<_> = (0..list.len())
-        .map(|index| {
-            list.str(index)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-        })
-        .collect::<Option<_>>()?;
+    let round_ids = identifiers(row.list("RoundIdList")?)?;
     let pass_round = positive(row, "PassRound")?;
     if usize::try_from(pass_round).ok()? > round_ids.len() {
         return None;
@@ -286,26 +275,16 @@ fn dictionary<'a, T>(
     field: &str,
     read: impl Fn(Record<'a>) -> Option<T>,
 ) -> Option<BTreeMap<String, T>> {
-    rows(row.list(field)?)
+    pairs(row.list(field)?)
         .map(|entry| {
-            let entry = entry?;
-            Some((name(entry, "Key")?, read(entry.table("Value")?)?))
+            let (key, value) = entry?;
+            Some((key.to_owned(), read(value)?))
         })
         .collect()
 }
 
-fn rows(list: List<'_>) -> impl Iterator<Item = Option<Record<'_>>> {
-    (0..list.len()).map(move |index| list.table(index))
-}
-
 fn name(row: Record<'_>, field: &str) -> Option<String> {
-    row.str(field)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-}
-
-fn positive(row: Record<'_>, field: &str) -> Option<i64> {
-    row.i64(field).filter(|value| *value > 0)
+    row.nonempty_str(field).map(str::to_owned)
 }
 
 fn invalid_content(id: &str) -> RuleError {

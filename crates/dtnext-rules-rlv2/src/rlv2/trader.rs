@@ -57,7 +57,7 @@ pub(super) fn open_phantom_bank(
     }
     shop["bank"]["open"] = json!(true);
     shop["bank"]["canPut"] = json!(crate::ext::ext_get_i64(state, PHANTOM_BANK_BROKEN) != Some(1)
-        && bank["current"].as_i64().unwrap_or(0) < max);
+        && bank["current"].i64_or_zero() < max);
     shop["bank"]["canWithdraw"] = json!(bank["reward"]["bank_reward_3"].as_i64() == Some(1));
     Ok(())
 }
@@ -234,7 +234,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<
     bank_view["canWithdraw"] = json!(can_withdraw && (theme == "rogue_2" || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(can_battle);
     replace_shop_content(&mut player["pending"][0], shop);
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if theme == "rogue_6" {
         super::blackstream_relic_archive::sync(state, pkg, now)?;
@@ -309,10 +309,7 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
         None
     };
     let sarkaz = theme == super::sarkaz_mechanics::THEME;
-    let withdraw_before = shop
-        .pointer("/bank/withdraw")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let withdraw_before = shop["bank"]["withdraw"].i64_or_zero();
     let bank_draw_limit = detail
         .table("GameConst")
         .and_then(|consts| consts.i64("BankDrawLimit"))
@@ -321,8 +318,7 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
     let withdraw_limit = if sarkaz {
         sarkaz_withdraw_limit(&detail, &current)
     } else {
-        shop.pointer("/bank/withdrawLimit")
-            .and_then(Value::as_i64)
+        shop["bank"]["withdrawLimit"].as_i64()
             .unwrap_or(bank_draw_limit)
     };
     let fee_cap = if super::sarkaz_upgrade::unlocked(&current, "BATTLE_SHOP", "node_update_10") {
@@ -399,10 +395,10 @@ pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>)
         bank_view["withdrawLimit"] = json!(withdraw_limit);
     }
     replace_shop_content(&mut player["pending"][0], shop);
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if exchange {
-        state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
+        state.save_part("inventory", &current["inventory"])?;
     }
     run_counter_add(state, &["bankWithdraw"], taken);
     if theme == "rogue_5" {

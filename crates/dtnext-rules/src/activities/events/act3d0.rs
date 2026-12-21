@@ -30,11 +30,11 @@ pub struct DrawOutcome {
 pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
     [RERUN, ORIGINAL]
         .into_iter()
-        .find(|id| content::schedule(package, id).is_some_and(|s| (s.start..=s.end).contains(&now)))
+        .find(|id| content::schedule(package, id).is_some_and(|s| s.playing(now)))
 }
 
 fn within_reward_window(package: &Package, now: i64, id: &str) -> bool {
-    content::schedule(package, id).is_some_and(|s| (s.start..=s.reward_end).contains(&now))
+    content::schedule(package, id).is_some_and(|s| s.rewarding(now))
 }
 
 pub fn has_open_rewards(package: &Package, now: i64) -> bool {

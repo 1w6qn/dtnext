@@ -51,7 +51,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     }
     if first == Some("GAME_INIT_MODE_RELIC") {
         pending.remove(0);
-        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.save_part("player", player)?;
         return Ok(Vec::new());
     }
     let consumed = pending.len() as i64;
@@ -69,7 +69,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
         super::sarkaz_mechanics::on_floor(state, pkg, &mut current, &mut player, 1, now)?;
         module = current["module"].take();
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+        state.save_part("inventory", current["inventory"].take())?;
     } else if theme == "rogue_2" {
         super::caerula_progress::note_zone(state, &current, 1)?;
         super::caerula_difficulty::grant_floor_dice(pkg, &current, &mut module);
@@ -110,12 +110,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         crate::ext::ext_set_i64(state, &["rlv2", "run", "items"], 0)?;
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     if theme == "rogue_2" && special {
         super::caerula_modes::record_month_floor(state, &current, pkg, 1)?;
     }
-    state.set_value(&["rlv2", "current", "map"], map)?;
-    state.set_value(&["rlv2", "current", "module"], module)?;
+    state.save_part("map", map)?;
+    state.save_part("module", module)?;
     set_event_seq(state, next_seq)?;
     super::sarkaz_challenge::update(state, pkg)?;
     if theme == "rogue_5" {
@@ -126,8 +126,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
         let event = super::jiyuan_copper::enter_floor(state, pkg, &mut current, now, 1)?;
         current["player"]["pending"] = json!([event]);
         current["player"]["state"] = json!("PENDING");
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
-        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        state.save_part("player", current["player"].take())?;
+        state.save_part("module", current["module"].take())?;
         super::recruit::reward_stashed_recruit_on_floor(
             state,
             pkg,
@@ -136,7 +136,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
             1,
             now,
         )?;
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+        state.save_part("inventory", current["inventory"].take())?;
     }
     super::sami_modes::refresh_investigation_tasks(state, pkg)?;
     Ok(Vec::new())
@@ -153,7 +153,7 @@ pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
     pending.remove(0);
     player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
     player["pending"] = Value::Array(pending);
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(())
 }
 
@@ -173,7 +173,7 @@ pub fn read_ending_change(state: &mut PlayerState) -> RuleResult<bool> {
         };
         player["state"] = json!(ready);
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(true)
 }
 
@@ -237,10 +237,10 @@ pub fn reroll_node(
     {
         return Ok(false);
     }
-    let Some(zone) = player.pointer("/cursor/zone").and_then(Value::as_i64) else {
+    let Some(zone) = player["cursor"]["zone"].as_i64() else {
         return Ok(false);
     };
-    let Some(zones) = current.pointer("/map/zones").and_then(Value::as_object) else {
+    let Some(zones) = current["map"]["zones"].as_object() else {
         return Ok(false);
     };
     let Some((zone_key, map_zone)) = zones.iter().find(|(key, value)| {
@@ -286,9 +286,7 @@ pub fn reroll_node(
     let mut fragment_slots = Vec::new();
     let mut consumable_debit = 0i64;
     if cost > 0 {
-        let fragments = current
-            .pointer("/module/fragment/fragments")
-            .and_then(Value::as_object);
+        let fragments = current["module"]["fragment"]["fragments"].as_object();
         let mut slots: Vec<String> = fragments
             .map(|map| {
                 map.iter()
@@ -393,7 +391,7 @@ pub fn reroll_node(
     }
     if shop.is_some() || (next_type == EV_REST && super::sarkaz_upgrade::unlocked(&current, "REST", "node_update_5")) {
         super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
-        state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+        state.save_part("map", current["map"].take())?;
     }
     state.set_i64(&["rlv2", "current", "module", "fragment", "totalWeight"], super::sarkaz_mechanics::total_weight(&current))?;
     Ok(true)
@@ -782,7 +780,7 @@ pub(super) fn move_to_event(
             super::caerula_commission::enter(player, node_type, key_edge);
         }
         if theme == super::sami_story::THEME && sami_shelter {
-            let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
+            let hope = player["property"]["population"]["max"].i64_or_zero();
             player["property"]["population"]["max"] = json!(hope.saturating_add(2));
         }
         if theme == "rogue_6" && node_type == EV_REST {
@@ -824,11 +822,7 @@ pub(super) fn move_to_event(
     if theme == "rogue_3" && target["fts"].i64_or_zero() == 0
         && super::sami_totem::grant_node_rewards(state, pkg, &detail, &mut current, &target, now)?
     {
-        for part in ["inventory", "buff"] {
-            if let Some(value) = current.get(part).cloned() {
-                state.set_value(&["rlv2", "current", part], value)?;
-            }
-        }
+        state.save_present(&current, &["inventory", "buff"])?;
     }
     // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
     {
@@ -840,10 +834,10 @@ pub(super) fn move_to_event(
         let inventory_before = current["inventory"].clone();
         super::caerula_combat::enter_nonbattle(state, pkg, &detail, &mut current, zone, node_type, now)?;
         if current["inventory"] != inventory_before {
-            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
+            state.save_part("inventory", &current["inventory"])?;
         }
     }
-    let mut player = current.get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
+    let mut player = common::player_from_current(&current)?;
     if theme == "rogue_1" {
         super::monthly::visit_node(state, pkg, node_type);
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
@@ -861,28 +855,20 @@ pub(super) fn move_to_event(
     if theme == "rogue_3" {
         super::monthly::visit_node(state, pkg, node_type);
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     let map = current.get("map").cloned().or_bad_request("当前没有地图")?;
-    state.set_value(&["rlv2", "current", "map"], map)?;
+    state.save_part("map", map)?;
     if let Some(spend) = &key_spend {
         match spend {
             RouteKeySpend::Vision => {
-                if let Some(module) = current.get("module").cloned() {
-                    state.set_value(&["rlv2", "current", "module"], module)?;
-                }
+                state.save_present(&current, &["module"])?;
             }
             RouteKeySpend::Consumable => {
-                if let Some(inventory) = current.get("inventory").cloned() {
-                    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-                }
+                state.save_present(&current, &["inventory"])?;
             }
         }
     }
-    if current.get("module") != module_before_move.as_ref() {
-        if let Some(module) = current.get("module").cloned() {
-            state.set_value(&["rlv2", "current", "module"], module)?;
-        }
-    }
+    state.save_changed(&current, "module", &module_before_move)?;
     super::sarkaz_challenge::update(state, pkg)?;
     if theme == super::sarkaz_mechanics::THEME {
         for section in ["inventory", "troop"] {
@@ -900,10 +886,10 @@ pub(super) fn move_to_event(
     }
     if let Some((buff, inventory)) = phantom_before {
         if current["buff"] != buff {
-            state.set_value(&["rlv2", "current", "buff"], &current["buff"])?;
+            state.save_part("buff", &current["buff"])?;
         }
         if current["inventory"] != inventory {
-            state.set_value(&["rlv2", "current", "inventory"], &current["inventory"])?;
+            state.save_part("inventory", &current["inventory"])?;
         }
     }
     Ok(())
@@ -1041,8 +1027,8 @@ fn generate_run_zone_inner(
     };
     let (mut generated, mut truth) = if let Some(current) = castle.as_ref() {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_internal("古堡内容包缺失")?;
-        let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
-        let predefined = current.pointer("/game/predefined").and_then(Value::as_str);
+        let grade = current["game"]["equivalentGrade"].i64_or_zero();
+        let predefined = current["game"]["predefined"].as_str();
         let generated = crate::rlv2::map::generate_castle_zone(
             &detail, zone, seed, config.as_ref(), grade, predefined, returning,
         )?;

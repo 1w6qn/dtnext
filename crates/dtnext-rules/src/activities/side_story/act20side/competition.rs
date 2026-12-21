@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
 use super::{
-    content, installed, is_competition_stage, require_retro_workshop, require_workshop, stage_open,
+    content, installed, is_competition_stage, require_retro_workshop, require_workshop, STAGES,
     validate_car, Act20SideScope, EXT, PERMANENT, TYPE,
 };
 
@@ -26,7 +26,7 @@ pub(super) fn start(
     car: &Value,
     nonce: u128,
 ) -> RuleResult<Value> {
-    if !is_competition_stage(package, stage) || stage_open(package, stage, now) != Some(true) {
+    if !is_competition_stage(package, stage) || STAGES.open(package, stage, now) != Some(true) {
         return Err(RuleError::bad_request("自走车赛道尚未开放"));
     }
     let id = match scope {

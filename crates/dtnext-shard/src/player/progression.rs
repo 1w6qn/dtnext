@@ -27,12 +27,7 @@ impl PlayerWorker {
         }
         let sign_in = serde_json::to_vec(&outcome.sign_in)?;
         let subscription = serde_json::to_vec(&outcome.subscription)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::user_check_in_body(
-            &sign_in,
-            &subscription,
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(|delta| response::user_check_in_body(&sign_in, &subscription, delta)))
     }
 
     pub(crate) fn activity_checkin_response(

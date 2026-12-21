@@ -804,22 +804,16 @@ impl EffectState {
             "equip_tier_recr_gift" => {
                 // Only the room may authorize a verified multiplayer recipient.
                 let mode = &context.season["modeDataDict"][context.mode_id]["modeType"];
-                if (*mode == "MULTI" || *mode == 2) && !team_beacon {
-                    return Err(RuleError::bad_request("同盟模拟的信标需要可接收此干员的队友"));
-                }
+                RuleError::reject_if((*mode == "MULTI" || *mode == 2) && !team_beacon, "同盟模拟的信标需要可接收此干员的队友")?;
                 let normal = context.season["chessNormalIdLookupDict"][&target_chess]
                     .as_str().unwrap_or(&target_chess);
-                if !context.season["diyChessDict"][normal].is_null() {
-                    return Err(RuleError::bad_request("信标不能用于自编干员"));
-                }
+                RuleError::reject_if(!context.season["diyChessDict"][normal].is_null(), "信标不能用于自编干员")?;
                 let tier = character_tier(context.season, normal)?;
                 let count = special_count(&effect, "refresh_cnt")?;
                 let choices = special_count(&effect, "choice_cnt")?;
                 let mut pool = economy.reward_candidates(context, tier)?;
                 pool.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
-                if pool.len() < usize::from(count) || choices > count {
-                    return Err(RuleError::bad_request("卫戍协议信标的同阶干员不足"));
-                }
+                RuleError::reject_if(pool.len() < usize::from(count) || choices > count, "卫戍协议信标的同阶干员不足")?;
                 let offers = sample_special_offers(pool, count, |remaining| economy.sample(remaining.len()));
                 economy.sacrifice_character(context, target_inst)?;
                 economy.enqueue_special_choices(offers, choices);

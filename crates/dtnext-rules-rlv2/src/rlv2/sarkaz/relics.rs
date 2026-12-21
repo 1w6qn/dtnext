@@ -354,7 +354,7 @@ pub(in crate::rlv2) fn floor_rewards(
         current["inventory"]["relic"][slot]["used"] = json!(true);
     }
     player["traderReturn"] = json!({"FRAGMENT":fragments});
-    state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+    state.save_part("module", &current["module"])?;
     Ok(())
 }
 
@@ -681,7 +681,7 @@ pub(in crate::rlv2) fn battle_drops(
     {
         if item["id"].as_str() == Some(GOLD) && item["exDrop"].i64_or_zero() == 0 {
             item["count"] =
-                json!((item["count"].as_i64().unwrap_or(0) as f64 * multiplier).floor() as i64);
+                json!((item["count"].i64_or_zero() as f64 * multiplier).floor() as i64);
         }
     }
     append_drop(&mut rewards, GOLD, chest_gold(pkg, current, outcome));

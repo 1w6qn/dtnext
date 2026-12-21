@@ -219,20 +219,6 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(stage)
-        || (passed(state, MAIN_ENTRY)
-            && (!economy::retro_stage(package, stage, now)
-                || state
-                    .get(&["retro", "block", economy::RETRO, "open"])
-                    .is_some_and(|open| open == true || open == 1)))
-}
-
 pub fn apply(
     state: &mut PlayerState,
     package: &Package,

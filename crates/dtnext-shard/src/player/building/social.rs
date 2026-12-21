@@ -19,8 +19,7 @@ impl PlayerWorker {
             social_point = outcome.social_point,
             "visitBuilding"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::visit_building_body(b"null", b"[]", b"[]", 0, part.as_bytes())))
+        Ok(self.delta_reply(|delta| response::visit_building_body(b"null", b"[]", b"[]", 0, delta)))
     }
 
     pub(crate) fn clue_response(
@@ -85,8 +84,7 @@ impl PlayerWorker {
             ClueOp::PutBoardAuto => {
                 let outcome = dtnext_rules::put_clue_to_the_board_auto(&mut self.player, clue, now)?;
                 tracing::info!(placed = outcome.count, "putClueToTheBoardAuto");
-                let part = self.take_delta_part();
-                Ok(ShardReply::plain(response::put_clue_to_the_board_auto_body(outcome.count as i64, part.as_bytes())))
+                Ok(self.delta_reply(|delta| response::put_clue_to_the_board_auto_body(outcome.count as i64, delta)))
             }
             ClueOp::TakeBoard { ty } => {
                 let outcome = dtnext_rules::take_clue_from_board(&mut self.player, ty)?;
@@ -226,14 +224,9 @@ impl PlayerWorker {
             "gainAllIntimacy"
         );
         let push = crate::building::assist_favor_push(outcome.full_favor_assists);
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::gain_all_intimacy_body(
-            outcome.normal,
-            outcome.assist,
-            outcome.private_related,
-            part.as_bytes(),
-            push.as_deref(),
-        )))
+        Ok(self.delta_reply(|delta| {
+            response::gain_all_intimacy_body(outcome.normal, outcome.assist, outcome.private_related, delta, push.as_deref())
+        }))
     }
 
     pub(crate) fn gain_assist_intimacy_response(
@@ -260,8 +253,7 @@ impl PlayerWorker {
             "gainAssistIntimacy"
         );
         let push = crate::building::assist_favor_push(outcome.reached_cap.then_some(char_inst_id));
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())))
+        Ok(self.delta_reply(|delta| response::gain_assist_intimacy_body(delta, push.as_deref())))
     }
 
     pub(crate) fn confirm_private_dorm_intimacy_response(

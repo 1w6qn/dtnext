@@ -1,12 +1,6 @@
-//! 「揭幕者们」与「雪山降临1101」首开、复刻的关卡通关任务。
-
-use super::{
-    activity_missions, activity_reward_window_open, conditions_met, group_unlocked, param_at, saved_value,
-    set_node, stage_progress, stage_cleared, state_of, target_of, GroupDef, MissionDef, MISSION_STATE_ACTIVE,
-    MISSION_STATE_CLAIMED,
-};
+use super::*;
 use dtnext_rules_core::prelude::*;
-use crate::{act38side, act46side};
+use crate::{act38side, act42side::content as gunsmith, act46side};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageMissionActivity {
@@ -43,15 +37,7 @@ impl StageMissionActivity {
         let Some(edition) = self.open_edition(state, pkg, now, true) else {
             return Ok(());
         };
-        let Some((group, missions)) = activity_missions(pkg, edition) else {
-            return Ok(());
-        };
-        if group_unlocked(state, &group) {
-            for meta in missions {
-                refresh_mission(state, pkg, &meta)?;
-            }
-        }
-        Ok(())
+        refresh_edition(state, pkg, edition)
     }
 
     pub(crate) fn record_battle(
@@ -72,29 +58,7 @@ impl StageMissionActivity {
         let Some(edition) = self.open_edition(state, pkg, started_at, false) else {
             return Ok(());
         };
-        let Some((group, missions)) = activity_missions(pkg, edition) else {
-            return Ok(());
-        };
-        if !group_unlocked(state, &group) {
-            return Ok(());
-        }
-        for meta in missions {
-            let minimum_rank = match (meta.template.as_str(), param_at(&meta, 0)) {
-                ("CompleteAnyStage", "0") => param_at(&meta, 2).parse().ok(),
-                ("CompleteStageAct", "0") => Some(2),
-                ("CompleteStageAct", "1") => param_at(&meta, 3).parse().ok(),
-                _ => None,
-            };
-            if !minimum_rank.is_some_and(|minimum| rank >= minimum)
-                || !param_at(&meta, 1).split('^').any(|id| id == stage)
-                || !active(state, pkg, &meta)
-            {
-                continue;
-            }
-            let progress = saved_value(state, &meta).max(0).saturating_add(1);
-            set_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), progress)?;
-        }
-        Ok(())
+        record_clear(state, pkg, edition, stage, rank)
     }
 
     pub(crate) fn can_refresh_for_claim(
@@ -110,8 +74,55 @@ impl StageMissionActivity {
     }
 }
 
-fn active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
-    state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
+pub(super) fn refresh_edition(state: &mut PlayerState, pkg: &Package, edition: &str) -> RuleResult {
+    for meta in &unlocked_missions(state, pkg, edition) {
+        refresh_mission(state, pkg, meta)?;
+    }
+    Ok(())
+}
+
+pub(super) fn record_clear(
+    state: &mut PlayerState,
+    pkg: &Package,
+    edition: &str,
+    stage: &str,
+    rank: i64,
+) -> RuleResult {
+    let lone_trail = act25side::is_edition(edition);
+    let missions = if lone_trail {
+        let Some((_, missions)) = activity_missions(pkg, edition) else {
+            return Ok(());
+        };
+        missions
+    } else {
+        unlocked_missions(state, pkg, edition)
+    };
+    for meta in &missions {
+        let required = |index| param_at(meta, index).parse::<i64>().ok().or(lone_trail.then_some(3));
+        let minimum = match (meta.template.as_str(), param_at(meta, 0)) {
+            ("CompleteAnyStage", "0") => required(2),
+            ("CompleteStageAct", "0") => Some(2),
+            ("CompleteStageAct", "1") => required(3),
+            _ => None,
+        };
+        if minimum.is_some_and(|minimum| rank >= minimum)
+            && param_at(meta, 1).split('^').any(|id| id == stage)
+            && mission_active(state, pkg, meta)
+        {
+            let progress = saved_progress(state, meta).saturating_add(1);
+            set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)?;
+        }
+    }
+    Ok(())
+}
+
+fn saved_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    let value = saved_value(state, meta);
+    match meta.mission_group.as_str() {
+        gunsmith::ORIGINAL | gunsmith::RERUN => value,
+        id if act25side::is_edition(id) => value,
+        _ => value.max(0),
+    }
 }
 
 pub(crate) fn refresh_mission(
@@ -119,17 +130,23 @@ pub(crate) fn refresh_mission(
     pkg: &Package,
     meta: &MissionDef,
 ) -> RuleResult<bool> {
-    if !active(state, pkg, meta) {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
-    let mut progress = saved_value(state, meta).max(0);
+    let mut progress = saved_progress(state, meta);
     // 复刻继承关卡星级，只有首开任务可以用关卡存档回算通关。
     if matches!(
         meta.mission_group.as_str(),
-        act38side::ORIGINAL | act46side::ORIGINAL
+        act38side::ORIGINAL | act46side::ORIGINAL | gunsmith::ORIGINAL | crate::act44side::ORIGINAL
     ) && meta.template == "CompleteAnyStage"
     {
         progress = progress.max(stage_progress(state, meta));
     }
-    set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)
+    let id = meta.mission_group.as_str();
+    if StageMissionActivity::for_edition(id).is_some() || matches!(id, gunsmith::ORIGINAL | gunsmith::RERUN) {
+        set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)
+    } else {
+        // 相谈室按内容表选期次，保留本期累计次数。
+        write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)
+    }
 }

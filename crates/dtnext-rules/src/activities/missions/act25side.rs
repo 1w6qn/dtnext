@@ -1,8 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act25side::content::{self, ENTRY_STAGE, ORIGINAL, RERUN};
-use crate::act25side::replicate_furniture;
-use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 
 pub fn refresh_lone_trail(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(edition) = content::edition_at(pkg, now, true) else {
@@ -36,59 +34,7 @@ pub(crate) fn record_lone_trail_battle(
     let Some(edition) = content::edition_at(pkg, started_at, false) else {
         return Ok(());
     };
-    let Some((_, missions)) = activity_missions(pkg, edition) else {
-        return Ok(());
-    };
-    for meta in missions {
-        let required_rank = match (meta.template.as_str(), param_at(&meta, 0)) {
-            ("CompleteAnyStage", "0") => int_or(param_at(&meta, 2), 3),
-            ("CompleteStageAct", "0") => 2,
-            ("CompleteStageAct", "1") => int_or(param_at(&meta, 3), 3),
-            _ => continue,
-        };
-        if rank < required_rank
-            || !param_at(&meta, 1).split('^').any(|id| id == stage)
-            || state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
-            || !conditions_met(state, pkg, &meta)
-        {
-            continue;
-        }
-        let previous = saved_value(state, &meta);
-        set_node(
-            state,
-            &meta,
-            MISSION_STATE_ACTIVE,
-            target_of(&meta),
-            previous.saturating_add(1),
-        )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn claim_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    RuleError::internal_if(meta.rewards.is_empty(), "孤星指令目录缺少奖励定义")?;
-    let mut result = Vec::new();
-    for reward in &meta.rewards {
-        // 活动任务沿用历史类型编号，依据两个发行版本的同项奖励还原实际类型。
-        let item_type = match reward.id.as_str() {
-            ORIGINAL_COIN | RERUN_COIN => "ACTIVITY_ITEM",
-            "char_1031_slent2" => "CHAR",
-            "mod_unlock_token" => "MATERIAL",
-            id if id.starts_with("furni_") => "FURN",
-            _ => return Err(RuleError::internal("孤星指令目录奖励类型无效")),
-        };
-        let reward = RewardBundle::new(&reward.id, reward.count, item_type);
-        if meta.mission_group == RERUN && item_type == "FURN" {
-            result.extend(replicate_furniture(state, pkg, &reward)?);
-        } else {
-            result.push(reward);
-        }
-    }
-    Ok(result)
+    stage_clear::record_clear(state, pkg, edition, stage, rank)
 }
 
 pub(crate) fn claim_open(

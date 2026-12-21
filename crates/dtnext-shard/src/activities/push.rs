@@ -51,7 +51,7 @@ pub(crate) fn append_stage_unlocks(
     informant: Option<&str>,
 ) {
     messages.extend(activity_unlock("act35sideUnlockCarving", carving));
-    messages.extend(super::side_story::act55side::unlock_messages(newspaper));
+    messages.extend(crate::player_ops::side_story::act55side::unlock_messages(newspaper));
     messages.extend(volcano);
     messages.extend(firework.messages());
     messages.extend(activity_unlock("act44sideOuterOpen", informant));

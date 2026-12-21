@@ -27,11 +27,7 @@ impl PlayerWorker {
         if timed {
             self.refresh_manufacture_action(formulas, room_slot_ids, ts)?;
         }
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::settle_manufacture_body(
-            outcome.supplemented_rooms as i64,
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(|delta| response::settle_manufacture_body(outcome.supplemented_rooms as i64, delta)))
     }
 
     fn refresh_manufacture_action(
@@ -90,11 +86,7 @@ impl PlayerWorker {
             settled = outcome.settlement.batches(),
             "changeManufactureSolution applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply::plain(response::change_manufacture_solution_body(
-            false,
-            part.as_bytes(),
-        )))
+        Ok(self.delta_reply(|delta| response::change_manufacture_solution_body(false, delta)))
     }
 
     pub(crate) fn accelerate_solution_response(

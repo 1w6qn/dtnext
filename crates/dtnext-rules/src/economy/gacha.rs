@@ -1176,9 +1176,7 @@ fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> RuleResult {
         "fresh" | "wal" | "six_star" => record.non_hit_before.is_some(),
         _ => false,
     };
-    if !scope_valid || !count_valid || !source_valid || record.source_ts < 0 {
-        return Err(RuleError::internal("v3 寻访保底来源记录无效"));
-    }
+    RuleError::internal_if(!scope_valid || !count_valid || !source_valid || record.source_ts < 0, "v3 寻访保底来源记录无效")?;
     Ok(())
 }
 
@@ -1263,11 +1261,7 @@ fn read_pity_record_v3(
         return Ok(None);
     }
     let count = state.get(&["dnExt", "gacha", "pityV3", &scope, "nonHit"]);
-    if count
-        .as_ref().is_some_and(|value| value.as_i64().is_none())
-    {
-        return Err(RuleError::internal("v3 寻访保底计数类型无效"));
-    }
+    RuleError::internal_if(count.as_ref().is_some_and(|value| value.as_i64().is_none()), "v3 寻访保底计数类型无效")?;
     fresh_origin_v3(state)?;
     let record = GachaPityRecord {
         non_hit_before: count.and_then(|value| value.as_i64()),
@@ -1835,9 +1829,7 @@ fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> R
         return Err(RuleError::bad_request("回归寻访未开放或已结束"));
     }
     // 内容包的 EndTime 是最后开放的一秒（如 03:59:59），此秒与详情页卡池窗口一致。
-    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now > pool.end_time) {
-        return Err(RuleError::bad_request("卡池未开放或已结束"));
-    }
+    RuleError::reject_if(pool.rule_type != "NEWBEE" && (now < pool.open_time || now > pool.end_time), "卡池未开放或已结束")?;
     Ok(())
 }
 
@@ -1860,9 +1852,7 @@ fn validate_draw<'a>(
     validate_pool_window(state, pool, now)?;
     let detail = tables.detail(&pool.pool_id).or_bad_request("该卡池详情尚未配置，无法寻访")?;
     let up = selected_up(tables, state, pool);
-    if selection_container(&pool.rule_type).is_some() && up.is_none() {
-        return Err(RuleError::bad_request("请先完成当前卡池的干员选择"));
-    }
+    RuleError::reject_if(selection_container(&pool.rule_type).is_some() && up.is_none(), "请先完成当前卡池的干员选择")?;
     Ok(DrawPool {
         tables,
         pool,

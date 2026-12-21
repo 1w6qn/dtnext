@@ -267,9 +267,7 @@ pub(super) fn record(
     {
         let mut ext = Vec::new();
         state.append_partition_json(EXT, &mut ext);
-        if ext.len().saturating_add(encoded.len()) > SAVE_LIMIT {
-            return Err(RuleError::bad_request("录像归档空间不足，未覆盖已有录像"));
-        }
+        RuleError::reject_if(ext.len().saturating_add(encoded.len()) > SAVE_LIMIT, "录像归档空间不足，未覆盖已有录像")?;
     }
     retire(state, stage)?;
     ext_set(state, &["battle", SOURCE, stage], source)?;

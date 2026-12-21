@@ -150,7 +150,7 @@ impl PlayerWorker {
         view.set_value(&["social", "medalBoardList"], list).ok()?.then_some(view)
     }
 
-    pub(super) fn delta_reply(&mut self, encode: fn(&[u8]) -> Vec<u8>) -> crate::ShardReply {
+    pub(super) fn delta_reply(&mut self, encode: impl FnOnce(&[u8]) -> Vec<u8>) -> crate::ShardReply {
         crate::ShardReply::plain(encode(self.take_delta_part().as_bytes()))
     }
 

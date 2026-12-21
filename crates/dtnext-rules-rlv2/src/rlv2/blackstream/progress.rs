@@ -383,7 +383,7 @@ pub(crate) fn settle(
         rows.push(json!({
             "seed":brief["seed"], "bandId":band,
             "mode":"NORMAL", "modeGrade":grade, "ending":ending,
-            "failEnding":brief["failEnding"].as_str().unwrap_or_default(),
+            "failEnding":brief["failEnding"].str_or_empty(),
             "result":i64::from(success), "endTs":brief["endTs"]
         }));
         let excess = rows.len().saturating_sub(100);

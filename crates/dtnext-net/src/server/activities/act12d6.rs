@@ -44,36 +44,22 @@ crate::bindings::scoped_commands! {
     }
 }
 
-pub(crate) async fn move_to(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeMoveToRequest,
-) -> PlayerResponse {
-    let Some((x, y)) = node_position(&req.to) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::MoveTo { x, y } })
-        .await
-}
-
 crate::bindings::player_commands! {
+    move_to(req: request::RoguelikeMoveToRequest) prepare {
+        let Some((x, y)) = node_position(&req.to) else {
+            return bad_request();
+        };
+    } => Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::MoveTo { x, y } };
     finish_node(_: request::RoguelikeFinishNodeRequest) =>
         Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::FinishNode };
-}
-
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeStartBattleRequest,
-) -> PlayerResponse {
-    let (Some((x, y)), Some(stage_id)) = (node_position(&req.to), req.stage_id) else {
-        return bad_request();
+    battle_start(req: request::RoguelikeStartBattleRequest) prepare {
+        let (Some((x, y)), Some(stage_id)) = (node_position(&req.to), req.stage_id) else {
+            return bad_request();
+        };
+    } => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::BattleStart { x, y, stage_id, squad: req.squad },
     };
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::BattleStart { x, y, stage_id, squad: req.squad },
-        })
-        .await
 }
 
 fn node_position(to: &Value) -> Option<(i64, i64)> {

@@ -431,13 +431,10 @@ fn shop_entry(value: Option<Value>) -> RuleResult<Map<String, Value>> {
         entry.insert("coinUsed".to_owned(), json!(0));
     }
     for name in ["coin", "coinUsed"] {
-        if !entry
-            .get(name)
-            .and_then(Value::as_i64)
-            .is_some_and(|value| (0..=MAX_COUNT).contains(&value))
-        {
-            return Err(RuleError::internal("卫戍商店余额或累计消费无效"));
-        }
+        RuleError::internal_if(
+            !entry.get(name).and_then(Value::as_i64).is_some_and(|value| (0..=MAX_COUNT).contains(&value)),
+            "卫戍商店余额或累计消费无效",
+        )?;
     }
     for (name, default) in [
         ("info", json!([])),
@@ -461,12 +458,7 @@ fn shop_entry(value: Option<Value>) -> RuleResult<Map<String, Value>> {
     }
     entry["progressInfo"].as_object().or_internal("卫戍商店阶梯记录无效")?;
     let received = entry["mainRewardRecv"].as_array().or_internal("卫戍商店累计领奖记录无效")?;
-    if received
-        .iter()
-        .any(|value| value.as_str().map_or(true, str::is_empty))
-    {
-        return Err(RuleError::internal("卫戍商店累计领奖编号无效"));
-    }
+    RuleError::internal_if(received.iter().any(|value| value.as_str().map_or(true, str::is_empty)), "卫戍商店累计领奖编号无效")?;
     Ok(entry)
 }
 
@@ -560,11 +552,7 @@ fn grant_rewards(
         if reward.count != 1 || skin.field_str("id") != Some(reward.id.as_str()) {
             return Err(RuleError::internal("卫戍终端主题奖励配置无效"));
         }
-        if skin.field_i64("skinStartTime")
-            .is_some_and(|start| start > now)
-        {
-            return Err(RuleError::bad_request("卫戍终端主题尚未开放"));
-        }
+        RuleError::reject_if(skin.field_i64("skinStartTime").is_some_and(|start| start > now), "卫戍终端主题尚未开放")?;
         if let Some(owned) = state.get(&[ROOT, "skins", &reward.id]) {
             RuleError::internal_if(!owned.is_object(), "卫戍终端主题存档无效")?;
         }
@@ -586,9 +574,7 @@ fn grant_rewards(
                 .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
                 .and_then(|item| item.i64("ItemType"))
                 .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
-            if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
-                return Err(RuleError::internal("卫戍商店表情套组配置无效"));
-            }
+            RuleError::internal_if(reward.count != 1 || configured_type != Some("EMOTICON_SET"), "卫戍商店表情套组配置无效")?;
             RuleError::reject_if(!crate::grant_reward(state, Some(package), now, reward)?, "已拥有该商品")?;
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else {

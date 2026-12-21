@@ -1,3 +1,4 @@
+use crate::activities::shared::content::{rows as tables, positive, pairs};
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_data::List;
@@ -65,12 +66,11 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
     let special_customers: Vec<String> = (0..special_list.len())
         .map(|index| special_list.str(index).map(str::to_owned))
         .collect::<Option<_>>()?;
-    let choices = tables(row.list("ChoiceDataMap")?)
+    let choices = pairs(row.list("ChoiceDataMap")?)
         .map(|entry| {
-            let entry = entry?;
-            let value = entry.table("Value")?;
+            let (key, value) = entry?;
             Some((
-                nonempty(entry, "Key")?.to_owned(),
+                key.to_owned(),
                 Choice {
                     trust: value.i64_or_zero("TrustValue"),
                     attention: value.i64_or_zero("AttentionValue"),
@@ -83,7 +83,7 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
         .map(|milestone| {
             let milestone = milestone?;
             Some(Milestone {
-                id: nonempty(milestone, "MileStoneId")?.to_owned(),
+                id: milestone.nonempty_str("MileStoneId")?.to_owned(),
                 points: positive(milestone, "NeedPointCnt")?,
                 reward: read_reward(package, milestone.table("RewardItem")?)?,
             })
@@ -114,7 +114,7 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
 
     Some(Activity {
         window,
-        entry_stage: nonempty(constants, "InformantUnlockStageId")?.to_owned(),
+        entry_stage: constants.nonempty_str("InformantUnlockStageId")?.to_owned(),
         token_id: token_id.to_owned(),
         token_cost: positive(constants, "InformantItemCount")?,
         patience_dialogue_round: positive(constants, "PatienceRCRoundNum")?,
@@ -134,14 +134,14 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
 
 fn token_fields<'a>(package: &'a Package, constants: Record<'a>) -> Option<(&'a str, &'a str)> {
     Some((
-        nonempty(constants, "InformantItemId")?,
+        constants.nonempty_str("InformantItemId")?,
         package.enum_name(ITEM_TYPE_ENUM, constants.i64("InformantItemType")?)?,
     ))
 }
 
 fn read_reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
     Some(RewardBundle::new(
-        nonempty(row, "Id")?,
+        row.nonempty_str("Id")?,
         positive(row, "Count")?,
         package.enum_name(ITEM_TYPE_ENUM, row.i64_or_zero("Type"))?,
     ))
@@ -153,7 +153,7 @@ fn categories(list: List<'_>) -> Option<(Vec<String>, Vec<String>)> {
     for entry in tables(list) {
         let entry = entry?;
         let value = entry.table("Value")?;
-        let id = nonempty(entry, "Key")?;
+        let id = entry.nonempty_str("Key")?;
         if value.str("Id") != Some(id) {
             return None;
         }
@@ -169,18 +169,6 @@ fn categories(list: List<'_>) -> Option<(Vec<String>, Vec<String>)> {
 
 fn keys(list: List<'_>) -> Option<Vec<String>> {
     tables(list)
-        .map(|entry| nonempty(entry?, "Key").map(str::to_owned))
+        .map(|entry| entry?.nonempty_str("Key").map(str::to_owned))
         .collect()
-}
-
-fn tables(list: List<'_>) -> impl Iterator<Item = Option<Record<'_>>> {
-    (0..list.len()).map(move |index| list.table(index))
-}
-
-fn positive(row: Record<'_>, field: &str) -> Option<i64> {
-    row.i64(field).filter(|value| *value > 0)
-}
-
-fn nonempty<'a>(row: Record<'a>, field: &str) -> Option<&'a str> {
-    row.str(field).filter(|value| !value.is_empty())
 }

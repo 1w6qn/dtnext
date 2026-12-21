@@ -2,7 +2,7 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_shard::{PlayerOperation, PlayerUpdate, ShardHandle, ShardReply};
+use dtnext_shard::{PlayerOperation, ShardHandle, ShardReply};
 
 use crate::server::shard_reply;
 
@@ -29,16 +29,27 @@ pub(crate) struct PlayerContext<'a> {
 }
 
 macro_rules! player_commands {
-    ($($name:ident($($args:tt)*) $(=> $command:expr)?;)+) => {
-        $($crate::bindings::player_commands!(@handler $name($($args)*) $(=> $command)?);)+
+    ($($name:ident($($args:tt)*) $(prepare $pre:tt)? $(=> $command:expr)?;)+) => {
+        $($crate::bindings::player_commands!(@handler $name($($args)*) $(prepare $pre)? $(=> $command)?);)+
     };
     (@handler $name:ident($input:ty => $($op:ident)::+ { $($field:ident),+ })) => {
         $crate::bindings::player_commands!(@handler $name(req: $input) =>
             $($op)::+ { $($field: req.$field),+ });
     };
-    (@handler $name:ident($arg:tt: $input:ty) => $command:expr) => {
+    (@handler $name:ident($arg:tt: $input:ty) $(prepare { $($pre:tt)* })? => $command:expr) => {
         pub(crate) async fn $name(ctx: PostContext<'_>, $arg: $input) -> PlayerResponse {
+            $($($pre)*)?
             ctx.player().execute($command).await
+        }
+    };
+    (@handler $name:ident($req:ident: $input:ty, $method:ident($assist:ident)) => $command:expr) => {
+        pub(crate) async fn $name(ctx: PostContext<'_>, $req: $input) -> PlayerResponse {
+            ctx.$method(&$req.assist_friend, |$assist| $command).await
+        }
+    };
+    (@handler $name:ident($req:ident: $input:ty, finish_battle($mode:literal)) => $command:expr) => {
+        pub(crate) async fn $name(ctx: PostContext<'_>, $req: $input) -> PlayerResponse {
+            ctx.finish_battle($mode, $command).await
         }
     };
 }
@@ -77,13 +88,5 @@ impl PlayerContext<'_> {
     pub(crate) async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
         let result = self.shard.execute(self.uid, self.now, operation).await;
         shard_reply(result.ok(), self.status)
-    }
-
-    async fn update<C: Send + 'static, O: 'static>(
-        self,
-        update: PlayerUpdate<C, O>,
-        command: C,
-    ) -> PlayerResponse {
-        self.execute(update.bind(command)).await
     }
 }

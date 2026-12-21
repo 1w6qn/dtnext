@@ -40,18 +40,14 @@ pub fn training_progress(state: &mut PlayerState, operator_id: &str) -> Value {
 }
 
 fn normal(current: &Value) -> bool {
-    current.pointer("/game/mode").and_then(Value::as_str) == Some("NORMAL") && relevant(current)
+    current["game"]["mode"].as_str() == Some("NORMAL") && relevant(current)
 }
 
 fn relevant(current: &Value) -> bool {
-    current
-        .pointer("/game/theme")
-        .and_then(Value::as_str)
+    current["game"]["theme"].as_str()
         .and_then(operator)
         .is_some()
-        && current
-            .pointer("/game/mode")
-            .and_then(Value::as_str)
+        && current["game"]["mode"].as_str()
             .is_some()
 }
 
@@ -166,7 +162,7 @@ pub(super) fn recruit(
     result: &Value,
     candle: bool,
 ) -> RuleResult {
-    let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
+    let Some(theme) = current["game"]["theme"].as_str() else {
         return Ok(());
     };
     if !relevant(current) {
@@ -352,9 +348,7 @@ pub(crate) fn settle(state: &mut PlayerState, current: &Value, brief: &Value, wo
                     .into_iter()
                     .map(|kind| run["nodes"][kind].i64_or_zero())
                     .sum::<i64>();
-                let candle_chars: BTreeSet<_> = current
-                    .pointer("/troop/chars")
-                    .and_then(Value::as_object)
+                let candle_chars: BTreeSet<_> = current["troop"]["chars"].as_object()
                     .into_iter()
                     .flat_map(|chars| chars.values())
                     .filter(|ch| {

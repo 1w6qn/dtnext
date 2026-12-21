@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::common::RunState;
 use super::event_kind as kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -106,7 +107,7 @@ pub struct Observation {
 
 impl Observation {
     pub fn capture(state: &mut PlayerState) -> Self {
-        let game = state.get(&["rlv2", "current", "game"]).unwrap_or_default();
+        let game = state.run_part("game").unwrap_or_default();
         if !game["theme"].is_string() { return Self::default(); }
         let cursor = state.get(&["rlv2", "current", "player", "cursor"]).unwrap_or_default();
         let trace = state.get(&["rlv2", "current", "player", "trace"]).unwrap_or_default();

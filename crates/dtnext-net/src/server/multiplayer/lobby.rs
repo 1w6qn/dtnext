@@ -5,8 +5,17 @@ use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use serde_json::{Map, Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::multiplay_v3::MatchOptions;
+use crate::multiplay_v3::{BattleStart, MatchOptions};
 use crate::server::{PostContext, json_value, send_to_shard, service_unavailable};
+
+macro_rules! lobby_commands {
+    ($version:ident($req:ident) { $($name:ident($input:ident) => $request:expr;)+ }) => {$(
+        pub(crate) async fn $name(ctx: PostContext<'_>, $req: request::$input) -> PlayerResponse {
+            $version.handle(&ctx, &$req.activity_id, $request).await
+        }
+    )+};
+}
+pub(super) use lobby_commands;
 
 pub(super) enum Lobby {
     V3,
@@ -39,6 +48,52 @@ enum Destination {
 }
 
 impl Lobby {
+    pub(super) fn start_args(self, ctx: &PostContext<'_>, activity: &str, scene: &str) -> Value {
+        match ctx.state.multiplay_v3.start_battle(&ctx.uid, activity, scene) {
+            Some(battle) => self.battle_args(ctx, activity, battle, None),
+            None => json!({"activityId": activity, "sceneId": scene}),
+        }
+    }
+
+    pub(super) fn finish_args(self, ctx: &PostContext<'_>, activity: &str) -> Value {
+        match ctx.state.multiplay_v3.finish_battle(&ctx.uid, activity) {
+            Some(finish) => self.battle_args(ctx, activity, finish.battle, Some(finish.outcome)),
+            None => json!({"activityId": activity}),
+        }
+    }
+
+    fn battle_args(
+        self,
+        ctx: &PostContext<'_>,
+        activity: &str,
+        battle: BattleStart,
+        outcome: Option<Value>,
+    ) -> Value {
+        let mut args = json!({
+            "activityId": activity,
+            "sceneId": battle.scene_id,
+            "stageId": battle.stage_id,
+            "modeId": battle.mode_id,
+            "partnerUid": battle.partner_uid,
+            "mentor": battle.mentor,
+        });
+        match self {
+            Self::V3 => {
+                args["photoPlayers"] = battle.photo_players;
+                args["reverse"] = json!(battle.reverse);
+            }
+            Self::Verify2 => args["randomStage"] = json!(battle.random_stage),
+        }
+        if matches!(self, Self::V3) || outcome.is_some() {
+            let friend = ctx.state.social.read(|social| social.has_friend(&ctx.uid, &battle.partner_uid));
+            args["isFriend"] = json!(friend);
+        }
+        if let Some(outcome) = outcome {
+            args["outcome"] = outcome;
+        }
+        args
+    }
+
     pub(super) async fn handle(
         self, ctx: &PostContext<'_>, activity: &str, request: Request,
     ) -> PlayerResponse {

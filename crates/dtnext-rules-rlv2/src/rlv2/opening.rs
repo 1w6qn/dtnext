@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::common::RunState;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
@@ -7,6 +8,79 @@ use super::{
     blackstream_progress, caerula_progress, development, jiyuan_copper, mode_id, sami_chaos, seed,
     training_effects, RLV2_DETAILS, RLV2_MODULES, RLV2_TABLE,
 };
+
+pub(super) fn band_options(ids: impl IntoIterator<Item = String>) -> Value {
+    Value::Object(ids.into_iter().enumerate()
+        .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1})))
+        .collect())
+}
+
+pub(super) fn recruit_groups(init: &Record<'_>, random: bool) -> Vec<String> {
+    vec_strings(init, "InitialRecruitGroup").into_iter()
+        .filter(|id| random || id != "recruit_group_random")
+        .collect()
+}
+
+pub(super) fn number_steps(events: &mut [Value], step_first: bool) {
+    let total = events.len();
+    for (index, event) in events.iter_mut().enumerate() {
+        event["index"] = json!(format!("e_{index}"));
+        if let Some(body) = event["content"].as_object_mut().and_then(|map| map.values_mut().next()) {
+            let step = json!([index + 1, total]);
+            if step_first {
+                body.as_object_mut().expect("opening event").shift_insert(0, "step".into(), step);
+            } else {
+                body["step"] = step;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct OpeningEvents(Vec<Value>);
+
+impl OpeningEvents {
+    pub(super) fn push(&mut self, kind: &str, field: &str, body: Value) {
+        self.0.push(super::pending_event(kind, self.0.len() as i64, json!({(field):body})));
+    }
+
+    pub(super) fn mode_relics(&mut self, ids: &[impl serde::Serialize]) {
+        if !ids.is_empty() {
+            self.push("GAME_INIT_MODE_RELIC", "initModeRelic", json!({"items":ids}));
+        }
+    }
+
+    pub(super) fn bands(&mut self, items: Value) {
+        self.push("GAME_INIT_RELIC", "initRelic", json!({"items":items}));
+    }
+
+    pub(super) fn gifts(&mut self, items: Vec<Value>) {
+        if !items.is_empty() {
+            self.push("GAME_INIT_GIFT", "initGift", json!({"items":items}));
+        }
+    }
+
+    pub(super) fn support(&mut self, theme: &str, choices: Value, extra: i64) {
+        let mut scene = json!({"id":startbuff_scene(theme),"choices":choices});
+        if extra > 0 {
+            scene["chance"] = json!(1 + extra);
+            self.push("GAME_INIT_SUPPORT_MULTI", "initSupportMulti", json!({"scene":scene}));
+        } else {
+            self.push("GAME_INIT_SUPPORT", "initSupport", json!({"scene":scene}));
+        }
+    }
+
+    pub(super) fn recruit(&mut self, groups: Vec<String>, team: Option<&str>) {
+        self.push("GAME_INIT_RECRUIT_SET", "initRecruitSet", json!({"option":groups}));
+        self.push("GAME_INIT_RECRUIT", "initRecruit", json!({"tickets":[],"showChar":[],"team":team}));
+    }
+
+    pub(super) fn finish(mut self, theme: &str) -> Vec<Value> {
+        // 古堡与黑流的 step 追加在内容之后，其他主题保留首字段。
+        number_steps(&mut self.0, !matches!(theme, "rogue_1" | "rogue_6"));
+        self.0
+    }
+}
 
 pub(super) fn normalize_mode_name(mode: &str) -> Option<&'static str> {
     match mode.trim().to_ascii_uppercase().as_str() {
@@ -255,7 +329,7 @@ pub(super) fn finish_mapped_opening(
         let character = crate::ext::ext_get(&mut candidate, &path).or_bad_request("没有待加入的映射对象")?;
         current["troop"]["chars"]["1"] = character;
         crate::ext::ext_remove(&mut candidate, &path)?;
-        candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
+        candidate.save_part("troop", current["troop"].take())?;
         Vec::new()
     } else {
         let pushes = grant_mode_relics(
@@ -266,7 +340,7 @@ pub(super) fn finish_mapped_opening(
         }
         pushes
     };
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("player", player)?;
     *state = candidate;
     Ok(pushes)
 }

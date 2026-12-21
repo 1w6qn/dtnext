@@ -506,9 +506,7 @@ pub fn claim_milestones(
     milestone_id: Option<&str>,
 ) -> RuleResult<MilestoneClaim> {
     let catalog = Catalog::get()?;
-    if !catalog.rewarding(package, now) || !state.contains(PATH) {
-        return Err(RuleError::bad_request("卫戍协议功勋兑换处未开放"));
-    }
+    RuleError::reject_if(!catalog.rewarding(package, now) || !state.contains(PATH), "卫戍协议功勋兑换处未开放")?;
     let point = state.get_i64_or_zero(&MILESTONE_POINT);
     let mut got = state
         .get(&MILESTONE_GOT)

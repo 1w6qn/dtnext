@@ -277,9 +277,7 @@ impl RecalRuneTables {
             .season(season_id)
             .ok_or_else(|| RuleError::bad_request(format!("未知重构符文批次：{season_id}")))?;
         RuleError::reject_if(now < season.start_ts, "全息作战矩阵批次尚未开放")?;
-        if !self.unlock_level_ids.iter().any(|id| stage_cleared(state, id)) {
-            return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
-        }
+        RuleError::reject_if(!self.unlock_level_ids.iter().any(|id| stage_cleared(state, id)), "尚未通关全息作战矩阵的解锁关卡")?;
         Ok(season)
     }
 

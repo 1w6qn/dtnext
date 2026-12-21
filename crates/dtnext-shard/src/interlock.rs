@@ -7,12 +7,6 @@ use super::{persist, random_battle_id, response};
 use super::{PlayerWorker, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_interlock(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_INTERLOCK, interlock::needs_refresh, interlock::refresh,
-        )
-    }
-
     pub(super) fn interlock_command(
         &mut self,
         uid: &str,

@@ -299,7 +299,7 @@ pub(in crate::rlv2) fn finish(
         let count = current["module"]["dice"]["count"].i64_or_zero();
         current["module"]["dice"]["count"] = json!(count.saturating_add(dice));
     }
-    state.set_value(&["rlv2", "current", "module"], &current["module"])?;
+    state.save_part("module", &current["module"])?;
     Ok(PostBattle {
         damage: (shield_loss, hp_loss),
         hp: final_hp - combat_hp,

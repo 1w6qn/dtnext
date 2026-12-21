@@ -12,7 +12,6 @@ const RUN_SEED: &[&str] = &["rlv2", "run", "seed"];
 const RECRUIT_GROUP: &[&str] = &["rlv2", "run", "initialRecruitGroup"];
 const OPENING_LEGACY: &[&str] = &["rlv2", "run", "openingLegacy"];
 const PRACTITIONER: &[&str] = &["rlv2", "run", "practitioner"];
-const RANDOM_GROUP: &str = "recruit_group_random";
 const FAILURE_RECORDING: &str = "rogue_6_relic_fight_29";
 const FAILURE_RECORDING_REVISION: &[&str] = &["rlv2", "failureRecordingRevision"];
 
@@ -249,14 +248,6 @@ fn pending_band_items(
     )
 }
 
-fn band_options(ids: impl Iterator<Item = String>) -> Value {
-    Value::Object(
-        ids.enumerate()
-            .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1})))
-            .collect(),
-    )
-}
-
 pub(in crate::rlv2) fn prepare(
     state: &mut PlayerState,
     pkg: &Package,
@@ -297,77 +288,33 @@ pub(in crate::rlv2) fn prepare(
     if let Some(id) = game["predefined"].as_str().and_then(practitioner_relic) {
         mode_relics.push(id.to_owned());
     }
-    let mut events = Vec::new();
-    if !mode_relics.is_empty() {
-        events.push((
-            "GAME_INIT_MODE_RELIC",
-            "initModeRelic",
-            json!({"items":mode_relics}),
-        ));
-    }
+    let mut events = OpeningEvents::default();
+    events.mode_relics(&mode_relics);
     if let Some(character) = practitioner {
-        events.push((
-            "GAME_INIT_TEAM",
-            "initTeam",
-            json!({
-                "chars":[{"charId":character["charId"],"tmplId":null,
-                    "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}],
-                "team":game["predefined"],
-            }),
-        ));
+        events.push("GAME_INIT_TEAM", "initTeam", json!({
+            "chars":[{"charId":character["charId"],"tmplId":null,
+                "uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}],
+            "team":game["predefined"],
+        }));
         crate::ext::ext_set(state, PRACTITIONER, character)?;
     }
     let bands = pending_band_items(state, pkg, detail, init, game);
     RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "黑流树海没有可选分队")?;
-    events.push(("GAME_INIT_RELIC", "initRelic", json!({"items":bands})));
-    let gifts = init_gift_items(pkg, THEME, &legacy);
-    if !gifts.is_empty() {
-        events.push(("GAME_INIT_GIFT", "initGift", json!({"items":gifts})));
-    }
+    events.bands(bands);
+    events.gifts(init_gift_items(pkg, THEME, &legacy));
     let run_seed = run_seed(state, &json!({"game":game}));
     crate::ext::ext_set(state, RUN_SEED, json!(format!("{run_seed:016x}")))?;
     if support {
         let mut choices = startbuff_choices(pkg, THEME, detail, run_seed as i64, pool_config);
         let extra = scrap::apply_legacy_choices(pkg, &legacy, &mut choices, detail);
         if choices.as_object().is_some_and(|rows| !rows.is_empty()) {
-            let mut scene = json!({"id":startbuff_scene(THEME),"choices":choices});
-            if extra > 0 {
-                scene["chance"] = json!(1 + extra);
-                events.push((
-                    "GAME_INIT_SUPPORT_MULTI",
-                    "initSupportMulti",
-                    json!({"scene":scene}),
-                ));
-            } else {
-                events.push(("GAME_INIT_SUPPORT", "initSupport", json!({"scene":scene})));
-            }
+            events.support(THEME, choices, extra);
         }
     }
-    let random = !normal || random_group_unlocked(state);
-    let groups: Vec<_> = vec_strings(init, "InitialRecruitGroup")
-        .into_iter()
-        .filter(|id| random || id != RANDOM_GROUP)
-        .collect();
+    let groups = recruit_groups(init, !normal || random_group_unlocked(state));
     RuleError::internal_if(groups.is_empty(), "黑流树海没有可选初始招募组合")?;
-    events.push((
-        "GAME_INIT_RECRUIT_SET",
-        "initRecruitSet",
-        json!({"option":groups}),
-    ));
-    events.push((
-        "GAME_INIT_RECRUIT",
-        "initRecruit",
-        json!({"tickets":[],"showChar":[],"team":null}),
-    ));
-    let total = events.len();
-    Ok(events
-        .into_iter()
-        .enumerate()
-        .map(|(index, (kind, field, mut content))| {
-            content["step"] = json!([index + 1, total]);
-            pending_event(kind, index as i64 + 1, json!({(field):content}))
-        })
-        .collect())
+    events.recruit(groups, None);
+    Ok(events.finish(THEME))
 }
 
 pub(in crate::rlv2) fn choose_support(
@@ -691,8 +638,8 @@ fn save(state: &mut PlayerState, current: &mut Value, player: Value, map: bool) 
         state.set_value(&["rlv2", "current", section], current[section].take())?;
     }
     if map {
-        state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+        state.save_part("map", current["map"].take())?;
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(())
 }

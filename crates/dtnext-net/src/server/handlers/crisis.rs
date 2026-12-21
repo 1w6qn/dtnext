@@ -5,104 +5,70 @@ use dtnext_shard::player_ops;
 
 crate::bindings::player_commands! {
     get_info(_: request::CrisisV1GetInfoRequest) => player_ops::crisis::CrisisGetInfo {};
-}
+    battle_start(req: request::CrisisV1BattleStartRequest) prepare {
+        let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+            return bad_request();
+        };
+        // 带 seed 的原生开战先在客户端验签。没有签名服务时不可创建无法结算的凭证。
+        if req.seed.is_some() {
+            return service_unavailable();
+        }
 
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1BattleStartRequest,
-) -> PlayerResponse {
-    let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
-        return bad_request();
+        let used_assist = match &req.assist_friend {
+            serde_json::Value::Null => false,
+            serde_json::Value::String(id) => !id.is_empty(),
+            _ => true,
+        };
+    } => player_ops::crisis::CrisisBattleStart {
+        stage_id: req.stage_id,
+        rune: req.rune,
+        used_assist,
+        stage_type,
+        start_ts: req.start_ts,
     };
-    // 带 seed 的原生开战先在客户端验签。没有签名服务时不可创建无法结算的凭证。
-    if req.seed.is_some() {
-        return service_unavailable();
-    }
-
-    let used_assist = match &req.assist_friend {
-        serde_json::Value::Null => false,
-        serde_json::Value::String(id) => !id.is_empty(),
-        _ => true,
-    };
-    ctx.player()
-        .execute(player_ops::crisis::CrisisBattleStart {
-            stage_id: req.stage_id,
-            rune: req.rune,
-            used_assist,
-            stage_type,
-            start_ts: req.start_ts,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     battle_finish(req: request::CrisisV1BattleFinishRequest) =>
         player_ops::crisis::CrisisBattleFinish { data: req.data.unwrap_or_default() };
-}
-
-pub(crate) async fn challenge_reward_task(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1ChallengeRewardTaskRequest,
-) -> PlayerResponse {
-    let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
-        return bad_request();
+    challenge_reward_task(req: request::CrisisV1ChallengeRewardTaskRequest) prepare {
+        let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+            return bad_request();
+        };
+    } => player_ops::crisis::CrisisChallengeReward {
+        season_id: req.season_id.unwrap_or_default(),
+        task_id: Some(req.task_id),
+        point_id: None,
+        claim_all: false,
+        stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
     };
-    ctx.player()
-        .execute(player_ops::crisis::CrisisChallengeReward {
-            season_id: req.season_id.unwrap_or_default(),
-            task_id: Some(req.task_id),
-            point_id: None,
-            claim_all: false,
-            stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-        })
-        .await
-}
-
-pub(crate) async fn challenge_reward_point(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1ChallengeRewardPointRequest,
-) -> PlayerResponse {
-    let Ok(legacy_point) = req.point_id.as_deref().map(str::parse::<i64>).transpose() else {
-        return bad_request();
+    challenge_reward_point(req: request::CrisisV1ChallengeRewardPointRequest) prepare {
+        let Ok(legacy_point) = req.point_id.as_deref().map(str::parse::<i64>).transpose() else {
+            return bad_request();
+        };
+        let point = match (req.point, legacy_point) {
+            (Some(point), Some(legacy)) if point != legacy => return bad_request(),
+            (Some(point), _) | (None, Some(point)) => point,
+            (None, None) => return bad_request(),
+        };
+        let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+            return bad_request();
+        };
+    } => player_ops::crisis::CrisisChallengeReward {
+        season_id: req.season_id.unwrap_or_default(),
+        task_id: None,
+        point_id: Some(point),
+        claim_all: false,
+        stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
     };
-    let point = match (req.point, legacy_point) {
-        (Some(point), Some(legacy)) if point != legacy => return bad_request(),
-        (Some(point), _) | (None, Some(point)) => point,
-        (None, None) => return bad_request(),
+    challenge_reward_all(req: request::CrisisV1ChallengeRewardAllRequest) prepare {
+        let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+            return bad_request();
+        };
+    } => player_ops::crisis::CrisisChallengeReward {
+        season_id: req.season_id.unwrap_or_default(),
+        task_id: None,
+        point_id: None,
+        claim_all: true,
+        stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
     };
-    let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::crisis::CrisisChallengeReward {
-            season_id: req.season_id.unwrap_or_default(),
-            task_id: None,
-            point_id: Some(point),
-            claim_all: false,
-            stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-        })
-        .await
-}
-
-pub(crate) async fn challenge_reward_all(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1ChallengeRewardAllRequest,
-) -> PlayerResponse {
-    let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::crisis::CrisisChallengeReward {
-            season_id: req.season_id.unwrap_or_default(),
-            task_id: None,
-            point_id: None,
-            claim_all: true,
-            stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     get_good_list(_: request::CrisisV1GetGoodListRequest) =>
         player_ops::crisis::CrisisGetGoodList {};
     buy_goods(request::CrisisV1BuyGoodsRequest => player_ops::crisis::CrisisBuyGoods { good_id, count, perm });
@@ -110,48 +76,29 @@ crate::bindings::player_commands! {
         player_ops::crisis::CrisisGetAllItems {};
     unlock_map_rank(request::CrisisV1UnlockMapRankRequest =>
         player_ops::crisis::CrisisUnlockMapRank { map_id, level });
-}
-
-pub(crate) async fn unlock_rune(
-    ctx: PostContext<'_>,
-    req: request::CrisisV1UnlockRuneRequest,
-) -> PlayerResponse {
-    let rune_ids = match req.rune_id {
-        serde_json::Value::String(id) => vec![id],
-        value => {
-            let Ok(ids) = serde_json::from_value::<Vec<String>>(value) else {
-                return bad_request();
-            };
-            ids
-        }
+    unlock_rune(req: request::CrisisV1UnlockRuneRequest) prepare {
+        let rune_ids = match req.rune_id {
+            serde_json::Value::String(id) => vec![id],
+            value => {
+                let Ok(ids) = serde_json::from_value::<Vec<String>>(value) else {
+                    return bad_request();
+                };
+                ids
+            }
+        };
+    } => player_ops::crisis::CrisisUnlockRune {
+        season_id: req.season_id,
+        stage_id: req.stage_id,
+        rune_ids,
     };
-    ctx.player()
-        .execute(player_ops::crisis::CrisisUnlockRune {
-            season_id: req.season_id,
-            stage_id: req.stage_id,
-            rune_ids,
-        })
-        .await
-}
-
-crate::bindings::player_commands! {
     v2_get_info(_: request::CrisisV2GetInfoRequest) => player_ops::crisis::CrisisV2GetInfo {};
-}
-
-pub(crate) async fn v2_battle_start(
-    ctx: PostContext<'_>,
-    req: request::CrisisV2BattleStartRequest,
-) -> PlayerResponse {
-    ctx.execute_with_assist(&req.assist_friend, |assist| player_ops::crisis::CrisisV2BattleStart {
-        map_id: req.map_id,
-        rune_slots: req.rune_slots,
-        squad: req.squad,
-        assist,
-    })
-    .await
-}
-
-crate::bindings::player_commands! {
+    v2_battle_start(req: request::CrisisV2BattleStartRequest, execute_with_assist(assist)) =>
+        player_ops::crisis::CrisisV2BattleStart {
+            map_id: req.map_id,
+            rune_slots: req.rune_slots,
+            squad: req.squad,
+            assist,
+        };
     v2_battle_finish(req: request::CrisisV2BattleFinishRequest) =>
         player_ops::crisis::CrisisV2BattleFinish {
             encrypted: req.data.unwrap_or_default(),

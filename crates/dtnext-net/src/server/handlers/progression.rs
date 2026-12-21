@@ -13,28 +13,17 @@ fn squad_id(raw: Option<&str>) -> Option<i64> {
     raw?.trim().parse().ok()
 }
 
-pub(crate) async fn quest_squad_formation(
-    ctx: PostContext<'_>,
-    req: request::SquadFormationRequest,
-) -> PlayerResponse {
-    let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::operators::SquadFormation { squad_id, slots: req.slots })
-        .await
-}
-
-pub(crate) async fn quest_change_squad_name(
-    ctx: PostContext<'_>,
-    req: request::SquadRenameRequest,
-) -> PlayerResponse {
-    let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(player_ops::operators::ChangeSquadName { squad_id, name: req.name })
-        .await
+crate::bindings::player_commands! {
+    quest_squad_formation(req: request::SquadFormationRequest) prepare {
+        let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
+            return bad_request();
+        };
+    } => player_ops::operators::SquadFormation { squad_id, slots: req.slots };
+    quest_change_squad_name(req: request::SquadRenameRequest) prepare {
+        let Some(squad_id) = squad_id(req.squad_id.as_deref()) else {
+            return bad_request();
+        };
+    } => player_ops::operators::ChangeSquadName { squad_id, name: req.name };
 }
 
 pub(crate) async fn quest_unlock_stage_fog(

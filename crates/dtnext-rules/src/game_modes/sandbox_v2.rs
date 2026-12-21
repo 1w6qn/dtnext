@@ -10,7 +10,7 @@ use dtnext_rules_core::prelude::*;
 pub use content::Content;
 
 const NODE_TYPE: &str = "enum__Torappu_SandboxV2NodeType";
-const PARTITION: &str = "sandboxPerm";
+use super::sandbox::{flag, list, number, root_defaults, PARTITION};
 const TEMPLATE: &str = "SANDBOX_V2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,30 +61,28 @@ pub enum Action {
     RacingSaveMark,
 }
 
-pub(crate) struct Context<'a> {
-    pub(super) player: &'a mut PlayerState,
-    pub(super) package: &'a Package,
-    pub(super) template_shop: Option<&'a crate::TemplateShopTables>,
-    pub(super) topic: &'a str,
-    pub(super) data: &'a Value,
-    pub(super) items: &'a Value,
-    pub(super) basic: &'a Value,
+pub(super) type Context<'a> = super::sandbox::Context<'a, Expedition<'a>>;
+
+pub(super) struct Expedition<'a> {
     racing: Option<&'a content::RacingBoxRule>,
-    pub(super) save: Value,
-    pub(super) private: Value,
     pub(super) initial_completed_lines: Option<&'static Value>,
     pub(super) shop_refreshed: bool,
-    pub(super) uid: &'a str,
-    pub(super) now: i64,
-}
-
-fn flag(value: &Value) -> bool {
-    value
-        .as_bool()
-        .unwrap_or_else(|| value.i64_or_zero() != 0)
 }
 
 impl Context<'_> {
+    fn initialize(&mut self) -> Result<()> {
+        if self.save.is_null() {
+            world::initial(self)?;
+        }
+        Ok(())
+    }
+
+    fn publish_topic(&mut self) -> Result<()> {
+        self.initialize()?;
+        self.player.set_value(&[PARTITION, "template", TEMPLATE, self.topic], &self.save)?;
+        write_summary(self)
+    }
+
     fn node_type<'a>(&'a self, node: &'a Value) -> Option<&'a str> {
         self.package.enum_text(NODE_TYPE, &node["type"])
     }
@@ -170,27 +168,18 @@ fn context<'a>(
     topic: &'a str,
     now: i64,
 ) -> Context<'a> {
-    let save = player
-        .get(&[PARTITION, "template", TEMPLATE, topic])
-        .unwrap_or(Value::Null);
-    let private = player
-        .get(&["dnExt", "sandboxV2", topic])
-        .unwrap_or_else(|| json!({}));
     Context {
-        player,
-        package,
-        template_shop,
-        topic,
+        save: player.get(&[PARTITION, "template", TEMPLATE, topic]).unwrap_or_default(),
+        private: player.get(&["dnExt", "sandboxV2", topic]).unwrap_or_else(|| json!({})),
+        player, package, template_shop, topic, uid, now,
         data: &content.topics[topic],
         items: &content.items,
         basic: &content.basic[topic],
-        racing: content.racing.get(topic),
-        save,
-        private,
-        initial_completed_lines: None,
-        shop_refreshed: false,
-        uid,
-        now,
+        mode: Expedition {
+            racing: content.racing.get(topic),
+            initial_completed_lines: None,
+            shop_refreshed: false,
+        },
     }
 }
 
@@ -201,27 +190,14 @@ pub fn refresh(
     uid: &str,
     now: i64,
 ) -> Result<()> {
-    set_root_defaults(player)?;
-    if let Some(topics) = content.topics.as_object() {
-        for topic in topics.keys() {
-            if player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
-                continue;
-            }
+    root_defaults(player)?;
+    for (topic, _) in content.topics.object_entries() {
+        if !player.contains(&[PARTITION, "template", TEMPLATE, topic]) {
             let mut ctx = context(player, package, content, None, uid, topic, now);
             if ctx.save.is_null() {
-                world::initial(&mut ctx)?;
-                ctx.player
-                    .set_value(&[PARTITION, "template", TEMPLATE, topic], &ctx.save)?;
-                write_summary(&mut ctx)?;
+                ctx.publish_topic()?;
             }
         }
-    }
-    Ok(())
-}
-
-fn set_root_defaults(player: &mut PlayerState) -> Result<()> {
-    if !player.contains(&[PARTITION, "isClose"]) {
-        player.set_value(&[PARTITION, "isClose"], json!(false))?;
     }
     Ok(())
 }
@@ -237,7 +213,7 @@ pub fn apply(
     request: &Value,
 ) -> Result<Value> {
     let topic = request["topicId"].as_str().context("缺少生息演算主题")?;
-    set_root_defaults(player)?;
+    root_defaults(player)?;
     if matches!(action, Action::ChangeTopic | Action::PinTopic) {
         let key = if action == Action::ChangeTopic {
             "topic"
@@ -249,13 +225,7 @@ pub fn apply(
             "未知的生息演算主题"
         );
         if content.topics.get(topic).is_some() {
-            let mut ctx = context(player, package, content, template_shop, uid, topic, now);
-            if ctx.save.is_null() {
-                world::initial(&mut ctx)?;
-            }
-            ctx.player
-                .set_value(&[PARTITION, "template", TEMPLATE, topic], &ctx.save)?;
-            write_summary(&mut ctx)?;
+            context(player, package, content, template_shop, uid, topic, now).publish_topic()?;
         }
         player.set_value(&[PARTITION, key], Value::from(topic))?;
         return Ok(if action == Action::ChangeTopic {
@@ -269,9 +239,7 @@ pub fn apply(
     let mut ctx = context(player, package, content, template_shop, uid, topic, now);
     let previous = ctx.save.clone();
     let previous_private = ctx.private.clone();
-    if ctx.save.is_null() {
-        world::initial(&mut ctx)?;
-    }
+    ctx.initialize()?;
     use Action::*;
     if matches!(
         action,
@@ -330,29 +298,16 @@ pub fn apply(
     {
         crate::medal_progress::settle_sandbox_v2_medals(ctx.player, package, now, topic)?;
     }
-    if ctx.private != previous_private {
-        ctx.player
-            .set_value(&["dnExt", "sandboxV2", topic], ctx.private)?;
-    }
+    ctx.finish_private("sandboxV2", previous_private)?;
     Ok(response)
 }
 
 fn write_summary(ctx: &mut Context<'_>) -> Result<()> {
     let summary = ["sandboxPerm", "summary", TEMPLATE, ctx.topic];
     let mut value = ctx.player.get(&summary).unwrap_or_else(|| json!({}));
-    value["day"] = json!(
-        ctx.save
-            .pointer("/main/game/day")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-    );
+    value["day"] = json!(ctx.save["main"]["game"]["day"].i64_or_zero());
     value["inChallenge"] = json!(ctx.save["status"]["isChallenge"].as_bool().unwrap_or(false));
-    value["seasonType"] = json!(
-        ctx.save
-            .pointer("/main/map/season/type")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-    );
+    value["seasonType"] = json!(ctx.save["main"]["map"]["season"]["type"].i64_or_zero());
     ctx.player.set_value(&summary, value)?;
     Ok(())
 }

@@ -2,13 +2,9 @@ use dtnext_rules::halfidle::{self, Action, Upgrade};
 use crate::activities::response_field;
 use crate::reply::required_i64;
 
-use super::{persist, random_battle_id, response, ShardError, ShardResult, ShardWorker};
+use super::{persist, random_battle_id, response, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_halfidle(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_HALFIDLE, halfidle::refresh)
-    }
-
     pub(super) fn halfidle_command(
         &mut self,
         uid: &str,

@@ -77,9 +77,7 @@ impl EffectState {
     ) -> RuleResult {
         let season = context.season;
         let choice = &season["effectChoiceInfoDict"][id];
-        if choice["choiceEventId"] != id || choice["choiceType"] != 5 {
-            return Err(RuleError::internal("无效的卫戍协议指令选择事件"));
-        }
+        RuleError::internal_if(choice["choiceEventId"] != id || choice["choiceType"] != 5, "无效的卫戍协议指令选择事件")?;
         let bands = season["bandDataListDict"].as_object().or_internal("卫戍协议缺少随机指令来源")?;
         let current = self
             .resolve_skill(season, context.band_id, context.round, economy)

@@ -10,9 +10,9 @@ use crate::activities::shared::sidestory::stage_cleared as stage_clear;
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 
+pub(in crate::activities) use battle::STAGES;
 pub(crate) use battle::{
-    complete_escort, escort_stage, escort_task, on_public_stage_clear, player_stage_open,
-    retro_stage, stage_open,
+    complete_escort, escort_stage, escort_task, on_public_stage_clear,
 };
 
 pub(crate) const ORIGINAL: &str = "act21side";
@@ -62,10 +62,7 @@ fn retro_available(package: &Package, now: i64) -> bool {
 }
 
 fn retro_unlocked(state: &mut PlayerState) -> bool {
-    let path = ["retro", "block", RETRO, "open"];
-    state
-        .get(&path)
-        .is_some_and(|open| open == true || open == 1)
+    crate::activities::shared::sidestory::archive_unlocked(state, RETRO)
 }
 
 fn context(state: &mut PlayerState, package: &Package, now: i64) -> Option<&'static str> {

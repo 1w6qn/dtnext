@@ -259,13 +259,11 @@ fn fixed_slot(
     } else {
         template
     });
-    if text(&slot, "charId").is_empty()
-        || definition(package, text(&slot, "charId"), text(&slot, "tmplId")).is_none()
-    {
-        return Err(RuleError::internal(
-            "missing AutoChess character definition",
-        ));
-    }
+    RuleError::internal_if(
+        text(&slot, "charId").is_empty()
+            || definition(package, text(&slot, "charId"), text(&slot, "tmplId")).is_none(),
+        "missing AutoChess character definition",
+    )?;
     slot["type"] = json!(if backup {
         BACK_UP
     } else if character.is_some() {
@@ -544,9 +542,7 @@ pub fn assist_candidate(
         } else {
             integer(row, "defaultSkillIndex").unwrap_or(0)
         };
-        if !skill_allowed(package, season, chess_id, &slot, skill) {
-            return Err(RuleError::internal("卫戍协议助战技能配置无效"));
-        }
+        RuleError::internal_if(!skill_allowed(package, season, chess_id, &slot, skill), "卫戍协议助战技能配置无效")?;
         slot["skillIndex"] = json!(skill);
         let equip = text(unit, "currentEquip");
         let modules = current
@@ -884,13 +880,11 @@ fn deploy(
         // DIY destination's generic growth or the borrower's inventory.
         return Ok(());
     }
-    if !skill_allowed(package, season, chess_id, slot, index)
-        || !equip_allowed(package, slot, equip, owned)
-    {
-        return Err(RuleError::bad_request(
-            "unavailable AutoChess skill or equipment",
-        ));
-    }
+    RuleError::reject_if(
+        !skill_allowed(package, season, chess_id, slot, index)
+            || !equip_allowed(package, slot, equip, owned),
+        "unavailable AutoChess skill or equipment",
+    )?;
     slot["skillIndex"] = json!(index);
     slot["currentEquip"] = json!(equip);
     Ok(())

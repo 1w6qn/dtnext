@@ -497,9 +497,7 @@ impl Room {
     ) -> RuleResult<Self> {
         let seed = identity.seed;
         let range = int(args, "matchOpt");
-        if !(0..=1).contains(&range) || text(args, "serverAddress").is_empty() {
-            return Err(RuleError::bad_request("无效的卫戍协议匹配配置"));
-        }
+        RuleError::reject_if(!(0..=1).contains(&range) || text(args, "serverAddress").is_empty(), "无效的卫戍协议匹配配置")?;
         let mut seat = admit(state, package, data, uid, now, args, identity, false)?;
         seat.ready = true;
         seat.search_range = auto_match.then_some(range);
@@ -2250,9 +2248,7 @@ impl Room {
                 {
                     return Ok(current_view(self));
                 }
-                if int(args, "round") != i64::from(self.seats[index].run.round) {
-                    return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
-                }
+                RuleError::reject_if(int(args, "round") != i64::from(self.seats[index].run.round), "卫戍协议联防战报回合不匹配")?;
                 let escaped = help.read_escaped(&args["escaped"])?;
                 if !data.is_legacy() || self.seats[index].run.activity_id == "act2autochess" {
                     help.record_kills(index, &args["killed"], &escaped, &self.seats, !data.is_legacy());

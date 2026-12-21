@@ -8,7 +8,7 @@ use crate::calendar::civil_from_days;
 use crate::grant::grant_rewards;
 use crate::random::splitmix64;
 use crate::shop::ShopTables;
-use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
+use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good, PackPayment};
 use crate::ConfigBlobs;
 
 const FILE_PRODUCTS: &str = "AllProductList.json";
@@ -366,25 +366,18 @@ fn deliver(
     shop_tables: &ShopTables,
     good_id: &str,
 ) -> RuleResult<Option<Vec<GrantedItem>>> {
-    if let Some(_rest) = good_id.strip_prefix(PREFIX_CASH) {
-        let outcome = atomic_purchase(state, |candidate| {
+    let cash = good_id.starts_with(PREFIX_CASH);
+    if !cash && !good_id.starts_with(PREFIX_GP) {
+        return Ok(None);
+    }
+    let outcome = atomic_purchase(state, |candidate| {
+        if cash {
             buy_cash_good(candidate, package, now, shop_tables, good_id, true)
-        })?;
-        if !outcome.accepted {
-            return Ok(None);
+        } else {
+            buy_gp_good(candidate, package, now, shop_tables, good_id, PackPayment::Direct { paid_or_developer: true })
         }
-        return Ok(Some(outcome.items));
-    }
-    if let Some(_rest) = good_id.strip_prefix(PREFIX_GP) {
-        let outcome = atomic_purchase(state, |candidate| {
-            buy_gp_good(candidate, package, now, shop_tables, good_id, true)
-        })?;
-        if !outcome.accepted || outcome.items.is_empty() {
-            return Ok(None);
-        }
-        return Ok(Some(outcome.items));
-    }
-    Ok(None)
+    })?;
+    Ok((outcome.accepted && (cash || !outcome.items.is_empty())).then_some(outcome.items))
 }
 
 pub fn gen_order_id(uid: i64, now: i64) -> String {

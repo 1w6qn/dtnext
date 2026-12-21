@@ -356,11 +356,7 @@ pub fn change_buff(
 ) -> RuleResult {
     let season = playable_season(state, package, Version::V2, activity_id, now)?;
     let mut node = read_season(state, &season);
-    if valid_buffs(&season, &node, buffs).len() != buffs.len() {
-        return Err(RuleError::bad_request(
-            "战备补给未解锁、同组重复或超过装配上限",
-        ));
-    }
+    RuleError::reject_if(valid_buffs(&season, &node, buffs).len() != buffs.len(), "战备补给未解锁、同组重复或超过装配上限")?;
     node["activatedBuff"] = json!(buffs);
     write_season(state, &season, node)
 }
@@ -403,15 +399,13 @@ pub fn set_defend(
     } else {
         let excluded = excluded_chars(state, &season, &node, Some(stage_id));
         let mut seen = BTreeSet::new();
-        if slots.len() > info.limit
-            || slots
-                .iter()
-                .any(|(id, _)| excluded.contains(id) || !seen.insert(id))
-        {
-            return Err(RuleError::bad_request(
-                "驻防编队人数超限或干员已在其他控制点驻防",
-            ));
-        }
+        RuleError::reject_if(
+            slots.len() > info.limit
+                || slots
+                    .iter()
+                    .any(|(id, _)| excluded.contains(id) || !seen.insert(id)),
+            "驻防编队人数超限或干员已在其他控制点驻防",
+        )?;
         let slots: Vec<_> = slots.into_iter().map(|(_, slot)| slot).collect();
         if slots != slots_at(&season, &node, stage_id) {
             if !stage_open(
@@ -465,23 +459,17 @@ pub fn start_battle(
         .filter_map(|slot| slot["currentTmpl"].as_str())
         .filter(|id| !id.is_empty())
     {
-        if !dtnext_rules_core::character::template_unlocked(state, package, tmpl) {
-            return Err(RuleError::bad_request("出战干员形态未解锁"));
-        }
+        RuleError::reject_if(!dtnext_rules_core::character::template_unlocked(state, package, tmpl), "出战干员形态未解锁")?;
     }
     let assist_char = squad::assist_snapshot(request.assist, &squad, &excluded)?;
-    if request.mode == BattleMode::Defense && !assist_char.is_null() {
-        return Err(RuleError::bad_request("特别战线不能使用助战"));
-    }
+    RuleError::reject_if(request.mode == BattleMode::Defense && !assist_char.is_null(), "特别战线不能使用助战")?;
     let buffs = if request.mode == BattleMode::Offense && season.buff_available_in(request.stage_id)
     {
         equipped_buffs(&season, &node)
     } else {
         Vec::new()
     };
-    if slots.len() + usize::from(!assist_char.is_null()) == 0 {
-        return Err(RuleError::bad_request("矢量突破编队至少需要一名干员"));
-    }
+    RuleError::reject_if(slots.len() + usize::from(!assist_char.is_null()) == 0, "矢量突破编队至少需要一名干员")?;
     let battle = Battle {
         mode: request.mode,
         activity_id: season.id.to_owned(),
@@ -677,12 +665,7 @@ pub fn finish_battle(
     if now < battle.started_at || now > season.reward_end {
         return Ok(outcome);
     }
-    if battle_data
-        .get("isCheat")
-        .is_some_and(|flag| stat_number(Some(flag)) != 0)
-    {
-        return Err(RuleError::bad_request("矢量突破战报校验失败"));
-    }
+    RuleError::reject_if(battle_data.get("isCheat").is_some_and(|flag| stat_number(Some(flag)) != 0), "矢量突破战报校验失败")?;
     let mut report = decrypt_battle_data(data, battle.login_time)
         .map_err(|_| RuleError::bad_request("矢量突破战报解密失败"))?;
     let (battle_id, rank, _) = report_fields(&report);

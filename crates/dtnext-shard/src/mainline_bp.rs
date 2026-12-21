@@ -1,18 +1,9 @@
 use crate::player_ops::activity::MainlineBpClaim;
 use dtnext_rules::mainline_bp::{self, Claim};
 
-use super::{
-    ShardError, ShardResult, ShardWorker, persist,
-    response,
-};
+use super::{ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
-    pub(super) fn refresh_mainline_bp(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_MAINLINE_BP, mainline_bp::needs_refresh, mainline_bp::refresh,
-        )
-    }
-
     pub(super) fn claim_mainline_bp(
         &mut self,
         uid: &str,

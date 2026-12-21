@@ -80,11 +80,9 @@ pub(in crate::rlv2) fn event_battle(choice: &str, now: i64, event_index: &str) -
 }
 
 fn clear(outer: &Value, ending: &str) -> bool {
-    let recorded = outer.pointer("/record/bandCnt").and_then(Value::as_object)
-        .into_iter().flat_map(Map::values)
+    let recorded = outer["record"]["bandCnt"].object_values()
         .any(|row| row[ending].i64_or_zero() > 0);
-    let archived = outer.pointer("/record/history").and_then(Value::as_array)
-        .into_iter().flatten()
+    let archived = outer["record"]["history"].array_items()
         .any(|row| row["ending"].as_str() == Some(ending)
             && row["result"].as_i64() == Some(1) && row["mode"].as_str() != Some("EASY"));
     recorded || archived
@@ -102,13 +100,13 @@ pub(in crate::rlv2) fn scene(
         return Ok(None);
     }
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
-    let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
+    let grade = current["game"]["equivalentGrade"].i64_or_zero();
     let doll = has_relic(current, DOLL);
     let scissors = has_relic(current, SCISSORS);
     let scarf = has_relic(current, SCARF);
     let actor = has_relic(current, ACTOR);
     let dance = has_relic(current, DANCE);
-    let challenge = current.pointer("/game/mode").and_then(Value::as_str) == Some("CHALLENGE");
+    let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let eligible = [
         ("scene_side1_enter", zone <= 4 && !doll && (challenge || clear(&outer, ENDINGS[0])), 2),
         ("scene_side2_enter", doll && !scissors, 2),
@@ -132,7 +130,7 @@ pub(in crate::rlv2) fn scene(
     if candidates.is_empty() {
         return Ok(None);
     }
-    let start = current.pointer("/game/start").and_then(Value::as_i64).unwrap_or(0);
+    let start = current["game"]["start"].i64_or_zero();
     let mut rng = SeededRng::new(seed(start, THEME, &format!("route|{zone}|{node_index}")));
     let pick = rng_below(&mut rng, candidates.len() + 5);
     let Some(&id) = candidates.get(pick) else {
@@ -143,7 +141,7 @@ pub(in crate::rlv2) fn scene(
 }
 
 pub(in crate::rlv2) fn set_floor_boss(current: &Value, generated: &mut Value, zone: i64) {
-    if zone == 5 && current.pointer("/game/predefined").and_then(Value::as_str)
+    if zone == 5 && current["game"]["predefined"].as_str()
         == Some("rogue_1_challenge_11")
     {
         return;
@@ -289,7 +287,7 @@ fn unlock_bands(
         Ok(new)
     };
     let reached_4 = current.pointer("/map/zones/4").is_some();
-    let hp = brief.pointer("/endProperty/hp").and_then(Value::as_i64).unwrap_or(0);
+    let hp = brief["endProperty"]["hp"].i64_or_zero();
     let profession = |id: &str| record["cntRecruitProfession"][id].i64_or_zero();
     let count = record["cntRecruitChar"].i64_or_zero();
     for (id, unlocked) in [

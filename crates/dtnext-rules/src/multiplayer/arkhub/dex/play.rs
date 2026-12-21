@@ -132,9 +132,7 @@ pub(super) fn use_item(
         }
         let spawn_id = super::id(&args["spawnId"])?;
         let expires_at = integer(args, "expiresAt")?;
-        if spawn_id == 0 || spawn_id > MAX_JSON_ID || expires_at <= now {
-            return Err(RuleError::internal("信息素生成编号或有效期无效"));
-        }
+        RuleError::internal_if(spawn_id == 0 || spawn_id > MAX_JSON_ID || expires_at <= now, "信息素生成编号或有效期无效")?;
         let encounter = create_encounter(dex, content, args, now, uid, Some(effect))?;
         let Some(encounter) = encounter else {
             return Ok(json!({"code": 608}));
@@ -532,9 +530,7 @@ pub(super) fn preset_exchange(
     if wanting == 0 && giving == 0 {
         dex.trade = None;
     } else {
-        if int_value(content.module, "CreatureData", wanting).is_none() {
-            return Err(RuleError::bad_request("想交换的奇象种类不存在"));
-        }
+        RuleError::reject_if(int_value(content.module, "CreatureData", wanting).is_none(), "想交换的奇象种类不存在")?;
         if !dex.creatures.contains_key(&giving) {
             return Err(missing_creature(giving));
         }

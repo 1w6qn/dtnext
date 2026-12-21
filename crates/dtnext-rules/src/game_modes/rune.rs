@@ -235,11 +235,7 @@ impl Tables {
                 .ok_or_else(|| {
                     RuleError::bad_request("未知归档合约；须使用目录中的 archive: 别名")
                 })?;
-            if day < rune.unlock_day || !rune.days.contains(&day) {
-                return Err(RuleError::bad_request(
-                    "所选归档合约尚未解锁或不在当日组合中",
-                ));
-            }
+            RuleError::reject_if(day < rune.unlock_day || !rune.days.contains(&day), "所选归档合约尚未解锁或不在当日组合中")?;
             RuleError::reject_if(!groups.insert(rune.group.as_str()), "不能同时选择互斥的归档合约")?;
             score = score
                 .checked_add(rune.score).or_internal("归档合约分值溢出")?;
@@ -298,18 +294,12 @@ pub fn battle_start(
         .stage_id
         .filter(|stage_id| !stage_id.is_empty()).or_bad_request("初代危机合约归档开局缺少 stageId")?;
     RuleError::internal_if(battle_id.is_empty(), "初代危机合约归档开局未分配 battleId")?;
-    if request.is_replay || request.use_practice_ticket {
-        return Err(RuleError::bad_request(
-            "初代危机合约归档不支持回放或消耗演习券",
-        ));
-    }
-    if (!request.squad.is_object() && !request.squad.is_null())
-        || (!request.assist_friend.is_object() && !request.assist_friend.is_null())
-    {
-        return Err(RuleError::bad_request(
-            "初代危机合约归档编队或助战字段形状非法",
-        ));
-    }
+    RuleError::reject_if(request.is_replay || request.use_practice_ticket, "初代危机合约归档不支持回放或消耗演习券")?;
+    RuleError::reject_if(
+        (!request.squad.is_object() && !request.squad.is_null())
+            || (!request.assist_friend.is_object() && !request.assist_friend.is_null()),
+        "初代危机合约归档编队或助战字段形状非法",
+    )?;
     let selection = tables.selection(day, stage_id, request.runes)?;
     let period = tables.period(day, stage_id)?;
     let mut root = archive_root(state)?;

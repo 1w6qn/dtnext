@@ -185,9 +185,7 @@ fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<i64> {
         return Ok(rule.threshold);
     }
     let text = rule_text(tables, pool)?;
-    if !text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次") {
-        return Err(RuleError::internal("卡池缺少可核验的定向选调条款"));
-    }
+    RuleError::internal_if(!text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次"), "卡池缺少可核验的定向选调条款")?;
     number_between(&text, "连续", "次没有获得本期出率上升的六星干员")
         .or_internal("卡池缺少可核验的定向选调门槛")
 }

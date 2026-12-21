@@ -6,38 +6,21 @@ use dtnext_shard::player_ops::arkodc::ArkOdcCommand;
 crate::bindings::player_commands! {
     ark_odc_battle_start(request::ArkOdcBattleStartRequest =>
         ArkOdcCommand::BattleStart { group_id, topic_id, stage_id });
-}
-
-pub(crate) async fn ark_odc_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::ArkOdcBattleFinishRequest,
-) -> PlayerResponse {
-    if !req.battle_data.is_object() {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(ArkOdcCommand::BattleFinish {
-            data: req.data,
-            battle_data: req.battle_data,
-            operation_id: req.operation_id.unwrap_or_default(),
-            actor_id: req.actor_id.unwrap_or_default(),
-        })
-        .await
-}
-
-pub(crate) async fn ark_odc_save_position(
-    ctx: PostContext<'_>,
-    req: request::ArkOdcTaskSavePositionRequest,
-) -> PlayerResponse {
-    let (Some(x), Some(y), Some(z)) = (req.x.as_f64(), req.y.as_f64(), req.z.as_f64()) else {
-        return bad_request();
+    ark_odc_battle_finish(req: request::ArkOdcBattleFinishRequest) prepare {
+        if !req.battle_data.is_object() {
+            return bad_request();
+        }
+    } => ArkOdcCommand::BattleFinish {
+        data: req.data,
+        battle_data: req.battle_data,
+        operation_id: req.operation_id.unwrap_or_default(),
+        actor_id: req.actor_id.unwrap_or_default(),
     };
-    ctx.player()
-        .execute(ArkOdcCommand::SavePosition { group_id: req.group_id, topic_id: req.topic_id, x, y, z })
-        .await
-}
-
-crate::bindings::player_commands! {
+    ark_odc_save_position(req: request::ArkOdcTaskSavePositionRequest) prepare {
+        let (Some(x), Some(y), Some(z)) = (req.x.as_f64(), req.y.as_f64(), req.z.as_f64()) else {
+            return bad_request();
+        };
+    } => ArkOdcCommand::SavePosition { group_id: req.group_id, topic_id: req.topic_id, x, y, z };
     ark_odc_trigger_interaction(req: request::ArkOdcTriggerActionRequest) =>
         ArkOdcCommand::TriggerInteraction {
             group_id: req.group_id,

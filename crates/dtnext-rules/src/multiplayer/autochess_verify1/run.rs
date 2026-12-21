@@ -511,9 +511,7 @@ impl Run {
         if self.round_started_ts.is_some() {
             return Ok(json!({"result":0,"battleId":battle_id,"message":{}}));
         }
-        if self.phase != SHOP || !self.table["recruitCard"].is_null() {
-            return Err(RuleError::bad_request("当前阶段不能开始卫戍回合"));
-        }
+        RuleError::reject_if(self.phase != SHOP || !self.table["recruitCard"].is_null(), "当前阶段不能开始卫戍回合")?;
         self.update_board(args.get("gameInfo"))?;
         let raw = args["dispatchCharChess"].as_array().or_bad_request("缺少卫戍上场阵容")?;
         let mut dispatch = Vec::with_capacity(raw.len());
@@ -553,9 +551,7 @@ impl Run {
             .pending
             .as_ref().or_bad_request("卫戍战斗尚未开始")?;
         let report = decrypt(data, pending, login_time, now)?;
-        if !valid_signature(&report["battleData"]["isCheat"], &pending.id) {
-            return Err(RuleError::bad_request("卫戍回合战报签名不匹配"));
-        }
+        RuleError::reject_if(!valid_signature(&report["battleData"]["isCheat"], &pending.id), "卫戍回合战报签名不匹配")?;
         let digest = report_digest(&report);
         if let Some(receipt) = &self.last_finish {
             if receipt.digest == digest {
@@ -689,9 +685,7 @@ pub(super) fn settle(
         }
         return Err(RuleError::bad_request("没有待结算的卫戍模拟"));
     };
-    if run.phase != TO_SETTLE && quit == 0 && content.playing(package, now) {
-        return Err(RuleError::bad_request("卫戍模拟尚未结束"));
-    }
+    RuleError::reject_if(run.phase != TO_SETTLE && quit == 0 && content.playing(package, now), "卫戍模拟尚未结束")?;
     let complete = if run.cleared() {
         1
     } else if run.hp == 0 && run.phase == TO_SETTLE {

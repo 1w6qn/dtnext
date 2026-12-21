@@ -20,8 +20,7 @@ player_operation! { |uid, now|
                 &mut player.player, package, now, slot_id, rand::random(),
             )?;
             operation_info!(worker, slot_id, tags = tags.len(), "cancelNormalGacha");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::cancel_normal_gacha_body(0, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::cancel_normal_gacha_body(0, delta)))
         });
     RecruitBuySlot { slot_id: i64 } [Ordinary] =>
         commit_user_request_checked(OP_RECRUIT_BUY_SLOT, |player, package| {
@@ -43,8 +42,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(OP_RECRUIT_BOOST, |player, package| {
             dtnext_rules::boost_normal_gacha(&mut player.player, package, now, slot_id)?;
             operation_info!(worker, slot_id, "boostNormalGacha");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::boost_normal_gacha_body(0, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::boost_normal_gacha_body(0, delta)))
         });
     RecruitFinish { slot_id: i64 } [Ordinary] =>
         commit_event_request(OP_RECRUIT_FINISH, |player, package| {
@@ -61,10 +59,7 @@ player_operation! { |uid, now|
             let char_get = serde_json::to_vec(&outcome.char_get)?;
             let medals = crate::activities::push::medal_finish(&outcome.finished_medals);
             let push_message = serde_json::to_vec(medals.as_slice())?;
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::finish_normal_gacha_body(
-                0, &char_get, &push_message, part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| response::finish_normal_gacha_body(0, &char_get, &push_message, delta)))
         });
     RecruitRefreshTags { slot_id: i64 } [Ordinary] =>
         commit_user_request_checked(OP_RECRUIT_REFRESH_TAGS, |player, package| {
@@ -80,10 +75,7 @@ player_operation! { |uid, now|
                 .to_string()
             });
             operation_info!(worker, slot_id, consumed = outcome.stock.is_some(), "refreshTags");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::refresh_tags_body(
-                push.as_deref().map(str::as_bytes), part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| response::refresh_tags_body(push.as_deref().map(str::as_bytes), delta)))
         });
 }
 

@@ -121,10 +121,7 @@ pub(in crate::rlv2) fn perfect_battle(
     game: &Value,
     player: &mut Value,
 ) {
-    let hp = player
-        .pointer("/property/hp/current")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let hp = player["property"]["hp"]["current"].i64_or_zero();
     let heal_threshold = [(40, 3), (23, 2), (16, 1)]
         .into_iter()
         .find_map(|(node, threshold)| unlocked(state, node).then_some(threshold))
@@ -422,10 +419,7 @@ pub(crate) fn settle(
         ext_set(state, &["rlv2", "progress", THEME, "played"], json!(1))?;
     }
     common::record_won_stages(state, outer);
-    let zone = current
-        .pointer("/player/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero();
     if zone > 3 || success {
         unlock_band(outer, "rogue_3_band_2");
     }
@@ -451,10 +445,7 @@ pub(crate) fn settle(
             *best = json!(best.as_i64().unwrap_or(0).max(grade));
         }
         ext_set(state, &["rlv2", "progress", THEME, "lastClear"], json!(now))?;
-        let hp = brief
-            .pointer("/endProperty/hp")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let hp = brief["endProperty"]["hp"].i64_or_zero();
         progress_band(outer, "rogue_3_band_4", hp, 11, false);
         let chars = current["troop"]["chars"].as_object();
         progress_band(

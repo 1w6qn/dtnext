@@ -46,9 +46,7 @@ pub(crate) fn update_act13d5_mission(
     meta: &MissionDef,
     battle: Option<&BattleMissionCtx>,
 ) -> RuleResult<bool> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
+    if !mission_active(state, pkg, meta) {
         return Ok(false);
     }
     let saved = saved_value(state, meta);

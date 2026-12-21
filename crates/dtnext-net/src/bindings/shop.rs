@@ -39,19 +39,14 @@ fn with_result(
 
 macro_rules! store_good {
     ($binding:ident, $request:ident, $kind:ident, $op:ident, $body:ident) => {
-        pub(crate) async fn $binding(
-            ctx: PostContext<'_>,
-            request: request::$request,
-        ) -> PlayerResponse {
-            let command = ShopPurchase::Store {
-                kind: ShopListKind::$kind,
-                good_id: request.good_id,
-                count: request.count,
-            };
-            let update = PlayerUpdate::shop(shard::$op, |outcome, delta| {
+        crate::bindings::player_commands! {
+            $binding(req: request::$request) => PlayerUpdate::shop(shard::$op, |outcome, delta| {
                 with_result(outcome, delta, response::$body)
+            }).bind(ShopPurchase::Store {
+                kind: ShopListKind::$kind,
+                good_id: req.good_id,
+                count: req.count,
             });
-            ctx.player().update(update, command).await
         }
     };
 }
@@ -65,94 +60,48 @@ store_good!(buy_low_good, BuyLowGoodRequest, Low, OP_SHOP_BUY_LOW_GOOD, shop_buy
 store_good!(buy_rep_good, BuyREPGoodRequest, Rep, OP_SHOP_BUY_REP_GOOD, shop_buy_rep_good_body);
 store_good!(buy_social_good, BuySocialGoodRequest, Social, OP_SHOP_BUY_SOCIAL_GOOD, shop_buy_social_good_body);
 
-pub(crate) async fn buy_furni_good(
-    ctx: PostContext<'_>,
-    request: request::BuildingBuyFurnitureGoodRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::FurniGood {
-        good_id: request.good_id,
-        buy_count: request.buy_count,
-        cost_type: request.cost_type,
-    };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GOOD, |outcome, delta| {
-        with_result(outcome, delta, response::shop_buy_furni_good_body)
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_furni_group(
-    ctx: PostContext<'_>,
-    request: request::BuyFurnGroupRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::FurniGroup {
-        group_id: request.group_id,
-        goods: request.goods,
-        cost_type: request.cost_type,
-    };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GROUP, |outcome, delta| {
-        with_result(outcome, delta, response::shop_buy_furni_group_body)
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_skin_good(
-    ctx: PostContext<'_>,
-    request: request::BuySkinGoodRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::Skin { good_id: request.good_id };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_SKIN_GOOD, |_, delta| {
-        Ok(response::shop_buy_skin_good_body(delta))
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_gacha_skin_good(
-    ctx: PostContext<'_>,
-    request: request::BuyBlindboxRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::GachaSkin { good_id: request.good_id };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_GACHA_SKIN_GOOD, |outcome, delta| {
-        Ok(response::shop_buy_gacha_skin_good_body(
-            &to_vec(&outcome.skin_id)?,
-            &items_json(&outcome.items)?,
-            delta,
-        ))
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_cash_good(
-    ctx: PostContext<'_>,
-    request: request::BuyCashGoodRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::Cash { good_id: request.good_id };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_CASH_GOOD, |outcome, delta| {
-        Ok(response::shop_buy_cash_good_body(&items_json(&outcome.items)?, delta))
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_gp_good(
-    ctx: PostContext<'_>,
-    request: request::BuyGPGoodRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::Gp { good_id: request.good_id };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD, |outcome, delta| {
-        Ok(response::shop_buy_gp_good_body(&items_json(&outcome.items)?, delta))
-    });
-    ctx.player().update(update, command).await
-}
-
-pub(crate) async fn buy_gp_good_with_ticket(
-    ctx: PostContext<'_>,
-    request: request::BuyGpGoodWithTicketRequest,
-) -> PlayerResponse {
-    let command = ShopPurchase::GpWithTicket {
-        good_id: request.good_id,
-        ticket_id: request.ticket_id,
-    };
-    let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD_WITH_TICKET, |outcome, delta| {
-        with_result(outcome, delta, response::shop_buy_gp_good_with_ticket_body)
-    });
-    ctx.player().update(update, command).await
+crate::bindings::player_commands! {
+    buy_furni_good(request: request::BuildingBuyFurnitureGoodRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GOOD, |outcome, delta| {
+            with_result(outcome, delta, response::shop_buy_furni_good_body)
+        }).bind(ShopPurchase::FurniGood {
+            good_id: request.good_id,
+            buy_count: request.buy_count,
+            cost_type: request.cost_type,
+        });
+    buy_furni_group(request: request::BuyFurnGroupRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GROUP, |outcome, delta| {
+            with_result(outcome, delta, response::shop_buy_furni_group_body)
+        }).bind(ShopPurchase::FurniGroup {
+            group_id: request.group_id,
+            goods: request.goods,
+            cost_type: request.cost_type,
+        });
+    buy_skin_good(request: request::BuySkinGoodRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_SKIN_GOOD, |_, delta| {
+            Ok(response::shop_buy_skin_good_body(delta))
+        }).bind(ShopPurchase::Skin { good_id: request.good_id });
+    buy_gacha_skin_good(request: request::BuyBlindboxRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_GACHA_SKIN_GOOD, |outcome, delta| {
+            Ok(response::shop_buy_gacha_skin_good_body(
+                &to_vec(&outcome.skin_id)?,
+                &items_json(&outcome.items)?,
+                delta,
+            ))
+        }).bind(ShopPurchase::GachaSkin { good_id: request.good_id });
+    buy_cash_good(request: request::BuyCashGoodRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_CASH_GOOD, |outcome, delta| {
+            Ok(response::shop_buy_cash_good_body(&items_json(&outcome.items)?, delta))
+        }).bind(ShopPurchase::Cash { good_id: request.good_id });
+    buy_gp_good(request: request::BuyGPGoodRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD, |outcome, delta| {
+            Ok(response::shop_buy_gp_good_body(&items_json(&outcome.items)?, delta))
+        }).bind(ShopPurchase::Gp { good_id: request.good_id });
+    buy_gp_good_with_ticket(request: request::BuyGpGoodWithTicketRequest) =>
+        PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD_WITH_TICKET, |outcome, delta| {
+            with_result(outcome, delta, response::shop_buy_gp_good_with_ticket_body)
+        }).bind(ShopPurchase::GpWithTicket {
+            good_id: request.good_id,
+            ticket_id: request.ticket_id,
+        });
 }

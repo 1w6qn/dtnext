@@ -239,14 +239,14 @@ pub(in crate::rlv2) fn prepare_run(
             .collect::<Result<Vec<_>, _>>()?;
         events.push(pending_event(
             "GAME_INIT_MODE_RELIC",
-            1,
+            0,
             json!({"initModeRelic":{"items":relics}}),
         ));
     }
     if mode == INTERVIEW {
         let char_id = monthly_character(pkg, detail, &id, now).or_internal("缺少探索者档案访谈对象")?;
         let character = interview_character(pkg, char_id)?;
-        events.push(pending_event("GAME_INIT_TEAM",1,json!({"initTeam":{
+        events.push(pending_event("GAME_INIT_TEAM",0,json!({"initTeam":{
             "team":id,"chars":[{"charId":char_id,"tmplId":null,"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
         }})));
         ext_set(state, INTERVIEW_CHAR, character)?;
@@ -260,28 +260,13 @@ pub(in crate::rlv2) fn prepare_run(
         match event["type"].as_str() {
             Some("GAME_INIT_GIFT" | "GAME_INIT_SUPPORT") => continue,
             Some("GAME_INIT_RELIC") => {
-                event["content"]["initRelic"]["items"] = Value::Object(
-                    bands
-                        .iter()
-                        .enumerate()
-                        .map(|(index, band)| (index.to_string(), json!({"id":band,"count":1})))
-                        .collect(),
-                );
+                event["content"]["initRelic"]["items"] = band_options(bands.iter().cloned());
             }
             _ => {}
         }
         events.push(event);
     }
-    let total = events.len();
-    for (index, event) in events.iter_mut().enumerate() {
-        event["index"] = json!(format!("e_{index}"));
-        if let Some(body) = event["content"]
-            .as_object_mut()
-            .and_then(|body| body.values_mut().next())
-        {
-            body["step"] = json!([index + 1, total]);
-        }
-    }
+    super::super::opening::number_steps(&mut events, false);
     *pending = events;
     current["game"]["outer"] = json!({"support":false});
     if mode == INVESTIGATION {
@@ -436,7 +421,7 @@ pub(in crate::rlv2) fn retreat(
                 .unwrap_or(Value::Null);
         }
     }
-    state.set_value(&["rlv2", "current", "player"], &*player)?;
+    state.save_part("player", &*player)?;
     ext_remove(state, &["rlv2", "battle"])?;
     Ok(true)
 }
@@ -535,8 +520,7 @@ pub(in crate::rlv2) fn record_battle(
     if outcome.interrupt {
         return;
     }
-    let game = state
-        .get(&["rlv2", "current", "game"])
+    let game = state.run_part("game")
         .unwrap_or(Value::Null);
     if game["theme"].as_str() != Some(THEME) {
         return;

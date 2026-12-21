@@ -1,20 +1,17 @@
-use crate::player_ops::side_story::Act24SideCommand;
+use super::Act24SideCommand;
 use dtnext_rules::act24side;
 
-use crate::{persist, response, ShardError, ShardResult, ShardWorker};
+use crate::{persist, response, ShardError, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act24side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_activity_refresh(uid, now, persist::OP_ACT24SIDE, act24side::refresh)
     }
+}
 
-    pub(crate) fn act24side_command(
-        &mut self,
-        uid: &str,
-        now: i64,
-        id: &str,
-        command: Act24SideCommand,
-    ) -> ShardResult {
+player_operation! {
+    Act24Side { activity_id: String, command: Act24SideCommand } [Ordinary] |worker, uid, now| {
+        let id = activity_id.as_str();
         let command = match command {
             Act24SideCommand::BattleStart {
                 stage_id,
@@ -25,7 +22,7 @@ impl ShardWorker {
                 provider_is_friend,
                 is_replay,
             } => {
-                return self.quest_battle_start(
+                return worker.quest_battle_start(
                     uid,
                     now,
                     Some(&stage_id),
@@ -44,7 +41,7 @@ impl ShardWorker {
                 )
             }
             Act24SideCommand::BattleFinish { data, battle_data } => {
-                return self.quest_battle_finish(
+                return worker.quest_battle_finish(
                     uid,
                     now,
                     data.as_deref(),
@@ -56,7 +53,7 @@ impl ShardWorker {
             }
             command => command,
         };
-        self.commit_package_request(uid, now, persist::OP_ACT24SIDE, "狩猎活动内容包不可用", |player, package| {
+        worker.commit_package_request(uid, now, persist::OP_ACT24SIDE, "狩猎活动内容包不可用", |player, package| {
             let state = &mut player.player;
             let body = match command {
                 Act24SideCommand::Eat { meal } => {

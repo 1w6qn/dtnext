@@ -79,6 +79,24 @@ pub(crate) use stage_clear::StageMissionActivity;
 pub(crate) use act13d5::{refresh_act13d5_missions, update_act13d5_mission, update_act13d5_missions};
 use deepsea::activity_stage_condition;
 
+fn unlocked_missions(state: &mut PlayerState, pkg: &Package, edition: &str) -> Vec<MissionDef> {
+    activity_missions(pkg, edition)
+        .filter(|(group, _)| group_unlocked(state, group))
+        .map(|(_, missions)| missions)
+        .unwrap_or_default()
+}
+
+fn mission_active(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
+    state_of(state, &meta.ty, &meta.id) != MISSION_STATE_CLAIMED && conditions_met(state, pkg, meta)
+}
+
+fn stage_completions(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    param_at(meta, 1)
+        .split('^')
+        .filter_map(|stage| stage_cleared(state, stage).then(|| stage_complete_times(state, stage).max(0)))
+        .fold(0, i64::saturating_add)
+}
+
 fn stage_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     dtnext_rules_core::mission::counter_or_stage_progress(state, meta).unwrap_or(-1)
 }

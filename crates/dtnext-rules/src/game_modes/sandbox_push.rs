@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use dtnext_rules_core::prelude::*;
 
-fn number(v: &Value) -> i64 {
-    v.i64_or_zero()
-}
+use super::sandbox::number;
+
 fn flag(v: &Value) -> bool {
     v.as_bool().unwrap_or_else(|| number(v) > 0)
 }
@@ -168,8 +167,7 @@ pub(super) fn v2(
 
     let old = by_quest(before);
     let new = by_quest(after);
-    let completed = ctx
-        .initial_completed_lines
+    let completed = ctx.mode.initial_completed_lines
         .unwrap_or(&before["quest"]["complete"]);
     each(
         &mut out,
@@ -301,7 +299,7 @@ pub(super) fn v2(
             track2(&mut out, code, &[]);
         }
     }
-    if ctx.shop_refreshed && rows(&after["shop"]["slots"]).any(|row| row["price"].is_number()) {
+    if ctx.mode.shop_refreshed && rows(&after["shop"]["slots"]).any(|row| row["price"].is_number()) {
         track2(&mut out, 3, &[]);
     }
     if flag(&before["supply"]["unlock"])

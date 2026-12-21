@@ -10,9 +10,7 @@ pub(super) fn selection(detail: &Value, record: &Value, slots: &[String]) -> Rul
         let node = nodes.get(slot).or_bad_request("危机合约 V2 指标不属于本地图")?;
         RuleError::reject_if(json_str(node, "nodeType") != "NORMAL", "危机合约 V2 节点不可选")?;
         let rune_id = json_str(node, "runeId");
-        if rune_id.is_empty() || detail["runeDataMap"].get(rune_id).is_none() {
-            return Err(RuleError::bad_request("危机合约 V2 指标定义缺失"));
-        }
+        RuleError::reject_if(rune_id.is_empty() || detail["runeDataMap"].get(rune_id).is_none(), "危机合约 V2 指标定义缺失")?;
         let group = json_str(node, "mutualExclusionGroup");
         RuleError::reject_if(!group.is_empty() && !groups.insert(group), "危机合约 V2 指标互斥")?;
         if detail["dailyRuneUnlcokDataMap"].get(slot).is_some()

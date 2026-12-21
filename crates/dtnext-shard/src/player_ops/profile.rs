@@ -1,4 +1,4 @@
-use crate::{persist, ShardError, ShardReply};
+use crate::{persist, ShardError};
 use dtnext_contract::response;
 use dtnext_rules as rules;
 
@@ -24,15 +24,13 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_CHANGE_RESUME, |player, _| {
             rules::change_resume(&mut player.player, &resume)?;
             operation_info!("player::account", "changeResume");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::change_resume_body(0, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::change_resume_body(0, delta)))
         });
     BindNickName { nick_name: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_BIND_NICK_NAME, |player, _| {
             let result = rules::bind_nick_name(&mut player.player, &nick_name)?;
             operation_info!("player::account", result, "bindNickName");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::bind_nick_name_body(result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::bind_nick_name_body(result, delta)))
         });
     UseRenameCard { item_id: String, inst_id: Option<i64>, nick_name: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_USE_RENAME_CARD, |player, package| {
@@ -47,8 +45,7 @@ player_operation! { |uid, now|
                 &nick_name,
             )?;
             operation_info!("player::account", item_id, result = outcome.result, "useRenameCard");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::use_rename_card_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::use_rename_card_body(outcome.result, delta)))
         });
     SetHomeTheme { theme_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_SET_HOME_THEME, |player, package| {
@@ -91,8 +88,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_NPC_AUDIO_CHANGE_LAN, |player, package| {
             let outcome = rules::npc_audio_change_lan(&mut player.player, package, &char_id, &voice_lan)?;
             operation_info!("player::account", char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::npc_audio_change_lan_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::npc_audio_change_lan_body(outcome.result, delta)))
         });
     CharRotationSetPresetRandom { enabled: bool, preset_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_CHAR_ROTATION_SET_PRESET_RANDOM, |player, package| {
@@ -109,9 +105,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_CHAR_ROTATION_CREATE_PRESET, |player, package| {
             let inst_id = rules::create_preset(&mut player.player, package)?;
             operation_info!("player::account", inst_id = %inst_id, "charRotationCreatePreset");
-            let part = player.take_delta_part();
-            let inst_bytes = serde_json::to_vec(&inst_id)?;
-            Ok(ShardReply::plain(response::char_rotation_create_preset_body(&inst_bytes, part.as_bytes())))
+            player.json_delta_reply(&inst_id, response::char_rotation_create_preset_body)
         });
     CharRotationDeletePreset { preset_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_CHAR_ROTATION_DELETE_PRESET, |player, _| {
@@ -123,8 +117,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_CHAR_ROTATION_UPDATE_PRESET, |player, package| {
             let outcome = rules::update_preset(&mut player.player, package, &preset_id, flag, &data)?;
             operation_info!("player::account", inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::char_rotation_update_preset_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::char_rotation_update_preset_body(outcome.result, delta)))
         });
     EditNameCard { flag: i64, content: serde_json::Value } [Ordinary] =>
         commit_user_request_checked(persist::OP_EDIT_NAME_CARD, |player, package| {

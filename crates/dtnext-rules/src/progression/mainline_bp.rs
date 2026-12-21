@@ -461,12 +461,10 @@ fn grant(
     content: &Content,
     rewards: &[RewardBundle],
 ) -> RuleResult<Vec<GrantedItem>> {
-    if rewards
-        .iter()
-        .any(|row| row.id.is_empty() || row.count <= 0 || row.item_type == "NONE")
-    {
-        return Err(RuleError::internal("战备支援奖励配置无效"));
-    }
+    RuleError::internal_if(
+        rewards.iter().any(|row| row.id.is_empty() || row.count <= 0 || row.item_type == "NONE"),
+        "战备支援奖励配置无效",
+    )?;
     let items: Vec<_> = rewards
         .iter()
         .filter(|row| row.id != TOKEN)
@@ -539,13 +537,10 @@ fn collect_honor_rewards(
         return Ok(());
     }
     RuleError::reject_if(count < 0, "战备支援荣耀奖励数量无效")?;
-    if cycle.is_empty()
-        || cycle
-            .iter()
-            .any(|row| row.token_num <= 0 || row.reward.is_empty())
-    {
-        return Err(RuleError::internal("战备支援荣耀奖励周期无效"));
-    }
+    RuleError::internal_if(
+        cycle.is_empty() || cycle.iter().any(|row| row.token_num <= 0 || row.reward.is_empty()),
+        "战备支援荣耀奖励周期无效",
+    )?;
     let cycle_len = cycle.len() as i64;
     let start = state.get_i64_or_zero(&path("nextRewardIndex"))
         .rem_euclid(cycle_len);

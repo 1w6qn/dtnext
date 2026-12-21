@@ -672,7 +672,7 @@ fn apply_entry_buffs(
     zone: &mut Value,
     rng: &mut SeededRng,
 ) -> RuleResult<i64> {
-    let relics: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
+    let relics: BTreeSet<_> = current["inventory"]["relic"].as_object()
         .into_iter().flat_map(|all| all.values())
         .filter_map(|relic| relic["id"].as_str()).collect();
     let mut ap = 0_i64;
@@ -717,7 +717,7 @@ pub(in crate::rlv2) fn enter(
     choice: &str,
     now: i64,
 ) -> RuleResult {
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_5") {
+    if current["game"]["theme"].as_str() != Some("rogue_5") {
         return Err(RuleError::bad_request("岁兽残识仅适用于岁的界园志异"));
     }
     let (zone_id, layout) = if choice == jiyuan_mechanics::WHISTLE {
@@ -790,7 +790,7 @@ fn ap(current: &Value, zone: i64) -> i64 {
 }
 
 pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i64) -> RuleResult<bool> {
-    let Some(zone) = player.pointer("/cursor/zone").and_then(Value::as_i64)
+    let Some(zone) = player["cursor"]["zone"].as_i64()
         .filter(|zone| is_zone(current, *zone))
     else {
         return Ok(false);
@@ -906,7 +906,7 @@ fn node_completion_rewards(
     completed: NodeKind,
     now: i64,
 ) -> RuleResult<Vec<Value>> {
-    let held: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
+    let held: BTreeSet<_> = current["inventory"]["relic"].as_object()
         .into_iter().flat_map(|slots| slots.values())
         .filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
     let mut pushes = Vec::new();

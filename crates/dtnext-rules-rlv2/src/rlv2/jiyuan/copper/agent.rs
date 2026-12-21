@@ -248,7 +248,7 @@ pub(in crate::rlv2) fn jump(
     }
     let seq = next_event_index(state)?;
     let mut player = player.clone();
-    player["pending"][position] = pending_event("SCENE", seq + 1, json!({"scene": scene}));
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    player["pending"][position] = pending_event("SCENE", seq, json!({"scene": scene}));
+    state.save_part("player", player)?;
     Ok(true)
 }

@@ -2,7 +2,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
 use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
 
@@ -22,42 +22,23 @@ pub fn stage_belongs(stage: &str) -> bool {
     STAGES.belongs(stage)
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: STAGE_PREFIX,
     zone_prefixes: [ORIGINAL, RERUN],
     retro: Archive::Activity(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: |state| stage_clear(state, ENTRY_STAGE),
+    allowed: |state, stage, archived| {
+        if archived {
+            sidestory::archive_unlocked(state, RETRO)
+        } else {
+            !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
+        }
+    },
 };
 
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    if !stage_belongs(stage) {
-        return true;
-    }
-    if !stage_clear(state, ENTRY_STAGE) {
-        return false;
-    }
-    if retro_stage(package, stage, now) {
-        return state
-            .get(&["retro", "block", RETRO, "open"])
-            .is_some_and(|open| open == true || open == 1);
-    }
-    !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
-}
-
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    crate::activities::shared::sidestory::seed_open_entries(
+    STAGES.seed_entries(
         state,
         package,
         now,
@@ -69,8 +50,6 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
             "act25side_sp01",
             "act25side_sp02",
         ],
-        stage_open,
-        player_stage_open,
     )
 }
 
@@ -90,7 +69,7 @@ pub fn unlock_fog(state: &mut PlayerState, package: &Package, stage: &str, now: 
     let index = fog_index(stage).or_bad_request("未知的秘密区块关卡")?;
     let edition = edition_at(package, now, false)
         .filter(|_| {
-            stage_open(package, stage, now) == Some(true) && stage_clear(state, ENTRY_STAGE)
+            STAGES.open(package, stage, now) == Some(true) && stage_clear(state, ENTRY_STAGE)
         }).or_bad_request("孤星秘密区块未开放")?;
     let row = package
         .record(

@@ -2,7 +2,7 @@ pub(in crate::activities) mod battle;
 mod stages;
 
 pub(in crate::activities) use stages::{
-    Archive, SideStoryStages, archive_open, edition_suffix, edition_zone_open, seed_open_entries,
+    Archive, SideStoryStages, archive_open, archive_unlocked, edition_suffix, edition_zone_open,
     seed_player_entries, seed_resolved_stage, seed_stage_entries, seed_static_entries, stage_cleared,
     stage_state, stage_valid, valid_at,
 };
@@ -12,17 +12,6 @@ use super::battle::BattleStage;
 use dtnext_rules_core::activity::wallet::ActivityWallet;
 use dtnext_rules_core::prelude::*;
 use crate::{act54side, act55side, arkodc};
-
-pub(in crate::activities) fn player_stage_open(
-    state: &mut PlayerState,
-    belongs: bool,
-    entry_unlocked: fn(&mut PlayerState) -> bool,
-    retro_stage: impl FnOnce() -> bool,
-    retro_id: &str,
-) -> bool {
-    !belongs || (entry_unlocked(state)
-        && (!retro_stage() || dtnext_rules_core::activity::retro::block_open(state, retro_id)))
-}
 
 /// 固定商店按代币和商店 ID 双向查找，故事集的钱包仍由内容包动态构造。
 pub(crate) struct SideStory {

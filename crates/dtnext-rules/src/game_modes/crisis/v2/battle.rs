@@ -60,9 +60,7 @@ pub fn v2_battle_start_live(
         return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));
     }
     discard_obsolete_pending(&mut draft, tables, now)?;
-    if ext_get(&mut draft, &["crisis", "v1Pending"]).is_some() {
-        return Err(RuleError::bad_request("已有未结束的经典危机合约战斗"));
-    }
+    RuleError::reject_if(ext_get(&mut draft, &["crisis", "v1Pending"]).is_some(), "已有未结束的经典危机合约战斗")?;
     let login_time = dtnext_rules_core::report::login_time_of(&mut draft);
     if let Some(active) = ext_get(&mut draft, &["crisis", "v2Pending"]) {
         RuleError::reject_if(json_i64(&active, "loginTime") == login_time, "已有未结束的危机合约 V2 战斗")?;

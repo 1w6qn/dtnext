@@ -1,6 +1,6 @@
+use crate::activities::shared::content::rows as tables;
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
-use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
 pub use dtnext_rules_core::activity::act42side::{ORIGINAL, RERUN, TYPE};
@@ -131,8 +131,4 @@ fn read_reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
     let count = row.i64("Count")?;
     let item_type = package.enum_name(ITEM_TYPE_ENUM, row.i64("Type")?)?;
     (!id.is_empty() && count > 0).then(|| RewardBundle::new(id, count, item_type))
-}
-
-fn tables(list: List<'_>) -> impl Iterator<Item = Option<Record<'_>>> {
-    (0..list.len()).map(move |index| list.table(index))
 }

@@ -182,9 +182,7 @@ pub(super) fn finish_multi<'a>(
     let outcome = &args["outcome"];
     let oprt = number(outcome, "oprt");
     let early_quit = outcome["earlyQuit"] == true;
-    if (!early_quit && !matches!(oprt, 0 | 1)) || !outcome["win"].is_boolean() {
-        return Err(RuleError::bad_request("促融共竞对局结果无效"));
-    }
+    RuleError::reject_if((!early_quit && !matches!(oprt, 0 | 1)) || !outcome["win"].is_boolean(), "促融共竞对局结果无效")?;
     let stage = string(&pending, "stageId")?;
     let mode_id = string(&pending, "modeId")?;
     let mode = &season.data["MapTypeDataDict"][mode_id];

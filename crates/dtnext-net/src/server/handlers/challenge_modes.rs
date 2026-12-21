@@ -17,21 +17,12 @@ crate::bindings::player_commands! {
             stage_id: req.stage_id,
             squad_slots: req.squad_slots,
         };
-}
-
-pub(crate) async fn vec_break_original_battle_start(
-    ctx: PostContext<'_>,
-    req: request::VecBreakStartBattleRequest,
-) -> PlayerResponse {
-    ctx.execute_with_assist(&req.assist_friend, |assist_char| player_ops::vec_break::VecBreakOriginalStart {
-        stage_id: req.stage_id,
-        squad: req.squad,
-        assist_char,
-    })
-    .await
-}
-
-crate::bindings::player_commands! {
+    vec_break_original_battle_start(req: request::VecBreakStartBattleRequest, execute_with_assist(assist_char)) =>
+        player_ops::vec_break::VecBreakOriginalStart {
+            stage_id: req.stage_id,
+            squad: req.squad,
+            assist_char,
+        };
     vec_break_original_battle_finish(request::VecBreakFinishBattleRequest =>
         player_ops::vec_break::VecBreakOriginalFinish { data, battle_data });
     vec_break_v2_change_buff_list(request::VecBreakV2ChangeBuffRequest =>
@@ -47,22 +38,13 @@ crate::bindings::player_commands! {
         player_ops::vec_break::VecBreakDefendStart { activity_id, stage_id, squad });
     vec_break_v2_defend_finish(request::VecBreakV2DefendFinishBattleRequest =>
         player_ops::vec_break::VecBreakDefendFinish { data, battle_data });
-}
-
-pub(crate) async fn vec_break_v2_battle_start(
-    ctx: PostContext<'_>,
-    req: request::VecBreakV2OffenseStartBattleRequest,
-) -> PlayerResponse {
-    ctx.execute_with_assist(&req.assist_friend, |assist_char| player_ops::vec_break::VecBreakOffenseStart {
-        activity_id: req.activity_id,
-        stage_id: req.stage_id,
-        squad: req.squad,
-        assist_char,
-    })
-    .await
-}
-
-crate::bindings::player_commands! {
+    vec_break_v2_battle_start(req: request::VecBreakV2OffenseStartBattleRequest, execute_with_assist(assist_char)) =>
+        player_ops::vec_break::VecBreakOffenseStart {
+            activity_id: req.activity_id,
+            stage_id: req.stage_id,
+            squad: req.squad,
+            assist_char,
+        };
     vec_break_v2_battle_finish(request::VecBreakV2OffenseFinishBattleRequest =>
         player_ops::vec_break::VecBreakOffenseFinish { data, battle_data });
     recal_rune_battle_start(request::RecalRuneBattleStartRequest =>

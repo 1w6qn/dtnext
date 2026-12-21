@@ -1,4 +1,4 @@
-use crate::{anyhow_to_shard, persist, PlayerWorker, ShardReply, ShardResult};
+use crate::{anyhow_to_shard, persist, PlayerWorker, ShardResult};
 use dtnext_contract::response;
 use dtnext_rules::{self as rules, char_growth::with_building_growth};
 
@@ -50,8 +50,7 @@ player_operation! { |uid, now|
                 target_rank,
             )?;
             operation_info!("player::operators", char_inst_id, item = %item_id, changed = outcome.changed, "boostPotential");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::boost_potential_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::boost_potential_body(outcome.result, delta)))
         });
     SetCharVoiceLan { char_list: Vec<i64>, voice_lan: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_SET_CHAR_VOICE_LAN, |player, package| {
@@ -167,8 +166,7 @@ player_operation! { |uid, now|
             if outcome.result != 0 {
                 return Err(rules::RuleError::bad_request("无法解锁该模组：请检查干员、解锁条件与材料").into());
             }
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::unlock_equipment_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::unlock_equipment_body(outcome.result, delta)))
         });
     UpgradeEquipment {
         char_inst_id: i64,
@@ -190,8 +188,7 @@ player_operation! { |uid, now|
             if outcome.result != 0 {
                 return Err(rules::RuleError::bad_request("无法升级该模组：请检查目标等级、信赖与材料").into());
             }
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::upgrade_equipment_body(outcome.result, part.as_bytes())))
+            Ok(player.delta_reply(|delta| response::upgrade_equipment_body(outcome.result, delta)))
         });
     SquadFormation { squad_id: i64, slots: serde_json::Value } [Ordinary] =>
         commit_user_request_checked(persist::OP_SQUAD_FORMATION, |player, _| {
@@ -203,11 +200,7 @@ player_operation! { |uid, now|
         commit_user_request_checked(persist::OP_CHANGE_SQUAD_NAME, |player, _| {
             let changed = rules::change_squad_name(&mut player.player, player.package.as_deref(), squad_id, &name)?;
             operation_info!("player::progression", squad_id, changed, "changeSquadName");
-            let part = player.take_delta_part();
-            Ok(ShardReply::plain(response::quest_change_squad_name_body(
-                b"0",
-                part.as_bytes(),
-            )))
+            Ok(player.delta_reply(|delta| response::quest_change_squad_name_body(b"0", delta)))
         });
 }
 

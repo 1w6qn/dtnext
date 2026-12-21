@@ -1,3 +1,4 @@
+pub(super) mod content;
 pub(crate) mod battle;
 pub(crate) mod medals;
 pub(crate) mod stages;

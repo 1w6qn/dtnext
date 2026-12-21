@@ -621,9 +621,7 @@ pub fn buy(
     if !v2 {
         super::v1::check_entry(state)?;
     }
-    if !valid_text(good_id) || count <= 0 || count > CLIENT_MAX {
-        return Err(RuleError::bad_request("危机合约商品 id 或购买数量无效"));
-    }
+    RuleError::reject_if(!valid_text(good_id) || count <= 0 || count > CLIENT_MAX, "危机合约商品 id 或购买数量无效")?;
     let package = package.or_bad_request("危机合约商店缺少内容包")?;
     let catalog = &tables.shop;
     let permanent_catalog = &catalog.v2_permanent;
@@ -636,29 +634,21 @@ pub fn buy(
         .or_bad_request("危机合约商品不属于当前赛季")?;
     let permanent = candidate.permanent;
     let good = candidate.good;
-    if (!v2 && perm.is_some_and(|flag| flag != i64::from(permanent)))
-        || (!permanent && !season_shop_open(tables, now, v2))
-    {
-        return Err(RuleError::bad_request(
-            "危机合约商品分区不符或特设商店未开放",
-        ));
-    }
+    RuleError::reject_if(
+        (!v2 && perm.is_some_and(|flag| flag != i64::from(permanent)))
+            || (!permanent && !season_shop_open(tables, now, v2)),
+        "危机合约商品分区不符或特设商店未开放",
+    )?;
     RuleError::reject_if(v2 && perm.is_some_and(|flag| flag != 0 && flag != 1), "危机合约商品商店分区无效")?;
     let reference_now = v2.then(|| tables.v2_schedule.reference_now(now));
-    if !candidate.available(package, now, reference_now, ShopAction::Buy) {
-        return Err(RuleError::bad_request(
-            "危机合约商品未开放或当前内容包不支持",
-        ));
-    }
+    RuleError::reject_if(!candidate.available(package, now, reference_now, ShopAction::Buy), "危机合约商品未开放或当前内容包不支持")?;
     let mut next = state.fork();
     let mut shop = read_shop(&mut next, v2)?;
     let ledger = PurchaseLedger::load(&mut next, v2, &shop)?;
-    if !good.history_allowed(catalog.has_unmapped_purchases(v2, season_id, permanent, &ledger.own))
-    {
-        return Err(RuleError::bad_request(
-            "危机合约存在未迁移的历史购买记录，暂不可购买有限商品",
-        ));
-    }
+    RuleError::reject_if(
+        !good.history_allowed(catalog.has_unmapped_purchases(v2, season_id, permanent, &ledger.own)),
+        "危机合约存在未迁移的历史购买记录，暂不可购买有限商品",
+    )?;
     let purchased = ledger.own.get(&good.good_id).copied().unwrap_or(0);
     let purchased = purchased
         .checked_add(count)

@@ -1,6 +1,5 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
-use crate::act21side::economy::{ORIGINAL_COIN, RERUN_COIN};
 
 pub(crate) struct SiracusanoBattle<'a> {
     pub stage: &'a str,
@@ -156,10 +155,7 @@ pub(crate) fn record_siracusano_battle(
         return Ok(());
     }
     for meta in activity_definitions(pkg, edition, false) {
-        if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
-            || !conditions_met(state, pkg, &meta)
-            || !matches_battle(state, &meta, battle)
-        {
+        if !mission_active(state, pkg, &meta) || !matches_battle(state, &meta, battle) {
             continue;
         }
         let prior = saved_value(state, &meta);
@@ -172,26 +168,4 @@ pub(crate) fn record_siracusano_battle(
         )?;
     }
     Ok(())
-}
-
-pub(crate) fn claim_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    RuleError::internal_if(meta.rewards.is_empty(), "宴会菜单缺少奖励定义")?;
-    let mut rewards = Vec::new();
-    for reward in &meta.rewards {
-        if matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN) {
-            // 历史活动任务表沿用旧类型编号。货币所属类型以 ItemTable 为准。
-            rewards.push(RewardBundle::new(&reward.id, reward.count, "ACTIVITY_ITEM"));
-        } else if meta.mission_group == crate::act21side::RERUN && reward.item_type == "FURN" {
-            rewards.extend(crate::act21side::economy::replicate_furniture(
-                state, pkg, reward,
-            )?);
-        } else {
-            rewards.push(reward.clone());
-        }
-    }
-    Ok(rewards)
 }

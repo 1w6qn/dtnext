@@ -1,63 +1,10 @@
 use super::*;
-use crate::activities::side_story::act55side;
+use crate::player_ops::side_story::act55side;
 use crate::player_ops::sync::AccountSync;
 use crate::resources::ShardResources;
 use serde_json::Value;
 
 impl ShardWorker {
-    fn refresh_online_activities(&mut self, uid: &str, ts: i64) -> Result<(), ShardError> {
-        self.refresh_crisis_v2(uid, ts)?;
-        self.refresh_wolumonde(uid, ts)?;
-        self.refresh_act5d0(uid, ts)?;
-        self.refresh_act5d1(uid, ts)?;
-        self.refresh_act12side(uid, ts)?;
-        self.refresh_act24side(uid, ts)?;
-        self.refresh_act25side(uid, ts)?;
-        self.refresh_act27side(uid, ts)?;
-        self.refresh_act13d5(uid, ts)?;
-        self.refresh_act13side(uid, ts)?;
-        self.refresh_act17side(uid, ts)?;
-        self.refresh_act19side(uid, ts)?;
-        self.refresh_act20side(uid, ts)?;
-        self.refresh_act29side(uid, ts)?;
-        self.refresh_act32side(uid, ts)?;
-        self.refresh_act9d0(uid, ts)?;
-        self.refresh_default_activity(uid, ts)?;
-        self.refresh_act21side(uid, ts)?;
-        self.refresh_act3d0(uid, ts)?;
-        self.refresh_act35side(uid, ts)?;
-        self.refresh_act36side(uid, ts)?;
-        self.refresh_act38side(uid, ts)?;
-        self.refresh_act42side(uid, ts)?;
-        self.refresh_act44side(uid, ts)?;
-        self.refresh_act45side(uid, ts)?;
-        self.refresh_act46side(uid, ts)?;
-        self.refresh_act54side(uid, ts)?;
-        self.refresh_story_collections(uid, ts)?;
-        self.refresh_arcade(uid, ts)?;
-        self.refresh_football(uid, ts)?;
-        self.refresh_halfidle(uid, ts)?;
-        self.refresh_mainline_bp(uid, ts)?;
-        self.refresh_main_buff(uid, ts)?;
-        self.refresh_mainss(uid, ts)?;
-        Ok(())
-    }
-
-    fn refresh_online_modes(&mut self, uid: &str, ts: i64) -> Result<(), ShardError> {
-        self.refresh_vec_break(uid, ts)?;
-        self.refresh_boss_rush(uid, ts)?;
-        self.refresh_act_dp(uid, ts)?;
-        self.refresh_act42d0(uid, ts)?;
-        self.refresh_act12d6(uid, ts)?;
-        self.refresh_multiplay(uid, ts)?;
-        self.refresh_multiplay_v3(uid, ts)?;
-        self.refresh_multiplay_verify2(uid, ts)?;
-        self.refresh_team_quest(uid, ts)?;
-        self.refresh_interlock(uid, ts)?;
-        self.refresh_arkodc(uid, ts)?;
-        Ok(())
-    }
-
     pub(super) fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool, phase_now: i64) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;

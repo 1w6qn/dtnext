@@ -97,13 +97,10 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleR
         _ => return Err(RuleError::internal("开局所需阿米娅数据缺失")),
     };
     let inst = instance.to_string();
-    if state
-        .get_str(&["troop", "chars", &inst, "charId"])
-        .as_deref()
-        != Some(AMIYA)
-    {
-        return Err(RuleError::internal("开局阿米娅与图鉴实例不一致"));
-    }
+    RuleError::internal_if(
+        state.get_str(&["troop", "chars", &inst, "charId"]).as_deref() != Some(AMIYA),
+        "开局阿米娅与图鉴实例不一致",
+    )?;
     state.set_i64(&["troop", "chars", &inst, "gainTime"], now)?;
     for (key, val) in [
         ("registerTs", now),

@@ -17,36 +17,17 @@ pub(super) fn archive_open(package: &Package, now: i64) -> bool {
     sidestory::archive_open(package, RETRO, now)
 }
 
-const STAGES: SideStoryStages = SideStoryStages {
+pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
     prefix: PREFIX,
     zone_prefixes: [ORIGINAL, RERUN],
     retro: Archive::ListedStage(RETRO),
+    active_id: |pkg, now| edition_at(pkg, now, false),
+    entered: |state| passed(state, MAIN_ENTRY),
+    allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
 };
 
-pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    STAGES.open(package, stage, now, || edition_at(package, now, false))
-}
-
-pub(crate) fn player_stage_open(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> bool {
-    !stage_belongs(stage)
-        || (passed(state, MAIN_ENTRY)
-            && (!retro_stage(package, stage, now)
-                || state
-                    .get(&["retro", "block", RETRO, "open"])
-                    .is_some_and(|flag| flag == true || flag == 1)))
-}
-
 pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    sidestory::seed_open_entries(
+    STAGES.seed_entries(
         state,
         package,
         now,
@@ -56,8 +37,6 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
             "act44side_s01",
             "act44side_sp01",
         ],
-        stage_open,
-        player_stage_open,
     )
 }
 

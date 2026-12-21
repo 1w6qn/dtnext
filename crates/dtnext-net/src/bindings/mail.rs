@@ -28,21 +28,14 @@ crate::bindings::player_commands! {
         };
     mail_collection_get_list(_: request::MailCollectionGetListRequest) =>
         player_ops::mail::MailCollectionSnapshot {};
-}
-
-pub(crate) async fn receive_mail(
-    ctx: PostContext<'_>,
-    req: request::ReceiveMailRequest,
-) -> PlayerResponse {
-    let Ok(mail_type) = mail_type_text(req.mail_type) else {
-        return bad_request();
+    receive_mail(req: request::ReceiveMailRequest) prepare {
+        let Ok(mail_type) = mail_type_text(req.mail_type) else {
+            return bad_request();
+        };
+    } => player_ops::mail::MailReceive {
+        mail_id: req.mail_id,
+        mail_type,
     };
-    ctx.player()
-        .execute(player_ops::mail::MailReceive {
-            mail_id: req.mail_id,
-            mail_type,
-        })
-        .await
 }
 
 fn mail_type_text(value: serde_json::Value) -> Result<Option<String>, ()> {

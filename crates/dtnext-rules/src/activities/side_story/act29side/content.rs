@@ -1,3 +1,4 @@
+use crate::activities::shared::content::{Schedule, pairs, identifiers};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
@@ -55,22 +56,14 @@ pub(super) struct Investigation {
     pub reward: Option<RewardBundle>,
 }
 
-struct Schedule {
-    start: i64,
-    end: i64,
-}
-
+// 复刻的跨日追踪也在 EndTime 截止。
 fn schedule(package: &Package, id: &str) -> Option<Schedule> {
-    let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    let (start, end, _) = crate::activities::shared::window::validated_times(basic)?;
-    // PC 2.7.71 的 Act29sideEntryTuningViewModel 在超过 EndTime 时关闭玩法入口。
-    // 复刻的 act29sre_invest 跨日追踪也在 EndTime 截止。
-    Some(Schedule { start, end })
+    Schedule::verified(package, id, TYPE)
 }
 
 pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
     ACTIVITY_IDS.into_iter().find(|id| {
-        schedule(package, id).is_some_and(|window| (window.start..=window.end).contains(&now))
+        schedule(package, id).is_some_and(|window| window.playing(now))
     })
 }
 
@@ -110,8 +103,8 @@ fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> RuleResult<
                 key.to_owned(),
                 Product {
                     group_id: text(row, "GroupId")?,
-                    recipe_id: nonempty(row, "FormId").map(str::to_owned),
-                    orchestration: nonempty(row, "OrcheId").map(str::to_owned),
+                    recipe_id: row.nonempty_str("FormId").map(str::to_owned),
+                    orchestration: row.nonempty_str("OrcheId").map(str::to_owned),
                 },
             ))
         })
@@ -213,35 +206,15 @@ fn sorted_ids(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
 }
 
 fn records<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<(&'a str, Record<'a>)>> {
-    let list = row.list(field).ok_or_else(|| missing(field))?;
-    (0..list.len())
-        .map(|index| {
-            let entry = list.table(index).ok_or_else(|| missing(field))?;
-            let key = nonempty(entry, "Key").ok_or_else(|| missing(field))?;
-            let value = entry.table("Value").ok_or_else(|| missing(field))?;
-            Ok((key, value))
-        })
-        .collect()
+    row.list(field).and_then(|list| pairs(list).collect()).ok_or_else(|| missing(field))
 }
 
 fn string_list(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
-    let list = row.list(field).ok_or_else(|| missing(field))?;
-    (0..list.len())
-        .map(|index| {
-            list.str(index)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-                .ok_or_else(|| missing(field))
-        })
-        .collect()
-}
-
-fn nonempty<'a>(row: Record<'a>, field: &str) -> Option<&'a str> {
-    row.str(field).filter(|value| !value.is_empty())
+    row.list(field).and_then(identifiers).ok_or_else(|| missing(field))
 }
 
 fn text(row: Record<'_>, field: &str) -> RuleResult<String> {
-    nonempty(row, field)
+    row.nonempty_str(field)
         .map(str::to_owned)
         .ok_or_else(|| missing(field))
 }

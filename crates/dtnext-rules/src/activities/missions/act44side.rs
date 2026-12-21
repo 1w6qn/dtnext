@@ -1,9 +1,6 @@
 use dtnext_rules_core::prelude::*;
 use super::*;
-use crate::act44side::MAIN_ENTRY;
-
-const ORIGINAL: &str = "act44side";
-pub(crate) const RERUN: &str = "act44sre";
+use crate::act44side::{MAIN_ENTRY, ORIGINAL, RERUN};
 
 pub(crate) fn is_edition(id: &str) -> bool {
     matches!(id, ORIGINAL | RERUN)
@@ -22,28 +19,10 @@ pub fn refresh_informant(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
     }
     if let Some((_, missions)) = activity_missions(pkg, edition) {
         for meta in missions {
-            refresh_mission(state, pkg, &meta)?;
+            stage_clear::refresh_mission(state, pkg, &meta)?;
         }
     }
     Ok(())
-}
-
-pub(crate) fn refresh_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<bool> {
-    if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-    {
-        return Ok(false);
-    }
-    let mut value = saved_value(state, meta).max(0);
-    // 首开的指定关任务读关卡星级。复刻继承关卡，但指定关任务和累计场次数均需重新作战。
-    if meta.mission_group == ORIGINAL && meta.template == "CompleteAnyStage" {
-        value = value.max(stage_progress(state, meta));
-    }
-    write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)
 }
 
 pub(crate) fn record_informant_battle(
@@ -64,8 +43,7 @@ pub(crate) fn record_informant_battle(
     };
     for meta in missions {
         if !param_at(&meta, 1).split('^').any(|id| id == stage_id)
-            || state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
-            || !conditions_met(state, pkg, &meta)
+            || !mission_active(state, pkg, &meta)
         {
             continue;
         }
@@ -81,24 +59,6 @@ pub(crate) fn record_informant_battle(
         write_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), value)?;
     }
     Ok(())
-}
-
-pub(crate) fn rerun_rewards(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> RuleResult<Vec<RewardBundle>> {
-    let mut rewards = Vec::new();
-    for reward in &meta.rewards {
-        if reward.item_type == "FURN" {
-            rewards.extend(crate::act44side::replicate_reward(
-                state, pkg, RERUN, reward,
-            )?);
-        } else {
-            rewards.push(reward.clone());
-        }
-    }
-    Ok(rewards)
 }
 
 pub(crate) fn claim_open(

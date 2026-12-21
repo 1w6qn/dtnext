@@ -72,6 +72,16 @@ pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> O
     None
 }
 
+pub(super) fn active_relic_buffs<'a>(
+    pkg: &'a Package, current: &'a Value, theme: &'a str,
+) -> impl Iterator<Item = (&'a String, Vec<RelicBuff>)> {
+    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries().collect();
+    relics.sort_by(|left, right| left.0.cmp(right.0));
+    relics.into_iter()
+        .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
+        .filter_map(move |(slot, relic)| Some((slot, relic_buffs(pkg, theme, relic["id"].as_str()?)?)))
+}
+
 pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBuff>> {
     let relic = find_relic(pkg, theme, relic_id)?;
     let buffs = relic.list("Buffs")?;

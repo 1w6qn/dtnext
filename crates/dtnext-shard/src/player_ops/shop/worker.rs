@@ -161,9 +161,8 @@ impl ShardWorker {
                 "local act9d0 shop preflight"
             );
         }
-        let part = player.take_delta_part();
-        Ok(ShardReply::plain(response::template_shop_get_good_list_body(
-            &data, outcome.next_sync_time, part.as_bytes(),
-        )))
+        Ok(player.delta_reply(|delta| {
+            response::template_shop_get_good_list_body(&data, outcome.next_sync_time, delta)
+        }))
     }
 }

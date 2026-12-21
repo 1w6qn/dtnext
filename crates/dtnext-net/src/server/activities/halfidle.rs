@@ -27,31 +27,20 @@ crate::bindings::scoped_commands! {
     }
 }
 
-pub(crate) async fn replace_rate(
-    ctx: PostContext<'_>,
-    r: request::Act1VHalfIdleReplaceIncomeRequest,
-) -> PlayerResponse {
-    if !matches!(r.replace, 0 | 1) {
-        return bad_request();
-    }
-    ctx.player()
-        .execute(Halfidle {
-            activity_id: r.activity_id,
-            command: Action::ReplaceRate { stage: r.stage_id, replace: r.replace == 1 },
-        })
-        .await
-}
-
-pub(crate) async fn set_assist_char(
-    ctx: PostContext<'_>,
-    r: request::Act1VHalfIdleSetAssistRequest,
-) -> PlayerResponse {
-    ctx.execute_with_assist(&r.assist_friend, |snapshot| {
+crate::bindings::player_commands! {
+    replace_rate(r: request::Act1VHalfIdleReplaceIncomeRequest) prepare {
+        if !matches!(r.replace, 0 | 1) {
+            return bad_request();
+        }
+    } => Halfidle {
+        activity_id: r.activity_id,
+        command: Action::ReplaceRate { stage: r.stage_id, replace: r.replace == 1 },
+    };
+    set_assist_char(r: request::Act1VHalfIdleSetAssistRequest, execute_with_assist(snapshot)) => {
         let friend = if snapshot.is_null() { snapshot } else { json!({"assistChar": snapshot}) };
         Halfidle {
             activity_id: r.activity_id,
             command: Action::SetAssist { index: r.index, friend },
         }
-    })
-    .await
+    };
 }

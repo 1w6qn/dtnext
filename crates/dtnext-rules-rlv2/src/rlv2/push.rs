@@ -10,7 +10,7 @@ impl PushSnapshot {
     pub fn capture(state: &mut PlayerState) -> Option<Self> {
         state
             .get(&["rlv2", "current"])
-            .filter(|v| v.pointer("/game/theme").and_then(Value::as_str).is_some())
+            .filter(|v| v["game"]["theme"].as_str().is_some())
             .map(Self)
     }
 
@@ -38,11 +38,7 @@ impl PushSnapshot {
                 }
             }
             // 驮兽专属弹窗已经展示这些实例，同批其它思绪仍走通用提示。
-            let trader = after
-                .pointer("/player/traderReturn/FRAGMENT")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
+            let trader = after["player"]["traderReturn"]["FRAGMENT"].array_items()
                 .filter_map(|item| item["instId"].as_str())
                 .collect::<BTreeSet<_>>();
             let fragments: Vec<_> = entries(&b["fragments"])
@@ -142,15 +138,12 @@ impl PushSnapshot {
         }
         if topic == "rogue_5" {
             let sky = |v: &Value| {
-                v.pointer("/player/cursor/zone")
-                    .and_then(Value::as_i64)
+                v["player"]["cursor"]["zone"].as_i64()
                     .is_some_and(|zone| portal::is_sky_zone(v, zone))
             };
             if sky(&before)
                 && !sky(&after)
-                && after
-                    .pointer("/player/cursor/zone")
-                    .and_then(Value::as_i64)
+                && after["player"]["cursor"]["zone"].as_i64()
                     .is_some()
             {
                 push.push(empty("rlv2LeaveSkyZone"));

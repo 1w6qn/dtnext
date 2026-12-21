@@ -9,11 +9,10 @@ pub fn execute(
     action: &str,
     args: &Value,
 ) -> RuleResult<Value> {
-    if !matches!(action, "chooseSkin" | "chooseSkinVoice") {
-        return Err(RuleError::bad_request(
-            "unknown AutoChess appearance action",
-        ));
-    }
+    RuleError::reject_if(
+        !matches!(action, "chooseSkin" | "chooseSkinVoice"),
+        "unknown AutoChess appearance action",
+    )?;
     let skin_id = args.field_str("skinId").filter(|id| !id.is_empty()).or_bad_request("invalid skinId")?;
     let skins = data
         .shared.field_object("skinDataDict").or_internal("missing AutoChess skin catalogue")?;
@@ -50,18 +49,14 @@ pub fn execute(
     let pack = skin.get("voicePackType").or_internal("missing AutoChess voice pack type")?;
     let pack_name = package.enum_text("enum__Torappu_AutoChessSkinVoicePackType", pack)
         .or_internal("invalid AutoChess voice pack type")?;
-    if !matches!(pack_name, "NONE" | "SINGLE" | "MULTI") {
-        return Err(RuleError::internal("unknown AutoChess voice pack type"));
-    }
+    RuleError::internal_if(!matches!(pack_name, "NONE" | "SINGLE" | "MULTI"), "unknown AutoChess voice pack type")?;
     // Theme voice languages are indexed by skinId, independently of its operator or trap.
-    if language_name != "NONE"
-        && (pack_name == "NONE"
-            || !crate::home::npc_voice_available(package, skin_id, language_name))
-    {
-        return Err(RuleError::bad_request(
-            "AutoChess skin does not provide this voice language",
-        ));
-    }
+    RuleError::reject_if(
+        language_name != "NONE"
+            && (pack_name == "NONE"
+                || !crate::home::npc_voice_available(package, skin_id, language_name)),
+        "AutoChess skin does not provide this voice language",
+    )?;
     owned["voiceLan"] = json!(language);
     state.set_value(&["autochessPerm", "skins", skin_id], owned)?;
     Ok(json!({}))

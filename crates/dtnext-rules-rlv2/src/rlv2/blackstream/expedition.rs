@@ -18,24 +18,24 @@ pub fn expedition_choice(
     if current["game"]["theme"].as_str() == Some("rogue_2") {
         return super::super::caerula_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some(super::super::sami_story::THEME) {
+    if current["game"]["theme"].as_str() == Some(super::super::sami_story::THEME) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sami_story::THEME)
             .or_internal("萨米主题缺失")?;
         return super::super::sami_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
+    if current["game"]["theme"].as_str() == Some("rogue_5") {
         let mut candidate = state.fork();
         super::super::jiyuan_mechanics::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
         *state = candidate;
         return Ok(Vec::new());
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some(SARKAZ) {
+    if current["game"]["theme"].as_str() == Some(SARKAZ) {
         let mut candidate = state.fork();
         sarkaz_dispatch(&mut candidate, pkg, &mut current, choice, leave)?;
         *state = candidate;
         return Ok(Vec::new());
     }
-    if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME) {
+    if current["game"]["theme"].as_str() != Some(THEME) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
     }
     let mut player = current["player"].clone();
@@ -64,7 +64,7 @@ pub fn expedition_choice(
         }
         troop["expedition"] = json!([inst]);
         troop["expeditionDetails"][inst] = json!(order);
-        state.set_value(&["rlv2", "current", "troop"], &*troop)?;
+        state.save_part("troop", &*troop)?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
@@ -90,10 +90,10 @@ pub fn expedition_choice(
     });
     let mut pushes = Vec::new();
     if super::super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
-        state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
-        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        state.save_part("map", current["map"].take())?;
+        state.save_part("module", current["module"].take())?;
     }
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.save_part("player", player)?;
     Ok(pushes)
 }
 
@@ -162,7 +162,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     }
     current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
     current["troop"]["hasExpeditionReturn"] = json!(true);
-    state.set_value(&["rlv2", "current", "troop"], &current["troop"])?;
+    state.save_part("troop", &current["troop"])?;
     Ok(())
 }
 
@@ -219,10 +219,7 @@ pub(in crate::rlv2) fn on_new_floor(
     };
     let mut pushes = Vec::new();
     let mut rewards = vec![json!({"id":"rogue_6_population","count":2,"instId":""})];
-    let hope = player
-        .pointer("/property/population/max")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
+    let hope = player["property"]["population"]["max"].i64_or_zero();
     player["property"]["population"]["max"] = json!(hope.saturating_add(2));
     run_counter_add(state, &["hopeGained"], 2);
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
@@ -266,11 +263,8 @@ pub(in crate::rlv2) fn on_new_floor(
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails", &inst])?;
     troop["expeditionReturn"] = json!({"charList":[{"instId":inst,"isUpgrade":upgraded,"isCure":false,"isCandle":false}],"rewards":rewards});
     troop["hasExpeditionReturn"] = json!(true);
-    state.set_value(&["rlv2", "current", "troop"], &*troop)?;
-    state.set_value(
-        &["rlv2", "current", "inventory"],
-        &current["inventory"],
-    )?;
+    state.save_part("troop", &*troop)?;
+    state.save_part("inventory", &current["inventory"])?;
     Ok(pushes)
 }
 

@@ -187,7 +187,7 @@ pub(super) fn candidate_effects(
     limited_direct_used: i64,
     excluded_once_slots: &[String],
 ) -> CandidateEffects {
-    let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
+    let Some(theme) = current["game"]["theme"].as_str() else {
         return CandidateEffects::default();
     };
     let Some(operator) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
@@ -198,9 +198,7 @@ pub(super) fn candidate_effects(
     let rarity_name = rarity.and_then(|value| pkg.enum_name(RARITY_ENUM, value));
     let profession = record_profession(pkg, &operator);
     let sub_profession = operator.str("SubProfessionId");
-    let Some(relics) = current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
+    let Some(relics) = current["inventory"]["relic"].as_object()
     else {
         return CandidateEffects::default();
     };

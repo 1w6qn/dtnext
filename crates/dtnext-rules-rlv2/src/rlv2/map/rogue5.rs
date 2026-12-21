@@ -116,15 +116,7 @@ pub(super) fn generate(
     if (3..=5).contains(&zone) && !columns[0].contains(&BATTLE_NORMAL) {
         columns[0][0] = BATTLE_NORMAL;
     }
-    let key = zone.to_string();
-    let mut grid = Grid::new(
-        seed,
-        &key,
-        zone,
-        zone,
-        columns.iter().map(Vec::len).collect(),
-        None,
-    );
+    let mut grid = Grid::new(seed, zone, columns.iter().map(Vec::len).collect());
     let normal = battle_pool(detail, zone, "n");
     let elite = battle_pool(detail, zone, "e");
     let boss = match zone {
@@ -170,8 +162,9 @@ pub(super) fn generate(
     grid.build_edges(true, Vertical::None, rules);
     if options.winding_paths || options.merchant_paths {
         for x in 0..last {
-            for y in 1..grid.heights[x] {
-                if grid.types[x][y - 1..=y].iter().any(|&kind| {
+            for y in 1..grid.columns[x].len() {
+                if grid.columns[x][y - 1..=y].iter().any(|node| {
+                    let kind = node.kind;
                     (options.winding_paths && x > 0 && matches!(kind, CAMP | PORTAL))
                         || (options.merchant_paths && kind == BATTLE_SHOP)
                 }) {

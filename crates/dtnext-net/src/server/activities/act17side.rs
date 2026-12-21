@@ -23,29 +23,18 @@ crate::bindings::scoped_commands! {
     }
 }
 
-pub(crate) async fn deep_sea_choice(
-    ctx: PostContext<'_>,
-    req: request::DeepSeaSelectChoiceRequest,
-) -> PlayerResponse {
-    let Ok(index) = usize::try_from(req.choice_idx) else {
-        return bad_request();
+crate::bindings::player_commands! {
+    deep_sea_choice(req: request::DeepSeaSelectChoiceRequest) prepare {
+        let Ok(index) = usize::try_from(req.choice_idx) else {
+            return bad_request();
+        };
+    } => Act17Side {
+        group_id: req.group_id,
+        command: Command::Choice { place: req.place_id, node: req.node_id, index },
     };
-    ctx.player()
-        .execute(Act17Side {
-            group_id: req.group_id,
-            command: Command::Choice { place: req.place_id, node: req.node_id, index },
-        })
-        .await
-}
-
-pub(crate) async fn deep_sea_branch(
-    ctx: PostContext<'_>,
-    req: request::DeepSeaChangeTechBranchRequest,
-) -> PlayerResponse {
-    let Ok(branches) = serde_json::from_value::<Vec<Act17SideTechBranch>>(req.branches) else {
-        return bad_request();
-    };
-    ctx.player()
-        .execute(Act17Side { group_id: req.group_id, command: Command::Branches { branches } })
-        .await
+    deep_sea_branch(req: request::DeepSeaChangeTechBranchRequest) prepare {
+        let Ok(branches) = serde_json::from_value::<Vec<Act17SideTechBranch>>(req.branches) else {
+            return bad_request();
+        };
+    } => Act17Side { group_id: req.group_id, command: Command::Branches { branches } };
 }

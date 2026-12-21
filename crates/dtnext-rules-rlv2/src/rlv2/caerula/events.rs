@@ -209,7 +209,7 @@ pub(in crate::rlv2) fn resolve_exchange(
     };
     ext_remove(&mut candidate, EXCHANGE)?;
     pending[0] = next_scene;
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("player", player)?;
     *state = candidate;
     Ok(Vec::new())
 }
@@ -251,11 +251,11 @@ pub(in crate::rlv2) fn dispatch(
         ext_set_i64(&mut candidate, DISPATCH, zone)?;
         current["troop"]["expedition"] = json!([id]);
         current["troop"]["expeditionDetails"][id] = json!(0);
-        candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
+        candidate.save_part("troop", current["troop"].take())?;
         run_counter_add(&mut candidate, &["expeditions"], 1);
     }
     pending.remove(0);
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    candidate.save_part("player", player)?;
     *state = candidate;
     Ok(())
 }
@@ -360,8 +360,8 @@ pub(in crate::rlv2) fn confirm_return(
     current["troop"]["expeditionReturn"] = Value::Null;
     current["troop"]["hasExpeditionReturn"] = json!(false);
     ext_remove(&mut candidate, DISPATCH)?;
-    candidate.set_value(&["rlv2", "current", "player"], player)?;
-    candidate.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
+    candidate.save_part("player", player)?;
+    candidate.save_part("troop", current["troop"].take())?;
     *state = candidate;
     Ok(())
 }

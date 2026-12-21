@@ -6,14 +6,7 @@ use super::{
 };
 
 pub(super) fn has_relic(current: &Value, id: &str) -> bool {
-    current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
-        .is_some_and(|items| {
-            items
-                .values()
-                .any(|item| item.field_str("id") == Some(id))
-        })
+    current["inventory"]["relic"].object_values().any(|item| item.field_str("id") == Some(id))
 }
 
 pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i64) {
@@ -23,127 +16,88 @@ pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i
     let Some(obj) = property.as_object_mut() else {
         return;
     };
-    let add_i64 = |obj: &mut Map<String, Value>, key: &str, amount: i64| {
-        let cur = obj.get(key).and_then(Value::as_i64).unwrap_or(0);
-        obj.insert(key.to_string(), json!(cur + amount));
+    let add = |map: &mut Map<String, Value>, key: &str| {
+        let next = map.field_i64(key).unwrap_or(0) + amount;
+        map.insert(key.to_owned(), json!(next));
     };
-    if item_id.ends_with("_hpmax") {
-        if let Some(hp) = obj.field_object("hp").cloned() {
-            let mut hp = hp;
-            add_i64(&mut hp, "max", amount);
-            obj.insert("hp".into(), Value::Object(hp));
-        }
-    } else if item_id.ends_with("_hp") {
-        if let Some(hp) = obj.field_object("hp").cloned() {
-            let mut hp = hp;
-            add_i64(&mut hp, "current", amount);
-            add_i64(&mut hp, "max", amount);
-            obj.insert("hp".into(), Value::Object(hp));
+    if item_id.ends_with("_hp") || item_id.ends_with("_hpmax") {
+        if let Some(hp) = obj.get_mut("hp").and_then(Value::as_object_mut) {
+            if item_id.ends_with("_hp") {
+                add(hp, "current");
+            }
+            add(hp, "max");
         }
     } else if item_id.ends_with("_population") {
-        if let Some(pop) = obj.field_object("population").cloned() {
-            let mut pop = pop;
-            add_i64(&mut pop, "max", amount);
-            obj.insert("population".into(), Value::Object(pop));
+        if let Some(population) = obj.get_mut("population").and_then(Value::as_object_mut) {
+            add(population, "max");
         }
     } else if item_id.ends_with("_squad_capacity") {
-        add_i64(obj, "capacity", amount);
-    } else if item_id.ends_with("_gold") {
-        add_i64(obj, "gold", amount);
-    } else if item_id.ends_with("_exp") {
-        add_i64(obj, "exp", amount);
-    } else if item_id.ends_with("_shield") {
-        add_i64(obj, "shield", amount);
+        add(obj, "capacity");
+    } else if let Some((_, key @ ("gold" | "exp" | "shield"))) = item_id.rsplit_once('_') {
+        add(obj, key);
     }
 }
 
 /// 下一个槽位号：r_0/r_1（藏品，官方抓包首件是 r_0）、t_1/t_2（招募券，官方首张是 t_1）。
 pub(super) fn next_slot_index<'a>(keys: impl Iterator<Item = &'a String>, prefix: &str, start: i64) -> String {
-    let mut max: Option<i64> = None;
-    for key in keys {
-        let Some(rest) = key.strip_prefix(prefix) else {
-            continue;
-        };
-        let Ok(num) = rest.parse::<i64>() else {
-            continue;
-        };
-        max = Some(max.map_or(num, |cur: i64| cur.max(num)));
-    }
+    let max = keys.filter_map(|key| key.strip_prefix(prefix)?.parse::<i64>().ok()).max();
     format!("{prefix}{}", max.map_or(start, |cur| cur + 1))
 }
 
 pub(super) fn add_property_i64(player: &mut Value, key: &str, amount: i64) {
-    if amount == 0 {
-        return;
-    }
-    if let Some(obj) = player.get_mut("property").and_then(Value::as_object_mut) {
-        let cur = obj.get(key).and_then(Value::as_i64).unwrap_or(0);
-        obj.insert(key.to_string(), json!(cur.saturating_add(amount)));
-    }
+    add_field(player.get_mut("property"), key, amount);
 }
 
 pub(super) fn add_hp(player: &mut Value, key: &str, amount: i64) {
-    if amount == 0 {
-        return;
-    }
-    let Some(hp) = player
-        .get("property")
-        .and_then(|p| p.get("hp"))
-        .and_then(Value::as_object)
-        .cloned()
-    else {
-        return;
-    };
-    let mut hp = hp;
-    let cur = hp.get(key).and_then(Value::as_i64).unwrap_or(0);
-    hp.insert(key.to_string(), json!(cur.saturating_add(amount)));
-    if let Some(prop) = player.get_mut("property").and_then(Value::as_object_mut) {
-        prop.insert("hp".into(), Value::Object(hp));
-    }
+    add_field(player.pointer_mut("/property/hp"), key, amount);
 }
 
-pub(super) fn clamp_hp_current(player: &mut Value) {
-    let Some(hp) = player
-        .get("property")
-        .and_then(|p| p.get("hp"))
-        .and_then(Value::as_object)
-        .cloned()
-    else {
-        return;
-    };
-    let max = hp.field_i64("max").unwrap_or(0);
-    let cur = hp.field_i64("current").unwrap_or(0);
-    if cur > max {
-        let mut hp = hp;
-        hp.insert("current".into(), json!(max));
-        if let Some(prop) = player.get_mut("property").and_then(Value::as_object_mut) {
-            prop.insert("hp".into(), Value::Object(hp));
+fn add_field(target: Option<&mut Value>, key: &str, amount: i64) {
+    if amount != 0 {
+        if let Some(object) = target.and_then(Value::as_object_mut) {
+            let value = object.field_i64(key).unwrap_or(0).saturating_add(amount);
+            object.insert(key.to_owned(), json!(value));
         }
     }
 }
 
-pub(super) fn inventory_obj(current: &Value) -> Value {
-    match current.get("inventory") {
-        Some(inv) if inv.is_object() => inv.clone(),
-        _ => json!({}),
+pub(super) fn clamp_hp_current(player: &mut Value) {
+    if let Some(hp) = player.pointer_mut("/property/hp").and_then(Value::as_object_mut) {
+        let max = hp.field_i64("max").unwrap_or(0);
+        if hp.field_i64("current").unwrap_or(0) > max {
+            hp.insert("current".into(), json!(max));
+        }
     }
 }
 
-pub(super) fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64) {
-    if relic_id.is_empty() {
+fn inventory_field<'a>(current: &'a mut Value, key: &str) -> &'a mut Value {
+    let inventory = &mut current["inventory"];
+    if !inventory.is_object() {
+        *inventory = json!({});
+    }
+    &mut inventory[key]
+}
+
+fn inventory_map<'a>(current: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
+    let field = inventory_field(current, key);
+    if !field.is_object() {
+        *field = json!({});
+    }
+    field.as_object_mut().expect("inventory map")
+}
+
+fn insert_item(current: &mut Value, key: &str, prefix: &str, id: &str, count: i64, now: i64) {
+    if id.is_empty() {
         return;
     }
-    let mut inv = inventory_obj(current);
-    let mut relics = inv.field_object("relic")
-        .cloned()
-        .unwrap_or_default();
-    let index = next_slot_index(relics.keys(), "r_", 0);
-    relics.insert(
-        index.clone(),
-        json!({ "index": index, "id": relic_id, "count": 1, "ts": now }),
-    );
-    inv["relic"] = Value::Object(relics);
-    current["inventory"] = inv;
+    let items = inventory_map(current, key);
+    let index = next_slot_index(items.keys(), prefix, 0);
+    let item = json!({"index":index, "id":id, "count":count, "ts":now});
+    items.insert(index, item);
+}
+
+pub(super) fn add_inventory_relic(current: &mut Value, id: &str, now: i64) {
+    insert_item(current, "relic", "r_", id, 1, now);
 }
 
 pub(super) fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
@@ -194,17 +148,9 @@ pub(super) fn consumable_add(current: &mut Value, item_id: &str, count: i64) {
     if item_id.is_empty() || count == 0 {
         return;
     }
-    let mut inv = inventory_obj(current);
-    let mut consumable = inv.field_object("consumable")
-        .cloned()
-        .unwrap_or_default();
-    let before = consumable.get(item_id).and_then(Value::as_i64).unwrap_or(0);
-    consumable.insert(
-        item_id.to_string(),
-        json!(before.saturating_add(count).max(0)),
-    );
-    inv["consumable"] = Value::Object(consumable);
-    current["inventory"] = inv;
+    let items = inventory_map(current, "consumable");
+    let before = items.field_i64(item_id).unwrap_or(0);
+    items.insert(item_id.to_owned(), json!(before.saturating_add(count).max(0)));
 }
 
 /// 主动道具入账：官方商店抓包为 `inventory.trap` 单对象。
@@ -212,29 +158,11 @@ pub(super) fn add_active_tool(current: &mut Value, item_id: &str, now: i64) {
     if item_id.is_empty() {
         return;
     }
-    let mut inv = inventory_obj(current);
-    inv["trap"] = json!({
-        "index": item_id,
-        "id": item_id,
-        "count": 1,
-        "ts": now,
+    *inventory_field(current, "trap") = json!({
+        "index": item_id, "id": item_id, "count": 1, "ts": now,
     });
-    current["inventory"] = inv;
 }
 
-pub(super) fn add_explore_tool(current: &mut Value, item_id: &str, count: i64, now: i64) {
-    if item_id.is_empty() {
-        return;
-    }
-    let mut inv = inventory_obj(current);
-    let mut tools = inv.field_object("exploreTool")
-        .cloned()
-        .unwrap_or_default();
-    let index = next_slot_index(tools.keys(), "e_", 0);
-    tools.insert(
-        index.clone(),
-        json!({ "index": index, "id": item_id, "count": count, "ts": now }),
-    );
-    inv["exploreTool"] = Value::Object(tools);
-    current["inventory"] = inv;
+pub(super) fn add_explore_tool(current: &mut Value, id: &str, count: i64, now: i64) {
+    insert_item(current, "exploreTool", "e_", id, count, now);
 }

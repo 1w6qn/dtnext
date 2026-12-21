@@ -159,27 +159,13 @@ pub fn dice_choice(
             player["pending"] = Value::Array(pending);
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-            state.set_value(&["rlv2", "current", "player"], player)?;
+            state.save_part("player", player)?;
             if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
-                if let Some(troop) = current.get("troop").cloned() {
-                    state.set_value(&["rlv2", "current", "troop"], troop)?;
-                }
+                state.save_present(&current, &["troop"])?;
             }
-            if current.get("inventory") != inventory_before.as_ref() {
-                if let Some(inventory) = current.get("inventory").cloned() {
-                    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-                }
-            }
-            if current.get("module") != module_before.as_ref() {
-                if let Some(module) = current.get("module").cloned() {
-                    state.set_value(&["rlv2", "current", "module"], module)?;
-                }
-            }
-            if current.get("buff") != buff_before.as_ref() {
-                if let Some(buff) = current.get("buff").cloned() {
-                    state.set_value(&["rlv2", "current", "buff"], buff)?;
-                }
-            }
+            state.save_changed(&current, "inventory", &inventory_before)?;
+            state.save_changed(&current, "module", &module_before)?;
+            state.save_changed(&current, "buff", &buff_before)?;
             Ok(pushes)
         }
         "REROLL" => {
@@ -237,8 +223,8 @@ pub fn dice_choice(
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
-            state.set_value(&["rlv2", "current", "player"], player)?;
-            state.set_value(&["rlv2", "current", "module"], module)?;
+            state.save_part("player", player)?;
+            state.save_part("module", module)?;
             Ok(Vec::new())
         }
         other => Err(RuleError::bad_request(format!(

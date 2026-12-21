@@ -1,4 +1,4 @@
-use super::{battle, economy, events, flag, number, Context};
+use super::{battle, economy, events, flag, list, number, Context};
 use anyhow::Result;
 use dtnext_rules_core::prelude::*;
 
@@ -490,8 +490,4 @@ fn has_answer_suffix(choice: &str) -> bool {
     choice.rsplit_once('.').is_some_and(|(_, index)| {
         !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
     })
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }

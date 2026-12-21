@@ -3,15 +3,9 @@ use dtnext_rules::football;
 use serde_json::{json, to_vec};
 use crate::activities::push;
 
-use super::{
-    persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
-};
+use super::{persist, random_battle_id, response, ShardResult, ShardWorker};
 
 impl ShardWorker {
-    pub(super) fn refresh_football(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_ACT_FOOTBALL, football::refresh)
-    }
-
     pub(super) fn football_command(
         &mut self,
         uid: &str,

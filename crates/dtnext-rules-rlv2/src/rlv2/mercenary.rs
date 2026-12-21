@@ -11,9 +11,7 @@ const PRICE: i64 = 4;
 const BATTLE_SQUAD: &[&str] = &["rlv2", "battle", "mercenaries"];
 
 pub(super) fn in_troop(current: &Value, char_id: &str, mercenary_only: bool) -> bool {
-    current
-        .pointer("/troop/chars")
-        .and_then(Value::as_object)
+    current["troop"]["chars"].as_object()
         .into_iter()
         .flat_map(|chars| chars.values())
         .any(|ch| {
@@ -164,11 +162,7 @@ pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value
 /// 开战请求的编队是离队依据，不使用战报中的部署/击杀统计。
 pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let mut selected = Vec::new();
-    for slot in squad
-        .pointer("/slots")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    for slot in squad["slots"].array_items()
     {
         let Some(inst) = slot["charInstId"]
             .as_i64()

@@ -45,9 +45,7 @@ pub fn execute(
     let (activity_id, version_id) = version
         .or_bad_request("当前没有开放的卫戍协议序列")?;
     let request_activity = args.get("actId").or_else(|| args.get("activityId"));
-    if request_activity.is_some_and(|value| value.as_str() != Some(activity_id)) {
-        return Err(RuleError::bad_request("卫戍协议序列不可用"));
-    }
+    RuleError::reject_if(request_activity.is_some_and(|value| value.as_str() != Some(activity_id)), "卫戍协议序列不可用")?;
     season::check_entry(state, activity_id)?;
     let (changed, diy_changed) = season::refresh_version(
         state, package, data, activity_id, version_id, now,

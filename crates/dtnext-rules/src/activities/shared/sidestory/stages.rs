@@ -25,6 +25,9 @@ pub(in crate::activities) struct SideStoryStages {
     pub prefix: &'static str,
     pub zone_prefixes: [&'static str; 2],
     pub retro: Archive,
+    pub active_id: fn(&Package, i64) -> Option<&str>,
+    pub entered: fn(&mut PlayerState) -> bool,
+    pub allowed: fn(&mut PlayerState, &str, bool) -> bool,
 }
 
 impl SideStoryStages {
@@ -32,45 +35,43 @@ impl SideStoryStages {
         stage.starts_with(self.prefix)
     }
 
-    pub fn is_retro<'a>(
-        &self,
-        package: &Package,
-        stage: &str,
-        now: i64,
-        edition: impl FnOnce() -> Option<&'a str>,
-    ) -> bool {
-        self.belongs(stage) && edition().is_none() && self.retro.open(package, stage, now)
+    pub fn is_retro(&self, package: &Package, stage: &str, now: i64) -> bool {
+        self.belongs(stage) && (self.active_id)(package, now).is_none() && self.retro.open(package, stage, now)
     }
 
-    pub fn open<'a>(
-        &self,
-        package: &Package,
-        stage: &str,
-        now: i64,
-        edition: impl FnOnce() -> Option<&'a str>,
-    ) -> Option<bool> {
+    pub fn open(&self, package: &Package, stage: &str, now: i64) -> Option<bool> {
         if !self.belongs(stage) {
             return None;
         }
         let [first, second] = self.zone_prefixes;
-        Some(match edition() {
+        Some(match (self.active_id)(package, now) {
             Some(id) => edition_zone_open(package, stage, id, first, second, now),
             None => self.retro.open(package, stage, now),
         })
     }
+
+    pub fn player_open(&self, state: &mut PlayerState, package: &Package, stage: &str, now: i64) -> bool {
+        !self.belongs(stage)
+            || ((self.entered)(state) && (self.allowed)(state, stage, self.is_retro(package, stage, now)))
+    }
+
+    pub fn seed_entries<'a>(
+        &self,
+        state: &mut PlayerState,
+        package: &Package,
+        now: i64,
+        stages: impl IntoIterator<Item = &'a str>,
+    ) -> RuleResult {
+        seed_stage_entries(state, package, now, stages, |state, id| {
+            self.player_open(state, package, id, now) && self.open(package, id, now) == Some(true)
+        })
+    }
 }
 
-pub(in crate::activities) fn seed_open_entries<'a>(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stages: impl IntoIterator<Item = &'a str>,
-    open: impl Fn(&Package, &str, i64) -> Option<bool>,
-    player_open: impl Fn(&mut PlayerState, &Package, &str, i64) -> bool,
-) -> RuleResult {
-    seed_stage_entries(state, package, now, stages, |state, id| {
-        player_open(state, package, id, now) && open(package, id, now) == Some(true)
-    })
+// 部分活动的数字开关只接受 1，不能使用兼容非零值的 retro::block_open。
+pub(in crate::activities) fn archive_unlocked(state: &mut PlayerState, id: &str) -> bool {
+    state.get(&["retro", "block", id, "open"])
+        .is_some_and(|flag| flag == true || flag == 1)
 }
 
 /// 首开与复刻共享关卡 ID，开放分区仍按所选期次读取。

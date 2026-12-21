@@ -155,7 +155,7 @@ fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str,
 }
 
 pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package) -> Option<Value> {
-    let game = state.get(&["rlv2", "current", "game"])?;
+    let game = state.run_part("game")?;
     if game["theme"].as_str() != Some(THEME) || game["mode"].as_str() != Some("CHALLENGE") {
         return None;
     }
