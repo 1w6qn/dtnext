@@ -1,9 +1,7 @@
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
-use super::super::economy::{
-    CharacterMerge, Economy, ShopGood, CHARACTER_RESERVE_FULL, EQUIPMENT_RESERVE_FULL,
-};
+use super::super::economy::{sample_special_offers, CharacterMerge, Economy, ShopGood};
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
@@ -69,20 +67,12 @@ impl EffectState {
             "shopBuy" => purchased_good(&next, args).cloned(),
             _ => None,
         };
-        let swapped = action == "destroyChess"
-            && args["chessType"].as_i64() == Some(0)
-            && effects.try_sale_swap(context, &mut next, args)?;
+        let selling_character = action == "destroyChess" && args["chessType"].as_i64() == Some(0);
+        let swapped = selling_character && effects.try_sale_swap(context, &mut next, args)?;
         let merge = if !swapped
             && (action != "useEquip" || !effects.use_consumable(context, &mut next, args, team_beacon)?)
         {
-            next.apply(
-                context.data,
-                context.season,
-                context.mode_id,
-                context.squad,
-                action,
-                args,
-            )?
+            next.apply_to_candidate(context, action, args)?
         } else {
             None
         };
@@ -111,7 +101,7 @@ impl EffectState {
                 effects.after_strategy_purchase(context, &mut next, purchased)?;
             }
         }
-        if !swapped && action == "destroyChess" && args["chessType"].as_i64() == Some(0) {
+        if selling_character && !swapped {
             if let Some(unit) = argument(args, "instId").and_then(|id| economy.characters.get(&id))
             {
                 garrison::on_sale(context, unit, &mut next, &mut effects)?;
@@ -253,14 +243,7 @@ impl EffectState {
         if self.strategy_sale_swaps >= buff.number("count")? {
             return Ok(false);
         }
-        let Some(chess) = economy.swap_sold_character(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
-            id,
-        )?
-        else {
+        let Some(chess) = economy.swap_sold_character(context, id)? else {
             return Ok(false);
         };
         self.grant_or_defer_character(context, economy, &chess)?;
@@ -450,14 +433,11 @@ impl EffectState {
         economy: &mut Economy,
         chess_id: &str,
     ) -> Result<(), RuleError> {
-        match economy.receive_selected_equipment(season, chess_id, 0) {
-            Err(RuleError::BadRequest(message)) if message == EQUIPMENT_RESERVE_FULL => {
-                economy.reserve_equipment_reward(chess_id);
-                self.overflow_rewards.push(chess_id.to_owned());
-                Ok(())
-            }
-            outcome => outcome,
+        if !economy.try_receive_equipment(season, chess_id, 0)? {
+            economy.reserve_equipment_reward(chess_id);
+            self.overflow_rewards.push(chess_id.to_owned());
         }
+        Ok(())
     }
 
     pub(in super::super) fn count_deferred_equipment(&self, used: &mut EquipmentStock) {
@@ -568,16 +548,7 @@ impl EffectState {
             character_tier(context.season, &option.chess_id).ok() == Some(tier)
         });
         let mut rng = self.reward_rng(context.round, source);
-        let mut offers = std::collections::BTreeMap::new();
-        for slot in 0..3 {
-            if pool.is_empty() {
-                break;
-            }
-            let mut offer = pool.swap_remove(rng.gen_range(0..pool.len()));
-            offer.slot_id = slot;
-            offer.price = 0;
-            offers.insert(slot, offer);
-        }
+        let offers = sample_special_offers(pool, 3, |remaining| Some(rng.gen_range(0..remaining.len())));
         economy.enqueue_special_goods(offers);
         Ok(())
     }
@@ -589,9 +560,7 @@ impl EffectState {
         chess_id: &str,
     ) -> Result<bool, RuleError> {
         let mut next = economy.clone();
-        if !next.try_grant_character(
-            context.data, context.season, context.mode_id, context.squad, chess_id,
-        )? {
+        if !next.try_grant_character(context, chess_id)? {
             return Ok(false);
         }
         let mut effects = self.clone();
@@ -608,19 +577,10 @@ impl EffectState {
         economy: &mut Economy,
         chess_id: &str,
     ) -> Result<(), RuleError> {
-        match economy.grant_character(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
-            chess_id,
-        ) {
-            Err(RuleError::BadRequest(message)) if message == CHARACTER_RESERVE_FULL => {
-                economy.overflow_character_rewards.push_back(chess_id.to_owned());
-                Ok(())
-            }
-            result => result,
+        if !economy.try_grant_character(context, chess_id)? {
+            economy.overflow_character_rewards.push_back(chess_id.to_owned());
         }
+        Ok(())
     }
 
     fn reward_rng(&self, round: u8, source: i32) -> StdRng {
@@ -724,11 +684,8 @@ impl EffectState {
         let target_chess = unit.chess_id.clone();
         let mut target_bonds = economy.intrinsic.ids(context.season, &target_chess);
 
-        economy.apply(
-            context.data,
-            context.season,
-            context.mode_id,
-            context.squad,
+        economy.apply_to_candidate(
+            context,
             "destroyChess",
             &json!({"instId": inst_id, "chessType": 1}),
         )?;
@@ -779,7 +736,7 @@ impl EffectState {
                     let pick = economy.sample(slots.len()).expect("validated shop count");
                     let slot = slots.swap_remove(pick);
                     let good = economy.goods.remove(&slot).expect("sampled existing shop slot");
-                    economy.grant_character(context.data, context.season, context.mode_id, context.squad, &good.chess_id)?;
+                    economy.grant_character(context, &good.chess_id)?;
                 }
             }
             "equip_destory_first_bond_char" | "use_equip_reward_same_tier" => {
@@ -811,14 +768,11 @@ impl EffectState {
                     choices
                 };
                 for chess_id in choices {
-                    economy.grant_character(context.data, context.season, context.mode_id, context.squad, &chess_id)?;
+                    economy.grant_character(context, &chess_id)?;
                 }
             }
             "use_equip_spe_goods_first_bond" => {
-                let option_count = effect.number("option_count")?;
-                if !(1..=16).contains(&option_count) {
-                    return Err(effect.invalid_parameter("option_count"));
-                }
+                let option_count = special_count(&effect, "option_count")?;
                 // A special store is consumed by one choice, regardless of how many offers it contains.
                 if effect.number("select_count")? != 1 {
                     return Err(effect.invalid_parameter("select_count"));
@@ -836,20 +790,13 @@ impl EffectState {
                     return Err(RuleError::bad_request("卫戍协议没有符合条件的寻呼干员"));
                 }
 
-                let mut offers = std::collections::BTreeMap::new();
-                for slot in 0..option_count {
-                    let Some(pick) = economy.sample(pool.len()) else { break };
-                    let mut offer = pool.swap_remove(pick);
-                    offer.slot_id = slot;
-                    offer.price = 0;
-                    offers.insert(slot, offer);
-                }
+                let offers = sample_special_offers(pool, option_count, |remaining| economy.sample(remaining.len()));
                 economy.enqueue_special_goods(offers);
             }
             "use_equip_spe_goods_equip" => {
                 let options = special_count(&effect, "option_count")?;
                 let choices = special_count(&effect, "select_count")?;
-                let offers = economy.special_equipment_offers(context.season, options)?;
+                let offers = economy.special_equipment_offers(context.season, economy.shop_level, options)?;
                 if offers.len() < usize::from(choices) {
                     return Err(RuleError::bad_request("卫戍协议可供特招的装备不足"));
                 }
@@ -858,9 +805,7 @@ impl EffectState {
             "equip_use_main_bond" => {
                 let bond = target_bonds.next().filter(|id| !id.is_empty())
                     .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
-                economy.refresh_for_equipment_bond(
-                    context.data, context.season, context.mode_id, context.squad, bond,
-                )?;
+                economy.refresh_for_equipment_bond(context, bond)?;
             }
             "equip_use_deploy" => {
                 let count = u8::try_from(effect.number("count")?).ok()
@@ -889,19 +834,12 @@ impl EffectState {
                 if pool.len() < usize::from(count) || choices > count {
                     return Err(RuleError::bad_request("卫戍协议信标的同阶干员不足"));
                 }
-                let mut offers = std::collections::BTreeMap::new();
-                for slot in 0..i32::from(count) {
-                    let pick = economy.sample(pool.len()).expect("validated candidate count");
-                    let mut offer = pool.swap_remove(pick);
-                    offer.slot_id = slot;
-                    offer.price = 0;
-                    offers.insert(slot, offer);
-                }
+                let offers = sample_special_offers(pool, count, |remaining| economy.sample(remaining.len()));
                 economy.sacrifice_character(context, target_inst)?;
                 economy.enqueue_special_choices(offers, choices);
             }
             "use_equip_upgrade_char" => {
-                economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
+                economy.promote_character(context, target_inst)?;
             }
             "use_equip_bond_layer" => {
                 economy.grant_bond_layers(

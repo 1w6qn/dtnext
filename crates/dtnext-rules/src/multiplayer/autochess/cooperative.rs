@@ -13,7 +13,7 @@ pub struct ReleaseHint {
 impl ReleaseHint {
     pub fn new(client: Option<&str>, assets: Option<&str>) -> Option<Self> {
         let version = |s: &str| {
-            !s.is_empty() && s.len() <= 80 && s.bytes().next().is_some_and(|b| b.is_ascii_digit())
+            s.len() <= 80 && s.bytes().next().is_some_and(|b| b.is_ascii_digit())
                 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_'))
         };
         let client = client.filter(|s| version(s)).map(str::to_owned);
@@ -23,6 +23,16 @@ impl ReleaseHint {
 
     fn read(row: &Value) -> Option<Self> {
         Self::new(row["client"].as_str(), row["assets"].as_str())
+    }
+
+    fn conflicts(&self, expected: &Self) -> impl Iterator<Item = &'static str> {
+        let mismatch = |actual: &Option<String>, expected: &Option<String>| {
+            actual.as_ref().zip(expected.as_ref()).is_some_and(|(a, b)| a != b)
+        };
+        [
+            mismatch(&self.client, &expected.client).then_some("游戏版本"),
+            mismatch(&self.assets, &expected.assets).then_some("活动资源"),
+        ].into_iter().flatten()
     }
 }
 
@@ -595,12 +605,7 @@ impl Room {
             issues.push("活动期次");
         }
         if let Some(hint) = &seat.release_hint {
-            if hint.client.as_ref().zip(expected.client.as_ref()).is_some_and(|(a, b)| a != b) {
-                issues.push("游戏版本");
-            }
-            if hint.assets.as_ref().zip(expected.assets.as_ref()).is_some_and(|(a, b)| a != b) {
-                issues.push("活动资源");
-            }
+            issues.extend(hint.conflicts(expected));
         }
         issues
     }
@@ -847,12 +852,8 @@ impl Room {
         if !invited {
             // 私人邀请允许进大厅查看版本冲突，随机匹配不能补满冲突房间。进入简报前须复核全员版本。
             let expected = self.expected_release(Some(package));
-            if let Some(joining) = ReleaseHint::read(release_hint) {
-                if joining.client.as_ref().zip(expected.client.as_ref()).is_some_and(|(a, b)| a != b)
-                    || joining.assets.as_ref().zip(expected.assets.as_ref()).is_some_and(|(a, b)| a != b)
-                {
-                    return Ok(4);
-                }
+            if ReleaseHint::read(release_hint).is_some_and(|hint| hint.conflicts(&expected).next().is_some()) {
+                return Ok(4);
             }
         }
         if let Ok(index) = self.index(uid) {
@@ -898,6 +899,7 @@ impl Room {
         seat.ready = self.phase == RoomPhase::Matching;
         self.seats.push(seat);
         if self.phase == RoomPhase::Matching && self.seats.len() == MAX_SEATS {
+            self.preflight(package, data)?;
             self.start_briefing(package, data, RunTime { phase: phase_now, business: now })?;
         }
         self.changed();
@@ -1077,7 +1079,6 @@ impl Room {
         data: &AutoChessData,
         time: RunTime,
     ) -> Result<(), RuleError> {
-        self.preflight(package, data)?;
         self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
         if super::super::data::is_regulation_version(&run.version_id) {
@@ -1332,20 +1333,15 @@ impl Room {
             .find(|row| row["id"] == "comment_char_gift" && row["type"] == 5)
             .and_then(|row| row["idCode"].as_i64())
             .and_then(|code| i16::try_from(code).ok())
-            .ok_or_else(|| RuleError::bad_request("当前资源缺少信标赠送的客户端消息"));
-        let code = code?;
+            .ok_or_else(|| RuleError::bad_request("当前资源缺少信标赠送的客户端消息"))?;
         if self.pending_beacon_gifts.len() >= 32 {
             return Err(RuleError::bad_request("待发放的信标赠送已满"));
         }
         let gift = BeaconGift {
             sender, recipient, selection, source_item, due_round, code, chess_id: chess_id.to_owned(),
         };
-        let from = &mut self.seats[sender].run;
-        let context = EffectContext {
-            data, season, mode_id: &from.mode_id, squad: &from.squad,
-            band_id: &from.band_id, round: from.round,
-        };
-        from.effects.use_team_beacon(&context, &mut from.economy, args)?;
+        let (context, effects, economy) = self.seats[sender].run.effect_parts(data, season);
+        effects.use_team_beacon(&context, economy, args)?;
         self.pending_beacon_gifts.push(gift);
         Ok(())
     }
@@ -1388,12 +1384,8 @@ impl Room {
             };
             Self::refresh_character_stock(&mut self.seats, index, season);
             Self::refresh_equipment_stock(&mut self.seats, index);
-            let run = &mut self.seats[index].run;
-            let context = EffectContext {
-                data, season, mode_id: &run.mode_id, squad: &run.squad,
-                band_id: &run.band_id, round: run.round,
-            };
-            if run.effects.receive_team_beacon(&context, &mut run.economy, &gift.chess_id)? {
+            let (context, effects, economy) = self.seats[index].run.effect_parts(data, season);
+            if effects.receive_team_beacon(&context, economy, &gift.chess_id)? {
                 self.delivered_beacon_gifts.push(self.pending_beacon_gifts.remove(cursor));
                 // 后到的赠送可能触发晋升并腾出空位。每次回查前队列都已缩短。
                 cursor = 0;
@@ -1529,14 +1521,10 @@ impl Room {
             // 前一席的驰援与列装奖励（含满仓待领）已占用共享库存。
             Self::refresh_character_stock(&mut self.seats, index, season);
             Self::refresh_equipment_stock(&mut self.seats, index);
-            let run = &mut self.seats[index].run;
-            let context = EffectContext {
-                data, season, mode_id: &run.mode_id, squad: &run.squad,
-                band_id: &run.band_id, round: run.round,
-            };
+            let (context, effects, economy) = self.seats[index].run.effect_parts(data, season);
             for (_, _, id) in rewards {
                 super::super::special_preparation::apply_tactic(
-                    &context, &mut run.economy, Some(&mut run.effects), id,
+                    &context, economy, Some(&mut *effects), id,
                 )?;
             }
         }
@@ -1954,27 +1942,11 @@ impl Room {
             .map(|(index, seat)| (index, seat.run.hp))
             .min_by_key(|&(index, hp)| (hp, index))
             .ok_or_else(|| RuleError::bad_request("卫戍协议献身护卫没有可援护的席位"))?;
-        let target_type = u8::try_from(int(args, "targetType"))
-            .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
-        let params = Vec::<i32>::deserialize(&args["params"])
-            .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
+        let (target_type, params) = skill_target(args)?;
         let run = &mut self.seats[index].run;
-        let context = EffectContext {
-            data,
-            season,
-            mode_id: &run.mode_id,
-            squad: &run.squad,
-            band_id: &run.band_id,
-            round: run.round,
-        };
+        let (context, effects, economy) = run.effect_parts(data, season);
         let difference = hp - target_hp;
-        run.effects.use_protection_skill(
-            &context,
-            &mut run.economy,
-            target_type,
-            &params,
-            difference,
-        )?;
+        effects.use_protection_skill(&context, economy, target_type, &params, difference)?;
         run.hp = target_hp;
         let pending = self.pending_protection.entry(recipient).or_default();
         *pending = pending.saturating_add(difference);
@@ -2002,12 +1974,12 @@ impl Room {
         action: &str,
         args: &Value,
     ) -> Result<Value, RuleError> {
-        let team = self.token_scope(self.index(uid)?, args)?;
+        let index = self.index(uid)?;
+        let team = self.token_scope(index, args)?;
         if team && matches!(self.phase, RoomPhase::Building | RoomPhase::Matching) && action == "connect" {
             // 显式 null 表示此连接没有登录观测，不能沿用上次验证结果。
             if let Some(raw) = args.get("releaseHint") {
                 let hint = ReleaseHint::read(raw);
-                let index = self.index(uid)?;
                 if self.seats[index].release_hint != hint {
                     self.seats[index].release_hint = hint;
                     self.changed();
@@ -2025,6 +1997,8 @@ impl Room {
         }
         // 预览超时或最后一人确认都可能触发排位，不能跨相位复用旧席号。
         let index = self.index(uid)?;
+        let observer = observation(args);
+        let current_view = |room: &Self| room.view_observing(index, team, data, observer);
         // 截止时先提交超时结果。策略和共享机变即使相位不变，也可能已经轮到下一席。
         if self.revision != before_sync
             && super::super::data::is_regulation_version(&self.template().version_id)
@@ -2032,14 +2006,14 @@ impl Room {
                 "connect" | "backTeam" | "tick" | "chat" | "observe" | "cancelObserve" | "leave" | "quit"
             )
         {
-            let mut view = self.view_observing(index, team, data, observation(args));
+            let mut view = current_view(self);
             if !team {
                 view["phaseExpired"] = json!(true);
             }
             return Ok(view);
         }
         // 请求来自观战画面时，即便目标刚离场也不能把其槽号和实例号套用到本人。
-        if !team && !data.is_legacy() && observation(args).is_some()
+        if !team && !data.is_legacy() && observer.is_some()
             && (ECONOMY_ACTIONS.contains(&action)
                 || matches!(action, "preparationReady" | "specialPreparationPick" | "selfChoicePick" | "useSkill"))
         {
@@ -2053,7 +2027,7 @@ impl Room {
             let seat = &self.seats[index];
             let last = if action == "selfBattleFinish" { &seat.last_self_report } else { &seat.last_help_report };
             if last.as_ref() == Some(&key) {
-                return Ok(self.view_observing(index, team, data, observation(args)));
+                return Ok(current_view(self));
             }
             Some(key)
         } else {
@@ -2064,7 +2038,7 @@ impl Room {
                 finished_boss_replay(boss, index as u8, round, args)
             })
         {
-            return Ok(self.view_observing(index, false, data, observation(args)));
+            return Ok(current_view(self));
         }
         Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
@@ -2088,7 +2062,7 @@ impl Room {
             if self.recover_scene(index, data, time, action, args)? {
                 self.changed();
             }
-            return Ok(self.view_observing(index, team, data, observation(args)));
+            return Ok(current_view(self));
         }
         let mut merge = None;
         let mut notice = None;
@@ -2122,7 +2096,7 @@ impl Room {
                 return Ok(view);
             }
             (true, "backTeam" | "connect", _) | (_, "tick", _) => {
-                return Ok(self.view_observing(index, team, data, observation(args)))
+                return Ok(current_view(self))
             }
             (true, "leave", phase) if phase.is_lobby() => {
                 if matches!(phase, RoomPhase::Building | RoomPhase::Matching) {
@@ -2146,7 +2120,8 @@ impl Room {
                     && (!self.match_open || self.seats.len() == MAX_SEATS)
                     && self.all_ready()
                 {
-                    // The native Start Game button sends ReadyInRoom(true), not StartMatch.
+                    // 规程客户端的开始按钮发送 ReadyInRoom(true)。
+                    self.preflight(package, data)?;
                     self.start_briefing(package, data, time)?;
                 }
             }
@@ -2255,7 +2230,7 @@ impl Room {
                     && self.seats[index].report.is_none() =>
             {
                 if !apply_bond_packet(&mut self.seats[index].run, season, args)? {
-                    return Ok(self.view_observing(index, team, data, observation(args)));
+                    return Ok(current_view(self));
                 }
             }
             (false, "selfChoicePick", RoomPhase::Preparation)
@@ -2281,7 +2256,7 @@ impl Room {
                 let seat = &mut self.seats[index];
                 let round = int(args, "round");
                 if round < i64::from(seat.run.round) || seat.report.is_some() {
-                    return Ok(self.view_observing(index, team, data, observation(args)));
+                    return Ok(current_view(self));
                 }
                 if round != i64::from(seat.run.round) {
                     return Err(RuleError::bad_request("卫戍协议战报回合不匹配"));
@@ -2340,7 +2315,7 @@ impl Room {
                     || help.done(index)
                     || args["fromRejoin"] == true
                 {
-                    return Ok(self.view_observing(index, team, data, observation(args)));
+                    return Ok(current_view(self));
                 }
                 if int(args, "round") != i64::from(self.seats[index].run.round) {
                     return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
@@ -2368,7 +2343,7 @@ impl Room {
                 let Some(applied) = boss.apply(index as u8, sequence, step, &actions, |seat| {
                     self.seats.get(usize::from(seat)).is_some_and(Seat::alive)
                 })? else {
-                    return Ok(self.view_observing(index, team, data, observation(args)));
+                    return Ok(current_view(self));
                 };
                 notice = Some(SceneNotice::BossDamage {
                     before, after: boss.damage_by_seat(index as u8), total: boss.initial_hp,
@@ -2381,7 +2356,7 @@ impl Room {
             (false, "quit", phase) if !phase.is_lobby() => {
                 // quit 已在实际退场时推进修订号；终局重试只读取结果。
                 self.quit(uid, data, now, time.business)?;
-                return Ok(self.view_observing(index, team, data, observation(args)));
+                return Ok(current_view(self));
             }
             (false, action, RoomPhase::Preparation)
                 if ECONOMY_ACTIONS.contains(&action) && self.seats[index].alive() && !self.seats[index].ready =>
@@ -2395,11 +2370,7 @@ impl Room {
                     self.queue_beacon_gift(index, source_item, data, season, args)?;
                 } else {
                     let run = &mut self.seats[index].run;
-                    let before = run.economy.shop_level;
-                    merge = operate_economy(run, package, data, season, action, args)?;
-                    if action == "shopUpgrade" && run.economy.shop_level > before {
-                        notice = Some(SceneNotice::ShopLevel(i64::from(run.economy.shop_level)));
-                    }
+                    (merge, notice) = operate_economy(run, package, data, season, action, args)?;
                 }
                 if action != "shopFrozen" {
                     self.retry_beacon_gifts(data, season, Some(index))?;
@@ -2433,7 +2404,7 @@ impl Room {
             _ => return Err(RuleError::bad_request("当前卫戍协议联合相位不接受该操作")),
         }
         self.changed();
-        let mut view = self.view_observing(self.index(uid)?, team, data, observation(args));
+        let mut view = self.view_observing(self.index(uid)?, team, data, observer);
         attach_golden_char_broadcast(&mut view, data, merge);
         attach_scene_notice(&mut view, data, notice);
         Ok(view)

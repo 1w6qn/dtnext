@@ -2,7 +2,7 @@ use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;
 pub use dtnext_config::{
     AssetConflictPolicy, AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion,
-    AssetSnapshot,
+    AssetPatch, AssetSnapshot,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -20,6 +20,7 @@ pub struct Distribution {
     pub(super) platform: &'static str,
     pub(super) releases: BTreeMap<String, Release>,
     pub(super) version: Bytes,
+    client_version: String,
     pub(super) network_config: Option<Bytes>,
     pub(super) client: reqwest::Client,
     pub(super) cdn: &'static str,
@@ -94,15 +95,9 @@ pub(super) fn read_small(path: &Path) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn validate_version(s: &str) -> Result<()> {
-    ensure!(
-        !s.is_empty()
-            && s.len() <= 80
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "invalid resource version {s:?}"
-    );
-    Ok(())
+pub(super) fn valid_version(s: &str) -> bool {
+    (1..=80).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn download_name(name: &str, pack: bool) -> Result<String> {
@@ -168,20 +163,19 @@ fn snapshot(
     version: &str,
     spec: &AssetSnapshot,
 ) -> Result<Snapshot> {
-    validate_version(version)?;
-    let file = spec.manifest.clone().unwrap_or_else(|| {
-        Path::new(&cfg.history_root)
+    ensure!(valid_version(version), "invalid resource version {version:?}");
+    let file = match &spec.manifest {
+        Some(path) => Path::new(path).to_owned(),
+        None => Path::new(&cfg.history_root)
             .join(cfg.platform.as_str())
             .join(cfg.region.as_str())
             .join(version)
-            .join("hot_update_list.json")
-            .to_string_lossy()
-            .into_owned()
-    });
-    let bytes = read_small(Path::new(&file))?;
+            .join("hot_update_list.json"),
+    };
+    let bytes = read_small(&file)?;
     Manifest::parse(version, bytes)
         .and_then(|manifest| decode_snapshot(version, manifest, spec))
-        .with_context(|| format!("parse {file}"))
+        .with_context(|| format!("parse {}", file.display()))
 }
 
 fn decode_snapshot(version: &str, manifest: Manifest, spec: &AssetSnapshot) -> Result<Snapshot> {
@@ -204,10 +198,7 @@ fn decode_snapshot(version: &str, manifest: Manifest, spec: &AssetSnapshot) -> R
     for (index, entry) in manifest.bundles().iter().enumerate() {
         let name = add_file(&mut files, entry, &upstream, &local, false, None)
             .with_context(|| format!("{version}: abInfos[{index}] {:?}", entry["name"]))?;
-        ensure!(
-            by_name.insert(name, index).is_none(),
-            "duplicate bundle name in {version}"
-        );
+        by_name.insert(name, index);
     }
     if let Some(entries) = json.get("packInfos").filter(|v| !v.is_null()) {
         for entry in entries.as_array().context("invalid packInfos")? {
@@ -291,23 +282,18 @@ impl PatchDecision {
     fn new(
         layer: &str,
         bundle: Option<&str>,
-        source: &str,
+        source: Option<&str>,
         action: &'static str,
         reason: &'static str,
     ) -> Self {
         Self {
             layer: layer.to_owned(),
             bundle: bundle.map(str::to_owned),
-            source: Some(source.to_owned()),
+            source: source.map(str::to_owned),
             action,
             reason,
             previous_source: None,
         }
-    }
-
-    fn without_source(mut self) -> Self {
-        self.source = None;
-        self
     }
 
     fn previous(mut self, version: String) -> Self {
@@ -317,19 +303,18 @@ impl PatchDecision {
 }
 
 fn overlay(
-    base: &Snapshot,
-    layers: &[(String, Vec<String>)],
+    base_id: &str,
+    layers: &[AssetPatch],
     versions: &BTreeMap<String, Snapshot>,
     policy: AssetConflictPolicy,
 ) -> Result<(String, Release, usize, Vec<PatchDecision>)> {
+    let base = &versions[base_id];
     let mut patch = base.json.clone();
     let mut files = base.original.files.clone();
     let mut changed = HashSet::new();
     let mut decisions = Vec::new();
-    let base_id = base.json["versionId"]
-        .as_str()
-        .context("missing base versionId")?;
-    for (ver, names) in layers {
+    for layer in layers {
+        let ver = &layer.version;
         let source = &versions[ver];
         if source.json["manifestVersion"] != base.json["manifestVersion"] {
             if policy == AssetConflictPolicy::Strict {
@@ -338,90 +323,53 @@ fn overlay(
             decisions.push(PatchDecision::new(
                 ver,
                 None,
-                base_id,
+                Some(base_id),
                 "skipped",
                 "manifest_format",
             ));
             continue;
         }
-        let automatic;
-        let names = if names.is_empty() {
-            automatic = source
-                .by_name
-                .iter()
-                .filter_map(|(name, j)| {
-                    let i = *base.by_name.get(name)?;
-                    let old = &source.json["abInfos"][*j];
-                    let current = &base.json["abInfos"][i];
-                    (!same_payload(old, current) && patchable(name, old, current))
-                        .then(|| name.clone())
-                })
-                .collect::<Vec<_>>();
-            if automatic.is_empty() {
-                if policy == AssetConflictPolicy::Strict {
-                    bail!("patch {ver} has no compatible changed bundles");
-                }
-                decisions.push(PatchDecision::new(
-                    ver,
-                    None,
-                    base_id,
-                    "skipped",
-                    "no_compatible_changes",
-                ));
-            }
-            &automatic
+        let automatic = layer.bundles.is_empty();
+        let names: &mut dyn Iterator<Item = &String> = if automatic {
+            &mut source.by_name.keys()
         } else {
-            names
+            &mut layer.bundles.iter()
         };
         let mut seen = HashSet::new();
+        let mut matched = false;
         for name in names {
-            if !seen.insert(name) {
-                if policy == AssetConflictPolicy::Strict {
-                    bail!("duplicate bundle {name} in patch {ver}");
+            let pair = match (base.by_name.get(name), source.by_name.get(name)) {
+                _ if !automatic && !seen.insert(name) => Err(("deduplicated", "repeated_selector")),
+                (None, _) => Err(("kept", "not_in_current_graph")),
+                (_, None) => Err(("kept", "not_in_source")),
+                (Some(&i), Some(&j)) => {
+                    let original = &base.json["abInfos"][i];
+                    let entry = &source.json["abInfos"][j];
+                    if automatic && same_payload(original, entry) {
+                        continue;
+                    }
+                    if patchable(name, entry, original) {
+                        Ok((i, original, entry))
+                    } else {
+                        Err(("kept", "incompatible_bundle"))
+                    }
                 }
-                let winner = download_name(name, false)
-                    .ok()
-                    .and_then(|k| files.get(&k))
-                    .map_or(base_id, |x| &x.upstream);
-                decisions.push(PatchDecision::new(
-                    ver,
-                    Some(name),
-                    winner,
-                    "deduplicated",
-                    "repeated_selector",
-                ));
-                continue;
-            }
-            let found = base.by_name.get(name).zip(source.by_name.get(name));
-            let reason = match found {
-                None if !base.by_name.contains_key(name) => Some("not_in_current_graph"),
-                None => Some("not_in_source"),
-                Some((&i, &j))
-                    if !patchable(name, &source.json["abInfos"][j], &base.json["abInfos"][i]) =>
-                {
-                    Some("incompatible_bundle")
-                }
-                _ => None,
             };
-            if let Some(reason) = reason {
-                if policy == AssetConflictPolicy::Strict {
-                    bail!("{ver}: {name}: {reason}");
+            let (i, original, entry) = match pair {
+                Ok(pair) => pair,
+                Err(_) if automatic => continue,
+                Err((_, reason)) if policy == AssetConflictPolicy::Strict => bail!("{ver}: {name}: {reason}"),
+                Err((action, reason)) => {
+                    let winner = if base.by_name.contains_key(name) {
+                        Some(files[&download_name(name, false)?].upstream.as_ref())
+                    } else {
+                        None
+                    };
+                    decisions.push(PatchDecision::new(ver, Some(name), winner, action, reason));
+                    continue;
                 }
-                let winner = download_name(name, false)
-                    .ok()
-                    .and_then(|k| files.get(&k))
-                    .map_or(base_id, |x| &x.upstream);
-                let decision = PatchDecision::new(ver, Some(name), winner, "kept", reason);
-                decisions.push(if reason == "not_in_current_graph" {
-                    decision.without_source()
-                } else {
-                    decision
-                });
-                continue;
-            }
-            let (&i, &j) = found.expect("compatibility checked");
-            let entry = &source.json["abInfos"][j];
-            let original = &base.json["abInfos"][i];
+            };
+            matched = true;
             let dst = &mut patch["abInfos"][i];
             let key = download_name(name, false)?;
             let before = files[&key].upstream.to_string();
@@ -429,7 +377,7 @@ fn overlay(
                 decisions.push(PatchDecision::new(
                     ver,
                     Some(name),
-                    &before,
+                    Some(&before),
                     "deduplicated",
                     "same_payload",
                 ));
@@ -445,7 +393,7 @@ fn overlay(
                 changed.remove(&key);
                 files.insert(key.clone(), base.original.files[&key].clone());
                 decisions.push(
-                    PatchDecision::new(ver, Some(name), base_id, "reverted", "matches_current")
+                    PatchDecision::new(ver, Some(name), Some(base_id), "reverted", "matches_current")
                         .previous(before),
                 );
             } else {
@@ -454,7 +402,7 @@ fn overlay(
                         PatchDecision::new(
                             ver,
                             Some(name),
-                            ver,
+                            Some(ver),
                             "replaced",
                             "later_compatible_layer",
                         )
@@ -464,6 +412,14 @@ fn overlay(
                 files.insert(key.clone(), source.original.files[&key].clone());
                 changed.insert(key);
             }
+        }
+        if automatic && !matched {
+            if policy == AssetConflictPolicy::Strict {
+                bail!("patch {ver} has no compatible changed bundles");
+            }
+            decisions.push(PatchDecision::new(
+                ver, None, Some(base_id), "skipped", "no_compatible_changes",
+            ));
         }
     }
     if changed.is_empty() {
@@ -522,35 +478,22 @@ impl Distribution {
         published: Option<(&str, &str, &Path)>,
     ) -> Result<Self> {
         let mut versions = cfg.snapshots.clone();
-        let historical_or_current =
-            cfg.mode != AssetMode::Historical || cfg.current_version.is_some();
-        let current = if !historical_or_current {
-            None
-        } else if let Some(v) = &cfg.current_version {
-            Some(v.clone())
-        } else {
-            ensure!(
-                cfg.platform == AssetPlatform::Windows && cfg.region == AssetRegion::Cn,
-                "only Windows/CN can infer current_version from a content release"
-            );
-            let (v, client, path) = published
-                .context("set current_version or select a verified resource_update release")?;
-            let entry = versions.entry(v.to_owned()).or_default();
-            if entry.manifest.is_none() {
-                entry.manifest = Some(path.to_string_lossy().into_owned());
-            }
-            if entry.client_version.is_none() {
-                entry.client_version = Some(client.to_owned());
-            }
-            Some(v.to_owned())
-        };
-
-        let selected = match cfg.mode {
-            AssetMode::Historical => cfg
-                .historical_version
-                .as_deref()
+        let selected = match (cfg.mode, cfg.current_version.as_deref()) {
+            (AssetMode::Historical, _) => cfg.historical_version.as_deref()
                 .context("historical_version required")?,
-            _ => current.as_deref().context("current_version required")?,
+            (_, Some(current)) => current,
+            (_, None) => {
+                ensure!(
+                    cfg.platform == AssetPlatform::Windows && cfg.region == AssetRegion::Cn,
+                    "only Windows/CN can infer current_version from a content release"
+                );
+                let (version, client, path) = published
+                    .context("set current_version or select a verified resource_update release")?;
+                let entry = versions.entry(version.to_owned()).or_default();
+                entry.manifest.get_or_insert_with(|| path.to_string_lossy().into_owned());
+                entry.client_version.get_or_insert_with(|| client.to_owned());
+                version
+            }
         };
         ensure!(
             cfg.mode == AssetMode::Historical || cfg.historical_version.is_none(),
@@ -561,14 +504,9 @@ impl Distribution {
             "patch mode requires patches; other modes forbid them"
         );
         versions.entry(selected.to_owned()).or_default();
-        let layers: Vec<_> = cfg
-            .patches
-            .iter()
-            .map(|layer| (layer.version.clone(), layer.bundles.clone()))
-            .collect();
-        for (v, _) in &layers {
-            ensure!(v != selected, "patch source is the selected base version");
-            versions.entry(v.clone()).or_default();
+        for layer in &cfg.patches {
+            ensure!(layer.version != selected, "patch source is the selected base version");
+            versions.entry(layer.version.clone()).or_default();
         }
         let client_version = versions[selected].client_version.as_deref()
             .filter(|s| valid_client_version(s))
@@ -583,30 +521,18 @@ impl Distribution {
                 ))
             })
             .collect::<Result<_>>()?;
-        let derived = if cfg.mode == AssetMode::Patch {
-            Some(overlay(
-                &index[selected],
-                &layers,
-                &index,
-                cfg.conflict_policy,
-            )?)
+        let (active, derived, patched, decisions) = if cfg.mode == AssetMode::Patch {
+            let (id, release, count, decisions) =
+                overlay(selected, &cfg.patches, &index, cfg.conflict_policy)?;
+            (id, Some(release), count, decisions)
         } else {
-            None
+            (selected.to_owned(), None, 0, Vec::new())
         };
-        let (active, patched) = derived
-            .as_ref()
-            .map_or((selected.to_owned(), 0), |(v, _, n, _)| (v.clone(), *n));
-        let version = Bytes::from(serde_json::to_vec(
-            &json!({"clientVersion":client_version,"resVersion":active}),
-        )?);
         let mut releases: BTreeMap<_, _> =
             index.into_iter().map(|(k, v)| (k, v.original)).collect();
-        let decisions = if let Some((id, release, _, decisions)) = derived {
-            releases.insert(id, release);
-            decisions
-        } else {
-            Vec::new()
-        };
+        if let Some(release) = derived {
+            releases.insert(active.clone(), release);
+        }
         let network_config = cfg
             .network_config
             .as_deref()
@@ -634,7 +560,8 @@ impl Distribution {
         Ok(Self {
             platform: cfg.platform.as_str(),
             releases,
-            version,
+            version: version_response(client_version, &active)?,
+            client_version: client_version.to_owned(),
             network_config,
             client,
             cdn,
@@ -650,10 +577,9 @@ impl Distribution {
     }
 
     pub fn preparation_report(&self) -> Result<Value> {
-        let versions: Value = dtnext_json::from_slice(&self.version)?;
         let manifest = &self.releases.get(&self.active).context("active asset manifest missing")?.bytes;
         Ok(json!({
-            "clientVersion": versions["clientVersion"],
+            "clientVersion": self.client_version,
             "resVersion": self.active,
             "manifestSha256": format!("{:x}", Sha256::digest(manifest)),
             "patched": self.patched,
@@ -668,6 +594,12 @@ impl Distribution {
             "decisions": self.decisions,
         }))?)
     }
+}
+
+fn version_response(client: &str, version: &str) -> Result<Bytes> {
+    Ok(Bytes::from(serde_json::to_vec(&json!({
+        "clientVersion": client, "resVersion": version,
+    }))?))
 }
 
 pub(super) fn valid_client_version(s: &str) -> bool {
@@ -704,14 +636,12 @@ pub(super) fn indexed_history(
     platform: AssetPlatform, version: &str, client_version: &str,
     manifest: Manifest, dir: &Path, client: reqwest::Client, serve: bool,
 ) -> Result<Distribution> {
-    validate_version(version)?;
     let snapshot = decode_snapshot(version, manifest, &AssetSnapshot::default())?;
     Ok(Distribution {
         platform: platform.as_str(),
         releases: BTreeMap::from([(version.to_owned(), snapshot.original)]),
-        version: Bytes::from(serde_json::to_vec(&json!({
-            "clientVersion":client_version,"resVersion":version
-        }))?),
+        version: version_response(client_version, version)?,
+        client_version: client_version.to_owned(),
         network_config: None,
         client,
         cdn: cdn_host(AssetRegion::Cn),

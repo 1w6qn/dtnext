@@ -284,7 +284,8 @@ pub fn edit_paused_round(
         let reserve = i32::try_from(value).map_err(|_| CoinEditError::InvalidCoin)?;
         let season = data.season(activity, version).ok_or(CoinEditError::WrongContent)?;
         run.refresh_solo_diy_bonds(package, data, season);
-        run.economy.swap_local_owned_lineup(data, season, &run.mode_id, &run.squad, deployed, reserve)
+        let (context, _, economy) = run.effect_parts(data, season);
+        economy.swap_local_owned_lineup(&context, deployed, reserve)
             .map_err(|_| CoinEditError::InvalidCoin)?;
         let [a,b,c,d] = Run::path(activity);
         let mut staged = state.fork();

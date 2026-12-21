@@ -8,7 +8,7 @@ pub(super) fn ensure_period(
     package: Option<&Package>,
     root: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Option<Arc<SeasonInfo>>, RuleError> {
     let season = current_season(package, now);
     let mut start = period_start(now);
     let mut end = period_end(start);
@@ -25,11 +25,8 @@ pub(super) fn ensure_period(
         end = end.min(info.end);
     }
     let period = &mut root["season"]["period"];
-    if at_i64(period, "termTs") != end {
+    if at_i64(period, "termTs") != end || !period["items"].is_object() {
         period["termTs"] = json!(end);
-        period["items"] = json!({});
-    }
-    if !period["items"].is_object() {
         period["items"] = json!({});
     }
     period["cur"] = json!(cur);
@@ -55,7 +52,7 @@ pub(super) fn ensure_period(
         ensure_season_missions(package, info, &mut saved, &root["outer"]["towers"], now);
         root["season"] = saved;
     }
-    Ok(())
+    Ok(season)
 }
 
 pub fn refresh_period(
@@ -190,7 +187,7 @@ pub fn settle_game(
     now: i64,
 ) -> Result<TowerSettleOutcome, RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
+    let season = ensure_period(state, package, &mut root, now)?;
     let mut outcome = TowerSettleOutcome {
         cleared_layers: cleared_layers(&root),
         granted: Vec::new(),
@@ -206,13 +203,13 @@ pub fn settle_game(
             root["outer"]["training"][&tower] = json!(1);
         }
     } else if let Some(season) =
-        current_season(package, now).filter(|season| cleared > 0 && season.towers.contains(&tower))
+        season.filter(|season| cleared > 0 && season.towers.contains(&tower))
     {
         update_records(
             state, package, &mut root, &season, &tower, is_hard, cleared, now,
         )?;
         if !is_hard {
-            outcome.granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared);
+            outcome.granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared)?;
             grant_rewards(state, package, now, &outcome.granted)?;
         }
         if full_clear {
@@ -220,7 +217,7 @@ pub fn settle_game(
             if !is_hard {
                 root["outer"]["towers"][&tower]["unlockHard"] = json!(true);
             }
-            complete_run_missions(package, &mut root, &tower, &god_card);
+            complete_run_missions(package, &season, &mut root, &tower, &god_card);
             remember_squad(package, &mut root, &tower, &god_card, now);
         }
         outcome
@@ -279,17 +276,20 @@ fn remember_squad(
         return;
     }
     push_unique(&mut root["season"]["passWithGodCard"][god_card], tower);
-    let squad = root["outer"]["squad"].clone();
+    let squad = &root["outer"]["squad"];
     if now < detail_const(package).squad_mem_start
         || !squad.as_array().is_some_and(|slots| !slots.is_empty())
     {
         return;
     }
+    let memory = json!({ "godCardId": god_card, "squad": squad });
     let entry = &mut root["season"]["slots"][tower];
-    let mut list = entry.as_array().cloned().unwrap_or_default();
-    list.retain(|slot| at_str(slot, "godCardId") != god_card);
-    list.push(json!({ "godCardId": god_card, "squad": squad }));
-    *entry = Value::Array(list);
+    if let Some(list) = entry.as_array_mut() {
+        list.retain(|slot| at_str(slot, "godCardId") != god_card);
+        list.push(memory);
+    } else {
+        *entry = Value::Array(vec![memory]);
+    }
 }
 
 fn cleared_layers(root: &Value) -> i64 {
@@ -331,14 +331,14 @@ pub(crate) fn seed_template_milestones(
         }
         // A full authored normal floor count establishes only the matching
         // unconditional clear objective, not a card/team/recruit condition.
-        advance_full_clear_missions(pkg, &mut root["season"], tower, "", &[]);
+        advance_full_clear_missions(&season, &mut root["season"], tower, "", &[]);
         claimable.push(tower);
     }
     store_tower(state, root)?;
     for tower in claimable {
         layer_reward(state, pkg, Some(tower), None, now)?;
     }
-    season_mission_award(state, pkg, None, now)?;
+    season_mission_award(state, pkg, &[], now)?;
     Ok(())
 }
 
@@ -350,16 +350,11 @@ pub fn layer_reward(
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
+    let season = ensure_period(state, package, &mut root, now)?;
     let status = &root["current"]["status"];
     let run_tower = at_str(status, "tower");
-    let tower = tower
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(run_tower)
-        .to_string();
-    let Some(season) = current_season(package, now).filter(|season| season.towers.contains(&tower))
-    else {
+    let tower = tower.map(str::trim).filter(|id| !id.is_empty()).unwrap_or(run_tower).to_owned();
+    let Some(season) = season.filter(|info| info.towers.contains(&tower)) else {
         store_tower(state, root)?;
         return Ok(Vec::new());
     };
@@ -398,7 +393,7 @@ pub fn layer_reward(
         wanted.extend(1..=best);
     }
     let new_record = root["outer"]["towers"].get(&tower).is_none();
-    let granted = claim_layer_rewards(package, &mut root, &tower, wanted);
+    let granted = claim_layer_rewards(package, &mut root, &tower, wanted)?;
     if new_record {
         if let Some(record) = root["outer"]["towers"].get_mut(&tower) {
             let detail = detail_const(package);
@@ -415,13 +410,11 @@ fn claim_layer_rewards(
     root: &mut Value,
     tower: &str,
     layers: impl IntoIterator<Item = i64>,
-) -> Vec<GrantedItem> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let package = package.ok_or_else(|| RuleError::internal("保全派驻奖励缺少内容包"))?;
     let Some(rows) = tower_record(Some(package), tower).and_then(|record| record.list("TaskInfo"))
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let existing = &root["outer"]["towers"][tower]["reward"];
     let mut claimed: Vec<i64> = existing
@@ -435,31 +428,13 @@ fn claim_layer_rewards(
         if claimed.contains(&layer) {
             continue;
         }
-        let rewards = rows.records()
-            .find(|row| row.i64("LevelNum") == Some(layer))
-            .and_then(|row| row.list("Rewards"));
-        let Some(rewards) = rewards else { continue };
-        for bundle in rewards.records() {
-            let Some(id) = bundle.str("Id") else { continue };
-            let count = bundle.i64("Count").unwrap_or(0);
-            if count <= 0 {
-                continue;
-            }
-            let ty = package
-                .enum_name(ITEM_TYPE_ENUM, bundle.i64("Type").unwrap_or(0))
-                .unwrap_or("MATERIAL");
-            if let Some(item) = granted
-                .iter_mut()
-                .find(|item| item.id == id && item.ty == ty)
-            {
-                item.count += count;
-            } else {
-                granted.push(GrantedItem {
-                    id: id.to_string(),
-                    count,
-                    ty: ty.to_string(),
-                });
-            }
+        let Some(row) = rows.records().find(|row| row.i64("LevelNum") == Some(layer)) else {
+            continue;
+        };
+        let rewards = tower_rewards(package, row)
+            .map_err(|err| RuleError::internal(format!("保全派驻 {tower} 第 {layer} 层奖励无效：{err:?}")))?;
+        for reward in rewards {
+            merge_item(&mut granted, reward);
         }
         claimed.push(layer);
     }
@@ -467,7 +442,7 @@ fn claim_layer_rewards(
         claimed.sort_unstable();
         root["outer"]["towers"][tower]["reward"] = json!(claimed);
     }
-    granted
+    Ok(granted)
 }
 
 pub(super) fn grant_rewards(
@@ -490,70 +465,62 @@ pub fn sweep_game(
     item_id: Option<&str>,
     inst_ids: &[i64],
     now: i64,
-) -> Result<TowerSweepOutcome, RuleError> {
+) -> Result<Option<TowerSweepOutcome>, RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    let tower = tower
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or_else(|| at_str(&root["current"]["status"], "tower"));
+    let season = ensure_period(state, package, &mut root, now)?;
+    let tower = tower.map(str::trim).filter(|id| !id.is_empty())
+        .unwrap_or_else(|| at_str(&root["current"]["status"], "tower")).to_owned();
     let hard = is_hard.unwrap_or(false);
-    let mut outcome = TowerSweepOutcome::default();
-    if let Some(season) =
-        current_season(package, now).filter(|season| season.towers.iter().any(|id| id == tower))
-    {
-        let tower = tower.to_string();
+
+    // 即使无法扫荡，也要提交周期切换。
+    let outcome = 'sweep: {
+        let Some(season) = season.filter(|info| info.towers.contains(&tower)) else { break 'sweep None };
         let detail = detail_const(package);
         let historical = uses_historical_records(package, &season, &tower, now);
-        let best = sweep_best(state, &tower, hard, historical)
-            .min(tower_levels(package, &tower, hard).len() as i64);
-        let enabled = now >= detail.sweep_start && best >= sweep_open(&detail, hard);
-        let costs = enabled
-            .then(|| sweep_costs(state, &detail, item_id, inst_ids, now))
-            .flatten();
-        if let Some(costs) = costs {
-            let before = &root["season"]["period"]["items"];
-            let low_from = at_i64(before, &detail.lower_item);
-            let high_from = at_i64(before, &detail.higher_item);
-            let payout = sweep_tally(package, &detail, &mut root, &tower, hard, best);
-            if !payout.is_empty() {
-                let name = package
-                    .and_then(|pkg| pkg.record(ITEM_TABLE, ITEMS_CONTAINER, SWEEP_ITEM))
-                    .and_then(|record| record.str("Name"))
-                    .unwrap_or("常态事务代理卡");
-                for (inst, count) in costs {
-                    Resource::of("EXTERMINATION_AGENT", SWEEP_ITEM, Some(&inst.to_string()))
-                        .debit(state, package.map(|pkg| (pkg, now)), name, count)?;
-                }
-                grant_rewards(state, package, now, &payout)?;
-                if historical && !hard {
-                    let cleared = at_i64(&root["outer"]["towers"][&tower], "best");
-                    let granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared);
-                    grant_rewards(state, package, now, &granted)?;
-                }
-                if now >= detail.record_no_reset_start {
-                    let full = best == tower_levels(package, &tower, hard).len() as i64;
-                    advance_floor_missions(package, &mut root["season"], "", hard, 0, best);
-                    if full {
-                        advance_full_clear_missions(package, &mut root["season"], &tower, "", &[]);
-                    }
-                }
-                let after = &root["season"]["period"]["items"];
-                outcome = TowerSweepOutcome {
-                    ok: true,
-                    reward: SweepReward {
-                        low_from,
-                        low_to: at_i64(after, &detail.lower_item),
-                        high_from,
-                        high_to: at_i64(after, &detail.higher_item),
-                    },
-                    tower,
-                    is_hard: hard,
-                    best,
-                };
+        let levels = tower_levels(package, &tower, hard);
+        let best = sweep_best(state, &tower, hard, historical).min(levels.len() as i64);
+        if now < detail.sweep_start || best < sweep_open(&detail, hard) {
+            break 'sweep None;
+        }
+        let Some(costs) = sweep_costs(state, &detail, item_id, inst_ids, now) else {
+            break 'sweep None;
+        };
+        let tally = |root: &Value| {
+            let items = &root["season"]["period"]["items"];
+            (at_i64(items, &detail.lower_item), at_i64(items, &detail.higher_item))
+        };
+        let before = tally(&root);
+        let payout = sweep_tally(package, &detail, &mut root, &levels[..best.max(0) as usize]);
+        if payout.is_empty() {
+            break 'sweep None;
+        }
+        let name = package
+            .and_then(|pkg| pkg.record(ITEM_TABLE, ITEMS_CONTAINER, SWEEP_ITEM))
+            .and_then(|record| record.str("Name"))
+            .unwrap_or("常态事务代理卡");
+        for (inst, count) in costs {
+            Resource::of("EXTERMINATION_AGENT", SWEEP_ITEM, Some(&inst.to_string()))
+                .debit(state, package.map(|pkg| (pkg, now)), name, count)?;
+        }
+        grant_rewards(state, package, now, &payout)?;
+        if historical && !hard {
+            let cleared = at_i64(&root["outer"]["towers"][&tower], "best");
+            let granted = claim_layer_rewards(package, &mut root, &tower, 1..=cleared)?;
+            grant_rewards(state, package, now, &granted)?;
+        }
+        if now >= detail.record_no_reset_start {
+            advance_floor_missions(&season, &mut root["season"], "", hard, 0, best);
+            if best == levels.len() as i64 {
+                advance_full_clear_missions(&season, &mut root["season"], &tower, "", &[]);
             }
         }
-    }
+        Some(TowerSweepOutcome {
+            reward: SweepReward::between(before, tally(&root)),
+            tower,
+            is_hard: hard,
+            best,
+        })
+    };
     store_tower(state, root)?;
     Ok(outcome)
 }
@@ -593,33 +560,32 @@ fn sweep_costs(
 pub fn season_mission_award(
     state: &mut PlayerState,
     package: Option<&Package>,
-    mission_ids: Option<&[String]>,
+    mission_ids: &[String],
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
-    if current_season(package, now).is_none() {
+    let Some(info) = ensure_period(state, package, &mut root, now)? else {
         store_tower(state, root)?;
         return Ok(Vec::new());
-    }
+    };
     let mut granted = Vec::new();
-    if let Some(info) = current_season(package, now) {
-        let group = mission_ids_of_group(package, &info.id);
-        let wanted = mission_ids.filter(|ids| !ids.is_empty()).unwrap_or(&group);
-        for id in wanted {
-            if !group.contains(id) {
-                continue;
-            }
-            let entry = &mut root["season"]["missions"][id];
-            if !entry.is_object()
-                || at_bool(entry, "hasRecv")
-                || at_i64(entry, "value") < at_i64(entry, "target").max(1)
-            {
-                continue;
-            }
-            if let Some(def) = mission_def(package, id) {
-                entry["hasRecv"] = json!(true);
-                granted.extend(def.rewards);
+    let mut claim = |(id, def): &(String, MissionDef)| -> Result<(), RuleError> {
+        let entry = &mut root["season"]["missions"][id];
+        if at_bool(entry, "hasRecv") || at_i64(entry, "value") < at_i64(entry, "target") {
+            return Ok(());
+        }
+        let rewards = def.rewards.as_ref()
+            .map_err(|err| RuleError::internal(format!("保全派驻任务 {id} 奖励无效：{err:?}")))?;
+        granted.extend_from_slice(rewards);
+        entry["hasRecv"] = json!(true);
+        Ok(())
+    };
+    if mission_ids.is_empty() {
+        info.missions.iter().try_for_each(claim)?;
+    } else {
+        for id in mission_ids {
+            if let Some(mission) = info.missions.iter().find(|(key, _)| key == id) {
+                claim(mission)?;
             }
         }
     }
@@ -672,20 +638,16 @@ fn param(def: &MissionDef, index: usize) -> &str {
 }
 
 fn visit_missions(
-    package: Option<&Package>,
+    info: &SeasonInfo,
     season: &mut Value,
     mut progress: impl FnMut(&MissionDef, i64) -> Option<i64>,
 ) {
-    let season_id = at_str(season, "id").to_string();
-    for id in mission_ids_of_group(package, &season_id) {
-        let Some(def) = mission_def(package, &id) else {
-            continue;
-        };
-        let entry = &mut season["missions"][&id];
+    for (id, def) in &info.missions {
+        let entry = &mut season["missions"][id];
         let value = at_i64(entry, "value");
-        let target = mission_target(&def);
+        let target = at_i64(entry, "target");
         if value < target {
-            if let Some(next) = progress(&def, value) {
+            if let Some(next) = progress(def, value) {
                 entry["value"] = json!(next.min(target));
             }
         }
@@ -693,21 +655,20 @@ fn visit_missions(
 }
 
 pub(super) fn advance_battle_missions(
-    package: Option<&Package>,
+    info: Option<&SeasonInfo>,
     root: &mut Value,
-    now: i64,
     prev_cleared: i64,
 ) {
     let status = &root["current"]["status"];
     let tower = at_str(status, "tower");
-    if !current_season(package, now).is_some_and(|info| info.towers.iter().any(|id| id == tower)) {
+    let Some(info) = info.filter(|info| info.towers.iter().any(|id| id == tower)) else {
         return;
-    }
+    };
     let hard = at_bool(status, "isHard");
     let god_card = at_str(&root["current"]["godCard"], "id").to_string();
     let cleared = cleared_layers(root);
     advance_floor_missions(
-        package,
+        info,
         &mut root["season"],
         &god_card,
         hard,
@@ -717,14 +678,14 @@ pub(super) fn advance_battle_missions(
 }
 
 fn advance_floor_missions(
-    package: Option<&Package>,
+    info: &SeasonInfo,
     season: &mut Value,
     god_card: &str,
     hard: bool,
     previous: i64,
     cleared: i64,
 ) {
-    visit_missions(package, season, |def, current| {
+    visit_missions(info, season, |def, current| {
         let threshold = param(def, 2).parse::<i64>().ok()?;
         if !(previous < threshold && threshold <= cleared) {
             return None;
@@ -743,7 +704,13 @@ fn advance_floor_missions(
     });
 }
 
-fn complete_run_missions(package: Option<&Package>, root: &mut Value, tower: &str, god_card: &str) {
+fn complete_run_missions(
+    package: Option<&Package>,
+    info: &SeasonInfo,
+    root: &mut Value,
+    tower: &str,
+    god_card: &str,
+) {
     let profiles: Vec<_> = root["current"]["cards"]
         .as_object()
         .into_iter()
@@ -755,17 +722,17 @@ fn complete_run_missions(package: Option<&Package>, root: &mut Value, tower: &st
             )
         })
         .collect();
-    advance_full_clear_missions(package, &mut root["season"], tower, god_card, &profiles);
+    advance_full_clear_missions(info, &mut root["season"], tower, god_card, &profiles);
 }
 
 fn advance_full_clear_missions(
-    package: Option<&Package>,
+    info: &SeasonInfo,
     season: &mut Value,
     tower: &str,
     god_card: &str,
     profiles: &[(String, Vec<String>)],
 ) {
-    visit_missions(package, season, |def, _| {
+    visit_missions(info, season, |def, _| {
         if def.template == "TowerSettlePass" {
             return (param(def, 1) == tower).then_some(1);
         }
@@ -793,22 +760,21 @@ fn advance_full_clear_missions(
 }
 
 pub(super) fn advance_recruit_mission(
-    package: Option<&Package>,
+    info: &SeasonInfo,
     season: &mut Value,
     profession: &str,
 ) {
-    visit_missions(package, season, |def, current| {
+    visit_missions(info, season, |def, current| {
         (def.template == "TowerRecruit" && param(def, 2) == profession).then_some(current + 1)
     });
 }
 
 fn push_unique(target: &mut Value, value: &str) {
-    let mut values = target.as_array().cloned().unwrap_or_default();
-    if !values
-        .iter()
-        .any(|existing| existing.as_str() == Some(value))
-    {
-        values.push(json!(value));
+    if let Some(values) = target.as_array_mut() {
+        if !values.iter().any(|existing| existing == value) {
+            values.push(json!(value));
+        }
+    } else {
+        *target = json!([value]);
     }
-    *target = Value::Array(values);
 }

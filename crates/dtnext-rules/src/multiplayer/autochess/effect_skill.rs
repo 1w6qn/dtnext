@@ -4,7 +4,7 @@ use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::super::economy::{character_candidates, Character, Economy, ShopGood};
+use super::super::economy::{Character, Economy, ShopGood};
 use super::effect_shop::character_tier;
 use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
@@ -488,7 +488,7 @@ impl EffectState {
                     return Err(unavailable());
                 }
                 for good in available.choose_multiple(rng, count) {
-                    grant(context, economy, good)?;
+                    economy.grant_character(context, &good.chess_id)?;
                 }
                 if buffs(context.season, id).any(|buff| {
                     matches!(
@@ -522,7 +522,7 @@ impl EffectState {
                     if effect.key == "skill_gain_all_shop_char" {
                         self.grant_or_defer_character(context, economy, &good.chess_id)?;
                     } else {
-                        grant(context, economy, &good)?;
+                        economy.grant_character(context, &good.chess_id)?;
                     }
                 }
             }
@@ -530,21 +530,10 @@ impl EffectState {
             | "skill_refresh_shop_bond_char"
             | "skill_refresh_shop_board_char" => {
                 let preferred = preferred_refresh(context, economy, effect, rng)?;
-                economy.refresh_for_skill(
-                    context.data,
-                    context.season,
-                    context.mode_id,
-                    context.squad,
-                    &preferred,
-                )?;
+                economy.refresh_for_skill(context, &preferred)?;
                 self.after_shop_refresh(context.season, context.band_id, context.round, economy)?;
             }
-            "skill_change_shop_equip" => economy.refresh_equipment_for_skill(
-                context.data,
-                context.season,
-                context.mode_id,
-                context.squad,
-            )?,
+            "skill_change_shop_equip" => economy.refresh_equipment_for_skill(context)?,
             _ => return Err(unavailable()),
         }
         Ok(())
@@ -601,20 +590,8 @@ impl EffectState {
                     garrison::on_gain(context, character, economy, self)?;
                 }
             }
-            "skill_upgrade_char" => economy.promote_character(
-                context.data,
-                context.season,
-                context.mode_id,
-                context.squad,
-                character.inst_id,
-            )?,
-            "skill_copy_char_with_equip" => economy.copy_character_for_skill(
-                context.data,
-                context.season,
-                context.mode_id,
-                context.squad,
-                character.inst_id,
-            )?,
+            "skill_upgrade_char" => economy.promote_character(context, character.inst_id)?,
+            "skill_copy_char_with_equip" => economy.copy_character_for_skill(context, character.inst_id)?,
             "skill_layer_limit_grow_round" => {
                 self.skill_bond_max_add
                     .insert(character.inst_id, i16::from(context.round));
@@ -643,14 +620,7 @@ impl EffectState {
                         && good.chess_id != normal_character(context.season, &character.chess_id)
                 });
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
-                economy.transform_character_for_skill(
-                    context.data,
-                    context.season,
-                    context.mode_id,
-                    context.squad,
-                    character.inst_id,
-                    &candidate.chess_id,
-                )?;
+                economy.transform_character_for_skill(context, character.inst_id, &candidate.chess_id)?;
             }
             "skill_remove_gain_bond_char" if effect.number("in_shop")? == 0 => {
                 let tier = character_tier(context.season, &character.chess_id)?;
@@ -658,14 +628,7 @@ impl EffectState {
                 let mut candidates = economy.reward_candidates(context, tier)?;
                 candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
-                economy.remove_and_grant_for_skill(
-                    context.data,
-                    context.season,
-                    context.mode_id,
-                    context.squad,
-                    character.inst_id,
-                    &candidate.chess_id,
-                )?;
+                economy.remove_and_grant_for_skill(context, character.inst_id, &candidate.chess_id)?;
             }
             _ => return Err(unavailable()),
         }
@@ -860,8 +823,7 @@ fn preferred_refresh(
     } else {
         economy.shop_level
     };
-    let mut candidates = pool(context, tier)?;
-    economy.retain_shop_candidates(context, &mut candidates, true)?;
+    let mut candidates = economy.shop_candidates(context, tier, true)?;
     match effect.key {
         "skill_refresh_shop_high_tier" => {
             candidates
@@ -903,8 +865,7 @@ fn replace_shop_character(
         return Err(unavailable());
     }
     let tier = character_tier(context.season, &original.chess_id)?;
-    let mut candidates = pool(context, tier)?;
-    economy.retain_shop_candidates(context, &mut candidates, false)?;
+    let mut candidates = economy.shop_candidates(context, tier, false)?;
     match effect.key {
         "skill_transform_char_same_tier" => candidates
             .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier)),
@@ -970,30 +931,6 @@ fn check_available(economy: &Economy, status: &PlayerSkillStatus<'_>) -> Result<
         return Err(unavailable());
     }
     Ok(())
-}
-
-fn grant(
-    context: &EffectContext<'_>,
-    economy: &mut Economy,
-    good: &ShopGood,
-) -> Result<(), RuleError> {
-    economy.grant_character(
-        context.data,
-        context.season,
-        context.mode_id,
-        context.squad,
-        &good.chess_id,
-    )
-}
-
-fn pool(context: &EffectContext<'_>, tier: i32) -> Result<Vec<ShopGood>, RuleError> {
-    character_candidates(
-        context.data,
-        context.season,
-        context.mode_id,
-        context.squad,
-        tier,
-    )
 }
 
 fn normal_character<'a>(season: &'a Value, chess_id: &'a str) -> &'a str {

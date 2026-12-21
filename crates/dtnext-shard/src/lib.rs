@@ -348,18 +348,6 @@ impl ShardWorker {
     }
 }
 
-fn tower_plain_body(applied: bool, part: &str) -> ShardResult {
-    let mut bytes = Vec::with_capacity(part.len() + 64);
-    if applied {
-        bytes.extend_from_slice(b"{\"playerDataDelta\":{");
-    } else {
-        bytes.extend_from_slice(b"{\"result\":1,\"playerDataDelta\":{");
-    }
-    bytes.extend_from_slice(part.as_bytes());
-    bytes.extend_from_slice(b"}}");
-    Ok(ShardReply::plain(bytes))
-}
-
 fn random_battle_id() -> String {
     let bytes = rand::random::<[u8; 16]>();
     format!(

@@ -198,9 +198,10 @@ impl ShardWorker {
         let player = self
             .player_mut_timed(uid, database)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
-        // Expose just the stored draw history, not the rest of the private extension partition.
         if key == "gachaHistory" {
-            let bytes = serde_json::to_vec(&advanced_gacha::read_history(&mut player.player))
+            let history = advanced_gacha::read_history(&mut player.player)
+                .map_err(|error| ControlError::new(error.to_string()))?;
+            let bytes = serde_json::to_vec(&history)
                 .map_err(|error| ControlError::new(error.to_string()))?;
             if bytes.len() > MAX_RAW_PARTITION_BYTES {
                 return Err(ControlError::new("gacha history too large"));

@@ -82,7 +82,7 @@ impl ShardWorker {
                 is_new = outcome.char_get.is_new,
                 "finishNormalGacha"
             );
-            let char_get = serde_json::to_vec(&Self::char_get_json(&outcome.char_get))?;
+            let char_get = serde_json::to_vec(&outcome.char_get)?;
             let medals = crate::activities::push::medal_finish(&outcome.finished_medals);
             let push_message = serde_json::to_vec(medals.as_slice())?;
             let part = player.take_delta_part();

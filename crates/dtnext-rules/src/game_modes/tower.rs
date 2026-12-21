@@ -11,7 +11,7 @@ use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
+use dtnext_rules_core::reward::{merge_item, GrantedItem, RewardBundle, RewardDecodeError};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
 use dtnext_rules_core::item::{grant, Resource};
 use dtnext_state::PlayerState;
@@ -60,16 +60,10 @@ pub struct TowerSlot {
     pub tmpl: Option<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TrapInfo {
     pub id: String,
     pub alias: String,
-}
-
-impl TrapInfo {
-    pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "alias": self.alias })
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,24 +76,14 @@ pub struct BattleFinishOutcome {
     pub reward: SweepReward,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TallyDrop {
     pub item_id: String,
     pub before: i64,
     pub after: i64,
     /// 该物品本周期额度是否已计入上限（客户端据此显示「已达上限」）。
     pub max: bool,
-}
-
-impl TallyDrop {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "itemId": self.item_id,
-            "before": self.before,
-            "after": self.after,
-            "max": self.max,
-        })
-    }
 }
 
 /// settleGame 结果（响应只有 ts，奖励经 delta 的 inventory 变化体现）。
@@ -109,26 +93,29 @@ pub struct TowerSettleOutcome {
     pub granted: Vec<GrantedItem>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+struct RewardChange {
+    from: i64,
+    to: i64,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct SweepReward {
-    pub low_from: i64,
-    pub low_to: i64,
-    pub high_from: i64,
-    pub high_to: i64,
+    low: RewardChange,
+    high: RewardChange,
 }
 
 impl SweepReward {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "low": { "from": self.low_from, "to": self.low_to },
-            "high": { "from": self.high_from, "to": self.high_to },
-        })
+    fn between((low, high): (i64, i64), (next_low, next_high): (i64, i64)) -> Self {
+        Self {
+            low: RewardChange { from: low, to: next_low },
+            high: RewardChange { from: high, to: next_high },
+        }
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct TowerSweepOutcome {
-    pub ok: bool,
     pub reward: SweepReward,
     pub tower: String,
     pub is_hard: bool,
@@ -314,9 +301,18 @@ fn season_infos(package: &Package) -> TowerSeasons {
         let Some(record) = package.record(TOWER_TABLE, SEASON_INFOS, &key) else {
             continue;
         };
-        let missions = mission_ids_of_group(Some(package), &key)
-            .into_iter()
-            .filter_map(|id| mission_def(Some(package), &id).map(|def| (id, def)))
+        let missions = package.record(TOWER_TABLE, MISSION_GROUP, &key)
+            .and_then(|group| group.list("MissionIds"));
+        let missions = dtnext_data::record::strings(missions)
+            .filter_map(|id| {
+                let record = package.record(TOWER_TABLE, MISSION_DATA, id)?;
+                let def = MissionDef {
+                    template: record.str("Template")?.to_owned(),
+                    param: list_strings(record, "Param"),
+                    rewards: tower_rewards(package, record),
+                };
+                Some((id.to_owned(), def))
+            })
             .collect();
         out.push(Arc::new(SeasonInfo {
             id: key,
@@ -559,16 +555,11 @@ fn sweep_tally(
     package: Option<&Package>,
     detail: &DetailConst,
     root: &mut Value,
-    tower_id: &str,
-    is_hard: bool,
-    cleared_layers: i64,
+    levels: &[String],
 ) -> Vec<GrantedItem> {
     let mut tally = PeriodTally::new(detail, root, (0, 0));
-    for level_id in tower_levels(package, tower_id, is_hard)
-        .into_iter()
-        .take(cleared_layers.max(0) as usize)
-    {
-        for entry in level_drops(package, &level_id) {
+    for level_id in levels {
+        for entry in level_drops(package, level_id) {
             let _ = tally.add_drop(entry);
         }
     }
@@ -578,61 +569,19 @@ fn sweep_tally(
     tally.deposit(root)
 }
 
-fn mission_ids_of_group(package: Option<&Package>, season_id: &str) -> Vec<String> {
-    let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, MISSION_GROUP, season_id))
-    else {
-        return Vec::new();
-    };
-    list_strings(record, "MissionIds")
-}
-
 #[derive(Debug, Clone)]
 struct MissionDef {
     template: String,
     param: Vec<String>,
-    rewards: Vec<GrantedItem>,
+    rewards: Result<Vec<GrantedItem>, RewardDecodeError>,
 }
 
-fn mission_def(package: Option<&Package>, mission_id: &str) -> Option<MissionDef> {
-    let package = package?;
-    let record = package.record(TOWER_TABLE, MISSION_DATA, mission_id)?;
-    let mut param = Vec::new();
-    if let Some(list) = record.list("Param") {
-        for index in 0..list.len() {
-            if let Some(value) = list.str(index) {
-                param.push(value.to_string());
-            }
-        }
-    }
-    let mut rewards = Vec::new();
-    if let Some(list) = record.list("Rewards") {
-        for index in 0..list.len() {
-            let Some(bundle) = list.table(index) else {
-                continue;
-            };
-            let Some(id) = bundle.str("Id") else {
-                continue;
-            };
-            let count = bundle.i64("Count").unwrap_or(0);
-            if count <= 0 {
-                continue;
-            }
-            let ty = package
-                .enum_name(ITEM_TYPE_ENUM, bundle.i64("Type").unwrap_or(0))
-                .unwrap_or("MATERIAL")
-                .to_string();
-            rewards.push(GrantedItem {
-                id: id.to_string(),
-                count,
-                ty,
-            });
-        }
-    }
-    Some(MissionDef {
-        template: record.str("Template").unwrap_or("").to_string(),
-        param,
-        rewards,
-    })
+fn tower_rewards(package: &Package, row: Record<'_>) -> Result<Vec<GrantedItem>, RewardDecodeError> {
+    let rewards = row.list("Rewards").ok_or(RewardDecodeError::InvalidRecord)?;
+    Ok(RewardBundle::try_from_list(package, rewards)?
+        .into_iter()
+        .map(|reward| GrantedItem { id: reward.id, count: reward.count, ty: reward.item_type })
+        .collect())
 }
 
 fn mission_target(mission: &MissionDef) -> i64 {
@@ -986,11 +935,11 @@ pub fn init_god_card(
     now: i64,
 ) -> Result<(), RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
+    let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "INIT_GOD_CARD")?;
     let tower = at_str(&root["current"]["status"], "tower");
     let area_card = tower_record(package, tower).and_then(|area| area.str("CardId"));
-    let in_season = current_season(package, now)
+    let in_season = season
         .is_some_and(|season| season.cards.iter().any(|id| id == god_card_id));
     if package
         .and_then(|pkg| pkg.record(TOWER_TABLE, MAIN_CARDS, god_card_id))
@@ -1146,7 +1095,7 @@ pub fn battle_finish(
         });
     };
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
+    let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "STANDBY")?;
     let coord = at_i64(&root["current"]["status"], "coord").max(0) as usize;
     let layer = root["current"]["layer"]
@@ -1170,7 +1119,7 @@ pub fn battle_finish(
         return Err(RuleError::bad_request("保全派驻战报与当前作战不匹配"));
     }
     let passed = complete_state >= 2 && !at_bool(&report, "isCheat");
-    let (low_before, high_before) = current_tally(state, &root);
+    let before = current_tally(state, &root);
     let mut outcome = BattleFinishOutcome {
         passed,
         ..Default::default()
@@ -1207,11 +1156,7 @@ pub fn battle_finish(
                 current["status"]["state"] = json!("SUB_GOD_CARD_RECRUIT");
                 if now < detail.sweep_start {
                     outcome.trap = parse_trap(&report);
-                    current["trap"] = json!(outcome
-                        .trap
-                        .iter()
-                        .map(TrapInfo::to_json)
-                        .collect::<Vec<_>>());
+                    current["trap"] = json!(outcome.trap);
                 }
             } else {
                 current["status"]["state"] = json!("RECRUIT");
@@ -1219,18 +1164,12 @@ pub fn battle_finish(
             }
         }
         if !training {
-            advance_battle_missions(package, &mut root, now, prev_cleared);
+            advance_battle_missions(season.as_deref(), &mut root, prev_cleared);
         }
     } else {
         mark_failed_attempt(state)?;
     }
-    let (low_after, high_after) = current_tally(state, &root);
-    outcome.reward = SweepReward {
-        low_from: low_before,
-        low_to: low_after,
-        high_from: high_before,
-        high_to: high_after,
-    };
+    outcome.reward = SweepReward::between(before, current_tally(state, &root));
     ext_remove(state, &["tower", PENDING_BATTLE])?;
     store_tower(state, root)?;
     Ok(outcome)

@@ -1,13 +1,15 @@
 use super::super::*;
+use super::story::THEME;
 
 const EXCHANGE: &[&str] = &["rlv2", "run", "sami", "exchange"];
+const TOTEM_FAMILY: &str = "ro3_sacrifice2";
 
 pub(in crate::rlv2) fn grant_trade_hope(pkg: &Package, current: &Value, player: &mut Value, trigger: &str) {
     let id = "rogue_3_relic_explore_2";
     if !has_relic(current, id) {
         return;
     }
-    let amount: i64 = relic_buffs(pkg, "rogue_3", id).into_iter().flatten()
+    let amount: i64 = relic_buffs(pkg, THEME, id).into_iter().flatten()
         .filter(|buff| buff.key == trigger && buff.text("id").as_deref() == Some("rogue_3_population"))
         .filter_map(|buff| buff.num("count"))
         .map(|count| count as i64)
@@ -18,20 +20,11 @@ pub(in crate::rlv2) fn grant_trade_hope(pkg: &Package, current: &Value, player: 
     }
 }
 
-fn kind(current: &Value, detail: &Record<'_>, slot: &str, totem: bool) -> Option<i64> {
-    let id = if totem {
-        current
-            .pointer("/module/totem/totemPiece")?
-            .as_array()?
-            .iter()
-            .find(|piece| {
-                piece["index"].as_str() == Some(slot) && piece["used"].as_bool() != Some(true)
-            })?["id"]
-            .as_str()?
-    } else {
-        current["inventory"]["relic"].get(slot)?["id"].as_str()?
-    };
-    let item = scrap::row(detail, "Items", id)?;
+fn exchange_rarity(detail: &Record<'_>, instance: &Value, totem: bool) -> Option<i64> {
+    if totem && (instance["used"] == true || !instance["index"].is_string()) {
+        return None;
+    }
+    let item = scrap::row(detail, "Items", instance["id"].as_str()?)?;
     if item.bool("CanSacrifice") != Some(true)
         || item.i64("Type") != Some(if totem { 25 } else { 9 })
     {
@@ -40,29 +33,23 @@ fn kind(current: &Value, detail: &Record<'_>, slot: &str, totem: bool) -> Option
     item.i64("Rarity").filter(|rarity| (2..=4).contains(rarity))
 }
 
+fn exchange_step<'a>(id: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let (family, step) = id.strip_prefix(prefix)?.rsplit_once('_')?;
+    matches!(family, "ro3_sacrifice1" | "ro3_sacrifice1a" | TOTEM_FAMILY).then_some((family, step))
+}
+
 pub(in crate::rlv2) fn is_exchange(choice: &str) -> bool {
-    matches!(
-        choice,
-        "choice_ro3_sacrifice1_1" | "choice_ro3_sacrifice1a_1" | "choice_ro3_sacrifice2_1"
-    )
+    matches!(exchange_step(choice, "choice_"), Some((_, "1")))
 }
 
 pub(in crate::rlv2) fn allowed(current: &Value, detail: &Record<'_>, choice: &str) -> bool {
-    if !is_exchange(choice) {
-        return true;
-    }
     if choice == "choice_ro3_sacrifice2_1" {
         current["module"]["totem"]["totemPiece"]
             .as_array()
-            .is_some_and(|pieces| {
-                pieces
-                    .iter()
-                    .filter_map(|piece| piece["index"].as_str())
-                    .any(|slot| kind(current, detail, slot, true).is_some())
-            })
+            .is_some_and(|pieces| pieces.iter().any(|piece| exchange_rarity(detail, piece, true).is_some()))
     } else {
         blackstream_relics::instances(current)
-            .any(|(slot, _)| kind(current, detail, slot, false).is_some())
+            .any(|(_, item)| exchange_rarity(detail, item, false).is_some())
     }
 }
 
@@ -79,18 +66,15 @@ pub(in crate::rlv2) fn enqueue(
         return Err(RuleError::bad_request("失与得选项与当前场景不符"));
     }
     let seq = next_event_index(state)?;
-    let index = format!("e_{seq}");
+    let event = pending_event("SACRIFICE", seq + 1, json!({"sacrifice":{
+        "type": i64::from(family == TOTEM_FAMILY), "priceId":"", "cost":0
+    }}));
     crate::ext::ext_set(
         state,
         EXCHANGE,
-        json!({"family":family,"index":index,"origin":origin}),
+        json!({"family":family,"index":event["index"],"origin":origin}),
     )?;
-    set_event_seq(state, seq + 1)?;
-    Ok(
-        json!({"index":index,"type":"SACRIFICE","content":{"sacrifice":{
-            "type": if family == "ro3_sacrifice2" { 1 } else { 0 },"priceId":"","cost":0
-        }}}),
-    )
+    Ok(event)
 }
 
 pub(in crate::rlv2) fn resolve(
@@ -103,54 +87,53 @@ pub(in crate::rlv2) fn resolve(
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
-    let mut player = current["player"].clone();
+    let mut player = current["player"].take();
     let pending = player["pending"]
         .as_array_mut()
         .ok_or_else(|| RuleError::bad_request("当前不在失与得"))?;
-    let exchange = crate::ext::ext_get(state, EXCHANGE)
+    let mut exchange = crate::ext::ext_get(state, EXCHANGE)
         .filter(|exchange| {
             pending.first().is_some_and(|event| {
                 event["type"].as_str() == Some("SACRIFICE") && event["index"] == exchange["index"]
             })
         })
         .ok_or_else(|| RuleError::bad_request("当前没有待处理的交换"))?;
-    let mut scene = exchange["origin"].clone();
+    let mut scene = exchange["origin"].take();
     if !leave {
         let family = exchange["family"]
             .as_str()
             .ok_or_else(|| RuleError::internal("交换场景缺失"))?;
         let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, super::super::sami_story::THEME)
+            .record(RLV2_TABLE, RLV2_DETAILS, THEME)
             .ok_or_else(|| RuleError::internal("萨米主题缺失"))?;
-        let totem = family == "ro3_sacrifice2";
+        let totem = family == TOTEM_FAMILY;
         let slot = choice.ok_or_else(|| RuleError::bad_request("请选择交换物品"))?;
-        let rarity = kind(&current, &detail, slot, totem)
-            .ok_or_else(|| RuleError::bad_request("该物品无法交换"))?;
-        if totem {
-            if let Some(piece) = current["module"]["totem"]["totemPiece"]
+        let unavailable = || RuleError::bad_request("该物品无法交换");
+        let rarity = if totem {
+            let piece = current["module"]["totem"]["totemPiece"]
                 .as_array_mut()
-                .and_then(|pieces| {
-                    pieces
-                        .iter_mut()
-                        .find(|piece| piece["index"].as_str() == Some(slot))
-                })
-            {
-                piece["used"] = json!(true);
-            }
+                .and_then(|pieces| pieces.iter_mut().find(|piece| piece["index"] == slot))
+                .ok_or_else(unavailable)?;
+            let rarity = exchange_rarity(&detail, piece, true).ok_or_else(unavailable)?;
+            piece["used"] = json!(true);
             state.set_value(
                 &["rlv2", "current", "module", "totem"],
                 &current["module"]["totem"],
             )?;
+            rarity
         } else {
-            current["inventory"]["relic"]
+            let relics = current["inventory"]["relic"]
                 .as_object_mut()
-                .ok_or_else(|| RuleError::internal("收藏品库存缺失"))?
-                .remove(slot);
+                .ok_or_else(|| RuleError::internal("收藏品库存缺失"))?;
+            let rarity = relics.get(slot).and_then(|item| exchange_rarity(&detail, item, false))
+                .ok_or_else(unavailable)?;
+            relics.remove(slot);
             state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", slot])?;
-        }
+            rarity
+        };
         let scene_id = format!("scene_{family}_{}", rarity - 1);
         scene["content"]["scene"] =
-            super::super::choice::pinned_scene_content(&detail, &current, &current["player"], &scene_id);
+            super::super::choice::pinned_scene_content(&detail, &current, &player, &scene_id);
         grant_trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
         run_counter_add(state, &["samiExchange"], 1);
         if totem {
@@ -164,13 +147,7 @@ pub(in crate::rlv2) fn resolve(
 }
 
 pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
-    let (family, step) = scene.strip_prefix("scene_")?.rsplit_once('_')?;
-    if !matches!(
-        family,
-        "ro3_sacrifice1" | "ro3_sacrifice1a" | "ro3_sacrifice2"
-    ) {
-        return None;
-    }
+    let (family, step) = exchange_step(scene, "scene_")?;
     let options: &[u8] = match step {
         "enter" => &[1, 5, 12, 13, 14],
         "1" => &[2, 3, 4],
@@ -189,13 +166,7 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
 }
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
-    let (family, step) = choice.strip_prefix("choice_")?.rsplit_once('_')?;
-    if !matches!(
-        family,
-        "ro3_sacrifice1" | "ro3_sacrifice1a" | "ro3_sacrifice2"
-    ) {
-        return None;
-    }
+    let (_, step) = exchange_step(choice, "choice_")?;
     let level = current["module"]["chaos"]["level"].as_i64().unwrap_or(0);
     match step {
         "3" | "4" | "7" | "8" | "10" | "11" => Some(level >= 3),
@@ -225,14 +196,8 @@ pub(in crate::rlv2) fn reward(
     choice: &str,
     now: i64,
 ) -> Option<Vec<(String, i64)>> {
-    let (family, step) = choice.strip_prefix("choice_")?.rsplit_once('_')?;
-    if !matches!(
-        family,
-        "ro3_sacrifice1" | "ro3_sacrifice1a" | "ro3_sacrifice2"
-    ) {
-        return None;
-    }
-    let mut rng = SeededRng::new(seed(now, super::super::sami_story::THEME, choice));
+    let (family, step) = exchange_step(choice, "choice_")?;
+    let mut rng = SeededRng::new(seed(now, THEME, choice));
     if family == "ro3_sacrifice1a" {
         let amount = match step {
             "3" => Some(("hp", if rng_chance(&mut rng, 0.5) { 3 } else { 5 })),
@@ -257,9 +222,8 @@ pub(in crate::rlv2) fn reward(
         "9" => 4,
         _ => return None,
     };
-    let totem = family == "ro3_sacrifice2";
-    let mut ids = if totem {
-        item_pool(detail, super::super::sami_story::THEME, "totem")
+    let mut ids = if family == TOTEM_FAMILY {
+        item_pool(detail, THEME, "totem")
     } else {
         super::super::sami_chaos::relic_pool(state, detail, current, now)
     };
@@ -278,27 +242,20 @@ pub(in crate::rlv2) fn reward(
 }
 
 pub(in crate::rlv2) fn battle_stage(detail: &Record<'_>, choice: &str, now: i64) -> Option<String> {
-    let (family, step) = choice.strip_prefix("choice_")?.rsplit_once('_')?;
-    if !matches!(
-        family,
-        "ro3_sacrifice1" | "ro3_sacrifice1a" | "ro3_sacrifice2"
-    ) {
-        return None;
-    }
+    let (_, step) = exchange_step(choice, "choice_")?;
     let floor = match step {
         "15" => 4,
         "16" => 5,
         _ => return None,
     };
-    let stages = detail.list("Stages")?;
     let prefix = format!("ro3_e_{floor}_");
-    let pool: Vec<_> = (0..stages.len())
-        .filter_map(|i| stages.table(i)?.str("Key"))
+    let pool: Vec<_> = detail.records("Stages")
+        .filter_map(|row| row.str("Key"))
         .filter(|id| id.starts_with(&prefix))
         .collect();
     if pool.is_empty() {
         return None;
     }
-    let mut rng = SeededRng::new(seed(now, super::super::sami_story::THEME, choice));
+    let mut rng = SeededRng::new(seed(now, THEME, choice));
     Some(pool[rng_below(&mut rng, pool.len())].to_owned())
 }

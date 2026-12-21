@@ -1,14 +1,17 @@
 mod worker;
 
+use dtnext_rules::gacha::Draw;
+
 player_operation! {
     GachaAdvanced { pool_id: String, use_tkt: i64, item_id: Option<String> }
     [Ordinary] |worker, uid, now|
-        worker.gacha_advanced(uid, now, &pool_id, use_tkt, item_id.as_deref())
+        worker.draw_advanced(uid, now, &pool_id, use_tkt, Draw::Single(item_id.as_deref()))
 }
 
 player_operation! {
-    GachaTenAdvanced { pool_id: String, use_tkt: i64, item_list: serde_json::Value }
-    [Ordinary] |worker, uid, now| worker.gacha_ten_advanced(uid, now, &pool_id, use_tkt, &item_list)
+    GachaTenAdvanced { pool_id: String, use_tkt: i64, item_list: Vec<(String, i64)> }
+    [Ordinary] |worker, uid, now|
+        worker.draw_advanced(uid, now, &pool_id, use_tkt, Draw::Ten(&item_list))
 }
 
 player_operation! {

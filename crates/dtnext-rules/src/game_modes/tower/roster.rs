@@ -317,7 +317,7 @@ pub fn recruit(
     seed: u64,
 ) -> Result<(), RuleError> {
     let mut root = read_tower(state);
-    ensure_period(state, package, &mut root, now)?;
+    let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "RECRUIT")?;
     let current = &mut root["current"];
     repair_halftime(state, package, current);
@@ -353,14 +353,14 @@ pub fn recruit(
     }
     if rounds == 1 {
         current["status"]["state"] = json!("STANDBY");
-        current["halftime"] = json!({ "count": 0, "candidate": [], "canGiveUp": false });
+        current["halftime"] = super::empty_halftime();
     } else {
         let candidate = build_recruit_candidate(state, package, current, seed);
         current["halftime"]["candidate"] = candidate;
         current["halftime"]["count"] = json!(rounds - 1);
     }
-    if let Some(profession) = profession.as_deref() {
-        advance_recruit_mission(package, &mut root["season"], profession);
+    if let (Some(season), Some(profession)) = (season, profession.as_deref()) {
+        advance_recruit_mission(&season, &mut root["season"], profession);
     }
     store_tower(state, root)?;
     Ok(())

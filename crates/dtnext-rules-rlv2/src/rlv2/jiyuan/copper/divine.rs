@@ -1,5 +1,5 @@
 use super::*;
-use crate::rlv2::{battle_reward::grant_reward_item, choice::pinned_scene_content};
+use crate::rlv2::battle_reward::grant_reward_item;
 
 const PATH: &[&str] = &["rlv2", "run", "copperDivine"];
 
@@ -117,11 +117,7 @@ pub(in crate::rlv2) fn choice_available(
     .find_map(|(name, id)| {
         (description.starts_with("持有") && description.contains(name)).then_some(id)
     });
-    let has = required.is_none_or(|id| {
-        current["inventory"]["relic"]
-            .as_object()
-            .is_some_and(|relics| relics.values().any(|item| item["id"].as_str() == Some(id)))
-    });
+    let has = required.is_none_or(|id| has_relic(current, id));
     Some(has && crate::rlv2::choice_costs_affordable(current, player, description))
 }
 
@@ -507,15 +503,17 @@ pub(in crate::rlv2) fn begin(
         .ok_or_else(|| RuleError::bad_request("钱盒里没有通宝"))?;
     let seq = next_event_index(state)?;
     let random_seed = seed(now, THEME, &format!("divine|{choice}|{seq}"));
-    let indexes: Vec<_> = bag.keys().filter(|index| drawable(&bag[*index])).cloned().collect();
+    let indexes: Vec<_> = bag.iter()
+        .filter(|(_, coin)| drawable(coin))
+        .map(|(index, _)| index.clone())
+        .collect();
     if family == "chest" {
         let held = coin_counts(pkg, &coins, bag, bag.keys())?;
         if (id == 4 && held.flower == 0) || (id == 5 && held.hazard == 0) {
             return Err(RuleError::bad_request("钱盒里没有检定要求的币制"));
         }
     }
-    let count = draw_count(&module, current)?.min(indexes.len());
-    let copper = pick_n(random_seed, &indexes, count);
+    let copper = pick_n(random_seed, &indexes, draw_count(&module, current)?);
     let counts = coin_counts(pkg, &coins, bag, &copper)?;
     let mut outcome = Outcome {
         scene: next_scene.into(),
@@ -523,7 +521,7 @@ pub(in crate::rlv2) fn begin(
     };
     let number = result(&counts, family, id, &mut outcome);
     let divine_event_id = format!("rogue_5_copperEve_{number}");
-    if !records(&module, "CopperDivineData").contains_key(divine_event_id.as_str()) {
+    if module.dict_record("CopperDivineData", &divine_event_id).is_none() {
         return Err(RuleError::internal("投钱检定的结果配置缺失"));
     }
     if family == "chest" && id == 4 && counts.flower > 0 {
@@ -547,7 +545,8 @@ pub(in crate::rlv2) fn begin(
         }
     }
     if outcome.scene.is_empty() {
-        outcome.scene = scene["id"].as_str().unwrap_or_default().to_owned();
+        outcome.scene = scene["id"].as_str()
+            .ok_or_else(|| RuleError::internal("投钱检定场景缺失"))?.to_owned();
     }
     super::agent::record_draw(state, choice)?;
     let result = CopperDraw {
@@ -658,31 +657,22 @@ pub(super) fn confirm(
         index,
         outcome.tickets,
     )?;
-    let mut scene = pinned_scene_content(&detail, current, &player, &outcome.scene);
     let options = if outcome.options.is_empty() {
         vec!["choice_leave".into()]
     } else {
         outcome.options
     };
-    scene["choices"] = json!(
-        options
-            .iter()
-            .map(|id| (
-                id.clone(),
-                i64::from(crate::rlv2::scene_choice_available_id(
-                    current, &player, &detail, id
-                ))
-            ))
-            .collect::<BTreeMap<_, _>>()
-    );
-    scene["choiceAdditional"] = json!(
-        options
-            .into_iter()
-            .map(|id| (id, json!({"rewards":[]})))
-            .collect::<BTreeMap<_, _>>()
-    );
+    let mut choices = BTreeMap::new();
+    let mut additional = BTreeMap::new();
+    for id in options {
+        let enabled = scene_choice_available_id(current, &player, &detail, &id);
+        choices.insert(id.clone(), i64::from(enabled));
+        additional.insert(id, json!({"rewards":[]}));
+    }
+    let scene = json!({
+        "id":outcome.scene, "choices":choices, "choiceAdditional":additional, "independent":false
+    });
     let seq = next_event_index(state)?;
-    set_event_seq(state, seq + 1)?;
     let pending = player["pending"]
         .as_array_mut()
         .ok_or_else(|| RuleError::internal("界园事件队列缺失"))?;
@@ -709,28 +699,14 @@ fn grant_ticket(
     if professions == 0 {
         return Ok(());
     }
-    let ids = if professions >= 2 {
-        [
-            "rogue_5_recruit_ticket_double_2",
-            "rogue_5_recruit_ticket_double_3",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    let suffixes: &[&str] = if professions >= 2 {
+        &["double_2", "double_3"]
     } else {
-        profession_tickets()
+        &["pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special"]
     };
-    let id = &ids[rng_below(&mut SeededRng::new(seed(now, THEME, event)), ids.len())];
-    grant(state, pkg, detail, current, player, id, 1, now)
-}
-
-fn profession_tickets() -> Vec<String> {
-    [
-        "pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special",
-    ]
-    .into_iter()
-    .map(|name| format!("rogue_5_recruit_ticket_{name}"))
-    .collect()
+    let suffix = suffixes[rng_below(&mut SeededRng::new(seed(now, THEME, event)), suffixes.len())];
+    let id = format!("rogue_5_recruit_ticket_{suffix}");
+    grant(state, pkg, detail, current, player, &id, 1, now)
 }
 
 pub(in crate::rlv2) fn battle_stage(choice: &str, now: i64, event: &str) -> Option<String> {
@@ -890,37 +866,25 @@ pub(in crate::rlv2) fn followup(
         | "choice_ro5_spband1_12"
         | "choice_ro5_ticket_6" => {
             let inventory = &mut current["inventory"];
-            let initial = inventory["stashRecruit"].as_array().map_or(0, Vec::len);
-            let cap = inventory["stashRecruitLimit"]
-                .as_i64()
-                .unwrap_or(0)
-                .clamp(0, 15) as usize;
-            let reroll = choice == "choice_ro5_ticket_6";
-            let mut stash = if reroll {
-                Vec::new()
+            let cap = inventory["stashRecruitLimit"].as_i64().unwrap_or(0).clamp(0, 15) as usize;
+            let stash = inventory["stashRecruit"].as_array_mut()
+                .ok_or_else(|| RuleError::internal("界园暂存招募券状态缺失"))?;
+            let count = if choice == "choice_ro5_ticket_6" {
+                let count = stash.len();
+                stash.clear();
+                count
             } else {
-                inventory["stashRecruit"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            let count = if reroll {
-                initial
-            } else {
-                cap.saturating_sub(initial)
+                cap.saturating_sub(stash.len())
             };
             let pool: Vec<_> = records(detail, "StashableTickets")
                 .into_values()
                 .filter_map(|entry| entry.str("StashedTicketId"))
-                .map(str::to_owned)
+                .filter(|id| !id.is_empty())
                 .collect();
-            let fallback: Vec<_> = profession_tickets()
-                .into_iter()
-                .map(|ticket| format!("{ticket}_candle"))
-                .collect();
-            let pool = if pool.is_empty() { &fallback } else { &pool };
+            if count > 0 && pool.is_empty() {
+                return Err(RuleError::internal("界园缺少可暂存的招募券配置"));
+            }
             stash.extend((0..count).map(|_| json!(pool[rng_below(&mut rng, pool.len())])));
-            inventory["stashRecruit"] = json!(stash);
         }
         "choice_ro5_ticket_8" | "choice_ro5_spband_16" | "choice_ro5_spband1_15" => {
             grant(state, pkg, detail, current, player, GOLD, 4, now)?;

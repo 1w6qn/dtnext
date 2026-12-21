@@ -192,7 +192,7 @@ impl EnemyPlan {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 struct Purchase {
     slot_id: u8,
     is_special: bool,
@@ -212,6 +212,28 @@ struct ResumeCheck {
 }
 
 impl Run {
+    fn effect_parts<'a>(
+        &'a mut self, data: &'a AutoChessData, season: &'a Value,
+    ) -> (EffectContext<'a>, &'a mut EffectState, &'a mut Economy) {
+        let context = EffectContext {
+            data,
+            season,
+            mode_id: &self.mode_id,
+            squad: &self.squad,
+            band_id: &self.band_id,
+            round: self.round,
+        };
+        (context, &mut self.effects, &mut self.economy)
+    }
+
+    fn record_battle_bond_peaks(&mut self) {
+        // 暂离会还原战斗前的峰值，首次收到叠层回报时才需要备份。
+        if let Some(start) = &mut self.solo_battle_start {
+            start.bond_peaks.get_or_insert_with(|| self.economy.bond_peaks.clone());
+        }
+        self.economy.record_bond_peaks();
+    }
+
     // 只比较持久化的玩家可见状态。战斗从回合边界恢复，无法据此证明原生客户端已重启。
     fn resume_fingerprint(&self) -> Result<String, RuleError> {
         let e = &self.economy;
@@ -1066,16 +1088,8 @@ fn prepare_round_economy(
     run.economy
         .begin_round(data, season, run.effects.directive_band(season, &run.band_id),
             &run.mode_id, &run.squad, run.round, income)?;
-    run.effects.grant_preparation_rewards(
-        data,
-        season,
-        &run.band_id,
-        &run.mode_id,
-        &run.squad,
-        &mut run.economy,
-        run.round,
-    )?;
-    Ok(())
+    let (context, effects, economy) = run.effect_parts(data, season);
+    effects.grant_preparation_rewards(context, economy)
 }
 
 fn set_round_board(run: &mut Run, boss: bool, legacy: bool) -> bool {
@@ -1989,11 +2003,7 @@ pub fn socket_command(
         }
         (false, "bossAdvance", _) => false,
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
-            let before = run.economy.shop_level;
-            merge = operate_economy(&mut run, package, data, season, action, args)?;
-            if action == "shopUpgrade" && run.economy.shop_level > before {
-                notice = Some(SceneNotice::ShopLevel(i64::from(run.economy.shop_level)));
-            }
+            (merge, notice) = operate_economy(&mut run, package, data, season, action, args)?;
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
@@ -2138,7 +2148,7 @@ fn operate_economy(
     season: &Value,
     action: &str,
     args: &Value,
-) -> Result<Option<CharacterMerge>, RuleError> {
+) -> Result<(Option<CharacterMerge>, Option<SceneNotice>), RuleError> {
     let mut specialist = false;
     if action == "shopBuy" {
         let request_id = i32::try_from(int(args, "requestId"))
@@ -2149,8 +2159,8 @@ fn operate_economy(
             is_special: args["isSpecial"] == true,
         };
         if let Some(previous) = run.purchases.get(&request_id) {
-            if previous.slot_id == purchase.slot_id && previous.is_special == purchase.is_special {
-                return Ok(None);
+            if previous == &purchase {
+                return Ok((None, None));
             }
             return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
         }
@@ -2171,20 +2181,15 @@ fn operate_economy(
         }
         run.purchases.insert(request_id, purchase);
     }
-    let context = EffectContext {
-        data,
-        season,
-        mode_id: &run.mode_id,
-        squad: &run.squad,
-        band_id: &run.band_id,
-        round: run.round,
-    };
-    let merge = run.effects
-        .operate_economy(&context, &mut run.economy, action, args)?;
+    let (context, effects, economy) = run.effect_parts(data, season);
+    let before = economy.shop_level;
+    let merge = effects.operate_economy(&context, economy, action, args)?;
+    let notice = (action == "shopUpgrade" && economy.shop_level > before)
+        .then_some(SceneNotice::ShopLevel(i64::from(economy.shop_level)));
     if specialist {
         run.specialist_acquisitions = run.specialist_acquisitions.saturating_add(1);
     }
-    Ok(merge)
+    Ok((merge, notice))
 }
 
 fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> Result<(), RuleError> {
@@ -2199,11 +2204,8 @@ fn apply_boss_bonds(run: &mut Run, season: &Value, actions: &[StepAction]) -> Re
         };
         let mut bonds = run.economy.bonds.clone();
         super::effects::apply_bond_changes(season, &run.economy, &mut bonds, args[0], &[change])?;
-        if let Some(start) = &mut run.solo_battle_start {
-            start.bond_peaks.get_or_insert_with(|| run.economy.bond_peaks.clone());
-        }
         run.economy.bonds = bonds;
-        run.economy.record_bond_peaks();
+        run.record_battle_bond_peaks();
     }
     Ok(())
 }
@@ -2217,11 +2219,7 @@ fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool
         .map_err(|_| RuleError::bad_request("无效的盟约回报"))?;
     let changed = run.effects.apply_bond_packet(season, &mut run.economy, source, sequence, &changes)?;
     if changed {
-        // 作战期只有叠层回报会更新峰值，首次更新前才需要备份。
-        if let Some(start) = &mut run.solo_battle_start {
-            start.bond_peaks.get_or_insert_with(|| run.economy.bond_peaks.clone());
-        }
-        run.economy.record_bond_peaks();
+        run.record_battle_bond_peaks();
     }
     Ok(changed)
 }
@@ -2232,11 +2230,16 @@ fn apply_directive_choice(
     season: &Value,
     args: &Value,
 ) -> Result<(), RuleError> {
-    let context = EffectContext {
-        data, season, mode_id: &run.mode_id, squad: &run.squad,
-        band_id: &run.band_id, round: run.round,
-    };
-    run.effects.pick_directive(&context, &mut run.economy, args)
+    let (context, effects, economy) = run.effect_parts(data, season);
+    effects.pick_directive(&context, economy, args)
+}
+
+fn skill_target(args: &Value) -> Result<(u8, Vec<i32>), RuleError> {
+    let target = u8::try_from(int(args, "targetType"))
+        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
+    let params = Vec::<i32>::deserialize(&args["params"])
+        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
+    Ok((target, params))
 }
 
 fn apply_player_skill(
@@ -2245,27 +2248,14 @@ fn apply_player_skill(
     season: &Value,
     args: &Value,
 ) -> Result<(), RuleError> {
-    let target = u8::try_from(int(args, "targetType"))
-        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
-    let params = Vec::<i32>::deserialize(&args["params"])
-        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
-    let context = EffectContext {
-        data,
-        season,
-        mode_id: &run.mode_id,
-        squad: &run.squad,
-        band_id: &run.band_id,
-        round: run.round,
-    };
-    let directive = run.effects.directive_id(season, &run.band_id, run.round, &run.economy);
+    let (target, params) = skill_target(args)?;
+    let (context, effects, economy) = run.effect_parts(data, season);
+    let directive = effects.directive_id(season, context.band_id, context.round, economy);
     if season["skillInfoDataDict"][directive]["bandId"] != "band_treasure" {
-        return run
-            .effects
-            .use_skill_with_context(&context, &mut run.economy, target, &params);
+        return effects.use_skill_with_context(&context, economy, target, &params);
     }
     let (enemy_id, position, coin) =
-        run.effects
-            .use_treasure_skill(&context, &mut run.economy, target, &params)?;
+        effects.use_treasure_skill(&context, economy, target, &params)?;
     let effect = BountyEffect {
         effect_id: directive.to_owned(),
         enemy_id,

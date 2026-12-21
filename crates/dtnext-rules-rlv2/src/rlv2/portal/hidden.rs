@@ -19,18 +19,15 @@ pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> 
 fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> Result<Vec<&'a str>, RuleError> {
     let items = detail.list("Items")
         .ok_or_else(|| RuleError::internal("missing Sarkaz item table"))?;
-    // Preserve authored Items order so a held-relic filter cannot reorder the
-    // seeded selection. SECRET relics in this pool are valid exchange items.
-    let candidates = (0..items.len()).filter_map(|i| {
-        let entry = items.table(i)?;
-        let item = entry.table("Value")?;
+    // 抽取依赖内容包原序，排除已持有收藏品时也要保留该顺序。
+    let candidates = dtnext_data::record::key_values(Some(items)).filter_map(|(id, item)| {
         if pkg.enum_name("enum__Torappu_RoguelikeGameItemType", item.i64("Type")?) != Some("RELIC")
             || pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", item.i64("SubType")?) != Some("SECRET")
             || item.bool("CanSacrifice") != Some(true)
         {
             return None;
         }
-        entry.str("Key").filter(|id| !id.is_empty())
+        (!id.is_empty()).then_some(id)
     }).collect::<Vec<_>>();
     if candidates.is_empty() {
         return Err(RuleError::internal("missing Sarkaz secret relic pool"));
@@ -48,7 +45,7 @@ pub(in crate::rlv2) fn enter_hidden(
     choice: &str,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let relics = hidden_relic_candidates(pkg, detail)?;
+    let mut relics = hidden_relic_candidates(pkg, detail)?;
     let zone_data = scrap::row(detail, "Zones", target)
         .ok_or_else(|| RuleError::bad_request("隐藏区域不在内容包中"))?;
     if !zone_data.bool("IsHiddenZone").unwrap_or(false) {
@@ -90,25 +87,6 @@ pub(in crate::rlv2) fn enter_hidden(
         .filter(|(zone_id, _)| *zone_id == target)
         .map(|(_, number)| *number)
         .ok_or_else(|| RuleError::internal("隐藏区域键映射无效"))?;
-    let target_floor = target
-        .strip_prefix("zone_portal_normal_")
-        .and_then(|value| value.parse::<i64>().ok())
-        .or_else(|| {
-            target
-                .strip_prefix("zone_portal_end_")
-                .and_then(|value| value.parse().ok())
-        })
-        .or_else(|| {
-            target
-                .strip_prefix("zone_portal_revival_")
-                .and_then(|value| value.parse().ok())
-        })
-        .or_else(|| {
-            target
-                .strip_prefix("zone_portal_travel_")
-                .and_then(|value| value.parse().ok())
-        })
-        .unwrap_or(1);
     let layout_index = match target {
         super::super::sarkaz_rescue::TERMINAL_ZONE => 5,
         "zone_portal_end_1" | "zone_portal_end_2" => 4,
@@ -116,21 +94,10 @@ pub(in crate::rlv2) fn enter_hidden(
         _ => (seed(now, "rogue_4", &format!("hidden|{choice}")) % 4) as usize,
     };
     let source_floor = if source_zone >= 1000 {
-        state
-            .get(&[
-                "rlv2",
-                "current",
-                "map",
-                "zones",
-                &source_zone.to_string(),
-                "id",
-            ])
-            .and_then(|value| {
-                value
-                    .as_str()
-                    .and_then(|id| id.rsplit('_').next()?.parse::<i64>().ok())
-            })
-            .unwrap_or(target_floor)
+        current["map"]["zones"][source_zone.to_string()]["id"]
+            .as_str()
+            .and_then(|id| id.rsplit('_').next()?.parse::<i64>().ok())
+            .ok_or_else(|| RuleError::internal("隐藏区域来源楼层缺失"))?
     } else {
         source_zone.clamp(1, 7)
     };
@@ -154,6 +121,7 @@ pub(in crate::rlv2) fn enter_hidden(
         .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
     merge_generated_zones(map, &generated);
     let mut pushes = Vec::new();
+    let key = target_key.to_string();
     if target == "zone_portal_travel_1" {
         pushes.extend(super::super::sarkaz_story::enter_travel(state, pkg, current, now, target_key)?);
     } else if target == super::super::sarkaz_rescue::TERMINAL_ZONE {
@@ -161,57 +129,26 @@ pub(in crate::rlv2) fn enter_hidden(
     } else {
         crate::ext::ext_set(
             state,
-            &["rlv2", "portal", "hidden", &target_key.to_string()],
+            &["rlv2", "portal", "hidden", &key],
             json!({"returnZone":source_zone,"returnPosition":source_position}),
         )?;
     }
-    for y in 0..2 {
-        crate::ext::ext_remove(
-            state,
-            &[
-                "rlv2",
-                "portal",
-                "pinnedScenes",
-                &target_key.to_string(),
-                &(100 + y).to_string(),
-            ],
-        )?;
+    for node in ["100", "101"] {
+        let path = ["rlv2", "portal", "pinnedScenes", &key, node];
         if layout_index == 4 {
-            crate::ext::ext_set(
-                state,
-                &[
-                    "rlv2",
-                    "portal",
-                    "pinnedScenes",
-                    &target_key.to_string(),
-                    &(100 + y).to_string(),
-                ],
-                json!("scene_ro4_end2_enter"),
-            )?;
+            crate::ext::ext_set(state, &path, json!("scene_ro4_end2_enter"))?;
+        } else {
+            crate::ext::ext_remove(state, &path)?;
         }
     }
     player["cursor"] = json!({"zone":target_key,"position":null});
     super::super::sarkaz_relics::hidden_rewards(state, pkg, detail, current, player, now)?;
     super::super::sarkaz_refresh::refresh_projection(state, pkg, current);
-    let held = current
-        .pointer("/inventory/relic")
-        .and_then(Value::as_object)
-        .map(|items| {
-            items
-                .values()
-                .filter_map(|item| item.get("id").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let eligible = relics
-        .iter()
-        .filter(|id| !held.contains(id))
-        .copied()
-        .collect::<Vec<_>>();
-    if eligible.is_empty() {
+    relics.retain(|id| !has_relic(current, id));
+    if relics.is_empty() {
         return Ok(pushes);
     }
-    let id = eligible[(rng_seed as usize) % eligible.len()];
+    let id = relics[(rng_seed as usize) % relics.len()];
     pushes.extend(super::super::battle_reward::grant_reward_item(
         state, pkg, "rogue_4", detail, player, current, &json!({"id":id,"count":1}), now,
     )?);

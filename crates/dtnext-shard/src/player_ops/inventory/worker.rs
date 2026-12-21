@@ -134,7 +134,7 @@ impl ShardWorker {
                     inst_id,
                     picked,
                 )? {
-                    char_get.push(Self::char_get_json(&outcome));
+                    char_get.push(serde_json::to_value(outcome)?);
                 }
             }
             Ok(item_list("charGet", char_get))

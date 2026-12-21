@@ -37,8 +37,8 @@ pub(in crate::rlv2) fn random_fragment(
     rng: &mut SeededRng,
 ) -> Option<String> {
     let list = table(pkg)?.list("FragmentData")?;
-    let pool: Vec<_> = (0..list.len())
-        .filter_map(|index| list.table(index)?.table("Value"))
+    let pool: Vec<_> = list.records()
+        .filter_map(|row| row.table("Value"))
         .filter(|row| kind.is_none_or(|kind| row.i64("Type") == Some(kind)))
         .filter_map(|row| row.str("Id"))
         // 结局、特殊事件、失败副产物及固定解读产物有独立来源。
@@ -150,21 +150,26 @@ pub(in crate::rlv2) fn add_fragment(
     Ok(index)
 }
 
-fn active(current: &Value, index: &str) -> Result<Value, RuleError> {
+fn active<'a>(current: &'a Value, index: &str) -> Result<&'a Value, RuleError> {
     current
         .pointer(SLOT)
         .and_then(|slots| slots.get(index))
         .filter(|fragment| fragment["used"].as_bool() != Some(true))
-        .cloned()
         .ok_or_else(|| RuleError::bad_request("没有这缕可用思绪"))
 }
 
-fn consume(current: &mut Value, index: &str) {
-    current["module"]["fragment"]["fragments"][index]["used"] = json!(true);
+fn consume<'a>(current: &mut Value, indices: impl IntoIterator<Item = &'a str>) {
+    let fragments = &mut current["module"]["fragment"]["fragments"];
+    for index in indices {
+        fragments[index]["used"] = json!(true);
+    }
     update_weight(current);
 }
 
 pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) -> Result<(), RuleError> {
+    if amount <= 0 {
+        return Ok(());
+    }
     let mut choices: Vec<_> = current
         .pointer(SLOT)
         .and_then(Value::as_object)
@@ -175,14 +180,12 @@ pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) 
         })
         .map(|(index, _)| index.clone())
         .collect();
-    let amount = amount.max(0) as usize;
+    let amount = amount as usize;
     if choices.len() < amount {
         return Err(RuleError::bad_request("构想不足"));
     }
     choices.sort_by_key(|index| index.strip_prefix("f_").and_then(|n| n.parse::<i64>().ok()));
-    for index in choices.iter().take(amount) {
-        consume(current, index);
-    }
+    consume(current, choices.iter().take(amount).map(String::as_str));
     Ok(())
 }
 
@@ -210,7 +213,7 @@ pub fn lose_fragment(
     let mut current = current(state)?;
     check_pack_access(&current)?;
     active(&current, index)?;
-    consume(&mut current, index);
+    consume(&mut current, [index]);
     state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
     Ok(Vec::new())
 }
@@ -242,7 +245,7 @@ pub fn use_inspiration(
     let mut current = current(state)?;
     check_pack_access(&current)?;
     let slot = active(&current, index)?;
-    let id = slot["id"].as_str().unwrap_or_default();
+    let id = slot["id"].as_str().ok_or_else(|| RuleError::internal("思绪编号缺失"))?;
     if fragment_kind(pkg, id) != INSPIRATION
         || !current["module"]["fragment"]["currInspiration"].is_null()
     {
@@ -250,10 +253,10 @@ pub fn use_inspiration(
     }
     let ordinal =
         crate::ext::ext_get_i64(state, &["rlv2", "run", "sarkaz", "inspiration"]).unwrap_or(0);
-    consume(&mut current, index);
+    let inspiration = json!({ "instId": index, "id": id, "ei": ordinal });
+    consume(&mut current, [index]);
     current["module"]["fragment"]["fragments"][index]["ei"] = json!(ordinal);
-    current["module"]["fragment"]["currInspiration"] =
-        json!({ "instId": index, "id": id, "ei": ordinal });
+    current["module"]["fragment"]["currInspiration"] = inspiration;
     let (limit, shield) = buffs(pkg, &current)
         .filter(|buff| buff.key == "inspiration_extra_reward")
         .fold((0, 0), |(limit, shield), buff| {
@@ -329,21 +332,18 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
         }
     }
     let fragment = &mut current["module"]["fragment"];
-    let carried = fragment["troopCarry"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let contribution = |weights: &Value| -> i64 {
-        carried
-            .iter()
-            .filter_map(Value::as_str)
-            .filter_map(|id| weights[id].as_i64())
-            .sum()
-    };
+    let carried = &fragment["troopCarry"];
     let weights = Value::Object(weights);
-    let delta = contribution(&weights) - contribution(&fragment["troopWeights"]);
+    let delta = carry_weight(carried, &weights) - carry_weight(carried, &fragment["troopWeights"]);
     fragment["troopWeights"] = weights;
     limit_bonus(current, delta);
+}
+
+fn carry_weight(carried: &Value, weights: &Value) -> i64 {
+    carried.as_array().into_iter().flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| weights[id].as_i64())
+        .sum()
 }
 
 fn weight_state(current: &Value) -> u8 {
@@ -408,19 +408,10 @@ pub fn set_troop_carry(
     }
     let before = weight_state(&current);
     let weights = &fragment["troopWeights"];
-    let previous: i64 = fragment["troopCarry"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter_map(|id| weights[id].as_i64())
-        .sum();
-    let next: i64 = troop_carry
-        .iter()
-        .filter_map(|id| weights[id].as_i64())
-        .sum();
-    current["module"]["fragment"]["troopCarry"] = json!(troop_carry);
-    limit_bonus(&mut current, next - previous);
+    let carried = json!(troop_carry);
+    let delta = carry_weight(&carried, weights) - carry_weight(&fragment["troopCarry"], weights);
+    current["module"]["fragment"]["troopCarry"] = carried;
+    limit_bonus(&mut current, delta);
     let after = weight_state(&current);
     state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
     Ok(if after > before {
@@ -438,8 +429,8 @@ pub(in crate::rlv2) fn refresh_troop(state: &mut PlayerState, pkg: &Package) -> 
     Ok(())
 }
 
-pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
-    let can_alchemy = current
+fn can_alchemy(current: &Value) -> bool {
+    current
         .pointer(SLOT)
         .and_then(Value::as_object)
         .into_iter()
@@ -447,11 +438,13 @@ pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
         .filter(|fragment| fragment["used"].as_bool() != Some(true))
         .take(2)
         .count()
-        == 2;
-    json!({
-        "index": format!("e_{index}"), "type": "ALCHEMY",
-        "content": {"alchemy": {"canAlchemy": can_alchemy, "isEnd": false}},
-    })
+        == 2
+}
+
+pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
+    pending_event("ALCHEMY", index + 1, json!({
+        "alchemy": {"canAlchemy": can_alchemy(current), "isEnd": false}
+    }))
 }
 
 pub(in crate::rlv2) fn write_current(state: &mut PlayerState, mut current: Value) -> Result<(), RuleError> {
@@ -483,12 +476,13 @@ pub(in crate::rlv2) fn enqueue_exchange(
     state: &mut PlayerState, current: &Value, origin: &Value,
 ) -> Result<Value, RuleError> {
     let seq = next_event_index(state)?;
-    let index = format!("e_{seq}");
+    let event = pending_event("SACRIFICE", seq + 1, json!({
+        "sacrifice":{"type":0,"priceId":"","cost":0}
+    }));
     crate::ext::ext_set(state, EXCHANGE, json!({
-        "index": index, "cursor": current["player"]["cursor"], "origin": origin,
+        "index": event["index"], "cursor": current["player"]["cursor"], "origin": origin,
     }))?;
-    Ok(json!({"index":index,"type":"SACRIFICE",
-        "content":{"sacrifice":{"type":0,"priceId":"","cost":0}}}))
+    Ok(event)
 }
 
 pub(in crate::rlv2) fn resolve_exchange(
@@ -500,11 +494,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         head["type"].as_str() == Some("SACRIFICE") && context["index"] == head["index"]
             && context["cursor"] == current["player"]["cursor"]
     }).ok_or_else(|| RuleError::bad_request("当前没有待确认的失与得交换"))?;
-    let mut consumed = None;
-    let next = if leave || choice.is_none_or(str::is_empty) {
-        context["origin"].clone()
-    } else {
-        let instance = choice.unwrap_or_default();
+    let next = if let Some(instance) = choice.filter(|id| !leave && !id.is_empty()) {
         let id = current["inventory"]["relic"][instance]["id"].as_str()
             .ok_or_else(|| RuleError::bad_request("待交换收藏品不存在"))?;
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
@@ -519,23 +509,12 @@ pub(in crate::rlv2) fn resolve_exchange(
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
         let scene = format!("scene_ro4_sacrifice1_{}", tier);
         let seq = next_event_index(state)?;
-        consumed = Some((instance, id.to_owned()));
-        json!({
-            "index":format!("e_{seq}"),"type":"SCENE","content":{"scene":{
-                "id":scene,"choices":{(&option):1},
-                "choiceAdditional":{(&option):{"rewards":[{"id":reward["id"],"type":"ITEM","count":1}]}},
-                "independent":false,
-            }},
-        })
-    };
-    if let Some((instance, id)) = consumed {
+        let id = id.to_owned();
         state.remove_value_with_delta(&["rlv2","current","inventory","relic",instance])?;
         current["inventory"]["relic"]
             .as_object_mut()
             .expect("validated relic")
             .remove(instance);
-        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
-            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
         let mut player = current["player"].take();
         super::super::sarkaz_relics::trade_rewards(
             state, pkg, &detail, &mut current, &mut player, false, now,
@@ -546,7 +525,14 @@ pub(in crate::rlv2) fn resolve_exchange(
         refresh_fragment_weights(pkg, &mut current);
         update_troop_weights(pkg, &mut current);
         super::super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
-    }
+        pending_event("SCENE", seq + 1, json!({"scene":{
+            "id":scene,"choices":{(&option):1},
+            "choiceAdditional":{(&option):{"rewards":[{"id":reward["id"],"type":"ITEM","count":1}]}},
+            "independent":false,
+        }}))
+    } else {
+        context["origin"].clone()
+    };
     crate::ext::ext_remove(state, EXCHANGE)?;
     current["player"]["pending"][0] = next;
     write_current(state, current)?;
@@ -589,11 +575,8 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
     let rows = detail
         .list("Items")
         .ok_or_else(|| RuleError::bad_request("缺少主题物品表"))?;
-    Ok((0..rows.len())
-        .filter_map(|index| {
-            let row = rows.table(index)?;
-            let id = row.str("Key")?;
-            let item = row.table("Value")?;
+    Ok(dtnext_data::record::key_values(Some(rows))
+        .filter_map(|(id, item)| {
             (item.i64("Type") == Some(9)
                 && item.i64("Rarity").is_some_and(|rarity| rarities.contains(&rarity))
                 && !id.starts_with("rogue_4_relic_final_")
@@ -610,15 +593,14 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
 fn alchemy_items(
     pkg: &Package,
     current: &Value,
-    slots: &[Value; 2],
+    slots: [&Value; 2],
     rng: &mut SeededRng,
 ) -> Result<(Vec<Value>, bool, bool), RuleError> {
     let table = table(pkg).ok_or_else(|| RuleError::bad_request("缺少思绪数据"))?;
-    let ids = slots
-        .each_ref()
-        .map(|slot| slot["id"].as_str().unwrap_or_default());
+    let [first, second] = slots.map(|slot| slot["id"].as_str().ok_or_else(|| RuleError::internal("思绪编号缺失")));
+    let ids = [first?, second?];
     if let Some(formulas) = table.list("AlchemyFormulaData") {
-        for row in (0..formulas.len()).filter_map(|index| formulas.table(index)?.table("Value")) {
+        for row in formulas.records().filter_map(|entry| entry.table("Value")) {
             let Some(ingredients) = row.list("FragmentIds") else {
                 continue;
             };
@@ -626,9 +608,11 @@ fn alchemy_items(
             let actual = ids.map(Some);
             if pair == actual || pair == [actual[1], actual[0]] {
                 return Ok((
-                    vec![
-                        json!({"id":row.str("RewardId").unwrap_or_default(),"count":row.i64("RewardCount").unwrap_or(1)}),
-                    ],
+                    vec![json!({
+                        "id":row.str("RewardId").filter(|id| !id.is_empty())
+                            .ok_or_else(|| RuleError::internal("固定解读配方的奖励编号缺失"))?,
+                        "count":row.i64("RewardCount").unwrap_or(1)
+                    })],
                     false,
                     false,
                 ));
@@ -648,8 +632,8 @@ fn alchemy_items(
     let recipes = table
         .list("AlchemyData")
         .ok_or_else(|| RuleError::bad_request("缺少解读配方"))?;
-    let row = (0..recipes.len())
-        .filter_map(|index| recipes.table(index)?.table("Value"))
+    let row = recipes.records()
+        .filter_map(|entry| entry.table("Value"))
         .find(|row| {
             let Some(kinds) = row.list("FragmentTypeList") else {
                 return false;
@@ -785,9 +769,8 @@ pub fn alchemy(
         THEME,
         &format!("alchemy|{event}|{first}|{second}"),
     ));
-    let (items, ssr, failed) = alchemy_items(pkg, &current, &slots, &mut rng)?;
-    consume(&mut current, first);
-    consume(&mut current, second);
+    let (items, ssr, failed) = alchemy_items(pkg, &current, slots, &mut rng)?;
+    consume(&mut current, [first.as_str(), second.as_str()]);
     let extra = buff_amount(pkg, &current, "alchemy_extra_reward", "count");
     add_property_i64(&mut current["player"], "gold", extra);
     run_counter_add(state, &["sarkaz", "alchemy"], 1);
@@ -797,10 +780,9 @@ pub fn alchemy(
         .expect("validated pending");
     pending.insert(
         0,
-        json!({
-            "index": format!("e_{event}"), "type": "ALCHEMY_REWARD",
-            "content": {"alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}},
-        }),
+        pending_event("ALCHEMY_REWARD", event + 1, json!({
+            "alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}
+        })),
     );
     write_current(state, current)?;
     if extra > 0 {
@@ -842,14 +824,12 @@ pub fn alchemy_reward(
         &item,
         now,
     )?;
-    let can_alchemy = open_alchemy(&current, 0)["content"]["alchemy"]["canAlchemy"].clone();
     if let Some(next) = player["pending"]
         .as_array_mut()
         .and_then(|pending| pending.first_mut())
+        .filter(|next| next["type"] == "ALCHEMY")
     {
-        if next["type"].as_str() == Some("ALCHEMY") {
-            next["content"]["alchemy"]["canAlchemy"] = can_alchemy;
-        }
+        next["content"]["alchemy"]["canAlchemy"] = json!(can_alchemy(&current));
     }
     current["player"] = player;
     write_current(state, current)?;

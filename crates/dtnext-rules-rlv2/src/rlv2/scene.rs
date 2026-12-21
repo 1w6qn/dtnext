@@ -32,37 +32,23 @@ pub(super) struct ChoiceRow {
     pub(super) description: String,
 }
 
-pub(super) fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
-    let mut out = Vec::new();
-    let Some(list) = detail.list("Choices") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else {
-            continue;
-        };
-        let Some(id) = entry.str("Key") else {
-            continue;
-        };
-        let Some(value) = entry.table("Value") else {
-            continue;
-        };
-        let display = value.table("DisplayData");
-        let func_icon = display.as_ref()
-            .and_then(|display| display.str("FuncIconId"))
-            .unwrap_or_default()
-            .to_string();
-        out.push(ChoiceRow {
-            id: id.to_string(),
-            ty: value.i64("Type").unwrap_or(0),
-            next_scene: value.str("NextSceneId").unwrap_or_default().to_string(),
-            func_icon,
-            item_id: display.as_ref().and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
-            locked: value.str("LockedCoverDesc").unwrap_or_default().to_string(),
-            description: value.str("Description").unwrap_or_default().to_string(),
-        });
+fn choice_row(id: &str, value: Record<'_>) -> ChoiceRow {
+    let display = value.table("DisplayData");
+    ChoiceRow {
+        id: id.to_owned(),
+        ty: value.i64("Type").unwrap_or(0),
+        next_scene: value.str("NextSceneId").unwrap_or_default().to_owned(),
+        func_icon: display.and_then(|row| row.str("FuncIconId")).unwrap_or_default().to_owned(),
+        item_id: display.and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
+        locked: value.str("LockedCoverDesc").unwrap_or_default().to_owned(),
+        description: value.str("Description").unwrap_or_default().to_owned(),
     }
-    out
+}
+
+pub(super) fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
+    dtnext_data::record::key_values(detail.list("Choices"))
+        .map(|(id, value)| choice_row(id, value))
+        .collect()
 }
 
 pub(super) fn scene_choice_available(
@@ -334,10 +320,9 @@ pub(super) fn scene_choice_available_id(
     detail: &Record<'_>,
     choice_id: &str,
 ) -> bool {
-    detail_choices(detail)
-        .iter()
-        .find(|choice| choice.id == choice_id)
-        .is_some_and(|choice| scene_choice_available(current, player, detail, choice))
+    dtnext_data::record::key_values(detail.list("Choices"))
+        .find(|(id, _)| *id == choice_id)
+        .is_some_and(|(id, value)| scene_choice_available(current, player, detail, &choice_row(id, value)))
 }
 
 pub(super) fn theme_number(theme: &str) -> i64 {

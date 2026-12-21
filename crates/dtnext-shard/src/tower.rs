@@ -1,6 +1,20 @@
 use super::*;
 use persist::OP_TOWER;
-use serde_json::Value;
+use serde_json::{to_vec, Value};
+
+impl PlayerWorker {
+    fn tower_reply(&mut self, applied: bool) -> ShardReply {
+        let mut bytes = Vec::with_capacity(128);
+        if applied {
+            bytes.extend_from_slice(br#"{"playerDataDelta":{"#);
+        } else {
+            bytes.extend_from_slice(br#"{"result":1,"playerDataDelta":{"#);
+        }
+        self.player.write_delta_fields(&mut bytes, &[]);
+        bytes.extend_from_slice(b"}}");
+        ShardReply::plain(bytes)
+    }
+}
 
 impl ShardWorker {
     pub(super) fn tower_create_game(
@@ -11,12 +25,9 @@ impl ShardWorker {
         is_hard: bool,
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            let applied =
-                dtnext_rules::create_game(&mut player.player, package, tower, is_hard, now)
-                    .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            let applied = dtnext_rules::create_game(&mut player.player, package, tower, is_hard, now)?;
             tracing::info!(tower, is_hard, applied, "towerCreateGame");
-            tower_plain_body(applied, &part)
+            Ok(player.tower_reply(applied))
         })
     }
 
@@ -27,11 +38,9 @@ impl ShardWorker {
         god_card_id: &str,
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::init_god_card(&mut player.player, package, god_card_id, now)
-                .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            dtnext_rules::init_god_card(&mut player.player, package, god_card_id, now)?;
             tracing::info!(god_card_id, "towerInitGodCard");
-            tower_plain_body(true, &part)
+            Ok(player.tower_reply(true))
         })
     }
 
@@ -43,11 +52,9 @@ impl ShardWorker {
         tactical: &Value,
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::init_game(&mut player.player, package, strategy, tactical, now)
-                .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            dtnext_rules::init_game(&mut player.player, package, strategy, tactical, now)?;
             tracing::info!(strategy, "towerInitGame");
-            tower_plain_body(true, &part)
+            Ok(player.tower_reply(true))
         })
     }
 
@@ -68,16 +75,14 @@ impl ShardWorker {
                 assist,
                 resolved_assists,
                 now,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            )?;
             tracing::info!(
                 slots = slots.len(),
                 assist = resolved_assists.len(),
                 applied,
                 "towerInitCard"
             );
-            tower_plain_body(applied, &part)
+            Ok(player.tower_reply(applied))
         })
     }
 
@@ -90,19 +95,16 @@ impl ShardWorker {
         let seed = self.tower_seed_for(uid, now, "battleStart");
         let battle_id = training_battle_id(now, &format!("{uid}:tower:{seed}"));
         self.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::battle_start(&mut player.player, package, stage_id, &battle_id, now)
-                .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            dtnext_rules::battle_start(&mut player.player, package, stage_id, &battle_id, now)?;
             tracing::info!(stage_id, "towerBattleStart");
-            let battle_id_json = serde_json::to_vec(&battle_id)?;
             Ok(ShardReply::plain(response::tower_battle_start_body(
                 0,
-                &battle_id_json,
+                &to_vec(&battle_id)?,
                 0,
                 0,
                 false,
                 false,
-                part.as_bytes(),
+                player.take_delta_part().as_bytes(),
                 None,
             )))
         })
@@ -119,40 +121,20 @@ impl ShardWorker {
                 data,
                 seed,
                 now,
-            )
-            .map_err(ShardError::from)?;
+            )?;
             tracing::info!(
                 passed = outcome.passed,
                 decrypt_failed = outcome.decrypt_failed,
                 "towerBattleFinish"
             );
-            let trap_json = serde_json::to_vec(
-                &outcome
-                    .trap
-                    .iter()
-                    .map(dtnext_rules::TrapInfo::to_json)
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            let drop_json = serde_json::to_vec(
-                &outcome
-                    .drop
-                    .iter()
-                    .map(dtnext_rules::TallyDrop::to_json)
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            let reward_json = serde_json::to_vec(&outcome.reward.to_json())
-                .map_err(|err| ShardError::internal(err.to_string()))?;
-            let part = player.take_delta_part();
             Ok(ShardReply::plain(response::tower_battle_finish_body(
-                &drop_json,
+                &to_vec(&outcome.drop)?,
                 outcome.is_new_record,
-                &trap_json,
-                &reward_json,
+                &to_vec(&outcome.trap)?,
+                &to_vec(&outcome.reward)?,
                 b"[]",
                 b"\"\"",
-                part.as_bytes(),
+                player.take_delta_part().as_bytes(),
                 None,
             )))
         })
@@ -176,11 +158,9 @@ impl ShardWorker {
                 give_up,
                 now,
                 seed,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            )?;
             tracing::info!(group_id, char_id, give_up, "towerRecruit");
-            tower_plain_body(true, &part)
+            Ok(player.tower_reply(true))
         })
     }
 
@@ -191,25 +171,21 @@ impl ShardWorker {
         sub_god_card_id: &str,
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::choose_sub_god_card(&mut player.player, package, sub_god_card_id, now)
-                .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            dtnext_rules::choose_sub_god_card(&mut player.player, package, sub_god_card_id, now)?;
             tracing::info!(sub_god_card_id, "towerChooseSubGodCard");
-            tower_plain_body(true, &part)
+            Ok(player.tower_reply(true))
         })
     }
 
     pub(super) fn tower_settle_game(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            let outcome = dtnext_rules::settle_game(&mut player.player, package, now)
-                .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            let outcome = dtnext_rules::settle_game(&mut player.player, package, now)?;
             tracing::info!(
                 cleared_layers = outcome.cleared_layers,
                 granted = outcome.granted.len(),
                 "towerSettleGame"
             );
-            Ok(ShardReply::plain(response::tower_settle_game_body(now, part.as_bytes(), None)))
+            Ok(ShardReply::plain(response::tower_settle_game_body(now, player.take_delta_part().as_bytes(), None)))
         })
     }
 
@@ -221,17 +197,15 @@ impl ShardWorker {
         layers: &Value,
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            let items =
-                dtnext_rules::layer_reward(&mut player.player, package, tower, Some(layers), now)
-                    .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            let items = dtnext_rules::layer_reward(&mut player.player, package, tower, Some(layers), now)?;
             tracing::info!(
-                layers = layers.as_array().map(|list| list.len()).unwrap_or(0),
+                layers = ?layers.as_array().map(Vec::len),
                 items = items.len(),
                 "towerLayerReward"
             );
-            let js = serde_json::to_vec(&items)?;
-            Ok(ShardReply::plain(response::tower_layer_reward_body(&js, part.as_bytes(), None)))
+            player.json_delta_reply(&items, |items, delta| {
+                response::tower_layer_reward_body(items, delta, None)
+            })
         })
     }
 
@@ -242,22 +216,15 @@ impl ShardWorker {
         mission_ids: &[String],
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            let wanted = (!mission_ids.is_empty()).then_some(mission_ids);
-            let items =
-                dtnext_rules::season_mission_award(&mut player.player, package, wanted, now)
-                    .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
+            let items = dtnext_rules::season_mission_award(&mut player.player, package, mission_ids, now)?;
             tracing::info!(
                 mission_ids = mission_ids.len(),
                 items = items.len(),
                 "towerSeasonMissionAward"
             );
-            let js = serde_json::to_vec(&items)?;
-            Ok(ShardReply::plain(response::tower_season_missons_award_body(
-                &js,
-                part.as_bytes(),
-                None,
-            )))
+            player.json_delta_reply(&items, |items, delta| {
+                response::tower_season_missons_award_body(items, delta, None)
+            })
         })
     }
 
@@ -271,7 +238,7 @@ impl ShardWorker {
         inst_ids: &[i64],
     ) -> ShardResult {
         self.commit_tower_request(uid, now, |player, package| {
-            let outcome = dtnext_rules::sweep_game(
+            let Some(outcome) = dtnext_rules::sweep_game(
                 &mut player.player,
                 package,
                 tower,
@@ -279,28 +246,23 @@ impl ShardWorker {
                 item_id,
                 inst_ids,
                 now,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            tracing::info!(ok = outcome.ok, tower = %outcome.tower, "towerSweepGame");
-            if !outcome.ok {
-                return tower_plain_body(false, &part);
-            }
-            let reward = serde_json::to_vec(&outcome.reward.to_json())
-                .map_err(|err| ShardError::internal(err.to_string()))?;
-            let tower_json = serde_json::to_vec(&outcome.tower)
-                .map_err(|err| ShardError::internal(err.to_string()))?;
+            )? else {
+                tracing::info!(ok = false, ?tower, "towerSweepGame");
+                return Ok(player.tower_reply(false));
+            };
+            tracing::info!(ok = true, tower = %outcome.tower, "towerSweepGame");
             Ok(ShardReply::plain(response::tower_sweep_game_body(
-                &reward,
+                &to_vec(&outcome.reward)?,
                 now,
-                &tower_json,
+                &to_vec(&outcome.tower)?,
                 outcome.is_hard,
                 outcome.best,
-                part.as_bytes(),
+                player.take_delta_part().as_bytes(),
                 None,
             )))
         })
     }
+
     fn commit_tower_request(
         &mut self,
         uid: &str,

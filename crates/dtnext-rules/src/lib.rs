@@ -1,4 +1,5 @@
 pub use dtnext_rules_core::{
+    calendar,
     character::{
         assist_char_profession, char_profession, load_max_favor, CharCostItem, DEFAULT_MAX_FAVOR,
     },
@@ -10,7 +11,7 @@ pub use dtnext_rules_core::{
     squad::{parse_slots, parse_squad_slot, SquadSlot},
     ConfigBlobs, RuleError,
 };
-use dtnext_rules_core::{calendar, random};
+use dtnext_rules_core::random;
 
 /// 分片向规则借出的候选玩家。状态访问限于规则 crate，提交由分片负责。
 pub struct PlayerEdit<'a> {

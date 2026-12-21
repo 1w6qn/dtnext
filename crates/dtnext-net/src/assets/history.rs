@@ -24,7 +24,7 @@ struct Entry {
     timestamp: i64,
 }
 
-fn csv_rows(text: &str) -> impl Iterator<Item = Vec<String>> + '_ {
+fn csv_rows(text: &str) -> impl Iterator<Item = Result<Vec<String>>> + '_ {
     let mut chars = text.chars().peekable();
     std::iter::from_fn(move || {
         chars.peek()?;
@@ -46,64 +46,33 @@ fn csv_rows(text: &str) -> impl Iterator<Item = Vec<String>> + '_ {
             }
         }
         columns.push(current);
-        (!quoted).then_some(columns)
+        Some((!quoted).then_some(columns).context("历史索引 CSV 存在未闭合的引号"))
     })
 }
 
-fn leap(year: i64) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
 fn build_time(version: &str) -> Option<i64> {
+    use dtnext_rules::calendar::{civil_from_days, days_from_civil};
+
     let (date, hash) = version.rsplit_once(['-', '_'])?;
-    let fields: Vec<_> = date.split('-').collect();
-    if fields.len() != 6
-        || fields
-            .iter()
-            .any(|n| n.len() != 2 || !n.bytes().all(|c| c.is_ascii_digit()))
-        || !(6..=8).contains(&hash.len())
-        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-    {
+    if !(6..=8).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let nums: Vec<i64> = fields
-        .iter()
-        .map(|p| p.parse().ok())
-        .collect::<Option<_>>()?;
-    let (year, month, day, hour, minute, second) =
-        (2000 + nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]);
-    if !(1..=12).contains(&month)
-        || !(0..24).contains(&hour)
-        || !(0..60).contains(&minute)
-        || !(0..60).contains(&second)
-    {
+    let mut parts = date.split('-');
+    let mut fields = [0_i64; 6];
+    for field in &mut fields {
+        let pair = parts.next()?.as_bytes();
+        let [tens @ b'0'..=b'9', units @ b'0'..=b'9'] = *pair else { return None };
+        *field = i64::from((tens - b'0') * 10 + units - b'0');
+    }
+    let [yy, month, day, hour, minute, second] = fields;
+    if parts.next().is_some() || hour >= 24 || minute >= 60 || second >= 60 {
         return None;
     }
-    let month_days = [
-        31,
-        if leap(year) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let index = (month - 1) as usize;
-    if !(1..=month_days[index]).contains(&day) {
-        return None;
-    }
-    let days: i64 = (1970..year).map(|y| if leap(y) { 366 } else { 365 }).sum();
-    Some(
-        (days + month_days[..index].iter().sum::<i64>() + day - 1) * 86_400
-            + (hour - 8) * 3600
-            + minute * 60
-            + second,
-    )
+    let year = 2000 + yy;
+    let days = days_from_civil(year, month, day);
+    // 转回公历以排除会被归一化到下个月的无效日期。
+    (civil_from_days(days) == (year, month, day))
+        .then_some(days * 86_400 + (hour - 8) * 3600 + minute * 60 + second)
 }
 
 fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>> {
@@ -116,7 +85,7 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
     })?;
     let text = std::str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
     let mut rows = csv_rows(text);
-    let header = rows.next().context("invalid history CSV header")?;
+    let header = rows.next().context("历史资源索引缺少表头")??;
     let locate = |name: &str| {
         header
             .iter()
@@ -134,11 +103,15 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
     );
     let mut out = Vec::new();
     for values in rows {
-        let get = |i| values.get(i).map(String::as_str).unwrap_or_default();
-        if get(region) != "CN" || get(platform) != selection.platform.as_str() {
+        let values = values?;
+        if values.len() == 1 && values[0].is_empty() {
             continue;
         }
-        let key = get(version);
+        ensure!(values.len() == header.len(), "历史资源索引记录列数与表头不符");
+        if values[region] != "CN" || values[platform] != selection.platform.as_str() {
+            continue;
+        }
+        let key = values[version].as_str();
         let Some(timestamp) = build_time(key) else {
             continue;
         };
@@ -150,16 +123,13 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
         {
             continue;
         }
-        let client = get(clients);
-        let hash = get(sha);
-        let id = get(manifest);
-        let size: u64 = get(bytes).parse().unwrap_or_default();
+        // 归档索引也有 CDN 未找到清单的记录，没有可用的大小和摘要。
+        let Ok(size) = values[bytes].parse::<u64>() else { continue };
+        let client = values[clients].as_str();
+        let hash = values[sha].as_str();
+        let id = values[manifest].as_str();
         if !(1..=index::MANIFEST_LIMIT).contains(&size)
-            || id.is_empty()
-            || id.len() > 80
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !index::valid_version(id)
             || !index::valid_client_version(client)
             || !client.contains('.')
             || hash.len() != 64
@@ -185,6 +155,24 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
 }
 
 impl Entry {
+    async fn download(&self, client: &reqwest::Client, platform: &str) -> Result<Vec<u8>> {
+        let url = index::asset_url(
+            index::cdn_host(AssetRegion::Cn), platform, &self.version, "hot_update_list.json",
+        );
+        let mut response = client.get(url)
+            .header(http::header::ACCEPT_ENCODING, "identity")
+            .timeout(Duration::from_secs(35))
+            .send().await?
+            .error_for_status()?;
+        let mut raw = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(raw.len() as u64 + chunk.len() as u64 <= self.bytes, "manifest oversized");
+            raw.extend_from_slice(&chunk);
+        }
+        self.verify(&raw)?;
+        Ok(raw)
+    }
+
     fn verify(&self, raw: &[u8]) -> Result<()> {
         ensure!(
             raw.len() as u64 == self.bytes,
@@ -207,17 +195,21 @@ fn activity_present(name: &str, activity: &str) -> bool {
     })
 }
 
-// Git dates can lag a publish; the dated CDN key supplies the build-time bound.
-// Even within that bound, only a manifest naming the requested event is usable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Serve,
+    Prepare,
+    Cached,
+}
+
 pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
-    select(selection, true, false).await
+    select(selection, Mode::Serve).await
 }
 
 /// 验证并缓存缺失清单，但不打开对象缓存或创建服务实例。
 pub async fn check(selection: Selection<'_>, cache_only: bool) -> Result<serde_json::Value> {
-    select(selection, false, cache_only)
-        .await?
-        .preparation_report()
+    let mode = if cache_only { Mode::Cached } else { Mode::Prepare };
+    select(selection, mode).await?.preparation_report()
 }
 
 #[derive(Debug)]
@@ -245,7 +237,7 @@ pub async fn cached_report(selection: Selection<'_>) -> Result<serde_json::Value
     let root = selection.root;
     let platform = selection.platform.as_str();
     let exact = selection.exact;
-    let distribution = match select(selection, false, true).await {
+    let distribution = match select(selection, Mode::Cached).await {
         Ok(distribution) => distribution,
         Err(error) => {
             let status = error
@@ -308,7 +300,7 @@ pub async fn cached_report(selection: Selection<'_>) -> Result<serde_json::Value
     Ok(report)
 }
 
-async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Result<Distribution> {
+async fn select(selection: Selection<'_>, mode: Mode) -> Result<Distribution> {
     let platform_root = selection.root.join(selection.platform.as_str());
     let versions = entries(&selection, &platform_root).map_err(|error| {
         let status = if not_found(&error) {
@@ -318,7 +310,6 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
         };
         ArchiveIssue { status, error }
     })?;
-    let cdn = index::cdn_host(AssetRegion::Cn);
     let client = index::cdn_client()?;
     let mut mismatches = Vec::new();
     let mut malformed = false;
@@ -330,52 +321,16 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
             Ok(raw)
         });
         let local = cached.is_ok();
-        let raw = if cache_only {
-            match cached {
-                Ok(raw) => raw,
-                Err(error) => {
-                    if !not_found(&error) {
-                        malformed = true;
-                    }
-                    mismatches.push(format!("{}: {error:#}", entry.version));
-                    continue;
-                }
-            }
-        } else if let Ok(raw) = cached {
-            raw
-        } else {
-            let root = index::asset_url(
-                cdn,
-                selection.platform.as_str(),
-                &entry.version,
-                "hot_update_list.json",
-            );
-            let result = async {
-                let mut response = client
-                    .get(root)
-                    .header(http::header::ACCEPT_ENCODING, "identity")
-                    .timeout(Duration::from_secs(35))
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                let mut raw = Vec::new();
-                while let Some(chunk) = response.chunk().await? {
-                    ensure!(
-                        raw.len() as u64 + chunk.len() as u64 <= entry.bytes,
-                        "manifest oversized"
-                    );
-                    raw.extend_from_slice(&chunk);
-                }
-                entry.verify(&raw)?;
-                Ok::<_, anyhow::Error>(raw)
-            }
-            .await;
-            match result {
-                Ok(raw) => raw,
-                Err(error) => {
-                    mismatches.push(format!("{}: {error}", entry.version));
-                    continue;
-                }
+        let result = match cached {
+            Err(_) if mode != Mode::Cached => entry.download(&client, selection.platform.as_str()).await,
+            cached => cached,
+        };
+        let raw = match result {
+            Ok(raw) => raw,
+            Err(error) => {
+                malformed |= mode == Mode::Cached && !not_found(&error);
+                mismatches.push(format!("{}: {error:#}", entry.version));
+                continue;
             }
         };
         let manifest = index::Manifest::parse(&entry.version, raw)
@@ -393,7 +348,7 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
             mismatches.push(format!("{}: 清单中没有活动资源标识", entry.version));
             continue;
         }
-        let raw = manifest.bytes().clone();
+        let download = (!local).then(|| manifest.bytes().clone());
         let distribution = index::indexed_history(
             selection.platform,
             &entry.version,
@@ -401,9 +356,9 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
             manifest,
             &dir,
             client,
-            serve,
+            mode == Mode::Serve,
         )?;
-        if !local {
+        if let Some(raw) = download {
             index::publish_manifest(&path, &raw).await?;
         }
         return Ok(distribution);

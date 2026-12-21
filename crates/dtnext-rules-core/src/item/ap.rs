@@ -5,7 +5,7 @@ use dtnext_data::Package;
 use dtnext_state::{PlayerState, WalletCurrency};
 
 const REGEN_FIELD: &str = "PlayerApRegenSpeed";
-// Compatibility clock from DTNext before the field was consumed.
+// 旧账号没有记录周期时，沿用接入内容包配置前的恢复速度。
 const LEGACY_SECONDS: i64 = 360;
 const AP: &[&str] = &["status", "ap"];
 const MAX: &[&str] = &["status", "maxAp"];
@@ -53,8 +53,12 @@ struct Clock {
 }
 
 impl Clock {
+    fn regenerating(self) -> bool {
+        self.at > 0 && self.cap > 0 && self.balance < self.cap
+    }
+
     fn settle(self, now: i64) -> Self {
-        if self.cap <= 0 || self.balance >= self.cap || self.at <= 0 {
+        if !self.regenerating() {
             return self;
         }
         let ticks = now.saturating_sub(self.at).max(0).div_euclid(self.period);
@@ -69,12 +73,12 @@ impl Clock {
         }
         let previous = if known { self.settle(now) } else { self };
         let at = if previous.at > now {
-            // A backwards server clock must not award elapsed time.
+            // 时钟回拨不重复计算恢复时间。
             previous.at
-        } else if !known || previous.at <= 0 || previous.cap <= 0 || previous.balance >= previous.cap {
+        } else if !known || !previous.regenerating() {
             now
         } else {
-            // Carry a fraction of one tick forward, rounding down so cutover alone never grants AP.
+            // 按比例保留不足一点的进度，向下取整避免切换时多发理智。
             let elapsed = now.saturating_sub(previous.at).clamp(0, previous.period - 1);
             let carried = (i128::from(elapsed) * i128::from(next) / i128::from(previous.period)) as i64;
             now.saturating_sub(carried)
@@ -86,8 +90,7 @@ impl Clock {
 struct Reading {
     raw: Clock,
     effective: Clock,
-    recorded_period: Option<i64>,
-    configured_period: Option<i64>,
+    save_period: bool,
 }
 
 impl Reading {
@@ -105,23 +108,28 @@ impl Reading {
             at: state.get_i64(AT).unwrap_or(0),
             period,
         };
-        Self { raw, effective: raw.convert(now, next, known), recorded_period, configured_period }
+        Self {
+            raw,
+            effective: raw.convert(now, next, known),
+            save_period: configured_period.is_some() && configured_period != recorded_period,
+        }
     }
 
-    fn write(self, state: &mut PlayerState, clock: Clock) -> Result<(), RuleError> {
-        let configured = self.configured_period.is_some() || self.recorded_period.is_some();
-        let save_period = configured && self.recorded_period != Some(clock.period);
-        if clock.balance == self.raw.balance && clock.at == self.raw.at && !save_period {
+    fn write(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+        let clock = self.effective;
+        let balance_changed = clock.balance != self.raw.balance;
+        let time_changed = clock.at != self.raw.at;
+        if !balance_changed && !time_changed && !self.save_period {
             return Ok(());
         }
         let mut candidate = state.fork();
-        if clock.balance != self.raw.balance {
+        if balance_changed {
             candidate.wallet_set(WalletCurrency::Ap, clock.balance)?;
         }
-        if clock.at != self.raw.at {
+        if time_changed {
             candidate.set_i64(AT, clock.at)?;
         }
-        if save_period {
+        if self.save_period {
             ext_set_i64(&mut candidate, PERIOD, clock.period)?;
         }
         *state = candidate;
@@ -133,63 +141,64 @@ pub fn current_ap(state: &mut PlayerState, package: Option<&Package>, now: i64) 
     Reading::read(state, package, now).effective.balance
 }
 
-/// Settle a policy cutover before the client applies the loaded resource rate to status.
 pub fn refresh_ap_clock(
     state: &mut PlayerState, package: Option<&Package>, now: i64,
 ) -> Result<(), RuleError> {
-    let reading = Reading::read(state, package, now);
-    let mut effective = reading.effective;
-    if effective.at <= 0 && effective.cap > 0 && now > 0 {
-        effective.at = now;
-    } else if reading.raw.period == effective.period {
-        // On a steady, already mapped clock the client can calculate natural regen itself.
+    let mut reading = Reading::read(state, package, now);
+    let clock = &mut reading.effective;
+    if clock.at <= 0 && clock.cap > 0 && now > 0 {
+        clock.at = now;
+    } else if reading.raw.period == clock.period {
+        // 周期未切换时客户端自行计算自然恢复。
         return Ok(());
     }
-    reading.write(state, effective)
+    reading.write(state)
 }
 
 pub fn debit_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
 ) -> Result<bool, RuleError> {
-    let reading = Reading::read(state, package, now);
-    let mut clock = reading.effective;
+    let mut reading = Reading::read(state, package, now);
+    let clock = &mut reading.effective;
     if amount < 0 || clock.balance < amount {
         return Ok(false);
     }
-    if amount > 0 && clock.cap > 0 && clock.balance >= clock.cap {
-        // Time already spent at/above cap cannot be banked for the next tick.
-        clock.at = now.max(clock.at);
-    } else if clock.at <= 0 && amount > 0 {
-        clock.at = now;
+    if amount > 0 {
+        if clock.cap > 0 && clock.balance >= clock.cap {
+            // 满理智期间不累计下一点的恢复进度。
+            clock.at = now.max(clock.at);
+        } else if clock.at <= 0 {
+            clock.at = now;
+        }
+        clock.balance -= amount;
     }
-    clock.balance -= amount;
-    reading.write(state, clock)?;
+    reading.write(state)?;
     Ok(true)
 }
 
 pub fn refund_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
 ) -> Result<(), RuleError> {
-    let reading = Reading::read(state, package, now);
-    let mut clock = reading.effective;
+    let mut reading = Reading::read(state, package, now);
+    let clock = &mut reading.effective;
     clock.balance = clock.balance.checked_add(amount)
         .ok_or_else(|| RuleError::bad_request("理智返还溢出"))?;
     if clock.at <= 0 {
         clock.at = now;
     }
-    reading.write(state, clock)
+    reading.write(state)
 }
 
 pub fn grant_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
 ) -> Result<i64, RuleError> {
-    let reading = Reading::read(state, package, now);
-    let mut clock = reading.effective;
+    let mut reading = Reading::read(state, package, now);
+    let clock = &mut reading.effective;
     clock.balance = clock.balance.checked_add(amount)
         .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
     clock.at = now.max(clock.at);
-    reading.write(state, clock)?;
-    Ok(clock.balance)
+    reading.write(state)?;
+    Ok(reading.effective.balance)
 }
 
 #[cfg(test)]

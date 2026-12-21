@@ -1,56 +1,51 @@
-use dtnext_rules::gacha::GachaV3Outcome;
-use dtnext_rules::{GachaTables, RuleError};
-
-
-use serde_json::{Value, json};
+use dtnext_rules::gacha::{self, Draw};
+use dtnext_rules::{CharGetOutcome, RuleError};
+use serde_json::{json, to_vec, Value};
 
 use super::{Package, PlayerState, ShardError, ShardReply, ShardResult, ShardWorker, response};
 use crate::persist::{OP_GACHA_ADVANCED, OP_GACHA_TEN_ADVANCED};
 
-enum Tickets { Single(Option<String>), Ten(Value) }
 const HISTORY_PATH: &[&str] = &["dnExt", "gacha", "localDrawHistory"];
 const MAX_HISTORY_PULLS: usize = 2_000;
 
-pub(super) fn read_history(state: &mut PlayerState) -> Value {
-    state
-        .get(HISTORY_PATH)
-        .filter(Value::is_array)
-        .unwrap_or_else(|| json!([]))
+pub(super) fn read_history(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+    match state.get(HISTORY_PATH) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(rows)) => Ok(rows),
+        Some(_) => Err(RuleError::internal("本地寻访记录不是数组")),
+    }
 }
 
-fn append_history(state: &mut PlayerState, entry: Value) -> Result<(), RuleError> {
-    let mut rows = match state.get(HISTORY_PATH) {
-        Some(Value::Array(rows)) => rows,
-        _ => Vec::new(),
-    };
+fn append_history(state: &mut PlayerState, entry: Value) -> ShardResult<()> {
+    // 管理面响应上限为 256 KiB，按完整的一次寻访截断。
+    const MAX_BYTES: usize = 240 * 1024;
+    let mut rows = read_history(state)?;
     rows.push(entry);
     let mut pulls = 0;
-    let retained = rows
-        .iter()
-        .rev()
-        .take_while(|row| {
-            pulls += row["chars"].as_array().map_or(0, Vec::len).max(1);
-            pulls <= MAX_HISTORY_PULLS
-        })
-        .count();
-    rows.drain(..rows.len() - retained);
-    // Keep the authenticated management projection below its 256 KiB response limit.
-    const MAX_BYTES: usize = 240 * 1024;
-    let mut bytes = serde_json::to_vec(&rows)
-        .map_err(|error| RuleError::internal(error.to_string()))?.len();
-    let mut discard = 0;
-    while bytes > MAX_BYTES && discard < rows.len() {
-        let len = serde_json::to_vec(&rows[discard])
-            .map_err(|error| RuleError::internal(error.to_string()))?.len();
-        bytes = bytes.saturating_sub(len + usize::from(discard + 1 < rows.len()));
-        discard += 1;
+    let mut bytes = 2; // JSON 数组的方括号
+    let mut encoded = Vec::new();
+    let mut first = rows.len();
+    for row in rows.iter().rev() {
+        let chars = row["chars"].as_array().filter(|chars| !chars.is_empty())
+            .ok_or_else(|| ShardError::internal("本地寻访记录缺少干员"))?;
+        pulls += chars.len();
+        if pulls > MAX_HISTORY_PULLS {
+            break;
+        }
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, row)?;
+        bytes += encoded.len() + usize::from(first < rows.len());
+        if bytes > MAX_BYTES {
+            break;
+        }
+        first -= 1;
     }
-    rows.drain(..discard);
-    state.set_value(HISTORY_PATH, Value::Array(rows))?;
+    rows.drain(..first);
+    state.set_value(HISTORY_PATH, Value::Array(rows)).map_err(RuleError::from)?;
     Ok(())
 }
 
-fn history_entry(package: &Package, now: i64, pool_id: &str, outcome: &GachaV3Outcome) -> Value {
+fn history_entry(package: &Package, now: i64, pool_id: &str, draws: &[CharGetOutcome]) -> Value {
     let pool_name = package
         .record("gacha_table", "GachaPoolClient", pool_id)
         .and_then(|row| row.str("GachaPoolName"))
@@ -63,7 +58,7 @@ fn history_entry(package: &Package, now: i64, pool_id: &str, outcome: &GachaV3Ou
             (!name.is_empty()).then_some(name)
         })
         .unwrap_or(pool_id);
-    let chars: Vec<_> = outcome.chars.iter().map(|item| {
+    let chars: Vec<_> = draws.iter().map(|item| {
         let definition = package.record("character_table", "Characters", &item.char_id);
         json!({
             "id": item.char_id,
@@ -75,166 +70,51 @@ fn history_entry(package: &Package, now: i64, pool_id: &str, outcome: &GachaV3Ou
     json!({"ts":now, "poolId":pool_id, "poolName":pool_name, "chars":chars})
 }
 
-impl Tickets {
-    fn op(&self) -> u16 {
-        match self {
-            Self::Single(_) => OP_GACHA_ADVANCED,
-            Self::Ten(_) => OP_GACHA_TEN_ADVANCED,
-        }
-    }
-
-    fn draw(
-        &self,
-        state: &mut PlayerState,
-        package: &Package,
-        tables: Option<&GachaTables>,
-        now: i64,
-        pool_id: &str,
-        use_tkt: i64,
-        seed: u64,
-    ) -> Result<GachaV3Outcome, RuleError> {
-        match self {
-            Self::Single(item_id) => dtnext_rules::gacha::advanced_gacha_v3(
-                state,
-                package,
-                tables,
-                now,
-                pool_id,
-                use_tkt,
-                item_id.as_deref(),
-                seed,
-            ),
-            Self::Ten(item_list) => dtnext_rules::gacha::ten_advanced_gacha_v3(
-                state,
-                package,
-                tables,
-                now,
-                pool_id,
-                use_tkt,
-                &item_pairs(item_list),
-                seed,
-            ),
-        }
-    }
-}
-
 impl ShardWorker {
-    pub(super) fn gacha_advanced(
+    pub(super) fn draw_advanced(
         &mut self,
         uid: &str,
         now: i64,
         pool_id: &str,
         use_tkt: i64,
-        item_id: Option<&str>,
-    ) -> ShardResult {
-        self.draw_advanced(
-            uid,
-            now,
-            pool_id,
-            use_tkt,
-            Tickets::Single(item_id.map(str::to_owned)),
-        )
-    }
-
-    pub(super) fn gacha_ten_advanced(
-        &mut self,
-        uid: &str,
-        now: i64,
-        pool_id: &str,
-        use_tkt: i64,
-        item_list: &Value,
-    ) -> ShardResult {
-        self.draw_advanced(uid, now, pool_id, use_tkt, Tickets::Ten(item_list.clone()))
-    }
-
-    fn draw_advanced(
-        &mut self,
-        uid: &str,
-        now: i64,
-        pool_id: &str,
-        use_tkt: i64,
-        tickets: Tickets,
+        draw: Draw<'_>,
     ) -> ShardResult {
         self.require_purchase_allowed(uid, pool_id, true)?;
         let tables = self.resources.gacha.clone();
-        self.commit_event_request(
-            uid,
-            now,
-            tickets.op(),
-            |staged, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
-                let before = staged.player.fork();
-                let outcome = tickets.draw(
-                    &mut staged.player,
-                    package,
-                    tables.as_deref(),
-                    now,
-                    pool_id,
-                    use_tkt,
-                    rand::random(),
-                )?;
-                let history = history_entry(package, now, pool_id, &outcome);
-                append_history(&mut staged.player, history.clone())?;
-                let amounts = dtnext_rules::shop_buy::net_debits(before,&mut staged.player,Some(pool_id));
-                dtnext_rules::journey_receipts::record(&mut staged.player, dtnext_rules::journey_receipts::Receipt {
-                    at: now, kind: "draw".into(), subject: pool_id.to_owned(),
-                    action: format!("寻访 {} 次", outcome.chars.len()), amounts,
-                    gifts: outcome.chars.iter().map(|c| (c.char_id.clone(),1)).collect(),
-                    ..Default::default()
-                })?;
-                let delta = staged.take_delta_part();
-                let encode = |value: Value| {
-                    serde_json::to_vec(&value)
-                        .map_err(|error| ShardError::internal(error.to_string()))
-                };
-                let body = match &tickets {
-                    Tickets::Single(_) => {
-                        let item = outcome
-                            .chars
-                            .first()
-                            .ok_or_else(|| ShardError::internal("寻访未返回干员"))?;
-                        tracing::info!(pool = pool_id, char_id = %item.char_id, "advancedGacha");
-                        response::advanced_gacha_body(
-                            0,
-                            &encode(Self::char_get_json(item))?,
-                            delta.as_bytes(),
-                        )
-                    }
-                    Tickets::Ten(_) => {
-                        tracing::info!(
-                            pool = pool_id,
-                            count = outcome.chars.len(),
-                            "tenAdvancedGacha"
-                        );
-                        let items =
-                            Value::Array(outcome.chars.iter().map(Self::char_get_json).collect());
-                        response::ten_advanced_gacha_body(0, &encode(items)?, delta.as_bytes())
-                    }
-                };
-                Ok(ShardReply::plain(body))
-            },
-        )
-    }
-}
-
-/// 支付接受道具行、计数字典和单个道具 ID。
-fn item_pairs(value: &Value) -> Vec<(String, i64)> {
-    match value {
-        Value::Array(list) => list
-            .iter()
-            .filter_map(|row| {
-                Some((
-                    row.get("id")?.as_str()?.to_owned(),
-                    row.get("count").and_then(Value::as_i64).unwrap_or(0),
-                ))
-            })
-            .collect(),
-        Value::Object(map) => map
-            .iter()
-            .map(|(id, count)| (id.clone(), count.as_i64().unwrap_or(0)))
-            .collect(),
-        Value::String(id) => vec![(id.clone(), 1)],
-        _ => Vec::new(),
+        let operation = match draw {
+            Draw::Single(_) => OP_GACHA_ADVANCED,
+            Draw::Ten(_) => OP_GACHA_TEN_ADVANCED,
+        };
+        self.commit_event_request(uid, now, operation, |staged, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
+            let before = staged.player.fork();
+            let chars = gacha::draw(
+                &mut staged.player, package, tables.as_deref(), now, pool_id, use_tkt, draw, rand::random(),
+            )?;
+            append_history(&mut staged.player, history_entry(package, now, pool_id, &chars))?;
+            let amounts = dtnext_rules::shop_buy::net_debits(before, &mut staged.player, Some(pool_id));
+            dtnext_rules::journey_receipts::record(&mut staged.player, dtnext_rules::journey_receipts::Receipt {
+                at: now,
+                kind: "draw".into(),
+                subject: pool_id.to_owned(),
+                action: format!("寻访 {} 次", chars.len()),
+                amounts,
+                gifts: chars.iter().map(|c| (c.char_id.clone(), 1)).collect(),
+                ..Default::default()
+            })?;
+            let delta = staged.take_delta_part();
+            let body = match draw {
+                Draw::Single(_) => {
+                    let item = &chars[0];
+                    tracing::info!(pool = pool_id, char_id = %item.char_id, "advancedGacha");
+                    response::advanced_gacha_body(0, &to_vec(item)?, delta.as_bytes())
+                }
+                Draw::Ten(_) => {
+                    tracing::info!(pool = pool_id, count = chars.len(), "tenAdvancedGacha");
+                    response::ten_advanced_gacha_body(0, &to_vec(&chars)?, delta.as_bytes())
+                }
+            };
+            Ok(ShardReply::plain(body))
+        })
     }
 }

@@ -12,6 +12,15 @@ enum Layout {
     Jinxi,
 }
 
+impl Layout {
+    fn origin(self) -> (i64, i64) {
+        match self {
+            Self::Feishi => (4, 3),
+            Self::Jinxi => (1, 3),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NodeKind {
     name: &'static str,
@@ -142,18 +151,17 @@ fn shuffled<T>(values: &mut [T], rng: &mut SeededRng) {
 
 fn sky_subtypes(pkg: &Package, sky_data: &Record<'_>) -> BTreeMap<String, Vec<i64>> {
     let mut out = BTreeMap::<String, Vec<i64>>::new();
-    let Some(rows) = sky_data.list("SubTypeData") else {
-        return out;
-    };
-    for index in 0..rows.len() {
-        let Some(row) = rows.table(index) else {
-            continue;
-        };
+    for row in sky_data.records("SubTypeData") {
         let (Some(kind), Some(subtype)) = (row.i64("EvtType"), row.i64("SubTypeId")) else {
             continue;
         };
         if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeSkyZoneNodeType", kind) {
             out.entry(name.to_owned()).or_default().push(subtype);
+        }
+    }
+    for options in out.values_mut() {
+        if options.iter().any(|&subtype| subtype > 0) {
+            options.retain(|&subtype| subtype > 0);
         }
     }
     out
@@ -162,17 +170,8 @@ fn sky_subtypes(pkg: &Package, sky_data: &Record<'_>) -> BTreeMap<String, Vec<i6
 fn build_sky_node(
     kind: NodeKind,
     state: i64,
-    subtypes: &BTreeMap<String, Vec<i64>>,
-    rng: &mut SeededRng,
+    subtype: i64,
 ) -> Value {
-    let options = subtypes.get(kind.name).map(Vec::as_slice).unwrap_or(&[]);
-    let described: Vec<_> = options.iter().copied().filter(|subtype| *subtype > 0).collect();
-    let options = if described.is_empty() { options } else { &described };
-    let subtype = if options.is_empty() {
-        0
-    } else {
-        options[(rng.next_f64() * options.len() as f64) as usize]
-    };
     json!({
         "state": state,
         "type": kind.value,
@@ -192,10 +191,10 @@ fn layout_kinds(
     challenge: &str,
     rng: &mut SeededRng,
 ) -> Result<BTreeMap<i64, NodeKind>, RuleError> {
-    let (width, start_x, start_y) = match layout {
-        Layout::Feishi if challenge == "rogue_5_challenge_04" => (5, 4, 3),
-        Layout::Feishi => (columns, 4, 3),
-        Layout::Jinxi => (5, 1, 3),
+    let (start_x, start_y) = layout.origin();
+    let width = match layout {
+        Layout::Feishi if challenge != "rogue_5_challenge_04" => columns,
+        _ => 5,
     };
     if width < start_x {
         return Err(RuleError::internal("岁兽残识列数不符合内容包配置"));
@@ -225,7 +224,7 @@ fn layout_kinds(
     }
     shuffled(&mut pending, rng);
 
-    let mut next_kind = 0;
+    let mut pending = pending.into_iter();
     for x in 1..=width {
         for y in 1..=5 {
             if drop.contains(&(x, y)) {
@@ -239,9 +238,7 @@ fn layout_kinds(
             let kind = if layout == Layout::Feishi && (x == 1 || x == width) {
                 TREASURE
             } else {
-                let kind = pending.get(next_kind).copied().unwrap_or(TREASURE);
-                next_kind += 1;
-                kind
+                pending.next().ok_or_else(|| RuleError::internal("岁兽残识布局节点不足"))?
             };
             kinds.insert(key, kind);
         }
@@ -271,8 +268,6 @@ fn layout_kinds(
                 kinds.insert(far, special);
             }
         }
-    }
-    if layout == Layout::Feishi {
         for kind in kinds.values_mut() {
             let replace = match challenge {
                 "rogue_5_challenge_02" => kind.value == SACRIFICE.value,
@@ -288,34 +283,18 @@ fn layout_kinds(
 }
 
 fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> Result<i64, RuleError> {
-    for zones in [sky.get("zones"), current.pointer("/map/zones")]
-        .into_iter()
-        .flatten()
-    {
-        let Some(zones) = zones.as_object() else {
-            continue;
-        };
-        if let Some((key, _)) = zones
-            .iter()
-            .find(|(_, zone)| zone.get("id").and_then(Value::as_str) == Some(zone_id))
-        {
-            if let Ok(index) = key.parse::<i64>() {
-                return Ok(index);
-            }
-        }
-    }
-
     let mut max_key = 8_i64;
     for zones in [sky.get("zones"), current.pointer("/map/zones")]
         .into_iter()
         .flatten()
+        .filter_map(Value::as_object)
     {
-        if let Some(zones) = zones.as_object() {
-            for key in zones.keys() {
-                if let Ok(index) = key.parse::<i64>() {
-                    max_key = max_key.max(index);
-                }
+        for (key, zone) in zones {
+            let Ok(index) = key.parse::<i64>() else { continue };
+            if zone["id"] == zone_id {
+                return Ok(index);
             }
+            max_key = max_key.max(index);
         }
     }
     max_key
@@ -323,7 +302,7 @@ fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> Result<i64, Rul
         .ok_or_else(|| RuleError::internal("岁兽残识区域索引溢出"))
 }
 
-fn map_node(index: i64, nodes: &BTreeMap<i64, NodeKind>) -> Value {
+fn map_node(index: i64, kind: NodeKind, nodes: &BTreeMap<i64, NodeKind>) -> Value {
     let x = index / 100;
     let y = index % 100;
     let next = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
@@ -331,19 +310,16 @@ fn map_node(index: i64, nodes: &BTreeMap<i64, NodeKind>) -> Value {
         .filter(|(nx, ny)| nodes.contains_key(&(nx * 100 + ny)))
         .map(|(nx, ny)| json!({ "x": nx, "y": ny }))
         .collect::<Vec<_>>();
-    let kind = nodes
-        .get(&index)
-        .map(|kind| match kind.name {
-            "BATTLE" => 1,
-            "BATTLE_HARD" => 2,
-            "INCIDENT" | "INCIDENT_BOSS" | "INCIDENT_BOSS_ONLY" | "TRIAL_GATE" | "MARKET" => 32,
-            "TREASURE" => 64,
-            "SHOP" => 8,
-            "SACRIFICE" => 1024,
-            "ENTERTAINMENT" => 128,
-            _ => 0,
-        })
-        .unwrap_or(0);
+    let kind = match kind.name {
+        "BATTLE" => 1,
+        "BATTLE_HARD" => 2,
+        "INCIDENT" | "INCIDENT_BOSS" | "INCIDENT_BOSS_ONLY" | "TRIAL_GATE" | "MARKET" => 32,
+        "TREASURE" => 64,
+        "SHOP" => 8,
+        "SACRIFICE" => 1024,
+        "ENTERTAINMENT" => 128,
+        _ => 0,
+    };
     json!({
         "index": index.to_string(),
         "pos": { "x": x, "y": y },
@@ -365,15 +341,12 @@ fn make_zones(
     rng: &mut SeededRng,
 ) -> Result<(Value, Value, Value), RuleError> {
     let kinds = layout_kinds(layout, columns, challenge, rng)?;
-    let (start_x, start_y) = match layout {
-        Layout::Feishi => (4, 3),
-        Layout::Jinxi => (1, 3),
-    };
+    let (start_x, start_y) = layout.origin();
     let origin = start_x * 100 + start_y;
     let mut sky_nodes = Map::new();
     let mut map_nodes = Map::new();
     let mut scenes = Map::new();
-    let stages = |ids: &[&str]| {
+    let mut stages = |ids: &[&str]| {
         let mut available: Vec<_> = ids
             .iter()
             .map(|id| format!("ro5_sv_{id}"))
@@ -382,7 +355,6 @@ fn make_zones(
         shuffled(&mut available, rng);
         available
     };
-    let mut stages = stages;
     let mut special = stages(&["1", "10", "11", "12"]).into_iter().next();
     let stages = match layout {
         Layout::Feishi => stages(&["2", "3", "4", "5", "6", "7", "8", "9", "13", "14", "15"]),
@@ -398,9 +370,11 @@ fn make_zones(
         } else {
             0
         };
-        let node = build_sky_node(kind, state, subtypes, rng);
-        let subtype = node["sceneSubType"].as_i64().unwrap_or_default();
-        let mut map_node = map_node(index, &kinds);
+        let subtype = subtypes.get(kind.name).map_or(0, |options| {
+            options[(rng.next_f64() * options.len() as f64) as usize]
+        });
+        let node = build_sky_node(kind, state, subtype);
+        let mut map_node = map_node(index, kind, &kinds);
         if matches!(kind.name, "BATTLE" | "BATTLE_HARD") {
             let stage = match layout {
                 Layout::Feishi => special.take().or_else(|| regular.next().cloned()),

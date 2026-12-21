@@ -57,29 +57,29 @@ pub(crate) async fn season_missons_award(
     ctx: PostContext<'_>,
     req: request::ClimbTowerSeasonMissionAwardRequest,
 ) -> PlayerResponse {
-    let mission_ids: Vec<String> = req
-        .mission_ids
-        .as_array()
-        .map(|list| list.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
-    ctx.player().execute(player_ops::tower::TowerSeasonMissionAward { mission_ids }).await
+    let Ok(mission_ids) = serde_json::from_value::<Option<Vec<String>>>(req.mission_ids) else {
+        return bad_request();
+    };
+    ctx.player()
+        .execute(player_ops::tower::TowerSeasonMissionAward {
+            mission_ids: mission_ids.unwrap_or_default(),
+        })
+        .await
 }
 
 pub(crate) async fn sweep_game(
     ctx: PostContext<'_>,
     req: request::ClimbTowerSweepRequest,
 ) -> PlayerResponse {
-    let inst_ids = req
-        .inst_ids
-        .as_array()
-        .map(|ids| ids.iter().filter_map(serde_json::Value::as_i64).collect())
-        .unwrap_or_default();
+    let Ok(inst_ids) = serde_json::from_value::<Option<Vec<i64>>>(req.inst_ids) else {
+        return bad_request();
+    };
     ctx.player()
         .execute(player_ops::tower::TowerSweepGame {
             tower: req.tower,
             is_hard: req.is_hard,
             item_id: req.item_id,
-            inst_ids,
+            inst_ids: inst_ids.unwrap_or_default(),
         })
         .await
 }

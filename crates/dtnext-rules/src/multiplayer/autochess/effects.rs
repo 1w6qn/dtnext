@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::economy::{BondStatus, Character, Economy, ShopGood};
 use super::special_preparation::BattleTactic;
+#[cfg(test)]
 use super::AutoChessData;
 use crate::RuleError;
 
@@ -175,41 +176,29 @@ impl EffectState {
         self.carry_coin
     }
 
-    pub(crate) fn grant_preparation_rewards(
+    pub(super) fn grant_preparation_rewards(
         &mut self,
-        data: &AutoChessData,
-        season: &Value,
-        band_id: &str,
-        mode_id: &str,
-        squad: &Value,
+        context: EffectContext<'_>,
         economy: &mut Economy,
-        round: u8,
     ) -> Result<(), RuleError> {
         let mut prepared = economy.clone();
         let mut effects = self.clone();
-        let context = EffectContext {
-            data,
-            season,
-            mode_id,
-            squad,
-            band_id,
-            round,
-        };
+        let season = context.season;
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
-        let band_id = self.directive_band(season, band_id);
+        let band_id = self.directive_band(season, context.band_id);
         for buff in band_buffs(season, band_id).filter(|row| {
             matches!(
                 row.key,
                 FIXED_ROUND_REWARD | "prep_start_gain_chess_from_pool_in_round" | "prep_start_random_equip_in_round"
             )
         }) {
-            if buff.number("round")? != i32::from(round) {
+            if buff.number("round")? != i32::from(context.round) {
                 continue;
             }
             if buff.key == "prep_start_random_equip_in_round" {
                 let tier = prepared.shop_level;
-                if let Some(chess) = prepared.draw_reward_equipment(data, season, mode_id, squad, tier)? {
+                if let Some(chess) = prepared.draw_reward_equipment(&context, tier)? {
                     effects.grant_selected_equipment(season, &mut prepared, &chess)?;
                 }
                 continue;

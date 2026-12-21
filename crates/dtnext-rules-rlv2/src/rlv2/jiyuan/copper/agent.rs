@@ -193,8 +193,8 @@ pub(super) fn reroll_coins(
     for item in &lost {
         coin_lost(state, pkg, &coins, current, item, now)?;
     }
-    for id in &gained {
-        coin_gained(state, pkg, &coins, current, id, now)?;
+    for &id in &gained {
+        coin_gained(state, pkg, &coins[id], current, now)?;
     }
     *player = current["player"].take();
     crate::rlv2::jiyuan_combat::update_copper_owned(pkg, current);
