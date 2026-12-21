@@ -54,7 +54,7 @@ impl ShardWorker {
                     let rewards = to_vec(&out.rewards)?;
                     let first_rewards = to_vec(&out.first_rewards)?;
                     let unlocked = to_vec(&out.unlocked_stages)?;
-                    let push = push::append_encoded(None, push::medal_finish(&out.medals))?;
+                    let push = push::encode(push::medal_finish(&out.medals))?;
                     response::boss_rush_battle_finish_body(
                         i64::from(!out.accepted),
                         0,

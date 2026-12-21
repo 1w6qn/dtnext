@@ -1,24 +1,20 @@
 use super::*;
+use crate::grant::reward_item_without_char;
 use dtnext_rules_core::mission::collection::{
     all_operators_maxed, editions, target, training_template, Edition, Milestone, FAMILY, POINT_TYPE,
 };
 pub use dtnext_rules_core::mission::collection::{
     has_pending_refunds, is_activity, needs_refresh, refresh, take_refunds, Refund,
 };
+
 pub(super) fn confirm_mission(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
+    edition: &Edition,
     meta: &MissionDef,
     out: &mut MissionOutcome,
 ) -> Result<(), RuleError> {
-    let editions = editions(pkg);
-    let Some(edition) = editions
-        .iter()
-        .find(|edition| edition.id == meta.mission_group)
-    else {
-        return Ok(());
-    };
     let Some(target) = target(meta) else {
         return Ok(());
     };
@@ -61,11 +57,8 @@ pub(super) fn confirm(
     let Some(edition) = editions.iter().find(|edition| edition.id == activity_id) else {
         return Ok(out);
     };
-    let mut one = [String::new()];
-    for id in activity_claim_ids(activity_id, claim, &edition.group, &mut one) {
-        if let Some(meta) = edition.missions.iter().find(|meta| meta.id == *id) {
-            confirm_mission(state, pkg, now, meta, &mut out)?;
-        }
+    for meta in requested_missions(activity_id, claim, &edition.group, &edition.missions, DuplicateIds::Keep) {
+        confirm_mission(state, pkg, now, edition, meta, &mut out)?;
     }
     Ok(out)
 }
@@ -85,7 +78,7 @@ pub fn claim_milestone(
         return Ok(Vec::new());
     };
     let items = take_milestone(state, pkg, now, edition, index, row)?;
-    Ok(items.iter().map(reward_item).collect())
+    Ok(items.iter().map(reward_item_without_char).collect())
 }
 
 pub(super) fn claim_automatic_milestones(
@@ -107,15 +100,11 @@ pub(super) fn claim_automatic_milestones(
                 continue;
             }
             let granted = take_milestone(state, pkg, now, edition, index, row)?;
-            out.reward_items.extend(granted.iter().map(reward_item));
+            out.reward_items.extend(granted.iter().map(reward_item_without_char));
             merge_items(&mut out.items, granted);
         }
     }
     Ok(())
-}
-
-fn reward_item(item: &GrantedItem) -> Value {
-    json!({"id": item.id, "count": item.count, "type": item.ty, "charGet": null})
 }
 
 fn take_milestone(

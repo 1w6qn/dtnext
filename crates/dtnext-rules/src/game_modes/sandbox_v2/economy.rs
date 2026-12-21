@@ -21,20 +21,20 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
         ctx.private["battle"].is_null() && ctx.private["racing"]["battle"].is_null(),
         "sandbox V2 battle is still running"
     );
-    Ok(match action {
-        Action::Extract => kitchen::extract(ctx, req)?,
-        Action::Cook => kitchen::cook(ctx, req)?,
-        Action::EatFood => kitchen::eat(ctx, req)?,
-        Action::Build => craft(ctx, req)?,
-        Action::Alchemy => alchemy(ctx, req)?,
-        Action::ShopBuy => base::shop_buy(ctx, req)?,
-        Action::HomeBuildSave => base::construct(ctx, req)?,
-        Action::BaseUpgrade => base::upgrade(ctx)?,
-        Action::UnlockTech => base::unlock_tech(ctx, req)?,
-        Action::SetSupply => base::set_supply(ctx, req)?,
-        Action::RemoveSupply => base::remove_supply(ctx, req)?,
+    match action {
+        Action::Extract => kitchen::extract(ctx, req),
+        Action::Cook => kitchen::cook(ctx, req),
+        Action::EatFood => kitchen::eat(ctx, req),
+        Action::Build => craft(ctx, req),
+        Action::Alchemy => alchemy(ctx, req),
+        Action::ShopBuy => base::shop_buy(ctx, req),
+        Action::HomeBuildSave => base::construct(ctx, req),
+        Action::BaseUpgrade => base::upgrade(ctx),
+        Action::UnlockTech => base::unlock_tech(ctx, req),
+        Action::SetSupply => base::set_supply(ctx, req),
+        Action::RemoveSupply => base::remove_supply(ctx, req),
         _ => bail!("unknown sandbox V2 economy operation"),
-    })
+    }
 }
 
 pub(super) fn item_count(ctx: &Context<'_>, id: &str) -> Result<i64> {
@@ -46,10 +46,7 @@ pub(super) fn item_count(ctx: &Context<'_>, id: &str) -> Result<i64> {
         Some("STAMINAPOT") => number(&ctx.save["cook"]["drink"]),
         Some("SLUGITEM") => number(&ctx.save["racing"]["token"]),
         Some("CRAFT") => i64::from(contains(&ctx.save["bag"]["craft"], id)),
-        Some("FOOD") => ctx.save["cook"]["food"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        Some("FOOD") => members(&ctx.save["cook"]["food"])
             .filter(|(_, food)| food["id"].as_str() == Some(id))
             .map(|(_, food)| number(&food["count"]))
             .try_fold(0_i64, |total, count| total.checked_add(count))
@@ -157,10 +154,7 @@ fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     spend_items(ctx, &costs)?;
     change_item(ctx, id, output)?;
     record_crafted(ctx, id, output)?;
-    let auto_squad = req["autoSquad"]
-        .as_bool()
-        .unwrap_or_else(|| req["autoSquad"].as_i64() == Some(1));
-    let to_squad = auto_squad && add_squad_tool(ctx, id);
+    let to_squad = (req["autoSquad"] == true || req["autoSquad"] == 1) && add_squad_tool(ctx, id);
     let kind = ctx.items[id]["itemType"]
         .as_str()
         .context("sandbox V2 craft has no item type")?;
@@ -270,10 +264,7 @@ fn accumulate<'a>(items: &mut BTreeMap<&'a str, i64>, id: &'a str, count: i64) -
 }
 
 fn material_costs(items: &Value, count: i64) -> Result<BTreeMap<&str, i64>> {
-    items
-        .as_object()
-        .into_iter()
-        .flatten()
+    members(items)
         .map(|(id, value)| Ok((id.as_str(), multiply(number(value), count)?)))
         .collect()
 }
@@ -303,9 +294,7 @@ fn array_mut(value: &mut Value) -> &mut Vec<Value> {
 }
 
 fn contains(value: &Value, needle: &str) -> bool {
-    value
-        .as_array()
-        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(needle)))
+    values(value).any(|item| item == needle)
 }
 
 fn push_unique(value: &mut Value, item: &str) {

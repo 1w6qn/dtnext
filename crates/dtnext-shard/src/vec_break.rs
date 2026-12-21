@@ -164,7 +164,7 @@ impl ShardWorker {
             )?;
             let delta = player.take_delta_part();
             let unlocked = to_vec(&outcome.unlocked_stages)?;
-            let push = push::append_encoded(None, push::medal_finish(&outcome.medals))?;
+            let push = push::encode(push::medal_finish(&outcome.medals))?;
             let Some(mode) = mode else {
                 return Ok(ShardReply::plain(response::vec_break_original_battle_finish_body(
                     i64::from(!outcome.accepted),

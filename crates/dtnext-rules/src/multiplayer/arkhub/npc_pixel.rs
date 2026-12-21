@@ -1,4 +1,4 @@
-use dtnext_data::{Package, Record};
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
@@ -31,20 +31,17 @@ fn npc_duel_pixel(package: &Package, npc_battle_id: i64) -> Option<&str> {
         .flat_map(|entry| entry.records("Value"))
         .filter(|op| op.str("OperationTemplate") == Some("StartArkdexNPCDuel"))
         .find_map(|op| {
-            let id = string_entry(op, "OperationParams", "arkdexNpcBattleId")?.str("Value")?;
+            let params = op.list("OperationParams")?;
+            let id = params.find_by_str("Key", "arkdexNpcBattleId")?.str("Value")?;
             if id.parse::<i64>().ok()? != npc_battle_id {
                 return None;
             }
-            string_entry(op, "OperationParams", "awardId")?.str("Value")
+            params.find_by_str("Key", "awardId")?.str("Value")
         })?;
     let activity = configuration(package)?;
-    let reward = string_entry(activity, "RewardDataDict", reward_id)?.table("Value")?;
-    let pixels = activity.table("ModuleData")?.table("ArkdexModule")?;
+    let reward = activity.dict_record("RewardDataDict", reward_id)?;
+    let pixels = activity.table("ModuleData")?.table("ArkdexModule")?.list("NpcPixelData")?;
     reward.records("ItemList")
         .filter_map(|item| item.str("ItemId"))
-        .find(|id| string_entry(pixels, "NpcPixelData", id).is_some())
-}
-
-fn string_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    record.list(field)?.find_by_str("Key", key)
+        .find(|id| pixels.find_by_str("Key", id).is_some())
 }

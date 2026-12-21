@@ -102,20 +102,18 @@ pub(super) async fn dispatch(
                 return Ok(vec![status(TARGET_LEFT, None)]);
             };
             let to = &target.uid;
-            let outgoing = input.num(2).unwrap_or_default();
-            let incoming = input.num(3).unwrap_or_default();
-            let Some(from) = shard(context, uid, "inspect", json!({"outgoing": outgoing})).await
-            else {
-                return Ok(vec![status(INVALID, None)]);
-            };
-            let Some(to_info) = shard(
+            let Some((from, to_info)) = inspect_pair(
                 context,
+                uid,
                 to,
-                "inspect",
-                json!({"outgoing": incoming, "requirePreset": true, "incoming": from["creature"], "isFriend": friends(context, uid, to)}),
+                input.num(2).unwrap_or_default(),
+                input.num(3).unwrap_or_default(),
             )
             .await
             else {
+                return Ok(vec![status(INVALID, None)]);
+            };
+            let Some(ttl) = from["ttl"].as_i64() else {
                 return Ok(vec![status(INVALID, None)]);
             };
             let offer = Offer {
@@ -127,7 +125,7 @@ pub(super) async fn dispatch(
                 from_avatar: session.scene.avatar.clone(),
                 to_avatar: target.scene.avatar,
                 created_at: now,
-                expires_at: now.saturating_add(from["ttl"].as_i64().unwrap_or_default()),
+                expires_at: now.saturating_add(ttl),
             };
             let key = (uid.clone(), to.to_owned());
             let response = offer.status(CREATED);
@@ -172,6 +170,7 @@ pub(super) async fn dispatch(
                 }
                 offers.remove(&key).expect("offer was validated")
             };
+            let mut output = Vec::new();
             let code = if !accept {
                 REJECTED
             } else if !in_same_hall(context, uid, from) {
@@ -184,15 +183,14 @@ pub(super) async fn dispatch(
                 if let Some(change) = source {
                     gateway.notify(from, change);
                 }
-                gateway.notify(from, offer.status(SUCCESS));
-                let mut output: Vec<_> = target.into_iter().collect();
-                output.push(offer.status(SUCCESS));
-                return Ok(output);
+                output.extend(target);
+                SUCCESS
             } else {
                 INVALID
             };
             gateway.notify(from, offer.status(code));
-            Ok(vec![offer.status(code)])
+            output.push(offer.status(code));
+            Ok(output)
         }
         _ => unreachable!(),
     }
@@ -215,11 +213,26 @@ fn in_same_hall(context: &Context, from: &str, to: &str) -> bool {
         .is_some_and(|(a, b)| a.id == b.id)
 }
 
-fn friends(context: &Context, from: &str, to: &str) -> bool {
-    context
-        .state
-        .social
-        .read(|social| social.has_friend(from, to))
+async fn inspect_pair(
+    context: &Context,
+    from: &str,
+    to: &str,
+    outgoing: u64,
+    incoming: u64,
+) -> Option<(Value, Value)> {
+    let source = shard(context, from, "inspect", json!({"outgoing": outgoing})).await?;
+    let is_friend = context.state.social.read(|social| social.has_friend(from, to));
+    let target = shard(
+        context,
+        to,
+        "inspect",
+        json!({
+            "outgoing": incoming, "requirePreset": true,
+            "incoming": source["creature"], "isFriend": is_friend,
+        }),
+    )
+    .await?;
+    Some((source, target))
 }
 
 async fn settle(context: &Context, offer: &Offer) -> io::Result<bool> {
@@ -245,16 +258,9 @@ async fn settle(context: &Context, offer: &Offer) -> io::Result<bool> {
 async fn validate(context: &Context, offer: &Offer) -> Option<Value> {
     let uid = &offer.from;
     let other = &offer.to;
-    let outgoing = &offer.from_creature["uniqueId"];
-    let incoming = &offer.to_creature["uniqueId"];
-    let from = shard(context, uid, "inspect", json!({"outgoing": outgoing})).await?;
-    let to = shard(
-        context,
-        other,
-        "inspect",
-        json!({"outgoing": incoming, "requirePreset": true, "incoming": from["creature"], "isFriend": friends(context, uid, other)}),
-    )
-    .await?;
+    let outgoing = offer.from_creature["uniqueId"].as_u64()?;
+    let incoming = offer.to_creature["uniqueId"].as_u64()?;
+    let (from, to) = inspect_pair(context, uid, other, outgoing, incoming).await?;
     let left = json!({"incoming": to, "outgoing": outgoing, "sourceUid": other});
     let right = json!({"incoming": from, "outgoing": incoming, "sourceUid": uid});
     let (left_valid, right_valid) = tokio::join!(

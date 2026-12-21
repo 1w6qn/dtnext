@@ -13,23 +13,16 @@ pub(super) fn confirm_wolumonde_missions(
     if edition_at(pkg, now, true) != Some(activity_id) || !unlocked(state) {
         return Ok(out);
     }
-    let Some(group) = activity_group(pkg, activity_id) else {
+    let Some((group, missions)) = activity_missions(pkg, activity_id) else {
         return Ok(out);
     };
-    let mut one = [String::new()];
-    let ids = activity_claim_ids(activity_id, claim_request, &group, &mut one);
-    if !ids.iter().any(|id| group.mission_ids.contains(id)) {
+    let mut requested = requested_missions(activity_id, claim_request, &group, &missions, DuplicateIds::Skip).peekable();
+    if requested.peek().is_none() {
         return Ok(out);
     }
     refresh_wolumonde(state, pkg, now)?;
-    let mut seen = HashSet::new();
-    for id in ids
-        .iter()
-        .filter(|id| group.mission_ids.contains(id) && seen.insert(*id))
-    {
-        if let Some(meta) = activity_mission(pkg, id).filter(|meta| meta.mission_group == activity_id) {
-            claim(state, pkg, now, &meta, &group, &mut out)?;
-        }
+    for meta in requested {
+        claim(state, pkg, now, meta, &group, &mut out)?;
     }
     Ok(out)
 }
@@ -50,8 +43,7 @@ pub(super) fn claim(
     {
         return Ok(());
     }
-    if !claimable_progress(state, pkg, meta)
-    {
+    if !claimable_progress(state, pkg, meta) {
         return Ok(());
     }
     let mut rewards = Vec::new();

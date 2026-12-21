@@ -60,16 +60,9 @@ pub(crate) fn confirm_standard(
     period_claim: PeriodClaim,
     rules: &MissionRules,
 ) -> Result<(), RuleError> {
-    let (target, value) = first_progress(state, &meta).unwrap_or((1, 1));
-    let target = target.max(1);
-    // 官服允许 value 超过 target，领取时须保留超额进度。
-    write_node(
-        state,
-        &meta,
-        MISSION_STATE_CLAIMED,
-        target,
-        value.max(target),
-    )?;
+    let (target, value) = first_progress(state, &meta)
+        .ok_or_else(|| RuleError::internal("已完成任务缺少领取进度"))?;
+    write_node(state, &meta, MISSION_STATE_CLAIMED, target, value)?;
     out.changed = true;
     let mut rewards: Vec<RewardBundle> = Vec::new();
     match meta.ty.as_str() {
@@ -103,8 +96,8 @@ pub(crate) fn confirm_standard(
     }
     (rules.grant)(state, pkg, now, &rewards, out, &meta.ty)?;
     complete_rewardless_group(state, pkg, &meta.mission_group)?;
-    if let Some(next) = next_mission_id(state, pkg, &meta.id) {
-        if let Some(next_meta) = meta_of(pkg, &next) {
+    if meta.ty == "MAIN" {
+        if let Some(next_meta) = next_main_mission(state, pkg, &meta.id) {
             let (target, value) = first_progress(state, &next_meta)
                 .unwrap_or_else(|| (target_of(&next_meta), 0));
             if write_node(state, &next_meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
@@ -140,19 +133,8 @@ pub(crate) fn confirm_group(
     let Some(group) = load_group(pkg, group_id) else {
         return Ok(out);
     };
-    if !group_unlocked(state, &group)
-        || !group.is_open(now)
-        || group.mission_ids.is_empty()
-    {
+    if !group_unlocked(state, &group) || !group.is_open(now) || !group_tasks_claimed(state, pkg, &group) {
         return Ok(out);
-    }
-    for mission_id in &group.mission_ids {
-        let Some(meta) = meta_of(pkg, mission_id) else {
-            return Ok(out);
-        };
-        if state_of(state, &meta.ty, mission_id) != MISSION_STATE_CLAIMED {
-            return Ok(out);
-        }
     }
     (rules.grant)(state, pkg, now, &group.rewards, &mut out, &group.ty)?;
     out.group_rewards = out.reward_items.clone();
@@ -205,16 +187,9 @@ pub(crate) fn exchange_rewards(
     match claim_period_tier(state, &period, &reward_def, None)? {
         TierClaim::AlreadyClaimed => {
             // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。
-            let granted = reward_def
-                .rewards
-                .iter()
-                .map(|bundle| GrantedItem {
-                    id: bundle.id.clone(),
-                    count: bundle.count,
-                    ty: bundle.item_type.clone(),
-                })
-                .collect::<Vec<_>>();
-            merge_items(&mut out.items, granted);
+            for reward in &reward_def.rewards {
+                merge_item(&mut out.items, crate::grant::granted_item(reward));
+            }
             return Ok(out);
         }
         TierClaim::Insufficient => return Ok(out),

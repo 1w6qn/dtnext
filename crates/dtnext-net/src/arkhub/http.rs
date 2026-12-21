@@ -2,7 +2,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use dtnext_config::clock::Clock;
 use dtnext_contract::query::ArkhubDownloadQuery;
-use dtnext_contract::{encode::EMPTY_DELTA, request as contract, response};
+use dtnext_contract::encode::{self, EMPTY_DELTA, Part};
+use dtnext_contract::{request as contract, response};
 use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ShardResult, arkhub_pixel_shard};
 use http_body_util::Full;
@@ -21,30 +22,26 @@ pub(crate) async fn enter_hall(
     ctx: PostContext<'_>,
     args: contract::ActArkhubEnterHallRequest,
 ) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    if args.activity_id != ARKHUB_ACTIVITY_ID {
-        return bad_request();
-    }
-    let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host) else {
-        return service_unavailable();
-    };
-    let args = json!({"endpoint": endpoint, "port": port});
-    http(&ctx, now, "enterHall", args).await
+    hall_request(ctx, &args.activity_id, "enterHall").await
 }
 
 pub(crate) async fn sync_info(
     ctx: PostContext<'_>,
     args: contract::ActArkhubSyncInfoRequest,
 ) -> PlayerResponse {
+    hall_request(ctx, &args.activity_id, "syncInfo").await
+}
+
+async fn hall_request(ctx: PostContext<'_>, activity_id: &str, action: &'static str) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    if args.activity_id != ARKHUB_ACTIVITY_ID {
+    if activity_id != ARKHUB_ACTIVITY_ID {
         return bad_request();
     }
     let Some((endpoint, port)) = ctx.state.arkhub.address(ctx.host) else {
         return service_unavailable();
     };
     let args = json!({"endpoint": endpoint, "port": port});
-    http(&ctx, now, "syncInfo", args).await
+    http(&ctx, now, action, args).await
 }
 
 pub(crate) async fn get_friend_uid_list(
@@ -95,10 +92,7 @@ pub(crate) async fn report(
     args: contract::ActivityReportPlayerRequest,
 ) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
-    if args.activity_id != ARKHUB_ACTIVITY_ID {
-        return bad_request();
-    }
-    if args.uid == ctx.uid.as_str() {
+    if args.activity_id != ARKHUB_ACTIVITY_ID || args.uid == ctx.uid.as_str() {
         return bad_request();
     }
     let args = json!({"uid": args.uid, "reasons": args.reasons});
@@ -173,16 +167,16 @@ pub(crate) async fn get_pixel_art(
 pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     let now = ctx.clock.server_time_seconds();
     let Some((json, data)) = upload_parts(ctx.content_type.as_str(), &body) else {
-        return upload_failure(400);
+        return upload_failure();
     };
     let Ok(args) = contract::ActArkhubSavePixelArtRequest::parse(json) else {
-        return upload_failure(400);
+        return upload_failure();
     };
     if args.brief["activityId"] != ARKHUB_ACTIVITY_ID {
-        return upload_failure(400);
+        return upload_failure();
     }
     let Some(token) = args.brief["token"].as_str().filter(|text| text.len() == 32) else {
-        return upload_failure(400);
+        return upload_failure();
     };
     let result = request(
         ctx.state.as_ref(),
@@ -195,7 +189,7 @@ pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerR
     )
     .await;
     match result {
-        Some(Err(error)) if error.status == 400 => upload_failure(400),
+        Some(Err(error)) if error.status == 400 => upload_failure(),
         result => shard_reply(result, 200),
     }
 }
@@ -256,10 +250,12 @@ pub(crate) async fn send_invite(
     let result = request(state, target, clock.server_time_seconds(), command).await;
     match result {
         Some(Ok(reply)) => {
-            let result = dtnext_json::from_slice::<Value>(&reply.bytes)
+            let Some(result) = dtnext_json::from_slice::<Value>(&reply.bytes)
                 .ok()
                 .and_then(|value| value["result"].as_i64())
-                .unwrap_or(1);
+            else {
+                return status_response(StatusCode::INTERNAL_SERVER_ERROR);
+            };
             json_status(
                 StatusCode::OK,
                 response::invite_send_body(result, EMPTY_DELTA),
@@ -296,27 +292,20 @@ pub(crate) async fn process_invite(
 
 fn upload_parts<'a>(content_type: &str, body: &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
     let fields = crate::multipart::parts(content_type, body)?;
-    let [(first, first_data), (second, second_data)] = fields.as_slice() else {
-        return None;
+    let (json, data) = match fields.as_slice() {
+        [("json", json), ("pixelData", data)] | [("pixelData", data), ("json", json)] => (*json, *data),
+        _ => return None,
     };
-    match (*first, *second) {
-        ("json", "pixelData") if second_data.len() == ARKHUB_PIXEL_BYTES => {
-            Some((first_data, second_data))
-        }
-        ("pixelData", "json") if first_data.len() == ARKHUB_PIXEL_BYTES => {
-            Some((second_data, first_data))
-        }
-        _ => None,
-    }
+    (data.len() == ARKHUB_PIXEL_BYTES).then_some((json, data))
 }
 
-fn upload_failure(status: i64) -> PlayerResponse {
+fn upload_failure() -> PlayerResponse {
     json_status(
         StatusCode::OK,
-        format!(
-            r#"{{"statusCode":{status},"playerDataDelta":{{"modified":{{}},"deleted":{{}}}}}}"#
-        )
-        .into_bytes(),
+        encode::body(&[
+            ("statusCode", Part::I64(400)),
+            ("playerDataDelta", Part::Delta(EMPTY_DELTA)),
+        ]),
     )
 }
 

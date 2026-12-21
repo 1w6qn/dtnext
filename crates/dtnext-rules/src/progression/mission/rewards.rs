@@ -1,8 +1,8 @@
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
+use dtnext_rules_core::reward::{merge_item, merge_items, GrantOutcome, RewardBundle};
 use dtnext_state::PlayerState;
-use serde_json::json;
+use serde_json::Value;
 
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
@@ -50,6 +50,12 @@ fn consumable_expiry(
     )))
 }
 
+pub(super) fn record_item(items: &mut Vec<GrantedItem>, details: &mut Vec<Value>, reward: &RewardBundle) {
+    let item = crate::grant::granted_item(reward);
+    details.push(crate::grant::reward_item_without_char(&item));
+    merge_item(items, item);
+}
+
 pub(super) fn grant_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -72,18 +78,7 @@ pub(super) fn grant_rewards(
                 (consumable_expiry(pkg, now, reward, source_type)?, GrantSource::Mission)
             };
             consumable::grant(state, &reward.id, reward.count, expiry, source)?;
-            merge_items(
-                &mut out.items,
-                vec![GrantedItem {
-                    id: reward.id.clone(),
-                    count: reward.count,
-                    ty: reward.item_type.clone(),
-                }],
-            );
-            out.reward_items.push(json!({
-                "id": reward.id, "count": reward.count, "type": reward.item_type,
-                "charGet": serde_json::Value::Null,
-            }));
+            record_item(&mut out.items, &mut out.reward_items, reward);
         } else {
             let granted = crate::grant::grant_rewards_with_chars(
                 state, pkg, now, std::slice::from_ref(reward),

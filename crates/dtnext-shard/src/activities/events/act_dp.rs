@@ -71,8 +71,8 @@ impl ShardWorker {
                         "path": "act1dpGainSticker",
                         "payload": {"actId": outcome.activity_id, "stickers": outcome.stickers},
                     }));
-                    let push = push::append_encoded(
-                        None, sticker.into_iter().chain(push::medal_finish(&outcome.medals)),
+                    let push = push::encode(
+                        sticker.into_iter().chain(push::medal_finish(&outcome.medals)),
                     )?;
                     response::act_dp_battle_finish_body(
                         i64::from(!outcome.accepted),

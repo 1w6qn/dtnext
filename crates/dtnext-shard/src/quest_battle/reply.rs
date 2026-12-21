@@ -1,9 +1,6 @@
 use super::*;
 use crate::combat::FinishFields;
-use crate::activities::{
-    push,
-    side_story::{act24side, act29side, act35side, act36side, act38side, act44side, act46side, act55side},
-};
+use serde_json::json;
 
 // 提交前编码所有可能失败的字段。战后刷新仍需参与本次 delta，因此最后才拼装信封。
 pub(super) enum FinishReply {
@@ -126,45 +123,48 @@ impl ShardWorker {
         }
     }
 
-    pub(super) fn quest_finish_push(
+    pub(super) fn quest_finish_messages(
         act24_id: Option<&str>,
         outcome: &mut StandardBattleFinishOutcome,
         activities: &mut BattleActivities,
         activity_notices: Vec<Value>,
-    ) -> Result<Option<Vec<u8>>, ShardError> {
-        let push_message = act46side::with_outer_open_push(
-            Self::equipment_mission_push(&outcome.equip_missions),
-            activities.outer_open.as_deref(),
-        )?;
-        let push_message =
-            act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
-        let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
-        let push_message =
-            push::append_encoded(push_message, std::mem::take(&mut activities.volcano_unlocks))?;
-        let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
-        let push_message =
-            act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
-        let mut activity_push = activity_notices;
-        activity_push.extend(std::mem::take(&mut outcome.tarot.push));
-        activity_push.extend(std::mem::take(&mut outcome.activity_push));
-        activity_push.extend(std::mem::take(&mut outcome.act45side_push));
-        activity_push.extend(outcome.arkodc_push.take());
-        activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
-            "path": "templateTrapUnlock",
-            "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
-        })));
-        activity_push.extend(outcome.snow_trap_unlocks.iter().map(|trap| serde_json::json!({
-            "path": "templateTrapUnlock",
-            "payload": {"domainId": dtnext_rules::act46side::TRAP_DOMAIN, "trapId": &trap.id, "isFirst": trap.is_first},
-        })));
-        let push_message = push::append_encoded(push_message, activity_push)?;
-        let push_message =
-            act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
-        let push = act36side::with_unlock_push(push_message, &outcome.act36side_unlock)?;
-        match act24_id {
-            Some(id) => act24side::with_unlock_push(push, id, &outcome.act24side.unlocked_tools),
-            None => Ok(push),
+    ) -> Vec<Value> {
+        let mut messages = Vec::new();
+        messages.extend(push::equipment_mission(&outcome.equip_missions));
+        messages.extend(push::activity_unlock("act46sideOuterOpen", activities.outer_open.as_deref()));
+        push::append_stage_unlocks(
+            &mut messages,
+            outcome.carving_unlock.as_deref(),
+            &outcome.newspaper_unlocks,
+            std::mem::take(&mut activities.volcano_unlocks),
+            &outcome.firework_unlocks,
+            outcome.informant_unlock.as_deref(),
+        );
+        messages.extend(activity_notices);
+        messages.append(&mut outcome.tarot.push);
+        messages.append(&mut outcome.activity_push);
+        messages.append(&mut outcome.act45side_push);
+        messages.extend(outcome.arkodc_push.take());
+        for (domain, traps) in [
+            (dtnext_rules::act32side::ID, &outcome.trap_unlocks),
+            (dtnext_rules::act46side::TRAP_DOMAIN, &outcome.snow_trap_unlocks),
+        ] {
+            messages.extend(traps.iter().map(|trap| json!({
+                "path": "templateTrapUnlock",
+                "payload": {"domainId": domain, "trapId": trap.id, "isFirst": trap.is_first},
+            })));
         }
+        messages.extend(push::activity_unlock("act29sideUnlockSystem", outcome.tuning_unlock.as_deref()));
+        if !outcome.act36side_unlock.is_empty() {
+            messages.push(json!({"path": "act36sideUnlockHandBook", "payload": outcome.act36side_unlock}));
+        }
+        if let Some(id) = act24_id {
+            messages.extend(outcome.act24side.unlocked_tools.iter().map(|tool| json!({
+                "path": "act24sideUnlockTool",
+                "payload": {"activityId": id, "toolId": tool},
+            })));
+        }
+        messages
     }
 
     pub(super) fn quest_reply_delta<'a>(&mut self, uid: &str, cached: Option<&'a str>) -> std::borrow::Cow<'a, str> {

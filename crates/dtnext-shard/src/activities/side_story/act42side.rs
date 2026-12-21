@@ -46,7 +46,7 @@ impl ShardWorker {
                     response::act42side_accept_task_body(delta.as_bytes())
                 }
                 Act42SideCommand::ConfirmTask { .. } => {
-                    let push = crate::activities::push::append_encoded(None, out.push)?;
+                    let push = crate::activities::push::encode(out.push)?;
                     response::act42side_confirm_task_body(
                         &rewards,
                         push.as_deref(),

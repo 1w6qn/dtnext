@@ -48,15 +48,11 @@ impl ShardWorker {
                     delta,
                 ),
                 Outcome::Settled(settlement) => {
-                    let push =
-                        if settlement.unlocked.is_empty() {
-                            None
-                        } else {
-                            Some(serde_json::to_vec(&[json!({
-                            "path": "act35sideUnlockChallenge",
-                            "payload": {"actId": activity_id, "unlock": settlement.unlocked},
-                        })])?)
-                        };
+                    let unlock = (!settlement.unlocked.is_empty()).then(|| json!({
+                        "path": "act35sideUnlockChallenge",
+                        "payload": {"actId": activity_id, "unlock": settlement.unlocked},
+                    }));
+                    let push = crate::activities::push::encode(unlock)?;
                     response::act35side_settle_body(
                         &serde_json::to_vec(&settlement.challenge_id)?,
                         settlement.score,
@@ -74,17 +70,4 @@ impl ShardWorker {
             Ok(body)
         })
     }
-}
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    activity_id: Option<&str>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    let Some(activity_id) = activity_id else {
-        return Ok(push);
-    };
-    crate::activities::push::append_encoded(
-        push,
-        [json!({"path":"act35sideUnlockCarving","payload":{"actId":activity_id}})],
-    )
 }

@@ -35,7 +35,7 @@ impl ShardWorker {
                 rand::random(),
             )?;
             let rewards = serde_json::to_vec(&outcome.rewards)?;
-            let push = crate::activities::push::append_encoded(None, outcome.push)?;
+            let push = crate::activities::push::encode(outcome.push)?;
             let delta = player.take_delta_part();
             let response = match command {
                 Act54SideCommand::Reading { .. } => {

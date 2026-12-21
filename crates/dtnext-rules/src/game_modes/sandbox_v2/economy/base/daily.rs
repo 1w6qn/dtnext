@@ -8,9 +8,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub(in crate::game_modes::sandbox_v2) fn daily_production(ctx: &mut Context<'_>) -> Result<Vec<Value>> {
-    if ctx.save["status"]["isRift"].as_bool() == Some(true) {
-        return Ok(Vec::new());
-    }
     super::refresh_upgrade_progress(ctx)?;
     if ctx.save["shop"]["unlock"].as_bool() == Some(true) {
         let remaining = number(&ctx.save["shop"]["day"]);
@@ -27,10 +24,11 @@ pub(in crate::game_modes::sandbox_v2) fn daily_production(ctx: &mut Context<'_>)
     let animal_bonus = tech_chance(ctx, 15, 16);
     let dry = ctx.save["main"]["map"]["season"]["type"].as_i64() == Some(1);
     for (index, building) in values(&stage["building"]).enumerate() {
-        let id = building["key"].as_str().unwrap_or_default();
-        let trap = ctx.data["itemTrapData"][id]["trapId"]
-            .as_str()
-            .unwrap_or_default();
+        if number(&building["hpRatio"]) <= 0 {
+            continue;
+        }
+        let id = string(building, "key")?;
+        let trap = string(&ctx.data["itemTrapData"][id], "trapId")?;
         let (item, amount) = match trap {
             "trap_456_xbfarmm" if dry => ("wheat", 1),
             "trap_456_xbfarmm" => ("wheat", 2),
@@ -39,29 +37,20 @@ pub(in crate::game_modes::sandbox_v2) fn daily_production(ctx: &mut Context<'_>)
             "trap_490_xbtiro" => ("iron", 1),
             _ => continue,
         };
-        if number(&building["hpRatio"]) > 0 {
-            let doubles = draw(ctx, day, &format!("{trap}:{index}"), 100) < field_bonus;
-            *harvest.entry(format!("{}_{item}", ctx.topic)).or_default() +=
-                amount * if doubles { 2 } else { 1 };
-        }
+        let doubles = draw(ctx, day, &format!("{trap}:{index}"), 100) < field_bonus;
+        *harvest.entry(format!("{}_{item}", ctx.topic)).or_default() +=
+            amount * if doubles { 2 } else { 1 };
     }
-    let mut animals = BTreeMap::<String, i64>::new();
+    let mut animals = BTreeMap::<&str, i64>::new();
     for room in values(&stage["animal"]) {
         for entry in values(&room["enemy"]) {
             let id = string(entry, "id")?;
-            let animal = members(&ctx.data["livestockProduceData"])
-                .find(|(_, row)| {
-                    row["livestockItemId"].as_str() == Some(id)
-                        || row["shinyLivestockItemId"].as_str() == Some(id)
-                })
-                .map(|(id, _)| id);
-            if let Some(animal) = animal {
-                *animals.entry(animal.clone()).or_default() += number(&entry["count"]);
-            }
+            let (animal, _) = super::livestock(ctx.data, id)?;
+            *animals.entry(animal).or_default() += number(&entry["count"]);
         }
     }
     for (animal, count) in animals {
-        let (item, unit, cap) = match animal.as_str() {
+        let (item, unit, cap) = match animal {
             "enemy_7036_xbdeerb" | "enemy_7036_xbdeerb_2" => ("venison", 1, 12),
             "enemy_7037_xbbullb" | "enemy_7037_xbbullb_2" => ("beef", 1, 12),
             "enemy_7038_xbcrabb" | "enemy_7038_xbcrabb_2" | "enemy_7040_xbcrab2b" => {
@@ -78,7 +67,7 @@ pub(in crate::game_modes::sandbox_v2) fn daily_production(ctx: &mut Context<'_>)
             _ => continue,
         };
         let maximum = (count * unit).clamp(0, cap);
-        let amount = draw(ctx, day, &animal, maximum + 1);
+        let amount = draw(ctx, day, animal, maximum + 1);
         let doubles = draw(ctx, day, &format!("{animal}:bonus"), 100) < animal_bonus;
         if amount > 0 {
             *harvest.entry(format!("{}_{item}", ctx.topic)).or_default() +=
@@ -166,10 +155,7 @@ pub(in crate::game_modes::sandbox_v2) fn shop_buy(ctx: &mut Context<'_>, req: &V
     Ok(json!({"item":{"id":id,"count":received}}))
 }
 
-pub(in crate::game_modes::sandbox_v2) fn refresh_shop(ctx: &mut Context<'_>) {
-    if ctx.save["shop"]["unlock"].as_bool() != Some(true) {
-        return;
-    }
+pub(super) fn refresh_shop(ctx: &mut Context<'_>) {
     let day = number(&ctx.save["main"]["game"]["day"]);
     let period = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
     let tier = if has_tech(ctx, 33) {
@@ -236,13 +222,7 @@ pub(in crate::game_modes::sandbox_v2) fn refresh_shop(ctx: &mut Context<'_>) {
 }
 
 pub(in crate::game_modes::sandbox_v2) fn settle_supply(ctx: &mut Context<'_>) -> Result<()> {
-    let period = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
-    let day = number(&ctx.save["main"]["game"]["day"]);
-    if ctx.save["status"]["isRift"].as_bool() == Some(true)
-        || period == 0
-        || day == 0
-        || (day - 1) % period != 0
-    {
+    if !super::starts_supply_week(ctx) {
         return Ok(());
     }
     let slots = values(&ctx.save["supply"]["char"]).count() as i64;

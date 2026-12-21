@@ -279,8 +279,8 @@ pub use economy::{
     shop_buy, template_shop,
 };
 pub use depot::{
-    char_info_json, detail_json, plan_char_voucher, use_full_potential, voucher_info, voucher_seed,
-    VoucherInfo, VoucherItem, VoucherRng, VoucherTable,
+    char_info_json, detail_json, use_full_potential, voucher_info, voucher_seed,
+    VoucherInfo, VoucherItem, VoucherTable,
 };
 pub use gacha::{
     choose_pool_up, pool_detail, GachaTables, PoolInfo, GACHA_TABLE,

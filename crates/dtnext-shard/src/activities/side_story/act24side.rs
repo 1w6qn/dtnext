@@ -1,24 +1,7 @@
 use crate::player_ops::side_story::Act24SideCommand;
 use dtnext_rules::act24side;
-use serde_json::json;
 
 use crate::{persist, response, ShardError, ShardResult, ShardWorker};
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    id: &str,
-    tools: &[String],
-) -> Result<Option<Vec<u8>>, ShardError> {
-    if tools.is_empty() {
-        return Ok(push);
-    }
-    crate::activities::push::append_encoded(push, tools.iter().map(|tool| {
-        json!({
-            "path": "act24sideUnlockTool",
-            "payload": {"activityId": id, "toolId": tool},
-        })
-    }))
-}
 
 impl ShardWorker {
     pub(crate) fn refresh_act24side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

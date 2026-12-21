@@ -48,6 +48,10 @@ struct Exchange {
 }
 
 impl Exchange {
+    fn involves(&self, uid: &str) -> bool {
+        self.players.iter().any(|player| player == uid)
+    }
+
     fn active(&self, now: Instant) -> bool {
         self.committed.is_some() || self.writing || self.expires > now
     }
@@ -93,9 +97,9 @@ impl ExchangeJournal {
     pub(crate) fn begin_save_replace<'a>(&'a self, uid: &'a str) -> Result<SaveReplacement<'a>, &'static str> {
         let mut state = self.lock();
         let now = Instant::now();
-        if state.pending.values().any(|row| {
-            row.active(now) && row.players.iter().any(|player| player == uid)
-        }) || !state.replacing.insert(uid.to_owned()) {
+        if state.pending.values().any(|row| row.active(now) && row.involves(uid))
+            || !state.replacing.insert(uid.to_owned())
+        {
             return Err("奇象交换或存档替换尚未完成，请在恢复后重试");
         }
         Ok(SaveReplacement { journal: self, uid })
@@ -132,20 +136,18 @@ impl ExchangeJournal {
     fn abort(&self, id: &str, uid: &str) {
         let pending = &mut self.lock().pending;
         if pending.get(id).is_some_and(|row| {
-            row.committed.is_none() && !row.writing && row.players.iter().any(|player| player == uid)
+            row.committed.is_none() && !row.writing && row.involves(uid)
         }) {
             pending.remove(id);
         }
     }
 
     pub(in crate::arkhub) fn preparing(&self, uid: &str) -> bool {
-        self.lock().pending
+        let state = self.lock();
+        let now = Instant::now();
+        state.pending
             .values()
-            .any(|row| {
-                row.committed.is_none()
-                    && (row.writing || row.expires > Instant::now())
-                    && row.players.iter().any(|player| player == uid)
-            })
+            .any(|row| row.committed.is_none() && row.active(now) && row.involves(uid))
     }
 
     fn commit(&self, id: &str, now: i64, args: &Value) -> Result<(), ShardError> {

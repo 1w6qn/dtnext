@@ -1,5 +1,5 @@
 use crate::player_ops::side_story::FireworkWorkshopCommand;
-use dtnext_rules::act38side::{self, workshop, Unlocks};
+use dtnext_rules::act38side::{self, workshop};
 
 use crate::{
     persist, response, ShardError, ShardResult,
@@ -42,11 +42,4 @@ impl ShardWorker {
             Ok(body)
         })
     }
-}
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    unlocks: &Unlocks,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    crate::activities::push::append_encoded(push, unlocks.messages())
 }

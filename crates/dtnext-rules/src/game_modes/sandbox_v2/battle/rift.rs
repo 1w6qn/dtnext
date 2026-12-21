@@ -27,11 +27,12 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
                     .context("陌域内容缺失")?
                     .to_string();
                 reserve_rift(ctx, &default)?;
-            } else if num(&ctx.save["status"]["state"]) == 2 {
-                begin_reserved_rift(ctx)?;
-            } else if num(&ctx.save["main"]["game"]["ap"]) == 0 {
+            } else {
+                let game = &ctx.save["main"]["game"];
                 let assessment = num(&ctx.data["gameConst"]["daysBetweenAssessment"]).max(1);
-                if num(&ctx.save["main"]["game"]["day"]) % assessment == 0 {
+                if num(&ctx.save["status"]["state"]) == 2
+                    || (num(&game["ap"]) == 0 && num(&game["day"]) % assessment == 0)
+                {
                     begin_reserved_rift(ctx)?;
                 }
             }
@@ -78,14 +79,13 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
     let unlocked = flag(&ctx.save["riftInfo"]["isUnlocked"]);
     let hunt_ready = current_day > 1 && flag(&ctx.save["challenge"]["hasSettleDayDoc"]);
     ensure!(if hunt { hunt_ready } else { unlocked }, "陌域委托尚未开启");
-    let fixed_order = ordered_keys(&ctx.data["fixedRiftData"]);
-    let done = |id: &str| strings(&ctx.save["riftInfo"]["fixFinish"]).any(|done| done == id);
     if random || fixed {
+        let done = |id: &str| strings(&ctx.save["riftInfo"]["fixFinish"]).any(|done| done == id);
         ensure!(
-            fixed_order
-                .iter()
-                .take_while(|&&id| id != rift)
-                .all(|id| done(id)),
+            ordered_keys(&ctx.data["fixedRiftData"])
+                .into_iter()
+                .take_while(|&id| id != rift)
+                .all(done),
             "请先完成前置固有陌域"
         );
         ensure!(
@@ -104,16 +104,10 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
         .max(num(&ctx.save["riftInfo"]["reservation"]["instId"]))
         .max(0)
         .saturating_add(1);
-    let seed = crate::tower::tower_seed(ctx.uid, seq as u64, current_day, rift);
     let base = &ctx.data["mapData"];
-    let mut climate =
-        pick(&ordered_keys(&ctx.data["riftClimateParamData"]), seed >> 7).unwrap_or_default();
-    let mut terrain =
-        pick(&ordered_keys(&ctx.data["riftTerrainParamData"]), seed >> 17).unwrap_or_default();
-    let mut enemy =
-        pick(&ordered_keys(&ctx.data["riftEnemyParamData"]), seed >> 22).unwrap_or_default();
+    let (climate, terrain, enemy);
     let (map, goal, effect, subtarget, difficulty) = if fixed {
-        let suffix = rift.rsplit('_').next().context("固有陌域编号无效")?;
+        let suffix = rift.strip_prefix("fixed_dungeon_").context("固有陌域编号无效")?;
         let map = format!("{}_rift_fixed_{suffix}", ctx.topic);
         let (goal, effect) = match suffix {
             "1" => ("wild_hunt_2", "sandbox_1_special_01"),
@@ -132,6 +126,13 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
         enemy = "sandbox_1_enemy_none";
         (map, goal, effect, "", "")
     } else {
+        let seed = crate::tower::tower_seed(ctx.uid, seq as u64, current_day, rift);
+        climate = pick(&ordered_keys(&ctx.data["riftClimateParamData"]), seed >> 7)
+            .context("陌域气候缺失")?;
+        terrain = pick(&ordered_keys(&ctx.data["riftTerrainParamData"]), seed >> 17)
+            .context("陌域地形缺失")?;
+        enemy = pick(&ordered_keys(&ctx.data["riftEnemyParamData"]), seed >> 22)
+            .context("陌域敌人配置缺失")?;
         let map_prefix = format!(
             "{}_{}_{}_",
             ctx.topic,
@@ -143,8 +144,7 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
             .filter(|id| id.starts_with(&map_prefix))
             .collect();
         let map = pick(&keys, seed).context("陌域地图缺失")?.to_string();
-        let main = ordered_keys(&ctx.data["riftMainTargetData"]);
-        let main: Vec<_> = main
+        let main: Vec<_> = ordered_keys(&ctx.data["riftMainTargetData"])
             .into_iter()
             .filter(|id| {
                 if hunt {
@@ -160,14 +160,14 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
             })
             .collect();
         let goal = pick(&main, seed >> 11).context("陌域目标缺失")?;
-        let sub: &[&str] = if hunt {
-            &[
+        let sub = if hunt {
+            [
                 "sandbox_1_subquest_05",
                 "sandbox_1_subquest_06",
                 "sandbox_1_subquest_07",
             ]
         } else {
-            &[
+            [
                 "sandbox_1_subquest_02",
                 "sandbox_1_subquest_03",
                 "sandbox_1_subquest_04",
@@ -177,7 +177,7 @@ pub(in crate::game_modes::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rif
             map,
             goal,
             "",
-            pick(sub, seed >> 28).unwrap_or_default(),
+            sub[(seed >> 28) as usize % sub.len()],
             if hunt {
                 "hunt_difficulty_0"
             } else {
@@ -224,10 +224,7 @@ fn set_team(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<bool> {
-    if flag(&ctx.save["status"]["isRift"]) || ctx.save["riftInfo"]["reservation"].is_null() {
-        return Ok(false);
-    }
+fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<()> {
     ensure!(ctx.private["battle"].is_null(), "请先完成当前战斗");
     let reservation = ctx.save["riftInfo"]["reservation"].clone();
     let team = field(&reservation, "team")?;
@@ -284,7 +281,7 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<bool> {
     if hunt {
         ctx.mission("SandboxCreateHuntRift", 1, None)?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {

@@ -1,8 +1,5 @@
 use super::PlayerWorker;
-use crate::activities::{
-    push,
-    side_story::{act35side, act38side, act44side, act55side},
-};
+use crate::activities::push;
 use crate::{ShardError, ShardReply, ShardResult};
 use dtnext_contract::response;
 use dtnext_data::Package;
@@ -287,7 +284,7 @@ impl PlayerWorker {
         encode: fn(&[u8], Option<&[u8]>, &[u8]) -> Vec<u8>,
     ) -> ShardResult {
         let items = serde_json::to_vec(items)?;
-        let push = push::append_encoded(None, messages)?;
+        let push = push::encode(messages)?;
         Ok(ShardReply::plain(encode(&items, push.as_deref(), self.take_delta_part().as_bytes())))
     }
 
@@ -446,8 +443,6 @@ impl PlayerWorker {
             "finishStoryStage"
         );
         let rewards = serde_json::to_vec(&outcome.rewards)?;
-        let push = act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
-        let push = act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
         let volcano_unlocks = match package {
             Some(package) if outcome.changed
                 && (dtnext_rules::act27side::stage_belongs(stage_id)
@@ -457,13 +452,18 @@ impl PlayerWorker {
             }
             _ => Vec::new(),
         };
-        let push = push::append_encoded(push, volcano_unlocks)?;
-        let push = act38side::with_unlock_push(push, &outcome.firework_unlocks)?;
-        let push = act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
-        let push = push::append_encoded(
-            push,
-            outcome.activity_push.into_iter().chain(notices.take(&mut self.player)?),
-        )?;
+        let mut messages = Vec::new();
+        push::append_stage_unlocks(
+            &mut messages,
+            outcome.carving_unlock.as_deref(),
+            &outcome.newspaper_unlocks,
+            volcano_unlocks,
+            &outcome.firework_unlocks,
+            outcome.informant_unlock.as_deref(),
+        );
+        messages.extend(outcome.activity_push);
+        messages.extend(notices.take(&mut self.player)?);
+        let push = push::encode(messages)?;
         let part = self.take_delta_part();
         Ok((
             ShardReply::plain(response::quest_finish_story_stage_body(

@@ -145,7 +145,7 @@ impl ShardWorker {
             if let Some(package) = package.filter(|p| dtnext_rules::act55side::rewarding(p, ts)) {
                 let unlocks = dtnext_rules::act55side::refresh(state, package, ts, None)?;
                 dtnext_rules::mission::refresh_act55side_missions(state, package, ts)?;
-                act55side::append_unlock_messages(&mut messages, &unlocks);
+                messages.extend(act55side::unlock_messages(&unlocks));
             }
             if matches!(kind, AccountSync::Status) {
                 if let Some(package) = package.filter(|p| {

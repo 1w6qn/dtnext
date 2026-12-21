@@ -34,25 +34,6 @@ impl ShardReply {
 }
 
 impl ShardWorker {
-    pub(super) fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
-        let mission_ids: Vec<&str> = missions
-            .iter()
-            .filter(|mission| mission.value >= mission.target)
-            .map(|mission| mission.mission_id.as_str())
-            .collect();
-        if mission_ids.is_empty() {
-            return None;
-        }
-        Some(
-            serde_json::json!([{
-                "path": "equipmentMission",
-                "payload": { "idList": mission_ids },
-            }])
-            .to_string()
-            .into_bytes(),
-        )
-    }
-
     pub(super) fn take_player_delta_part(&mut self, uid: &str) -> String {
         let player = self
             .players

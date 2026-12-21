@@ -1,4 +1,5 @@
 use super::*;
+use crate::activities::push;
 
 mod reply;
 pub(super) use reply::FinishFields;
@@ -162,7 +163,7 @@ impl ShardWorker {
                 complete_state = outcome.complete_state,
                 "campaignV2 battleFinish"
             );
-            let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+            let push_message = push::encode(push::equipment_mission(&outcome.equip_missions))?;
             let body = fields.campaign_body(
                 &diamonds, outcome.campaign_fee_before, outcome.campaign_fee_after,
                 push_message.as_deref(), part.as_bytes(),
@@ -231,7 +232,7 @@ impl ShardWorker {
                 complete_state = outcome.complete_state,
                 "charBuild addonStage battleFinish"
             );
-            let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+            let push_message = push::encode(push::equipment_mission(&outcome.equip_missions))?;
             Ok(ShardReply::plain(fields.paradox_body(push_message.as_deref(), part.as_bytes())))
         })
     }

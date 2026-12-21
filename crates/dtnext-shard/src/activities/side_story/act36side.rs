@@ -1,5 +1,4 @@
 use dtnext_rules::act36side;
-use serde_json::json;
 
 use crate::{ShardError, ShardResult, ShardWorker, persist, response};
 
@@ -24,17 +23,4 @@ impl ShardWorker {
             ))
         })
     }
-}
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    unlock: &act36side::HandbookUnlock,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    if unlock.is_empty() {
-        return Ok(push);
-    }
-    crate::activities::push::append_encoded(
-        push,
-        [json!({"path": "act36sideUnlockHandBook", "payload": unlock})],
-    )
 }

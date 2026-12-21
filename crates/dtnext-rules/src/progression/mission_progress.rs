@@ -7,8 +7,8 @@ use dtnext_data::{Package, Record};
 use dtnext_state::{ObjectStamp, PlayerState};
 use serde_json::{json, Map, Value};
 
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
-use crate::{GrantedItem, RuleError};
+use dtnext_rules_core::reward::{merge_item, RewardBundle};
+use crate::RuleError;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER,
 };
@@ -22,10 +22,10 @@ mod special_operator;
 
 use dtnext_rules_core::mission::{
     GroupDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED, MissionDef, MissionOutcome,
-    PeriodRewardDef, add_progress, add_progress_branch, daily_mission_group, is_unlocked,
+    PeriodRewardDef, add_progress, add_progress_branch, daily_mission_group,
     load_group,
     begin_period_reset, conditions_met, first_progress, group_unlocked, int_or,
-    meta_from_record, meta_of, mission_index, param_at,
+    meta_from_record, meta_of, mission_index, mission_node, param_at,
     period_rewards_for_group, periodic_predecessor, MissionTarget, progress_full,
     saved_value, set_node, state_of, state_path, target_of, write_node,
     MissionExecutor, MissionTemplate, MissionIndex, ProgressUpdate, RewardPeriod, SubGroup, tracking,
@@ -69,11 +69,10 @@ const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
 const SESSION_GAP_SECONDS: i64 = 60;
 
 fn group_tasks_claimed(state: &mut PlayerState, pkg: &Package, group: &GroupDef) -> bool {
-    !group.mission_ids.is_empty()
-        && group.mission_ids.iter().all(|id| {
-            meta_of(pkg, id)
-                .is_some_and(|meta| state_of(state, &meta.ty, id) == MISSION_STATE_CLAIMED)
-        })
+    let index = mission_index(pkg);
+    !group.mission_ids.is_empty() && group.mission_ids.iter().all(|id| {
+        index.definition(id).is_some_and(|meta| state_of(state, &meta.ty, id) == MISSION_STATE_CLAIMED)
+    })
 }
 
 /// 没有独立组奖励的组，在组内所有任务领取后自动完成；有奖励的 GUIDE 组仍须显式领奖。
@@ -148,20 +147,22 @@ fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> Result<usi
     Ok(touched)
 }
 
-fn group_key_of(meta: &MissionDef) -> &str {
-    if meta.mission_group.is_empty() {
-        meta.id.as_str()
-    } else {
-        meta.mission_group.as_str()
-    }
-}
-
 fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
 ) -> Result<bool, RuleError> {
     ProgressUpdate::reconcile(state, pkg, meta, evaluate_value)
+}
+
+fn seed_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Result<usize, RuleError> {
+    let active = conditions_met(state, pkg, meta);
+    let status = if active { MISSION_STATE_ACTIVE } else { MISSION_STATE_LOCKED };
+    let created = set_node(state, meta, status, target_of(meta), 0)?;
+    if active {
+        refresh_mission(state, pkg, meta)?;
+    }
+    Ok(usize::from(created))
 }
 
 fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<usize, RuleError> {
@@ -188,29 +189,9 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
             continue;
         };
         // 同组可有多条并行链，如 sub_7 与 sub_8 同时开放，不能根据数字后缀串联。
-        let node_state = if conditions_met(state, pkg, meta) {
-            MISSION_STATE_ACTIVE
-        } else {
-            MISSION_STATE_LOCKED
-        };
-        if set_node(state, meta, node_state, target_of(meta), 0)? {
-            created += 1;
-        }
-        if node_state == MISSION_STATE_ACTIVE {
-            refresh_mission(state, pkg, meta)?;
-        }
+        created += seed_mission(state, pkg, meta)?;
     }
-    if let Some(head) = ids.first() {
-        if let Some(meta) = index.definitions.get(head) {
-            let group_key = group_key_of(meta);
-            if state
-                .get_i64(&["mission", "missionGroups", group_key])
-                .is_none()
-            {
-                state.set_i64(&["mission", "missionGroups", group_key], 0)?;
-            }
-        }
-    }
+    ensure_group_marker(state, group)?;
     Ok(created)
 }
 
@@ -221,7 +202,8 @@ fn seed_following_guide_groups(
 ) -> Result<usize, RuleError> {
     let mut touched = 0;
     let index = group_refresh_index(pkg);
-    let Some(groups) = index.guide_following.get(completed_group) else { return Ok(touched) };
+    let Some(groups) = index.guide_following.get(completed_group) else { return Ok(0) };
+    let missions = mission_index(pkg);
     for (id, group) in groups {
         if !group_unlocked(state, group)
             || state.get_i64(&["mission", "missionGroups", id]) == Some(1)
@@ -229,22 +211,9 @@ fn seed_following_guide_groups(
             continue;
         }
         for mission_id in &group.mission_ids {
-            let Some(meta) = meta_of(pkg, mission_id) else {
-                continue;
-            };
-            if state.contains(&state_path(&meta.ty, mission_id)) {
-                continue;
-            }
-            let holding = if is_unlocked(state, pkg, mission_id) {
-                MISSION_STATE_ACTIVE
-            } else {
-                MISSION_STATE_LOCKED
-            };
-            if set_node(state, &meta, holding, target_of(&meta), 0)? {
-                touched += 1;
-            }
-            if holding == MISSION_STATE_ACTIVE {
-                refresh_mission(state, pkg, &meta)?;
+            let Some(meta) = missions.definitions.get(mission_id) else { continue };
+            if !state.contains(&state_path(&meta.ty, mission_id)) {
+                touched += seed_mission(state, pkg, meta)?;
             }
         }
         ensure_group_marker(state, id)?;
@@ -322,10 +291,7 @@ fn seed_node(meta: &MissionDef) -> Value {
     } else {
         MISSION_STATE_LOCKED
     };
-    json!({
-        "state": state,
-        "progress": [{ "target": target_of(meta), "value": 0 }],
-    })
+    mission_node(state, target_of(meta), 0)
 }
 
 fn reseed_group_bucket(
@@ -590,32 +556,21 @@ fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result
     if index.main_ids.iter().any(|id| state.get_i64(&["mission", "missionGroups", id]) == Some(1)) {
         return Ok(0);
     }
-    if !group.is_open(now)
-        || group.mission_ids.is_empty()
-        || group.mission_ids.iter().any(|mission_id| {
-            meta_of(pkg, mission_id)
-                .map(|meta| meta.ty != "MAIN" || meta.mission_group != *id)
-                .unwrap_or(true)
-        })
-    {
+    if !group.is_open(now) || group.mission_ids.is_empty() {
         return Ok(0);
     }
-    let mut touched = 0;
+    let missions_by_id = mission_index(pkg);
+    let mut missions = Vec::with_capacity(group.mission_ids.len());
     for mission_id in &group.mission_ids {
-        let Some(meta) = meta_of(pkg, mission_id) else {
-            continue;
-        };
-        let holding = if conditions_met(state, pkg, &meta) {
-            MISSION_STATE_ACTIVE
-        } else {
-            MISSION_STATE_LOCKED
-        };
-        if set_node(state, &meta, holding, target_of(&meta), 0)? {
-            touched += 1;
+        let Some(meta) = missions_by_id.definitions.get(mission_id) else { return Ok(0) };
+        if meta.ty != "MAIN" || meta.mission_group != *id {
+            return Ok(0);
         }
-        if holding == MISSION_STATE_ACTIVE {
-            refresh_mission(state, pkg, &meta)?;
-        }
+        missions.push(meta);
+    }
+    let mut touched = 0;
+    for meta in missions {
+        touched += seed_mission(state, pkg, meta)?;
     }
     ensure_group_marker(state, id)?;
     Ok(touched)
@@ -650,26 +605,14 @@ pub(crate) fn refresh_progress(
 }
 
 // MAIN 没有显式前置时按编号推进，其他分组须按任务图解锁。
-fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> Option<String> {
-    let current = meta_of(pkg, mission_id)?;
-    if current.ty != "MAIN" {
-        return None;
-    }
-    let (prefix, tail) = mission_id.rsplit_once('_')?;
-    let number = tail.parse::<i64>().ok()?;
-    let candidate = format!("{prefix}_{}", number.checked_add(1)?);
-    let meta = meta_of(pkg, &candidate)?;
-    if meta.ty != current.ty {
-        return None;
-    }
-    let candidate_state = state_of(state, &meta.ty, &candidate);
-    if candidate_state != MISSION_STATE_LOCKED && candidate_state != 0 {
-        return None;
-    }
-    if !is_unlocked(state, pkg, &candidate) {
-        return None;
-    }
-    Some(candidate)
+fn next_main_mission(state: &mut PlayerState, pkg: &Package, id: &str) -> Option<Arc<MissionDef>> {
+    let (prefix, tail) = id.rsplit_once('_')?;
+    let number = tail.parse::<i64>().ok()?.checked_add(1)?;
+    let next = mission_index(pkg).definition(&format!("{prefix}_{number}"))?;
+    (next.ty == "MAIN"
+        && matches!(state_of(state, &next.ty, &next.id), 0 | MISSION_STATE_LOCKED)
+        && conditions_met(state, pkg, &next))
+        .then_some(next)
 }
 
 fn unlock_ready_missions(

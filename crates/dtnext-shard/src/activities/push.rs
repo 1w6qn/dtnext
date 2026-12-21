@@ -22,25 +22,37 @@ pub(crate) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError
     Ok(())
 }
 
-pub(crate) fn append_encoded(
-    push: Option<Vec<u8>>,
-    added: impl IntoIterator<Item = Value>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    let mut added = added.into_iter().peekable();
-    if added.peek().is_none() {
-        return Ok(push);
+pub(crate) fn encode(messages: impl IntoIterator<Item = Value>) -> Result<Option<Vec<u8>>, ShardError> {
+    let messages: Vec<_> = messages.into_iter().collect();
+    if messages.is_empty() {
+        return Ok(None);
     }
-    // 只接收本模块和契约编码器生成的紧凑数组，追加时保留已编码的消息。
-    let mut bytes = push.unwrap_or_else(|| b"[]".to_vec());
-    if bytes.first() != Some(&b'[') || bytes.pop() != Some(b']') {
-        return Err(ShardError::internal("无效的活动推送列表"));
-    }
-    for message in added {
-        if bytes.len() > 1 {
-            bytes.push(b',');
-        }
-        serde_json::to_writer(&mut bytes, &message)?;
-    }
-    bytes.push(b']');
-    Ok(Some(bytes))
+    Ok(Some(serde_json::to_vec(&messages)?))
+}
+
+pub(crate) fn equipment_mission(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Value> {
+    let ids: Vec<_> = missions.iter()
+        .filter(|mission| mission.value >= mission.target)
+        .map(|mission| mission.mission_id.as_str())
+        .collect();
+    (!ids.is_empty()).then(|| json!({"path": "equipmentMission", "payload": {"idList": ids}}))
+}
+
+pub(crate) fn activity_unlock(path: &str, activity_id: Option<&str>) -> Option<Value> {
+    activity_id.map(|id| json!({"path": path, "payload": {"actId": id}}))
+}
+
+pub(crate) fn append_stage_unlocks(
+    messages: &mut Vec<Value>,
+    carving: Option<&str>,
+    newspaper: &dtnext_rules::act55side::Unlocks,
+    volcano: Vec<Value>,
+    firework: &dtnext_rules::act38side::Unlocks,
+    informant: Option<&str>,
+) {
+    messages.extend(activity_unlock("act35sideUnlockCarving", carving));
+    messages.extend(super::side_story::act55side::unlock_messages(newspaper));
+    messages.extend(volcano);
+    messages.extend(firework.messages());
+    messages.extend(activity_unlock("act44sideOuterOpen", informant));
 }

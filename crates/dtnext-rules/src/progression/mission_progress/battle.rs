@@ -24,13 +24,14 @@ pub(crate) fn advance_battle(
     let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
     let mut touched = 0;
     let rank = ctx.complete_state;
+    let passed = rank >= 2;
+    let meets_rank = |meta: &MissionDef| rank >= int_or(param_at(meta, 2), 2);
     touched += event.apply(MissionTemplate::CompleteStage, |_, meta| {
-        let hit = match param_at(meta, 0) {
-            "3" => ctx.is_practice && rank >= 2,
-            _ if ctx.is_practice => false,
-            "0" => rank >= 2 && contains_stage(meta, &ctx.stage_id),
-            "2" => rank >= int_or(param_at(meta, 1), 2),
-            "4" => rank >= 3 && ctx.stage_id.contains("#f#"),
+        let hit = match (ctx.is_practice, param_at(meta, 0)) {
+            (true, "3") => passed,
+            (false, "0") => passed && contains_stage(meta, &ctx.stage_id),
+            (false, "2") => rank >= int_or(param_at(meta, 1), 2),
+            (false, "4") => rank >= 3 && ctx.stage_id.contains("#f#"),
             _ => false,
         };
         hit.then_some(Accumulate(1))
@@ -41,23 +42,23 @@ pub(crate) fn advance_battle(
 
     // 代理指挥+只提交一场战报，日周常使用已经扣除接管、降档的成功场数。
     let runs = |meta: &MissionDef| if periodic(meta) { ctx.complete_times.max(1) } else { 1 };
-    if rank >= 2 {
+    if passed {
         touched += event.apply(MissionTemplate::CompleteMainStage, |_, meta| {
             (param_at(meta, 1) == ctx.stage_id).then_some(Accumulate(1))
         })?;
     }
     touched += event.apply(MissionTemplate::CompleteAnyStage, |_, meta| {
-        (rank >= int_or(param_at(meta, 2), 2) && contains_stage(meta, &ctx.stage_id))
+        (meets_rank(meta) && contains_stage(meta, &ctx.stage_id))
             .then_some(Accumulate(1))
     })?;
     touched += event.apply(MissionTemplate::CompleteStageAnyType, |_, meta| {
-        (rank >= int_or(param_at(meta, 2), 2)).then(|| Accumulate(runs(meta)))
+        meets_rank(meta).then(|| Accumulate(runs(meta)))
     })?;
     for (template, hit) in [
-        (MissionTemplate::StageWithAssistChar, rank >= 2 && ctx.assist_friend),
+        (MissionTemplate::StageWithAssistChar, passed && ctx.assist_friend),
         (MissionTemplate::StageWithReplay, ctx.is_replay),
         (MissionTemplate::TakeOverReplay, ctx.auto_replay_cancelled),
-        (MissionTemplate::CompleteCampaign, rank >= 2 && ctx.campaign),
+        (MissionTemplate::CompleteCampaign, passed && ctx.campaign),
     ] {
         if hit {
             touched += event.apply(template, |_, _| Some(Accumulate(1)))?;
@@ -67,7 +68,7 @@ pub(crate) fn advance_battle(
     let mut boss_kills = None;
     touched += event.apply(MissionTemplate::StageWithEnemyKill, |_, meta| {
         if periodic(meta) && meta.param.len() == 2 {
-            return (rank >= 2).then(|| {
+            return (passed).then(|| {
                 let count = boss_kills.get_or_insert_with(&main_boss_kills);
                 Accumulate(count.saturating_mul(runs(meta)))
             });
@@ -80,10 +81,10 @@ pub(crate) fn advance_battle(
         contains_stage(meta, &ctx.stage_id).then_some(Maximum(ctx.kills))
     })?;
     touched += event.apply(MissionTemplate::EnemyKillInAnyStage, |_, meta| {
-        (rank >= int_or(param_at(meta, 2), 2))
+        meets_rank(meta)
             .then(|| Accumulate(ctx.kills.saturating_mul(runs(meta))))
     })?;
-    if rank >= 2 {
+    if passed {
         touched += unlock_ready_missions(state, pkg, rules)?;
         touched += sync_sub_missions(state, pkg)?;
     }

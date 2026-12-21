@@ -165,11 +165,8 @@ pub(super) fn claim(
     }
     let (group, missions) = activity_missions(package, ID)
         .ok_or_else(|| RuleError::internal("第十二章战备支援缺少任务组"))?;
-    let mut one = [String::new()];
-    for id in activity_claim_ids(ID, claim, &group, &mut one) {
-        if let Some(mission) = missions.iter().find(|mission| mission.id == *id) {
-            claim_one(state, package, now, mission, &group, &mut out)?;
-        }
+    for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Keep) {
+        claim_one(state, package, now, meta, &group, &mut out)?;
     }
     Ok(out)
 }

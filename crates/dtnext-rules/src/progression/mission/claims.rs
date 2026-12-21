@@ -1,5 +1,6 @@
 use super::*;
 use common::PeriodClaim;
+use dtnext_rules_core::reward::merge_item;
 use dtnext_state::ObjectStamp;
 
 // 每次干员获取都有独立 charGet，必须复用发货结果，不能按物品合并。
@@ -58,10 +59,9 @@ fn confirm_one(
             // 达到当前精英阶段上限时，按表内顺序分配实际到账的经验。
             for reward in meta.rewards.iter().filter(|r| r.item_type == "SO_CHAR_EXP" && r.count > 0) {
                 let count = reward.count.min(remaining);
-                merge_items(&mut out.items, vec![GrantedItem {
-                    id: reward.id.clone(), count, ty: reward.item_type.clone(),
-                }]);
-                out.reward_items.push(json!({"id":reward.id,"count":count,"type":reward.item_type}));
+                let item = GrantedItem { count, ..crate::grant::granted_item(reward) };
+                out.reward_items.push(item.to_json());
+                merge_item(&mut out.items, item);
                 remaining -= count;
                 if remaining == 0 {
                     break;

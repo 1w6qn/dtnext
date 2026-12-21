@@ -13,7 +13,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::grant::grant_rewards_with_chars;
+use crate::grant::{grant_rewards_with_chars, MAX_CHAR_GRANTS_PER_BUNDLE};
 use crate::random::fnv1a_add;
 use crate::RuleError;
 
@@ -151,11 +151,11 @@ impl VoucherTable {
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
         let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("凭证表解析失败：{err}")))?;
-        let Some(root) = value.as_object() else {
+        let Value::Object(root) = value else {
             return Err(RuleError::internal("凭证表不是 JSON 对象"));
         };
         let mut map = HashMap::new();
-        for (item_id, entry) in root {
+        for (item_id, entry) in &root {
             let Some(obj) = entry.as_object() else {
                 continue;
             };
@@ -219,10 +219,7 @@ impl VoucherTable {
                 },
             );
         }
-        Ok(Self {
-            map,
-            raw: root.clone(),
-        })
+        Ok(Self { map, raw: root })
     }
 
     /// 商店发券不能把解析时缺省的 -1 当作明确的永久期限。
@@ -255,25 +252,6 @@ impl VoucherTable {
     }
 }
 
-pub struct VoucherRng {
-    state: u64,
-}
-
-impl VoucherRng {
-    pub fn new(seed: u64) -> Self {
-        Self {
-            state: seed ^ 0x9E37_79B9_7F4A_7C15,
-        }
-    }
-
-    pub fn below(&mut self, n: usize) -> usize {
-        if n <= 1 {
-            return 0;
-        }
-        (crate::random::next_u64(&mut self.state) % n as u64) as usize
-    }
-}
-
 pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     fnv1a_add(&mut hash, uid.as_bytes());
@@ -281,28 +259,16 @@ pub fn voucher_seed(uid: &str, seq: u64, now: i64, item_id: &str, count: i64) ->
     fnv1a_add(&mut hash, &now.to_le_bytes());
     fnv1a_add(&mut hash, item_id.as_bytes());
     fnv1a_add(&mut hash, &count.to_le_bytes());
-    hash
+    hash ^ 0x9E37_79B9_7F4A_7C15
 }
 
 /// 单次请求的资源上限，不推断游戏经济规则；库存检查发生在分配抽样数组之前。
 const MAX_VOUCHER_BATCH: i64 = 10_000;
 
-fn item_meta(package: &Package, id: &str) -> Option<(String, String)> {
-    let row = package.record(ITEM_TABLE, ITEMS_CONTAINER, id)?;
-    Some((
-        item_type_name(package, id)?,
-        row.str("Name").unwrap_or(id).to_string(),
-    ))
-}
-
 fn real_type(package: &Package, id: &str) -> Option<String> {
     item_type_name(package, id).or_else(|| {
         package
-            .record(
-                CHARACTER_TABLE,
-                CHARS_CONTAINER,
-                id,
-            )
+            .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
             .map(|_| "CHAR".to_string())
     })
 }
@@ -314,7 +280,6 @@ fn in_time(start: i64, end: i64, now: i64) -> bool {
 /// 原生请求的实例 0 对应默认实例；只兼容发奖器确实存在的空键，不回退到 inventory。
 fn stock_instance(
     state: &mut PlayerState,
-    ty: &str,
     id: &str,
     inst: Option<&str>,
     now: i64,
@@ -323,30 +288,35 @@ fn stock_instance(
     if !(1..=MAX_VOUCHER_BATCH).contains(&count) {
         return None;
     }
-    if is_consumable_type(ty) {
-        let mut key = match inst.unwrap_or("") {
-            "" => String::new(),
-            raw if raw.bytes().all(|ch| ch.is_ascii_digit()) => {
-                raw.parse::<i64>().ok()?.to_string()
-            }
-            _ => return None,
-        };
-        if key == "0" && !state.contains(&["consumable", id, "0"]) {
-            key.clear();
-        }
-        let owned = state.get_i64(&["consumable", id, &key, "count"])?;
-        let ts = state.get_i64(&["consumable", id, &key, "ts"]).unwrap_or(-1);
-        if owned < count || (ts > 0 && ts <= now) {
-            return None;
-        }
-        Some(key)
-    } else {
-        let owned = match status_field(ty) {
-            Some(field) => state.get_i64(&["status", field]).unwrap_or(0),
-            None => state.inventory_count(id),
-        };
-        (owned >= count).then(String::new)
+    let mut key = match inst.unwrap_or("") {
+        "" => String::new(),
+        raw if raw.bytes().all(|ch| ch.is_ascii_digit()) => raw.parse::<i64>().ok()?.to_string(),
+        _ => return None,
+    };
+    if key == "0" && !state.contains(&["consumable", id, "0"]) {
+        key.clear();
     }
+    let owned = state.get_i64(&["consumable", id, &key, "count"])?;
+    let ts = state.get_i64(&["consumable", id, &key, "ts"]).unwrap_or(-1);
+    (owned >= count && (ts <= 0 || ts > now)).then_some(key)
+}
+
+fn redeem_voucher<T>(
+    state: &mut PlayerState,
+    id: &str,
+    inst: Option<&str>,
+    now: i64,
+    count: i64,
+    grant: impl FnOnce(&mut PlayerState) -> Result<T, RuleError>,
+) -> Result<Option<T>, RuleError> {
+    let Some(inst) = stock_instance(state, id, inst, now, count) else {
+        return Ok(None);
+    };
+    let mut next = state.fork();
+    Resource::Consumable(id, &inst).debit(&mut next, None, id, count)?;
+    let out = grant(&mut next)?;
+    *state = next;
+    Ok(Some(out))
 }
 
 fn material_pool(package: &Package, voucher_id: &str) -> Vec<VoucherItem> {
@@ -370,6 +340,15 @@ pub fn voucher_info(
     ) {
         return None;
     }
+    pick_info(package, table, id, &ty)
+}
+
+fn pick_info(
+    package: &Package,
+    table: Option<&VoucherTable>,
+    id: &str,
+    ty: &str,
+) -> Option<VoucherInfo> {
     let pool = material_pool(package, id);
     if !pool.is_empty() {
         return Some(VoucherInfo {
@@ -384,7 +363,6 @@ pub fn voucher_info(
     }
     let table = table?;
     let raw = table.raw.get(id)?;
-    raw.get("itemList")?.as_array()?;
     let mut info = table.get(id)?.clone();
     if raw.get("pickNum").and_then(Value::as_i64).unwrap_or(1) <= 0 || info.items.is_empty() {
         return None;
@@ -394,7 +372,7 @@ pub fn voucher_info(
     }
     let mut seen = std::collections::HashSet::new();
     for item in &mut info.items {
-        if item.count <= 0 || !seen.insert(item.id.clone()) {
+        if item.count <= 0 || !seen.insert(item.id.as_str()) {
             return None;
         }
         item.ty = real_type(package, &item.id)?;
@@ -412,62 +390,61 @@ pub fn detail_json(info: &VoucherInfo) -> Value {
     })
 }
 
-fn voucher_detail_object<'a>(info: &'a Value, id: &str) -> Option<&'a Map<String, Value>> {
-    let info = info.as_object()?;
-    if info.get("voucherId")?.as_str()? != id || info.get("pool")?.as_array()?.is_empty() {
-        return None;
-    }
-    Some(info)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GachaKind {
+    Character,
+    Material,
+}
+
+fn voucher_detail<'a>(info: &'a Value, id: &str) -> Option<&'a Value> {
+    (info.get("voucherId")?.as_str()? == id && !info.get("pool")?.as_array()?.is_empty())
+        .then_some(info)
 }
 
 /// 预览允许退回已知内置详情；显式但无效的运营配置不能授权实际抽取。
-fn random_info(
-    package: Option<&Package>,
-    table: Option<&VoucherTable>,
+fn random_info<'a>(
+    package: &Package,
+    table: Option<&'a VoucherTable>,
     id: &str,
-    char_pool: bool,
+    kind: GachaKind,
     preview: bool,
-) -> Option<Value> {
-    let package = package?;
-    let family = if char_pool {
-        "VOUCHER_CGACHA"
-    } else {
-        "VOUCHER_MGACHA"
+) -> Option<&'a Value> {
+    let (family, field) = match kind {
+        GachaKind::Character => ("VOUCHER_CGACHA", "charGacha"),
+        GachaKind::Material => ("VOUCHER_MGACHA", "materialGacha"),
     };
     if item_type_name(package, id).as_deref() != Some(family) {
         return None;
     }
-    let field = if char_pool {
-        "charGacha"
-    } else {
-        "materialGacha"
-    };
     if let Some(configured) = table.and_then(|table| table.raw.get(id)).and_then(|row| row.get(field)) {
-        if let Some(info) = voucher_detail_object(configured, id) {
-            return Some(Value::Object(info.clone()));
+        if let Some(info) = voucher_detail(configured, id) {
+            return Some(info);
         }
         if !preview {
             return None;
         }
     }
-    let builtin = match (char_pool, id) {
-        (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
-        (false, dtnext_rules_core::activity::act38side::FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
-        (false, FIREARM_WORKSHOP_GIFTBOX) => Some(&*FIREARM_WORKSHOP_POOL),
-        (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
-        (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),
-        (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
-        (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
-        (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
-        (false, AMIYA_GIFTBOX) => Some(&*AMIYA_GIFTBOX_POOL),
-        (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
-        (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
-        (false, RHODES_SUPPLY_IX) => Some(&*RHODES_SUPPLY_IX_POOL),
-        (false, RHODES_SUPPLY_X) => Some(&*RHODES_SUPPLY_X_POOL),
-        (false, THANK_YOU_2026_SUPPLY) => Some(&*THANK_YOU_2026_SUPPLY_POOL),
-        _ => None,
-    }?;
-    voucher_detail_object(builtin, id).map(|info| Value::Object(info.clone()))
+    if kind == GachaKind::Character {
+        return None;
+    }
+    let builtin = match id {
+        ARKODC_SUPPLY_PACK => &*ARKODC_SUPPLY_POOL,
+        dtnext_rules_core::activity::act38side::FIREWORK_BUCKET => &*FIREWORK_BUCKET_POOL,
+        FIREARM_WORKSHOP_GIFTBOX => &*FIREARM_WORKSHOP_POOL,
+        TUNING_SUPPLY_PACK => &*TUNING_SUPPLY_POOL,
+        LONE_TRAIL_SUPPLY_PACK => &*LONE_TRAIL_SUPPLY_POOL,
+        SIESTA_SUPPLY_PACK => &*SIESTA_SUPPLY_POOL,
+        REBUILD_SUPPLY_PACK => &*REBUILD_SUPPLY_POOL,
+        URSUS_COMPILATION => &*URSUS_COMPILATION_POOL,
+        AMIYA_GIFTBOX => &*AMIYA_GIFTBOX_POOL,
+        YEAR5_SUPPLY_PACK => &*YEAR5_SUPPLY_POOL,
+        RHODES_SUPPLY_VIII => &*RHODES_SUPPLY_VIII_POOL,
+        RHODES_SUPPLY_IX => &*RHODES_SUPPLY_IX_POOL,
+        RHODES_SUPPLY_X => &*RHODES_SUPPLY_X_POOL,
+        THANK_YOU_2026_SUPPLY => &*THANK_YOU_2026_SUPPLY_POOL,
+        _ => return None,
+    };
+    voucher_detail(builtin, id)
 }
 
 pub fn char_info_json(
@@ -475,7 +452,7 @@ pub fn char_info_json(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    random_info(package, table, id, true, true)
+    random_info(package?, table, id, GachaKind::Character, true).cloned()
 }
 
 pub fn material_info_json_with_table(
@@ -483,7 +460,7 @@ pub fn material_info_json_with_table(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    let mut info = random_info(package, table, id, false, true)?;
+    let mut info = random_info(package?, table, id, GachaKind::Material, true)?.clone();
     if matches!(id, YEAR5_SUPPLY_PACK | RHODES_SUPPLY_VIII) {
         // 官服详情只列候选材料。抽样权重由服务端配置持有。
         for row in info.get_mut("pool")?.as_array_mut()? {
@@ -501,15 +478,10 @@ fn expand_reward(
     depth: usize,
     out: &mut Vec<VoucherItem>,
 ) -> Result<(), RuleError> {
-    if depth > 8 || item.count <= 0 || out.len() >= MAX_VOUCHER_BATCH as usize {
+    if depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize {
         return Err(RuleError::bad_request("凭证奖励配置过大或非法"));
     }
-    let ty =
-        real_type(package, &item.id).ok_or_else(|| RuleError::bad_request("凭证奖励不存在"))?;
-    if ty != item.ty {
-        return Err(RuleError::bad_request("凭证奖励类型不匹配"));
-    }
-    let (container, content_field) = match ty.as_str() {
+    let (container, content_field) = match item.ty.as_str() {
         "UNI_COLLECTION" => ("UniCollectionInfo", "UniqueItem"),
         "ITEM_PACK" => ("ItemPackInfos", "Content"),
         _ => {
@@ -520,7 +492,7 @@ fn expand_reward(
     let pack = package
         .record(ITEM_TABLE, container, &item.id)
         .ok_or_else(|| RuleError::bad_request("凭证奖励包配置缺失"))?;
-    if ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()) {
+    if item.ty == "ITEM_PACK" && pack.str("PackId") != Some(item.id.as_str()) {
         return Err(RuleError::bad_request("凭证奖励包标识不匹配"));
     }
     let list = pack
@@ -564,12 +536,12 @@ fn expand_reward(
     Ok(())
 }
 
-/// 按真实类型发货；CHAR 分段调用公共管道，避免公共管道的每条 8 份上限截断数量。
-fn grant_voucher_rewards(
+/// 凭证已按候选池核对类型与数量。干员分批发放，避免超过单条奖励上限。
+fn grant_voucher_rewards<'a>(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    picks: &[VoucherItem],
+    picks: impl IntoIterator<Item = &'a VoucherItem>,
 ) -> Result<GrantOutcome, RuleError> {
     let mut rewards = Vec::new();
     let mut char_count = 0i64;
@@ -578,16 +550,8 @@ fn grant_voucher_rewards(
     for item in picks {
         expand_reward(package, item, 0, &mut expanded)?;
     }
-    for item in &expanded {
-        if item.count <= 0 {
-            return Err(RuleError::bad_request("凭证奖励数量非法"));
-        }
-        let ty =
-            real_type(package, &item.id).ok_or_else(|| RuleError::bad_request("凭证奖励不存在"))?;
-        if ty != item.ty {
-            return Err(RuleError::bad_request("凭证奖励类型不匹配"));
-        }
-        let total = totals.entry((item.id.clone(), ty)).or_default();
+    for item in expanded {
+        let total = totals.entry((item.id, item.ty)).or_default();
         *total = total
             .checked_add(item.count)
             .ok_or_else(|| RuleError::bad_request("凭证奖励数量溢出"))?;
@@ -607,7 +571,6 @@ fn grant_voucher_rewards(
             ty.as_str(),
             "CHAR"
                 | "CHAR_SKIN"
-                | "UNI_COLLECTION"
                 | "PLAYER_AVATAR"
                 | "HOME_BACKGROUND"
                 | "AP_GAMEPLAY"
@@ -628,7 +591,7 @@ fn grant_voucher_rewards(
             }
             let mut remain = count;
             while remain > 0 {
-                let batch = remain.min(8);
+                let batch = remain.min(MAX_CHAR_GRANTS_PER_BUNDLE);
                 rewards.push(RewardBundle::new(&id, batch, &ty));
                 remain -= batch;
             }
@@ -645,21 +608,20 @@ fn grant_voucher_rewards(
 
 pub fn voucher_gacha_with_items(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     table: Option<&VoucherTable>,
     now: i64,
     item_id: &str,
     inst_id: Option<&str>,
     char_id: &str,
 ) -> Result<Option<GrantOutcome>, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法读取凭证配置"))?;
-    let Some(info) = voucher_info(Some(package), table, item_id) else {
+    if item_type_name(package, item_id).as_deref() != Some("VOUCHER_PICK") {
+        return Ok(None);
+    }
+    let Some(info) = pick_info(package, table, item_id, "VOUCHER_PICK") else {
         return Ok(None);
     };
-    let Some((ty, name)) = item_meta(package, item_id) else {
-        return Ok(None);
-    };
-    if ty != "VOUCHER_PICK" || info.pick_num != 1 || !in_time(info.start_ts, info.end_ts, now) {
+    if info.pick_num != 1 || !in_time(info.start_ts, info.end_ts, now) {
         return Ok(None);
     }
     let Some(pick) = info
@@ -669,28 +631,19 @@ pub fn voucher_gacha_with_items(
     else {
         return Ok(None);
     };
-    let Some(inst) = stock_instance(state, &ty, item_id, inst_id, now, 1) else {
-        return Ok(None);
-    };
-    let mut next = state.fork();
-    Resource::of(&ty, item_id, Some(&inst)).debit(&mut next, Some((package, now)), &name, 1)?;
-    let out = if char_voucher_rules::duplicate_grants_token_only(package, item_id)
-        && pick.ty == "CHAR"
-        && pick.count == 1
-    {
-        let reward = RewardBundle::new(&pick.id, 1, &pick.ty);
-        crate::grant::grant_rewards_with_char_granter(
-            &mut next,
-            package,
-            now,
-            std::slice::from_ref(&reward),
-            crate::char_grant::grant_verified_voucher_char,
-        )?
-    } else {
-        grant_voucher_rewards(&mut next, package, now, std::slice::from_ref(pick))?
-    };
-    *state = next;
-    Ok(Some(out))
+    redeem_voucher(state, item_id, inst_id, now, 1, |next| {
+        if pick.count == 1 && char_voucher_rules::duplicate_grants_token_only(package, item_id) {
+            crate::grant::grant_rewards_with_char_granter(
+                next,
+                package,
+                now,
+                &[RewardBundle::new(&pick.id, 1, &pick.ty)],
+                crate::char_grant::grant_verified_voucher_char,
+            )
+        } else {
+            grant_voucher_rewards(next, package, now, std::iter::once(pick))
+        }
+    })
 }
 
 struct WeightedPool {
@@ -701,17 +654,16 @@ struct WeightedPool {
 /// 没有权重的真实抓包可展示详情，但不能据此推导随机概率。
 fn weighted_pool(
     package: &Package,
-    info: &Value,
-    char_pool: bool,
+    table: Option<&VoucherTable>,
+    id: &str,
+    kind: GachaKind,
     now: i64,
 ) -> Option<WeightedPool> {
-    if info.get("pickNum")?.as_i64()? != 1
-        || !in_time(
-            info.get("startTime").and_then(Value::as_i64).unwrap_or(-1),
-            info.get("endTime").and_then(Value::as_i64).unwrap_or(-1),
-            now,
-        )
-    {
+    let info = random_info(package, table, id, kind, false)?;
+    let char_pool = kind == GachaKind::Character;
+    let start = info.get("startTime").and_then(Value::as_i64).unwrap_or(-1);
+    let end = info.get("endTime").and_then(Value::as_i64).unwrap_or(-1);
+    if info.get("pickNum")?.as_i64()? != 1 || !in_time(start, end, now) {
         return None;
     }
     if char_pool {
@@ -768,152 +720,51 @@ fn weighted_pool(
             total,
         ));
     }
-    (!items.is_empty() && total > 0).then_some(WeightedPool { items, total })
+    Some(WeightedPool { items, total })
 }
 
-fn pick_weighted(pool: &WeightedPool, rng: &mut VoucherRng) -> VoucherItem {
-    let value = crate::random::next_u64(&mut rng.state) % pool.total;
-    pool.items
-        .iter()
-        .find(|(_, end)| value < *end)
-        .expect("validated weighted pool")
-        .0
-        .clone()
+impl WeightedPool {
+    fn draw(&self, seed: &mut u64) -> &VoucherItem {
+        let value = crate::random::next_u64(seed) % self.total;
+        let index = self.items.partition_point(|(_, end)| *end <= value);
+        &self.items[index].0
+    }
 }
 
-pub fn prepare_material_voucher_with_table(
+pub fn use_material_voucher(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     table: Option<&VoucherTable>,
     now: i64,
     id: &str,
     inst: Option<&str>,
     count: i64,
-    rng: &mut VoucherRng,
-) -> Result<Option<Vec<VoucherItem>>, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法读取凭证配置"))?;
-    if !(1..=MAX_VOUCHER_BATCH).contains(&count)
-        || item_type_name(package, id).as_deref() != Some("VOUCHER_MGACHA")
-    {
-        return Ok(None);
-    }
-    if stock_instance(state, "VOUCHER_MGACHA", id, inst, now, count).is_none() {
-        return Ok(None);
-    }
-    let Some(info) = random_info(Some(package), table, id, false, false) else {
-        return Ok(None);
-    };
-    let Some(pool) = weighted_pool(package, &info, false, now) else {
-        return Ok(None);
-    };
-    Ok(Some(
-        (0..count).map(|_| pick_weighted(&pool, rng)).collect(),
-    ))
-}
-
-pub fn apply_material_voucher_with_table(
-    state: &mut PlayerState,
-    package: &Package,
-    table: Option<&VoucherTable>,
-    now: i64,
-    id: &str,
-    inst: Option<&str>,
-    picks: &[VoucherItem],
+    mut seed: u64,
 ) -> Result<Option<GrantOutcome>, RuleError> {
-    if picks.is_empty() || picks.len() > MAX_VOUCHER_BATCH as usize {
-        return Ok(None);
-    }
-    let Some((ty, name)) = item_meta(package, id) else {
+    let Some(pool) = weighted_pool(package, table, id, GachaKind::Material, now) else {
         return Ok(None);
     };
-    if ty != "VOUCHER_MGACHA" {
-        return Ok(None);
-    }
-    let Some(info) = random_info(Some(package), table, id, false, false) else {
-        return Ok(None);
-    };
-    let Some(pool) = weighted_pool(package, &info, false, now) else {
-        return Ok(None);
-    };
-    if picks
-        .iter()
-        .any(|pick| !pool.items.iter().any(|(allowed, _)| pick == allowed))
-    {
-        return Ok(None);
-    }
-    let count = picks.len() as i64;
-    let Some(inst) = stock_instance(state, &ty, id, inst, now, count) else {
-        return Ok(None);
-    };
-    let mut next = state.fork();
-    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, count)?;
-    let out = grant_voucher_rewards(&mut next, package, now, picks)?;
-    *state = next;
-    Ok(Some(out))
+    redeem_voucher(state, id, inst, now, count, |next| {
+        let picks = (0..count).map(|_| pool.draw(&mut seed));
+        grant_voucher_rewards(next, package, now, picks)
+    })
 }
 
-pub fn plan_char_voucher(
-    package: Option<&Package>,
-    table: Option<&VoucherTable>,
-    id: &str,
-    rng: &mut VoucherRng,
-) -> Result<Option<VoucherItem>, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取凭证配置"));
-    };
-    let Some(info) = random_info(Some(package), table, id, true, false) else {
-        return Ok(None);
-    };
-    // 此入口没有业务时间，真实时效在 apply 强校验；这里只校验配置/权重。
-    let Some(pool) = weighted_pool(
-        package,
-        &info,
-        true,
-        info.get("startTime")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-            .max(0),
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some(pick_weighted(&pool, rng)))
-}
-
-pub fn apply_char_voucher_with_table(
+pub fn use_char_voucher(
     state: &mut PlayerState,
     package: &Package,
     table: Option<&VoucherTable>,
     now: i64,
     id: &str,
     inst: Option<&str>,
-    picked: &VoucherItem,
+    mut seed: u64,
 ) -> Result<Option<CharGetOutcome>, RuleError> {
-    if picked.ty != "CHAR" || picked.count != 1 || real_type(package, &picked.id).as_deref() != Some("CHAR") {
-        return Ok(None);
-    }
-    let Some((ty, name)) = item_meta(package, id) else {
+    let Some(pool) = weighted_pool(package, table, id, GachaKind::Character, now) else {
         return Ok(None);
     };
-    if ty != "VOUCHER_CGACHA" {
-        return Ok(None);
-    }
-    let Some(info) = random_info(Some(package), table, id, true, false) else {
-        return Ok(None);
-    };
-    let Some(pool) = weighted_pool(package, &info, true, now) else {
-        return Ok(None);
-    };
-    if !pool.items.iter().any(|(allowed, _)| allowed == picked) {
-        return Ok(None);
-    }
-    let Some(inst) = stock_instance(state, &ty, id, inst, now, 1) else {
-        return Ok(None);
-    };
-    let mut next = state.fork();
-    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, 1)?;
-    let out = grant_char(&mut next, package, now, &picked.id, "NORMAL")?;
-    *state = next;
-    Ok(Some(out))
+    redeem_voucher(state, id, inst, now, 1, |next| {
+        grant_char(next, package, now, &pool.draw(&mut seed).id, "NORMAL")
+    })
 }
 
 fn parse_choices(choices: &Value) -> Option<BTreeMap<String, i64>> {
@@ -937,7 +788,7 @@ fn parse_choices(choices: &Value) -> Option<BTreeMap<String, i64>> {
 /// choices.count 是实发量；按每次产出的池条目 count 折算选择次数，重复 id 聚合校验。
 pub fn use_option_voucher_with_items(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     table: Option<&VoucherTable>,
     now: i64,
     id: &str,
@@ -945,7 +796,6 @@ pub fn use_option_voucher_with_items(
     voucher_count: Option<i64>,
     choices: &Value,
 ) -> Result<Option<GrantOutcome>, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法读取凭证配置"))?;
     let consume = voucher_count.unwrap_or(1);
     if !(1..=MAX_VOUCHER_BATCH).contains(&consume) {
         return Ok(None);
@@ -953,19 +803,16 @@ pub fn use_option_voucher_with_items(
     let Some(choices) = parse_choices(choices) else {
         return Ok(None);
     };
-    let Some(info) = voucher_info(Some(package), table, id) else {
+    let Some(ty) = item_type_name(package, id) else {
+        return Ok(None);
+    };
+    if !matches!(ty.as_str(), "OPTIONAL_VOUCHER_PICK" | "MATERIAL_ISSUE_VOUCHER") {
+        return Ok(None);
+    }
+    let Some(info) = pick_info(package, table, id, &ty) else {
         return Ok(None);
     };
     if !in_time(info.start_ts, info.end_ts, now) {
-        return Ok(None);
-    }
-    let Some((ty, name)) = item_meta(package, id) else {
-        return Ok(None);
-    };
-    if !matches!(
-        ty.as_str(),
-        "OPTIONAL_VOUCHER_PICK" | "MATERIAL_ISSUE_VOUCHER"
-    ) {
         return Ok(None);
     }
     let Some(required) = info
@@ -981,7 +828,7 @@ pub fn use_option_voucher_with_items(
         let Some(pool) = info.items.iter().find(|item| item.id == choice) else {
             return Ok(None);
         };
-        if pool.count <= 0 || count % pool.count != 0 {
+        if count % pool.count != 0 {
             return Ok(None);
         }
         let picks = count / pool.count;
@@ -1010,24 +857,18 @@ pub fn use_option_voucher_with_items(
     if actual != required {
         return Ok(None);
     }
-    let Some(inst) = stock_instance(state, &ty, id, inst, now, consume) else {
-        return Ok(None);
-    };
-    let mut next = state.fork();
-    Resource::of(&ty, id, Some(&inst)).debit(&mut next, Some((package, now)), &name, consume)?;
-    let out = grant_voucher_rewards(&mut next, package, now, &rewards)?;
-    *state = next;
-    Ok(Some(out))
+    redeem_voucher(state, id, inst, now, consume, |next| {
+        grant_voucher_rewards(next, package, now, &rewards)
+    })
 }
 
 pub fn use_full_potential(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     now: i64,
     item_id: &str,
     char_inst_id: Option<i64>,
 ) -> Result<bool, RuleError> {
-    let package = package.ok_or_else(|| RuleError::internal("内容包缺失，无法读取凭证配置"))?;
     let Some(inst) = full_potential_target(state, Some(package), item_id, char_inst_id) else {
         return Ok(false);
     };

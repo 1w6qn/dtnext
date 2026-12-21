@@ -12,6 +12,8 @@ mod play;
 use play::*;
 
 const STATE: &[&str] = &["dnExt", "arkhub", "dex"];
+const CAPTURE_GUIDE: &[&str] = &["dnExt", "arkhub", "guideFlags", "capture_catch_guide_02"];
+const INTRO_GUIDE: &[&str] = &["dnExt", "arkhub", "guideFlags", "capture_catch_guide_01"];
 const OK: u32 = 100;
 const GOLD_ID: i64 = 5001;
 const SCAN_REWARD: i64 = 15;
@@ -49,6 +51,28 @@ struct Dex {
     squads: Vec<Squad>,
     glimmer_unlocked: bool,
     protected_unlocked: bool,
+}
+
+impl Dex {
+    fn next_capture_id(&mut self) -> Result<u64, RuleError> {
+        let id = INSTANCE_BASE
+            .checked_add(self.sequence)
+            .filter(|&id| id <= MAX_JSON_ID)
+            .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
+        self.sequence += 1;
+        Ok(id)
+    }
+
+    fn collect_creature(&mut self, creature: Creature, species: Species) {
+        self.collection
+            .entry(species.template_id)
+            .and_modify(|entry| {
+                entry.active |= species.active;
+                entry.personas.insert(creature.persona);
+            })
+            .or_insert(species);
+        self.creatures.insert(creature.unique_id, creature);
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -146,33 +170,6 @@ pub(super) fn execute(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    match action {
-        "profileDex"
-        | "getCaptureInfo"
-        | "prepareCapture"
-        | "prepareGuideCapture"
-        | "startCapture"
-        | "endCapture"
-        | "getShopInfo"
-        | "buyItem"
-        | "useItem"
-        | "claimDailySupply"
-        | "claimGuideReward"
-        | "deleteCreature"
-        | "setCreatureLike"
-        | "setFollowingCreature"
-        | "setCreatureSquad"
-        | "joinDuel"
-        | "settleMultiplayerDuel"
-        | "settleDuel"
-        | "cancelDuel"
-        | "presetCreatureExchange" => {}
-        _ => {
-            return Err(RuleError::bad_request(format!(
-                "Unknown ArkDex action: {action}"
-            )))
-        }
-    }
     if !args.is_object() && !args.is_null() {
         return Err(RuleError::bad_request("ArkDex arguments must be an object"));
     }
@@ -180,17 +177,15 @@ pub(super) fn execute(
     let mut dex = load_dex(saved.as_ref())?;
     let content = || Content::load(package);
     let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    let nickname = state.get_str(&["status", "nickName"]).unwrap_or_default();
     let result = match action {
         "profileDex" => return Ok(profile(&dex)),
-        "getCaptureInfo" => {
-            if args.get("pheromone").is_some() {
-                return Ok(pheromone_info(&dex, &content()?, now, args)?);
-            }
-            return Ok(capture_info(&dex, args)?);
+        "getCaptureInfo" if args.get("pheromone").is_some() => {
+            return pheromone_info(&dex, &content()?, now, args);
         }
+        "getCaptureInfo" => return capture_info(&dex, args),
         "getShopInfo" => return shop_info(&dex, &content()?, now),
         "joinDuel" => {
+            let nickname = state.get_str(&["status", "nickName"]).unwrap_or_default();
             let mut result = join_duel(&mut dex, &content()?, now, args, &uid, &nickname)?;
             if result["code"] == OK {
                 let player = &mut result["players"][0];
@@ -238,13 +233,12 @@ pub(super) fn execute(
             json!({"code": OK})
         }
         "presetCreatureExchange" => preset_exchange(&mut dex, &content()?, now, args)?,
-        "prepareCapture" => prepare_capture(&mut dex, &content()?, now, args, &uid, false)?,
-        "prepareGuideCapture" => {
-            let flag = ["dnExt", "arkhub", "guideFlags", "capture_catch_guide_02"];
-            if args["mapId"] != -820616879 || state.get_i64(&flag).unwrap_or_default() != 0 {
+        "prepareCapture" | "prepareGuideCapture" => {
+            let guide = action == "prepareGuideCapture";
+            if guide && (args["mapId"] != -820616879 || state.get_i64(CAPTURE_GUIDE).unwrap_or_default() != 0) {
                 return Err(RuleError::bad_request("奇象捕捉引导未开放"));
             }
-            prepare_capture(&mut dex, &content()?, now, args, &uid, true)?
+            prepare_capture(&mut dex, &content()?, now, args, &uid, guide)?
         }
         "startCapture" => start_capture(&mut dex, &content()?, now, args, &uid)?,
         "endCapture" => {
@@ -253,12 +247,11 @@ pub(super) fn execute(
                 .as_ref()
                 .is_some_and(|encounter| encounter.guide);
             let mut result = end_capture(&mut dex, &content()?, now, args, &uid)?;
-            let path = ["dnExt", "arkhub", "guideFlags", "capture_catch_guide_02"];
             if capture_guide
                 && result["settleInfo"]["isSuccess"] == true
-                && state.get_i64(&path).unwrap_or_default() == 0
+                && state.get_i64(CAPTURE_GUIDE).unwrap_or_default() == 0
             {
-                state.set_i64(&path, 1)?;
+                state.set_i64(CAPTURE_GUIDE, 1)?;
                 result["captureGuide"] = json!(1);
             }
             result
@@ -267,11 +260,9 @@ pub(super) fn execute(
         "useItem" => use_item(&mut dex, &content()?, now, args, &uid)?,
         "claimDailySupply" => daily_supply(&mut dex, &content()?, now)?,
         "claimGuideReward" => {
-            let (reward, flag, flag_value) = match args["rewardId"].as_str() {
-                Some("reward_guide_01") => ("reward_guide_01", "capture_catch_guide_02", 2),
-                Some("reward_guide_02") if now >= super::PHASE_TWO => {
-                    ("reward_guide_02", "capture_update_guide", 1)
-                }
+            let reward = match args["rewardId"].as_str() {
+                Some("reward_guide_01") => "reward_guide_01",
+                Some("reward_guide_02") if now >= super::PHASE_TWO => "reward_guide_02",
                 _ => return Err(RuleError::bad_request("奇象巡展引导奖励未开放")),
             };
             let claimed = ["dnExt", "arkhub", "claimedRewards", reward];
@@ -280,22 +271,21 @@ pub(super) fn execute(
                     json!({"code": OK, "coin": dex.coin, "claimed": false, "itemChanges": []}),
                 );
             }
-            let path = ["dnExt", "arkhub", "guideFlags", flag];
-            let introduction = ["dnExt", "arkhub", "guideFlags", "capture_catch_guide_01"];
-            let capture = ["dnExt", "arkhub", "guideFlags", "capture_catch_guide_02"];
-            let capture_status = state.get_i64(&capture).unwrap_or_default();
-            if (reward == "reward_guide_01" && capture_status == 0)
-                || (reward == "reward_guide_02"
-                    && (capture_status == 0
-                        || state.get_i64(&introduction).unwrap_or_default() == 0))
+            let introduction = state.get_i64(INTRO_GUIDE).unwrap_or_default();
+            if state.get_i64(CAPTURE_GUIDE).unwrap_or_default() == 0
+                || (reward == "reward_guide_02" && introduction == 0)
             {
                 return Err(RuleError::bad_request("奇象巡展引导尚未完成"));
             }
             let (rewards, item_changes) = content()?.grant_configured_reward(&mut dex, reward)?;
             state.set_value(&claimed, json!(true))?;
-            state.set_i64(&path, flag_value)?;
-            if reward == "reward_guide_01" && state.get_i64(&introduction) == Some(1) {
-                state.set_i64(&introduction, 2)?;
+            if reward == "reward_guide_01" {
+                state.set_i64(CAPTURE_GUIDE, 2)?;
+                if introduction == 1 {
+                    state.set_i64(INTRO_GUIDE, 2)?;
+                }
+            } else {
+                state.set_i64(&["dnExt", "arkhub", "guideFlags", "capture_update_guide"], 1)?;
             }
             json!({"code": OK, "coin": dex.coin, "claimed": true, "itemChanges": item_changes, "rewards": rewards})
         }
@@ -303,7 +293,7 @@ pub(super) fn execute(
         "setCreatureLike" => set_like(&mut dex, args)?,
         "setFollowingCreature" => set_following(&mut dex, args)?,
         "setCreatureSquad" => set_squads(&mut dex, &content()?, args)?,
-        _ => unreachable!(),
+        _ => return Err(RuleError::bad_request(format!("Unknown ArkDex action: {action}"))),
     };
     save_dex(state, dex, saved.as_ref())?;
     Ok(result)
@@ -419,15 +409,8 @@ pub fn apply_exchange(
     creature.source_uid = super::text(args, "sourceUid")?.to_owned();
     creature.liked = false;
     species.personas = BTreeSet::from([creature.persona]);
-    dex.collection
-        .entry(creature.template_id)
-        .and_modify(|existing| {
-            existing.active |= species.active;
-            existing.personas.insert(creature.persona);
-        })
-        .or_insert(species);
-    dex.creatures.insert(creature.unique_id, creature.clone());
     change["alteredCreatures"] = json!([creature]);
+    dex.collect_creature(creature, species);
     change["trade"] = json!(dex.trade);
     save_dex(state, dex, saved.as_ref())?;
     if let Some(package) = package {
@@ -446,8 +429,9 @@ pub(super) struct Content<'a> {
 impl<'a> Content<'a> {
     pub(super) fn load(package: Option<&'a Package>) -> Result<Self, RuleError> {
         let load = || {
-            let root = package?.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
-            let activity = super::configuration(package?)?;
+            let package = package?;
+            let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
+            let activity = super::configuration(package)?;
             Some(Self {
                 activity,
                 module: activity.table("ModuleData")?.table("ArkdexModule")?,
@@ -520,51 +504,44 @@ impl<'a> Content<'a> {
         dex: &mut Dex,
         reward: &str,
     ) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
-        let row = string_entry(self.activity, "RewardDataDict", reward)
-            .and_then(|entry| entry.table("Value"))
+        let row = self.activity.dict_record("RewardDataDict", reward)
             .ok_or_else(|| RuleError::internal(format!("缺少奇象巡展奖励 {reward}")))?;
         let mut rewards = Vec::new();
         let mut changes = Vec::new();
         for item in row.records("ItemList") {
-            let item_type = item.i64("ItemType").unwrap_or_default();
+            let item_type = item.i64("ItemType")
+                .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励缺少物品类型 {reward}")))?;
             let count = item
                 .i64("Count")
                 .filter(|&count| count > 0)
                 .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励数量无效 {reward}")))?;
             let definition = item
                 .str("ItemId")
-                .and_then(|id| string_entry(self.items, "ItemData", id))
-                .and_then(|entry| entry.table("Value"))
+                .and_then(|id| self.items.dict_record("ItemData", id))
                 .filter(|row| row.i64("ItemType") == Some(item_type))
                 .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励物品无效 {reward}")))?;
-            let id = definition.i64("ItemNumId").unwrap_or_default();
+            let id = definition.i64("ItemNumId")
+                .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励缺少物品编号 {reward}")))?;
             let limit = definition
                 .i64("StackLimit")
                 .filter(|&limit| limit > 0)
                 .ok_or_else(|| RuleError::internal(format!("奇象巡展奖励上限无效 {id}")))?;
-            let granted = match item_type {
-                2 if id == GOLD_ID => {
-                    let old = dex.coin;
-                    dex.coin = old.max(old.saturating_add(count).min(limit));
-                    dex.coin - old
-                }
-                3 if id > 0 => {
-                    let current = dex.items.entry(id).or_default();
-                    let old = *current;
-                    *current = old.max(old.saturating_add(count).min(limit));
-                    if *current > old {
-                        changes.push(json!({"itemId": id, "count": *current}));
-                    }
-                    *current - old
-                }
+            let current = match item_type {
+                2 if id == GOLD_ID => &mut dex.coin,
+                3 if id > 0 => dex.items.entry(id).or_default(),
                 _ => {
                     return Err(RuleError::internal(format!(
                         "奇象巡展奖励类型无效 {reward}"
                     )))
                 }
             };
-            if granted > 0 {
-                rewards.push(json!({"id": id, "count": granted}));
+            let old = *current;
+            *current = old.max(old.saturating_add(count).min(limit));
+            if *current > old {
+                if item_type == 3 {
+                    changes.push(json!({"itemId": id, "count": *current}));
+                }
+                rewards.push(json!({"id": id, "count": *current - old}));
             }
         }
         Ok((rewards, changes))
@@ -764,10 +741,7 @@ fn requested_pheromone(dex: &Dex, now: i64, args: &Value) -> Result<Option<Phero
     {
         return Err(RuleError::bad_request("奇象信息素目标与场景不匹配"));
     }
-    if pheromone.expires_at <= now {
-        return Ok(None);
-    }
-    if dex.scanned_pheromones.contains_key(&pheromone.id) {
+    if pheromone.expires_at <= now || dex.scanned_pheromones.contains_key(&pheromone.id) {
         return Ok(None);
     }
     Ok(Some(pheromone))
@@ -903,13 +877,8 @@ fn create_encounter(
             .filter(|bit| allowed & bit != 0)
             .collect();
         let persona = choices[random_index(&mut rng, choices.len())];
-        let unique_id = INSTANCE_BASE
-            .checked_add(dex.sequence)
-            .filter(|&id| id <= MAX_JSON_ID)
-            .ok_or_else(|| RuleError::internal("ArkDex creature ID space exhausted"))?;
-        dex.sequence += 1;
         encounters.push(Creature {
-            unique_id,
+            unique_id: dex.next_capture_id()?,
             template_id,
             persona,
             rarity,
@@ -1087,11 +1056,6 @@ fn start_pheromone_capture(
         .ok_or_else(|| RuleError::internal("信息素奇象生物缺少内容包定义"))?;
     let persona = pheromone.persona;
     let rarity = row.i64("Rarity").unwrap_or_default();
-    let unique_id = INSTANCE_BASE
-        .checked_add(dex.sequence)
-        .filter(|&id| id <= MAX_JSON_ID)
-        .ok_or_else(|| RuleError::internal("奇象编号耗尽"))?;
-    dex.sequence += 1;
     Ok(Encounter {
         map_id: pheromone.map_id,
         area_id: None,
@@ -1100,7 +1064,7 @@ fn start_pheromone_capture(
         capture_type: CAPTURE_PHEROMONE,
         battle_id: None,
         creatures: vec![Creature {
-            unique_id,
+            unique_id: dex.next_capture_id()?,
             template_id,
             persona,
             rarity,
@@ -1215,14 +1179,7 @@ fn end_capture(
     let mut creatures = Vec::with_capacity(selected.len());
     for (creature, species) in selected {
         creatures.push(brief(&creature));
-        dex.collection
-            .entry(species.template_id)
-            .and_modify(|entry| {
-                entry.active |= species.active;
-                entry.personas.insert(creature.persona);
-            })
-            .or_insert(species);
-        dex.creatures.insert(creature.unique_id, creature);
+        dex.collect_creature(creature, species);
     }
     dex.encounter = None;
     Ok(

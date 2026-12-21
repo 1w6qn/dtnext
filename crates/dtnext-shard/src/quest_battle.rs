@@ -1,4 +1,5 @@
 use super::*;
+use crate::activities::push;
 use dtnext_rules::battle::continuous;
 use dtnext_rules::StandardBattleFinishOutcome;
 use serde_json::Value;
@@ -88,11 +89,9 @@ impl ShardWorker {
             )?);
         }
         dtnext_rules::battle::journey::record_finish(&mut prepared, now, pending.as_ref(), &outcome)?;
-        let mut push = Self::quest_finish_push(act24_id, &mut outcome, &mut activities, activity_notices)?;
+        let mut messages = Self::quest_finish_messages(act24_id, &mut outcome, &mut activities, activity_notices);
         let continued = match (round, package) {
             (Some(round), Some(package)) if outcome.applied => {
-                let mut notices: Vec<Value> = push.as_deref()
-                    .map(serde_json::from_slice).transpose()?.unwrap_or_default();
                 let receipt = continuous::advance(
                     round,
                     &mut prepared,
@@ -100,14 +99,14 @@ impl ShardWorker {
                     now,
                     &mut outcome,
                     next_battle_id.as_deref().unwrap_or(""),
-                    &mut notices,
+                    &mut messages,
                 )?;
-                push = crate::activities::push::append_encoded(None, notices)?;
                 continuous::remember_delta(&mut prepared)?;
                 Some(receipt)
             }
             _ => None,
         };
+        let push = push::encode(messages)?;
         let reply = reply::FinishReply::prepare(&entry, continued, &outcome)?;
         if let Some(key) = receipt_key.filter(|_| outcome.applied && !was_continuous) {
             entry.remember_receipt(&mut prepared, &reply, &key)?;

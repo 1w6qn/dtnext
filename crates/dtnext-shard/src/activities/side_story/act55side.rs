@@ -1,7 +1,7 @@
 use dtnext_rules::act55side::{self, Unlocks};
 use serde_json::{Value, json};
 
-use crate::{ShardError, ShardResult, ShardWorker, persist, response};
+use crate::{ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
     pub(crate) fn settle_newspaper(
@@ -22,7 +22,7 @@ impl ShardWorker {
                 cards,
             )?;
             let rewards = serde_json::to_vec(&settlement.rewards)?;
-            let push = with_unlock_push(None, &settlement.unlocks)?;
+            let push = crate::activities::push::encode(unlock_messages(&settlement.unlocks))?;
             let delta = player.take_delta_part();
             Ok(response::act55side_settle_game_body(
                 &rewards,
@@ -36,27 +36,11 @@ impl ShardWorker {
     }
 }
 
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    unlocks: &Unlocks,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    if !unlocks.outer && unlocks.papers.is_empty() {
-        return Ok(push);
-    }
-    let mut messages = Vec::new();
-    append_unlock_messages(&mut messages, unlocks);
-    crate::activities::push::append_encoded(push, messages)
-}
-
-pub(crate) fn append_unlock_messages(messages: &mut Vec<Value>, unlocks: &Unlocks) {
-    let act_id = &unlocks.activity_id;
-    if unlocks.outer {
-        messages.push(json!({"path":"act55sideOuterOpen","payload":{"actId":act_id}}));
-    }
-    for paper in &unlocks.papers {
-        messages.push(json!({
-            "path": "act55sideUnlockNewspaper",
-            "payload": {"actId": act_id, "newspaperId": paper}
-        }));
-    }
+pub(crate) fn unlock_messages(unlocks: &Unlocks) -> impl Iterator<Item = Value> + '_ {
+    let id = &unlocks.activity_id;
+    let open = unlocks.outer.then(|| json!({"path": "act55sideOuterOpen", "payload": {"actId": id}}));
+    open.into_iter().chain(unlocks.papers.iter().map(move |paper| json!({
+        "path": "act55sideUnlockNewspaper",
+        "payload": {"actId": id, "newspaperId": paper},
+    })))
 }

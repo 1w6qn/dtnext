@@ -267,7 +267,7 @@ impl ShardWorker {
             "items": outcome.items, "checkInItems": outcome.check_in_items,
         }))?;
         let good_id = serde_json::to_vec(&outcome.good_id)?;
-        let push = crate::activities::push::append_encoded(None, outcome.subscription_notice())?;
+        let push = crate::activities::push::encode(outcome.subscription_notice())?;
         Ok(ShardReply::plain(response::pay_confirm_order_body(
             outcome.result,
             &good_id,

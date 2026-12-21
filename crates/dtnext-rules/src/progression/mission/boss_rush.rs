@@ -364,30 +364,6 @@ fn wave_participation(stats: &Value, wave_count: i64, all_waves: bool) -> i64 {
         .count() as i64
 }
 
-pub(super) fn confirm(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    id: &str,
-    claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(out);
-    };
-    let mut one = [String::new()];
-    let mut seen = HashSet::new();
-    for id in activity_claim_ids(id, claim, &group, &mut one)
-        .iter()
-        .filter(|id| seen.insert(*id))
-    {
-        if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
-            confirm_mission(state, pkg, now, meta, &group, &mut out)?;
-        }
-    }
-    Ok(out)
-}
-
 pub(super) fn confirm_mission(
     state: &mut PlayerState,
     pkg: &Package,
@@ -407,23 +383,12 @@ pub(super) fn confirm_mission(
         return Ok(());
     }
     out.changed |= update_mission(state, pkg, meta, None, &[], &[])?;
-    if !claimable_progress(state, pkg, meta)
-    {
+    if !claimable_progress(state, pkg, meta) {
         return Ok(());
     }
     for reward in &meta.rewards {
         season.add_mission_points(state, &reward.id, reward.count)?;
-        merge_items(
-            &mut out.items,
-            vec![GrantedItem {
-                id: reward.id.clone(),
-                count: reward.count,
-                ty: reward.item_type.clone(),
-            }],
-        );
-        out.reward_items.push(json!({
-            "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": null
-        }));
+        rewards::record_item(&mut out.items, &mut out.reward_items, reward);
     }
     for relic in season.relics()
         .filter(|row| row.str("RelicTaskId") == Some(meta.id.as_str()))

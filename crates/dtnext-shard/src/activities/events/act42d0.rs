@@ -68,7 +68,7 @@ impl ShardWorker {
                         &battle_data,
                     )?;
                     let stage_id = to_vec(&out.stage_id)?;
-                    let push = push::append_encoded(None, out.push)?;
+                    let push = push::encode(out.push)?;
                     let delta = player.take_delta_part();
                     if challenge {
                         response::act42d0_challenge_finish_body(
@@ -117,7 +117,7 @@ impl ShardWorker {
                 Act42D0Command::Claim { milestones } => {
                     let out = act42d0::claim(state, package, now, activity_id, &milestones)?;
                     let items = to_vec(&out.items)?;
-                    let push = push::append_encoded(None, push::medal_finish(&out.medals))?;
+                    let push = push::encode(push::medal_finish(&out.medals))?;
                     response::act42d0_recv_milestone_body(
                         &items,
                         push.as_deref(),

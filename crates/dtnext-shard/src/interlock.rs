@@ -133,9 +133,9 @@ fn finish_reply(
     final_trial: bool,
 ) -> Result<Vec<u8>, ShardError> {
     let fields = crate::combat::FinishFields::encode(&outcome)?;
-    let push = push::append_encoded(
-        ShardWorker::equipment_mission_push(&outcome.equip_missions),
-        push::medal_finish(&outcome.medals),
+    let push = push::encode(
+        push::equipment_mission(&outcome.equip_missions).into_iter()
+            .chain(push::medal_finish(&outcome.medals)),
     )?;
     let delta = player.take_delta_part();
     if final_trial {

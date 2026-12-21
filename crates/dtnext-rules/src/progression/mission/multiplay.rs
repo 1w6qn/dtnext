@@ -13,11 +13,8 @@ pub(super) fn claim(
     }
     let (group, missions) = activity_missions(pkg, ID)
         .ok_or_else(|| RuleError::internal("罗德岛防御协议缺少活动任务配置"))?;
-    let mut one = [String::new()];
-    for id in activity_claim_ids(ID, request, &group, &mut one) {
-        if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            claim_one(state, pkg, now, meta, &group, &mut out)?;
-        }
+    for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
+        claim_one(state, pkg, now, meta, &group, &mut out)?;
     }
     Ok(out)
 }

@@ -56,7 +56,7 @@ impl ShardWorker {
                             "payload": {"domainId": trap.domain_id, "trapId": trap.id, "isFirst": trap.is_first},
                         })
                     });
-                    let push = push::append_encoded(None, trap_push.chain(push::medal_finish(&finish.medals)))?;
+                    let push = push::encode(trap_push.chain(push::medal_finish(&finish.medals)))?;
                     response::activity_football_battle_finish_body(
                         0,
                         0,

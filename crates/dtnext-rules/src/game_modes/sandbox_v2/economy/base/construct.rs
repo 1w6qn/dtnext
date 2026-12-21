@@ -10,11 +10,7 @@ const FULL_HP: i64 = 10_000;
 
 pub(in crate::game_modes::sandbox_v2) fn construct(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let id = string(req, "nodeId")?;
-    let world = if ctx.save["status"]["isRift"].as_bool() == Some(true) {
-        "rift"
-    } else {
-        "main"
-    };
+    let world = ctx.active_dungeon();
     let kind = ctx.node_type(&ctx.save[world]["map"]["node"][id])
         .context("unknown sandbox V2 construction node")?
         .to_owned();
@@ -115,12 +111,11 @@ fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: &str) {
 
 fn execute(ctx: &mut Context<'_>, stage: &mut Value, op: &Value, home: bool) -> Result<()> {
     let action = number(&op["type"]);
-    if action == 5 {
-        repair_all(ctx, stage, home)?;
-        return Ok(());
-    }
-    if action == 6 {
-        return Ok(()); // The final room assignments describe the animals moved by these operations.
+    match action {
+        5 => return repair_all(ctx, stage, home),
+        // 牲畜调动以 catchedAnimals 中的最终分配为准。
+        6 => return Ok(()),
+        _ => {}
     }
     let position = coordinates(&op["pos"]).context("missing sandbox V2 building coordinates")?;
     let position = json!(position);
@@ -239,22 +234,14 @@ fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> i64 {
     let base = &ctx.data["gameConst"];
     if base["baseTrapId"].as_str() == Some(id) || base["portableTrapId"].as_str() == Some(id) {
         let level = number(&ctx.save["base"]["baseLv"]);
-        let row =
-            values(&ctx.data["baseUpdate"]).find(|row| row["baseLevel"].as_i64() == Some(level));
-        let field = if home {
-            "repairCost"
+        let (field, default_cost) = if home {
+            ("repairCost", "baseRepairCost")
         } else {
-            "portableRepairCost"
+            ("portableRepairCost", "portRepairCost")
         };
-        return row.and_then(|row| row[field].as_i64()).unwrap_or_else(|| {
-            number(
-                &config[if home {
-                    "baseRepairCost"
-                } else {
-                    "portRepairCost"
-                }],
-            )
-        });
+        return super::level_config(ctx.data, level)
+            .and_then(|row| row[field].as_i64())
+            .unwrap_or_else(|| number(&config[default_cost]));
     }
     number(&ctx.data["craftItemData"][id]["repairCost"])
 }
@@ -337,13 +324,7 @@ fn assign_animals(
                 .as_i64()
                 .filter(|count| (1..=cap).contains(count))
                 .context("invalid sandbox V2 livestock amount")?;
-            let row = members(&ctx.data["livestockProduceData"])
-                .map(|(_, row)| row)
-                .find(|row| {
-                    row["livestockItemId"].as_str() == Some(id)
-                        || row["shinyLivestockItemId"].as_str() == Some(id)
-                })
-                .context("unknown sandbox V2 livestock")?;
+            let (_, row) = super::livestock(ctx.data, id)?;
             ensure!(
                 rare || row["targetFenceId"].as_str() == Some(trap),
                 "sandbox V2 livestock requires a larger fence"

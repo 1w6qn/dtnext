@@ -1,6 +1,6 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{ACTIVITY_ID, invalid, write};
 use crate::RuleError;
@@ -10,6 +10,14 @@ const GRANTS: &[&str] = &["dnExt", "arkhub", "acceptedInvitations"];
 const MAX_INVITATIONS: usize = 50;
 const INDEX: &[&str] = &["dnExt", "arkhub", "hallInvitationIndex"];
 const SEND_AT: &[&str] = &["dnExt", "arkhub", "hallInvitationSendAt"];
+
+fn invitation_map(state: &mut PlayerState, path: &[&str]) -> Result<Map<String, Value>, RuleError> {
+    match state.get(path) {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(map)) => Ok(map),
+        Some(_) => Err(RuleError::internal(format!("大厅邀请记录格式无效 {}", path.join(".")))),
+    }
+}
 
 pub(super) fn execute(
     state: &mut PlayerState,
@@ -25,27 +33,23 @@ pub(super) fn execute(
         .and_then(|row| row.i64("InvitationValidityPeriod"))
         .filter(|&n| n > 0)
         .unwrap_or(180);
-    let cooldown = constants
-        .and_then(|row| row.i64("InvitationSendCd"))
-        .filter(|&n| n > 0)
-        .unwrap_or(10);
-    let from = args["fromUid"].as_str().unwrap_or_default();
-    if matches!(action, "receiveHallInvite" | "processHallInvite")
-        && (from.is_empty() || from.len() > 64)
-    {
-        return Err(invalid());
-    }
-    let mut entry = state.get(PATH).unwrap_or_else(|| json!({}));
-    let mut list = entry["inviteList"].as_array().cloned().unwrap_or_default();
+    let sender = || {
+        args["fromUid"].as_str()
+            .filter(|uid| !uid.is_empty() && uid.len() <= 64)
+            .ok_or_else(invalid)
+    };
+    let mut entry = invitation_map(state, PATH)?;
+    let mut list = match entry.remove("inviteList") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err(RuleError::internal("大厅邀请列表格式无效")),
+    };
     list.retain(|row| {
         row["ts"]
             .as_i64()
             .is_some_and(|ts| ts > now.saturating_sub(ttl))
     });
-    let mut grants = state
-        .get(GRANTS)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+    let mut grants = invitation_map(state, GRANTS)?;
     grants.retain(|_, grant| {
         grant["expires"]
             .as_i64()
@@ -55,13 +59,15 @@ pub(super) fn execute(
     match action {
         "refreshHallInvites" => {}
         "receiveHallInvite" => {
-            if entry["closeAccept"] == true {
+            let from = sender()?;
+            if entry.get("closeAccept") == Some(&Value::Bool(true)) {
                 return Ok(json!({"result": 3}));
             }
-            let mut sent = state
-                .get(SEND_AT)
-                .and_then(|value| value.as_object().cloned())
-                .unwrap_or_default();
+            let cooldown = constants
+                .and_then(|row| row.i64("InvitationSendCd"))
+                .filter(|&n| n > 0)
+                .unwrap_or(10);
+            let mut sent = invitation_map(state, SEND_AT)?;
             sent.retain(|_, ts| {
                 ts.as_i64()
                     .is_some_and(|ts| ts.saturating_add(cooldown) > now)
@@ -100,6 +106,7 @@ pub(super) fn execute(
             write(state, SEND_AT, Value::Object(sent))?;
         }
         "processHallInvite" => {
+            let from = sender()?;
             let idx = args["index"].as_i64().ok_or_else(invalid)?;
             if let Some(index) = list
                 .iter()
@@ -108,8 +115,7 @@ pub(super) fn execute(
                 let row = list.remove(index);
                 if args["accept"] == true {
                     let room = row["msg"][0].as_str().ok_or_else(invalid)?;
-                    let live_room = args["roomId"].as_u64();
-                    if live_room != room.parse::<u64>().ok() || live_room.is_none() {
+                    if !args["roomId"].as_u64().is_some_and(|id| room.parse::<u64>() == Ok(id)) {
                         result["result"] = json!(2);
                     } else {
                         if grants.len() >= MAX_INVITATIONS && !grants.contains_key(room) {
@@ -121,10 +127,11 @@ pub(super) fn execute(
                                 grants.remove(&first);
                             }
                         }
+                        let sent_at = row["ts"].as_i64().expect("retained invitation timestamp");
                         grants.insert(
-                        room.to_owned(),
-                        json!({"uid": from, "expires": row["ts"].as_i64().unwrap_or(now).saturating_add(ttl)}),
-                    );
+                            room.to_owned(),
+                            json!({"uid": from, "expires": sent_at.saturating_add(ttl)}),
+                        );
                     }
                 }
             } else {
@@ -142,9 +149,9 @@ pub(super) fn execute(
         }
         _ => return Err(invalid()),
     }
-    entry["newInvite"] = json!(!list.is_empty());
-    entry["inviteList"] = json!(list);
-    write(state, PATH, entry)?;
+    entry.insert("newInvite".into(), Value::Bool(!list.is_empty()));
+    entry.insert("inviteList".into(), Value::Array(list));
+    write(state, PATH, Value::Object(entry))?;
     write(state, GRANTS, Value::Object(grants))?;
     Ok(result)
 }

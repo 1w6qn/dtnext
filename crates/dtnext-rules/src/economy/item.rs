@@ -1,14 +1,11 @@
-// 仅理智补给和礼包允许直接使用，改名卡和凭证由各自规则入口消费。
-
 use dtnext_data::Package;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::item::{consumable, grant, item_meta, pack_content, Resource};
+use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
 use dtnext_rules_core::tables::ITEM_TABLE;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
 
-use dtnext_rules_core::item::current_ap;
 pub use dtnext_rules_core::item::{grant_ap, item_type_name, pack_rewards};
 pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
 
@@ -66,92 +63,96 @@ fn apply_use_item(
     req: &UseItemRequest,
     outcome: &mut UseItemOutcome,
 ) -> Result<(), RuleError> {
-    let (item_type, item_name, pack, ap_grant) = use_item_plan(pkg, req)?;
-    consumable::check_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
-    if ap_grant > 0 {
-        let threshold = pkg
-            .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-            .and_then(|record| record.i64("ApBuyThreshold"))
-            .filter(|threshold| *threshold > 0)
+    enum Effect {
+        Pack(Vec<GrantedItem>),
+        Ap(i64),
+    }
+
+    if req.count <= 0 {
+        return Err(RuleError::bad_request("数量必须为正整数"));
+    }
+    let id = req.item_id.as_str();
+    let inst = req.inst_id.as_deref();
+    let (item_type, name) = item_meta(pkg, id)?;
+    let effect = match item_type.as_str() {
+        "ITEM_PACK" => Effect::Pack(pack_content(pkg, id, req.count)?),
+        "AP_SUPPLY" => {
+            let ap = pkg
+                .record(ITEM_TABLE, "ApSupplies", id)
+                .and_then(|row| row.i64("Ap"))
+                .filter(|&ap| ap > 0)
+                .ok_or_else(|| RuleError::bad_request(format!("该物品无法使用（缺少理智配置）：{id}")))?
+                .checked_mul(req.count)
+                .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
+            Effect::Ap(ap)
+        }
+        _ => return Err(RuleError::bad_request("该物品不能直接使用")),
+    };
+    consumable::check_expiry(state, id, inst, now)?;
+    if let Effect::Ap(ap) = effect {
+        let limit = ap_buy_threshold(pkg)
             .ok_or_else(|| RuleError::bad_request("该物品无法使用（缺少理智上限配置）"))?;
         let next = current_ap(state, Some(pkg), now)
-            .checked_add(ap_grant)
+            .checked_add(ap)
             .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
-        if next > threshold {
+        if next > limit {
             return Err(RuleError::bad_request("使用后理智将超过上限"));
         }
     }
-
-    Resource::of(&item_type, &req.item_id, req.inst_id.as_deref())
-        .debit(state, Some((pkg, now)), &item_name, req.count)?;
-
-    for bundle in pack {
-        grant(state, Some(pkg), now, &bundle.id, &bundle.ty, bundle.count)?;
-        outcome.items.push(bundle);
-    }
-    if ap_grant > 0 {
-        // 理智只写 status.ap，避免回执中出现空 ID 的物品。
-        grant(state, Some(pkg), now, "", "AP_GAMEPLAY", ap_grant)?;
+    Resource::of(&item_type, id, inst).debit(state, Some((pkg, now)), &name, req.count)?;
+    match effect {
+        Effect::Pack(pack) => {
+            for bundle in pack {
+                grant(state, Some(pkg), now, &bundle.id, &bundle.ty, bundle.count)?;
+                outcome.items.push(bundle);
+            }
+        }
+        Effect::Ap(ap) => {
+            grant_ap(state, Some(pkg), now, ap)?;
+        }
     }
     Ok(())
 }
 
-fn use_item_plan(
-    pkg: &Package,
-    req: &UseItemRequest,
-) -> Result<(String, String, Vec<GrantedItem>, i64), RuleError> {
-    if req.count <= 0 {
-        return Err(RuleError::bad_request("数量必须为正整数"));
-    }
-    let (item_type, item_name) = item_meta(pkg, &req.item_id)?;
-    let (pack, ap_grant) = match item_type.as_str() {
-        "ITEM_PACK" => (pack_content(pkg, &req.item_id, req.count)?, 0),
-        "AP_SUPPLY" => {
-            let ap = ap_supply_value(pkg, &req.item_id)
-                .filter(|ap| *ap > 0)
-                .ok_or_else(|| {
-                    RuleError::bad_request(format!(
-                        "该物品无法使用（缺少理智配置）：{}",
-                        req.item_id
-                    ))
-                })?;
-            let ap = ap
-                .checked_mul(req.count)
-                .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
-            (Vec::new(), ap)
-        }
-        _ => return Err(RuleError::bad_request("该物品不能直接使用")),
-    };
-    Ok((item_type, item_name, pack, ap_grant))
+fn ap_buy_threshold(package: &Package) -> Option<i64> {
+    package
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)?
+        .i64("ApBuyThreshold")
+        .filter(|&limit| limit > 0)
 }
 
 /// 客户端仓库说明：有期限的药剂到期后自动使用，兑换理智不超过上限。
-pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
-    let Some(limit) = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
-        .and_then(|row| row.i64("ApBuyThreshold")).filter(|&limit| limit > 0) else { return Ok(false) };
-    let mut used = false;
+pub(crate) fn auto_use_expired_ap(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(limit) = ap_buy_threshold(package) else { return Ok(false) };
     let mut amount = 0i64;
     for id in state.object_keys(&["consumable"]).unwrap_or_default() {
-        let Some(ap) = package.record(ITEM_TABLE, "ApSupplies", &id)
+        let Some(ap) = package
+            .record(ITEM_TABLE, "ApSupplies", &id)
             .filter(|row| row.bool("HasTs") == Some(true))
-            .and_then(|row| row.i64("Ap")).filter(|&ap| ap > 0) else { continue };
+            .and_then(|row| row.i64("Ap"))
+            .filter(|&ap| ap > 0)
+        else {
+            continue;
+        };
         for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
-            let path = ["consumable", &id, &inst];
-            let expires = state.get_i64(&[path[0], path[1], path[2], "ts"]).unwrap_or(0);
-            let count = state.get_i64(&[path[0], path[1], path[2], "count"]).unwrap_or(0);
+            let expires = state.get_i64(&["consumable", &id, &inst, "ts"]).unwrap_or(0);
+            let count = state.get_i64(&["consumable", &id, &inst, "count"]).unwrap_or(0);
             if count > 0 && expires > 0 && expires < now {
-                state.remove_value_with_delta(&path)?;
+                state.remove_value_with_delta(&["consumable", &id, &inst])?;
                 amount = amount.saturating_add(ap.saturating_mul(count));
-                used = true;
             }
         }
     }
-    let room = limit.saturating_sub(current_ap(state, Some(package), now)).max(0);
-    let gain = amount.min(room);
-    if gain > 0 { grant_ap(state, Some(package), now, gain)?; }
-    Ok(used)
-}
-
-fn ap_supply_value(pkg: &Package, item_id: &str) -> Option<i64> {
-    pkg.record(ITEM_TABLE, "ApSupplies", item_id)?.i64("Ap")
+    if amount == 0 {
+        return Ok(false);
+    }
+    let room = limit.saturating_sub(current_ap(state, Some(package), now));
+    if room > 0 {
+        grant_ap(state, Some(package), now, amount.min(room))?;
+    }
+    Ok(true)
 }

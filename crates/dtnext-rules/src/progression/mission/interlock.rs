@@ -14,13 +14,8 @@ pub(super) fn claim(
     let (group, missions) = activity_missions(package, ID)
         .ok_or_else(|| RuleError::internal("联锁竞赛缺少任务配置"))?;
     refresh_mission_nodes(state, &missions)?;
-    let mut one = [String::new()];
-    for id in activity_claim_ids(ID, request, &group, &mut one) {
-        let Some(meta) = missions.iter().find(|mission| mission.id == *id) else {
-            continue;
-        };
-        if !claimable_progress(state, package, meta)
-        {
+    for meta in requested_missions(ID, request, &group, &missions, DuplicateIds::Keep) {
+        if !claimable_progress(state, package, meta) {
             continue;
         }
         grant_mission_rewards(state, package, now, &meta.rewards, &mut out, ACTIVITY_MISSION_TYPE)?;

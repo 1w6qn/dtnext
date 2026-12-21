@@ -25,7 +25,7 @@ impl PlayerWorker {
         medals: &[String],
     ) -> ShardResult<Vec<u8>> {
         let items = to_vec(items)?;
-        let push = push::append_encoded(None, push::medal_finish(medals))?;
+        let push = push::encode(push::medal_finish(medals))?;
         let delta = self.take_delta_part();
         Ok(if claim_all {
             response::activity_reward_all_milestone_body(

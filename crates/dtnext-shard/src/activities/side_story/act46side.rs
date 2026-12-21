@@ -38,16 +38,11 @@ impl ShardWorker {
             let bytes = match outcome {
                 Outcome::Started => response::act46side_start_game_body(delta),
                 Outcome::Settled(settlement) => {
-                    let push = settlement
-                        .newly_unlocked
-                        .map(|stage_id| {
-                            let message = json!({
-                                "path": "act46sideMonoStageUnlock",
-                                "payload": {"actId": activity_id, "stageId": stage_id},
-                            });
-                            serde_json::to_vec(&[message]).map_err(ShardError::from)
-                        })
-                        .transpose()?;
+                    let unlock = settlement.newly_unlocked.map(|stage_id| json!({
+                        "path": "act46sideMonoStageUnlock",
+                        "payload": {"actId": activity_id, "stageId": stage_id},
+                    }));
+                    let push = crate::activities::push::encode(unlock)?;
                     response::act46side_settle_game_body(
                         &serde_json::to_vec(&settlement.stage_id)?,
                         &serde_json::to_vec(&settlement.resources)?,
@@ -77,18 +72,4 @@ impl ShardWorker {
             Ok(bytes)
         })
     }
-}
-
-
-pub(crate) fn with_outer_open_push(
-    push: Option<Vec<u8>>,
-    activity_id: Option<&str>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    let Some(activity_id) = activity_id else {
-        return Ok(push);
-    };
-    crate::activities::push::append_encoded(
-        push,
-        [json!({"path":"act46sideOuterOpen","payload":{"actId":activity_id}})],
-    )
 }

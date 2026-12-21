@@ -1,5 +1,6 @@
 use super::*;
 use dtnext_rules_core::mission::{act3d0_daily::advance, collection};
+use crate::activities::shared::stages::stage_record_at;
 
 // 官服存档允许进度超过目标，事件累加不能在目标值截断。
 pub fn on_battle_finish(
@@ -31,15 +32,18 @@ pub fn on_battle_finish_with_enemy_stats(
     Ok(touched)
 }
 
-// 普通日、周常的双参数 StageWithEnemyKill 统计主线领袖，而非本场全部敌人。
-// FBO 省略默认枚举值（主线 StageType 为零），仍按当前内容包解码。
+// FBO 省略为零的 StageType，主线关卡仍要参与收集和日周常任务。
+fn stage_type<'a>(pkg: &'a Package, stage: Record<'a>) -> Option<&'a str> {
+    stage.str("StageType").or_else(|| {
+        pkg.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or(0))
+    })
+}
+
+// 日周常的双参数 StageWithEnemyKill 只统计主线领袖。
 fn main_boss_kills(pkg: &Package, ctx: &BattleMissionCtx, now: i64, enemies: &Value) -> i64 {
     let Some(rows) = enemies.as_array() else { return 0 };
-    let Some(stage) = crate::activities::shared::stages::stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
-    let ty = stage.str("StageType").or_else(|| {
-        pkg.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or_default())
-    });
-    if ty != Some("MAIN") {
+    let Some(stage) = stage_record_at(pkg, &ctx.stage_id, now) else { return 0 };
+    if stage_type(pkg, stage) != Some("MAIN") {
         return 0;
     }
     rows.iter().filter_map(|entry| {
@@ -115,39 +119,30 @@ pub(crate) fn on_collection_battle(
     if battle.rank < 2 {
         return Ok(());
     }
-    let rank_at = |params: &[String], index: usize| {
-        params.get(index).and_then(|value| value.parse::<i64>().ok()).unwrap_or(2)
+    let qualifies = |params: &[String], rank_index: usize| {
+        params.first().is_some_and(|branch| branch == "0")
+            && params.get(rank_index).is_none_or(|rank| battle.rank >= int_or(rank, 2))
     };
-    collection::advance(state, pkg, now, "CompleteStageAnyType", 1, |params| {
-        params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 2)
-    })?;
+    let any_stage = |params: &[String]| qualifies(params, 2);
+    collection::advance(state, pkg, now, "CompleteStageAnyType", 1, any_stage)?;
     advance_collection_branch(state, pkg, now, "CompleteStageOrCampaign", "0", 1)?;
-    collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, |params| {
-        params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 2)
-    })?;
-    let stage = crate::activities::shared::stages::stage_record_at(pkg, battle.stage_id, battle.started_at);
-    let stage_type = stage.as_ref().and_then(|row| {
-        row.str("StageType").or_else(|| {
-            pkg.enum_name("enum__Torappu_StageType", row.i64("StageType")?)
-        })
-    });
-    if stage_type == Some("MAIN") && stage.as_ref().and_then(|row| row.i64("ApCost")).unwrap_or(0) > 0 {
-        collection::advance(state, pkg, now, "CompleteMainStage", 1, |params| {
-            params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 1)
-        })?;
+    collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, any_stage)?;
+    let Some(stage) = stage_record_at(pkg, battle.stage_id, battle.started_at) else { return Ok(()) };
+    let kind = stage_type(pkg, stage);
+    if kind == Some("MAIN") && stage.i64("ApCost").is_some_and(|cost| cost > 0) {
+        collection::advance(state, pkg, now, "CompleteMainStage", 1, |params| qualifies(params, 1))?;
     }
-    if stage_type == Some("DAILY") && battle.stage_id.starts_with("wk_") {
+    if kind == Some("DAILY") && battle.stage_id.starts_with("wk_") {
         collection::advance(state, pkg, now, "CompleteDailyStage", 1, |params| {
             params.first().is_some_and(|branch| branch == "1")
                 && params.get(1).is_some_and(|category| category == "MATERIAL")
         })?;
     }
-    if matches!(stage_type, Some("MAIN" | "SUB" | "ACTIVITY" | "DAILY")) {
+    if matches!(kind, Some("MAIN" | "SUB" | "ACTIVITY" | "DAILY")) {
         let squad_chars = dtnext_rules_core::squad::squad_char_stats(state, battle.squad);
         collection::advance(state, pkg, now, "BattleFinishWithChar", 1, |params| {
-            params.first().is_some_and(|branch| branch == "0")
+            qualifies(params, 3)
                 && params.get(1).is_some_and(|id| squad_chars.iter().any(|(char_id, _, _)| char_id == id))
-                && battle.rank >= rank_at(params, 3)
         })?;
     }
     Ok(())

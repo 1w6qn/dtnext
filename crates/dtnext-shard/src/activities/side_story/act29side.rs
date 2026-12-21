@@ -1,6 +1,5 @@
 use crate::player_ops::side_story::Act29SideCommand;
 use dtnext_rules::act29side;
-use serde_json::json;
 
 use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
@@ -72,17 +71,4 @@ impl ShardWorker {
             Ok(bytes)
         })
     }
-}
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    act_id: Option<&str>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    let Some(act_id) = act_id else {
-        return Ok(push);
-    };
-    crate::activities::push::append_encoded(
-        push,
-        [json!({"path": "act29sideUnlockSystem", "payload": {"actId": act_id}})],
-    )
 }

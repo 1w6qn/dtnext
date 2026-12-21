@@ -16,14 +16,8 @@ pub(super) fn confirm(
         return Ok(out);
     };
     refresh_group(state, pkg, &group, &missions)?;
-    let mut one = [String::new()];
-    let mut seen = HashSet::new();
-    for id in activity_claim_ids(ID, claim, &group, &mut one) {
-        if seen.insert(id) {
-            if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-                claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
-            }
-        }
+    for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Skip) {
+        claim_refreshed(state, pkg, now, meta, &group, &mut out)?;
     }
     if out.changed {
         refresh_group(state, pkg, &group, &missions)?;

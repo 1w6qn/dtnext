@@ -8,7 +8,18 @@ use anyhow::{bail, ensure, Context as _, Result};
 use serde_json::{json, Value};
 
 pub(in crate::game_modes::sandbox_v2) use construct::{construct, refresh_building_runes};
-pub(in crate::game_modes::sandbox_v2) use daily::{daily_production, refresh_shop, settle_supply, shop_buy};
+pub(in crate::game_modes::sandbox_v2) use daily::{daily_production, settle_supply, shop_buy};
+
+fn level_config(data: &Value, level: i64) -> Option<&Value> {
+    values(&data["baseUpdate"]).find(|row| row["baseLevel"].as_i64() == Some(level))
+}
+
+fn livestock<'a>(data: &'a Value, item: &str) -> Result<(&'a str, &'a Value)> {
+    members(&data["livestockProduceData"])
+        .find(|(_, row)| row["livestockItemId"] == item || row["shinyLivestockItemId"] == item)
+        .map(|(id, row)| (id.as_str(), row))
+        .with_context(|| format!("unknown sandbox V2 livestock {item}"))
+}
 
 pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
     let level = number(&ctx.save["base"]["baseLv"]);
@@ -25,8 +36,7 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
             ctx.save["build"]["book"][id] = json!(0);
         }
     }
-    let row = values(&ctx.data["baseUpdate"]).find(|r| r["baseLevel"].as_i64() == Some(level));
-    if let Some(row) = row {
+    if let Some(row) = level_config(ctx.data, level) {
         ctx.save["supply"]["slotCnt"] = row["entryCount"].clone();
     }
     if let Some(cap) = ctx.racing.and_then(|rule| rule.rearing_capacity(level)) {
@@ -43,7 +53,7 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
         json!(level >= number(&game["outpostConstructUnlockLevel"]));
     if level >= 2 && ctx.save["shop"]["unlock"].as_bool() != Some(true) {
         ctx.save["shop"]["unlock"] = json!(true);
-        refresh_shop(ctx);
+        daily::refresh_shop(ctx);
     }
     construct::refresh_alchemy(ctx);
 }
@@ -53,32 +63,29 @@ pub(super) fn upgrade(ctx: &mut Context<'_>) -> Result<Value> {
         ctx.save["status"]["isRift"].as_bool() != Some(true),
         "cannot upgrade the main sandbox V2 base in a rift"
     );
-    let level = number(&ctx.save["base"]["baseLv"]);
-    let next = values(&ctx.data["baseUpdate"])
-        .find(|r| r["baseLevel"].as_i64() == Some(level + 1))
-        .context("sandbox V2 base level is capped")?;
+    let level = number(&ctx.save["base"]["baseLv"]) + 1;
+    let next = level_config(ctx.data, level).context("sandbox V2 base level is capped")?;
     ensure!(
         upgrade_progress(ctx, next)?
             .iter()
-            .all(|cond| number(&cond[0]) >= number(&cond[1])),
+            .all(|[current, required]| current >= required),
         "sandbox V2 base upgrade conditions are incomplete"
     );
     let costs = super::material_costs(&next["items"], 1)?;
     spend_items(ctx, &costs)?;
-    ctx.save["base"]["baseLv"] = json!(level + 1);
-    set_trap_limits(ctx, level + 1);
+    ctx.save["base"]["baseLv"] = json!(level);
+    set_trap_limits(ctx, level);
     sync_unlocks(ctx);
     refresh_upgrade_progress(ctx)?;
     for (id, threshold) in [("achieve_2_1", 3), ("achieve_2_2", 6), ("achieve_2_20", 7)] {
-        super::achievement::record(ctx, id, level + 1, threshold);
+        super::achievement::record(ctx, id, level, threshold);
     }
     Ok(json!({}))
 }
 
 pub(in crate::game_modes::sandbox_v2) fn refresh_upgrade_progress(ctx: &mut Context<'_>) -> Result<()> {
     let level = number(&ctx.save["base"]["baseLv"]);
-    let progress = values(&ctx.data["baseUpdate"])
-        .find(|r| r["baseLevel"].as_i64() == Some(level + 1))
+    let progress = level_config(ctx.data, level + 1)
         .map(|row| upgrade_progress(ctx, row))
         .transpose()?
         .unwrap_or_default();
@@ -86,7 +93,7 @@ pub(in crate::game_modes::sandbox_v2) fn refresh_upgrade_progress(ctx: &mut Cont
     Ok(())
 }
 
-fn upgrade_progress(ctx: &Context<'_>, next: &Value) -> Result<Vec<Value>> {
+fn upgrade_progress(ctx: &Context<'_>, next: &Value) -> Result<Vec<[i64; 2]>> {
     let mut progress = Vec::new();
     for cond in values(&next["conditions"]) {
         let required = cond["param"][0]
@@ -127,7 +134,7 @@ fn upgrade_progress(ctx: &Context<'_>, next: &Value) -> Result<Vec<Value>> {
             }
             _ => bail!("unknown sandbox V2 base upgrade condition"),
         };
-        progress.push(json!([current.min(required), required]));
+        progress.push([current.min(required), required]);
     }
     Ok(progress)
 }
@@ -179,7 +186,7 @@ pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         "sandbox V2 technology prerequisite is locked"
     );
     ctx.save["tech"]["token"] = json!(available - cost);
-    push_unique(&mut ctx.save["tech"]["unlock"], id);
+    array_mut(&mut ctx.save["tech"]["unlock"]).push(json!(id));
     let suffix = id
         .rsplit('_')
         .next()
@@ -254,6 +261,15 @@ fn tech_rune(index: usize) -> Option<&'static str> {
     })
 }
 
+fn starts_supply_week(ctx: &Context<'_>) -> bool {
+    let period = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
+    let day = number(&ctx.save["main"]["game"]["day"]);
+    ctx.save["status"]["isRift"].as_bool() != Some(true)
+        && period > 0
+        && day > 0
+        && (day - 1) % period == 0
+}
+
 pub(super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let list = req["charList"]
         .as_array()
@@ -262,14 +278,8 @@ pub(super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         ctx.save["supply"]["unlock"].as_bool() == Some(true),
         "sandbox V2 logistics is locked"
     );
-    let week = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
-    let day = number(&ctx.save["main"]["game"]["day"]);
     ensure!(
-        week > 0
-            && day > 0
-            && (day - 1) % week == 0
-            && ctx.save["status"]["state"].as_i64() == Some(2)
-            && ctx.save["status"]["isRift"].as_bool() != Some(true),
+        ctx.save["status"]["state"].as_i64() == Some(2) && starts_supply_week(ctx),
         "sandbox V2 logistics can only be assigned before a new week"
     );
     ensure!(
@@ -307,9 +317,7 @@ pub(super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
 }
 
 fn home_stage<'a>(ctx: &'a Context<'_>) -> &'a Value {
-    let id = members(&ctx.save["main"]["map"]["node"])
+    members(&ctx.save["main"]["map"]["node"])
         .find(|(_, node)| ctx.node_type(node) == Some("HOME"))
-        .map(|(id, _)| id.as_str())
-        .unwrap_or_default();
-    &ctx.save["main"]["stage"]["node"][id]
+        .map_or(&Value::Null, |(id, _)| &ctx.save["main"]["stage"]["node"][id])
 }

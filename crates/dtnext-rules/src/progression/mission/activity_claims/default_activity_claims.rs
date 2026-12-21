@@ -16,17 +16,10 @@ pub(super) fn confirm(
     };
     let mut next = state.fork();
     event::refresh(&mut next, package, now)?;
-    let mut one = [String::new()];
-    let mut seen = HashSet::new();
-    for id in activity_claim_ids(event::ID, claim, &group, &mut one)
-        .iter()
-        .filter(|id| seen.insert(*id))
-    {
-        if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
-            out.changed |=
-                act9d0::update_mission(&mut next, package, meta, event::playing(package, now), None)?;
-            confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out)?;
-        }
+    let playing = event::playing(package, now);
+    for meta in requested_missions(event::ID, claim, &group, &missions, DuplicateIds::Skip) {
+        out.changed |= act9d0::update_mission(&mut next, package, meta, playing, None)?;
+        confirm_loaded_activity_mission(&mut next, package, now, meta, &group, &mut out)?;
     }
     *state = next;
     Ok(out)

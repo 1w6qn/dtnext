@@ -2,18 +2,45 @@ mod activity;
 pub(crate) mod gallery;
 mod standard;
 
-use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_data::Package;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
 use dtnext_state::PlayerState;
+use serde_json::{json, Value};
 
+use crate::char_grant::{grant_char, CharGetOutcome, CharPotent};
 use crate::{GrantedItem, RuleError};
 use standard::uni_collection_contents;
 
 pub use dtnext_rules_core::reward::{
     item_type_name, merge_item, merge_items, GrantOutcome, RewardBundle, RewardDecodeError,
 };
+
+pub(super) const MAX_CHAR_GRANTS_PER_BUNDLE: i64 = 8;
+
+// 奖励回执要求没有潜能变化时也保留 potent: null。
+fn char_get_json(received: &CharGetOutcome) -> Value {
+    json!({
+        "charInstId": received.char_inst_id,
+        "charId": received.char_id,
+        "isNew": received.is_new,
+        "itemGet": received.items,
+        "potent": received.potent,
+    })
+}
+
+pub(crate) fn granted_item(reward: &RewardBundle) -> GrantedItem {
+    GrantedItem {
+        id: reward.id.clone(),
+        count: reward.count,
+        ty: reward.item_type.clone(),
+    }
+}
+
+pub(crate) fn reward_item_without_char(item: &GrantedItem) -> Value {
+    json!({ "id": item.id, "count": item.count, "type": item.ty, "charGet": null })
+}
 
 /// 发货与 charGet 来自同一次干员获取，避免重复入队或合并丢失潜能/凭证明细。
 pub fn grant_rewards_with_chars(
@@ -23,7 +50,7 @@ pub fn grant_rewards_with_chars(
     rewards: &[RewardBundle],
 ) -> Result<GrantOutcome, RuleError> {
     grant_rewards_with_char_granter(state, package, now, rewards, |state, pkg, now, id| {
-        crate::char_grant::grant_char(state, pkg, now, id, "NORMAL")
+        grant_char(state, pkg, now, id, "NORMAL")
     })
 }
 
@@ -37,58 +64,26 @@ pub(crate) fn grant_rewards_with_char_granter(
         &Package,
         i64,
         &str,
-    ) -> Result<crate::char_grant::CharGetOutcome, RuleError>,
+    ) -> Result<CharGetOutcome, RuleError>,
 ) -> Result<GrantOutcome, RuleError> {
-    use serde_json::{json, Value};
-
     let mut out = GrantOutcome::default();
     for reward in rewards {
         if reward.id.is_empty() || reward.count <= 0 {
             continue;
         }
         if reward.item_type == "CHAR" {
-            for _ in 0..reward.count.clamp(0, 8) {
+            let count = reward.count.min(MAX_CHAR_GRANTS_PER_BUNDLE);
+            for _ in 0..count {
                 let received = grant_char(state, package, now, &reward.id)?;
-                let item_get: Vec<Value> = received
-                    .items
-                    .iter()
-                    .map(|item| {
-                        json!({
-                            "type": item.ty, "id": item.id, "count": item.count,
-                        })
-                    })
-                    .collect();
-                let potent = received.potent.map(|potent| {
-                    json!({
-                        "delta": potent.delta, "now": potent.now,
-                    })
-                });
                 out.reward_items.push(json!({
                     "type": reward.item_type, "id": reward.id, "count": 1,
-                    "charGet": {
-                        "charInstId": received.char_inst_id,
-                        "charId": received.char_id,
-                        "isNew": received.is_new,
-                        "itemGet": item_get,
-                        "potent": potent,
-                    },
+                    "charGet": char_get_json(&received),
                 }));
-                merge_item(
-                    &mut out.items,
-                    GrantedItem {
-                        id: reward.id.clone(),
-                        count: 1,
-                        ty: reward.item_type.clone(),
-                    },
-                );
             }
+            merge_item(&mut out.items, GrantedItem { count, ..granted_item(reward) });
         } else {
             let granted = grant_rewards(state, Some(package), now, std::slice::from_ref(reward))?;
-            for item in &granted {
-                out.reward_items.push(json!({
-                    "type": item.ty, "id": item.id, "count": item.count, "charGet": Value::Null,
-                }));
-            }
+            out.reward_items.extend(granted.iter().map(reward_item_without_char));
             merge_items(&mut out.items, granted);
         }
     }
@@ -101,9 +96,7 @@ pub(crate) fn grant_activity_potential(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<serde_json::Value, RuleError> {
-    use serde_json::{json, Value};
-
+) -> Result<Value, RuleError> {
     let mapping = package
         .record(ITEM_TABLE, "ActivityPotentialCharacters", &reward.id)
         .ok_or_else(|| RuleError::internal("活动文件夹缺少干员映射"))?;
@@ -121,30 +114,23 @@ pub(crate) fn grant_activity_potential(
                 None
             }
         });
-    let (inst, mut char_get, copies) = if let Some(inst) = owned_inst {
-        let get = json!({
-            "charInstId": inst, "charId": char_id, "isNew": false, "itemGet": [], "potent": null,
-        });
-        (inst, get, reward.count)
+    let (mut received, copies) = if let Some(inst) = owned_inst {
+        let received = CharGetOutcome {
+            char_inst_id: inst,
+            char_id: char_id.to_owned(),
+            is_new: false,
+            items: Vec::new(),
+            potent: None,
+        };
+        (received, reward.count)
     } else {
-        let received = grant_rewards_with_chars(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(char_id, 1, "CHAR")],
-        )?;
-        let get = received
-            .reward_items
-            .first()
-            .and_then(|item| item.get("charGet"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        let inst = get["charInstId"]
-            .as_i64()
-            .ok_or_else(|| RuleError::internal("活动文件夹发放后缺少干员实例"))?;
-        (inst, get, reward.count - 1)
+        if char_id.is_empty() {
+            return Err(RuleError::internal("活动文件夹发放后缺少干员实例"));
+        }
+        (grant_char(state, package, now, char_id, "NORMAL")?, reward.count - 1)
     };
     if copies > 0 {
+        let inst = received.char_inst_id;
         let max = package
             .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
             .and_then(|record| record.i64("MaxPotentialLevel"))
@@ -156,11 +142,11 @@ pub(crate) fn grant_activity_potential(
         if next > current {
             dtnext_rules_core::character::set_char_value(state, inst, "potentialRank", json!(next))?;
             dtnext_rules_core::mission::on_boost_potential(state, package, next)?;
-            char_get["potent"] = json!({"delta": next - current, "now": next});
+            received.potent = Some(CharPotent { delta: next - current, now: next });
         }
     }
     Ok(json!({
-        "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get,
+        "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get_json(&received),
     }))
 }
 
@@ -185,9 +171,8 @@ pub fn grant_reward(
             );
             return Ok(false);
         };
-        // 数量通常是 1；上限截断避免畸形奖励数据把循环放大。
-        for _ in 0..reward.count.clamp(1, 8) {
-            let outcome = crate::char_grant::grant_char(state, package, now, id, "NORMAL")?;
+        for _ in 0..reward.count.min(MAX_CHAR_GRANTS_PER_BUNDLE) {
+            let outcome = grant_char(state, package, now, id, "NORMAL")?;
             tracing::info!(
                 char = id,
                 char_inst_id = outcome.char_inst_id,
@@ -245,29 +230,12 @@ pub fn grant_rewards(
             };
             for nested in &contents {
                 if grant_reward(state, package, now, nested)? {
-                    merge_item(
-                        &mut out,
-                        GrantedItem {
-                            id: nested.id.clone(),
-                            count: nested.count,
-                            ty: nested.item_type.clone(),
-                        },
-                    );
+                    merge_item(&mut out, granted_item(nested));
                 }
             }
-            continue;
+        } else if grant_reward(state, package, now, reward)? {
+            merge_item(&mut out, granted_item(reward));
         }
-        if !grant_reward(state, package, now, reward)? {
-            continue;
-        }
-        merge_item(
-            &mut out,
-            GrantedItem {
-                id: reward.id.clone(),
-                count: reward.count,
-                ty: reward.item_type.clone(),
-            },
-        );
     }
     Ok(out)
 }
@@ -320,7 +288,7 @@ pub(crate) fn grant_activity_rewards(
     now: i64,
     activity_id: &str,
     rewards: &[RewardBundle],
-    expiries: Option<&serde_json::Value>,
+    expiries: Option<&Value>,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut items = Vec::new();
     for reward in rewards {
@@ -338,7 +306,7 @@ pub(crate) fn grant_activity_rewards(
 
         let expiry = expiries
             .and_then(|rows| rows.get(&reward.id))
-            .and_then(serde_json::Value::as_i64)
+            .and_then(Value::as_i64)
             .or_else(|| match reward.item_type.as_str() {
                 "LIMITED_TKT_GACHA_10" => package
                     .record(GACHA_TABLE, "LimitTenGachaItem", &reward.id)?
@@ -359,14 +327,7 @@ pub(crate) fn grant_activity_rewards(
             return Err(RuleError::bad_request("活动奖励中的限时道具已过期"));
         }
         consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
-        merge_item(
-            &mut items,
-            GrantedItem {
-                id: reward.id.clone(),
-                count: reward.count,
-                ty: reward.item_type.clone(),
-            },
-        );
+        merge_item(&mut items, granted_item(reward));
     }
     if items.is_empty() && !rewards.is_empty() {
         return Err(RuleError::internal("活动奖励未实际发放"));

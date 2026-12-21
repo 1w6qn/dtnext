@@ -1,4 +1,4 @@
-use super::{contains, number, push_unique, Context};
+use super::{array_mut, contains, number, Context};
 use serde_json::json;
 
 pub(in crate::game_modes::sandbox_v2) fn add(ctx: &mut Context<'_>, id: &str, increment: i64, threshold: i64) {
@@ -25,7 +25,7 @@ pub(in crate::game_modes::sandbox_v2) fn record(
         .filter(|threshold| *threshold > 0)
         .unwrap_or(threshold);
     if progress >= threshold {
-        push_unique(&mut collect["complete"]["achievement"], id);
+        array_mut(&mut collect["complete"]["achievement"]).push(json!(id));
         if let Some(pending) = collect["pending"]["achievement"].as_object_mut() {
             pending.remove(id);
         }

@@ -1,6 +1,5 @@
 use crate::player_ops::side_story::Act44SideCommand;
 use dtnext_rules::act44side::{self, Action};
-use serde_json::json;
 
 use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
@@ -47,17 +46,4 @@ impl ShardWorker {
             Ok(encode(delta.as_bytes()))
         })
     }
-}
-
-pub(crate) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    activity_id: Option<&str>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    let Some(act_id) = activity_id else {
-        return Ok(push);
-    };
-    crate::activities::push::append_encoded(
-        push,
-        [json!({"path": "act44sideOuterOpen", "payload": {"actId": act_id}})],
-    )
 }

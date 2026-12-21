@@ -17,16 +17,9 @@ pub(super) fn confirm(
     if !group_unlocked(state, &group) {
         return Ok(out);
     }
-    let mut one = [String::new()];
-    let mut seen = HashSet::new();
-    for id in activity_claim_ids(ID, claim, &group, &mut one)
-        .iter()
-        .filter(|id| seen.insert(*id))
-    {
-        if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-            out.changed |= stage_records::refresh_capped(state, pkg, meta)?;
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
-        }
+    for meta in requested_missions(ID, claim, &group, &missions, DuplicateIds::Skip) {
+        out.changed |= stage_records::refresh_capped(state, pkg, meta)?;
+        confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out)?;
     }
     if !out.reward_items.is_empty() {
         settle_activity_medals(state, pkg, now, ActivityScope::Act55SideMissions)?;
