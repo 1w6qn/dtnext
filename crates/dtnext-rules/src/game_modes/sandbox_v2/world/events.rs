@@ -82,7 +82,7 @@ fn selection<'a>(ctx: &Context<'_>, req: &'a Value) -> Result<Selection<'a>> {
     })
 }
 
-pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let sel = selection(ctx, req)?;
     let choice = &ctx.data["eventChoiceData"][sel.choice];
     let kind = ctx.package.enum_text("enum__Torappu_SandboxV2EventChoiceType", &choice["type"]);
@@ -236,7 +236,7 @@ fn advance_effects(ctx: &mut Context<'_>) {
         .retain(|rune| rune.as_str().is_none_or(|id| !finished.contains(id)));
 }
 
-pub(super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let sel = selection(ctx, req)?;
     ensure!(
         sel.dungeon == "main",

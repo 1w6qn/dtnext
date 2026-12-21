@@ -19,9 +19,9 @@ const FAVOR_CHARACTERS: [&str; 4] = [
 pub(super) fn sync_activity(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let reward_edition = edition_at(package, now, true);
     let play_edition = edition_at(package, now, false);
-    for (edition, shop) in [(ORIGINAL, ORIGINAL_SHOP), (RERUN, RERUN_SHOP)] {
+    for (edition, shop, item) in CURRENCIES {
         if reward_edition == Some(edition) {
-            credit_shop_coin(state, TYPE, edition, shop, 0)?;
+            credit_edition(state, edition, shop, item, 0)?;
             state.set_value(
                 &["activity", TYPE, edition, "favorList"],
                 json!(FAVOR_CHARACTERS),
@@ -37,22 +37,18 @@ pub(super) fn sync_activity(state: &mut PlayerState, package: &Package, now: i64
     Ok(())
 }
 
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let (edition, shop) = match reward.id.as_str() {
-        ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
-        RERUN_COIN => (RERUN, RERUN_SHOP),
-        _ => return Ok(false),
-    };
-    credit_shop_coin(state, TYPE, edition, shop, reward.count)?;
-    Ok(true)
+crate::activities::shared::currency::edition_shops! {
+    grant_currency;
+    [(ORIGINAL, ORIGINAL_SHOP, ORIGINAL_COIN), (RERUN, RERUN_SHOP, RERUN_COIN)]
+    => |state, edition, shop, _item, gain| credit_shop_coin(state, TYPE, edition, shop, gain)
 }
 
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, coin)) = drops.edition_currency(
-        &stage.stage_id, "act21side_", [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, _, coin)) = drops.edition_currency(
+        &stage.stage_id, "act21side_", CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
     // StageDropInfo 只登记掉落档位。两期首通数量一致，见 PRTS 叙拉古人及复刻 r430607。

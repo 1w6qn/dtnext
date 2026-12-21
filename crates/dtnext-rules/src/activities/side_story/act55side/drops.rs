@@ -94,30 +94,18 @@ const JOINT_DROPS: [JointDrops; 6] = [
     },
 ];
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, battle_id, rank, .. }: DropRound<'_>,
-    Drops { first, normal, furniture, .. }: &mut Drops,
-) {
-    let suffix = some_or!(stage.stage_id.strip_prefix("act55side_"), return);
-    side_battle::clear_currency(first, normal, |id| id == COIN);
-    if !stage_open(package, &stage.stage_id, started_at) {
-        return;
-    }
-    let Some(first_count) = side_battle::first_clear_10(suffix) else { return };
-    first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let Some((suffix, first_count)) = drops.fixed_currency(
+        round, "act55side_", COIN, stage_open, side_battle::first_clear_10,
+    ) else { return };
+    drops.first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     let index = some_or!(suffix.parse::<usize>().ok().filter(|n| (1..=9).contains(n)), return);
+    let DropRound { package, stage, battle_id, rank, .. } = round;
+    if matches!(rank, 2 | COMPLETE_STATE) {
+        drops.normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
+    }
     if rank == COMPLETE_STATE {
-        normal.push(RewardBundle::new(COIN, stage.ap_cost, "ACTIVITY_ITEM"));
-        roll_drops(
-            package,
-            &stage.stage_id,
-            index,
-            battle_id,
-            normal,
-            furniture,
-        );
-    } else if rank == 2 {
-        normal.push(RewardBundle::new(COIN, stage.ap_cost / 2, "ACTIVITY_ITEM"));
+        roll_drops(package, &stage.stage_id, index, battle_id, &mut drops.normal, &mut drops.furniture);
     }
 }
 

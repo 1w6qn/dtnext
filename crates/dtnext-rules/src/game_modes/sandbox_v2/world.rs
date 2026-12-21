@@ -1,9 +1,10 @@
-use super::{battle, economy, flag, list, number, Action, Context};
-use anyhow::{anyhow, ensure, Context as _, Result};
+use super::{battle, economy, flag, list, number, Context};
+use anyhow::{ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use std::sync::LazyLock;
 
 mod events;
+pub(super) use events::{choose, start_mission};
 mod report;
 mod rift_dialogue;
 mod story;
@@ -22,23 +23,6 @@ const ARCHIVE_COOLDOWN: i64 = 30;
 static MAIN_LAYOUT: LazyLock<Value> = LazyLock::new(|| {
     dtnext_json::from_str(include_str!("world/main_layout.json")).expect("sandbox V2 main layout")
 });
-
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
-    match action {
-        Action::CreateGame => create(ctx, false),
-        Action::GuideLoad => guide_load(ctx),
-        Action::ToLoad => to_load(ctx),
-        Action::Load => load(ctx, req),
-        Action::DiscardAp => discard_ap(ctx),
-        Action::NextDay => next_day(ctx),
-        Action::SettleDay => settle_day(ctx),
-        Action::SettleGame => settle_game(ctx),
-        Action::SwitchMode => switch_mode(ctx, req),
-        Action::EventChoice => events::choose(ctx, req),
-        Action::StartMission => events::start_mission(ctx, req),
-        _ => Err(anyhow!("unsupported sandbox V2 world action")),
-    }
-}
 
 pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
     let squad_count = number(&ctx.data["basicConst"]["totalSquadCnt"]).clamp(0, 32) as usize;
@@ -177,7 +161,7 @@ pub(super) fn dungeon(
     Ok(result)
 }
 
-fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
+pub(super) fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
     ensure!(state(ctx) == INACTIVE, "sandbox game is already active");
     let map_id = if guide {
         format!("{}_tutorial", ctx.topic)
@@ -244,7 +228,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
     Ok(json!({"pushMessage":push}))
 }
 
-fn guide_load(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn guide_load(ctx: &mut Context<'_>) -> Result<Value> {
     if state(ctx) == INACTIVE {
         return create(ctx, true);
     }
@@ -256,7 +240,7 @@ fn guide_load(ctx: &mut Context<'_>) -> Result<Value> {
     create(ctx, false)
 }
 
-fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let mode = req["mode"].as_i64().context("missing sandbox mode")?;
     ensure!(
         mode >= 0
@@ -297,7 +281,7 @@ pub(super) fn set_mode_runes(ctx: &mut Context<'_>) {
     ctx.save["buff"]["rune"]["global"] = json!(runes);
 }
 
-fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     let dungeon = ctx.active_dungeon();
     battle::ensure_can_advance(ctx, dungeon)?;
@@ -305,7 +289,7 @@ fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     let dungeon = ctx.active_dungeon();
     battle::ensure_can_advance(ctx, dungeon)?;
@@ -366,7 +350,7 @@ fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn settle_day(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn settle_day(ctx: &mut Context<'_>) -> Result<Value> {
     ensure!(
         state(ctx) == SETTLE_DATE,
         "sandbox day is not waiting for assessment"
@@ -383,7 +367,7 @@ fn settle_day(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
     ensure!(state(ctx) != INACTIVE, "sandbox game has not started");
     ensure!(
         !flag(&ctx.save["status"]["isChallenge"]) && !flag(&ctx.save["status"]["isRift"]),
@@ -442,7 +426,7 @@ fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> bool {
     true
 }
 
-fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     ensure!(
         ctx.ordinary_main(ctx.active_dungeon()),
@@ -463,7 +447,7 @@ fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     ensure!(
         state(ctx) == READING_ARCHIVE,
         "sandbox archive selection is not active"

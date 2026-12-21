@@ -4,28 +4,16 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use anyhow::{Context as _, Result, ensure};
 use dtnext_rules_core::prelude::*;
-use super::{Action, Context, economy, world};
+use super::{Context, economy, world};
 
 const TRAINING: &str = "sandbox_1_95";
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, args: &Value) -> Result<Value> {
+pub(super) fn require_unlocked(ctx: &Context<'_>) -> Result<()> {
     ensure!(
         ctx.save["racing"]["unlock"].as_bool() == Some(true),
         "源石虫庆典尚未解锁"
     );
-    match action {
-        Action::RacingRegister => register(ctx, string(args, "instId")?),
-        Action::RacingRelease => release(ctx, args),
-        Action::RacingLearnTalent => learn(ctx, string(args, "instId")?),
-        Action::RacingSaveMark => mark(
-            ctx,
-            string(args, "instId")?,
-            args["mark"].as_bool().context("缺少喜爱标记")?,
-        ),
-        Action::RacingBattleStart => start(ctx, string(args, "nodeId")?, string(args, "instId")?),
-        Action::RacingBattleFinish => finish(ctx, args),
-        _ => unreachable!("racing action"),
-    }
+    Ok(())
 }
 
 pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
@@ -154,7 +142,7 @@ pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>>
     Ok(Some(inst))
 }
 
-fn register(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
+pub(super) fn register(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
     ensure!(has_room(ctx, "bag"), "饲养箱已满");
     let mut racer = ctx.save["racing"]["bagTmp"]["racer"][inst].clone();
     ensure!(racer.is_object(), "捕获箱没有该源石虫");
@@ -170,7 +158,7 @@ fn register(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
     Ok(json!({"name":name}))
 }
 
-fn release(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
+pub(super) fn release(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
     let bag = if args["tmp"].as_bool() == Some(true) {
         "bagTmp"
     } else {
@@ -198,7 +186,7 @@ fn release(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn learn(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
+pub(super) fn learn(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
     let racer = &ctx.save["racing"]["bag"]["racer"][inst];
     ensure!(racer.is_object(), "饲养箱没有该源石虫");
     ensure!(
@@ -224,7 +212,7 @@ fn learn(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
     Ok(json!({"instId":inst,"talent":talent}))
 }
 
-fn mark(ctx: &mut Context<'_>, inst: &str, mark: bool) -> Result<Value> {
+pub(super) fn mark(ctx: &mut Context<'_>, inst: &str, mark: bool) -> Result<Value> {
     ensure!(
         ctx.save["racing"]["bag"]["racer"][inst].is_object(),
         "饲养箱没有该源石虫"
@@ -233,7 +221,7 @@ fn mark(ctx: &mut Context<'_>, inst: &str, mark: bool) -> Result<Value> {
     Ok(json!({"instId":inst,"mark":mark}))
 }
 
-fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
+pub(super) fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     ensure!(
         ctx.save["status"]["state"].as_i64() == Some(1)
             && ctx.save["status"]["isRift"].as_bool() != Some(true)
@@ -306,7 +294,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     Ok(response)
 }
 
-fn finish(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
+pub(super) fn finish(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
     let race = ctx.private["racing"]["battle"].clone();
     let last = &ctx.private["racing"]["last"];
     let login_time = race["loginTime"]
@@ -531,7 +519,7 @@ fn random(ctx: &Context<'_>, input: impl Hash) -> u64 {
     hash.finish()
 }
 
-fn string<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
+pub(super) fn string<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
     object[key]
         .as_str()
         .filter(|text| !text.is_empty())

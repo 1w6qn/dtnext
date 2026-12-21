@@ -1,7 +1,7 @@
 //! 官服贸易站 slot_14 的加成为 0.90 + 3 × 0.01，训练室 slot_13 为 0.60 + 0.05。
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
 use crate::building_timeline::ActivationFlag;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
@@ -121,78 +121,33 @@ fn count_based(description: &str) -> bool {
         .any(|needle| description.contains(needle))
 }
 
-fn resource_scaled_bonus_legacy(
+fn resource_scaled_bonus(
     description: &str,
     pool: &HashMap<String, i64>,
+    multi_resource: bool,
 ) -> Option<f64> {
-    let start = description.find('每')?;
-    let mut rest = &description[start + '每'.len_utf8()..];
-    rest = rest.strip_prefix("有").unwrap_or(rest);
-    rest = rest.trim_start();
-    let (step, after_step) = if let Some(after) = rest.strip_prefix("<@cc.vup>") {
-        let end = after.find("</>")?;
-        let step = after[..end].trim().parse::<f64>().ok()?;
-        (step, &after[end + "</>".len()..])
-    } else {
-        let digits: String = rest
-            .chars()
-            .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
-            .collect();
-        if digits.is_empty() {
-            return None;
-        }
-        (digits.parse::<f64>().ok()?, &rest[digits.len()..])
-    };
-    if step <= 0.0 {
-        return None;
-    }
-    let tag_pos = after_step.find("<$cc.bd_")?;
-    let tag_start = tag_pos + "<$cc.".len();
-    let tag_close = after_step[tag_start..].find('>')? + tag_start;
-    let tag = &after_step[tag_start..tag_close];
-    let tail: String = after_step[tag_close..].chars().take(40).collect();
-    let percent = parse_percent_values(&tail).into_iter().next()?;
-    let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
-    Some((points / step).floor() * percent)
-}
-
-fn resource_scaled_bonus_all(description: &str, pool: &HashMap<String, i64>) -> Option<f64> {
-    let clauses: Vec<_> = description.match_indices('每').map(|(index, _)| index).collect();
-    let first = *clauses.first()?;
-    let mut bonus = percent_before(description, first);
+    let (base, rest) = description.split_once('每')?;
+    let mut bonus = if multi_resource { percent_before(base, base.len()) } else { 0.0 };
     let mut matched = false;
-    for (index, start) in clauses.iter().copied().enumerate() {
-        let end = clauses.get(index + 1).copied().unwrap_or(description.len());
-        let clause = &description[start..end];
-        let rest = clause.strip_prefix('每')?.strip_prefix("有").unwrap_or(
-            clause.strip_prefix('每')?,
-        );
-        let rest = rest.trim_start();
-        let (step, after_step) = if let Some(after) = rest.strip_prefix("<@cc.vup>") {
-            let close = after.find("</>")?;
-            (after[..close].trim().parse::<f64>().ok()?, &after[close + "</>".len()..])
+    for clause in rest.splitn(if multi_resource { usize::MAX } else { 1 }, '每') {
+        let clause = clause.strip_prefix('有').unwrap_or(clause).trim_start();
+        let (step, tail) = if clause.starts_with("<@cc.vup>") {
+            let (raw, tail) = vup_value(clause)?;
+            (raw.trim().parse::<f64>().ok()?, tail)
         } else {
-            let digits: String = rest
-                .chars()
-                .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
-                .collect();
-            if digits.is_empty() {
+            let end = clause.bytes().take_while(|byte| byte.is_ascii_digit() || *byte == b'.').count();
+            if end == 0 {
                 continue;
             }
-            (digits.parse::<f64>().ok()?, &rest[digits.len()..])
+            (clause[..end].parse().ok()?, &clause[end..])
         };
-        if step <= 0.0 {
-            continue;
+        if let Some((_, value)) = crate::resource_points::scaled_bonus(tail, pool, step, !multi_resource) {
+            if !multi_resource {
+                return Some(value);
+            }
+            matched = true;
+            bonus += value;
         }
-        let tag_pos = some_or!(after_step.find("<$cc.bd_"), continue);
-        let tag_start = tag_pos + "<$cc.".len();
-        let tag_end = some_or!(after_step[tag_start..].find('>'), continue);
-        let tag_close = tag_start + tag_end;
-        let tag = &after_step[tag_start..tag_close];
-        let percent = some_or!(parse_percent_values(&after_step[tag_close + 1..]).into_iter().next(), continue);
-        matched = true;
-        let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
-        bonus += (points / step).floor() * percent;
     }
     matched.then_some(bonus)
 }
@@ -225,11 +180,7 @@ fn count_scaled_value(
             .next()?;
         return Some(per * extra_recruit_slots.max(0) as f64);
     }
-    if multi_resource_speed {
-        resource_scaled_bonus_all(description, pool)
-    } else {
-        resource_scaled_bonus_legacy(description, pool)
-    }
+    resource_scaled_bonus(description, pool, multi_resource_speed)
 }
 
 pub(crate) fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
@@ -553,9 +504,10 @@ fn training_speed_value(
             return training_base_roster_value(description, context);
         }
         "train_spd_bd" => {
-            return resource_scaled_bonus_legacy(
+            return resource_scaled_bonus(
                 &description[description.find("每<@cc.vup>")?..],
                 pool,
+                false,
             )
         }
         "train_spd"
@@ -606,10 +558,7 @@ fn training_speed_value(
 }
 
 fn description_term_id(description: &str) -> Option<String> {
-    let start = description.find("<$cc.")? + "<$cc.".len();
-    let rest = &description[start..];
-    let end = rest.find('>')?;
-    let term = &rest[..end];
+    let term = crate::skill_text::cc_terms(description).next()?;
     (term.starts_with("g.") || term.starts_with("tag.") || term.starts_with("nation."))
         .then(|| format!("cc.{term}"))
 }
@@ -869,7 +818,7 @@ fn stationed_name(context: &RoomMemberContext<'_>, name: &str, room: Option<&str
 #[derive(Default)]
 struct PowerLinks<'a> {
     extra_facilities: i64,
-    manufacture_speed: std::collections::BTreeMap<&'a str, f64>,
+    manufacture_speed: BTreeMap<&'a str, f64>,
 }
 
 fn power_links<'a>(
@@ -1756,232 +1705,226 @@ fn mood_drop(context: &RoomMemberContext<'_>, inst: i64) -> f64 {
     (MAX_AP as f64 - current).max(0.0) / crate::mood::MOOD_AP_PER_POINT as f64
 }
 
-/// 单名成员的（设施数量、普通、固定）效率；固定部分用于 variable2 的房间级分母。
-fn member_speed_contributions(
-    inst: i64,
-    buffs: &[ActiveBuff],
-    families: &[&str],
-    counts: &FacilityCounts,
-    pool: &HashMap<String, i64>,
+/// variable2 技能只计入同屋干员的固定效率。
+enum SkillSpeed {
+    Fixed(f64),
+    Variable(f64),
+}
+
+struct RoomEfficiency<'a> {
+    members: &'a [i64],
+    families: &'a [&'a str],
+    active: &'a HashMap<i64, Vec<ActiveBuff>>,
+    pool: &'a HashMap<String, i64>,
     dorm_levels: i64,
     room_gold: Option<i64>,
+    facility: FacilityCounts,
     extra_recruit_slots: i64,
     trade_order_limit: i64,
     trade_stock: i64,
     trade_stock_limit: i64,
-    manufacture_capacity: i64,
-    warmup_sec: i64,
-    context: Option<&RoomMemberContext<'_>>,
-) -> Option<(f64, f64, f64)> {
-    let mut best_facility: HashMap<String, f64> = HashMap::new();
-    let mut best_normal: HashMap<String, f64> = HashMap::new();
-    let mut best_fixed: HashMap<String, f64> = HashMap::new();
-    for buff in buffs.iter().filter(|buff| {
-        families
-            .iter()
-            .any(|family| buff.buff_id.starts_with(family))
-    }) {
-        if buff.buff_id.starts_with("manu_token_prod_spd")
-            && !context.is_some_and(|context| context.elapsed)
-        {
-            continue;
-        }
-        let station_scaled = station_scaled_family(&buff.buff_id);
-        let capacity_variable =
-            buff.buff_id.starts_with("manu_prod_spd_variable") && !station_scaled;
-        let trade_limit = trade_limit_speed_family(&buff.buff_id);
-        let order_state = buff.buff_id.starts_with("trade_ord_limit_count")
-            || buff.buff_id.starts_with("trade_ord_limit_diff");
-        let facility = facility_family(&buff.buff_id);
-        let group = buff_group_key(&buff.buff_id);
+    warmup_secs: &'a HashMap<i64, i64>,
+    context: Option<&'a RoomMemberContext<'a>>,
+}
+
+impl<'a> RoomEfficiency<'a> {
+    fn applies(&self, buff: &ActiveBuff) -> bool {
+        self.families.iter().any(|family| buff.buff_id.starts_with(family))
+    }
+
+    fn skill(&self, inst: i64, buff: &ActiveBuff, capacity: i64) -> Option<SkillSpeed> {
+        use SkillSpeed::{Fixed, Variable};
+        let id = buff.buff_id.as_str();
+        let group = buff_group_key(id);
         let desc = buff.description.as_str();
-        let outside_gold_formula = group == "manu_prod_spd&trade"
-            && context.is_some_and(|context| {
-                context.elapsed
-                    && context.manufacture_trade_gold_scope
-                    && context.formula_type != Some("M_GOLD")
-            });
-        let elapsed_value = match (context.filter(|context| context.elapsed), group) {
+        let elapsed = self.context.filter(|context| context.elapsed);
+        let warmup = self.warmup_secs.get(&inst).copied().unwrap_or(0);
+        let partner = || elapsed.and_then(|context| partner_speed_value(group, desc, inst, context));
+        let speed = match (elapsed, group) {
             (Some(context), group) if group.starts_with("train_spd") => {
-                // 此路径驱动实际进度，未知或空目标不能保留上一轮的技能速度。
-                Some((
-                    training_speed_value(buff, context, pool).unwrap_or(0.0),
-                    0.0,
-                ))
+                // 训练目标缺失时必须清除旧速度。
+                Variable(training_speed_value(buff, context, self.pool).unwrap_or_default())
             }
-            (Some(context), "manu_prod_spd_train&lv") => Some((
-                training_room_speed_value(desc, context.training_room_level?)?,
-                0.0,
-            )),
+            (Some(context), "manu_prod_spd_train&lv") => {
+                Variable(training_room_speed_value(desc, context.training_room_level?)?)
+            }
             (Some(context), "manu_prod_cost_min") => {
                 let duration = context.formula_work_seconds?;
                 let threshold = number_after(desc, "达到")?.saturating_mul(3600);
-                let value = if duration >= threshold
-                    && buff_targets_match(&buff.targets, context.formula_type)
-                {
+                Fixed(if duration >= threshold && buff_targets_match(&buff.targets, context.formula_type) {
                     percent_after(desc, desc.find("生产力")?)?
                 } else {
                     0.0
-                };
-                Some((value, value))
+                })
             }
             (Some(context), "manu_formula_spd_P") => {
-                let value = if context.formula_type == Some("M_EXP")
+                Fixed(if context.formula_type == Some("M_EXP")
                     && context.manufacture_partner_presence
                     && stationed_name(context, "古米", Some("TRADING"))
                 {
-                    parse_percent_values(desc).first().copied().unwrap_or(0.0)
+                    percent_after(desc, 0).unwrap_or_default()
                 } else {
                     0.0
-                };
-                Some((value, value))
+                })
             }
-            (Some(context), "manu_prod_spd&fraction") => {
-                Some((manufacture_member_speed_value(desc, context)?, 0.0))
-            }
+            (Some(context), "manu_prod_spd&fraction") => Variable(manufacture_member_speed_value(desc, context)?),
             (Some(context), "manu_token_prod_spd") => {
                 let term = description_term_id(desc)?;
-                let stationed = context
-                    .slots
-                    .iter()
+                let stationed = context.slots.iter()
                     .filter(|(_, room, _, _)| room == "POWER")
                     .flat_map(|(_, _, _, members)| members)
                     .filter_map(|inst| context.stationed.get(inst));
                 let step = number_after(desc, "每有")?.max(1);
                 let count = term_count(stationed, context.package, &term);
-                let speed = if buff_targets_match(&buff.targets, context.formula_type) {
-                    parse_percent_values(desc).first().copied()? * (count / step) as f64
+                Variable(if buff_targets_match(&buff.targets, context.formula_type) {
+                    percent_after(desc, 0)? * (count / step) as f64
                 } else {
                     0.0
-                };
-                Some((speed, 0.0))
+                })
             }
             (Some(context), "manu_prod_spd_addition&cost" | "manu_prod_spd_reduce") => {
                 let drop = mood_drop(context, inst);
                 let percents = parse_percent_values(desc);
                 let base = *percents.first()?;
-                let value = if group == "manu_prod_spd_reduce" {
+                Fixed(if group == "manu_prod_spd_reduce" {
                     let step = number_after(desc, "每有")?.max(1) as f64;
                     base + (drop / step).floor() * percents.get(1)?
                 } else if drop > number_after(desc, "大于")? as f64 {
                     base
                 } else {
                     0.0
-                };
-                Some((value, value))
+                })
             }
-            (Some(context), "manu_skill_spd1") => {
-                let value = manufacture_skill_speed_value(desc, context)?;
-                Some((value, value))
-            }
+            (Some(context), "manu_skill_spd1") => Fixed(manufacture_skill_speed_value(desc, context)?),
             (Some(context), "manu_prod_spd_double" | "trade_ord_spd&multiPar") => {
-                let value = same_room_named_speed_value(desc, context)?;
-                Some((value, value))
+                Fixed(same_room_named_speed_value(desc, context)?)
             }
-            (Some(context), group) => {
-                partner_speed_value(group, desc, inst, context).map(|value| (value, value))
+            _ if id.starts_with("manu_prod_spd_variable") => {
+                Variable(warehouse_capacity_speed_value(id, desc, capacity)?)
             }
-            _ => None,
-        };
-        let (normal_value, fixed_value) = if let Some(value) = elapsed_value {
-            value
-        } else if station_scaled {
-            // 由 station_scaled_room_bonus 统一计算，不能再落入普通百分比求和。
-            (0.0, 0.0)
-        } else if capacity_variable {
-            (
-                warehouse_capacity_speed_value(
-                    &buff.buff_id,
-                    &buff.description,
-                    manufacture_capacity,
-                )?,
-                0.0,
-            )
-        } else if order_state {
-            (
-                order_state_speed_value(
-                    &buff.buff_id,
-                    &buff.description,
-                    trade_stock,
-                    trade_stock_limit,
-                )?,
-                0.0,
-            )
-        } else if trade_limit {
-            (
-                trade_limit_speed_value(&buff.buff_id, &buff.description, trade_order_limit)?,
-                0.0,
-            )
-        } else if facility {
-            (
-                if outside_gold_formula {
-                    0.0
+            _ if id.starts_with("trade_ord_limit_count") || id.starts_with("trade_ord_limit_diff") => {
+                Variable(order_state_speed_value(id, desc, self.trade_stock, self.trade_stock_limit)?)
+            }
+            _ if trade_limit_speed_family(id) => Variable(trade_limit_speed_value(id, desc, self.trade_order_limit)?),
+            _ if facility_family(id) => {
+                let outside_gold = group == "manu_prod_spd&trade" && elapsed.is_some_and(|c| {
+                    c.manufacture_trade_gold_scope && c.formula_type != Some("M_GOLD")
+                });
+                Variable(if outside_gold { 0.0 } else { facility_count_value(desc, &self.facility)? })
+            }
+            _ => {
+                if let Some(value) = partner().or_else(|| ramp_speed_value(desc, warmup))
+                    .or_else(|| conditional_speed_value(desc, self.context))
+                {
+                    Fixed(value)
+                } else if id.starts_with("hire_spd&clue2") {
+                    // 此族的后半句只提升特定阵营线索概率。
+                    let contact = desc.split_once("每产生")?.0;
+                    if !contact.contains("人脉资源的联络速度") {
+                        return None;
+                    }
+                    Fixed(percent_after(contact, 0)?)
+                } else if count_based(desc) {
+                    Variable(count_scaled_value(
+                        desc, self.pool, self.dorm_levels, self.room_gold, self.extra_recruit_slots,
+                        self.context.is_some_and(|context| context.multi_resource_speed),
+                    )?)
                 } else {
-                    facility_count_value(&buff.description, counts)?
-                },
-                0.0,
-            )
-        } else if let Some(value) = ramp_speed_value(&buff.description, warmup_sec) {
-            (value, value)
-        } else if let Some(value) = conditional_speed_value(&buff.description, context) {
-            (value, value)
-        } else if buff.buff_id.starts_with("hire_spd&clue2") {
-            // 此族的「每产生联络次数」只提升特定阵营线索概率；办公室效率仅取前置联络速度。
-            let contact_speed = desc.split_once("每产生")?.0;
-            if !contact_speed.contains("人脉资源的联络速度") {
-                return None;
+                    Fixed(parse_percent_values(desc).iter().sum())
+                }
             }
-            let value = parse_percent_values(contact_speed).first().copied()?;
-            (value, value)
-        } else if count_based(&buff.description) {
-            (
-                count_scaled_value(
-                    &buff.description,
-                    pool,
-                    dorm_levels,
-                    room_gold,
-                    extra_recruit_slots,
-                    context.is_some_and(|context| context.multi_resource_speed),
-                )?,
-                0.0,
-            )
-        } else {
-            let value = parse_percent_values(&buff.description).iter().sum::<f64>();
-            (value, value)
         };
-        let group = group.to_string();
-        let formula_matches = context
-            .map(|context| buff_targets_match(&buff.targets, context.formula_type))
-            .unwrap_or_else(|| buff.targets.is_empty());
-        let formula_scope_matches = !context.is_some_and(|context| {
-            context.elapsed
-                && context.manufacture_formula_speed_scope
-                && buff.buff_id.starts_with("manu_formula_spd")
-                && !formula_matches
-        });
-        if !station_scaled {
-            let normal_value = if formula_scope_matches { normal_value } else { 0.0 };
-            let best = if facility {
-                best_facility.entry(group.clone()).or_insert(normal_value)
-            } else {
-                best_normal.entry(group.clone()).or_insert(normal_value)
-            };
-            if normal_value > *best {
-                *best = normal_value;
-            }
-        }
-        if !station_scaled && !facility && formula_matches {
-            let best = best_fixed.entry(group).or_insert(fixed_value);
-            if fixed_value > *best {
-                *best = fixed_value;
-            }
-        }
+        Some(speed)
     }
-    Some((
-        best_facility.values().sum::<f64>(),
-        best_normal.values().sum::<f64>(),
-        best_fixed.values().sum::<f64>(),
-    ))
+
+    fn member(&self, inst: i64, capacity: i64) -> Option<(f64, f64, f64)> {
+        // 按组名固定浮点求和顺序，避免临界值随哈希种子变化。
+        let mut facility = BTreeMap::new();
+        let mut normal = BTreeMap::new();
+        let mut fixed = BTreeMap::new();
+        let elapsed = self.context.filter(|context| context.elapsed);
+        for buff in self.active.get(&inst)?.iter().filter(|buff| self.applies(buff)) {
+            let id = buff.buff_id.as_str();
+            if station_scaled_family(id) || (id.starts_with("manu_token_prod_spd") && elapsed.is_none()) {
+                continue;
+            }
+            let (value, fixed_value) = match self.skill(inst, buff, capacity)? {
+                SkillSpeed::Fixed(value) => (value, value),
+                SkillSpeed::Variable(value) => (value, 0.0),
+            };
+            let matches = buff_targets_match(&buff.targets, self.context.and_then(|c| c.formula_type));
+            let excluded = !matches && id.starts_with("manu_formula_spd")
+                && elapsed.is_some_and(|c| c.manufacture_formula_speed_scope);
+            let group = buff_group_key(id);
+            let record = |best: &mut BTreeMap<&'a str, f64>, value| {
+                let entry = best.entry(group).or_insert(value);
+                if value > *entry {
+                    *entry = value;
+                }
+            };
+            let normal_value = if excluded { 0.0 } else { value };
+            if facility_family(id) {
+                record(&mut facility, normal_value);
+            } else {
+                record(&mut normal, normal_value);
+                if matches {
+                    record(&mut fixed, fixed_value);
+                }
+            }
+        }
+        Some((facility.values().sum(), normal.values().sum(), fixed.values().sum()))
+    }
+
+    fn contributions(&self, capacity: i64, zeroing: bool, zeroers: &[bool]) -> Option<(f64, f64, Vec<f64>)> {
+        let mut facility = 0.0;
+        let mut normal = 0.0;
+        let mut fixed = Vec::with_capacity(self.members.len());
+        for (&inst, &zeroer) in self.members.iter().zip(zeroers) {
+            let (facility_value, normal_value, fixed_value) = self.member(inst, capacity)?;
+            facility += facility_value;
+            if !zeroing || zeroer {
+                normal += normal_value;
+            }
+            fixed.push(fixed_value);
+        }
+        Some((facility, normal, fixed))
+    }
+
+    fn evaluate(mut self, base: f64, central_bonus: f64, abyssal_bonus: f64) -> Option<RoomSpeed> {
+        let capacity = manufacture_capacity_bonus(self.members, self.active, self.pool, self.context)?;
+        let mut zeroers = Vec::with_capacity(self.members.len());
+        for inst in self.members {
+            zeroers.push(self.active.get(inst)?.iter().any(|buff| {
+                self.applies(buff) && zeroes_others(&buff.description)
+            }));
+        }
+        let zeroing = zeroers.contains(&true);
+        let (mut facility, mut normal, mut fixed) = self.contributions(capacity, zeroing, &zeroers)?;
+        let trade_room = self.families.contains(&"trade_ord_spd");
+        if trade_room {
+            // 市井之道按固定效率降低订单上限，变量效率必须等最终上限确定后再算。
+            let delta = trade_order_limit_delta(self.members, &fixed, self.active)?;
+            self.trade_order_limit = self.trade_order_limit.saturating_add(delta);
+            self.trade_stock_limit = self.trade_stock_limit.saturating_add(delta).max(1);
+            if delta != 0 {
+                (facility, normal, fixed) = self.contributions(capacity, zeroing, &zeroers)?;
+            }
+        }
+        // 集群狩猎优先于配合意识，自动化系列的归零优先于集群狩猎。
+        normal += if abyssal_bonus > 0.0 && !zeroing {
+            abyssal_bonus
+        } else {
+            station_scaled_room_bonus(self.members, &fixed, self.active, zeroing, &zeroers, self.context)?
+        };
+        Some(RoomSpeed {
+            speed: round4(base + normal + facility + central_bonus),
+            s_speed: round4(facility),
+            capacity,
+            zeroing,
+            trade_limit: trade_room.then_some(self.trade_order_limit),
+            trade_stock_limit: trade_room.then_some(self.trade_stock_limit),
+        })
+    }
 }
 
 fn station_scaled_room_bonus(
@@ -2004,7 +1947,7 @@ fn station_scaled_room_bonus(
             continue;
         }
         let buffs = active.get(inst)?;
-        let mut best: HashMap<String, f64> = HashMap::new();
+        let mut best = BTreeMap::new();
         for buff in buffs
             .iter()
             .filter(|buff| station_scaled_family(&buff.buff_id))
@@ -2022,7 +1965,7 @@ fn station_scaled_room_bonus(
                 fixed_total - member_fixed.get(index).copied().unwrap_or(0.0)
             };
             let value = station_scaled_bonus(&buff.description, base)?;
-            let group = buff_group_key(&buff.buff_id).to_string();
+            let group = buff_group_key(&buff.buff_id);
             let best = best.entry(group).or_insert(0.0);
             if value > *best {
                 *best = value;
@@ -2033,122 +1976,6 @@ fn station_scaled_room_bonus(
     Some(total)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn speed_from_active(
-    members: &[i64],
-    families: &[&str],
-    base: f64,
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-    pool: &HashMap<String, i64>,
-    dorm_levels: i64,
-    room_gold: Option<i64>,
-    facility: &FacilityCounts,
-    extra_recruit_slots: i64,
-    trade_order_limit: i64,
-    trade_stock: i64,
-    trade_stock_limit: i64,
-    warmup_secs: &HashMap<i64, i64>,
-    central_bonus: f64,
-    abyssal_bonus: f64,
-    context: Option<&RoomMemberContext<'_>>,
-) -> Option<RoomSpeed> {
-    let manufacture_capacity = manufacture_capacity_bonus(members, active, pool, context)?;
-
-    let mut zeroing = false;
-    let mut zeroers: Vec<bool> = Vec::with_capacity(members.len());
-    for inst in members {
-        let buffs = active.get(inst)?;
-        let is_zeroer = buffs.iter().any(|buff| {
-            families
-                .iter()
-                .any(|family| buff.buff_id.starts_with(family))
-                && zeroes_others(&buff.description)
-        });
-        zeroing |= is_zeroer;
-        zeroers.push(is_zeroer);
-    }
-
-    // 市井之道按固定效率降低订单上限，变量效率必须等最终上限确定后再算。
-    let mut contributions = Vec::with_capacity(members.len());
-    for inst in members {
-        let buffs = active.get(inst)?;
-        contributions.push(member_speed_contributions(
-            *inst,
-            buffs,
-            families,
-            facility,
-            pool,
-            dorm_levels,
-            room_gold,
-            extra_recruit_slots,
-            trade_order_limit,
-            trade_stock,
-            trade_stock_limit,
-            manufacture_capacity,
-            warmup_secs.get(inst).copied().unwrap_or(0),
-            context,
-        )?);
-    }
-    let trade_room = families.iter().any(|family| *family == "trade_ord_spd");
-    let mut member_fixed: Vec<f64> = contributions.iter().map(|(_, _, fixed)| *fixed).collect();
-    let limit_delta = if trade_room {
-        trade_order_limit_delta(members, &member_fixed, active)?
-    } else {
-        0
-    };
-    let effective_trade_limit = trade_order_limit.saturating_add(limit_delta);
-    let effective_stock_limit = if trade_room {
-        trade_stock_limit.saturating_add(limit_delta).max(1)
-    } else {
-        trade_stock_limit
-    };
-    if limit_delta != 0 {
-        for (index, inst) in members.iter().enumerate() {
-            let buffs = active.get(inst)?;
-            contributions[index] = member_speed_contributions(
-                *inst,
-                buffs,
-                families,
-                facility,
-                pool,
-                dorm_levels,
-                room_gold,
-                extra_recruit_slots,
-                effective_trade_limit,
-                trade_stock,
-                effective_stock_limit,
-                manufacture_capacity,
-                warmup_secs.get(inst).copied().unwrap_or(0),
-                context,
-            )?;
-        }
-        member_fixed = contributions.iter().map(|(_, _, fixed)| *fixed).collect();
-    }
-
-    let mut facility_total = 0.0;
-    let mut normal_total = 0.0;
-    for (index, (facility_value, normal_value, _)) in contributions.iter().enumerate() {
-        facility_total += *facility_value;
-        if !zeroing || zeroers[index] {
-            normal_total += *normal_value;
-        }
-    }
-    // 集群狩猎优先于配合意识，自动化系列的归零优先于集群狩猎。
-    if abyssal_bonus > 0.0 && !zeroing {
-        normal_total += abyssal_bonus;
-    } else {
-        normal_total +=
-            station_scaled_room_bonus(members, &member_fixed, active, zeroing, &zeroers, context)?;
-    }
-    Some(RoomSpeed {
-        speed: round4(base + normal_total + facility_total + central_bonus),
-        s_speed: round4(facility_total),
-        capacity: manufacture_capacity,
-        zeroing,
-        trade_limit: trade_room.then_some(effective_trade_limit),
-        trade_stock_limit: trade_room.then_some(effective_stock_limit),
-    })
-}
 pub(crate) fn write_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
@@ -2459,24 +2286,22 @@ pub(crate) fn write_from_active(
             } else {
                 0.0
             };
-            let Some(mut outcome) = speed_from_active(
-                speed_members,
+            let efficiency = RoomEfficiency {
+                members: speed_members,
                 families,
-                base,
                 active,
                 pool,
                 dorm_levels,
                 room_gold,
-                &facility,
+                facility,
                 extra_recruit_slots,
                 trade_order_limit,
                 trade_stock,
                 trade_stock_limit,
-                &warmup_secs,
-                central_bonus + power_bonus,
-                abyssal_bonus,
-                member_context.as_ref(),
-            ) else {
+                warmup_secs: &warmup_secs,
+                context: member_context.as_ref(),
+            };
+            let Some(mut outcome) = efficiency.evaluate(base, central_bonus + power_bonus, abyssal_bonus) else {
                 continue;
             };
             if room == "HIRE" {

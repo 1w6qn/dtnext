@@ -18,14 +18,11 @@ struct Admission {
 crate::bindings::player_commands! {
     single_battle_start(r: request::EnemyDuelSingleBattleStartRequest) => EnemyDuelCommand {
         action: "singleBattleStart".to_owned(),
-        args: json!({"activityId": r.activity_id, "modeId": r.mode_id}),
+        args: r.into_args(),
     };
     single_battle_finish(r: request::EnemyDuelSingleBattleFinishRequest) => EnemyDuelCommand {
         action: "singleBattleFinish".to_owned(),
-        args: json!({
-            "activityId": r.activity_id, "data": r.data, "battleData": r.battle_data,
-            "settle": r.settle, "surviveUnits": r.survive_units, "bornUnits": r.born_units
-        }),
+        args: r.into_args(),
     };
 }
 

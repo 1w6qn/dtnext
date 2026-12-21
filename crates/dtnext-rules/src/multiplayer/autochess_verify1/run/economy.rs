@@ -1,7 +1,7 @@
 use dtnext_rules_core::some_or;
 use std::collections::BTreeSet;
 use super::*;
-use crate::autochess::chess_pool::definition;
+use crate::autochess::{chess_pool::definition, promotion_materials};
 use dtnext_rules_core::character::record_profession;
 
 const CHAR_GOODS: &str = "charGoods";
@@ -50,25 +50,16 @@ impl Run {
                 let slot = arg(args, "slotId")?;
                 match arg(args, "storeSlotType")? {
                     slot_type @ (0 | 1) => {
-                        let kind = if slot_type == 0 {
-                            CHAR_GOODS
-                        } else {
-                            ITEM_GOODS
-                        };
+                        let kind = if slot_type == 0 { CHAR_GOODS } else { ITEM_GOODS };
                         let key = slot.to_string();
                         let row = self.store[kind].get(&key).or_bad_request("卫戍补给货位为空")?
                             .clone();
                         self.spend(number(&row, "price"))?;
                         let id = text(&row, "id");
                         if kind == CHAR_GOODS {
-                            self.gain_char(catalog, package, id, &mut message)?;
-                            let (profession, faction) = self.char_tags(catalog, package, id);
+                            let (profession, faction) = self.gain_char(catalog, package, id, &mut message)?;
                             if self.band_id == "band_sophia" && faction == "kazimierz" {
-                                self.credit(if self.has_talent("aceffect_band_12_2") {
-                                    2
-                                } else {
-                                    1
-                                });
+                                self.credit(1 + i64::from(self.has_talent("aceffect_band_12_2")));
                             }
                             if profession == "CASTER" && self.has_talent("aceffect_band_5_2") {
                                 self.store["refreshPrice"] = json!(0);
@@ -204,11 +195,7 @@ impl Run {
         if self.buff["specialRefresh"]["cnt"] == 1 {
             let grade = (number(&self.store, "lv") + 1).min(6);
             let candidates = self.char_candidates(catalog, grade, grade);
-            let count = if self.has_talent("aceffect_band_6_1") {
-                2
-            } else {
-                1
-            };
+            let count = 1 + usize::from(self.has_talent("aceffect_band_6_1"));
             if !candidates.is_empty() {
                 let goods = self.store[CHAR_GOODS].as_object_mut().expect("shop slots");
                 for row in goods.values_mut().take(count) {
@@ -228,19 +215,25 @@ impl Run {
             .filter(|cell| cell["isToken"] == false)
             .map(|cell| number(cell, "instId"))
             .collect::<BTreeSet<_>>();
-        let in_hand = self
-            .chars()
-            .iter()
-            .filter(|item| !deployed.contains(&number(item, "instId")))
-            .count();
-        (in_hand + self.table["trap"].as_array().map_or(0, Vec::len)) as i64
+        let reserve = self.chars().iter().filter(|row| !deployed.contains(&number(row, "instId")));
+        (reserve.count() + self.table["trap"].as_array().map_or(0, Vec::len)) as i64
+    }
+
+    fn squad_full(&self, catalog: &Catalog) -> bool {
+        self.chars().len() as i64 >= catalog.activity.const_data.max_chess_cnt
+            || self.hand_count() >= catalog.activity.const_data.max_deck_cnt
     }
 
     pub(super) fn chars(&self) -> &[Value] {
-        self.table["chars"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        self.table["chars"].as_array().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn chars_mut(&mut self) -> &mut Vec<Value> {
+        self.table["chars"].as_array_mut().expect("character table")
+    }
+
+    fn items_mut(&mut self) -> &mut Vec<Value> {
+        self.table["trap"].as_array_mut().expect("equipment table")
     }
 
     pub(super) fn char_tags(
@@ -279,7 +272,7 @@ impl Run {
         package: &Package,
         id: &str,
         message: &mut Value,
-    ) -> RuleResult {
+    ) -> RuleResult<(String, String)> {
         let row = &catalog.activity.char_chess_data_dict[id];
         RuleError::internal_if(row.is_null(), "卫戍补给干员不存在")?;
         let mut required = number(row, "upgradeNum");
@@ -289,62 +282,44 @@ impl Run {
         {
             required = required.min(2);
         }
-        let mut copies: Vec<_> = self
-            .chars()
-            .iter()
+        let copies = self.chars().iter()
             .filter(|item| item["chessId"] == id)
-            .map(|item| number(item, "instId"))
-            .collect();
-        let upgrade = required >= 2 && (copies.len() as i64) + 1 >= required;
-        if !upgrade
-            && (self.chars().len() as i64 >= catalog.activity.const_data.max_chess_cnt
-                || self.hand_count() >= catalog.activity.const_data.max_deck_cnt)
-        {
-            return Err(RuleError::bad_request("卫戍调配干员已满"));
-        }
-        if upgrade {
-            let on_board: BTreeSet<_> = self.table["gameInfo"]["chessInstMap"].object_values()
-                .map(|entry| number(entry, "instId"))
-                .collect();
-            copies.sort_by_key(|id| (!on_board.contains(id), *id));
-            let retained = copies[0];
-            let removed = &copies[1..required as usize - 1];
+            .map(|item| number(item, "instId"));
+        let count = usize::try_from(required.saturating_sub(1)).unwrap_or_default();
+        let promotion = promotion_materials(count, copies, |id| {
+            self.table["gameInfo"]["chessInstMap"].object_values().any(|entry| number(entry, "instId") == id)
+        });
+        if let Some(ids) = promotion {
+            let (retained, removed) = (ids[0], &ids[1..]);
             let mut recovered = Vec::new();
-            let chars = self.table["chars"].as_array_mut().expect("character table");
+            let chars = self.chars_mut();
             chars.retain_mut(|item| {
                 let inst = number(item, "instId");
-                if removed.contains(&inst) {
-                    if let Some(equips) = item["equip"].as_object() {
-                        recovered.extend(equips.values().cloned());
+                let remove = removed.contains(&inst);
+                if remove || inst == retained {
+                    if let Some(equips) = item["equip"].as_object_mut() {
+                        recovered.extend(std::mem::take(equips).into_values());
                     }
+                }
+                if remove {
                     return false;
                 }
                 if inst == retained {
                     let upgraded = text(row, "upgradeChessId");
-                    if let Some(equips) = item["equip"].as_object_mut() {
-                        recovered.extend(std::mem::take(equips).into_values());
-                    }
                     item["chessId"] = json!(upgraded);
                     item["damage"] =
                         catalog.activity.char_chess_data_dict[upgraded]["damage"].clone();
                 }
                 true
             });
-            self.table["trap"]
-                .as_array_mut()
-                .expect("equipment table")
-                .extend(recovered);
+            self.items_mut().extend(recovered);
             for inst in removed {
                 self.remove_position(*inst);
             }
             self.remove_position(retained);
             self.promotions += 1;
             if required == 2 && self.band_id == "band_doberm" {
-                self.credit(if self.has_talent("aceffect_band_2_2") {
-                    2
-                } else {
-                    1
-                });
+                self.credit(1 + i64::from(self.has_talent("aceffect_band_2_2")));
             }
             let licenses = &catalog.activity.const_data.special_rescuit_ids;
             let level = self.shop_level(catalog)?.shop_level as usize;
@@ -357,8 +332,9 @@ impl Run {
                 json!({"getInst":retained,"delInstList":removed}),
             );
         } else {
+            RuleError::reject_if(self.squad_full(catalog), "卫戍调配干员已满")?;
             let inst = self.instance();
-            self.table["chars"].as_array_mut().expect("character table").push(json!({
+            self.chars_mut().push(json!({
                 "instId": inst, "chessId":id, "overrideChessId":"", "equip":{}, "damage":number(row,"damage"),
             }));
             notify(
@@ -368,14 +344,14 @@ impl Run {
             );
         }
         let (profession, faction) = self.char_tags(catalog, package, id);
-        for tag in [profession, faction] {
+        for tag in [&profession, &faction] {
             if !tag.is_empty() {
-                *self.acquired.entry(tag).or_default() += 1;
+                *self.acquired.entry(tag.clone()).or_default() += 1;
             }
         }
         let purchased = self.buff["chessPurchase"][id].i64_or_zero();
         self.buff["chessPurchase"][id] = json!(purchased + 1);
-        Ok(())
+        Ok((profession, faction))
     }
 
     fn reward_char(
@@ -386,37 +362,22 @@ impl Run {
         tag: Option<&str>,
         message: &mut Value,
     ) -> RuleResult {
-        if self.chars().len() as i64 >= catalog.activity.const_data.max_chess_cnt
-            || self.hand_count() >= catalog.activity.const_data.max_deck_cnt
-        {
+        if self.squad_full(catalog) {
             return Ok(());
         }
         let eligible = self.char_candidates(catalog, 1, lv);
         RuleError::internal_if(eligible.is_empty(), "卫戍补给没有奖励候选")?;
         let mut rng = self.rng(self.next_instance as u64 + self.refreshes + 0x2000);
-        let matching = if let Some(tag) = tag {
-            eligible
-                .iter()
-                .copied()
-                .filter(|id| {
-                    let (profession, faction) = self.char_tags(catalog, package, id);
-                    tag == profession || tag == faction
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let choices = if matching.is_empty() {
-            &eligible
-        } else {
-            &matching
-        };
-        self.gain_char(
-            catalog,
-            package,
-            choices[rng.gen_range(0..choices.len())],
-            message,
-        )
+        let matching: Vec<_> = eligible.iter().copied().filter(|id| {
+            tag.is_some_and(|tag| {
+                let (profession, faction) = self.char_tags(catalog, package, id);
+                tag == profession || tag == faction
+            })
+        }).collect();
+        let choices = if matching.is_empty() { &eligible } else { &matching };
+        let id = choices[rng.gen_range(0..choices.len())];
+        self.gain_char(catalog, package, id, message)?;
+        Ok(())
     }
 
     pub(super) fn char_candidates<'a>(
@@ -451,7 +412,7 @@ impl Run {
         let limit = catalog.activity.const_data.max_deck_cnt;
         let count = self.hand_count();
         if !upgrade.is_empty() {
-            let chars = self.table["chars"].as_array_mut().expect("character table");
+            let chars = self.chars_mut();
             let mut equipped = None;
             for character in chars {
                 let owner = number(character, "instId");
@@ -465,7 +426,7 @@ impl Run {
                     break;
                 }
             }
-            let items = self.table["trap"].as_array_mut().expect("equipment table");
+            let items = self.items_mut();
             if let Some((owner, mut item)) = equipped {
                 let inst = number(&item, "instId");
                 item["chessId"] = json!(upgrade);
@@ -487,22 +448,13 @@ impl Run {
                 return Ok(());
             }
         }
-        if !allow_overflow
-            && count >= limit
-            && !catalog
-                .activity
-                .const_data
-                .special_rescuit_ids
-                .iter()
-                .any(|license| license == id)
-        {
-            return Err(RuleError::bad_request("卫戍补给道具已满"));
-        }
+        RuleError::reject_if(
+            !allow_overflow && count >= limit
+                && !catalog.activity.const_data.special_rescuit_ids.iter().any(|license| license == id),
+            "卫戍补给道具已满",
+        )?;
         let inst = self.instance();
-        self.table["trap"]
-            .as_array_mut()
-            .expect("equipment table")
-            .push(json!({"instId":inst,"chessId":id,"overrideChessId":""}));
+        self.items_mut().push(json!({"instId":inst,"chessId":id,"overrideChessId":""}));
         notify(
             message,
             "gainTrapChess",
@@ -569,20 +521,17 @@ impl Run {
     }
 
     fn sell(&mut self, catalog: &Catalog, inst: i64) -> RuleResult {
-        let chars = self.table["chars"].as_array_mut().expect("character table");
+        let chars = self.chars_mut();
         if let Some(index) = chars.iter().position(|row| row["instId"] == inst) {
             let row = chars.remove(index);
             if let Some(equips) = row["equip"].as_object() {
-                self.table["trap"]
-                    .as_array_mut()
-                    .expect("equipment table")
-                    .extend(equips.values().cloned());
+                self.items_mut().extend(equips.values().cloned());
             }
             self.remove_position(inst);
             self.credit(catalog.activity.const_data.chess_sold_price);
             return Ok(());
         }
-        let items = self.table["trap"].as_array_mut().expect("equipment table");
+        let items = self.items_mut();
         let index = items
             .iter().position(|row| row["instId"] == inst).or_bad_request("卫戍补给实例不存在")?;
         items.remove(index);
@@ -615,10 +564,7 @@ impl Run {
             1 if equips.contains_key(&unload) => {}
             _ => return Err(RuleError::bad_request("无效的卫戍装备替换")),
         }
-        let item = self.table["trap"]
-            .as_array_mut()
-            .expect("equipment table")
-            .remove(item_index);
+        let item = self.items_mut().remove(item_index);
         let equips = self.table["chars"][char_index]["equip"]
             .as_object_mut()
             .expect("gear");
@@ -667,17 +613,14 @@ impl Run {
                 "acbuff_shop_refresh" => {
                     self.free_refreshes += bb_number("count").max(0) as u32;
                     self.store["refreshPrice"] = json!(bb_number("price"));
-                    activated = true;
                 }
                 "acbuff_global" if bb_string("key") == "shield" => {
                     self.shield += bb_number("count");
-                    activated = true;
                 }
                 "acbuff_spell_payback_hplimit" => {
                     if self.hp <= catalog.activity.const_data.cost_player_hp_limit {
                         self.credit(bb_number("count"));
                     }
-                    activated = true;
                 }
                 "acbuff_shop_reward" => {
                     let target = self.target(targets)?;
@@ -695,7 +638,6 @@ impl Run {
                         Some(&tag),
                         message,
                     )?;
-                    activated = true;
                 }
                 "acbuff_deck_exchange" => {
                     let target = self.target(targets)?;
@@ -713,9 +655,7 @@ impl Run {
                     let swap = candidates
                         .get(self.rng(inst as u64).gen_range(0..candidates.len().max(1)))
                         .or_bad_request("没有可用的卫戍变换候选")?;
-                    let unit = self.table["chars"]
-                        .as_array_mut()
-                        .expect("characters")
+                    let unit = self.chars_mut()
                         .iter_mut()
                         .find(|row| row["instId"] == target_id)
                         .expect("target");
@@ -726,7 +666,6 @@ impl Run {
                         "deckExchange",
                         json!({"delInst":[target_id],"getInst":[target_id]}),
                     );
-                    activated = true;
                 }
                 "acbuff_global_limited" => {
                     if bb_string("id") == "player_hp" {
@@ -734,7 +673,6 @@ impl Run {
                     } else if bb_string("id") == "gold" {
                         self.credit(bb_number("count"));
                     }
-                    activated = true;
                 }
                 "acbuff_specialrecruit" => {
                     RuleError::reject_if(!self.table["recruitCard"].is_null(), "已有待选择的卫戍临时调配")?;
@@ -748,15 +686,12 @@ impl Run {
                         })
                         .collect();
                     self.table["recruitCard"] = json!({"instId":inst,"effect":options});
-                    activated = true;
                 }
-                _ => {}
+                _ => continue,
             }
+            activated = true;
         }
-        self.table["trap"]
-            .as_array_mut()
-            .expect("equipment table")
-            .remove(index);
+        self.items_mut().remove(index);
         self.table["spellUsing"][inst.to_string()] =
             json!({"instId":inst,"chessId":id,"startRound":self.round,"activated":activated});
         Ok(())

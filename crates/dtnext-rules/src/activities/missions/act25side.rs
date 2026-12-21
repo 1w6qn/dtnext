@@ -7,16 +7,7 @@ pub fn refresh_lone_trail(state: &mut PlayerState, pkg: &Package, now: i64) -> R
     if !content::stage_clear(state, ENTRY_STAGE) {
         return Ok(());
     }
-    if let Some((_, missions)) = activity_missions(pkg, edition) {
-        for meta in missions {
-            if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0
-                && conditions_met(state, pkg, &meta)
-            {
-                set_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), 0)?;
-            }
-        }
-    }
-    Ok(())
+    stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, None)
 }
 
 pub(crate) fn record_lone_trail_battle(
@@ -30,7 +21,7 @@ pub(crate) fn record_lone_trail_battle(
         return Ok(());
     }
     let edition = some_or!(content::edition_at(pkg, started_at, false), return Ok(()));
-    stage_clear::record_clear(state, pkg, edition, stage, rank)
+    stage_clear::ClearRule::LoneTrail.apply(state, pkg, edition, Some((stage, rank)))
 }
 
 pub(crate) fn claim_open(

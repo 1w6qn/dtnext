@@ -127,10 +127,7 @@ pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -
 
 fn active_buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
     let theme = current["game"]["theme"].as_str().unwrap_or(THEME);
-    current["inventory"]["relic"].object_values()
-        .filter(|row| row["used"].as_bool() != Some(true))
-        .filter_map(|row| row["id"].as_str())
-        .flat_map(move |id| relic_buffs(pkg, theme, id).into_iter().flatten())
+    content::inventory_buffs(pkg, current, theme, false)
 }
 
 pub(in crate::rlv2) fn boss_exp(pkg: &Package, current: &Value) -> Vec<i64> {
@@ -149,19 +146,6 @@ pub(in crate::rlv2) fn relic_modifiers(pkg: &Package, current: &Value, key: &str
         .collect()
 }
 
-fn native_battle_rune(key: &str, strings: &[(&str, &str)], numbers: &[(&str, f64)]) -> Value {
-    let blackboard: Vec<_> = strings
-        .iter()
-        .map(|(key, value)| json!({ "key": key, "value": 0, "valueStr": value }))
-        .chain(
-            numbers
-                .iter()
-                .map(|(key, value)| json!({ "key": key, "value": value })),
-        )
-        .collect();
-    json!({ "key": key, "blackboard": blackboard })
-}
-
 fn append_encore_runes(
     runes: &mut Vec<Value>,
     current: &Value,
@@ -175,14 +159,16 @@ fn append_encore_runes(
         && stage.starts_with("ro1_e_")
         && (scarlet_heria || zone_has(current, zone, "variation_17"))
     {
-        runes.push(native_battle_rune(
+        runes.push(runes::encode(
+            THEME,
             "level_hidden_group_enable",
             &[("key", "extra")],
             &[],
         ));
     }
     if zone_has(current, zone, "variation_14") {
-        runes.push(native_battle_rune(
+        runes.push(runes::encode(
+            THEME,
             "global_buff_normal",
             &[("key", "rogue_1_encore_atk_up_by_time")],
             &[
@@ -207,7 +193,8 @@ fn append_encore_runes(
                 100.0,
             ),
         ] {
-            runes.push(native_battle_rune(
+            runes.push(runes::encode(
+                THEME,
                 "global_buff_normal",
                 targets,
                 &[
@@ -223,7 +210,8 @@ fn append_encore_runes(
     if zone_has(current, zone, "variation_20") {
         // 此预制体在 ON_OWNER_BORN 给持有者施加冻结，重复部署也会触发。
         for key in ["char_ability_new", "enemy_ability_new"] {
-            runes.push(native_battle_rune(
+            runes.push(runes::encode(
+                THEME,
                 key,
                 &[("key", "rogue_2_frozen[limited]")],
                 &[("freeze", 10.0)],
@@ -297,7 +285,7 @@ pub(in crate::rlv2) fn start(
     battle["sanity"] = json!(0);
     if let Some(runes) = battle["unKeepBuff"].as_array_mut() {
         let mut push = |key: &str, values: &[(&str, f64)]| {
-            runes.push(native_battle_rune(key, &[], values));
+            runes.push(runes::encode(THEME, key, &[], values));
         };
         if active {
             match capsule {
@@ -700,16 +688,7 @@ pub(in crate::rlv2) fn shop_purchase(
     if capsule == 4 && bought == 1 || capsule == 17 && bought == 2 {
         let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-shop-gift|{event}")));
         if let Some(id) = random_relic(state, detail, current, &mut rng, capsule == 17) {
-            grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                detail,
-                player,
-                current,
-                &json!({"id": id, "count": 1}),
-                now,
-            )?;
+            RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &id, 1)?;
         }
         leave_shop(state, current, event)?;
     }
@@ -791,16 +770,7 @@ pub(in crate::rlv2) fn node_enter(
         _ => return Ok(()),
     }
     for (id, count) in more {
-        grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            detail,
-            &mut player,
-            current,
-            &json!({"id": id, "count": count}),
-            now,
-        )?;
+        RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, count)?;
     }
     current["player"] = player;
     if !retain {

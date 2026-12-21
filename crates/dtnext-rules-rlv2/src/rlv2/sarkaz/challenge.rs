@@ -369,16 +369,7 @@ pub(in crate::rlv2) fn after_node(
     if !items.is_empty() {
         let detail = pkg.rogue_detail(THEME).or_internal("缺少萨卡兹主题内容")?;
         for &(id, count) in items {
-            grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                &detail,
-                player,
-                current,
-                &json!({"id":id,"count":count}),
-                now,
-            )?;
+            RunRewards::new(pkg, THEME, &detail, now).give(state, player, current, &id, count)?;
         }
     }
     Ok(())

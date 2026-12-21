@@ -3,30 +3,34 @@ use crate::server::PostContext;
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
+crate::bindings::forward_commands! {
+    profile;
+    [player_ops::building] {
+        use_item,
+    }
+    [player_ops::profile] {
+        change_avatar, change_resume, bind_nick_name, use_rename_card,
+        home_theme_change as SetHomeTheme, set_background, bind_birthday, set_low_power,
+    }
+    [player_ops::inventory] {
+        exchange_diamond_shard, use_items,
+    }
+    [player_ops::collection] {
+        user_receive_team_collection_reward as TeamCollectionReward,
+    }
+}
+
 crate::bindings::player_commands! {
-    use_item(request::UseItemRequest => player_ops::building::UseItem { item_id, inst_id, count });
     change_secretary(req: request::ChangeSecretaryRequest) =>
         player_ops::profile::ChangeSecretary {
             char_inst_id: req.char_inst_id,
             skin_id: Some(req.skin_id),
         };
-    change_avatar(request::ChangeAvatarRequest => player_ops::profile::ChangeAvatar { avatar_type, avatar_id });
-    change_resume(request::ChangeResumeRequest => player_ops::profile::ChangeResume { resume });
-    bind_nick_name(request::BindNickNameRequest => player_ops::profile::BindNickName { nick_name });
-    use_rename_card(request::UseRenameCardRequest =>
-        player_ops::profile::UseRenameCard { item_id, inst_id, nick_name });
     buy_ap(_: request::BuyApRequest) => player_ops::inventory::BuyAp {};
-    exchange_diamond_shard(request::ExchangeDiamondShardRequest =>
-        player_ops::inventory::ExchangeDiamondShard { count });
-    use_items(request::UseItemsRequest => player_ops::inventory::UseItems { items });
-    home_theme_change(request::HomeThemeChangeRequest => player_ops::profile::SetHomeTheme { theme_id });
-    set_background(request::SetBackgroundRequest => player_ops::profile::SetBackground { bg_id });
-    bind_birthday(request::BirthdaySettingRequest => player_ops::profile::BindBirthday { month, day });
     set_friend_private(req: request::SetFriendPrivateRequest) =>
         player_ops::profile::SetFriendPrivate {
             enabled: req.new_value != 0,
         };
-    set_low_power(request::SetLowPowerRequest => player_ops::profile::SetLowPower { new_value });
     npc_audio_change_lan(req: request::NpcAudioChangeLanRequest) =>
         player_ops::profile::NpcAudioChangeLan {
             char_id: req.id,
@@ -52,6 +56,4 @@ crate::bindings::player_commands! {
         flag: req.flag,
         data: req.data,
     };
-    user_receive_team_collection_reward(request::ReceiveTeamCollectionRewardRequest =>
-        player_ops::collection::TeamCollectionReward { reward_id });
 }

@@ -362,12 +362,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value) -> Vec<Value
             .into_iter()
             .filter(move |buff| buff.key == key)
     })
-    .map(|buff| {
-        let blackboard: Vec<_> = buff.entries.into_iter().map(|(key, value, text)| {
-                json!({"key": key, "value": value.unwrap_or_default(), "valueStr": text})
-            }).collect();
-        json!({"key": buff.key, "blackboard": blackboard})
-    })
+    .map(RelicBuff::into_rune)
     .collect()
 }
 

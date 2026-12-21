@@ -14,8 +14,10 @@ use super::{
     credit, entries, item_list, missions, production, roster, strings,
     Content, Progress, Settlement, EXT,
 };
-use crate::activities::shared::stages::resolve_stage_at;
-use crate::ext::{ext_get, ext_remove, ext_set};
+use crate::activities::shared::stages::{self, resolve_stage_at};
+use crate::activities::shared::battle::{BattleSlot, Report};
+
+const SLOT: BattleSlot<'static> = BattleSlot::new([EXT, "pendingBattle"], [EXT, "battleReceipt"]);
 
 #[derive(Deserialize, Serialize)]
 struct Battle {
@@ -132,11 +134,8 @@ pub(super) fn start(
         operators,
         forms,
     };
-    ext_set(state, &[EXT, "pendingBattle"], serde_json::to_value(&battle)?)?;
-    let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
-    let count = entry.get(DungeonStageField::StartTimes);
-    entry.set(DungeonStageField::StartTimes, count.saturating_add(1));
-    state.put_dungeon_stage_entry(entry)?;
+    SLOT.start(state, &battle)?;
+    stages::record_start(state, stage)?;
     Ok(json!({"battleId": battle_id}))
 }
 
@@ -194,24 +193,13 @@ pub(super) fn finish(
     settlement: &Value,
     gained: &mut BTreeMap<String, i64>,
 ) -> RuleResult<Value> {
-    let pending = ext_get(state, &[EXT, "pendingBattle"])
-        .map(serde_json::from_value::<Battle>)
-        .transpose()?;
-    let matched = pending
-        .as_ref()
-        .and_then(|battle| match_report(battle, data));
-    let (battle, mut report) = match (pending, matched) {
-        (Some(battle), Some(report)) => (battle, report),
-        _ => {
-            if let Some(receipt) = ext_get(state, &[EXT, "battleReceipt"])
-                .map(serde_json::from_value::<Receipt>)
-                .transpose()?
-                .filter(|receipt| match_report(&receipt.battle, data).is_some())
-            {
-                return Ok(receipt.response);
-            }
-            return Err(RuleError::bad_request("战报与待结算支点不匹配"));
-        }
+    let (battle, mut report) = match SLOT.resolve(
+        state,
+        |battle| match_report(battle, data),
+        |r: Receipt| Some((r.battle, r.response)),
+    )? {
+        Report::Pending(battle, report) => (battle, report),
+        Report::Retry(result) => return result.or_bad_request("战报与待结算支点不匹配"),
     };
     if !content.playing(battle.started_at)
         || now < battle.started_at
@@ -332,16 +320,7 @@ pub(super) fn finish(
         "bossState": boss_state, "progress": info.battle_process,
         "milestoneAdd": points, "items": item_list(gained),
     });
-    ext_set(
-        state,
-        &[EXT, "battleReceipt"],
-        serde_json::to_value(&Receipt {
-            battle,
-            response: response.clone(),
-        })?,
-    )?;
-    ext_remove(state, &[EXT, "pendingBattle"])?;
-    Ok(response)
+    Ok(SLOT.settle(state, Receipt { battle, response })?.response)
 }
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {

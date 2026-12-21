@@ -2,8 +2,8 @@
 
 use super::*;
 
-// 常规层和余径按列、行顺序分配随机节点。空格用 . 标记，o 表示无后继节点，
-// >、v、+ 分别连接右、下、两个方向。每个节点先写向下的边，再写向右的边。
+// . 为空格，o 为无后继节点，>、v、+ 分别连接右、下、两个方向。
+// 顺序影响随机节点分配。常规层和余径先按列取点、先向下连边，树洞和汇流层则按行取点、先向右连边。
 struct Grid {
     shape: (usize, usize),
     slots: [u16; 50],
@@ -13,7 +13,12 @@ struct Grid {
 }
 
 impl Grid {
-    const fn new<const W: usize, const H: usize>(rows: [&[u8; W]; H]) -> Self {
+    const fn link(&mut self, from: u16, to: u16) {
+        self.edges[self.links] = (from, to);
+        self.links += 1;
+    }
+
+    const fn new<const W: usize, const H: usize>(rows: [&[u8; W]; H], row_major: bool) -> Self {
         let mut grid = Self {
             shape: (W, H),
             slots: [0; 50],
@@ -21,30 +26,32 @@ impl Grid {
             nodes: 0,
             links: 0,
         };
-        let mut x = 0;
-        while x < W {
-            let mut y = 0;
-            while y < H {
-                let cell = rows[y][x];
-                if cell != b'.' {
-                    assert!(matches!(cell, b'o' | b'>' | b'v' | b'+'));
-                    let id = (x * 100 + y) as u16;
-                    grid.slots[grid.nodes] = id;
-                    grid.nodes += 1;
-                    if cell == b'v' || cell == b'+' {
-                        assert!(rows[y + 1][x] != b'.');
-                        grid.edges[grid.links] = (id, id + 1);
-                        grid.links += 1;
-                    }
-                    if cell == b'>' || cell == b'+' {
-                        assert!(rows[y][x + 1] != b'.');
-                        grid.edges[grid.links] = (id, id + 100);
-                        grid.links += 1;
-                    }
-                }
-                y += 1;
+        let mut i = 0;
+        while i < W * H {
+            let (x, y) = if row_major { (i % W, i / W) } else { (i / H, i % H) };
+            i += 1;
+            let cell = rows[y][x];
+            if cell == b'.' {
+                continue;
             }
-            x += 1;
+            assert!(matches!(cell, b'o' | b'>' | b'v' | b'+'));
+            let id = (x * 100 + y) as u16;
+            grid.slots[grid.nodes] = id;
+            grid.nodes += 1;
+            let right = cell == b'>' || cell == b'+';
+            if right {
+                assert!(rows[y][x + 1] != b'.');
+                if row_major {
+                    grid.link(id, id + 100);
+                }
+            }
+            if cell == b'v' || cell == b'+' {
+                assert!(rows[y + 1][x] != b'.');
+                grid.link(id, id + 1);
+            }
+            if right && !row_major {
+                grid.link(id, id + 100);
+            }
         }
         grid
     }
@@ -58,22 +65,36 @@ impl Grid {
     }
 }
 
-macro_rules! floor {
-    ($id:literal, $source:literal, $start:literal, $ends:expr, $kind:ident, $fixed:expr;
-     $($row:literal),+ $(,)?) => {{
-        const GRID: Grid = Grid::new([$($row),+]);
+macro_rules! construction {
+    ($id:literal, $source:literal, $start:literal, $ends:expr, $kind:ident, $fixed:expr,
+     $action:expr, $families:expr, $row_major:expr; $($row:literal),+ $(,)?) => {{
+        const GRID: Grid = Grid::new([$($row),+], $row_major);
         Rogue6Construction {
             id: $id, source_id: $source, grid_shape: GRID.shape,
             start: $start, terminals: $ends, terminal_type: $kind, fixed: $fixed,
             slots: GRID.slots(), edges: GRID.edges(),
-            action: None, portal_families: &[],
+            action: $action, portal_families: $families,
         }
     }};
 }
 
+macro_rules! floor {
+    ($id:literal, $source:literal, $start:literal, $ends:expr, $kind:ident, $fixed:expr;
+     $($row:literal),+ $(,)?) => {
+        construction!($id, $source, $start, $ends, $kind, $fixed, None, &[], false; $($row),+)
+    };
+}
+
+macro_rules! portal {
+    ($id:literal, $source:literal, $start:literal, $fixed:expr, $action:expr, $families:expr;
+     $($row:literal),+ $(,)?) => {
+        construction!($id, $source, $start, &[], VISIBLE_END, $fixed, $action, $families, true; $($row),+)
+    };
+}
+
 macro_rules! island {
     ($story:literal; $($row:literal),+) => {{
-        const GRID: Grid = Grid::new([$($row),+]);
+        const GRID: Grid = Grid::new([$($row),+], false);
         SunsetConstruction { story: $story, slots: GRID.slots(), edges: GRID.edges() }
     }};
 }
@@ -402,49 +423,30 @@ pub(super) static FLOOR_5: &[Rogue6Construction] = &[
 
 #[rustfmt::skip]
 pub(super) static FLOOR_6: &[Rogue6Construction] = &[
-    Rogue6Construction {
-        id: "floor-6-01",
-        source_id: "source-confluence-fixed",
-        grid_shape: (6, 5),
-        start: 2,
-        terminals: &[302],
-        terminal_type: BATTLE_BOSS,
-        fixed: &[(102, STORY), (300, INCIDENT), (304, BATTLE_NORMAL), (502, BATTLE_SHOP)],
-        slots: &[
-            300, 201, 301, 401, 2, 102, 202, 302, 402, 502, 203, 303, 403, 304,
-        ],
-        edges: &[
-            (300, 301), (201, 301), (201, 202), (301, 401), (301, 302), (401, 402), (2, 102),
-            (102, 202), (202, 302), (202, 203), (302, 402), (302, 303), (402, 502), (402, 403),
-            (203, 303), (303, 403), (303, 304),
-        ],
-        action: Some(5),
-        portal_families: &[],
-    },
+    construction!("floor-6-01", "source-confluence-fixed", 2, &[302], BATTLE_BOSS,
+        &[(102, STORY), (300, INCIDENT), (304, BATTLE_NORMAL), (502, BATTLE_SHOP)],
+        Some(5), &[], true;
+        b"...v..",
+        b"..++v.",
+        b">>+++o",
+        b"..>+o.",
+        b"...o..",
+    ),
 ];
 
 // 路标档案馆「黑流树海地图规划」6.2；两块悬空区保留原始连线。
 #[rustfmt::skip]
-pub(super) static BLINDNESS: Rogue6Construction = Rogue6Construction {
-    id: "floor-6-02",
-    source_id: "maintainer-blindness-20261022",
-    grid_shape: (5, 4),
-    start: 203,
-    terminals: &[201],
-    terminal_type: BATTLE_BOSS,
-    fixed: &[
+pub(super) static BLINDNESS: Rogue6Construction = construction!(
+    "floor-6-02", "maintainer-blindness-20261022", 203, &[201], BATTLE_BOSS,
+    &[
         (0, INCIDENT), (1, BATTLE_ELITE), (3, BATTLE_NORMAL), (100, WISH),
         (300, BATTLE_SHOP), (400, BATTLE_ELITE), (403, BATTLE_NORMAL),
-    ],
-    slots: &[0, 1, 3, 100, 102, 103, 201, 202, 203, 300, 302, 303, 400, 401, 403],
-    edges: &[
-        (0, 1), (0, 100), (3, 103), (102, 103), (102, 202), (103, 203),
-        (201, 202), (202, 203), (202, 302), (203, 303), (300, 400), (302, 303),
-        (303, 403), (400, 401),
-    ],
-    action: Some(5),
-    portal_families: &[],
-};
+    ], Some(5), &[], false;
+    b"+o.>v",
+    b"o.v.o",
+    b".++v.",
+    b">>>>o",
+);
 
 pub(super) const BLINDNESS_DISTANCES: &[(i64, usize, usize)] = &[
     (BATTLE_NORMAL, 1, OPEN),
@@ -516,172 +518,50 @@ pub(super) const SUNSET_STAGE_TIERS: [usize; 3] = [4, 5, 5];
 
 #[rustfmt::skip]
 pub(super) static PORTALS: &[Rogue6Construction] = &[
-    Rogue6Construction {
-        id: "treehole-01",
-        source_id: "utopia-red-construction-1",
-        grid_shape: (7, 1),
-        start: 300,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            0, 100, 200, 300, 400, 500, 600,
-        ],
-        edges: &[
-            (0, 100), (100, 200), (200, 300), (300, 400), (400, 500), (500, 600),
-        ],
-        action: Some(2),
-        portal_families: &[1, 2, 3, 4],
-    },
-    Rogue6Construction {
-        id: "treehole-02",
-        source_id: "utopia-red-construction-2",
-        grid_shape: (4, 4),
-        start: 303,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            300, 201, 301, 102, 202, 302, 3, 103, 203, 303,
-        ],
-        edges: &[
-            (300, 301), (201, 301), (201, 202), (301, 302), (102, 202), (102, 103), (202, 302),
-            (202, 203), (302, 303), (3, 103), (103, 203), (203, 303),
-        ],
-        action: Some(2),
-        portal_families: &[1, 2, 3, 4],
-    },
-    Rogue6Construction {
-        id: "treehole-03",
-        source_id: "utopia-red-construction-3",
-        grid_shape: (3, 3),
-        start: 101,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            0, 100, 200, 1, 101, 201, 2, 102, 202,
-        ],
-        edges: &[
-            (0, 100), (0, 1), (100, 200), (100, 101), (200, 201), (1, 101), (1, 2), (101, 201),
-            (101, 102), (201, 202), (2, 102), (102, 202),
-        ],
-        action: Some(2),
-        portal_families: &[1, 2, 3, 4],
-    },
-    Rogue6Construction {
-        id: "treehole-04",
-        source_id: "utopia-red-construction-4",
-        grid_shape: (5, 3),
-        start: 1,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            100, 200, 1, 101, 201, 301, 401, 102, 202,
-        ],
-        edges: &[
-            (100, 200), (100, 101), (200, 201), (1, 101), (101, 201), (101, 102), (201, 301),
-            (201, 202), (301, 401), (102, 202),
-        ],
-        action: Some(3),
-        portal_families: &[1, 2, 3, 4],
-    },
-    Rogue6Construction {
-        id: "treehole-05",
-        source_id: "utopia-omniscient-blind-spot",
-        grid_shape: (5, 4),
-        start: 203,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            0, 100, 200, 300, 400, 1, 101, 201, 301, 401, 2, 102, 202, 302, 402, 203,
-        ],
-        edges: &[
-            (0, 100), (0, 1), (100, 200), (100, 101), (200, 300), (200, 201), (300, 400),
-            (300, 301), (400, 401), (1, 101), (1, 2), (101, 201), (101, 102), (201, 301),
-            (201, 202), (301, 401), (301, 302), (401, 402), (2, 102), (102, 202), (202, 302),
-            (202, 203), (302, 402),
-        ],
-        action: None,
-        portal_families: &[5],
-    },
-    Rogue6Construction {
-        id: "treehole-06",
-        source_id: "utopia-undead-grudge",
-        grid_shape: (5, 5),
-        start: 0,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[(202, RESIDENT)],
-        slots: &[
-            0, 100, 200, 1, 101, 201, 301, 401, 2, 102, 202, 302, 402, 3, 103, 203, 303, 403, 104,
-            204, 304, 404,
-        ],
-        edges: &[
-            (0, 100), (0, 1), (100, 200), (100, 101), (200, 201), (1, 101), (1, 2), (101, 201),
-            (101, 102), (201, 301), (201, 202), (301, 401), (301, 302), (401, 402), (2, 102),
-            (2, 3), (102, 202), (102, 103), (202, 302), (202, 203), (302, 402), (302, 303),
-            (402, 403), (3, 103), (103, 203), (103, 104), (203, 303), (203, 204), (303, 403),
-            (303, 304), (403, 404), (104, 204), (204, 304), (304, 404),
-        ],
-        action: None,
-        portal_families: &[6],
-    },
-    Rogue6Construction {
-        id: "treehole-07",
-        source_id: "utopia-originium-city",
-        grid_shape: (5, 2),
-        start: 1,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[(400, BATTLE_SHOP)],
-        slots: &[
-            0, 100, 200, 300, 400, 1, 101, 201, 301, 401,
-        ],
-        edges: &[
-            (0, 100), (0, 1), (100, 200), (100, 101), (200, 300), (200, 201), (300, 400),
-            (300, 301), (400, 401), (1, 101), (101, 201), (201, 301), (301, 401),
-        ],
-        action: None,
-        portal_families: &[7],
-    },
-    Rogue6Construction {
-        id: "treehole-08",
-        source_id: "utopia-consumption-spiral",
-        grid_shape: (6, 1),
-        start: 0,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            0, 100, 200, 300, 400, 500,
-        ],
-        edges: &[
-            (0, 100), (100, 200), (200, 300), (300, 400), (400, 500),
-        ],
-        action: None,
-        portal_families: &[8],
-    },
-    Rogue6Construction {
-        id: "treehole-09",
-        source_id: "utopia-heart-link",
-        grid_shape: (3, 3),
-        start: 1,
-        terminals: &[],
-        terminal_type: VISIBLE_END,
-        fixed: &[],
-        slots: &[
-            0, 100, 200, 1, 101, 201, 2, 102, 202,
-        ],
-        edges: &[
-            (0, 100), (0, 1), (100, 200), (200, 201), (1, 101), (1, 2), (101, 201), (201, 202),
-            (2, 102), (102, 202),
-        ],
-        action: None,
-        portal_families: &[9],
-    },
+    portal!("treehole-01", "utopia-red-construction-1", 300, &[], Some(2), &[1, 2, 3, 4];
+        b">>>>>>o",
+    ),
+    portal!("treehole-02", "utopia-red-construction-2", 303, &[], Some(2), &[1, 2, 3, 4];
+        b"...v",
+        b"..+v",
+        b".++v",
+        b">>>o",
+    ),
+    portal!("treehole-03", "utopia-red-construction-3", 101, &[], Some(2), &[1, 2, 3, 4];
+        b"++v",
+        b"++v",
+        b">>o",
+    ),
+    portal!("treehole-04", "utopia-red-construction-4", 1, &[], Some(3), &[1, 2, 3, 4];
+        b".+v..",
+        b">++>o",
+        b".>o..",
+    ),
+    portal!("treehole-05", "utopia-omniscient-blind-spot", 203, &[], None, &[5];
+        b"++++v",
+        b"++++v",
+        b">>+>o",
+        b"..o..",
+    ),
+    portal!("treehole-06", "utopia-undead-grudge", 0, &[(202, RESIDENT)], None, &[6];
+        b"++v..",
+        b"++++v",
+        b"++++v",
+        b">+++v",
+        b".>>>o",
+    ),
+    portal!("treehole-07", "utopia-originium-city", 1, &[(400, BATTLE_SHOP)], None, &[7];
+        b"++++v",
+        b">>>>o",
+    ),
+    portal!("treehole-08", "utopia-consumption-spiral", 0, &[], None, &[8];
+        b">>>>>o",
+    ),
+    portal!("treehole-09", "utopia-heart-link", 1, &[], None, &[9];
+        b"+>v",
+        b"+>v",
+        b">>o",
+    ),
 ];
 
 pub(super) const FLOORS: [&[Rogue6Construction]; 6] =

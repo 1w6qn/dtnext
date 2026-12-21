@@ -393,7 +393,7 @@ pub(super) fn apply_tactic(
     effects: Option<&mut EffectState>,
     id: &str,
 ) -> RuleResult {
-    let (season, mode_id) = (context.season, context.mode_id);
+    let season = context.season;
     let rows = &season["effectBuffInfoDataDict"][id];
     if let Some(tactic) = BattleTactic::read(rows) {
         effects.or_internal("缺少卫戍协议战斗战术状态")?
@@ -434,7 +434,7 @@ pub(super) fn apply_tactic(
         }
         Some("global_special_choice_bond_addlayer") => {
             let ids = tactic_bonds(tactic).or_internal("缺少卫戍协议战术决策盟约")?;
-            economy.grant_bond_layers(context.data, season, mode_id, ids, count)?;
+            economy.grant_bond_layers(context, ids, count)?;
             if let Some(effects) = effects {
                 effects.settle_shop_bonds(context, economy)?;
             }

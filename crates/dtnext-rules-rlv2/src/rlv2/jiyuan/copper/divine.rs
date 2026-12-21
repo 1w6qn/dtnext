@@ -1,6 +1,6 @@
 use dtnext_rules_core::some_or;
 use super::*;
-use crate::rlv2::battle_reward::grant_reward_item;
+use crate::rlv2::battle_reward::RunRewards;
 
 const PATH: &[&str] = &["rlv2", "run", "copperDivine"];
 
@@ -576,16 +576,7 @@ fn grant(
     if item == "rogue_5_sky_ap" {
         super::super::super::portal::change_sky_ap(current, player, count)?;
     } else {
-        grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            detail,
-            player,
-            current,
-            &json!({"id":item,"count":count}),
-            now,
-        )?;
+        RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &item, count)?;
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::catalog::{furniture, material, rarity_shop, Group, Offer, Token, PRICES_200};
+use super::catalog::{self, furniture, material, Group, Offer, Token, PRICES_200};
 
 pub(super) const ORIGINAL: &str = "shop_act13side";
 const RERUN: &str = "shop_act13sre";
@@ -14,7 +14,7 @@ const FURNITURE: &[Offer] = &[
     furniture("furni_kazimierz_floor_01", 85),
     furniture("furni_kazimierz_LED_F_01", 100),
 ];
-const ORIGINAL_GOLD: &[Offer] = &[
+const ORIGINAL_GOLD: Group = Group::new(&[
     ("7003", "TKT_GACHA", 1, 150, 3),
     material("mod_unlock_token", 75, 2),
     material("30125", 100, 5),
@@ -22,20 +22,14 @@ const ORIGINAL_GOLD: &[Offer] = &[
     material("30104", 40, 10),
     material("30084", 40, 10),
     material("30014", 30, 10),
-];
-const ORIGINAL_PURPLE: &[Offer] = &[
+]);
+const ORIGINAL_PURPLE: Group = Group::new(&[
     material("30053", 13, 15),
     material("31053", 12, 15),
     material("31013", 12, 15),
     material("30103", 15, 15),
-    ("4001", "GOLD", 5000, 7, 120),
-    ("2004", "CARD_EXP", 2, 5, 30),
-    ("2003", "CARD_EXP", 2, 3, 50),
-    ("2002", "CARD_EXP", 2, 1, 150),
-    material("3303", 4, 25),
-    material("3302", 2, 50),
-];
-const ORIGINAL_GREY: &[Offer] = &[
+]).with_extra(catalog::FULL_SUPPLIES);
+const ORIGINAL_GREY: Group = Group::new(&[
     material("30012", 3, 40),
     material("30022", 4, 30),
     material("30032", 4, 30),
@@ -45,63 +39,46 @@ const ORIGINAL_GREY: &[Offer] = &[
     material("3211", 6, 4),
     ("3401", "MATERIAL", 10, 2, 200),
     ("4001", "GOLD", 20, 1, -1),
-];
-const RERUN_GOLD: &[Offer] = &[
+]);
+const RERUN_GOLD: Group = Group::new(&[
     ("7003", "TKT_GACHA", 1, 150, 3),
     material("30145", 100, 1),
     material("31024", 35, 3),
     material("30084", 35, 3),
     material("30014", 25, 3),
-];
-const RERUN_PURPLE: &[Offer] = &[
+]);
+const RERUN_PURPLE: Group = Group::new(&[
     material("30043", 10, 5),
     material("31023", 10, 5),
-    ("4001", "GOLD", 5000, 7, 20),
-    ("2004", "CARD_EXP", 2, 5, 5),
-    ("2003", "CARD_EXP", 2, 3, 10),
-    ("2002", "CARD_EXP", 2, 1, 20),
-    material("3303", 4, 10),
-    material("3302", 2, 20),
-];
-const RERUN_GREY: &[Offer] = &[
+]).with_extra(catalog::RERUN_SUPPLIES);
+const RERUN_GREY: Group = Group::new(&[
     material("30052", 3, 8),
     material("30042", 3, 8),
     material("30012", 2, 8),
     material("3211", 6, 5),
     ("4001", "GOLD", 20, 1, -1),
-];
+]);
+
+const SHOP: catalog::StoryShop = catalog::StoryShop {
+    name: "商业展销",
+    tokens: &[Token {
+        progress_id: "char_wildmn_progress",
+        item: "p_char_496_wildmn",
+        name: "野鬃的信物",
+        prices: PRICES_200,
+    }],
+    furniture: FURNITURE,
+};
+const ORIGINAL_GROUPS: [Group; 3] = [ORIGINAL_GOLD, ORIGINAL_PURPLE, ORIGINAL_GREY];
+const RERUN_GROUPS: [Group; 3] = [RERUN_GOLD, RERUN_PURPLE, RERUN_GREY];
 
 pub(super) fn builtin_shops() -> Map<String, Value> {
     [
-        (
-            ORIGINAL,
-            "act13side_token_model",
-            1_635_739_200,
-            1_638_129_599,
-            [ORIGINAL_GOLD, ORIGINAL_PURPLE, ORIGINAL_GREY],
-        ),
-        (
-            RERUN,
-            "act13side_token_model_rep_1",
-            1_663_833_600,
-            1_664_999_999,
-            [RERUN_GOLD, RERUN_PURPLE, RERUN_GREY],
-        ),
-    ]
-    .into_iter()
-    .map(|(shop, coin, start, end, offers)| {
-        let mut groups = offers.map(Group::new);
-        groups[0].tokens = &[Token {
-            progress_id: "char_wildmn_progress",
-            item: "p_char_496_wildmn",
-            name: "野鬃的信物",
-            prices: PRICES_200,
-        }];
-        groups[0].furniture = FURNITURE;
-        let catalog = rarity_shop(shop, "商业展销", coin, start, end, None, &groups);
-        (shop.to_owned(), catalog)
-    })
-    .collect()
+        (ORIGINAL, "act13side_token_model", 1_635_739_200, 1_638_129_599, ORIGINAL_GROUPS),
+        (RERUN, "act13side_token_model_rep_1", 1_663_833_600, 1_664_999_999, RERUN_GROUPS),
+    ].map(|(shop, coin, start, end, groups)| {
+        (shop.to_owned(), SHOP.catalog(shop, coin, start, end, None, groups))
+    }).into_iter().collect()
 }
 
 pub(super) fn convert_rewards(

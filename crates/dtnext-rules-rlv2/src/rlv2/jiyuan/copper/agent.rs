@@ -45,16 +45,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
         if id == "rogue_5_stash_recruit_limit" {
             stash_delta += count;
         } else {
-            grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                detail,
-                &mut player,
-                current,
-                &json!({"id": id, "count": count}),
-                now,
-            )?;
+            RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, count)?;
         }
     }
     current["player"] = player;

@@ -11,12 +11,19 @@ const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
 pub(crate) use dtnext_rules_core::activity::act38side::edition_at;
 
-pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
-    match edition {
-        ORIGINAL => Some(("shop_act38side", ORIGINAL_COIN)),
-        RERUN => Some(("shop_act38sre", RERUN_COIN)),
-        _ => None,
+crate::activities::shared::currency::edition_shops! {
+    grant_currency;
+    [(ORIGINAL, "shop_act38side", ORIGINAL_COIN), (RERUN, "shop_act38sre", RERUN_COIN)]
+    => |state, edition, shop, _item, gain| {
+        let wallet = ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]);
+        let balance = wallet.balance(state).checked_add(gain).filter(|&n| n >= 0).or_internal("狂欢夜集市余额无效")?;
+        wallet.sync_existing_activity(state, balance, true)
     }
+}
+
+pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
+    let (_, shop, item) = CURRENCIES.into_iter().find(|&(id, _, _)| id == edition)?;
+    Some((shop, item))
 }
 
 pub(super) fn is_currency(id: &str) -> bool {
@@ -28,28 +35,9 @@ pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
     ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]).balance(state)
 }
 
-fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> RuleResult {
-    let (shop, _) =
-        shop_currency(edition).or_internal("狂欢夜集市期次无效")?;
-    let wallet = ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]);
-    let balance = wallet
-        .balance(state)
-        .checked_add(count).filter(|&balance| balance >= 0).or_internal("狂欢夜集市余额无效")?;
-    wallet.sync_existing_activity(state, balance, true)
-}
-
 pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
-    write_currency(state, edition, 0)
-}
-
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let edition = match reward.id.as_str() {
-        ORIGINAL_COIN => ORIGINAL,
-        RERUN_COIN => RERUN,
-        _ => return Ok(false),
-    };
-    write_currency(state, edition, reward.count)?;
-    Ok(true)
+    let (shop, item) = shop_currency(edition).or_internal("狂欢夜集市期次无效")?;
+    credit_edition(state, edition, shop, item, 0)
 }
 
 pub(super) struct Activity {

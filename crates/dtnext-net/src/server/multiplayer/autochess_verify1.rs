@@ -7,51 +7,8 @@ use crate::server::{PostContext, bad_request, send_to_shard, service_unavailable
 use crate::state::ServerState;
 
 crate::bindings::json_commands! {
-    operation AutoChessVerify1;
-    battle_start(Act1VAutoChessBattleStartRequest) => "battleStart", { "actId": act_id };
-    battle_finish(Act1VAutoChessBattleFinishRequest) => "battleFinish",
-        { "actId": act_id, "data": data, "battleData": battle_data };
-    remove_chess_pool_char(Act1VAutoChessRemoveChessPoolCharRequest) => "removeChessPoolChar",
-        { "actId": act_id, "chessId": chess_id };
-    set_chess_pool_deploy(Act1VAutoChessSetChessPoolDeployRequest) => "setChessPoolDeploy",
-        { "actId": act_id, "chessPool": chess_pool };
-    set_chess_pool_diy_char(Act1VAutoChessSetChessPoolDiyCharRequest) => "setChessPoolDiyChar",
-        { "actId": act_id, "diyChessPool": diy_chess_pool };
-    choose_band(Act1VAutoChessChooseBandRequest) => "chooseBand",
-        { "actId": act_id, "bandId": band_id };
-    settle_game(Act1VAutoChessSettleGameRequest) => "settleGame",
-        { "actId": act_id, "quiteBattle": quite_battle };
-    start_game(Act1VAutoChessStartGameRequest) => "startGame", { "actId": act_id, "modeId": mode_id };
-    sync_chess_pool(Act1VAutoChessSyncChessPoolRequest) => "syncChessPool", { "actId": act_id };
-    choose_talent(AutoChessChooseTalentRequest) => "chooseTalent",
-        { "actId": act_id, "effectId": effect_id };
-    buy(AutoChessBuyRequest) => "buy", {
-        "actId": act_id,
-        "storeSlotType": store_slot_type,
-        "slotId": slot_id,
-        "gameInfo": game_info,
-    };
-    sale(AutoChessSaleRequest) => "sale", { "actId": act_id, "instId": inst_id };
-    freeze_store(AutoChessFreezeStoreRequest) => "freezeStore", { "actId": act_id, "opt": opt };
-    refresh_store(AutoChessRefreshStoreRequest) => "refreshStore", { "actId": act_id };
-    update_store(AutoChessUpdateStoreRequest) => "updateStore", { "actId": act_id };
-    wear_equipment(AutoChessWearEquipmentRequest) => "wearEquipment", {
-        "actId": act_id,
-        "charInst": char_inst,
-        "equipInst": equip_inst,
-        "unloadInst": unload_inst,
-        "changeEquip": change_equip,
-    };
-    use_spell(AutoChessUseSpellRequest) => "useSpell", {
-        "actId": act_id,
-        "instId": inst_id,
-        "charChessInsts": char_chess_insts,
-        "gameInfo": game_info,
-    };
-    round_battle_start(AutoChessRoundBattleStartRequest) => "roundBattleStart",
-        { "actId": act_id, "dispatchCharChess": dispatch_char_chess, "gameInfo": game_info };
-    round_battle_finish(AutoChessRoundBattleFinishRequest) => "roundBattleFinish",
-        { "actId": act_id, "data": data };
+    autochess_verify1 => operation AutoChessVerify1(path);
+    manual [get_friend_char_assist_list, set_chess_pool_assist];
 }
 
 pub(crate) async fn get_friend_char_assist_list(

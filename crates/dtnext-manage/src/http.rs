@@ -288,8 +288,7 @@ async fn route<B: Backend>(
             } else {
                 only_post(method)?;
                 require_write(state, &headers)?;
-                let action: BackupAction = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("备份操作请求无效"))?;
+                let action: BackupAction = parse_input(&body, "备份操作请求无效")?;
                 BackupOperation::Write(action)
             };
             operator_backup(state, uid, operation, rid).await
@@ -306,15 +305,13 @@ async fn route<B: Backend>(
             ("players", uid, "mails") if d == "revoke" => {
                 only_post(method)?;
                 require_write(state, &headers)?;
-                let request: OperatorMailTarget = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
+                let request: OperatorMailTarget = parse_input(&body, "邮件请求 JSON 无效")?;
                 operator_mail(state, uid, MailOperation::Revoke { id: request.id }, rid).await
             }
             ("players", uid, "mails") if matches!(d.as_str(), "preview" | "send" | "update") => {
                 only_post(method)?;
                 require_write(state, &headers)?;
-                let request: OperatorMailBody = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
+                let request: OperatorMailBody = parse_input(&body, "邮件请求 JSON 无效")?;
                 let operation = match (d.as_str(), request.id, request.key, request.digest) {
                     ("preview", None, None, None) => MailOperation::Preview(request.draft),
                     ("send", None, Some(key), Some(digest)) => MailOperation::Send { draft: request.draft, key, digest },
@@ -342,8 +339,7 @@ async fn route<B: Backend>(
                 if !state.local_listener {
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友"));
                 }
-                let operation: serde_json::Value = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("好友操作 JSON 无效"))?;
+                let operation: serde_json::Value = parse_input(&body, "好友操作 JSON 无效")?;
                 backend_call(state.ctx.backend.friend_edit(uid, state.ctx.clock, &operation)).await?
                     .map_err(ApiError::invalid_param)?;
                 Ok(json_ok(rid, json!({"saved": true})))
@@ -355,8 +351,7 @@ async fn route<B: Backend>(
                 } else {
                     only_post(method)?;
                     let caller = require_write(state, &headers)?;
-                    let claim = dtnext_json::from_slice(&body)
-                        .map_err(|_| ApiError::invalid_param("需要提交预览返回的存档版本"))?;
+                    let claim = parse_input(&body, "需要提交预览返回的存档版本")?;
                     (caller, Some(claim))
                 };
                 if !state.local_listener || !caller.is_operator() {
@@ -394,8 +389,7 @@ async fn route<B: Backend>(
                 }
                 let squad_id = d.parse::<i32>().ok().filter(|id| *id >= 0)
                     .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
-                let edit = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("slots 必须由空槽或干员实例编号组成"))?;
+                let edit = parse_input(&body, "slots 必须由空槽或干员实例编号组成")?;
                 let result = timed(state.ctx.backend.edit_squad(
                     uid, state.ctx.clock.server_time_seconds(), i64::from(squad_id), edit,
                 )).await?.map_err(|err| match err {
@@ -426,8 +420,7 @@ async fn route<B: Backend>(
                         return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
                             "仅本机管理端的管理员可调整卫戍协议存档"));
                     }
-                    Some(dtnext_json::from_slice(&body)
-                        .map_err(|_| ApiError::invalid_param("无效的卫戍协议存档操作"))?)
+                    Some(parse_input(&body, "无效的卫戍协议存档操作")?)
                 };
                 let result = timed(state.ctx.backend.stronghold_save(
                     uid, state.ctx.clock.server_time_seconds(),
@@ -452,8 +445,7 @@ async fn route<B: Backend>(
                     return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_ROOM_LOCAL_ONLY",
                         "仅本机管理端的管理员可调整基建"));
                 }
-                let edit = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("基建操作或房间状态无效"))?;
+                let edit = parse_input(&body, "基建操作或房间状态无效")?;
                 let result = timed(state.ctx.backend.edit_building_room(
                     uid, state.ctx.clock.server_time_seconds(), edit,
                 )).await?.map_err(|error| match error {
@@ -471,8 +463,7 @@ async fn route<B: Backend>(
             ("players", uid, "building") if d == "fast-forward" => {
                 only_post(method)?;
                 require_write(state, &headers)?;
-                let edit = dtnext_json::from_slice(&body)
-                    .map_err(|_| ApiError::invalid_param("基建快进需要 deltaTime（整数秒）"))?;
+                let edit = parse_input(&body, "基建快进需要 deltaTime（整数秒）")?;
                 building_fast_forward(state, uid, edit, rid).await
             }
             ("players", uid, "partitions") => {
@@ -524,8 +515,7 @@ async fn use_gold_grant<B: Backend>(
     }
     let token = auth::bearer(headers).filter(|value| value.len() == 32)
         .ok_or_else(ApiError::unauthorized)?;
-    let edit: GoldEdit = dtnext_json::from_slice(body)
-        .map_err(|_| ApiError::invalid_param("龙门币请求无效"))?;
+    let edit: GoldEdit = parse_input(body, "龙门币请求无效")?;
     {
         let now = Instant::now();
         let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
@@ -589,7 +579,7 @@ async fn stronghold<B: Backend>(
         [rooms, id, close] if rooms == "rooms" && close == "close" => {
             only_post(method)?;
             require_write(state, headers)?;
-            let edit: Close = dtnext_json::from_slice(body).map_err(|_| ApiError::invalid_param("invalid close request"))?;
+            let edit: Close = parse_input(body, "invalid close request")?;
             if !valid_key(id) || !edit.valid() { return Err(ApiError::invalid_param("invalid room ID or close reason")); }
             Command::Close { id: id.clone(), edit, request_id: rid.to_owned() }
         }
@@ -1187,6 +1177,10 @@ async fn read_body(body: Incoming, max: usize) -> Result<Bytes, ApiError> {
         }
     })?;
     Ok(collected.to_bytes())
+}
+
+fn parse_input<T: serde::de::DeserializeOwned + 'static>(body: &[u8], message: &str) -> Result<T, ApiError> {
+    dtnext_json::from_slice(body).map_err(|_| ApiError::invalid_param(message))
 }
 
 fn json_field(body: &Bytes, name: &str) -> Option<String> {

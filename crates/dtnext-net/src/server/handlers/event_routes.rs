@@ -5,15 +5,23 @@ use dtnext_rules::backflow::NativeRewardClaim;
 use dtnext_shard::player_ops;
 use dtnext_shard::player_ops::activity::Act5D1Action;
 
+crate::bindings::forward_commands! {
+    event_routes;
+    [player_ops::activity] {
+        default_activity_shop_info, default_activity_exchange_shop,
+        type_act9d0_read_news as Act9D0ReadNews, act5d0_get_reward as Act5D0ClaimReward,
+        user_recv_long_term_check_in_reward,
+        activity_get_chain_log_in_reward as ActivityChainLogInReward,
+        activity_get_open_server_check_in_reward as ActivityOpenServerCheckInReward,
+        template_trap_set_trap_squad as TemplateTrapSetSquad,
+        performance_story_start_story as PerformanceStoryStart,
+    }
+    [player_ops::side_story] {
+        act36side_confirm_dex_nav_reward as Act36SideClaim,
+    }
+}
+
 crate::bindings::player_commands! {
-    default_activity_shop_info(request::ActivityGetShopListRequest =>
-        player_ops::activity::DefaultActivityShopInfo { activity_id });
-    default_activity_exchange_shop(request::ActivityFirstExchangeShopRequest =>
-        player_ops::activity::DefaultActivityExchangeShop { activity_id, good_id, count });
-    type_act9d0_read_news(request::Act9D0ReadNewsRequest =>
-        player_ops::activity::Act9D0ReadNews { activity_id, news_ids });
-    act5d0_get_reward(request::Act5D0MileStoneRequest =>
-        player_ops::activity::Act5D0ClaimReward { activity_id, reward_id });
     act5d1_get_info(req: request::Act5D1GetDetailRequest) => player_ops::activity::Act5D1 {
         action: Act5D1Action::GetInfo {
             activity_id: req.activity_id,
@@ -38,8 +46,6 @@ crate::bindings::player_commands! {
             count: req.count,
         },
     };
-    act36side_confirm_dex_nav_reward(request::FoodHandbookClaimCollectRewardRequest =>
-        player_ops::side_story::Act36SideClaim { activity_id });
     act55side_settle_game(req: request::Act55SideSettleGameRequest) =>
         player_ops::side_story::Act55SideSettleGame {
             activity_id: req.activity_id,
@@ -47,10 +53,6 @@ crate::bindings::player_commands! {
             cards: req.card_list,
         };
     user_check_in(_: request::CheckInRequest) => player_ops::activity::CheckIn {};
-    user_recv_long_term_check_in_reward(request::ReceiveLongTermCheckInRewardRequest =>
-        player_ops::activity::UserRecvLongTermCheckInReward { group_id });
-    activity_get_chain_log_in_reward(request::GetChainLogInRewardRequest =>
-        player_ops::activity::ActivityChainLogInReward { index });
     activity_get_chain_log_in_final_rewards(_: request::GetChainLogInFinalRewardsRequest) =>
         player_ops::activity::ActivityChainLogInFinalRewards {};
     backflow_v2_get_show_detail(req: request::BackflowV2GetShowDetailRequest) =>
@@ -70,12 +72,6 @@ crate::bindings::player_commands! {
         id: req.id,
         index: req.index,
     };
-    activity_get_open_server_check_in_reward(request::GetOpenServerCheckInRewardRequest =>
-        player_ops::activity::ActivityOpenServerCheckInReward { index });
-    template_trap_set_trap_squad(request::SetTemplateTrapRequest =>
-        player_ops::activity::TemplateTrapSetSquad { trap_domain_id, trap_squad });
-    performance_story_start_story(request::PerformanceStoryRequest =>
-        player_ops::activity::PerformanceStoryStart { story_id });
 }
 
 pub(crate) async fn survey_start_survey(

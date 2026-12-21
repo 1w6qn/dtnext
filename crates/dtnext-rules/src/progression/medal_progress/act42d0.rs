@@ -1,8 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::{
-    ensure_medal_entry, entry_done, activity_medals, mark_pending_finished, medal_defs,
-    saved_progress, settle_collection_defs,
-};
+use super::{activity_medals, entry_done, finish_event_medals, medal_defs, saved_progress, write_event_progress};
 
 /// 更新勋章前，战斗结算已写回区域和创伤干预状态。
 pub(crate) fn settle_act42d0_medals(
@@ -28,16 +25,8 @@ pub(crate) fn settle_act42d0_medals(
         if target <= 0 || progress <= previous {
             continue;
         }
-        ensure_medal_entry(state, id)?;
-        state.set_value(&["medal", "medals", id, "val"], json!([[progress, target]]))?;
-        if progress == target {
-            state.set_i64(&["medal", "medals", id, "fts"], now)?;
-            finished.push(def.id.clone());
-        }
+        write_event_progress(state, now, id, Some((progress, target)), progress == target, &mut finished)?;
     }
-    let collections =
-        settle_collection_defs(state, &defs, now, finished.iter().cloned().collect())?;
-    finished.extend(collections);
-    mark_pending_finished(state, &finished)?;
+    finish_event_medals(state, &defs, now, &mut finished)?;
     Ok(finished)
 }

@@ -21,6 +21,30 @@ pub(super) const SOLO_BOSS_MOVE_OFFSET: i32 = (SOLO_BOSS_FIRST_ROW - 2) << 16;
 // 规程内容表只给阶次。各阶单人份数采用 2026-11-24 黑蓑影卫攻略组的刷新统计。
 const CHARACTER_COPIES: [usize; 6] = [12, 14, 18, 16, 8, 5];
 
+// 两版都优先消耗已部署的同名棋子，第一份材料决定晋升后的保留位置或实例。
+pub(in crate::multiplayer) fn promotion_materials<I: Copy + Ord>(
+    count: usize,
+    copies: impl Iterator<Item = I>,
+    deployed: impl Fn(I) -> bool,
+) -> Option<Vec<I>> {
+    if count == 0 {
+        return None;
+    }
+    let mut ids: Vec<_> = copies.collect();
+    if ids.len() < count {
+        return None;
+    }
+    ids.sort_by_key(|&id| (!deployed(id), id));
+    ids.truncate(count);
+    Some(ids)
+}
+
+pub(super) enum RecruitSource {
+    Reward,
+    Refresh,
+    Exchange,
+}
+
 struct AcquiredCharacter {
     inst_id: i32,
     merge: Option<CharacterMerge>,
@@ -55,23 +79,12 @@ impl CharacterStock<'_> {
         if self.legacy {
             return pool.get(economy.sample(pool.len())?);
         }
-        // 保留原有阶次分布，只在同阶内按剩余份数加权。
-        let available: Vec<_> = pool.iter().filter_map(|good| {
-            let weight = self.remaining(&good.chess_id);
-            (weight > 0).then_some((good, weight))
-        }).collect();
-        let (first, _) = available[economy.sample(available.len())?];
         let rows = &self.season["charShopChessDatas"];
-        let tier = &rows[&first.chess_id]["chessLevel"];
-        let same_tier = available.iter().filter(|(good, _)| rows[&good.chess_id]["chessLevel"] == *tier);
-        let mut offset = economy.sample(same_tier.clone().map(|(_, weight)| weight).sum())?;
-        for &(good, weight) in same_tier {
-            if offset < weight {
-                return Some(good);
-            }
-            offset -= weight;
-        }
-        None
+        let candidates = pool.iter().map(|good| {
+            let id = &good.chess_id;
+            (self.remaining(id), &rows[id]["chessLevel"])
+        });
+        economy.sample_stock(candidates, true).map(|index| &pool[index])
     }
 }
 
@@ -121,7 +134,7 @@ pub(crate) struct CharacterMerge {
     pub(crate) positions: Vec<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BondStatus {
     pub bond_identifier: i32,
@@ -332,17 +345,21 @@ impl Economy {
         CharacterStock { season: shop.season, used, multi: shop.multi, legacy: shop.data.is_legacy() }
     }
 
-    pub(super) fn shop_candidates(
+    pub(super) fn recruit_candidates(
         &self,
         context: &EffectContext<'_>,
         tier: i32,
-        frozen_only: bool,
+        source: RecruitSource,
     ) -> RuleResult<Vec<ShopGood>> {
         let shop = Shop::for_effect(context)?;
         let mut candidates = shop.characters(tier, false)?;
         let mut stock = self.character_stock(&shop);
-        for good in self.goods.values().filter(|good| good.chess_type == CHAR && (!frozen_only || good.is_frozen)) {
-            stock.display(&good.chess_id);
+        if !matches!(source, RecruitSource::Reward) {
+            for good in self.goods.values().filter(|good| good.chess_type == CHAR) {
+                if good.is_frozen || matches!(source, RecruitSource::Exchange) {
+                    stock.display(&good.chess_id);
+                }
+            }
         }
         candidates.retain(|good| stock.remaining(&good.chess_id) > 0);
         Ok(candidates)
@@ -392,26 +409,32 @@ impl Economy {
                 used.include(&good.chess_id);
             }
         }
-        let cards: Vec<_> = cards.collect();
-        let mut weights: Vec<_> = cards.iter().map(|id| used.weight(season, id)).collect();
-        if account_for_offers {
-            let available = weights.iter().filter(|&&weight| weight > 0).count();
-            let draw = self.sample(available)?;
-            let index = weights.iter().enumerate().filter(|(_, weight)| **weight > 0).nth(draw)?.0;
-            let rows = &season["trapShopChessDatas"];
-            let tier = &rows[cards[index]]["itemLevel"];
-            for (weight, id) in weights.iter_mut().zip(cards) {
-                if rows[id]["itemLevel"] != *tier {
-                    *weight = 0;
-                }
-            }
+        let rows = &season["trapShopChessDatas"];
+        let candidates = cards.map(|id| (used.weight(season, id), &rows[id]["itemLevel"]));
+        self.sample_stock(candidates, account_for_offers)
+    }
+
+    fn sample_stock<'a>(
+        &mut self,
+        candidates: impl Iterator<Item = (usize, &'a Value)>,
+        draw_tier: bool,
+    ) -> Option<usize> {
+        let mut available: Vec<_> = candidates.enumerate()
+            .filter(|(_, (weight, _))| *weight > 0)
+            .collect();
+        if draw_tier {
+            // 货架先等概率抽一件确定阶次，再在同阶内按剩余份数加权。
+            let (_, (_, tier)) = available[self.sample(available.len())?];
+            available.retain(|(_, (_, level))| *level == tier);
         }
-        let mut offset = self.sample(weights.iter().sum())?;
-        weights.into_iter().position(|weight| {
-            let picked = offset < weight;
-            offset = offset.saturating_sub(weight);
-            picked
-        })
+        let mut offset = self.sample(available.iter().map(|(_, (weight, _))| weight).sum())?;
+        for (index, (weight, _)) in available {
+            if offset < weight {
+                return Some(index);
+            }
+            offset -= weight;
+        }
+        None
     }
 
     pub(super) fn active_bonds(&self) -> impl Iterator<Item = (&str, i64)> {
@@ -505,8 +528,7 @@ impl Economy {
             }
             next.resolve_round_projections(&shop)?;
         }
-        next.fill_bench();
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
+        next.finish_acquisition(&shop)?;
         *self = next;
         Ok(())
     }
@@ -686,10 +708,7 @@ impl Economy {
         chess_id: &str,
         price: u8,
     ) -> RuleResult {
-        if !self.try_receive_equipment(season, chess_id, price)? {
-            return Err(RuleError::bad_request(EQUIPMENT_RESERVE_FULL));
-        }
-        Ok(())
+        RuleError::reject_if(!self.try_receive_equipment(season, chess_id, price)?, EQUIPMENT_RESERVE_FULL)
     }
 
     pub(super) fn try_receive_equipment(
@@ -708,6 +727,7 @@ impl Economy {
         Ok(true)
     }
 
+    // 商店和指令在 EffectState 的候选态上执行，内部动作失败直接向外传播。
     pub(super) fn refresh_for_skill(
         &mut self,
         context: &EffectContext<'_>,
@@ -715,10 +735,7 @@ impl Economy {
     ) -> RuleResult {
         self.check_regular_shop()?;
         let shop = Shop::for_effect(context)?;
-        let mut next = self.clone();
-        next.restock_targeted(&shop, preferred)?;
-        *self = next;
-        Ok(())
+        self.restock_targeted(&shop, preferred)
     }
 
     fn restock_targeted(&mut self, shop: &Shop<'_>, preferred: &[ShopGood]) -> RuleResult {
@@ -745,19 +762,16 @@ impl Economy {
             .into_iter()
             .filter(|good| self.intrinsic.has_bond(context.season, &good.chess_id, bond))
             .collect();
-        let mut next = self.clone();
         let count = number(shop.level(self.shop_level)?, "charChessCount")?;
         let mut preferred = Vec::new();
-        let mut stock = next.character_stock(&shop);
+        let mut stock = self.character_stock(&shop);
         for _ in 0..count {
-            let Some(good) = stock.draw(&mut next, &candidates) else { break };
+            let Some(good) = stock.draw(self, &candidates) else { break };
             stock.display(&good.chess_id);
             preferred.push(good.clone());
         }
-        next.goods.clear();
-        next.restock_targeted(&shop, &preferred)?;
-        *self = next;
-        Ok(())
+        self.goods.clear();
+        self.restock_targeted(&shop, &preferred)
     }
 
     pub(super) fn special_equipment_offers(
@@ -775,7 +789,7 @@ impl Economy {
         self.characters.remove(&inst_id).or_bad_request("卫戍协议干员实例不存在")?;
         self.positions.remove(&inst_id);
         self.fill_bench();
-        self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])
+        self.refresh_bonds(context.data, context.season, context.mode())
     }
 
     pub(super) fn refresh_equipment_for_skill(&mut self, context: &EffectContext<'_>) -> RuleResult {
@@ -785,19 +799,18 @@ impl Economy {
             .goods
             .values()
             .filter(|good| good.chess_type == EQUIP && !good.is_frozen)
+            .map(|good| (good.slot_id, good.chess_id.clone()))
             .collect();
-        let mut next = self.clone();
-        let slot = next
-            .sample(slots.len()).map(|index| slots[index]).or_bad_request("卫戍协议无可刷新的装备商品")?;
-        let mut choices = shop.equipment(next.shop_level)?;
-        choices.retain(|good| good.chess_id != slot.chess_id);
-        let index = next
+        let index = self.sample(slots.len()).or_bad_request("卫戍协议无可刷新的装备商品")?;
+        let (slot_id, old_id) = &slots[index];
+        let mut choices = shop.equipment(self.shop_level)?;
+        choices.retain(|good| good.chess_id != *old_id);
+        let index = self
             .sample_equipment(context.season, choices.iter().map(|good| good.chess_id.as_str()), true)
             .or_bad_request("卫戍协议无可替换的装备商品")?;
         let mut good = choices.swap_remove(index);
-        good.slot_id = slot.slot_id;
-        next.goods.insert(good.slot_id, good);
-        *self = next;
+        good.slot_id = *slot_id;
+        self.goods.insert(good.slot_id, good);
         Ok(())
     }
 
@@ -816,12 +829,8 @@ impl Economy {
             "upgradeChessId",
         )
         .or_bad_request("卫戍协议干员无法晋升")?;
-        let mut next = self.clone();
-        next.promote_unit(&shop, inst_id, upgrade)?;
-        next.fill_bench();
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
-        *self = next;
-        Ok(())
+        self.promote_unit(&shop, inst_id, upgrade)?;
+        self.finish_acquisition(&shop)
     }
 
     fn promote_unit(&mut self, shop: &Shop<'_>, inst_id: i32, upgrade: &str) -> RuleResult {
@@ -865,11 +874,8 @@ impl Economy {
         chess_id: &str,
     ) -> RuleResult {
         let shop = Shop::for_effect(context)?;
-        let mut next = self.clone();
-        next.change_character_identity(&shop, inst_id, chess_id)?;
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
-        *self = next;
-        Ok(())
+        self.change_character_identity(&shop, inst_id, chess_id)?;
+        self.refresh_bonds(shop.data, shop.season, shop.mode)
     }
 
     pub(super) fn remove_and_grant_for_skill(
@@ -878,13 +884,10 @@ impl Economy {
         inst_id: i32,
         chess_id: &str,
     ) -> RuleResult {
-        let mut next = self.clone();
-        next.characters
+        self.characters
             .remove(&inst_id).or_bad_request("卫戍协议移除目标不存在")?;
-        next.positions.remove(&inst_id);
-        next.grant_character(context, chess_id)?;
-        *self = next;
-        Ok(())
+        self.positions.remove(&inst_id);
+        self.grant_character(context, chess_id)
     }
 
     fn change_character_identity(
@@ -921,27 +924,28 @@ impl Economy {
         let shop = Shop::for_effect(context)?;
         let source = self
             .characters
-            .get(&inst_id).or_bad_request("卫戍协议复制目标不存在")?;
-        let mut next = self.clone();
-        let acquired = next.try_acquire_character(&shop, &source.chess_id)?
+            .get(&inst_id).cloned().or_bad_request("卫戍协议复制目标不存在")?;
+        let acquired = self.try_acquire_character(&shop, &source.chess_id)?
             .ok_or_else(|| RuleError::bad_request(CHARACTER_RESERVE_FULL))?;
         let mut copied_equipment = Vec::with_capacity(source.equip_inst_ids.len());
         for id in &source.equip_inst_ids {
             let mut equipment = self
                 .equipment
                 .get(id).cloned().or_internal("缺少卫戍协议复制目标的装备")?;
-            RuleError::reject_if(!next.equipment_available(context.season, &equipment.chess_id), "卫戍协议装备调配池已用尽")?;
-            equipment.inst_id = next.allocate_id()?;
+            RuleError::reject_if(!self.equipment_available(context.season, &equipment.chess_id), "卫戍协议装备调配池已用尽")?;
+            equipment.inst_id = self.allocate_id()?;
             copied_equipment.push(equipment.inst_id);
-            next.receive_equipment(equipment);
+            self.receive_equipment(equipment);
         }
-        next.characters
+        self.characters
             .get_mut(&acquired.inst_id).or_internal("缺少卫戍协议获得的棋子")?
             .equip_inst_ids = copied_equipment;
-        next.fill_bench();
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
-        *self = next;
-        Ok(())
+        self.finish_acquisition(&shop)
+    }
+
+    fn finish_acquisition(&mut self, shop: &Shop<'_>) -> RuleResult {
+        self.fill_bench();
+        self.refresh_bonds(shop.data, shop.season, shop.mode)
     }
 
     pub(super) fn try_grant_character(
@@ -951,13 +955,10 @@ impl Economy {
     ) -> RuleResult<bool> {
         let shop = Shop::for_effect(context)?;
         RuleError::reject_if(!shop.squad.contains_key(normal_id(shop.season, chess_id)), "卫戍协议奖励干员不在本局棋池")?;
-        let mut next = self.clone();
-        if next.try_acquire_character(&shop, chess_id)?.is_none() {
+        if self.try_acquire_character(&shop, chess_id)?.is_none() {
             return Ok(false);
         }
-        next.fill_bench();
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
-        *self = next;
+        self.finish_acquisition(&shop)?;
         Ok(true)
     }
 
@@ -966,22 +967,13 @@ impl Economy {
         context: &EffectContext<'_>,
         chess_id: &str,
     ) -> RuleResult {
-        if !self.try_grant_character(context, chess_id)? {
-            return Err(RuleError::bad_request(CHARACTER_RESERVE_FULL));
-        }
-        Ok(())
+        RuleError::reject_if(!self.try_grant_character(context, chess_id)?, CHARACTER_RESERVE_FULL)
     }
 
     pub(super) fn reward_candidates(
-        &self,
-        context: &EffectContext<'_>,
-        tier: i32,
+        &self, context: &EffectContext<'_>, tier: i32,
     ) -> RuleResult<Vec<ShopGood>> {
-        let shop = Shop::for_effect(context)?;
-        let stock = self.character_stock(&shop);
-        let mut pool = shop.characters(tier, false)?;
-        pool.retain(|good| stock.remaining(&good.chess_id) > 0);
-        Ok(pool)
+        self.recruit_candidates(context, tier, RecruitSource::Reward)
     }
 
     pub(super) fn draw_reward_character(
@@ -1060,17 +1052,16 @@ impl Economy {
             .filter(|(_, good)| good.chess_type == CHAR && good.chess_id != unit.chess_id)
             .map(|(slot, _)| *slot)
             .collect();
-        let mut next = self.clone();
-        let index = some_or!(next.sample(slots.len()), return Ok(None));
-        let current = next
+        let index = some_or!(self.sample(slots.len()), return Ok(None));
+        let current = self
             .goods
             .remove(&slots[index])
             .expect("sampled existing shop slot");
-        let unit = next
+        let unit = self
             .characters
             .remove(&inst_id)
             .expect("validated character");
-        next.positions.remove(&inst_id);
+        self.positions.remove(&inst_id);
         let price = number(shop.char_price(&unit.chess_id)?, "purchasePrice")?;
         let mut replacement = offer(
             &unit.chess_id,
@@ -1080,13 +1071,11 @@ impl Economy {
         )?;
         replacement.slot_id = current.slot_id;
         replacement.is_frozen = current.is_frozen;
-        next.goods.insert(replacement.slot_id, replacement);
-        if let Some(counters) = &mut next.title_counters {
+        self.goods.insert(replacement.slot_id, replacement);
+        if let Some(counters) = &mut self.title_counters {
             counters.characters_sold = counters.characters_sold.saturating_add(1);
         }
-        next.fill_bench();
-        next.refresh_bonds(shop.data, shop.season, shop.mode)?;
-        *self = next;
+        self.finish_acquisition(&shop)?;
         Ok(Some(current.chess_id))
     }
 
@@ -1134,27 +1123,22 @@ impl Economy {
 
     pub(super) fn grant_bond_layers(
         &mut self,
-        data: &AutoChessData,
-        season: &Value,
-        mode_id: &str,
+        context: &EffectContext<'_>,
         ids: impl IntoIterator<Item = impl AsRef<str>>,
         count: i32,
     ) -> RuleResult {
-        let mode = &season["modeDataDict"][mode_id];
+        let season = context.season;
         let mut updated = self.bonds.clone();
         for id in ids {
             let id = id.as_ref();
             let row = &season["bondInfoDict"][id];
-            if !self.layer_grant_bond_available(data, season, mode, id) || row["noStack"] == true {
+            if !self.layer_grant_bond_available(context.data, season, context.mode(), id) || row["noStack"] == true {
                 continue;
             }
             let identifier = number(row, "identifier")?;
             let bond = updated.entry(id.to_owned()).or_insert(BondStatus {
                 bond_identifier: identifier,
-                stack_persist_cnt: 0,
-                stack_tmp_cnt: 0,
-                char_cnt: 0,
-                is_active: false,
+                ..BondStatus::default()
             });
             bond.stack_persist_cnt = bond.stack_persist_cnt.saturating_add(count).clamp(0, 999);
         }
@@ -1178,7 +1162,7 @@ impl Economy {
 
     pub(super) fn refresh_item_bonds(&mut self, context: &EffectContext<'_>) -> RuleResult {
         if self.equipment_bonds_dirty {
-            self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])?;
+            self.refresh_bonds(context.data, context.season, context.mode())?;
         }
         Ok(())
     }
@@ -1206,14 +1190,7 @@ impl Economy {
                 && ((!data.is_legacy() && board_and_deck)
                     || record["isActiveInDeck"].as_bool().unwrap_or(board_and_deck));
             let counted = self.characters.values().filter(|unit| {
-                if !self.is_deployed(unit.inst_id)
-                    && !(include_bench
-                        && self.positions.get(&unit.inst_id).is_some_and(|position| {
-                            self.board_cells
-                                .character_bench
-                                .contains(&position.position)
-                        }))
-                {
+                if !(self.is_deployed(unit.inst_id) || include_bench && self.in_reserve(unit.inst_id)) {
                     return false;
                 }
                 let chess = &season["charChessDataDict"][&unit.chess_id];
@@ -1253,16 +1230,13 @@ impl Economy {
             } else {
                 char_cnt >= active_count
             };
-            bonds.insert(
-                id.clone(),
-                BondStatus {
-                    bond_identifier: number(record, "identifier")?,
-                    stack_persist_cnt,
-                    stack_tmp_cnt,
-                    char_cnt,
-                    is_active,
-                },
-            );
+            bonds.insert(id.clone(), BondStatus {
+                bond_identifier: number(record, "identifier")?,
+                stack_persist_cnt,
+                stack_tmp_cnt,
+                char_cnt,
+                is_active,
+            });
         }
         // 调和是盟约激活加成，独立于佩戴者通过转职装备贡献的实际人数。
         if !data.is_legacy() && bonds.get("maniShip").is_some_and(|bond| bond.is_active) {
@@ -1280,8 +1254,7 @@ impl Economy {
     }
 
     fn check_regular_shop(&self) -> RuleResult {
-        RuleError::reject_if(!self.special_goods.is_empty(), "请先完成临时调度")?;
-        Ok(())
+        RuleError::reject_if(!self.special_goods.is_empty(), "请先完成临时调度")
     }
 
     pub(super) fn spend(&mut self, price: i32) -> RuleResult {
@@ -1499,21 +1472,18 @@ impl Economy {
         let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
         let copies = merge_material_count(row)?;
-        let mut duplicates: Vec<_> = self
-            .characters
-            .values()
+        let duplicates = self.characters.values()
             .filter(|unit| unit.chess_id == chess_id)
-            .map(|unit| unit.inst_id)
-            .collect();
-        duplicates.sort_by_key(|id| (!self.is_deployed(*id), *id));
+            .map(|unit| unit.inst_id);
+        let promotion = text_opt(row, "upgradeChessId").and_then(|upgrade| {
+            promotion_materials(copies, duplicates, |id| self.is_deployed(id)).map(|ids| (upgrade, ids))
+        });
         let mut placement = None;
         let mut materials = Vec::new();
-        let promotion = text_opt(row, "upgradeChessId")
-            .filter(|_| copies > 0 && duplicates.len() >= copies);
-        if let Some(upgrade) = promotion {
-            chess_id = upgrade;
-            placement = self.positions.get(&duplicates[0]).copied();
-            for id in duplicates.into_iter().take(copies) {
+        if let Some((upgrade, ids)) = &promotion {
+            chess_id = *upgrade;
+            placement = self.positions.get(&ids[0]).copied();
+            for &id in ids {
                 self.characters.remove(&id);
                 if let Some(position) = self.positions.remove(&id) {
                     materials.push(position.position);
@@ -1681,6 +1651,11 @@ impl Economy {
         self.positions
             .get(&inst_id)
             .is_some_and(|position| self.board_cells.battlefield.contains(&position.position))
+    }
+
+    pub(super) fn in_reserve(&self, inst_id: i32) -> bool {
+        self.positions.get(&inst_id)
+            .is_some_and(|position| self.board_cells.character_bench.contains(&position.position))
     }
 
     fn equipped_count(&self) -> usize {

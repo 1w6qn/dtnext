@@ -91,14 +91,10 @@ pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now
     )
 }
 
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let (edition, shop) = match reward.id.as_str() {
-        COIN => (ORIGINAL, "shop_act11d0"),
-        RERUN_COIN => (RERUN, "shop_act5sre"),
-        _ => return Ok(false),
-    };
-    ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]).credit_mirrors(state, reward.count)?;
-    Ok(true)
+crate::activities::shared::currency::edition_shops! {
+    grant_currency;
+    [(ORIGINAL, "shop_act11d0", COIN), (RERUN, "shop_act5sre", RERUN_COIN)]
+    => |state, id, shop, _item, gain| ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).credit_mirrors(state, gain)
 }
 
 pub(crate) fn replicate_furniture(
@@ -112,16 +108,11 @@ pub(crate) fn replicate_furniture(
 /// 旧版 StageDropInfo 仅保留物品和展示档位，数量来自首开与复刻的关卡记录。
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
+    drops: &mut Drops,
 ) {
-    let suffix = some_or!(stage.stage_id.strip_prefix("act11d0_"), return);
-    sidestory::battle::clear_currency(first, normal, |id| matches!(id, COIN | RERUN_COIN));
-    let edition = some_or!(active_id(package, started_at), return);
-    let coin = if edition == ORIGINAL {
-        COIN
-    } else {
-        RERUN_COIN
-    };
+    let Some((suffix, edition, coin)) = drops.edition_currency(
+        &stage.stage_id, "act11d0_", CURRENCIES, || active_id(package, started_at),
+    ) else { return };
     let story_battle = matches!(
         suffix,
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
@@ -132,10 +123,10 @@ pub(crate) fn adjust_drops(
         } else {
             stage.ap_cost / 2
         };
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
+        drops.normal.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
     }
     if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
-        first.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
+        drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
     }
 }
 

@@ -402,36 +402,7 @@ impl RoomOccupancy {
 }
 
 pub fn parse_percent_values(description: &str) -> Vec<f64> {
-    let mut out = Vec::new();
-    let mut rest = description;
-    loop {
-        let up = rest.find("<@cc.vup>").map(|pos| (pos, "<@cc.vup>".len()));
-        let down = rest
-            .find("<@cc.vdown>")
-            .map(|pos| (pos, "<@cc.vdown>".len()));
-        let (start, tag_len) = match (up, down) {
-            (None, None) => break,
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (Some(a), Some(b)) => {
-                if a.0 <= b.0 {
-                    a
-                } else {
-                    b
-                }
-            }
-        };
-        let after = &rest[start + tag_len..];
-        let Some(end) = after.find('<') else { break };
-        let raw = after[..end].trim();
-        if let Some(number) = raw.strip_suffix('%') {
-            if let Ok(value) = number.trim().parse::<f64>() {
-                out.push(value / 100.0);
-            }
-        }
-        rest = &after[end..];
-    }
-    out
+    crate::skill_text::percentages(description).collect()
 }
 
 /// 资源标签保留 bd_ 前缀，与资源池键一致。
@@ -441,18 +412,8 @@ pub(super) fn resource_scaled_control_value(
 ) -> Option<(String, f64)> {
     let every = description.find("每有")?;
     let step = parse_vup_values(&description[every..]).first().copied()?;
-    if step <= 0.0 {
-        return None;
-    }
-    let tag_start = description.find("<$cc.bd_")? + "<$cc.".len();
-    let rest = &description[tag_start..];
-    let tag_end = rest.find('>')?;
-    let tag = rest[..tag_end].to_string();
-    let percent = parse_percent_values(&rest[tag_end + 1..])
-        .into_iter()
-        .next()?;
-    let points = pool.get(&tag).copied().unwrap_or(0).max(0) as f64;
-    Some((tag, (points / step).floor() * percent))
+    let (tag, value) = crate::resource_points::scaled_bonus(description, pool, step, false)?;
+    Some((tag.to_string(), value))
 }
 
 pub(super) fn control_coefficient_value(

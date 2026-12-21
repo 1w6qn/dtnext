@@ -251,10 +251,6 @@ impl ShardWorker {
         let bytes = serde_json::to_vec(&visitors).map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply::plain(bytes))
     }
-
-    pub(super) fn visit_building(&mut self, uid: &str, now: i64, friend_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_VISIT_BUILDING, |p, package| p.visit_building_response(now, friend_id, package))
-    }
 }
 
 /// One ordered directory shared by the shard router and all workers. Persisted

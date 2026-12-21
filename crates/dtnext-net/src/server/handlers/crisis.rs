@@ -3,6 +3,14 @@ use crate::bindings::PlayerResponse;
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
+crate::bindings::forward_commands! {
+    crisis;
+    [player_ops::crisis] {
+        buy_goods as CrisisBuyGoods, unlock_map_rank as CrisisUnlockMapRank,
+        v2_confirm_missions as CrisisV2ConfirmMissions, v2_buy_good as CrisisV2BuyGood,
+    }
+}
+
 crate::bindings::player_commands! {
     get_info(_: request::CrisisV1GetInfoRequest) => player_ops::crisis::CrisisGetInfo {};
     battle_start(req: request::CrisisV1BattleStartRequest) prepare {
@@ -71,11 +79,8 @@ crate::bindings::player_commands! {
     };
     get_good_list(_: request::CrisisV1GetGoodListRequest) =>
         player_ops::crisis::CrisisGetGoodList {};
-    buy_goods(request::CrisisV1BuyGoodsRequest => player_ops::crisis::CrisisBuyGoods { good_id, count, perm });
     get_all_items(_: request::CrisisV1GetAllItemsRequest) =>
         player_ops::crisis::CrisisGetAllItems {};
-    unlock_map_rank(request::CrisisV1UnlockMapRankRequest =>
-        player_ops::crisis::CrisisUnlockMapRank { map_id, level });
     unlock_rune(req: request::CrisisV1UnlockRuneRequest) prepare {
         let rune_ids = match req.rune_id {
             serde_json::Value::String(id) => vec![id],
@@ -108,9 +113,6 @@ crate::bindings::player_commands! {
         player_ops::crisis::CrisisV2GetSnapshot {};
     v2_get_good_list(_: request::CrisisV2GetGoodListRequest) =>
         player_ops::crisis::CrisisV2GetGoodList {};
-    v2_confirm_missions(request::CrisisV2GetMissionRewardsRequest =>
-        player_ops::crisis::CrisisV2ConfirmMissions { map_id, missions });
-    v2_buy_good(request::CrisisV2BuyGoodRequest => player_ops::crisis::CrisisV2BuyGood { good_id, count, perm });
 }
 
 const CRISIS_V1_PERMANENT_STAGE_TYPE: i64 = 1;

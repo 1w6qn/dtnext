@@ -37,21 +37,7 @@ const SMALL_GIFT_CANDIDATES: &[&str] = &[
 ];
 
 fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)> {
-    let mut slots: Vec<_> = current["inventory"]["relic"].object_entries()
-        .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
-        .filter_map(|(slot, relic)| Some((slot, relic["id"].as_str()?)))
-        .collect();
-    slots.sort_by(|a, b| a.0.cmp(b.0));
-    slots
-        .into_iter()
-        .flat_map(|(slot, id)| {
-            relic_buffs(pkg, THEME, id)
-                .into_iter()
-                .flatten()
-                .filter(move |buff| buff.key == key)
-                .map(move |buff| (slot.clone(), buff))
-        })
-        .collect()
+    super::super::content::slot_effects(pkg, current, THEME, &[key])
 }
 
 fn count(buff: &RelicBuff, key: &str) -> i64 {
@@ -245,9 +231,7 @@ fn grant_configured(
     };
     let mut pushes = Vec::new();
     for item in items {
-        pushes.extend(grant_reward_item(
-            state, pkg, THEME, detail, player, current, &item, now,
-        )?);
+        pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, player, current, &item)?);
     }
     Ok(pushes)
 }

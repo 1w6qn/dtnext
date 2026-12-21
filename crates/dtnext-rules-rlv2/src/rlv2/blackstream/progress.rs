@@ -352,9 +352,7 @@ pub(crate) fn settle(
     common::record_won_stages(state, outer);
     if success && !ending.is_empty() && !band.is_empty() {
         let root = content::normal_band_id(&detail, band);
-        common::increment(&mut outer["record"]["bandCnt"][root][ending], 1);
-        let slot = &mut outer["record"]["bandGrade"][root][ending];
-        *slot = json!(slot.as_i64().unwrap_or(grade).max(grade));
+        common::record_band(outer, root, ending, grade, grade);
         unlock_professions(pkg, outer, current);
     }
     if let Some(used) = outer.pointer_mut(&format!("/collect/modeGrade/NORMAL/{grade}/state")) {
@@ -362,20 +360,7 @@ pub(crate) fn settle(
             *used = json!(2);
         }
     }
-    let history = &mut outer["record"]["history"];
-    if !history.is_array() {
-        *history = json!([]);
-    }
-    if let Some(rows) = history.as_array_mut() {
-        rows.push(json!({
-            "seed":brief["seed"], "bandId":band,
-            "mode":"NORMAL", "modeGrade":grade, "ending":ending,
-            "failEnding":brief["failEnding"].str_or_empty(),
-            "result":i64::from(success), "endTs":brief["endTs"]
-        }));
-        let excess = rows.len().saturating_sub(100);
-        rows.drain(..excess);
-    }
+    common::record_history(outer, &detail, THEME, brief, success, now);
     sync_grades(outer, &detail, now);
     let endings = ending_clears(state, outer, "NORMAL");
     open_clear_bands(outer, &detail, now, &endings);

@@ -94,60 +94,51 @@ pub(super) fn finish_guide(
 ) -> RuleResult<Value> {
     let id = season.id.as_str();
     let encrypted = args["data"].as_str().or_bad_request("缺少促融共竞训练战报")?;
-    let receipt_path = [EXT, id, GUIDE_RECEIPT];
-    let pending_path = [EXT, id, GUIDE_PENDING];
-    if let Some(response) =
-        multiplay_battle::cached_training_response(state, &receipt_path, encrypted)
-    {
-        return Ok(response);
-    }
-    let pending = ext_get(state, &pending_path).or_bad_request("没有待结算的促融共竞训练")?;
-    let report = multiplay_battle::matching_report(&pending, encrypted)
-        .filter(|_| {
-            pending["startTs"]
-                .as_i64()
-                .is_some_and(|start| start <= now)
-        }).or_bad_request("促融共竞训练战报与开战记录不匹配")?;
-    RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞训练战报校验失败")?;
-    let stage = string(&pending, "stageId")?;
-    let mode_id = string(&pending, "modeId")?;
-    let mode = &season.data["MapTypeDataDict"][mode_id];
-    let mode_type = string(mode, "Mode")?;
-    let give_up = args["giveUp"] == true;
-    let won = !give_up && number(&report, "completeState") >= 2;
-    let kind = mode_type.to_ascii_lowercase();
-    let old_star = stage_value(state, id, stage, "star");
-    let old_score = stage_value(state, id, stage, "exScore");
-    let mut result = read_result(
-        season,
-        mode_type,
-        "TRAINING",
-        &args[&kind],
-        old_star,
-        old_score,
-        give_up,
-    )?;
-    if won && result.stars == 0 {
-        result.stars = 1;
-    }
-    if !give_up {
-        save_stage(state, id, stage, result.stars, result.score)?;
-    }
-    let first = first_clear(state, package, now, stage, old_star, result.stars)?;
-    let data = result.response(
-        &kind,
-        now,
-        give_up,
-        None,
-        progression::BattleRewards::default(),
-    );
-    multiplay_battle::save_training_response(
-        state,
-        &pending_path,
-        &receipt_path,
-        pending,
-        data,
-        first,
+    multiplay_battle::finish_training(
+        state, &[EXT, id, GUIDE_PENDING], &[EXT, id, GUIDE_RECEIPT], encrypted,
+        |pending| pending.or_bad_request("没有待结算的促融共竞训练"),
+        |state, pending| {
+            let report = multiplay_battle::matching_report(pending, encrypted)
+                .filter(|_| {
+                    pending["startTs"]
+                        .as_i64()
+                        .is_some_and(|start| start <= now)
+                }).or_bad_request("促融共竞训练战报与开战记录不匹配")?;
+            RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞训练战报校验失败")?;
+            let stage = string(pending, "stageId")?;
+            let mode_id = string(pending, "modeId")?;
+            let mode = &season.data["MapTypeDataDict"][mode_id];
+            let mode_type = string(mode, "Mode")?;
+            let give_up = args["giveUp"] == true;
+            let won = !give_up && number(&report, "completeState") >= 2;
+            let kind = mode_type.to_ascii_lowercase();
+            let old_star = stage_value(state, id, stage, "star");
+            let old_score = stage_value(state, id, stage, "exScore");
+            let mut result = read_result(
+                season,
+                mode_type,
+                "TRAINING",
+                &args[&kind],
+                old_star,
+                old_score,
+                give_up,
+            )?;
+            if won && result.stars == 0 {
+                result.stars = 1;
+            }
+            if !give_up {
+                save_stage(state, id, stage, result.stars, result.score)?;
+            }
+            let first = first_clear(state, package, now, stage, old_star, result.stars)?;
+            let data = result.response(
+                &kind,
+                now,
+                give_up,
+                None,
+                progression::BattleRewards::default(),
+            );
+            Ok((data, first))
+        },
     )
 }
 
@@ -294,10 +285,9 @@ pub(super) fn finish_multi<'a>(
         photo,
     };
     let data = result.response(&kind, now, early_quit, Some(team), reward);
-    let response = json!({"data":data});
-    let receipt = json!({"sceneId":scene,"partnerUid":partner,"response":response});
-    ext_set(state, &receipt_path, receipt)?;
-    crate::system_push::enqueue_medals(state, medals)?;
+    let response = multiplay_battle::save_match(
+        state, &receipt_path, scene, &pending["partnerUid"], data, medals,
+    )?;
     ext_remove(state, &pending_path)?;
     Ok((response, Some(scene)))
 }

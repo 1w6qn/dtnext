@@ -254,7 +254,7 @@ pub(crate) fn long_order_rate_bound(
                 "trade_ord_spd&dorm&lv" => p.first()?.max(0.0) * dorm_level_total(&slots) as f64,
                 "trade_ord_spd&limit&bd" | "trade_ord_spd_bd_n2" => {
                     if p.iter().any(|&v| v < 0.0) { return None; }
-                    resource_scaled_bonus_all(desc, &pool)?
+                    resource_scaled_bonus(desc, &pool, true)?
                 }
                 "trade_ord_spd&share" => p.first()?.max(0.0) * 2.0,
                 "trade_ord_spd&limit_tag" | "trade_ord_spd_par" if p.len() == 1 => {

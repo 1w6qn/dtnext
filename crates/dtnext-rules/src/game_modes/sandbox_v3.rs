@@ -21,34 +21,39 @@ const NORM_GAP: i64 = 5;
 const GAME_FINISH: i64 = 6;
 const MAP_MUSIC: &str = "music_sandbox_v3_2";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    CreateGame,
-    GiveUpGame,
-    ProductionRefresh,
-    ProductionHarvest,
-    SettleGame,
-    ChooseBand,
-    EventChoice,
-    SwitchMode,
-    EatFood,
-    UnlockTech,
-    ChangeDefend,
-    NextDay,
-    HomeUpgrade,
-    HomeShopBuy,
-    HomeShopSell,
-    ShopBuy,
-    ShopRefresh,
-    ShopSell,
-    ShopBuyRecruit,
-    InitRecruit,
-    GetDailyRecruitList,
-    DailyRecruit,
-    BattleStart,
-    BattleFinish,
-    HomeEnter,
-    HomeSave,
+fn empty_reply(_: ()) -> Value {
+    json!({})
+}
+
+super::sandbox::actions! {
+    |ctx, req|
+    CreateGame => world::create(ctx, req).map(empty_reply),
+    GiveUpGame => world::give_up(ctx).map(empty_reply),
+    ProductionRefresh => economy::refresh_production(ctx),
+    ProductionHarvest => economy::harvest(ctx),
+    SettleGame => world::settle_game(ctx),
+    ChooseBand => world::choose_band(ctx, req).map(empty_reply),
+    EventChoice => world::event_choice(ctx, req),
+    SwitchMode => world::switch_mode(ctx, req).map(empty_reply),
+    EatFood => economy::eat_food(ctx, req),
+    UnlockTech => world::unlock_tech(ctx, req).map(empty_reply),
+    ChangeDefend => world::change_defend(ctx, req).map(empty_reply),
+    NextDay => world::next_day(ctx).map(empty_reply),
+    HomeUpgrade => economy::home_upgrade(ctx),
+    HomeShopBuy => economy::home_buy(ctx, req),
+    HomeShopSell => economy::sell(ctx, req, true),
+    ShopBuy => economy::shop_buy(ctx, req),
+    ShopRefresh => economy::shop_refresh(ctx),
+    ShopSell => economy::sell(ctx, req, false),
+    ShopBuyRecruit => economy::buy_recruit(ctx),
+    InitRecruit => recruit::initial(ctx, req).map(empty_reply),
+    GetDailyRecruitList if recruit::require_daily =>
+        recruit::daily_list(ctx, req["refresh"].as_bool().context("缺少招募刷新标记")?),
+    DailyRecruit if recruit::require_daily => recruit::daily(ctx, req).map(empty_reply),
+    BattleStart => battle::start(ctx),
+    BattleFinish => battle::finish(ctx, req),
+    HomeEnter => Ok(json!({})),
+    HomeSave => economy::home_save(ctx, req),
 }
 
 pub struct Content {
@@ -304,19 +309,7 @@ pub fn apply(
     };
     let initial = previous.is_null().then(|| ctx.save.clone());
     use Action::*;
-    let mut response = match action {
-        CreateGame | GiveUpGame | SettleGame | ChooseBand | EventChoice | SwitchMode
-        | UnlockTech | ChangeDefend | NextDay => world::apply(&mut ctx, action, request),
-        InitRecruit | GetDailyRecruitList | DailyRecruit => {
-            recruit::apply(&mut ctx, action, request)
-        }
-        BattleStart => battle::start(&mut ctx),
-        BattleFinish => battle::finish(&mut ctx, request),
-        HomeEnter | HomeSave | HomeUpgrade | HomeShopBuy | HomeShopSell | ProductionRefresh
-        | ProductionHarvest | ShopBuy | ShopSell | ShopRefresh | ShopBuyRecruit | EatFood => {
-            economy::apply(&mut ctx, action, request)
-        }
-    }?;
+    let mut response = action.execute(&mut ctx, request)?;
     let replay = match action {
         BattleStart => ctx.private["battleSeq"] == previous_private["battleSeq"],
         BattleFinish => ctx.private["lastBattle"] == previous_private["lastBattle"],

@@ -6,7 +6,8 @@ use std::hash::{Hash, Hasher};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use serde::{Deserialize, Serialize};
-use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
+use crate::activities::shared::battle::{BattleSlot, Report};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::shared::milestone;
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
@@ -15,6 +16,10 @@ pub const MAIN_ENTRY: &str = "main_01-10";
 const EXT: &str = "arcade";
 const IN_PROGRESS: i64 = 1;
 const UNLOCKED: i64 = 2;
+
+fn slot(id: &str) -> BattleSlot<'_, 3> {
+    BattleSlot::new([EXT, id, "pending"], [EXT, id, "receipt"]).preload_receipt()
+}
 
 #[derive(Deserialize, Serialize)]
 struct Battle {
@@ -108,7 +113,7 @@ pub fn start(
         started_at: now,
     };
     initialize(state, activity_id)?;
-    ext_write(state, &[EXT, activity_id, "pending"], &battle)?;
+    slot(activity_id).start(state, &battle)?;
     ext_set_i64(state, &[EXT, "sequence"], sequence)?;
     Ok(battle.id)
 }
@@ -170,21 +175,14 @@ pub fn finish(
     {
         return Err(RuleError::bad_request("视相博物馆战报校验失败"));
     }
-    let pending: Option<Battle> = ext_read(state, &[EXT, activity_id, "pending"])?;
-    let receipt: Option<Receipt> = ext_read(state, &[EXT, activity_id, "receipt"])?;
-    let active_report = pending
-        .as_ref()
-        .and_then(|battle| match_report(battle, data));
-    let (battle, report) = match (pending, active_report) {
-        (Some(battle), Some(report)) => (battle, report),
-        _ => {
-            if let Some(receipt) = receipt {
-                if match_report(&receipt.battle, data).is_some() {
-                    return Ok(receipt.finish);
-                }
-            }
-            return Err(RuleError::bad_request("视相博物馆战报与待结算对局不匹配"));
-        }
+    let slot = slot(activity_id);
+    let (battle, report) = match slot.resolve(
+        state,
+        |battle| match_report(battle, data),
+        |r: Receipt| Some((r.battle, r.finish)),
+    )? {
+        Report::Pending(battle, report) => (battle, report),
+        Report::Retry(result) => return result.or_bad_request("视相博物馆战报与待结算对局不匹配"),
     };
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(now < battle.started_at || now > activity.schedule.reward_end, "视相博物馆结算已结束")?;
@@ -236,9 +234,7 @@ pub fn finish(
             unlock_badges,
         },
     };
-    ext_write(state, &[EXT, activity_id, "receipt"], &receipt)?;
-    ext_remove(state, &[EXT, activity_id, "pending"])?;
-    Ok(receipt.finish)
+    Ok(slot.settle(state, receipt)?.finish)
 }
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {

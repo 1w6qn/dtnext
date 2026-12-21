@@ -1,7 +1,7 @@
 // 超额进度在状态回算后仍需保留。不同任务模板的目标参数位置由 target_of 统一判断。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use dtnext_rules_core::prelude::*;
 use dtnext_state::ObjectStamp;
 use dtnext_rules_core::reward::merge_item;
@@ -39,7 +39,7 @@ use faction::completed_power_count;
 pub(crate) use faction::power_ids_of;
 pub use faction::on_gain_team_char;
 use special_operator::{
-    active_special_operator_weekly_ids, seed_special_operator, seed_special_operator_weekly,
+    active_special_operator_weekly, seed_special_operator, seed_special_operator_weekly,
     special_operator_board_unlocked,
 };
 pub(crate) use special_operator::{
@@ -280,11 +280,11 @@ fn seed_node(meta: &MissionDef) -> Value {
     mission_node(state, target_of(meta), 0)
 }
 
-fn reseed_group_bucket(
+fn reseed_group_bucket<'a>(
     state: &mut PlayerState,
     pkg: &Package,
     bucket: &str,
-    mission_ids: &[String],
+    mission_ids: impl IntoIterator<Item = &'a str>,
 ) -> RuleResult<usize> {
     let index = mission_index(pkg);
     let mut rebuilt = Map::new();
@@ -294,7 +294,7 @@ fn reseed_group_bucket(
         if !meta.mission_group.is_empty() {
             groups.insert(meta.mission_group.clone());
         }
-        rebuilt.insert(id.clone(), seed_node(&meta));
+        rebuilt.insert(id.to_owned(), seed_node(&meta));
     }
     let rebuilt = Value::Object(rebuilt);
     let mut changed = state.set_value(&["mission", "missions", bucket], rebuilt)?;
@@ -312,7 +312,7 @@ fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<
         return Ok(0);
     }
     let Some(def) = load_group(pkg, &group) else { return Ok(0) };
-    reseed_group_bucket(state, pkg, "DAILY", &def.mission_ids)
+    reseed_group_bucket(state, pkg, "DAILY", def.mission_ids.iter().map(String::as_str))
 }
 
 // 普通周任务组与周奖励档位使用各自的时间窗，不能从奖励组编号推算任务组。
@@ -326,15 +326,12 @@ fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult
     if index.weekly.is_empty() {
         return Ok(0);
     }
-    let ids: Vec<_> = index.weekly.iter()
-        .filter(|meta| weekly_open(pkg, meta, now))
-        .map(|meta| meta.id.clone())
-        .collect();
-    reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, &ids)
+    let ids = index.weekly.iter().filter(|meta| weekly_open(pkg, meta, now)).map(|meta| meta.id.as_str());
+    reseed_group_bucket(state, pkg, WEEKLY_MISSION_TYPE, ids)
 }
 
 // 周中换组不重置同周点数、奖励档位或仍开放的任务，亦不推进共享的换日锚。
-fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(String, bool)> {
+fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(Arc<MissionDef>, bool)> {
     let last = dtnext_rules_core::mission::last_refresh_ts(state);
     if now <= last {
         return Vec::new();
@@ -354,11 +351,11 @@ fn weekly_changes(state: &mut PlayerState, pkg: &Package, now: i64) -> Vec<(Stri
         let open = group.is_open(now);
         for meta in index.weekly_in_group(group_id) {
             if state.contains(&state_path(&meta.ty, &meta.id)) != open {
-                changes.push((meta.id.clone(), open));
+                changes.push((Arc::clone(meta), open));
             }
         }
     }
-    changes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    changes.sort_unstable_by(|a, b| a.0.id.cmp(&b.0.id));
     changes
 }
 
@@ -369,10 +366,9 @@ pub fn mission_period_due(state: &mut PlayerState, pkg: &Package, now: i64) -> b
 
 fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let mut touched = 0;
-    for (id, open) in weekly_changes(state, pkg, now) {
-        let path = state_path(WEEKLY_MISSION_TYPE, &id);
+    for (meta, open) in weekly_changes(state, pkg, now) {
+        let path = state_path(WEEKLY_MISSION_TYPE, &meta.id);
         if open {
-            let Some(meta) = mission_index(pkg).definition(&id) else { continue };
             touched += usize::from(state.set_value(&path, seed_node(&meta))?);
             state.set_i64(&["mission", "missionGroups", &meta.mission_group], 0)?;
         } else {

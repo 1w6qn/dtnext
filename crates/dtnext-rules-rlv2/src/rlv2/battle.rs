@@ -84,6 +84,7 @@ pub struct BattleFinishOutcome {
     pub push_messages: Vec<Value>,
 }
 
+#[derive(Default)]
 pub(super) struct LevelRow {
     pub(super) level: i64,
     pub(super) exp: i64,
@@ -1083,9 +1084,8 @@ fn battle_finish_inner(
                     let battle_id = snapshot["battleId"].str_or_empty();
                     super::sami_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut groups);
                     for group in groups {
-                        push_messages.extend(super::battle_reward::grant_reward_item(
-                            state, pkg, &theme, &detail, &mut player, &mut current, &group["items"][0], now,
-                        )?);
+                        push_messages.extend(RunRewards::new(pkg, &theme, &detail, now)
+                            .item(state, &mut player, &mut current, &group["items"][0])?);
                     }
                     state.save_part("player", player)?;
                     for key in ["inventory", "buff", "module", "troop"] {
@@ -1960,6 +1960,43 @@ fn record_step_battle(
     Ok(())
 }
 
+pub(super) fn advance_levels(
+    rows: &[LevelRow],
+    mut level: i64,
+    max_level: i64,
+    mut exp: i64,
+    mut on_level: impl FnMut(&LevelRow),
+) -> (i64, i64) {
+    while level < max_level {
+        let row = some_or!(rows.iter().find(|row| row.level == level + 1), break);
+        if row.exp <= 0 || exp < row.exp {
+            break;
+        }
+        exp -= row.exp;
+        level += 1;
+        on_level(row);
+    }
+    (level, exp)
+}
+
+impl LevelRow {
+    pub(super) fn apply_stats(&self, property: &mut Value, sum: fn(i64, i64) -> i64) {
+        let add = |value: Option<&mut Value>, key: &str, amount: i64| {
+            if amount != 0 {
+                if let Some(obj) = value.and_then(Value::as_object_mut) {
+                    let old = obj.field_i64(key).unwrap_or(0);
+                    obj.insert(key.into(), json!(sum(old, amount)));
+                }
+            }
+        };
+        add(property.get_mut("population"), "max", self.population_up);
+        add(Some(property), "capacity", self.squad_capacity_up);
+        for key in ["max", "current"] {
+            add(property.get_mut("hp"), key, self.max_hp_up);
+        }
+    }
+}
+
 fn apply_battle_exp(
     property: &mut Value,
     rows: &[LevelRow],
@@ -1967,7 +2004,7 @@ fn apply_battle_exp(
     bonuses: &[i64],
     base: Option<i64>,
 ) -> Value {
-    let mut level = property.field_i64("level").unwrap_or(1);
+    let level = property.field_i64("level").unwrap_or(1);
     let max_level = property.field_i64("maxLevel")
         .unwrap_or(i64::MAX);
     let next_req = rows
@@ -1981,75 +2018,44 @@ fn apply_battle_exp(
     });
     let gained = (basic.saturating_mul(multiplier) / divisor).max(i64::from(basic > 0));
     let before_exp = property.field_i64("exp").unwrap_or(0);
-    let before_level = level;
-    let mut exp = before_exp + gained;
-    let mut population_up = 0i64;
-    let mut squad_capacity_up = 0i64;
-    let mut max_hp_up = 0i64;
-    while level < max_level {
-        let row = some_or!(rows.iter().find(|row| row.level == level + 1), break);
-        if row.exp <= 0 || exp < row.exp {
-            break;
-        }
-        exp -= row.exp;
-        level += 1;
-        population_up += row.population_up;
-        squad_capacity_up += row.squad_capacity_up;
-        max_hp_up += row.max_hp_up;
-    }
-    let add = |value: &mut Value, key: &str, amount: i64| {
-        if amount == 0 {
-            return;
-        }
-        if let Some(obj) = value.as_object_mut() {
-            let current = obj.get(key).and_then(Value::as_i64).unwrap_or(0);
-            obj.insert(key.to_string(), json!(current + amount));
-        }
-    };
-    add(property, "exp", exp - before_exp);
-    add(property, "level", level - before_level);
-    if population_up != 0 {
-        if let Some(population) = property.get_mut("population") {
-            add(population, "max", population_up);
+    let mut gain = LevelRow::default();
+    let (after, exp) = advance_levels(rows, level, max_level, before_exp + gained, |row| {
+        gain.population_up += row.population_up;
+        gain.squad_capacity_up += row.squad_capacity_up;
+        gain.max_hp_up += row.max_hp_up;
+    });
+    if let Some(fields) = property.as_object_mut() {
+        for (key, delta) in [("exp", exp - before_exp), ("level", after - level)] {
+            if delta != 0 {
+                let value = fields.field_i64(key).unwrap_or(0) + delta;
+                fields.insert(key.into(), json!(value));
+            }
         }
     }
-    if squad_capacity_up != 0 {
-        add(property, "capacity", squad_capacity_up);
-    }
-    if max_hp_up != 0 {
-        if let Some(hp) = property.get_mut("hp") {
-            add(hp, "max", max_hp_up);
-            add(hp, "current", max_hp_up);
-        }
-    }
+    gain.apply_stats(property, |base, delta| base + delta);
     json!({
         "damage": 0,
         "hp": 0,
         "shield": 0,
         "exp": gained,
-        "populationMax": population_up,
-        "squadCapacity": squad_capacity_up,
-        "maxHpUp": max_hp_up,
+        "populationMax": gain.population_up,
+        "squadCapacity": gain.squad_capacity_up,
+        "maxHpUp": gain.max_hp_up,
     })
 }
 
 pub(super) fn player_level_table(detail: &Record<'_>) -> Vec<LevelRow> {
     let consts = some_or!(detail.table("DetailConst"), return Vec::new());
-    let rows = some_or!(consts.list("PlayerLevelTable"), return Vec::new());
-    let mut out = Vec::new();
-    for i in 0..rows.len() {
-        let Some(entry) = rows.table(i) else { continue };
-        let (Some(level), Some(value)) = (entry.i64("Key"), entry.table("Value")) else {
-            continue;
-        };
-        out.push(LevelRow {
-            level,
+    let mut out: Vec<_> = consts.records("PlayerLevelTable").filter_map(|entry| {
+        let value = entry.table("Value")?;
+        Some(LevelRow {
+            level: entry.i64("Key")?,
             exp: value.i64_or_zero("Exp"),
             population_up: value.i64_or_zero("PopulationUp"),
             squad_capacity_up: value.i64_or_zero("SquadCapacityUp"),
             max_hp_up: value.i64_or_zero("MaxHpUp"),
-        });
-    }
+        })
+    }).collect();
     out.sort_by_key(|row| row.level);
     out
 }

@@ -5,7 +5,7 @@ use crate::activities::shared::currency::ShopCoin;
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
 pub(crate) const RERUN_SHOP: &str = "shop_act42sre";
@@ -22,48 +22,24 @@ pub(super) const FAVOR: [&str; 5] = [
     "char_4188_confes",
 ];
 
-fn shop(edition: &str) -> Option<&'static str> {
-    match edition {
-        ORIGINAL => Some(ORIGINAL_SHOP),
-        RERUN => Some(RERUN_SHOP),
-        _ => None,
+crate::activities::shared::currency::edition_shops! {
+    grant_currency, sync_currency;
+    [(ORIGINAL, ORIGINAL_SHOP, ORIGINAL_COIN), (RERUN, RERUN_SHOP, RERUN_COIN)]
+    => |state, edition, shop, _item, gain| {
+        let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
+        let balance = wallet.balance(state);
+        RuleError::internal_if(balance < 0, "甜梦会堂余额无效")?;
+        let balance = balance.checked_add(gain).filter(|&n| n >= 0).or_internal("甜梦会堂余额无效")?;
+        wallet.sync_existing_activity(state, balance, false)
     }
 }
 
-pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
-    if let Some(shop) = shop(edition) {
-        credit_currency(state, edition, shop, 0)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let (edition, shop) = match reward.id.as_str() {
-        ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
-        RERUN_COIN => (RERUN, RERUN_SHOP),
-        _ => return Ok(false),
-    };
-    credit_currency(state, edition, shop, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, edition: &str, shop: &str, count: i64) -> RuleResult {
-    let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
-    let balance = wallet.balance(state);
-    RuleError::internal_if(balance < 0, "甜梦会堂余额无效")?;
-    let balance = balance
-        .checked_add(count).filter(|&balance| balance >= 0).or_internal("甜梦会堂余额无效")?;
-    wallet.sync_existing_activity(state, balance, false)
-}
-
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: STAGE_PREFIX,
-    zone_prefixes: [ORIGINAL, RERUN],
-    retro: Archive::ListedStage(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    STAGE_PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
     entered: |state| super::passed(state, super::MAIN_ENTRY),
     allowed: |state, _, archived| !archived || sidestory::archive_unlocked(state, RETRO),
-};
+}
 
 impl super::Battle<'_> {
     pub(crate) fn favor_bonus(&self, char_id: &str) -> bool {
@@ -75,8 +51,8 @@ impl super::Battle<'_> {
         DropRound { stage, rank, .. }: DropRound<'_>,
         drops: &mut Drops,
     ) {
-        let Some((suffix, currency)) = drops.edition_currency(
-            &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        let Some((suffix, _, currency)) = drops.edition_currency(
+            &stage.stage_id, STAGE_PREFIX, CURRENCIES,
             || self.edition,
         ) else { return };
         // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。

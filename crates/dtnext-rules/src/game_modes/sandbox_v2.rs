@@ -21,52 +21,48 @@ fn array_mut(value: &mut Value) -> &mut Vec<Value> {
     value.as_array_mut().expect("array was initialized")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    ChangeTopic,
-    PinTopic,
-    CreateGame,
-    Extract,
-    Cook,
-    Build,
-    Alchemy,
-    EatFood,
-    ShopBuy,
-    HomeBuildSave,
-    EventChoice,
-    StartMission,
-    RiftSetDifficulty,
-    RiftSetTeam,
-    RiftCreate,
-    RiftSettle,
-    RiftClose,
-    SetSquad,
-    UnlockTech,
-    SetSupply,
-    RemoveSupply,
-    ToLoad,
-    Load,
-    DiscardAp,
-    NextDay,
-    SettleDay,
-    SettleGame,
-    BattleStart,
-    BattleFinish,
-    MonthBattleStart,
-    MonthBattleFinish,
-    BaseUpgrade,
-    GuideLoad,
-    GetChallengeReward,
-    EnterChallenge,
-    SettleChallenge,
-    ExitChallenge,
-    SwitchMode,
-    RacingBattleStart,
-    RacingBattleFinish,
-    RacingRegister,
-    RacingRelease,
-    RacingLearnTalent,
-    RacingSaveMark,
+super::sandbox::actions! {
+    |ctx, req, action|
+    ChangeTopic | PinTopic => unreachable!("handled before loading a run"),
+    CreateGame => world::create(ctx, false),
+    Extract if economy::require_running => economy::extract(ctx, req),
+    Cook if economy::require_running => economy::cook(ctx, req),
+    Build if economy::require_running => economy::craft(ctx, req),
+    Alchemy if economy::require_running => economy::alchemy(ctx, req),
+    EatFood if economy::require_running => economy::eat(ctx, req),
+    ShopBuy if economy::require_running => economy::shop_buy(ctx, req),
+    HomeBuildSave if economy::require_running => economy::construct(ctx, req),
+    EventChoice => world::choose(ctx, req),
+    StartMission => world::start_mission(ctx, req),
+    RiftSetDifficulty | RiftSetTeam | RiftCreate | RiftSettle | RiftClose =>
+        battle::rift(ctx, action, req),
+    SetSquad => battle::set_squad(ctx, req),
+    UnlockTech if economy::require_running => economy::unlock_tech(ctx, req),
+    SetSupply if economy::require_running => economy::set_supply(ctx, req),
+    RemoveSupply if economy::require_running => economy::remove_supply(ctx, req),
+    ToLoad => world::to_load(ctx),
+    Load => world::load(ctx, req),
+    DiscardAp => world::discard_ap(ctx),
+    NextDay => world::next_day(ctx),
+    SettleDay => world::settle_day(ctx),
+    SettleGame => world::settle_game(ctx),
+    BattleStart => battle::start(ctx, req, false),
+    BattleFinish => battle::finish(ctx, req, false),
+    MonthBattleStart => battle::start(ctx, req, true),
+    MonthBattleFinish => battle::finish(ctx, req, true),
+    BaseUpgrade if economy::require_running => economy::upgrade(ctx),
+    GuideLoad => world::guide_load(ctx),
+    GetChallengeReward | EnterChallenge | SettleChallenge | ExitChallenge =>
+        battle::challenge(ctx, action, req),
+    SwitchMode => world::switch_mode(ctx, req),
+    RacingBattleStart if racing::require_unlocked =>
+        racing::start(ctx, racing::string(req, "nodeId")?, racing::string(req, "instId")?),
+    RacingBattleFinish if racing::require_unlocked => racing::finish(ctx, req),
+    RacingRegister if racing::require_unlocked => racing::register(ctx, racing::string(req, "instId")?),
+    RacingRelease if racing::require_unlocked => racing::release(ctx, req),
+    RacingLearnTalent if racing::require_unlocked => racing::learn(ctx, racing::string(req, "instId")?),
+    RacingSaveMark if racing::require_unlocked =>
+        racing::mark(ctx, racing::string(req, "instId")?, req["mark"].as_bool().context("缺少喜爱标记")?),
 }
 
 pub(super) type Context<'a> = super::sandbox::Context<'a, Expedition<'a>>;
@@ -256,20 +252,7 @@ pub fn apply(
         anyhow::ensure!(ctx.private["racing"]["battle"].is_null(), "已有待结算比赛");
     }
     racing::refresh_unlock(&mut ctx);
-    let mut response = match action {
-        ChangeTopic | PinTopic => unreachable!("handled above"),
-        CreateGame | ToLoad | Load | DiscardAp | NextDay | SettleDay | SettleGame | GuideLoad
-        | SwitchMode | EventChoice | StartMission => world::apply(&mut ctx, action, request),
-        Extract | Cook | Build | Alchemy | EatFood | ShopBuy | HomeBuildSave | UnlockTech
-        | SetSupply | RemoveSupply | BaseUpgrade => economy::apply(&mut ctx, action, request),
-        BattleStart | BattleFinish | MonthBattleStart | MonthBattleFinish | RiftSetDifficulty
-        | RiftSetTeam | RiftCreate | RiftSettle | RiftClose | SetSquad | GetChallengeReward
-        | EnterChallenge | SettleChallenge | ExitChallenge => {
-            battle::apply(&mut ctx, action, request)
-        }
-        RacingBattleStart | RacingBattleFinish | RacingRegister | RacingRelease
-        | RacingLearnTalent | RacingSaveMark => racing::apply(&mut ctx, action, request),
-    }?;
+    let mut response = action.execute(&mut ctx, request)?;
     if matches!(
         action,
         CreateGame | NextDay | ToLoad | Load | SettleGame | GuideLoad

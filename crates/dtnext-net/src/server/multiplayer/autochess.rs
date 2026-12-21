@@ -27,54 +27,9 @@ pub(super) async fn invite(
     shard_reply(result, 200)
 }
 
-pub(crate) use season_sync_info as sync_info;
-
 crate::bindings::json_commands! {
-    call execute;
-    season_sync_info(ActAutoChessSyncInfoRequest) => "syncInfo", { "actId": act_id };
-    create_team(AutoChessCreateTeamRequest) => "createTeam", {
-        "activityId": activity_id,
-        "modeId": mode_id,
-        "matchOpt": match_opt,
-        "matchFlag": match_flag,
-    };
-    join_team(AutoChessJoinTeamRequest) => "joinTeam", { "activityId": activity_id, "teamId": team_id };
-    start_match(AutoChessStartMatchRequest) => "startMatch",
-        { "activityId": activity_id, "option": option };
-    query_match(AutoChessQueryMatchRequest) => "queryMatch",
-        { "activityId": activity_id, "needLeave": need_leave };
-    get_scene_info(ActAutoChessGetSceneInfoRequest) => "getSceneInfo",
-        { "actId": act_id, "gameId": game_id };
-    quit_game(AutoChessQuitGameRequest) => "quitGame", { "activityId": activity_id, "gameId": game_id };
-    quit_single_game(AutoChessQuitSingleGameRequest) => "quitSingleGame",
-        { "activityId": activity_id, "sceneId": scene_id };
-    set_chess_pool_deploy(AutoChessSetChessPoolDeployRequest) => "setChessPoolDeploy",
-        { "actId": act_id, "chessPool": chess_pool };
-    set_chess_pool_diy_char(AutoChessSetChessPoolDiyCharRequest) => "setChessPoolDiyChar",
-        { "actId": act_id, "diyChessPool": diy_chess_pool };
-    remove_chess_pool_char(AutoChessRemoveChessPoolCharRequest) => "removeChessPoolChar",
-        { "actId": act_id, "chessId": chess_id };
-    start_guide_battle(AutoChessTrainingBattleStartRequest) => "startGuideBattle",
-        { "activityId": activity_id, "stageId": stage_id };
-    finish_guide_battle(AutoChessTrainingBattleFinishRequest) => "finishGuideBattle",
-        { "activityId": activity_id, "data": data, "battleData": battle_data };
-    multi_battle_start(AutoChessMultiBattleStartRequest) => "multiBattleStart",
-        { "activityId": activity_id, "sceneId": scene_id };
-    multi_battle_finish(AutoChessMultiBattleFinishRequest) => "multiBattleFinish",
-        { "activityId": activity_id, "sceneId": scene_id, "data": data, "battleData": battle_data };
-    settle_game(AutoChessSettleGameRequest) => "settleGame",
-        { "activityId": activity_id, "quitBattle": quit_battle };
-    settle_like(AutoChessSettleLikeRequest) => "settleLike", { "activityId": activity_id, "uid": uid };
-    season_report(ActivityReportPlayerRequest) => "report",
-        { "activityId": activity_id, "uid": uid, "reasons": reasons };
-    get_good_list(TemplateGetGoodListRequest) => "getGoodList", { "shopId": shop_id };
-    buy_good(TemplateBuyGoodRequest) => "buyGood",
-        { "shopId": shop_id, "goodId": good_id, "count": count };
-    recv_accumulative_prize(TemplateRecvAccumulativePrizeRequest) => "recvAccumulativePrize",
-        { "shopId": shop_id };
-    choose_skin(AutoChessChooseSkinRequest) => "chooseSkin", { "skinId": skin_id };
-    choose_skin_voice(AutoChessChooseSkinVoiceRequest) => "chooseSkinVoice",
-        { "skinId": skin_id, "voiceLan": voice_lan };
+    autochess => call execute(path);
+    manual [get_friend_char_assist_list, set_chess_pool_assist];
 }
 
 pub(crate) async fn get_friend_char_assist_list(

@@ -17,6 +17,31 @@ pub use commands::*;
 use crate::*;
 use dtnext_rules as rules;
 
+player_rules! { |now, player|
+    UserRecvLongTermCheckInReward { group_id: String } [event OP_LONG_TERM_CHECK_IN_REWARD]
+        |package: "内容包未加载，无法处理累计签到领奖"| items = rules::long_term_check_in_reward(package, now, &group_id)
+        log("player::progression", group_id, rewards = items.len(), "recvLongTermCheckInReward")
+        => user_recv_long_term_check_in_reward_body[items];
+    ActivityChainLogInReward { index: i64 } [event OP_ACTIVITY_CHECKIN]
+        |package: "内容包未加载，无法处理开服签到请求"| reward = rules::chain_login_reward(package, now, index)
+        log("player::progression", index, claimed = reward.is_some(), "getChainLogInReward")
+        => activity_get_chain_log_in_reward_body[reward];
+    ActivityChainLogInFinalRewards {} [event OP_ACTIVITY_CHECKIN]
+        |package: "内容包未加载，无法处理开服签到请求"| rewards = rules::chain_login_final_rewards(package, now)
+        log("player::progression", items = rewards.len(), "getChainLogInFinalRewards")
+        => activity_get_chain_log_in_final_rewards_body[rewards];
+    ActivityOpenServerCheckInReward { index: i64 } [event OP_ACTIVITY_CHECKIN]
+        |package: "内容包未加载，无法处理开服签到请求"| reward = rules::open_server_checkin_reward(package, now, index)
+        log("player::progression", index, claimed = reward.is_some(), "getOpenServerCheckInReward")
+        => activity_get_open_server_check_in_reward_body[reward];
+    InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [user OP_INVITE_SWITCH_ACCEPT]
+        |_| changed = rules::switch_invite_accept(&invite_type, &invite_id, operate)
+        log(worker, invite_type, invite_id, operate, changed, "switchInviteAccept") => invite_switch_accept_body(0);
+    PerformanceStoryStart { story_id: String } [user OP_PERFORMANCE_STORY_START]
+        |package| changed = rules::start_story(package, &story_id)
+        log(worker, story_id, changed, "startPerformanceStory") => performance_story_start_story_body;
+}
+
 player_operation! { |uid, now|
     ConfirmActivityMission { activity_id: String, claim: ActivityMissionClaim } [Ordinary] =>
         confirm_activity_mission(&activity_id, claim);
@@ -38,13 +63,6 @@ player_operation! { |uid, now|
     CheckIn {} [Ordinary] =>
         commit_event_request(persist::OP_CHECK_IN, |player, package|
             player.check_in_response(now, package));
-    UserRecvLongTermCheckInReward { group_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理累计签到领奖"))?;
-            let items = rules::long_term_check_in_reward(&mut player.player, package, now, &group_id)?;
-            operation_info!("player::progression", group_id, rewards = items.len(), "recvLongTermCheckInReward");
-            player.json_delta_reply(&items, response::user_recv_long_term_check_in_reward_body)
-        });
     Act5D1 { action: Act5D1Action } [Skip] => act5d1(action);
 }
 
@@ -52,20 +70,6 @@ player_operation! { |uid, now|
     Act3D0GachaInfo { activity_id: String } [Skip] => act3d0_gacha_info(&activity_id);
     StoryCollectionLegacy { activity_id: String, command: StoryCollectionLegacyCommand } [Ordinary] =>
         story_collection_legacy(&activity_id, command);
-    ActivityChainLogInReward { index: i64 } [Ordinary] =>
-        commit_event_request(persist::OP_ACTIVITY_CHECKIN, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-            let reward = rules::chain_login_reward(&mut player.player, package, now, index)?;
-            operation_info!("player::progression", index, claimed = reward.is_some(), "getChainLogInReward");
-            player.json_delta_reply(&reward, response::activity_get_chain_log_in_reward_body)
-        });
-    ActivityChainLogInFinalRewards {} [Ordinary] =>
-        commit_event_request(persist::OP_ACTIVITY_CHECKIN, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-            let rewards = rules::chain_login_final_rewards(&mut player.player, package, now)?;
-            operation_info!("player::progression", items = rewards.len(), "getChainLogInFinalRewards");
-            player.json_delta_reply(&rewards, response::activity_get_chain_log_in_final_rewards_body)
-        });
 }
 
 player_operation! {
@@ -93,34 +97,13 @@ player_operation! { |uid, now|
             |state, package| rules::backflow::claim(state, package, now, &kind, id.as_deref(), index),
             response::backflow_claim_body,
         );
-    ActivityOpenServerCheckInReward { index: i64 } [Ordinary] =>
-        commit_event_request(persist::OP_ACTIVITY_CHECKIN, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-            let reward = rules::open_server_checkin_reward(&mut player.player, package, now, index)?;
-            operation_info!("player::progression", index, claimed = reward.is_some(), "getOpenServerCheckInReward");
-            player.json_delta_reply(&reward, response::activity_get_open_server_check_in_reward_body)
-        });
     /// 活动登录与签到领取；响应字段按契约路由路径决定。
     ActivityCheckin { action: rules::activity_checkin::CheckinAction } [Ordinary] =>
         activity_checkin(&action);
-    InviteSwitchAccept { invite_type: String, invite_id: String, operate: i64 } [Ordinary] =>
-        commit_user_request_checked(persist::OP_INVITE_SWITCH_ACCEPT, |player, _| {
-            let changed = rules::switch_invite_accept(
-                &mut player.player, &invite_type, &invite_id, operate,
-            )?;
-            operation_info!(worker, invite_type, invite_id, operate, changed, "switchInviteAccept");
-            Ok(player.delta_reply(|delta| response::invite_switch_accept_body(0, delta)))
-        });
     TemplateTrapSetSquad { trap_domain_id: Option<String>, trap_squad: Option<Vec<String>> } [Ordinary] =>
         template_trap_set_trap_squad(trap_domain_id.as_deref(), trap_squad.as_deref());
     AprilFoolCommand { family: String, action: String, args: serde_json::Value } [Ordinary] =>
         april_fool_command(&family, &action, &args);
-    PerformanceStoryStart { story_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_PERFORMANCE_STORY_START, |staged, package| {
-            let changed = rules::start_story(&mut staged.player, package, &story_id)?;
-            operation_info!(worker, story_id, changed, "startPerformanceStory");
-            Ok(staged.delta_reply(response::performance_story_start_story_body))
-        });
 }
 
 impl ShardWorker {

@@ -508,8 +508,11 @@ fn build(
         range.insert((0, 0));
     }
     ensure!(!range.is_empty(), "empty_range");
-    let income = automatic_income(pkg, row, &member);
-    let skill = combat_skill(pkg, row, &member);
+    let (income, skill) = match selected_skill(pkg, row, &member) {
+        Some(Ability::Income(income)) => (Some(income), None),
+        Some(Ability::Combat(skill)) => (None, Some(skill)),
+        None => (None, None),
+    };
     let traits = Traits::load(row, &member)?;
     Ok(Operator {
         member,
@@ -540,51 +543,6 @@ fn build(
         skill,
         traits,
         taunt: int("TauntLevel"),
-    })
-}
-
-// A generic automatic, instant, time-charged DP-only skill is deterministic.
-// Mixed blackboards, triggers, talents or toggles are intentionally not guessed.
-fn automatic_income(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Income> {
-    let skill_level = m.skill_level?;
-    let skill = row
-        .records("Skills")
-        .nth(usize::from(m.skill.unwrap_or(1).checked_sub(1)?))?;
-    if !eligible(&skill, m) {
-        return None;
-    }
-    let skill = pkg
-        .record("skill_table", "Skills", skill.str("SkillId")?)?
-        .list("Levels")?
-        .table(skill_level.checked_sub(1)? as usize)?;
-    let sp = skill.table("SpData")?;
-    if pkg.enum_name("enum__Torappu_SkillType", skill.i64("SkillType")?) != Some("AUTO")
-        || pkg.enum_name("enum__Torappu_SpType", sp.i64("SpType")?) != Some("INCREASE_WITH_TIME")
-        || skill.f32("Duration").unwrap_or_default() > 0.
-    {
-        return None;
-    }
-    let mut bb = skill.records("Blackboard");
-    let pair = bb.next()?;
-    if bb.next().is_some() || pair.str("Key") != Some("cost") {
-        return None;
-    }
-    let amount = pair.f32("Value")?;
-    let every = u32::try_from(sp.i64("SpCost")?).ok()?;
-    let init = u32::try_from(sp.i64("InitSp").unwrap_or_default()).ok()?;
-    if amount.fract() != 0.
-        || !(1.0..=99.0).contains(&amount)
-        || every == 0
-        || every > 600
-        || init > every
-    {
-        return None;
-    }
-    Some(Income {
-        amount: amount as i32,
-        first: (every - init) * FPS,
-        every: every * FPS,
-        skill_level,
     })
 }
 
@@ -638,14 +596,16 @@ impl Skill {
         }
     }
 }
-fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
-    let level = m.skill_level?.checked_sub(1)?;
+enum Ability {
+    Income(Income),
+    Combat(Skill),
+}
+
+fn selected_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Ability> {
+    let skill_level = m.skill_level?;
     let slot = row
         .records("Skills")
         .nth(usize::from(m.skill.unwrap_or(1).checked_sub(1)?))?;
-    if slot.str("OverridePrefabKey").is_some_and(|s| !s.is_empty()) {
-        return None;
-    }
     if !eligible(&slot, m) {
         return None;
     }
@@ -653,11 +613,8 @@ fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
     let def = pkg
         .record("skill_table", "Skills", key)?
         .list("Levels")?
-        .table(level as usize)?;
+        .table(skill_level.checked_sub(1)? as usize)?;
     let sp = def.table("SpData")?;
-    if sp.i64("MaxChargeTime").unwrap_or(1) != 1 {
-        return None;
-    }
     let cost = u32::try_from(sp.i64("SpCost")?).ok()?;
     let init = u32::try_from(sp.i64("InitSp").unwrap_or_default()).ok()?;
     if cost == 0 || cost > 600 || init > cost {
@@ -674,10 +631,32 @@ fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
         return None;
     }
     let duration = def.f32("Duration").unwrap_or_default();
-    match (
+    let mode = (
         pkg.enum_name("enum__Torappu_SkillType", def.i64("SkillType")?)?,
         pkg.enum_name("enum__Torappu_SpType", sp.i64("SpType")?)?,
-    ) {
+    );
+    if mode == ("AUTO", "INCREASE_WITH_TIME") {
+        let amount = vars.remove("cost")?;
+        if duration > 0.
+            || !vars.is_empty()
+            || amount.fract() != 0.
+            || !(1.0..=99.0).contains(&amount)
+        {
+            return None;
+        }
+        return Some(Ability::Income(Income {
+            amount: amount as i32,
+            first: (cost - init) * FPS,
+            every: cost * FPS,
+            skill_level,
+        }));
+    }
+    if slot.str("OverridePrefabKey").is_some_and(|s| !s.is_empty())
+        || sp.i64("MaxChargeTime").unwrap_or(1) != 1
+    {
+        return None;
+    }
+    let skill = match mode {
         ("MANUAL", "INCREASE_WITH_TIME") if (0.1..=600.).contains(&duration) => {
             let attack = vars.remove("atk").unwrap_or_default();
             let defense = vars.remove("def").unwrap_or_default();
@@ -689,7 +668,7 @@ fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
             {
                 return None;
             }
-            Some(Skill::Window {
+            Skill::Window {
                 id: key.into(),
                 first: (cost - init) * FPS,
                 charge: cost * FPS,
@@ -697,7 +676,7 @@ fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
                 attack,
                 defense,
                 speed,
-            })
+            }
         }
         ("AUTO", "INCREASE_WHEN_ATTACK") if duration == 0. => {
             let scale = vars.remove("atk_scale")?;
@@ -711,17 +690,18 @@ fn combat_skill(pkg: &Package, row: Record<'_>, m: &Member) -> Option<Skill> {
             {
                 return None;
             }
-            Some(Skill::Strike {
+            Skill::Strike {
                 id: key.into(),
                 initial: init,
                 required: cost,
                 scale,
                 times: times as u8,
                 targets: targets as u8,
-            })
+            }
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(Ability::Combat(skill))
 }
 
 #[derive(Clone, Debug, Serialize)]

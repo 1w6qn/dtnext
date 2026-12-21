@@ -18,26 +18,18 @@ pub fn on_squad_formation(
     pkg: &Package,
     slots: &[Option<SquadSlot>],
 ) -> RuleResult<usize> {
+    let mut professions = None;
     MissionExecutor::new(state, pkg).apply(MissionTemplate::SquadFormation, |state, meta| {
-        squad_formation_matches(state, pkg, slots, meta).then_some(ProgressUpdate::Increment(1))
+        if param_at(meta, 0) != "0" {
+            return None;
+        }
+        let present = professions.get_or_insert_with(|| {
+            slots.iter().flatten().filter_map(|slot| slot_profession(state, pkg, slot))
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        param_at(meta, 1).split('#').all(|required| present.contains(required))
+            .then_some(ProgressUpdate::Increment(1))
     })
-}
-
-pub(super) fn squad_formation_matches(
-    state: &mut PlayerState,
-    pkg: &Package,
-    slots: &[Option<SquadSlot>],
-    meta: &MissionDef,
-) -> bool {
-    if param_at(meta, 0) != "0" {
-        return false;
-    }
-    let professions = slots
-        .iter()
-        .flatten()
-        .filter_map(|slot| slot_profession(state, pkg, slot))
-        .collect::<std::collections::BTreeSet<_>>();
-    param_at(meta, 1).split('#').all(|required| professions.contains(required))
 }
 
 fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> Option<String> {
@@ -85,9 +77,6 @@ pub fn on_recover_char_base_ap(
     pkg: &Package,
     count: i64,
 ) -> RuleResult<usize> {
-    if count <= 0 {
-        return Ok(0);
-    }
     add_progress_branch(state, pkg, MissionTemplate::RecoverCharBaseAp, "0", count)
 }
 
@@ -190,32 +179,18 @@ pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         "1" => None,
         _ => return -1,
     };
-    let mut value: i64 = 0;
-    for slot in state
-        .object_keys(&["building", "roomSlots"])
-        .unwrap_or_default()
-    {
-        if state
-            .get_str(&["building", "roomSlots", &slot, "roomId"])
-            .as_deref()
-            != Some("DORMITORY")
-            || state.get_i64(&["building", "roomSlots", &slot, "state"]) != Some(2)
-            || state.get_i64_or_zero(&["building", "roomSlots", &slot, "level"])
-                < 1
-        {
-            continue;
-        }
-        let Some(comfort) = state.get_i64(&["building", "rooms", "DORMITORY", &slot, "comfort"])
-        else {
-            continue;
-        };
-        let comfort = comfort.max(0);
-        value = value.saturating_add(match room_comfort_threshold {
+    let dorms: Vec<_> = state.object_rows(&["building", "roomSlots"]).into_iter().flatten()
+        .filter(|(_, row)| row.get_str("roomId").as_deref() == Some("DORMITORY")
+            && row.get_i64("state") == Some(2) && row.get_i64("level").is_some_and(|n| n >= 1))
+        .map(|(slot, _)| Arc::clone(slot))
+        .collect();
+    dorms.iter()
+        .filter_map(|slot| state.get_i64(&["building", "rooms", "DORMITORY", slot, "comfort"]))
+        .map(|comfort| match room_comfort_threshold {
             Some(threshold) => i64::from(comfort >= threshold),
-            None => comfort,
-        });
-    }
-    value
+            None => comfort.max(0),
+        })
+        .fold(0, i64::saturating_add)
 }
 
 /// 同一宿舍可反复保存，进度须按已建成宿舍的快照计算。
@@ -232,10 +207,7 @@ pub fn on_manufacture_settle(
     gained: &[(String, i64)],
     total: i64,
 ) -> RuleResult<usize> {
-    let mut touched = 0;
-    if total > 0 {
-        touched += add_progress_branch(state, pkg, MissionTemplate::ManufactureItem, "1", total)?;
-    }
+    let mut touched = add_progress_branch(state, pkg, MissionTemplate::ManufactureItem, "1", total)?;
     for (item_id, count) in gained {
         if *count <= 0 {
             continue;
@@ -284,9 +256,6 @@ pub fn on_workshop_synthesis(
     item_id: &str,
     count: i64,
 ) -> RuleResult<usize> {
-    if count <= 0 {
-        return Ok(0);
-    }
     add_progress_where(state, pkg, MissionTemplate::WorkshopSynthesis, count, &|meta| {
         param_at(meta, 0) == "0" && param_at(meta, 2) == item_id
     })

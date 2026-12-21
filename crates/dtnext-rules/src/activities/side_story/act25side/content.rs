@@ -1,9 +1,8 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
-use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
-use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive};
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
@@ -18,15 +17,9 @@ pub(super) const FAVOR_CHARACTERS: [&str; 4] = [
     "char_4006_melnte",
 ];
 
-pub fn stage_belongs(stage: &str) -> bool {
-    STAGES.belongs(stage)
-}
-
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: STAGE_PREFIX,
-    zone_prefixes: [ORIGINAL, RERUN],
-    retro: Archive::Activity(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    STAGE_PREFIX, [ORIGINAL, RERUN], Archive::Activity(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
     entered: |state| stage_clear(state, ENTRY_STAGE),
     allowed: |state, stage, archived| {
         if archived {
@@ -35,22 +28,10 @@ pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
             !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
         }
     },
-};
-
-pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    STAGES.seed_entries(
-        state,
-        package,
-        now,
-        [
-            "act25side_st01",
-            "act25side_ex01",
-            "act25side_s01_a",
-            "act25side_s01_b",
-            "act25side_sp01",
-            "act25side_sp02",
-        ],
-    )
+    entries: [
+        "act25side_st01", "act25side_ex01", "act25side_s01_a", "act25side_s01_b",
+        "act25side_sp01", "act25side_sp02",
+    ],
 }
 
 fn fog_index(stage: &str) -> Option<&'static str> {
@@ -122,8 +103,8 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, currency)) = drops.edition_currency(
-        &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, _, currency)) = drops.edition_currency(
+        &stage.stage_id, STAGE_PREFIX, super::economy::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
     // StageDropInfo 只保留掉落类别，首通数量采用两期相同的关卡报酬。

@@ -23,8 +23,37 @@ pub enum SaveImportError {
     Unavailable(BackendError),
 }
 
+// 直接发给玩家所属分片的操作。各领域保留自己的投递失败结果。
+#[macro_export]
+macro_rules! player_edits {
+    ($emit:ident) => {
+        $emit! {
+            operator_gold(edit: dtnext_ops::gold::GoldEdit, request_id: &str)
+                -> dtnext_ops::gold::GoldResult => OperatorGold, dtnext_ops::gold::GoldError::Storage;
+            edit_squad(now: i64, squad_id: i64, edit: dtnext_ops::squad::EditSquad)
+                -> dtnext_ops::squad::EditResult => EditSquad, dtnext_ops::squad::EditError::Unavailable;
+            edit_building_room(now: i64, edit: dtnext_ops::building_room::EditRoom)
+                -> dtnext_ops::building_room::EditResult => EditBuildingRoom, dtnext_ops::building_room::EditError::Unavailable;
+            building_fast_forward(now: i64, edit: dtnext_ops::building::FastForward)
+                -> dtnext_ops::building::FastForwardResult => BuildingFastForward, dtnext_ops::building::FastForwardError::Unavailable;
+            operator_backup(now: i64, operation: dtnext_ops::backup::BackupOperation, request_id: &str)
+                -> dtnext_ops::backup::BackupResult => OperatorBackup, dtnext_ops::backup::BackupError::Storage;
+            operator_mail(now: i64, operation: dtnext_ops::mail::MailOperation, request_id: &str)
+                -> dtnext_ops::mail::MailResult => OperatorMail, dtnext_ops::mail::MailError::Unavailable;
+        }
+    };
+}
+
+macro_rules! declare_edits {
+    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $failure:path;)+) => {
+        $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> $result;)+
+    };
+}
+
 #[allow(async_fn_in_trait)]
 pub trait Backend: Send + Sync {
+    player_edits!(declare_edits);
+
     fn shard_count(&self) -> usize;
     async fn shard_stats(&self) -> Result<Vec<ShardStat>, BackendError>;
     async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError>;
@@ -44,13 +73,6 @@ pub trait Backend: Send + Sync {
         request_id: &str,
     ) -> dtnext_ops::stronghold::SaveResult;
 
-    async fn operator_gold(
-        &self,
-        uid: &str,
-        edit: dtnext_ops::gold::GoldEdit,
-        request_id: &str,
-    ) -> dtnext_ops::gold::GoldResult;
-
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
     async fn friend_edit(
         &self, uid: &str, clock: dtnext_config::clock::Clock, operation: &serde_json::Value,
@@ -58,44 +80,9 @@ pub trait Backend: Send + Sync {
 
     async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;
 
-    async fn edit_squad(
-        &self,
-        uid: &str,
-        now: i64,
-        squad_id: i64,
-        edit: dtnext_ops::squad::EditSquad,
-    ) -> dtnext_ops::squad::EditResult;
-
     async fn earned_progress(
         &self, uid: &str, now: i64, input: Option<dtnext_ops::earned_progress::Claim>,
     ) -> dtnext_ops::earned_progress::Result;
-
-    async fn edit_building_room(
-        &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
-    ) -> dtnext_ops::building_room::EditResult;
-
-    async fn building_fast_forward(
-        &self,
-        uid: &str,
-        now: i64,
-        edit: dtnext_ops::building::FastForward,
-    ) -> dtnext_ops::building::FastForwardResult;
-
-    async fn operator_backup(
-        &self,
-        uid: &str,
-        now: i64,
-        operation: dtnext_ops::backup::BackupOperation,
-        request_id: &str,
-    ) -> dtnext_ops::backup::BackupResult;
-
-    async fn operator_mail(
-        &self,
-        uid: &str,
-        now: i64,
-        operation: dtnext_ops::mail::MailOperation,
-        request_id: &str,
-    ) -> dtnext_ops::mail::MailResult;
 
     async fn import_save(
         &self,

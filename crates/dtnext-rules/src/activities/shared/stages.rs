@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use dtnext_state::DungeonStageField;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{
     self, StandardBattleStage, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
@@ -21,6 +22,30 @@ use crate::activity_checkin::year5;
 
 mod unlock;
 pub(crate) use unlock::scan_unlock_chain;
+
+pub(in crate::activities) fn record_start(state: &mut PlayerState, stage: &str) -> RuleResult {
+    let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
+    let count = entry.get(DungeonStageField::StartTimes);
+    entry.set(DungeonStageField::StartTimes, count.saturating_add(1));
+    state.put_dungeon_stage_entry(entry)?;
+    Ok(())
+}
+
+pub(in crate::activities) fn record_result(
+    state: &mut PlayerState,
+    stage: &str,
+    rank: i64,
+) -> RuleResult<i64> {
+    let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
+    let previous = entry.get(DungeonStageField::State);
+    entry.set(DungeonStageField::State, previous.max(rank));
+    if rank >= 2 {
+        let count = entry.get(DungeonStageField::CompleteTimes);
+        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
+    }
+    state.put_dungeon_stage_entry(entry)?;
+    Ok(previous)
+}
 
 pub(crate) fn unlocked_stage(
     state: &mut PlayerState,

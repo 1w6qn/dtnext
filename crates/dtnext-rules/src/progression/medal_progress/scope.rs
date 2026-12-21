@@ -90,45 +90,31 @@ impl MedalScope<'_> {
         def: &MedalDef,
         consumption: &activity_consumption::Targets,
     ) -> bool {
+        let template = def.template.as_str();
+        let first = def.params.first().map(String::as_str);
         match self {
             Self::All => true,
-            Self::StoryGroup(group) => {
-                def.template == "UnlockStoryGroup"
-                    && def.params.first().map(String::as_str) == Some(group)
-            }
+            Self::StoryGroup(group) => template == "UnlockStoryGroup" && first == Some(group),
             Self::RecalRuneStage { season, stage } => {
-                def.template == "RecalRuneStageScoreSome"
-                    && def.params.first().map(String::as_str) == Some(season)
-                    && def.params.get(1).map(String::as_str) == Some(stage)
+                template == "RecalRuneStageScoreSome" && first == Some(season)
+                    && def.params.get(1).is_some_and(|id| id == stage)
             }
             Self::Ids(ids) => ids.contains(&def.id.as_str()),
             Self::Activity(scope) => scope.includes(pkg, def, consumption),
-            Self::CounterTemplate(template) => {
-                def.template == template && def.counter_key.is_some()
-            }
-            Self::CrisisV1(season_id) => {
-                matches!(def.template.as_str(), "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime"
-                    | "CrisisTaskSome" | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist")
-                    && def.params.first().is_some_and(|id| id == season_id)
-            }
-            Self::CrisisV2(season_id) => {
-                matches!(def.template.as_str(), "CrisisV2NodeSome" | "CrisisV2DimScoreTotal"
-                    | "CrisisV2DimScoreSome" | "CrisisV2UseAssist")
-                    && def.params.first().is_some_and(|id| id == season_id)
-            }
-            Self::Rl04Progress => def.params.first().is_some_and(|theme| theme == "rogue_4"),
-            Self::Rl02Progress => def.params.first().is_some_and(|theme| theme == "rogue_2"),
-            Self::Rl06Ending => {
-                matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
-                    && def.params.first().is_some_and(|theme| theme == "rogue_6")
-            }
+            Self::CounterTemplate(name) => template == name && def.counter_key.is_some(),
+            Self::CrisisV1(season) => first == Some(season) && matches!(template,
+                "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime" | "CrisisTaskSome"
+                | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist"),
+            Self::CrisisV2(season) => first == Some(season) && matches!(template,
+                "CrisisV2NodeSome" | "CrisisV2DimScoreTotal" | "CrisisV2DimScoreSome" | "CrisisV2UseAssist"),
+            Self::Rl04Progress => first == Some("rogue_4"),
+            Self::Rl02Progress => first == Some("rogue_2"),
+            Self::Rl06Ending => first == Some("rogue_6")
+                && matches!(template, "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade"),
             Self::Rlv2ActionProgress { theme, templates } => {
-                def.counter_key.is_some()
-                    && def.params.first().map(String::as_str) == Some(theme)
-                    && templates.contains(&def.template.as_str())
+                def.counter_key.is_some() && first == Some(theme) && templates.contains(&template)
             }
-            Self::SandboxV2(topic) => def.template.starts_with("Sbv2")
-                && def.params.first().is_some_and(|id| id == topic),
+            Self::SandboxV2(topic) => template.starts_with("Sbv2") && first == Some(topic),
         }
     }
 }
@@ -231,34 +217,34 @@ pub(crate) fn record_shop_spend_medals(
     }
 }
 
+fn with_advanced<'a>(pkg: &'a Package, ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut all: Vec<_> = ids.collect();
+    // 仅展开原始列表一层，进阶章统一排在基础章之后。
+    for i in 0..all.len() {
+        if let Some(variant) = pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, all[i])
+            .and_then(|row| row.nonempty_str("AdvancedMedal"))
+        {
+            all.push(variant);
+        }
+    }
+    all
+}
+
 pub(crate) fn settle_ungrouped_medals(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     activity_id: &str,
 ) -> RuleResult<Vec<String>> {
-    if let Some(ids) = pkg
-        .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
-        .and_then(|record| record.list("UngroupedMedalIds"))
-    {
-        let mut ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
-        let variants: Vec<_> = ids
-            .iter()
-            .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
-            .filter(|id| !id.is_empty())
-            .collect();
-        ids.extend(variants);
-        if !ids.is_empty() {
-            let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
-            refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
-            return Ok(unfinished
-                .into_iter()
-                .filter(|id| entry_done(state, id))
-                .map(str::to_owned)
-                .collect());
-        }
+    let list = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
+        .and_then(|record| record.list("UngroupedMedalIds"));
+    let ids = with_advanced(pkg, dtnext_data::record::strings(list));
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(Vec::new())
+    let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
+    refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
+    Ok(unfinished.into_iter().filter(|id| entry_done(state, id)).map(str::to_owned).collect())
 }
 
 pub(crate) fn settle_medal_group(
@@ -267,17 +253,10 @@ pub(crate) fn settle_medal_group(
     now: i64,
     group: Option<&str>,
 ) -> RuleResult<Vec<String>> {
-    let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id)) else {
+    let Some(members) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id)) else {
         return Ok(Vec::new());
     };
-    let variants: Vec<_> = ids
-        .iter()
-        .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect();
-    ids.extend(variants);
-    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    let ids = with_advanced(pkg, members.iter().map(String::as_str));
     Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
 }
 

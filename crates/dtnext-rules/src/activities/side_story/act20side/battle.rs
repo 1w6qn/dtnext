@@ -7,7 +7,7 @@ use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::RewardBundle;
 
-use super::{active_id, coin, content, installed, stage_belongs, ORIGINAL, RERUN};
+use super::{active_id, coin, content, installed, ORIGINAL, RERUN};
 
 pub(super) const FAVORED: [&str; 4] = [
     "char_1026_gvial2",
@@ -16,14 +16,7 @@ pub(super) const FAVORED: [&str; 4] = [
     "char_4054_malist",
 ];
 
-pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    side_battle::favor_bonus(
-        stage_belongs(stage),
-        || active_id(package, started_at).is_some(),
-        &FAVORED,
-        char_id,
-    )
-}
+pub(crate) use super::favor_bonus;
 
 pub(crate) fn configured_parts(
     state: &mut PlayerState,

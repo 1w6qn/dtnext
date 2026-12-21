@@ -228,31 +228,22 @@ pub(crate) fn settle(
     if success {
         if let Some(ending) = ending {
             if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
-                let count = &mut outer["record"]["bandCnt"][band][ending];
-                *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
-                let highest = &mut outer["record"]["bandGrade"][band][ending];
-                *highest = json!(highest.as_i64().unwrap_or(0).max(grade));
+                common::record_band(outer, band, ending, grade, 0);
             }
             outer["collect"]["mode"]["CHALLENGE"]["state"] = json!(1);
         }
     }
-    if let Some(rows) = detail.list("Difficulties") {
-        for row in rows.records() {
-            if row.i64("ModeDifficulty") != Some(mode_id("NORMAL")) {
-                continue;
-            }
-            let id = row.i64_or_zero("Grade");
-            let entry = &mut outer["collect"]["modeGrade"]["NORMAL"][id.to_string()];
-            let status = entry["state"].i64_or_zero();
-            let next = if success && id <= grade {
-                2
-            } else if id <= 3 || (success && id == grade.saturating_add(1)) {
-                1
-            } else {
-                0
-            };
-            entry["state"] = json!(status.max(next));
-        }
+    for (id, _) in common::mode_grades(&detail, "NORMAL") {
+        let entry = &mut outer["collect"]["modeGrade"]["NORMAL"][id.to_string()];
+        let status = entry["state"].i64_or_zero();
+        let next = if success && id <= grade {
+            2
+        } else if id <= 3 || (success && id == grade.saturating_add(1)) {
+            1
+        } else {
+            0
+        };
+        entry["state"] = json!(status.max(next));
     }
     for id in record["relicList"].array_items().filter_map(Value::as_str) {
         if roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC") {

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::prelude::*;
-use super::super::economy::{normal_id, Character, Economy, ShopGood};
+use super::super::economy::{normal_id, Character, Economy, RecruitSource, ShopGood};
 use super::effect_shop::character_tier;
 use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
@@ -157,10 +157,7 @@ impl EffectState {
         effects.directive_choice = None;
         let band = effects.directive_band(context.season, context.band_id);
         next.reset_promotion_bonuses(context.data, context.season, band)?;
-        effects.settle_shop_bonds(context, &mut next)?;
-        *self = effects;
-        *economy = next;
-        Ok(())
+        self.commit_shop(context, economy, effects, next, false)
     }
 
     pub(in super::super) fn directive_id<'a>(
@@ -352,13 +349,8 @@ impl EffectState {
             }
             _ => return Err(unavailable()),
         }
-        if effect.key != "skill_sell_char_bond_layer" {
-            effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        }
-        effects.settle_shop_bonds(context, &mut next)?;
-        *self = effects;
-        *economy = next;
-        Ok(())
+        // 卖出已在经营动作中处理过一次整备区奖励。
+        self.commit_shop(context, economy, effects, next, effect.key != "skill_sell_char_bond_layer")
     }
 
     pub(crate) fn use_protection_skill(
@@ -443,11 +435,7 @@ impl EffectState {
             }
             "skill_gain_bond_char" => {
                 let bond = effect.text("bond")?;
-                let pool = economy.reward_candidates(context, economy.shop_level)?;
-                let available: Vec<_> = pool
-                    .iter()
-                    .filter(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond))
-                    .collect();
+                let available = context.bond_rewards(economy, economy.shop_level, bond)?;
                 let count = usize::try_from(effect.number("count")?)
                     .map_err(|_| effect.invalid_parameter("count"))?;
                 if count == 0 || available.len() < count {
@@ -531,7 +519,7 @@ impl EffectState {
                     .filter(|(_, status)| status.is_active)
                     .map(|(id, _)| id.clone())
                     .collect();
-                economy.grant_bond_layers(context.data, context.season, context.mode_id, activated, tier)?;
+                economy.grant_bond_layers(context, activated, tier)?;
             }
             "skill_act_bond_grow_garr_cnt" => {
                 let bonds: Vec<_> = economy
@@ -542,7 +530,7 @@ impl EffectState {
                 let layers = effect
                     .number("initial_count")?
                     .min(effect.number("max_count")?);
-                economy.grant_bond_layers(context.data, context.season, context.mode_id, bonds, layers)?;
+                economy.grant_bond_layers(context, bonds, layers)?;
                 let skill = &context.season["skillInfoDataDict"][skill_id];
                 self.progress_mut(skill_id).available_round = context
                     .round
@@ -580,19 +568,15 @@ impl EffectState {
             }
             "skill_transform_char_up_tier" => {
                 let tier = (character_tier(context.season, &character.chess_id)? + 1).min(6);
-                let mut candidates = economy.reward_candidates(context, tier)?;
-                candidates.retain(|good| {
-                    character_tier(context.season, &good.chess_id).ok() == Some(tier)
-                        && good.chess_id != normal_id(context.season, &character.chess_id)
-                });
+                let mut candidates = context.tier_rewards(economy, tier)?;
+                candidates.retain(|good| good.chess_id != normal_id(context.season, &character.chess_id));
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
                 economy.transform_character_for_skill(context, character.inst_id, &candidate.chess_id)?;
             }
             "skill_remove_gain_bond_char" if effect.number("in_shop")? == 0 => {
                 let tier = character_tier(context.season, &character.chess_id)?;
                 let bond = effect.text("bond")?;
-                let mut candidates = economy.reward_candidates(context, tier)?;
-                candidates.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
+                let candidates = context.bond_rewards(economy, tier, bond)?;
                 let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
                 economy.remove_and_grant_for_skill(context, character.inst_id, &candidate.chess_id)?;
             }
@@ -785,7 +769,7 @@ fn preferred_refresh(
     } else {
         economy.shop_level
     };
-    let mut candidates = economy.shop_candidates(context, tier, true)?;
+    let mut candidates = economy.recruit_candidates(context, tier, RecruitSource::Refresh)?;
     match effect.key {
         "skill_refresh_shop_high_tier" => {
             candidates
@@ -824,7 +808,7 @@ fn replace_shop_character(
         return Err(unavailable());
     }
     let tier = character_tier(context.season, &original.chess_id)?;
-    let mut candidates = economy.shop_candidates(context, tier, false)?;
+    let mut candidates = economy.recruit_candidates(context, tier, RecruitSource::Exchange)?;
     match effect.key {
         "skill_transform_char_same_tier" => candidates
             .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier)),

@@ -55,21 +55,36 @@ player_operation! { |uid, now|
     FriendRequestFlag { pending: bool, take_delta: bool } [Skip] => friend_request_flag(pending, take_delta);
     /// 从已有账号读取留言板，访问好友时不能新建其存档。
     MessageBoardSnapshot {} [Skip] => message_board_snapshot();
-    VisitBuilding { friend_id: String } [Ordinary] => visit_building(&friend_id);
-    SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_ASSIST_CHAR_LIST_V2, |player, _| {
-            let outcome = dtnext_rules::set_assist_char_list(
-                &mut player.player,
-                player.package.as_deref(),
-                &assist_char_list,
-            )?;
-            operation_info!("player::account", count = outcome.count, "setAssistCharList");
-            Ok(player.delta_reply(response::set_assist_char_list_body))
-        });
     SetCardShowMedal { boards: Vec<dtnext_rules::MedalBoardChoice> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_CARD_SHOW_MEDALS, |player, package|
-            player.set_card_show_medal_response(&boards, package));
+        commit_user_request_checked(persist::OP_SET_CARD_SHOW_MEDALS, |player, package| {
+            let previous = player.player.version();
+            dtnext_rules::set_card_show_medals(&mut player.player, package, &boards)?;
+            let view = (player.player.version() != previous)
+                .then(|| player.own_medal_boards_wire_view())
+                .flatten();
+            let part = if let Some(mut view) = view {
+                let part = view.take_delta_fields(&[]);
+                player.player.clear_dirty();
+                part
+            } else {
+                player.take_delta_part()
+            };
+            Ok(crate::ShardReply::plain(response::set_card_show_medal_body(part.as_bytes())))
+        });
     ReceiveSocialPoint {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, _|
-            player.receive_social_point_response());
+        commit_user_request_checked(persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, _| {
+            let outcome = dtnext_rules::receive_social_point(&mut player.player, player.package.as_deref())?;
+            operation_info!("player::account", point = outcome.point, "receiveSocialPoint");
+            player.social_point_reply(outcome.point, response::receive_social_point_body)
+        });
+}
+
+player_rules! { |now, player|
+    VisitBuilding { friend_id: String } [user OP_VISIT_BUILDING]
+        |package| outcome = dtnext_rules::visit_building(package, now, &friend_id)
+        log("player::building::social", credited = outcome.credited, social_point = outcome.social_point,
+            "visitBuilding") => visit_building_body(b"null", b"[]", b"[]", 0);
+    SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [user OP_SET_ASSIST_CHAR_LIST_V2]
+        |_| outcome = dtnext_rules::set_assist_char_list(player.package.as_deref(), &assist_char_list)
+        log("player::account", count = outcome.count, "setAssistCharList") => set_assist_char_list_body;
 }

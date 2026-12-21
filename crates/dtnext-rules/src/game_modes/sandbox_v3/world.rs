@@ -5,6 +5,7 @@ use super::*;
 mod effects;
 mod progress;
 mod settle;
+pub(super) use settle::apply as settle_game;
 
 pub(super) use progress::{record_battle_statistics, record_zone_achievements, refresh_progress};
 
@@ -72,23 +73,7 @@ fn unlock_node(save: &mut Value, node: &str, zone: &str) {
     }
 }
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> Result<Value> {
-    match action {
-        Action::CreateGame => create(ctx, request)?,
-        Action::GiveUpGame => give_up(ctx)?,
-        Action::ChooseBand => choose_band(ctx, request)?,
-        Action::SwitchMode => switch_mode(ctx, request)?,
-        Action::UnlockTech => unlock_tech(ctx, request)?,
-        Action::ChangeDefend => change_defend(ctx, request)?,
-        Action::NextDay => next_day(ctx)?,
-        Action::SettleGame => return settle::apply(ctx),
-        Action::EventChoice => return event_choice(ctx, request),
-        _ => unreachable!("非重启锚点世界命令"),
-    }
-    Ok(json!({}))
-}
-
-fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(ctx.save["current"].is_null(), "已有建设行动进行中");
     let node_id = string(req, "nodeId")?;
     let node = &ctx.data["mainMapData"]["nodes"][node_id];
@@ -277,7 +262,7 @@ fn wind(ctx: &Context<'_>, run: i64, day: i64) -> u64 {
     )
 }
 
-fn choose_band(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn choose_band(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(
         ctx.save["current"]["state"].as_i64() == Some(BAND_SELECT),
         "当前不能选择战术倾向"
@@ -295,7 +280,7 @@ fn choose_band(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(
         ctx.save["current"].is_null(),
         "建设期间不能切换普通关卡模式"
@@ -306,7 +291,7 @@ fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn give_up(ctx: &mut Context<'_>) -> Result<()> {
+pub(super) fn give_up(ctx: &mut Context<'_>) -> Result<()> {
     // 中断的建设（包括退出后仍是 IN_BATTLE）可以放弃；已出战报的结算只能由结算入口消费。
     ensure!(
         ctx.save["current"]["state"].as_i64() != Some(GAME_FINISH),
@@ -319,7 +304,7 @@ fn give_up(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let id = string(req, "techId")?;
     let row = ctx.data["developmentData"]
         .get(id)
@@ -347,7 +332,7 @@ fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(ctx.save["current"].is_null(), "建设期间不能更换驻扎干员");
     ensure!(
         number(&ctx.save["base"]["level"]) >= number(&ctx.data["gameConst"]["defendUnlockLevel"]),
@@ -400,7 +385,7 @@ fn change_defend(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn next_day(ctx: &mut Context<'_>) -> Result<()> {
+pub(super) fn next_day(ctx: &mut Context<'_>) -> Result<()> {
     ensure!(
         ctx.save["current"]["state"].as_i64() == Some(GAP_REPORT),
         "目前无需跨天结算"
@@ -501,7 +486,7 @@ fn generate_event(ctx: &Context<'_>, run: i64, day: i64) -> Result<Value> {
     Ok(json!({"id": scene_id, "scene": scene_id, "choiceReward": choices}))
 }
 
-fn event_choice(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn event_choice(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     ensure!(
         matches!(
             ctx.save["current"]["state"].as_i64(),

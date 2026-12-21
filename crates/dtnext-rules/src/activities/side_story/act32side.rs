@@ -2,7 +2,8 @@ use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::prelude::*;
-use crate::template_trap::{trap_count, valid_template_squad};
+use crate::template_trap::{unlock_traps, valid_template_squad};
+pub use crate::template_trap::TrapUnlock;
 
 pub(crate) mod battle;
 
@@ -109,13 +110,6 @@ fn trap_config(package: &Package) -> Option<Record<'_>> {
     package.record(TABLE, "ActivityTraps", ID)
 }
 
-
-#[derive(Debug, Clone)]
-pub struct TrapUnlock {
-    pub id: String,
-    pub is_first: bool,
-}
-
 pub(crate) fn refresh_traps(
     state: &mut PlayerState,
     package: &Package,
@@ -124,53 +118,7 @@ pub(crate) fn refresh_traps(
     if !playing(package, now) || !unlocked(state) || trap_config(package).is_none() {
         return Ok(Vec::new());
     }
-    let Some(missions) = package
-        .record(TABLE, "ActivityTrapMissions", ID)
-        .and_then(|row| row.list("TrapMissions"))
-    else {
-        return Ok(Vec::new());
-    };
-    let current = state.get(DOMAIN);
-    let mut next = current
-        .clone()
-        .unwrap_or_else(|| json!({"traps": {}, "squad": []}));
-    let mut is_first = !next.field_object("traps")
-        .is_some_and(|traps| {
-            traps
-                .values()
-                .any(|trap| trap.field_i64("count").unwrap_or(0) > 0)
-        });
-    let mut unlocked_traps = Vec::new();
-    for (mission, stage) in TRAP_UNLOCK_STAGES {
-        if !cleared(state, stage) {
-            continue;
-        }
-        let Some(rewards) = missions.records()
-            .find(|row| row.str("Key") == Some(mission))
-            .and_then(|row| row.table("Value"))
-            .and_then(|row| row.list("Rewards"))
-        else {
-            continue;
-        };
-        for reward in rewards.records() {
-            let (id, count) = some_or!(reward.str("Id").zip(reward.i64("Count")), continue);
-            if count <= 0 || trap_count(&next, id) > 0 {
-                continue;
-            }
-            let traps = next
-                .get_mut("traps").and_then(Value::as_object_mut).or_internal("水晶箭行动陷阱存档无效")?;
-            traps.insert(id.to_owned(), json!({"count": count}));
-            unlocked_traps.push(TrapUnlock {
-                id: id.to_owned(),
-                is_first,
-            });
-            is_first = false;
-        }
-    }
-    if current.as_ref() != Some(&next) {
-        state.set_value(DOMAIN, next)?;
-    }
-    Ok(unlocked_traps)
+    unlock_traps(state, package, ID, &TRAP_UNLOCK_STAGES, None, "水晶箭行动陷阱存档无效")
 }
 
 pub(crate) fn valid_trap_squad(

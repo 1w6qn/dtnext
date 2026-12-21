@@ -37,6 +37,36 @@ fn battle_activities<'a>(
     })
 }
 
+fn squad_size(
+    state: &mut PlayerState,
+    package: &Package,
+    squad: &Value,
+    assist: Option<&str>,
+    [unowned, duplicate, locked]: [&str; 3],
+) -> RuleResult<usize> {
+    let mut chars = std::collections::BTreeSet::new();
+    chars.extend(assist.map(str::to_owned));
+    for slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?
+        .into_iter()
+        .flatten()
+    {
+        let inst = slot.char_inst_id.to_string();
+        let char_id = state
+            .get_str(&["troop", "chars", &inst, "charId"])
+            .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
+            .or_bad_request(unowned)?;
+        RuleError::reject_if(!chars.insert(char_id), duplicate)?;
+        if let Some(tmpl) = slot.current_tmpl {
+            if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
+                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
+            {
+                return Err(RuleError::bad_request(locked));
+            }
+        }
+    }
+    Ok(chars.len())
+}
+
 fn matching_report(data: &str, login_time: i64, battle_id: &str, stage_id: &str) -> Option<Value> {
     let report = decrypt_battle_data(data, login_time).ok()?;
     let (id, rank, _) = report_fields(&report);

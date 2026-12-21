@@ -350,14 +350,14 @@ pub(super) fn battle_runes(
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|buff| buff.key == "level_char_limit_add")
-                        .map(rune),
+                        .map(RelicBuff::into_rune),
                 );
             }
         }
     }
     if theme == "rogue_5" {
         runes.extend(super::development::jiyuan_battle_runes(state, pkg));
-        runes.extend(super::jiyuan_mechanics::ending_runes(state, pkg, &current, zone).into_iter().map(rune));
+        runes.extend(super::jiyuan_mechanics::ending_runes(state, pkg, &current, zone).into_iter().map(RelicBuff::into_rune));
     }
     if theme != "rogue_5" || !super::mercenary::in_troop(&current, RADIAN, false) {
         return runes;
@@ -389,20 +389,11 @@ pub(super) fn battle_runes(
                 relic_buffs(pkg, theme, &id)
                     .unwrap_or_default()
                     .into_iter()
-                    .map(rune),
+                    .map(RelicBuff::into_rune),
             );
         }
     }
     runes
-}
-
-fn rune(buff: RelicBuff) -> Value {
-    let blackboard: Vec<_> = buff
-        .entries
-        .into_iter()
-        .map(|(key, value, text)| json!({"key":key,"value":value.unwrap_or(0.),"valueStr":text}))
-        .collect();
-    json!({"key":buff.key,"blackboard":blackboard})
 }
 
 pub(super) fn sky_bonus(state: &mut PlayerState, current: &Value) -> (i64, bool) {

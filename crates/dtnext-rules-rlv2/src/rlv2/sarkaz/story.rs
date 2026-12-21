@@ -362,6 +362,7 @@ pub(in crate::rlv2) fn apply_choice(
     now: i64,
     pushes: &mut Vec<Value>,
 ) -> RuleResult<bool> {
+    let grant = RunRewards::new(pkg, THEME, detail, now);
     let cost = idea_cost(choice);
     if trade_badge(choice) {
         super::super::sarkaz_mechanics::consume_item(current, BADGE, 1)?;
@@ -374,15 +375,10 @@ pub(in crate::rlv2) fn apply_choice(
         super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
     } else if let Some((fragment, relic)) = key_trade(choice) {
         super::super::sarkaz_mechanics::consume_item(current, fragment, 1)?;
-        if !has_relic(current, KEY) {
-            pushes.extend(grant_reward_item(
-                state, pkg, THEME, detail, player, current, &json!({"id":KEY,"count":1}), now,
-            )?);
-        }
-        if !has_relic(current, relic) {
-            pushes.extend(grant_reward_item(
-                state, pkg, THEME, detail, player, current, &json!({"id":relic,"count":1}), now,
-            )?);
+        for id in [KEY, relic] {
+            if !has_relic(current, id) {
+                pushes.extend(grant.give(state, player, current, id, 1)?);
+            }
         }
         set_destination(player, "ro4_ending_5");
     }
@@ -399,14 +395,10 @@ pub(in crate::rlv2) fn apply_choice(
                 super::super::sarkaz_mechanics::add_fragment(state, pkg, current, id, now)?;
             }
         }
-        "choice_ro4_sacrifice1_9" => pushes.extend(grant_reward_item(
-            state, pkg, THEME, detail, player, current, &json!({"id":HORN,"count":1}), now,
-        )?),
+        "choice_ro4_sacrifice1_9" => pushes.extend(grant.give(state, player, current, HORN, 1)?),
         "choice_ro4_sacrifice1_12" => {
             player["property"]["gold"] = json!(0);
-            pushes.extend(grant_reward_item(
-                state, pkg, THEME, detail, player, current, &json!({"id":PETAL,"count":1}), now,
-            )?);
+            pushes.extend(grant.give(state, player, current, PETAL, 1)?);
         }
         "choice_ro4_end2_1" if !has_relic(current, KEY) => set_destination(player, "ro4_ending_3"),
         choice if choice.starts_with("choice_ro4_end1_") => {
@@ -577,9 +569,7 @@ pub(in crate::rlv2) fn battle_story(
             >= 2
         && !has_relic(current, KARMA)
     {
-        return grant_reward_item(
-            state, pkg, THEME, detail, player, current, &json!({"id":KARMA,"count":1}), now,
-        );
+        return RunRewards::new(pkg, THEME, detail, now).give(state, player, current, KARMA, 1);
     }
     if has_relic(current, PREMONITION)
         && outcome

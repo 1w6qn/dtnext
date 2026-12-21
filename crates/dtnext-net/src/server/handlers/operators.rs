@@ -3,22 +3,25 @@ use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops;
 
+crate::bindings::forward_commands! {
+    operators;
+    [player_ops::operators] {
+        set_default_skill, upgrade_skill, change_char_skin, change_char_template,
+        change_skin_sp_state, boost_potential, set_char_voice_lan, batch_set_char_voice_lan,
+        evolve_char, set_equipment, unlock_equipment, upgrade_equipment,
+    }
+    [player_ops::collection] {
+        troop_unlock_special_operator_node as UnlockSpecialOperatorNode,
+        troop_pin_special_operator as PinSpecialOperator,
+        char_build_get_sp_char_mission_reward as SpCharMissionReward,
+        char_build_addon_story_unlock as AddonStoryUnlock,
+    }
+    [player_ops::building] {
+        char_build_upgrade_specialization as UpgradeSpecialization,
+    }
+}
+
 crate::bindings::player_commands! {
-    set_default_skill(request::SetDefaultSkillRequest =>
-        player_ops::operators::SetDefaultSkill { char_inst_id, default_skill_index });
-    upgrade_skill(request::UpgradeSkillRequest => player_ops::operators::UpgradeSkill { char_inst_id, target_level });
-    change_char_skin(request::ChangeCharSkinRequest =>
-        player_ops::operators::ChangeCharSkin { char_inst_id, skin_id });
-    change_char_template(request::ChangeCharTemplateRequest =>
-        player_ops::operators::ChangeCharTemplate { char_inst_id, template_id });
-    change_skin_sp_state(request::ChangeCharSkinSpStateRequest =>
-        player_ops::operators::ChangeSkinSpState { skin_id, is_special });
-    boost_potential(request::BoostPotentialRequest =>
-        player_ops::operators::BoostPotential { char_inst_id, item_id, target_rank });
-    set_char_voice_lan(request::SetCharVoiceLanRequest =>
-        player_ops::operators::SetCharVoiceLan { char_list, voice_lan });
-    batch_set_char_voice_lan(request::BatchSetCharVoiceLanRequest =>
-        player_ops::operators::BatchSetCharVoiceLan { voice_lan });
     change_mark_star(req: request::ChangeMarkStarRequest) prepare {
         let serde_json::Value::Object(marks) = req.set else {
             return bad_request();
@@ -33,7 +36,6 @@ crate::bindings::player_commands! {
         char_inst_id: req.char_inst_id,
         exp_mats,
     };
-    evolve_char(request::EvolveCharRequest => player_ops::operators::EvolveChar { char_inst_id, dest_evolve_phase });
     evolve_char_use_item(req: request::EvolveCharUseItemRequest) =>
         player_ops::operators::EvolveCharUseItem {
             char_inst_id: req.char_inst_id,
@@ -53,28 +55,12 @@ crate::bindings::player_commands! {
             item_id: req.item_id,
             inst_id: req.inst_id.unwrap_or_default(),
         };
-    set_equipment(request::SetEquipmentRequest =>
-        player_ops::operators::SetEquipment { char_inst_id, template_id, equip_id });
-    unlock_equipment(request::UnlockEquipmentRequest =>
-        player_ops::operators::UnlockEquipment { char_inst_id, template_id, equip_id });
-    upgrade_equipment(request::UpgradeEquipmentRequest =>
-        player_ops::operators::UpgradeEquipment { char_inst_id, template_id, equip_id, target_level });
-    troop_unlock_special_operator_node(request::SpecialOperatorBoardUnlockNodeRequest =>
-        player_ops::collection::UnlockSpecialOperatorNode { inst_id, node_id });
-    troop_pin_special_operator(request::ChangePinnedSpecialOperatorRequest =>
-        player_ops::collection::PinSpecialOperator { inst_id });
     lock_char(req: request::LockCharRequest) => player_ops::operators::LockChar {
         char_inst_ids: req.char_inst_ids.unwrap_or_default(),
     };
     sell_char(req: request::SellCharRequest) => player_ops::operators::SellChar {
         char_inst_ids: req.char_inst_ids.unwrap_or_default(),
     };
-    char_build_get_sp_char_mission_reward(request::GetSpCharMissionRewardRequest =>
-        player_ops::collection::SpCharMissionReward { char_id, mission_id });
-    char_build_addon_story_unlock(request::HandBookUnlockStoryCharBuildRequest =>
-        player_ops::collection::AddonStoryUnlock { char_id, story_id });
-    char_build_upgrade_specialization(request::CharBuildUpgradeSpecializationRequest =>
-        player_ops::building::UpgradeSpecialization { char_inst_id, skill_index, target_level });
     char_build_complete_upgrade_specialization(_: request::CharBuildCompleteUpgradeSpecializationRequest) =>
         player_ops::building::CompleteUpgradeSpecialization {
             char_inst_id: None,

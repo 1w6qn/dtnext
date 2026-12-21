@@ -1,6 +1,6 @@
 // 价格、库存与分组取 PRTS「崔林特尔梅之金」秋月演奏会，编号按货单顺序补齐。
 
-use super::catalog::{furniture, material, shop_groups, Fields, Group, Offer};
+use super::catalog::{self, furniture, material, shop_groups, Fields, Group};
 use serde_json::{json, Value};
 
 pub(super) const ORIGINAL_SHOP: &str = "shop_act29side";
@@ -10,8 +10,8 @@ const START: i64 = 1_698_811_200;
 const END: i64 = 1_701_201_599;
 
 
-const GROUPS: [&[Offer]; 3] = [
-    &[
+const GROUPS: [Group; 3] = [
+    Group::new(&[
         ("7003", "TKT_GACHA", 1, 150, 3),
         material("mod_unlock_token", 75, 3),
         material("30115", 100, 5),
@@ -26,37 +26,25 @@ const GROUPS: [&[Offer]; 3] = [
         furniture("furni_magicAcademy_stair_01", 90),
         furniture("furni_magicAcademy_wallpaper_01", 90),
         furniture("furni_magicAcademy_floor_01", 90),
-    ],
-    &[
+    ]),
+    Group::new(&[
         material("mod_update_token_2", 15, 10),
         material("mod_update_token_1", 5, 60),
         material("30033", 8, 15),
         material("30083", 10, 15),
         material("31013", 12, 15),
         material("31033", 10, 15),
-        ("4001", "GOLD", 5_000, 7, 120),
-        ("2004", "CARD_EXP", 2, 5, 30),
-        ("2003", "CARD_EXP", 2, 3, 50),
-        ("2002", "CARD_EXP", 2, 1, 150),
-        material("3303", 4, 25),
-        material("3302", 2, 50),
-    ],
-    &[
-        material("30012", 2, 40),
-        material("30022", 3, 30),
-        material("30032", 3, 30),
-        material("30042", 3, 25),
-        material("30052", 3, 25),
-        material("30062", 4, 20),
+    ]).with_extra(catalog::FULL_SUPPLIES),
+    catalog::BASIC_MATERIALS.with_extra(&[
         material("3221", 6, 5),
         ("3401", "MATERIAL", 10, 2, 200),
         ("4001", "GOLD", 20, 1, -1),
-    ],
+    ]),
 ];
 
 pub(super) fn original_catalog() -> Value {
     let activity = crate::act29side::ORIGINAL;
-    let groups = shop_groups(activity, Some(START), &GROUPS.map(Group::new), Fields::Nullable);
+    let groups = shop_groups(activity, Some(START), &GROUPS, Fields::Nullable);
     super::normalize_shop(
         ORIGINAL_SHOP,
         &json!({

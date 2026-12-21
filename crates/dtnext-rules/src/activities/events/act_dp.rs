@@ -4,22 +4,19 @@ use dtnext_data::record::rows;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
-use crate::activities::shared::stages::resolve_stage_at;
-use crate::ext::{ext_read, ext_remove, ext_set};
+use crate::activities::shared::stages::{self, resolve_stage_at};
+use crate::activities::shared::battle::{BattleSlot, Report};
 use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
-use dtnext_rules_core::squad;
 
 const TYPE: &str = "ACT_DP";
 pub const MAIN_ENTRY: &str = "main_01-10";
-const PENDING: &[&str] = &["actDp", "pending"];
-const RECEIPT: &[&str] = &["actDp", "receipt"];
+const SLOT: BattleSlot<'static> = BattleSlot::new(["actDp", "pending"], ["actDp", "receipt"]);
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,26 +167,9 @@ fn formation_size(
         RuleError::reject_if(assist.is_some(), "固定编队关卡不可使用助战")?;
         return Ok(0);
     }
-    let mut chars = BTreeSet::new();
-    if let Some(assist) = assist {
-        chars.insert(assist.to_owned());
-    }
-    for slot in squad::parse_slots(&squad["slots"])?.into_iter().flatten() {
-        let inst = slot.char_inst_id.to_string();
-        let char_id = state
-            .get_str(&["troop", "chars", &inst, "charId"])
-            .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
-            .or_bad_request("逐影编队包含未拥有的干员")?;
-        RuleError::reject_if(!chars.insert(char_id), "逐影编队包含重复干员")?;
-        if let Some(tmpl) = slot.current_tmpl {
-            if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
-                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
-            {
-                return Err(RuleError::bad_request("逐影编队干员形态未解锁"));
-            }
-        }
-    }
-    let size = chars.len();
+    let size = super::squad_size(state, package, squad, assist, [
+        "逐影编队包含未拥有的干员", "逐影编队包含重复干员", "逐影编队干员形态未解锁",
+    ])?;
     let minimum = config.i64("FormationLeastNum").unwrap_or(1);
     let maximum = config.i64_or_zero("FormationMostNum");
     RuleError::reject_if(!(minimum..=maximum).contains(&(size as i64)), "逐影编队人数不符")?;
@@ -217,12 +197,8 @@ pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Star
     };
     initialize(state, activity.id)?;
     unlock_stages(state, package, &activity, now)?;
-    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id)?;
-    let count = stage.get(DungeonStageField::StartTimes);
-    stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
-    state.put_dungeon_stage_entry(stage)?;
-    ext_set(state, PENDING, serde_json::to_value(&battle)?)?;
-    Ok(())
+    stages::record_start(state, stage_id)?;
+    SLOT.start(state, &battle)
 }
 
 fn battle_report(battle: &Battle, data: &str) -> Option<Value> {
@@ -381,13 +357,13 @@ pub fn finish(
     }) {
         return Ok(Finish::default());
     }
-    let Some((mut report, battle)) = ext_read::<Battle>(state, PENDING)?
-        .and_then(|battle| battle_report(&battle, request.data).map(|report| (report, battle)))
-    else {
-        return Ok(ext_read::<Receipt>(state, RECEIPT)?
-            .filter(|receipt| battle_report(&receipt.battle, request.data).is_some())
-            .map(|receipt| receipt.finish)
-            .unwrap_or_default());
+    let (battle, mut report) = match SLOT.resolve(
+        state,
+        |battle| battle_report(battle, request.data),
+        |r: Receipt| Some((r.battle, r.finish)),
+    )? {
+        Report::Pending(battle, report) => (battle, report),
+        Report::Retry(result) => return Ok(result.unwrap_or_default()),
     };
     let Some(activity) = activities(package).find(|a| {
         stage_activity_id(&battle.stage_id) == Some(a.id)
@@ -401,14 +377,7 @@ pub fn finish(
         activity_id: activity.id.to_owned(),
         ..Finish::default()
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id)?;
-    let previous = entry.get(DungeonStageField::State);
-    entry.set(DungeonStageField::State, previous.max(rank));
-    if rank >= 2 {
-        let count = entry.get(DungeonStageField::CompleteTimes);
-        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
-    }
-    state.put_dungeon_stage_entry(entry)?;
+    let previous = stages::record_result(state, &battle.stage_id, rank)?;
     merge_activity_battle_stats(&mut report, Some(request.battle_data));
     let (_, _, kills) = report_fields(&report);
     let stats = &report["battleData"]["stats"];
@@ -438,13 +407,7 @@ pub fn finish(
         };
         outcome.medals = crate::record_battle_stats(state, package, now, battle.started_at, &medal_stats)?.achieved;
     }
-    let receipt = Receipt {
-        battle,
-        finish: outcome,
-    };
-    ext_set(state, RECEIPT, serde_json::to_value(&receipt)?)?;
-    ext_remove(state, PENDING)?;
-    Ok(receipt.finish)
+    Ok(SLOT.settle(state, Receipt { battle, finish: outcome })?.finish)
 }
 
 pub fn claim(

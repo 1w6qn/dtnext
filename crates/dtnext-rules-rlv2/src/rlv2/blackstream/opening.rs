@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::super::battle_reward::grant_reward_item;
+use super::super::battle_reward::RunRewards;
 use super::super::*;
 
 const THEME: &str = "rogue_6";
@@ -402,16 +402,7 @@ pub(in crate::rlv2) fn choose_support(
         .map(str::to_owned)
         .unwrap_or(id);
     let reward = json!({"id":id,"count":count});
-    pushes.extend(grant_reward_item(
-        state,
-        pkg,
-        THEME,
-        detail,
-        &mut player,
-        &mut current,
-        &reward,
-        now,
-    )?);
+    pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, &mut current, &reward)?);
     save(state, &mut current, player, false)?;
     Ok(SelectChoiceOutcome {
         items: vec![reward],
@@ -550,16 +541,8 @@ pub(in crate::rlv2) fn finish_event(
                         });
                     }
                 }
-                pushes.extend(grant_reward_item(
-                    &mut candidate,
-                    pkg,
-                    THEME,
-                    &detail,
-                    &mut player,
-                    &mut current,
-                    item,
-                    now,
-                )?);
+                pushes.extend(RunRewards::new(pkg, THEME, &detail, now)
+                    .item(&mut candidate, &mut player, &mut current, item)?);
                 if failure_recording
                     && !blackstream_relics::instances(&current).any(|(_, relic)| {
                         relic["id"].as_str() == Some(FAILURE_RECORDING)

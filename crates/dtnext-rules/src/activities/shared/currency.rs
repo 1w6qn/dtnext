@@ -78,3 +78,33 @@ pub(in crate::activities) fn credit_shop_coin(
     let balance = wallet.balance(state).max(0).saturating_add(added);
     wallet.write(state, balance)
 }
+
+// 同一期次的商店与代币只能成对使用，刷新余额与发奖共用入账规则。
+macro_rules! edition_shops {
+    ($grant:ident $(, $sync:ident)?; $entries:expr => |$state:ident, $id:ident, $shop:ident, $item:ident, $gain:ident| $credit:expr) => {
+        pub(crate) const CURRENCIES: [(&str, &str, &str); 2] = $entries;
+
+        fn credit_edition(
+            $state: &mut PlayerState, $id: &str, $shop: &str, $item: &str, $gain: i64,
+        ) -> RuleResult {
+            $credit
+        }
+
+        pub(crate) fn $grant(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
+            let Some((edition, shop, item)) = CURRENCIES.into_iter().find(|&(_, _, item)| item == reward.id) else {
+                return Ok(false);
+            };
+            credit_edition(state, edition, shop, item, reward.count)?;
+            Ok(true)
+        }
+
+        $(pub(crate) fn $sync(state: &mut PlayerState, edition: &str) -> RuleResult {
+            if let Some((_, shop, item)) = CURRENCIES.into_iter().find(|&(id, _, _)| id == edition) {
+                credit_edition(state, edition, shop, item, 0)?;
+            }
+            Ok(())
+        })?
+    };
+}
+
+pub(in crate::activities) use edition_shops;

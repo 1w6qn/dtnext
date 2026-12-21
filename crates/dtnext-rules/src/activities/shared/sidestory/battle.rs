@@ -1,5 +1,5 @@
 use crate::RewardBundle;
-use crate::battle::activity::Drops;
+use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 
 pub fn favor_bonus(
@@ -35,14 +35,25 @@ impl Drops {
         &mut self,
         stage: &'a str,
         prefix: &str,
-        editions: [(&str, &'static str); 2],
+        editions: [(&'static str, &'static str, &'static str); 2],
         active: impl FnOnce() -> Option<&'b str>,
-    ) -> Option<(&'a str, &'static str)> {
+    ) -> Option<(&'a str, &'static str, &'static str)> {
         let suffix = stage.strip_prefix(prefix)?;
-        clear_currency(&mut self.first, &mut self.normal, |id| editions.iter().any(|&(_, coin)| coin == id));
+        clear_currency(&mut self.first, &mut self.normal, |id| editions.iter().any(|&(_, _, coin)| coin == id));
         let edition = active()?;
-        let (_, coin) = editions.into_iter().find(|&(id, _)| edition == id)?;
-        Some((suffix, coin))
+        let (edition, _, coin) = editions.into_iter().find(|&(id, _, _)| edition == id)?;
+        Some((suffix, edition, coin))
+    }
+
+    pub(in crate::activities) fn fixed_currency<'a>(
+        &mut self, round: DropRound<'a>, prefix: &str, coin: &str,
+        open: fn(&dtnext_data::Package, &str, i64) -> bool, first: fn(&str) -> Option<i64>,
+    ) -> Option<(&'a str, i64)> {
+        let stage = &round.stage.stage_id;
+        let suffix = stage.strip_prefix(prefix)?;
+        clear_currency(&mut self.first, &mut self.normal, |id| id == coin);
+        open(round.package, stage, round.started_at).then_some(())?;
+        Some((suffix, first(suffix)?))
     }
 }
 

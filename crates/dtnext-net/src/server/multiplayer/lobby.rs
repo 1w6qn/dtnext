@@ -9,11 +9,27 @@ use crate::multiplay_v3::{BattleStart, MatchOptions};
 use crate::server::{PostContext, json_value, send_to_shard, service_unavailable};
 
 macro_rules! lobby_commands {
-    ($version:ident($req:ident) { $($name:ident($input:ident) => $request:expr;)+ }) => {$(
-        pub(crate) async fn $name(ctx: PostContext<'_>, $req: request::$input) -> PlayerResponse {
-            $version.handle(&ctx, &$req.activity_id, $request).await
+    ($domain:ident => $version:ident($op:ident); $($specific:tt)*) => {
+        $crate::bindings::json_commands! {
+            $domain => operation $op(Action);
+            $($specific)*
+            handle create_team(ctx, req) => $version.handle(&ctx, &req.activity_id, Request::Create).await;
+            handle join_team(ctx, req) => $version.handle(&ctx, &req.activity_id, Request::Join(req.team_id)).await;
+            handle start_match(ctx, req) => $version.handle(&ctx, &req.activity_id, Request::Match(req.option)).await;
+            handle query_match(ctx, req) =>
+                $version.handle(&ctx, &req.activity_id, Request::Query(req.need_leave == Some(1))).await;
+            handle guide_battle_finish(ctx, req) => {
+                let mut req = req;
+                req.give_up.get_or_insert(false);
+                ctx.player().execute($op { action: Action::GuideBattleFinish, args: req.into_args() }).await
+            };
+            handle battle_start(ctx, req) => {
+                let player = ctx.player();
+                let args = $version.start_args(&ctx, &req.activity_id, &req.scene_id);
+                player.execute($op { action: Action::BattleStart, args }).await
+            };
         }
-    )+};
+    };
 }
 pub(super) use lobby_commands;
 

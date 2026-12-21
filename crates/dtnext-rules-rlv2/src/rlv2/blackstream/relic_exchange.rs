@@ -34,14 +34,6 @@ fn exchange_node(current: &Value) -> Option<String> {
     .then_some(index)
 }
 
-fn input_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
-    let item = detail.dict_record("Items", id)?;
-    if item.i64("Type") != Some(9) || item.bool("CanSacrifice") != Some(true) {
-        return None;
-    }
-    item.i64("Rarity").filter(|rarity| matches!(*rarity, 2..=4))
-}
-
 pub(in crate::rlv2) fn is_relic(event: &Value) -> bool {
     let ty = &event["content"]["sacrifice"]["type"];
     ty.as_i64() == Some(0) || ty.as_str() == Some("RELIC")
@@ -67,29 +59,17 @@ pub(in crate::rlv2) fn enqueue(
     }
     if !blackstream_relics::instances(current)
         .filter_map(|(_, item)| item["id"].as_str())
-        .any(|id| input_rarity(detail, id).is_some())
+        .any(|id| common::sacrifice_rarity(detail, id, 9).is_some())
     {
         return Err(RuleError::bad_request("没有可以交换的收藏品"));
     }
-    let seq = next_event_index(state)?;
-    let index = format!("e_{seq}");
+    let event = common::sacrifice_event(state, false, Some(choice))?;
     // 「上一步」恢复原场景，包括已投影的三结局选项。
-    ext_set(
-        state,
-        EXCHANGE,
-        json!({
-            "index": index,
-            "node": node,
-            "cursor": current["player"]["cursor"],
-            "origin": origin,
-            "choice": choice,
-        }),
-    )?;
-    Ok(json!({
-        "index": index,
-        "type": "SACRIFICE",
-        "content": {"sacrifice": {"type": 0, "priceId": "", "cost": 0, "_choiceId": choice}},
-    }))
+    ext_set(state, EXCHANGE, json!({
+        "index":event["index"], "node":node, "cursor":current["player"]["cursor"],
+        "origin":origin, "choice":choice,
+    }))?;
+    Ok(event)
 }
 
 pub(in crate::rlv2) fn resolve(
@@ -127,7 +107,7 @@ pub(in crate::rlv2) fn resolve(
             .and_then(|relics| relics.get(instance))
             .and_then(|row| row["id"].as_str()).or_bad_request("待交换收藏品实例不存在")?;
         let detail = pkg.rogue_detail(THEME).or_internal("黑流树海主题缺失")?;
-        let (pool, rarity) = match input_rarity(&detail, held) {
+        let (pool, rarity) = match common::sacrifice_rarity(&detail, held, 9) {
             Some(2) => ("node_sacrifice_normal_relic_output", 0),
             Some(3) => ("node_sacrifice_rare_relic_output", 1),
             Some(4) => ("node_sacrifice_super_rare_relic_output", 2),
@@ -160,18 +140,8 @@ pub(in crate::rlv2) fn resolve(
         let (scene, accept) = if round == 1 { (2, 2) } else { (6, 7) };
         let scene_id = format!("scene_{family}_{}", scene + rarity);
         let accept = format!("choice_{family}_{}", accept + rarity);
-        let seq = next_event_index(state)?;
         consumed = Some(instance);
-        json!({
-            "index": format!("e_{seq}"),
-            "type": "SCENE",
-            "content": {"scene": {
-                "id": scene_id,
-                "choices": {(accept.as_str()): 1},
-                "choiceAdditional": {(accept.as_str()): {"rewards": [{"id": reward, "type": "ITEM", "count": 1}]}},
-                "independent": false,
-            }},
-        })
+        common::exchange_result(state, &scene_id, &accept, [reward])?
     };
     if let Some(instance) = consumed {
         state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;

@@ -796,10 +796,24 @@ impl<'a> Draft<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(clap::Args, Clone, Copy)]
 pub struct Options {
+    /// 每关候选上限，首个零漏敌解即停
+    #[arg(
+        long,
+        default_value_t = Options::default().attempts,
+        value_parser = clap::value_parser!(u32).range(1..=100_000)
+    )]
     pub attempts: u32,
+    /// 固定种子保证相同输入和尝试上限下的可复现性
+    #[arg(long, default_value_t = 0)]
     pub seed: u64,
+}
+impl Options {
+    fn validate(self) -> Result<()> {
+        ensure!((1..=100_000).contains(&self.attempts), "invalid_attempt_limit");
+        Ok(())
+    }
 }
 pub struct Job {
     prep: Arc<Prepared>,
@@ -812,10 +826,7 @@ impl Job {
         &self.prep
     }
     pub fn new(prep: Arc<Prepared>, obs: Observation, opts: Options, b: &Budget) -> Result<Self> {
-        ensure!(
-            (1..=100_000).contains(&opts.attempts),
-            "invalid_attempt_limit"
-        );
+        opts.validate()?;
         let world = World::observe(&prep.stage, &obs, b)?;
         Ok(Self {
             prep,
@@ -838,10 +849,7 @@ impl RollingInput {
         self.latest = None
     }
     pub fn job(&mut self, obs: Observation, opts: Options, b: &Budget) -> Result<Job> {
-        ensure!(
-            (1..=100_000).contains(&opts.attempts),
-            "invalid_attempt_limit"
-        );
+        opts.validate()?;
         if b.should_stop() {
             bail!("interrupted")
         }
@@ -1128,9 +1136,8 @@ impl Search for Engine {
         }
     }
     fn verify(&self, p: &Plan, b: &Budget) -> Verdict<i64> {
-        if p.check_job(&self.job.prep.stage, &self.job.obs, &self.job.world, b)
-            .is_err()
-        {
+        let prefix = (&self.job.obs, &self.job.world);
+        if p.check_from(&self.job.prep.stage, Some(prefix), b).is_err() {
             return Verdict::Reject;
         }
         let score = p.outcome.score();

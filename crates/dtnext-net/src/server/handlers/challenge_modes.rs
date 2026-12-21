@@ -4,6 +4,21 @@ use dtnext_contract::request;
 use dtnext_rules::vec_break::Version as VecBreakVersion;
 use dtnext_shard::player_ops;
 
+crate::bindings::forward_commands! {
+    challenge_modes;
+    [player_ops::vec_break] {
+        vec_break_original_battle_finish as VecBreakOriginalFinish,
+        vec_break_v2_change_buff_list as VecBreakChangeBuff,
+        vec_break_v2_defend_start as VecBreakDefendStart,
+        vec_break_v2_defend_finish as VecBreakDefendFinish,
+        vec_break_v2_battle_finish as VecBreakOffenseFinish,
+    }
+    [player_ops::rune] {
+        recal_rune_battle_start, recal_rune_battle_finish,
+        recal_rune_gain_season_reward as RecalRuneSeasonReward,
+    }
+}
+
 crate::bindings::player_commands! {
     vec_break_v2_get_season_record(_: request::VecBreakV2SeasonRecordRequest) =>
         player_ops::vec_break::VecBreakSeasonRecord {};
@@ -23,10 +38,6 @@ crate::bindings::player_commands! {
             squad: req.squad,
             assist_char,
         };
-    vec_break_original_battle_finish(request::VecBreakFinishBattleRequest =>
-        player_ops::vec_break::VecBreakOriginalFinish { data, battle_data });
-    vec_break_v2_change_buff_list(request::VecBreakV2ChangeBuffRequest =>
-        player_ops::vec_break::VecBreakChangeBuff { activity_id, buff_list });
     vec_break_v2_set_defend(req: request::VecBreakV2SetDefendRequest) =>
         player_ops::vec_break::VecBreakSetDefend {
             version: VecBreakVersion::V2,
@@ -34,10 +45,6 @@ crate::bindings::player_commands! {
             stage_id: req.stage_id,
             squad_slots: req.squad_slots,
         };
-    vec_break_v2_defend_start(request::VecBreakV2DefendStartBattleRequest =>
-        player_ops::vec_break::VecBreakDefendStart { activity_id, stage_id, squad });
-    vec_break_v2_defend_finish(request::VecBreakV2DefendFinishBattleRequest =>
-        player_ops::vec_break::VecBreakDefendFinish { data, battle_data });
     vec_break_v2_battle_start(req: request::VecBreakV2OffenseStartBattleRequest, execute_with_assist(assist_char)) =>
         player_ops::vec_break::VecBreakOffenseStart {
             activity_id: req.activity_id,
@@ -45,12 +52,4 @@ crate::bindings::player_commands! {
             squad: req.squad,
             assist_char,
         };
-    vec_break_v2_battle_finish(request::VecBreakV2OffenseFinishBattleRequest =>
-        player_ops::vec_break::VecBreakOffenseFinish { data, battle_data });
-    recal_rune_battle_start(request::RecalRuneBattleStartRequest =>
-        player_ops::rune::RecalRuneBattleStart { season_id, stage_id, runes });
-    recal_rune_battle_finish(request::RecalRuneBattleFinishRequest =>
-        player_ops::rune::RecalRuneBattleFinish { data });
-    recal_rune_gain_season_reward(request::RecalRuneSeasonRewardRequest =>
-        player_ops::rune::RecalRuneSeasonReward { season_id, reward_type });
 }

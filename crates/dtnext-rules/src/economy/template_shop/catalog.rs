@@ -23,17 +23,67 @@ pub(super) struct Token {
 
 pub(super) struct Group {
     offers: &'static [Offer],
+    extra: &'static [Offer],
+    pub tokens: &'static [Token],
+}
+
+impl Group {
+    pub(super) const fn new(offers: &'static [Offer]) -> Self {
+        Self { offers, extra: &[], tokens: &[] }
+    }
+
+    pub(super) const fn with_extra(mut self, extra: &'static [Offer]) -> Self {
+        self.extra = extra;
+        self
+    }
+}
+
+const fn supplies([gold, high, medium, low, book3, book2]: [i64; 6]) -> [Offer; 6] {
+    [
+        ("4001", "GOLD", 5000, 7, gold),
+        ("2004", "CARD_EXP", 2, 5, high),
+        ("2003", "CARD_EXP", 2, 3, medium),
+        ("2002", "CARD_EXP", 2, 1, low),
+        material("3303", 4, book3),
+        material("3302", 2, book2),
+    ]
+}
+
+pub(super) const FULL_SUPPLIES: &[Offer] = &supplies([120, 30, 50, 150, 25, 50]);
+pub(super) const SHORT_SUPPLIES: &[Offer] = &supplies([100, 25, 50, 120, 25, 50]);
+pub(super) const RERUN_SUPPLIES: &[Offer] = &supplies([20, 5, 10, 20, 10, 20]);
+
+pub(super) const BASIC_MATERIALS: Group = Group::new(&[
+    material("30012", 2, 40),
+    material("30022", 3, 30),
+    material("30032", 3, 30),
+    material("30042", 3, 25),
+    material("30052", 3, 25),
+    material("30062", 4, 20),
+]);
+
+pub(super) const UNLIMITED: Group = Group::new(&[
+    material("30103", 40, -1),
+    material("30093", 35, -1),
+    material("30083", 30, -1),
+    material("30073", 25, -1),
+    ("4001", "GOLD", 20, 1, -1),
+]);
+
+pub(super) struct StoryShop {
+    pub name: &'static str,
     pub tokens: &'static [Token],
     pub furniture: &'static [Offer],
 }
 
-impl Group {
-    pub(super) fn new(offers: &'static [Offer]) -> Self {
-        Self {
-            offers,
-            tokens: &[],
-            furniture: &[],
-        }
+impl StoryShop {
+    pub(super) fn catalog<const N: usize>(
+        &self, shop: &str, coin: &str, start: i64, end: i64,
+        group_start: Option<i64>, mut groups: [Group; N],
+    ) -> Value {
+        groups[0].tokens = self.tokens;
+        groups[0].extra = self.furniture;
+        rarity_shop(shop, self.name, coin, start, end, group_start, &groups)
     }
 }
 
@@ -107,7 +157,7 @@ pub(super) fn shop_groups(
             good["availCount"] = 0.into();
             goods.insert(id, good);
         }
-        for &(item, kind, count, price, stock) in group.offers.iter().chain(group.furniture) {
+        for &(item, kind, count, price, stock) in group.offers.iter().chain(group.extra) {
             sort += 1;
             let id = format!("{edition}_{sort}");
             let mut good = good_header(&id, sort, "NORMAL", fields);

@@ -2,21 +2,19 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::Archive;
 use super::content::{self, TaskKind};
 use super::{
     DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at,
-    retro_unlocked, stage_belongs, stage_clear, sync_map, task_path,
+    retro_unlocked, stage_clear, sync_map, task_path,
 };
 
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: "act21side_",
-    zone_prefixes: [RERUN, ORIGINAL],
-    retro: Archive::Activity(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    "act21side_", [RERUN, ORIGINAL], Archive::Activity(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
     entered: |state| stage_clear(state, ENTRY_STAGE),
     allowed: |state, _, archived| !archived || retro_unlocked(state),
-};
+}
 
 pub(super) fn seed_stage_entries(
     state: &mut PlayerState,

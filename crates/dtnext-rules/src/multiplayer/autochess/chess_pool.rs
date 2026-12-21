@@ -7,13 +7,13 @@ use dtnext_rules_core::character::{
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use super::data::AutoChessData;
 
-const OWN: i64 = 0;
-const BACK_UP: i64 = 1;
-const ASSIST: i64 = 2;
-const DIY: i64 = 3;
+pub(in crate::multiplayer) const OWN: i64 = 0;
+pub(in crate::multiplayer) const BACK_UP: i64 = 1;
+pub(in crate::multiplayer) const ASSIST: i64 = 2;
+pub(in crate::multiplayer) const DIY: i64 = 3;
 const PRESET: i64 = 4;
 
-type Squad = Map<String, Value>;
+pub(in crate::multiplayer) type Squad = Map<String, Value>;
 pub(crate) type Roster = BTreeMap<String, Value>;
 
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {
@@ -385,6 +385,19 @@ pub fn system_assist_candidate(
     Ok(json!({"entry":entry,"version":version,"contentHash":data.content_hash,"slot":slot}))
 }
 
+pub(in crate::multiplayer) fn assist_info(uid: &str, social: &Value) -> Value {
+    json!({
+        "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
+    })
+}
+
+pub(in crate::multiplayer) fn check_borrow_limit(
+    squad: &Squad, occupied: Option<i64>, limit: usize,
+) -> RuleResult {
+    let borrowed = || squad.values().filter(|slot| slot["type"] == ASSIST).count();
+    RuleError::reject_if(occupied != Some(ASSIST) && borrowed() >= limit, "卫戍协议助战已达上限")
+}
+
 pub fn assist_candidate(
     state: &mut PlayerState,
     package: &Package,
@@ -398,15 +411,13 @@ pub fn assist_candidate(
     let rows = season["charShopChessDatas"].as_object().or_internal("缺少卫戍协议棋池目录")?;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
+    let available = |row: &Value| {
+        row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
+    };
     let target = if chess_id.is_empty() {
         None
     } else {
-        Some(
-            rows.get(chess_id)
-                .filter(|row| {
-                    row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
-                }).or_bad_request("该棋位不提供助战")?,
-        )
+        Some(rows.get(chess_id).filter(|row| available(row)).or_bad_request("该棋位不提供助战")?)
     };
     let social = crate::social_profile::social_profile(state, uid);
     let units = some_or!(social["assistCharList"].as_array(), return Ok(Value::Null));
@@ -416,36 +427,25 @@ pub fn assist_candidate(
             continue;
         }
         let template = text(unit, "currentTmpl");
-        let row = match target {
-            Some(row)
-                if text(row, "charId") == char_id
-                    && template_matches(text(row, "tmplId"), template, char_id) =>
+        let matches = |row: &Value| text(row, "charId") == char_id
+            && template_matches(text(row, "tmplId"), template, char_id);
+        let Some(row) = target else {
+            if (char_id == query || (!template.is_empty() && template == query))
+                && rows.values().any(|row| matches(row) && available(row))
             {
-                row
+                return Ok(json!({"entry": {
+                    "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
+                    "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
+                    "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
+                    "secretary": social["secretary"], "secretarySkinId": social["secretarySkinId"],
+                    "secretarySkinSp": social["secretarySkinSp"], "assistSlotIndex": 0,
+                    "assistCharList": [unit],
+                }}));
             }
-            None if char_id == query || (!template.is_empty() && template == query) => {
-                let Some(row) = rows.values().find(|row| {
-                    text(row, "charId") == char_id
-                        && template_matches(text(row, "tmplId"), template, char_id)
-                        && row["isHidden"] != true
-                        && matches!(chess_type(package, row), Ok("NORMAL"))
-                }) else {
-                    continue;
-                };
-                row
-            }
-            _ => continue,
+            continue;
         };
-        let entry = json!({
-            "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
-            "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
-            "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
-            "secretary": social["secretary"], "secretarySkinId": social["secretarySkinId"],
-            "secretarySkinSp": social["secretarySkinSp"], "assistSlotIndex": 0,
-            "assistCharList": [unit],
-        });
-        if chess_id.is_empty() {
-            return Ok(json!({"entry": entry}));
+        if !matches(row) {
+            continue;
         }
         let current = profile(unit, template).unwrap_or(unit);
         let mut slot = slot_value(None, chess_id);
@@ -474,9 +474,7 @@ pub fn assist_candidate(
         if modules.get(equip).is_some_and(unlocked) && equip_allowed(package, &slot, equip, &Roster::new()) {
             slot["currentEquip"] = json!(equip);
         }
-        slot["assistInfo"] = json!({
-            "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
-        });
+        slot["assistInfo"] = assist_info(uid, &social);
         return Ok(json!({"version": version, "contentHash": data.content_hash, "slot": slot}));
     }
     Ok(Value::Null)
@@ -846,15 +844,7 @@ pub fn execute(
             RuleError::reject_if(!matches!(occupied, Some(BACK_UP | ASSIST)), "已有干员的棋位不可借用助战")?;
             let borrow_count = season["constData"].field_i64("borrowCount")
                 .and_then(|count| usize::try_from(count).ok()).or_internal("卫戍协议助战上限配置无效")?;
-            if occupied != Some(ASSIST)
-                && squad
-                    .values()
-                    .filter(|slot| slot.field_i64("type") == Some(ASSIST))
-                    .count()
-                    >= borrow_count
-            {
-                return Err(RuleError::bad_request("卫戍协议助战已达上限"));
-            }
+            check_borrow_limit(&squad, occupied, borrow_count)?;
             let mut updated = slot_value(squad.get(chess_id), chess_id);
             updated
                 .as_object_mut()

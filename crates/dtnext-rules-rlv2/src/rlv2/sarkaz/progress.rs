@@ -38,7 +38,7 @@ fn challenge_rows<'a>(detail: &Record<'a>) -> Vec<Record<'a>> {
     rows
 }
 
-fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
+pub(in crate::rlv2) fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let has_saved_access = outer["collect"]["mode"]["CHALLENGE"]["state"].as_i64() == Some(1);
     if !(normal_cleared(outer) || has_saved_access)
         || !common::difficulty_open(detail, "CHALLENGE", 0, now)
@@ -282,9 +282,7 @@ pub(crate) fn settle(
         }
         if mode == "NORMAL" && !band.is_empty() {
             let root = content::normal_band_id(&detail, band);
-            increment(&mut outer["record"]["bandCnt"][root][ending], 1);
-            let mark = &mut outer["record"]["bandGrade"][root][ending];
-            *mark = json!(mark.as_i64().unwrap_or(0).max(grade));
+            common::record_band(outer, root, ending, grade, 0);
         }
     }
     if mode == "NORMAL" {
@@ -308,25 +306,7 @@ pub(crate) fn settle(
                 outer["collect"]["relic"][id] = json!({"state":2,"progress":null});
             }
         }
-        let constants = detail.table("DetailConst");
-        let count = constants
-            .as_ref()
-            .and_then(|row| row.i64("HistoricalRecordsCount"))
-            .unwrap_or(6);
-        let start = constants
-            .and_then(|row| row.i64("HistoricalRecordsStartTime"))
-            .unwrap_or(0);
-        if count > 0 && now >= start {
-            let history = &mut outer["record"]["history"];
-            if !history.is_array() {
-                *history = json!([]);
-            }
-            let history = history.as_array_mut().expect("history array");
-            history.push(json!({"seed":brief["seed"],"bandId":band,"mode":mode,
-                "modeGrade":grade,"ending":ending,"result":i64::from(success),"endTs":brief["endTs"]}));
-            let excess = history.len().saturating_sub(count as usize);
-            history.drain(..excess);
-        }
+        common::record_history(outer, &detail, THEME, brief, success, now);
     } else {
         settle_narrator_chat(outer, &detail, current);
     }
@@ -385,55 +365,6 @@ fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value)
     }
 }
 
-pub(crate) fn settle_challenge(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    current: &Value,
-    outer: &mut Value,
-    brief: &Value,
-    _record: &Value,
-    success: bool,
-    now: i64,
-) -> RuleResult<Value> {
-    let detail = pkg.rogue_detail(THEME).or_internal("深入探索内容缺失")?;
-    let id = current["game"]["predefined"].str_or_empty();
-    let challenge = detail.dict_record("Challenges", id).or_bad_request("深入探索条目无效")?;
-    let ending = if success {
-        brief["ending"].as_str()
-    } else {
-        None
-    };
-    let missions = super::super::sarkaz_challenge::tasks(state, pkg, current, ending)?;
-    let tasks = missions.array_items()
-        .map(|mission| json!({"taskId":mission["id"],"progress":mission["progress"]}))
-        .collect::<Vec<_>>();
-    let before = outer["challenge"]["grade"][id].as_i64() == Some(2);
-    let complete = before
-        || (!tasks.is_empty()
-            && tasks
-                .iter()
-                .all(|task| task["progress"][0].as_i64() == task["progress"][1].as_i64()));
-    let mut items = Vec::new();
-    if complete {
-        outer["challenge"]["grade"][id] = json!(2);
-        if outer["challenge"]["reward"][id].i64_or_zero() == 0 {
-            let rewards = challenge
-                .list("Rewards")
-                .map(|list| RewardBundle::from_list(pkg, list))
-                .unwrap_or_default();
-            (pkg.services.grant)(state, pkg, now, &rewards)?;
-            items = rewards
-                .iter()
-                .map(|item| json!({"id":item.id,"count":item.count,"type":item.item_type}))
-                .collect();
-            outer["challenge"]["reward"][id] = json!(1);
-        }
-        sync_challenges(outer, &detail, now);
-    }
-    Ok(
-        json!({"items":items,"before":before,"complete":complete,"tasks":tasks,"score":0,"isHighScore":false}),
-    )
-}
 pub(in crate::rlv2) fn opening_relics(mode: &str, id: &str) -> &'static [&'static str] {
     match (mode, id) {
         ("MONTH_TEAM", "month_team_1") => &["rogue_4_relic_fight_11"],
@@ -524,10 +455,7 @@ pub(in crate::rlv2) fn finish_initial_holdings(
         if item.starts_with("rogue_4_fragment_") {
             super::super::sarkaz_mechanics::add_fragment(state, pkg, &mut current, item, now)?;
         } else {
-            grant_reward_item(
-                state, pkg, THEME, &detail, &mut player, &mut current,
-                &json!({"id":item,"count":1}), now,
-            )?;
+            RunRewards::new(pkg, THEME, &detail, now).give(state, &mut player, &mut current, &item, 1)?;
         }
     }
     current["player"] = player;

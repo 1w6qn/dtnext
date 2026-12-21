@@ -69,7 +69,19 @@ async fn read_partition_control(
     }).await
 }
 
+macro_rules! route_edits {
+    ($($name:ident($($arg:ident: $ty:ty),+) -> $result:ty => $variant:ident, $failure:path;)+) => {
+        $(async fn $name(&self, uid: &str, $($arg: $ty),+) -> $result {
+            control(self.controls.handle_for(uid), |reply| ControlRequest::$variant {
+                uid: uid.to_owned(), $($arg: $arg.into(),)+ reply,
+            }).await.map_err(|_| $failure)?
+        })+
+    };
+}
+
 impl Backend for RouterBackend {
+    dtnext_manage::player_edits!(route_edits);
+
     fn shard_count(&self) -> usize {
         self.controls.len()
     }
@@ -139,15 +151,6 @@ impl Backend for RouterBackend {
             .map_err(|_| Error::Unavailable)?
     }
 
-    async fn operator_gold(
-        &self, uid: &str, edit: dtnext_ops::gold::GoldEdit, request_id: &str,
-    ) -> dtnext_ops::gold::GoldResult {
-        use dtnext_ops::gold::GoldError;
-        control(self.controls.handle_for(uid), |reply| ControlRequest::OperatorGold {
-            uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply,
-        }).await.map_err(|_| GoldError::Storage)?
-    }
-
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError> {
         if self.player_meta(uid).await?.is_none() { return Ok(None); }
         Ok(Some(self.friend_list_view(uid).await))
@@ -172,19 +175,6 @@ impl Backend for RouterBackend {
         query(self.controls.handle_for(uid), |reply| ControlRequest::ReadReplay {
             uid: uid.to_owned(), stage_id: stage_id.to_owned(), reply,
         }).await
-    }
-
-    async fn edit_squad(
-        &self,
-        uid: &str,
-        now: i64,
-        squad_id: i64,
-        edit: dtnext_ops::squad::EditSquad,
-    ) -> dtnext_ops::squad::EditResult {
-        use dtnext_ops::squad::EditError;
-        control(self.controls.handle_for(uid), |reply| ControlRequest::EditSquad {
-            uid: uid.to_owned(), now, squad_id, edit, reply,
-        }).await.map_err(|_| EditError::Unavailable)?
     }
 
     async fn stronghold_save(
@@ -216,66 +206,6 @@ impl Backend for RouterBackend {
         control(self.controls.handle_for(uid), |reply| ControlRequest::EarnedProgress {
             uid: uid.to_owned(), now, input, reply,
         }).await.map_err(|_| Error::Unavailable)?
-    }
-
-    async fn edit_building_room(
-        &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
-    ) -> dtnext_ops::building_room::EditResult {
-        use dtnext_ops::building_room::EditError;
-        control(self.controls.handle_for(uid), |reply| ControlRequest::EditBuildingRoom {
-            uid: uid.to_owned(), now, edit, reply,
-        }).await.map_err(|_| EditError::Unavailable)?
-    }
-
-    async fn building_fast_forward(
-        &self, uid: &str, now: i64, edit: dtnext_ops::building::FastForward,
-    ) -> dtnext_ops::building::FastForwardResult {
-        use dtnext_ops::building::FastForwardError::Unavailable;
-        control(self.controls.handle_for(uid), |reply| ControlRequest::BuildingFastForward {
-            uid: uid.to_owned(), now, edit, reply,
-        }).await.map_err(|_| Unavailable)?
-    }
-
-    async fn operator_backup(
-        &self,
-        uid: &str,
-        now: i64,
-        operation: dtnext_ops::backup::BackupOperation,
-        request_id: &str,
-    ) -> dtnext_ops::backup::BackupResult {
-        use dtnext_ops::backup::BackupError;
-        control(
-            self.controls.handle_for(uid),
-            |reply| ControlRequest::OperatorBackup {
-                uid: uid.to_owned(),
-                now,
-                operation,
-                request_id: request_id.to_owned(),
-                reply,
-            },
-        )
-        .await.map_err(|_| BackupError::Storage)?
-    }
-
-    async fn operator_mail(
-        &self,
-        uid: &str,
-        now: i64,
-        operation: dtnext_ops::mail::MailOperation,
-        request_id: &str,
-    ) -> dtnext_ops::mail::MailResult {
-        use dtnext_ops::mail::MailError;
-        control(
-            self.controls.handle_for(uid),
-            |reply| ControlRequest::OperatorMail {
-                uid: uid.to_owned(),
-                now,
-                operation,
-                request_id: request_id.to_owned(),
-                reply,
-            },
-        )
-        .await.map_err(|_| MailError::Unavailable)?
     }
 
     async fn import_save(

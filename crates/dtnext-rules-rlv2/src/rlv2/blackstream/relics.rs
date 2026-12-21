@@ -445,18 +445,8 @@ pub(in crate::rlv2) fn grant_effect(
                 _ => scrap::draw_scrap_pool(state, pkg, id, now, &draw),
             };
             if let Some(reward) = reward {
-                pushes.extend(grant_reward_item(
-                    state,
-                    pkg,
-                    THEME,
-                    detail,
-                    player,
-                    current,
-                    &json!({
-                        "id":reward,"count":1
-                    }),
-                    now,
-                )?);
+                pushes.extend(RunRewards::new(pkg, THEME, detail, now)
+                    .give(state, player, current, &reward, 1)?);
             }
         }
     } else {
@@ -467,18 +457,7 @@ pub(in crate::rlv2) fn grant_effect(
                 gain_recruit_ticket(state, pkg, player, current, id, now)?;
             }
         } else {
-            pushes.extend(grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                detail,
-                player,
-                current,
-                &json!({
-                    "id":id,"count":count
-                }),
-                now,
-            )?);
+            pushes.extend(RunRewards::new(pkg, THEME, detail, now).give(state, player, current, &id, count)?);
         }
     }
     Ok(pushes)

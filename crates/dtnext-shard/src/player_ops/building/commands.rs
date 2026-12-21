@@ -1,6 +1,6 @@
-use crate::{anyhow_to_shard, business_error, persist};
+use crate::{anyhow_to_shard, business_error, persist, PlayerWorker, ShardReply, ShardResult};
 use dtnext_contract::{errors, response};
-use dtnext_rules::{building_report, grant::RewardBundle, room};
+use dtnext_rules::{self as rules, building_report, grant::RewardBundle, room, ClueConstants};
 
 /// 解码 RECYCLE 加速的 ItemBundle 列表；任一条目畸形时拒绝整批。
 pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardBundle>> {
@@ -17,25 +17,98 @@ pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardB
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClueOp {
-    Daily,
-    Send { clue_id: String, friend_id: String },
+macro_rules! clue_operations {
+    (|$player:ident, $clue:ident, $package:ident, $now:ident, $outcome:ident| $(
+        $(#[$doc:meta])* $variant:ident $( { $($field:ident: $ty:ty),+ } )?
+        $(prepare $prepare:block)? => $($rule:ident)::+ ($($arg:expr),*)
+        log($($log:tt)+) => $reply:expr;
+    )+) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum ClueOp {
+            $($(#[$doc])* $variant $( { $($field: $ty),+ } )?,)+
+        }
+
+        impl ClueOp {
+            pub(super) fn apply(&self, $player: &mut PlayerWorker, $clue: &ClueConstants, $now: i64) -> ShardResult {
+                $player.accrue_before_building_action($now)?;
+                let $now = $now.max(rules::accrue::building_clock(&mut $player.player).unwrap_or($now));
+                let $package = $player.package.as_deref();
+                match self {
+                    $(Self::$variant $( { $($field),+ } )? => {
+                        $($prepare;)?
+                        let $outcome = $($rule)::+(&mut $player.player $(, $arg)*)?;
+                        operation_info!("player::building::social", $($log)+);
+                        $reply
+                    })+
+                }
+            }
+        }
+    };
+}
+
+clue_operations! { |player, clue, package, now, outcome|
+    Daily => rules::get_daily_clue(clue, now)
+        log(granted = outcome.granted, faction = %outcome.faction, clue = %outcome.clue_id,
+            social_point = outcome.social_point, "getDailyClue")
+        => Ok(player.delta_reply(response::get_daily_clue_body));
+    Send { clue_id: String, friend_id: String } => rules::send_clue(clue, package, clue_id, friend_id, now)
+        log(sent = outcome.sent, clue = %outcome.clue_id, social_point = outcome.social_point, "sendClue")
+        => Ok(player.delta_reply(response::send_clue_body));
     /// 自动赠送只取库存中的第一张。
-    SendAuto,
-    Receive { clue_ids: Vec<String> },
-    PutBoard { clue_id: String },
-    PutBoardAuto,
-    TakeBoard { ty: String },
-    DeleteOwn { clue_id: String },
-    DeleteReceive { clue_id: String },
-    Box,
-    MeetingReward,
+    SendAuto => rules::send_clue_auto(clue, now)
+        log(sent = outcome.sent, clue = %outcome.clue_id, "sendClueAuto")
+        => Ok(player.delta_reply(response::send_clue_auto_body));
+    Receive { clue_ids: Vec<String> } => rules::clue::receive_clue_to_stock_at(clue, clue_ids, now)
+        log(received = outcome.received, social_point = outcome.social_point, "receiveClueToStock")
+        => Ok(player.delta_reply(response::receive_clue_to_stock_body));
+    PutBoard { clue_id: String } => rules::put_clue_to_the_board(clue_id)
+        log(placed = outcome.count, "putClueToTheBoard")
+        => Ok(player.delta_reply(response::put_clue_to_the_board_body));
+    PutBoardAuto => rules::put_clue_to_the_board_auto(clue, now)
+        log(placed = outcome.count, "putClueToTheBoardAuto")
+        => Ok(player.delta_reply(|delta| response::put_clue_to_the_board_auto_body(outcome.count as i64, delta)));
+    TakeBoard { ty: String } => rules::take_clue_from_board(ty)
+        log(changed = outcome.changed, board = %ty, "takeClueFromBoard")
+        => Ok(player.delta_reply(response::take_clue_from_board_body));
+    DeleteOwn { clue_id: String } => rules::delete_own_clue(clue, clue_id)
+        log(deleted = outcome.deleted, social_point = outcome.social_point, "deleteOwnClue")
+        => Ok(player.delta_reply(response::delete_own_clue_body));
+    DeleteReceive { clue_id: String } => rules::delete_receive_clue(clue_id)
+        log(deleted = outcome.deleted, "deleteReceiveClue")
+        => Ok(player.delta_reply(response::delete_receive_clue_body));
+    Box prepare { rules::clue::refresh_received_clue_day(&mut player.player, now)?; }
+        => rules::get_clue_box(clue, now)
+        log(clues = outcome.boxed.len(), purged = outcome.purged, "getClueBox")
+        => player.json_delta_reply(&outcome.boxed, response::get_clue_box_body);
+    MeetingReward => rules::get_meetingroom_reward()
+        log(granted = outcome.granted, "getMeetingroomReward")
+        => player.social_point_reply(outcome.granted, response::get_meetingroom_reward_body);
     /// 读取时会推进 lastShowTs。
-    BoardContent,
-    ConfirmBoardReward,
-    StartInfoShare,
-    InfoShareReward { friend_count: i64 },
+    BoardContent => rules::get_message_board_content(package, now)
+        log(weekly_visit = outcome.weekly_visit, last_week_visit = outcome.last_week_visit,
+            last_week_sp_reward = outcome.last_week_sp_reward, "getMessageBoardContent")
+        => {
+            let part = player.take_delta_part();
+            Ok(ShardReply::plain(response::get_message_board_content_body(
+                &serde_json::to_vec(&outcome.this_week)?, &serde_json::to_vec(&outcome.last_week)?,
+                outcome.today_visit, outcome.weekly_visit, outcome.last_week_visit,
+                outcome.last_week_sp_reward, outcome.last_show_ts, part.as_bytes(),
+            )))
+        };
+    ConfirmBoardReward => rules::confirm_message_board_reward(package, now)
+        log(reward = outcome.reward, "confirmMessageBoardReward")
+        => player.social_point_reply(outcome.reward, response::confirm_message_board_reward_body);
+    StartInfoShare => rules::start_info_share(package, now)
+        log("startInfoShare")
+        => {
+            let _ = outcome;
+            Ok(player.delta_reply(response::start_info_share_body))
+        };
+    // 访客列表由 reactor 侧（好友图）拼；这里只回 delta 内层片段。
+    InfoShareReward { friend_count: i64 } => rules::get_info_share_reward(package, now, *friend_count)
+        log(friend_count = outcome.friend_count, credit_per_visit = outcome.credit_per_visit,
+            search_credit = outcome.search_credit, "getInfoShareReward")
+        => Ok(ShardReply::plain(player.take_delta_part()));
 }
 
 fn log_preset(slot: &str, outcome: room::PresetQueueOutcome, message: &'static str) {

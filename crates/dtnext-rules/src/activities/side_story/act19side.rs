@@ -9,7 +9,7 @@ use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive};
 use crate::activities::shared::sidestory::battle as side_battle;
 
 pub(crate) const ORIGINAL: &str = "act19side";
@@ -22,10 +22,6 @@ const RERUN_COIN: &str = "act19side_token_reagents_rep_1";
 const FAVOR: [&str; 3] = ["char_4048_doroth", "char_1027_greyy2", "char_135_halo"];
 // 首开内容表从 12:00 预载，官方公告和版本维护结束时间均为 16:00。
 const ORIGINAL_OPEN: i64 = 1_657_008_000;
-
-pub fn stage_belongs(stage: &str) -> bool {
-    STAGES.belongs(stage)
-}
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
     sidestory::stage_cleared(state, MAIN_ENTRY)
@@ -51,16 +47,15 @@ pub fn has_activity(package: &Package, now: i64) -> bool {
     edition_at(package, now, true).is_some()
 }
 
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: "act19side_",
-    zone_prefixes: [RERUN, ORIGINAL],
-    retro: Archive::ListedStage(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
-    entered,
+crate::activities::shared::sidestory::story_stages! {
+    "act19side_", [RERUN, ORIGINAL], Archive::ListedStage(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
+    entered: entered,
     allowed: |state, stage, archived| {
         (!archived || retro::block_open(state, RETRO)) && hidden::unlocked(state, stage)
     },
-};
+    favor: FAVOR,
+}
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
     STAGES.open(package, stage, now)
@@ -128,23 +123,14 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResu
     Ok(())
 }
 
-pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &str) -> bool {
-    side_battle::stage_favor_bonus(&FAVOR, char_id, || {
-        stage_belongs(stage) && edition_at(package, now, false).is_some()
-    })
-}
-
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let id = match reward.id.as_str() {
-        ORIGINAL_COIN => ORIGINAL,
-        RERUN_COIN => RERUN,
-        _ => return Ok(false),
-    };
-    let shop = format!("shop_{id}");
-    let coin = ShopCoin::new(&shop, ["activity", TYPE, id, "coin"]).balance(state);
-    let next = coin.checked_add(reward.count).or_internal("神秘试剂数量溢出")?;
-    write_coin(state, id, &shop, next)?;
-    Ok(true)
+crate::activities::shared::currency::edition_shops! {
+    grant_currency;
+    [(ORIGINAL, "shop_act19side", ORIGINAL_COIN), (RERUN, "shop_act19sre", RERUN_COIN)]
+    => |state, id, shop, _item, gain| {
+        let coin = ShopCoin::new(shop, ["activity", TYPE, id, "coin"]).balance(state);
+        let next = coin.checked_add(gain).or_internal("神秘试剂数量溢出")?;
+        write_coin(state, id, shop, next)
+    }
 }
 
 fn write_coin(state: &mut PlayerState, activity: &str, shop: &str, count: i64) -> RuleResult {
@@ -158,22 +144,15 @@ fn write_coin(state: &mut PlayerState, activity: &str, shop: &str, count: i64) -
 
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
+    drops: &mut Drops,
 ) {
-    let suffix = some_or!(stage.stage_id.strip_prefix("act19side_"), return);
-    side_battle::clear_currency(first, normal, |id| {
-        matches!(id, ORIGINAL_COIN | RERUN_COIN)
-    });
-    let edition = some_or!(edition_at(package, started_at, false), return);
-    let coin = if edition == ORIGINAL {
-        ORIGINAL_COIN
-    } else {
-        RERUN_COIN
-    };
+    let Some((suffix, edition, coin)) = drops.edition_currency(
+        &stage.stage_id, STAGES.prefix, CURRENCIES, || (STAGES.active_id)(package, started_at),
+    ) else { return };
     if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
-        first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+        drops.first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
     }
     if suffix.len() == 2 {
-        normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
+        drops.normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
     }
 }

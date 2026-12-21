@@ -334,16 +334,13 @@ pub(crate) fn agenda_spent(state: &mut PlayerState, id: &str) -> i64 {
     state.get_i64_or_zero(&["dnExt", EXT, id, "agendaSpent"])
 }
 
-pub(crate) fn grant_activity_item(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let id = match reward.id.as_str() {
-        "act13side_token_model" => ORIGINAL,
-        "act13side_token_model_rep_1" => RERUN,
-        _ => return Ok(false),
-    };
-    let shop = format!("shop_{id}");
-    ShopCoin::new(&shop, ["activity", TYPE, id, "token"])
-        .credit_mirrors(state, reward.count)?;
-    Ok(true)
+crate::activities::shared::currency::edition_shops! {
+    grant_activity_item;
+    [
+        (ORIGINAL, "shop_act13side", "act13side_token_model"),
+        (RERUN, "shop_act13sre", "act13side_token_model_rep_1"),
+    ]
+    => |state, id, shop, _item, gain| ShopCoin::new(shop, ["activity", TYPE, id, "token"]).credit_mirrors(state, gain)
 }
 
 pub(crate) fn prestige_count(

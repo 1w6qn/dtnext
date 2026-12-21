@@ -17,6 +17,24 @@ pub(crate) struct EffectContext<'a> {
     pub round: u8,
 }
 
+impl<'a> EffectContext<'a> {
+    pub(in crate::multiplayer::autochess) fn mode(&self) -> &'a Value {
+        &self.season["modeDataDict"][self.mode_id]
+    }
+
+    pub(super) fn tier_rewards(&self, economy: &Economy, tier: i32) -> RuleResult<Vec<ShopGood>> {
+        let mut pool = economy.reward_candidates(self, tier)?;
+        pool.retain(|good| character_tier(self.season, &good.chess_id).ok() == Some(tier));
+        Ok(pool)
+    }
+
+    pub(super) fn bond_rewards(&self, economy: &Economy, tier: i32, bond: &str) -> RuleResult<Vec<ShopGood>> {
+        let mut pool = economy.reward_candidates(self, tier)?;
+        pool.retain(|good| economy.intrinsic.has_bond(self.season, &good.chess_id, bond));
+        Ok(pool)
+    }
+}
+
 impl EffectState {
     fn directive_buffs<'a>(&self, context: &EffectContext<'a>) -> impl Iterator<Item = super::Buff<'a>> {
         band_buffs(context.season, self.directive_band(context.season, context.band_id))
@@ -84,12 +102,7 @@ impl EffectState {
             effects.after_strategy_upgrade(context, &mut next)?;
         }
         if action == "shopRefresh" {
-            effects.after_shop_refresh(
-                context.season,
-                context.band_id,
-                context.round,
-                &mut next,
-            )?;
+            effects.after_shop_refresh(context.season, context.band_id, context.round, &mut next)?;
             effects.after_strategy_refresh(context, &mut next)?;
         }
         if let Some(purchased) = &purchased {
@@ -105,24 +118,29 @@ impl EffectState {
                 garrison::on_sale(context, unit, &mut next, &mut effects)?;
             }
         }
-        effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.settle_shop_bonds(context, &mut next)?;
-        *economy = next;
-        *self = effects;
+        self.commit_shop(context, economy, effects, next, true)?;
         Ok(merge)
     }
 
-    pub(super) fn resolve_reserve_rewards(
+    pub(super) fn commit_shop(
         &mut self,
         context: &EffectContext<'_>,
-        before: &Economy,
-        after: &mut Economy,
+        economy: &mut Economy,
+        mut effects: Self,
+        mut next: Economy,
+        resolve_reserves: bool,
     ) -> RuleResult {
-        self.retry_reward_characters(context, after)?;
-        self.retain_character_targets(after);
-        self.on_new_characters(context, before, after)?;
-        self.retry_reward_equipment(context.season, after)?;
-        after.refresh_item_bonds(context)
+        if resolve_reserves {
+            effects.retry_reward_characters(context, &mut next)?;
+            effects.retain_character_targets(&next);
+            effects.on_new_characters(context, economy, &mut next)?;
+            effects.retry_reward_equipment(context.season, &mut next)?;
+            next.refresh_item_bonds(context)?;
+        }
+        effects.settle_shop_bonds(context, &mut next)?;
+        *economy = next;
+        *self = effects;
+        Ok(())
     }
 
     pub(crate) fn settle_shop_bonds(
@@ -178,13 +196,7 @@ impl EffectState {
                         if !economy.intrinsic.has_bond(season, &good.chess_id, buff.text("bond")?) {
                             continue;
                         }
-                        let mut thresholds = 0_i32;
-                        for layer in buff.text("layer_list")?.split(',') {
-                            let required = layer
-                                .parse::<i32>()
-                                .map_err(|_| buff.invalid_parameter("layer_list"))?;
-                            thresholds += i32::from(*peak >= required);
-                        }
+                        let thresholds = buff.matching_numbers("layer_list", |layer| *peak >= layer)?;
                         price = price
                             .saturating_sub(thresholds.saturating_mul(buff.number("discount")?));
                     }
@@ -279,16 +291,9 @@ impl EffectState {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "shop_up_bond_refresh_once")
         {
-            let mut matched = false;
-            for level in buff.text("lvlist")?.split(',') {
-                matched |= level
-                    .parse::<i32>()
-                    .map_err(|_| buff.invalid_parameter("lvlist"))?
-                    == economy.shop_level;
-            }
-            if matched {
+            if buff.matching_numbers("lvlist", |level| level == economy.shop_level)? > 0 {
                 let bond = buff.text("bond")?;
-                economy.grant_preferential_refresh(&context.season["modeDataDict"][context.mode_id], bond)?;
+                economy.grant_preferential_refresh(context.mode(), bond)?;
             }
         }
         Ok(())
@@ -372,11 +377,7 @@ impl EffectState {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.grant_faction_recruits(context, &mut next, bond, count)?;
-        effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.settle_shop_bonds(context, &mut next)?;
-        *economy = next;
-        *self = effects;
-        Ok(())
+        self.commit_shop(context, economy, effects, next, true)
     }
 
     fn grant_faction_recruits(
@@ -386,8 +387,7 @@ impl EffectState {
         bond: &str,
         count: i32,
     ) -> RuleResult {
-        let mut pool = economy.reward_candidates(context, economy.shop_level)?;
-        pool.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
+        let pool = context.bond_rewards(economy, economy.shop_level, bond)?;
         self.grant_random_recruits(context, economy, &pool, count)
     }
 
@@ -527,10 +527,7 @@ impl EffectState {
         tier: i32,
         source: i32,
     ) -> RuleResult {
-        let mut pool = economy.reward_candidates(context, tier)?;
-        pool.retain(|option| {
-            character_tier(context.season, &option.chess_id).ok() == Some(tier)
-        });
+        let pool = context.tier_rewards(economy, tier)?;
         let mut rng = self.reward_rng(context.round, source);
         let offers = sample_special_offers(pool, 3, |remaining| Some(rng.gen_range(0..remaining.len())));
         economy.enqueue_special_goods(offers);
@@ -547,11 +544,7 @@ impl EffectState {
         if !next.try_grant_character(context, chess_id)? {
             return Ok(false);
         }
-        let mut effects = self.clone();
-        effects.resolve_reserve_rewards(context, economy, &mut next)?;
-        effects.settle_shop_bonds(context, &mut next)?;
-        *economy = next;
-        *self = effects;
+        self.commit_shop(context, economy, self.clone(), next, true)?;
         Ok(true)
     }
 
@@ -751,11 +744,8 @@ impl EffectState {
                 }
                 let bond = target_bonds.next().or_bad_request("卫戍协议目标干员没有第一盟约")?;
                 let target_normal = normal_id(context.season, &target_chess);
-                let mut pool = economy.reward_candidates(context, economy.shop_level)?;
-                pool.retain(|good| {
-                    normal_id(context.season, &good.chess_id) != target_normal
-                        && economy.intrinsic.has_bond(context.season, &good.chess_id, bond)
-                });
+                let mut pool = context.bond_rewards(economy, economy.shop_level, bond)?;
+                pool.retain(|good| normal_id(context.season, &good.chess_id) != target_normal);
                 RuleError::reject_if(pool.is_empty(), "卫戍协议没有符合条件的寻呼干员")?;
 
                 let offers = sample_special_offers(pool, option_count, |remaining| economy.sample(remaining.len()));
@@ -781,15 +771,14 @@ impl EffectState {
             }
             "equip_tier_recr_gift" => {
                 // Only the room may authorize a verified multiplayer recipient.
-                let mode = &context.season["modeDataDict"][context.mode_id]["modeType"];
+                let mode = &context.mode()["modeType"];
                 RuleError::reject_if((*mode == "MULTI" || *mode == 2) && !team_beacon, "同盟模拟的信标需要可接收此干员的队友")?;
                 let normal = normal_id(context.season, &target_chess);
                 RuleError::reject_if(!context.season["diyChessDict"][normal].is_null(), "信标不能用于自编干员")?;
                 let tier = character_tier(context.season, normal)?;
                 let count = special_count(&effect, "refresh_cnt")?;
                 let choices = special_count(&effect, "choice_cnt")?;
-                let mut pool = economy.reward_candidates(context, tier)?;
-                pool.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
+                let pool = context.tier_rewards(economy, tier)?;
                 RuleError::reject_if(pool.len() < usize::from(count) || choices > count, "卫戍协议信标的同阶干员不足")?;
                 let offers = sample_special_offers(pool, count, |remaining| economy.sample(remaining.len()));
                 economy.sacrifice_character(context, target_inst)?;
@@ -799,9 +788,7 @@ impl EffectState {
                 economy.promote_character(context, target_inst)?;
             }
             "use_equip_bond_layer" => {
-                economy.grant_bond_layers(
-                    context.data, context.season, context.mode_id, target_bonds, effect.number("layer")?,
-                )?;
+                economy.grant_bond_layers(context, target_bonds, effect.number("layer")?)?;
             }
             _ => unreachable!("matched consumable effect"),
         }

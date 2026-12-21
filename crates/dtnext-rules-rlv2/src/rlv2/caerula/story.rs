@@ -436,9 +436,7 @@ pub(crate) fn record_clear(
             let band = detail.dict_record("BandRef", band)
                 .and_then(|row| row.nonempty_str("NormalBandId"))
                 .unwrap_or(band);
-            common::increment(&mut outer["record"]["bandCnt"][band][ending], 1);
-            let best = &mut outer["record"]["bandGrade"][band][ending];
-            *best = json!(best.as_i64().unwrap_or(grade).max(grade));
+            common::record_band(outer, band, ending, grade, grade);
         }
     }
     let books = some_or!(super::archive::archive_rows(detail, "Endbook"), return Ok(()));

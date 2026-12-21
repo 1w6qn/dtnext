@@ -422,9 +422,7 @@ pub(crate) fn settle(
     if success && !ending.is_empty() {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
             let grade = brief["modeGrade"].i64_or_zero();
-            increment(&mut outer["record"]["bandCnt"][band][ending], 1);
-            let best = &mut outer["record"]["bandGrade"][band][ending];
-            *best = json!(best.as_i64().unwrap_or(0).max(grade));
+            common::record_band(outer, band, ending, grade, 0);
         }
         ext_set(state, &["rlv2", "progress", THEME, "lastClear"], json!(now))?;
         let hp = brief["endProperty"]["hp"].i64_or_zero();

@@ -58,7 +58,7 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
     construct::refresh_alchemy(ctx);
 }
 
-pub(super) fn upgrade(ctx: &mut Context<'_>) -> Result<Value> {
+pub(in super::super) fn upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     ensure!(
         ctx.save["status"]["isRift"].as_bool() != Some(true),
         "cannot upgrade the main sandbox V2 base in a rift"
@@ -159,7 +159,7 @@ fn set_trap_limits(ctx: &mut Context<'_>, level: i64) {
     }
 }
 
-pub(super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn unlock_tech(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let id = string(req, "techId")?;
     let row = &ctx.data["developmentData"][id];
     ensure!(row.is_object(), "unknown sandbox V2 technology");
@@ -268,7 +268,7 @@ fn starts_supply_week(ctx: &Context<'_>) -> bool {
         && (day - 1) % period == 0
 }
 
-pub(super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let list = req["charList"]
         .as_array()
         .context("missing sandbox V2 logistics roster")?;
@@ -306,7 +306,7 @@ pub(super) fn set_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-pub(super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn remove_supply(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let id = req["charInstId"].as_i64().filter(|id| *id > 0)
         .context("invalid sandbox V2 logistics operator")?;
     array_mut(&mut ctx.save["supply"]["char"]).retain(|char| char.as_i64() != Some(id));

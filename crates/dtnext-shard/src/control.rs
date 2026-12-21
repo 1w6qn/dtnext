@@ -1,5 +1,9 @@
 use crate::*;
-use dtnext_ops::control::{PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, ShardStat};
+use dtnext_ops::{backup, building, building_room, earned_progress, gold, mail, squad, stronghold};
+use dtnext_ops::control::{
+    PartitionRead, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportMode, ShardStat,
+};
+use std::time::Instant;
 
 const MAX_CONTROL_TOKEN_CHARS: usize = 64;
 const MAX_RAW_PARTITION_BYTES: usize = 1024 * 1024;
@@ -14,106 +18,109 @@ pub(super) fn validate_control_token(value: &str, what: &str) -> std::result::Re
     Ok(())
 }
 
+macro_rules! control_requests {
+    ($(
+        $(#[$doc:meta])* $delivery:ident $variant:ident {
+            $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)?
+        } -> $result:ty => $handler:ident($($arg:expr),* $(,)?);
+    )+) => {
+        /// 管理线程通过独立的有界队列交给所属分片执行，不持有玩家状态。
+        pub enum ControlRequest {
+            $($(#[$doc])* $variant {
+                $($(#[$attr])* $field: $ty,)*
+                reply: oneshot::Sender<$result>,
+            },)+
+        }
+
+        impl ShardWorker {
+            pub(super) fn handle_control(&mut self, req: ControlRequest) {
+                match req {
+                    $(ControlRequest::$variant { $($field,)* reply } => {
+                        if control_requests!(@execute $delivery, reply) {
+                            let _ = reply.send(self.$handler($($arg),*));
+                        }
+                    })+
+                }
+            }
+        }
+    };
+    (@execute always, $reply:ident) => { true };
+    (@execute connected, $reply:ident) => { !$reply.is_closed() };
+}
+
+control_requests! {
+    always Stats {} -> ControlResult<ShardStat> => control_stats();
+    /// 仅列出驻留内存的玩家，不物化新玩家。
+    always ListPlayers { prefix: String, limit: usize } -> PlayerList
+        => control_list_players(&prefix, limit);
+    always PlayerMeta { uid: String } -> ControlResult<Option<PlayerMeta>>
+        => control_player_meta(&uid);
+    always ReadPartition {
+        uid: String, key: String,
+        /// Only supplied for business-time player projections by the authenticated read handler.
+        now: Option<i64>, trace: Option<(String, Instant)>,
+    } -> ControlResult<PartitionRead> => control_partition(&uid, &key, now, trace);
+    connected StrongholdAdmin { now: i64, command: stronghold::Command } -> stronghold::Result
+        => control_stronghold_admin(command, now);
+    connected StrongholdSave {
+        uid: String, now: i64, phase_now: i64, edit: Option<stronghold::SaveEdit>, request_id: String,
+    } -> stronghold::SaveResult => control_stronghold_save(&uid, now, phase_now, edit, &request_id);
+    connected OperatorGold { uid: String, edit: gold::GoldEdit, request_id: String }
+        -> gold::GoldResult => control_operator_gold(&uid, edit, &request_id);
+    always ReadReplay { uid: String, stage_id: String } -> ControlResult<Option<String>>
+        => control_read_replay(&uid, &stage_id);
+    always EditSquad { uid: String, now: i64, squad_id: i64, edit: squad::EditSquad }
+        -> squad::EditResult => control_edit_squad(&uid, now, squad_id, edit);
+    connected EarnedProgress { uid: String, now: i64, input: Option<earned_progress::Claim> }
+        -> earned_progress::Result => control_earned_progress(&uid, now, input);
+    connected EditBuildingRoom { uid: String, now: i64, edit: building_room::EditRoom }
+        -> building_room::EditResult => control_edit_building_room(&uid, now, edit);
+    connected BuildingFastForward { uid: String, now: i64, edit: building::FastForward }
+        -> building::FastForwardResult => control_building_fast_forward(&uid, now, edit);
+    connected OperatorBackup {
+        uid: String, now: i64, operation: backup::BackupOperation, request_id: String,
+    } -> backup::BackupResult => control_operator_backup(&uid, now, operation, &request_id);
+    connected OperatorMail {
+        uid: String, now: i64, operation: mail::MailOperation, request_id: String,
+    } -> mail::MailResult => control_operator_mail(&uid, now, operation, &request_id);
+    connected ImportSave { uid: String, body: Bytes, mode: SaveImportMode }
+        -> std::result::Result<SaveImport, SaveImportError> => control_import_save(&uid, &body, mode);
+    connected PreparePlayerTemplate { uid: String, template: dtnext_rules::SaveTemplate, now: i64 }
+        -> anyhow::Result<bool> => control_prepare_player_template(&uid, template, now);
+    connected ClaimEarnedRecordRestoration { uid: String, now: i64 }
+        -> anyhow::Result<usize> => control_claim_earned_record_restoration(&uid, now);
+}
+
 impl ShardWorker {
-    pub(super) fn handle_control(&mut self, req: ControlRequest) {
-        match req {
-            ControlRequest::Stats { reply } => {
-                let _ = reply.send(self.control_stats());
-            }
-            ControlRequest::ListPlayers { prefix, limit, reply } => {
-                let _ = reply.send(self.control_list_players(&prefix, limit));
-            }
-            ControlRequest::PlayerMeta { uid, reply } => {
-                let _ = reply.send(self.control_player_meta(&uid));
-            }
-            ControlRequest::ReadPartition { uid, key, now, trace, reply } => {
-                let response = if let Some((id, enqueued_at)) = trace {
-                    let started = std::time::Instant::now();
-                    let mut timing = PartitionTiming {
-                        id,
-                        queue_us: read_timing::micros(started.duration_since(enqueued_at)),
-                        ..Default::default()
-                    };
-                    let result = self.control_read_partition(&uid, &key, now, Some(&mut timing));
-                    timing.shard_us = read_timing::micros(started.elapsed());
-                    // Failed or timed-out requests need correlation too, without emitting either
-                    // the player key or the error text (which can include player data).
-                    tracing::debug!(
-                        trace_id = %timing.id, queue_us = timing.queue_us, shard_us = timing.shard_us,
-                        database = ?timing.database, rules = ?timing.rules,
-                        ok = result.is_ok(), "desktop save partition"
-                    );
-                    result.map(|bytes| PartitionRead { bytes, timing: Some(timing) })
-                } else {
-                    self.control_read_partition(&uid, &key, now, None)
-                        .map(|bytes| PartitionRead { bytes, timing: None })
-                };
-                let _ = reply.send(response);
-            }
-            ControlRequest::StrongholdAdmin { now, command, reply } => {
-                if !reply.is_closed() {
-                    let result = self.resources.autochess_rooms.as_ref()
-                        .ok_or(dtnext_ops::stronghold::Error::Unavailable)
-                        .and_then(|rooms| rooms.admin(command, now));
-                    let _ = reply.send(result);
-                }
-            }
-            ControlRequest::StrongholdSave { uid, now, phase_now, edit, request_id, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_stronghold_save(&uid, now, phase_now, edit, &request_id));
-                }
-            }
-            ControlRequest::OperatorGold { uid, edit, request_id, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_operator_gold(&uid, edit, &request_id));
-                }
-            }
-            ControlRequest::ReadReplay { uid, stage_id, reply } => {
-                let _ = reply.send(self.control_read_replay(&uid, &stage_id));
-            }
-            ControlRequest::EditSquad { uid, now, squad_id, edit, reply } => {
-                let _ = reply.send(self.control_edit_squad(&uid, now, squad_id, edit));
-            }
-            ControlRequest::EarnedProgress { uid, now, input, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_earned_progress(&uid, now, input));
-                }
-            }
-            ControlRequest::EditBuildingRoom { uid, now, edit, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_edit_building_room(&uid, now, edit));
-                }
-            }
-            ControlRequest::BuildingFastForward { uid, now, edit, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_building_fast_forward(&uid, now, edit));
-                }
-            }
-            ControlRequest::OperatorBackup { uid, now, operation, request_id, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_operator_backup(&uid, now, operation, &request_id));
-                }
-            }
-            ControlRequest::OperatorMail { uid, now, operation, request_id, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_operator_mail(&uid, now, operation, &request_id));
-                }
-            }
-            ControlRequest::ImportSave { uid, body, mode, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_import_save(&uid, &body, mode));
-                }
-            }
-            ControlRequest::ClaimEarnedRecordRestoration { uid, now, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_claim_earned_record_restoration(&uid, now));
-                }
-            }
-            ControlRequest::PreparePlayerTemplate { uid, template, now, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.control_prepare_player_template(&uid, template, now));
-                }
-            }
+    fn control_stronghold_admin(&self, command: stronghold::Command, now: i64) -> stronghold::Result {
+        self.resources.autochess_rooms.as_ref()
+            .ok_or(stronghold::Error::Unavailable)
+            .and_then(|rooms| rooms.admin(command, now))
+    }
+
+    fn control_partition(
+        &mut self, uid: &str, key: &str, now: Option<i64>, trace: Option<(String, Instant)>,
+    ) -> ControlResult<PartitionRead> {
+        if let Some((id, enqueued_at)) = trace {
+            let started = Instant::now();
+            let mut timing = PartitionTiming {
+                id,
+                queue_us: read_timing::micros(started.duration_since(enqueued_at)),
+                ..Default::default()
+            };
+            let result = self.control_read_partition(uid, key, now, Some(&mut timing));
+            timing.shard_us = read_timing::micros(started.elapsed());
+            // Failed or timed-out requests need correlation too, without emitting either
+            // the player key or the error text (which can include player data).
+            tracing::debug!(
+                trace_id = %timing.id, queue_us = timing.queue_us, shard_us = timing.shard_us,
+                database = ?timing.database, rules = ?timing.rules,
+                ok = result.is_ok(), "desktop save partition"
+            );
+            result.map(|bytes| PartitionRead { bytes, timing: Some(timing) })
+        } else {
+            self.control_read_partition(uid, key, now, None)
+                .map(|bytes| PartitionRead { bytes, timing: None })
         }
     }
 

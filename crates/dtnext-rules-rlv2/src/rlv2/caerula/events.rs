@@ -326,16 +326,7 @@ pub(in crate::rlv2) fn confirm_return(
         }
     }
     for reward in returns["rewards"].array_items() {
-        grant_reward_item(
-            &mut candidate,
-            pkg,
-            THEME,
-            &detail,
-            &mut player,
-            &mut current,
-            reward,
-            now,
-        )?;
+        RunRewards::new(pkg, THEME, &detail, now).item(&mut candidate, &mut player, &mut current, reward)?;
     }
     if let Some(details) = current["troop"]["expeditionDetails"].as_object_mut() {
         details.remove(id);

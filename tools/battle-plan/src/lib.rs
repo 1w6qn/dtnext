@@ -47,14 +47,13 @@ impl Catalog {
         let stage = Stage::load_variant(self, entry, b, variant)?;
         Ok(Arc::new(Prepared::new(stage, b)?))
     }
+    fn plan_stage(&self, plan: &Plan, b: &Budget) -> Result<Stage> {
+        let entry = self.stage(&plan.identity.stage)?;
+        Stage::load_variant(self, entry, b, plan.identity.variant)
+    }
     /// Replay on the original stage variant and compare the complete outcome.
     pub fn verify(&self, plan: &Plan, b: &Budget) -> Result<Stage> {
-        let stage = Stage::load_variant(
-            self,
-            self.stage(&plan.identity.stage)?,
-            b,
-            plan.identity.variant,
-        )?;
+        let stage = self.plan_stage(plan, b)?;
         plan.check(&stage, b)?;
         Ok(stage)
     }

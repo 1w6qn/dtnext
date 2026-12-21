@@ -41,6 +41,13 @@ pub(super) struct RelicBuff {
 }
 
 impl RelicBuff {
+    pub(super) fn into_rune(self) -> Value {
+        let blackboard: Vec<_> = self.entries.into_iter().map(|(key, value, text)| {
+            json!({"key":key,"value":value.unwrap_or_default(),"valueStr":text})
+        }).collect();
+        json!({"key":self.key,"blackboard":blackboard})
+    }
+
     pub(super) fn num(&self, key: &str) -> Option<f64> {
         self.entries
             .iter()
@@ -95,6 +102,25 @@ pub(super) fn find_relic<'a>(pkg: &'a Package, theme: &str, relic_id: &str) -> O
         }
     }
     None
+}
+
+pub(super) fn inventory_buffs<'a>(
+    pkg: &'a Package, current: &'a Value, theme: &'a str, include_used: bool,
+) -> impl Iterator<Item = RelicBuff> + 'a {
+    current["inventory"]["relic"].object_values()
+        .filter(move |item| include_used || item["used"].as_bool() != Some(true))
+        .filter_map(|item| relic_buffs(pkg, theme, item["id"].as_str()?))
+        .flatten()
+}
+
+pub(super) fn slot_effects(
+    pkg: &Package, current: &Value, theme: &str, keys: &[&str],
+) -> Vec<(String, RelicBuff)> {
+    active_relic_buffs(pkg, current, theme).flat_map(|(slot, buffs)| {
+        buffs.into_iter()
+            .filter(|buff| keys.contains(&buff.key.as_str()))
+            .map(move |buff| (slot.clone(), buff))
+    }).collect()
 }
 
 pub(super) fn active_relic_buffs<'a>(

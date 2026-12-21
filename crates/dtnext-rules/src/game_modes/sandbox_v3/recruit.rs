@@ -8,7 +8,7 @@ use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
 use serde_json::{json, Map, Value};
 
 use super::{
-    add_unique, flag, list, number, roll, run_item, seed, stage, string, Action, Context, INIT_GAP,
+    add_unique, flag, list, number, roll, run_item, seed, stage, string, Context, INIT_GAP,
     NORM_GAP,
 };
 
@@ -25,23 +25,9 @@ const RESERVE_OPERATORS: &[&str] = &[
     "char_514_rdfend",
 ];
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
-    if matches!(action, Action::GetDailyRecruitList | Action::DailyRecruit) {
-        ensure!(
-            ctx.save["current"]["state"].as_i64() == Some(NORM_GAP),
-            "当前不可进行跨天招募"
-        );
-    }
-    match action {
-        Action::InitRecruit => initial(ctx, req)?,
-        Action::GetDailyRecruitList => {
-            let refresh = req["refresh"].as_bool().context("缺少招募刷新标记")?;
-            return daily_list(ctx, refresh);
-        }
-        Action::DailyRecruit => daily(ctx, req)?,
-        _ => unreachable!("非重启锚点招募命令"),
-    }
-    Ok(json!({}))
+pub(super) fn require_daily(ctx: &Context<'_>) -> Result<()> {
+    ensure!(ctx.save["current"]["state"].as_i64() == Some(NORM_GAP), "当前不可进行跨天招募");
+    Ok(())
 }
 
 fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -171,7 +157,7 @@ fn total_limit(troop: &Value) -> usize {
         .min(STANDARD_SQUAD_SLOTS)
 }
 
-fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn initial(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     ensure!(
         ctx.save["current"]["state"].as_i64() == Some(INIT_GAP),
         "当前不可进行初始招募"
@@ -311,7 +297,7 @@ fn add_band_rookies(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn daily_list(ctx: &mut Context<'_>, refresh: bool) -> Result<Value> {
+pub(super) fn daily_list(ctx: &mut Context<'_>, refresh: bool) -> Result<Value> {
     let cache = &ctx.private["dailyRecruit"];
     let day = number(&ctx.save["current"]["game"]["day"]);
     let runs = if cache["day"] == day {
@@ -420,7 +406,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
     Ok(json!({"subProfessionList": choices, "tempCharList": temp, "rookieCharList": rookies}))
 }
 
-fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
+pub(super) fn daily(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
     let troop = &ctx.save["current"]["troop"];
     ensure!(
         list(&troop["slots"]).len() < total_limit(troop),

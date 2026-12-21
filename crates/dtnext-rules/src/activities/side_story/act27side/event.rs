@@ -1,7 +1,7 @@
 use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
-use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 
 pub(crate) use super::content::edition;
@@ -24,15 +24,9 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
     super::passed(state, super::MAIN_ENTRY)
 }
 
-pub fn stage_belongs(stage: &str) -> bool {
-    STAGES.belongs(stage)
-}
-
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: "act27side_",
-    zone_prefixes: [RERUN, ORIGINAL],
-    retro: Archive::ListedStage(RETRO),
-    active_id: |pkg, now| edition(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    "act27side_", [RERUN, ORIGINAL], Archive::ListedStage(RETRO);
+    active: |pkg, now| edition(pkg, now, false),
     entered: |_| true,
     allowed: |state, _, archived| {
         if archived {
@@ -41,7 +35,7 @@ pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
             entered(state)
         }
     },
-};
+}
 
 pub(crate) fn apply_original_challenge(
     package: &Package,
@@ -58,22 +52,14 @@ pub(crate) fn apply_original_challenge(
     }
 }
 
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let (id, shop) = match reward.id.as_str() {
-        ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
-        RERUN_COIN => (RERUN, RERUN_SHOP),
-        _ => return Ok(false),
-    };
-    credit_shop_coin(state, TYPE, id, shop, reward.count)?;
-    Ok(true)
+crate::activities::shared::currency::edition_shops! {
+    grant_currency;
+    [(ORIGINAL, ORIGINAL_SHOP, ORIGINAL_COIN), (RERUN, RERUN_SHOP, RERUN_COIN)]
+    => |state, edition, shop, _item, gain| credit_shop_coin(state, TYPE, edition, shop, gain)
 }
 
 pub(super) fn sync_currency(state: &mut PlayerState, id: &str) -> RuleResult {
-    let shop = if id == ORIGINAL {
-        ORIGINAL_SHOP
-    } else {
-        RERUN_SHOP
-    };
+    let shop = if id == ORIGINAL { ORIGINAL_SHOP } else { RERUN_SHOP };
     credit_shop_coin(state, TYPE, id, shop, 0)
 }
 
@@ -89,8 +75,8 @@ pub(crate) fn adjust_drops(
     DropRound { package, started_at: started, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, coin)) = drops.edition_currency(
-        &stage.stage_id, "act27side_", [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, _, coin)) = drops.edition_currency(
+        &stage.stage_id, "act27side_", CURRENCIES,
         || edition(package, started, false),
     ) else { return };
     if rank != COMPLETE_STATE {

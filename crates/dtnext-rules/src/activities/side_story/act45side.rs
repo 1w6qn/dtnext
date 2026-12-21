@@ -240,20 +240,15 @@ pub fn apply(
     Ok(rewards)
 }
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
-    Drops { first, normal: regular, .. }: &mut Drops,
-) {
-    let suffix = some_or!(stage.stage_id.strip_prefix("act45side_"), return);
-    side_battle::clear_currency(first, regular, |id| id == COIN);
-    if !stage_open(package, &stage.stage_id, started_at) {
-        return;
-    }
-    let Some(first_count) = side_battle::first_clear_8(suffix) else { return };
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
+    let Some((suffix, first_count)) = drops.fixed_currency(
+        round, "act45side_", COIN, stage_open, side_battle::first_clear_8,
+    ) else { return };
+    let DropRound { stage, rank, .. } = round;
     if rank == COMPLETE_STATE {
-        first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
+        drops.first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     }
     if suffix.len() == 2 && rank >= 2 {
-        regular.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
+        drops.normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
     }
 }

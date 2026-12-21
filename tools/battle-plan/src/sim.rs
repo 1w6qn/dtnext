@@ -295,34 +295,39 @@ impl Plan {
         World::observe(s, &next, b)?;
         Ok(next)
     }
-    pub fn check(&self, s: &Stage, b: &Budget) -> Result<()> {
-        ensure!(self.identity == s.identity, "plan_identity_mismatch");
-        ensure!(
-            self.fingerprint == self.digest()?,
-            "plan_fingerprint_mismatch"
-        );
-        let w = World::observe(s, &self.observation, b)?;
-        self.check_suffix(s, w, b)
+    pub(crate) fn replay_perfect(
+        self,
+        s: &Stage,
+        mut world: World,
+        b: &Budget,
+    ) -> Result<Option<Self>> {
+        let Ok(outcome) = world.replay(s, &self.actions, &self.skills, b) else {
+            return Ok(None);
+        };
+        if outcome.end != End::Perfect {
+            return Ok(None);
+        }
+        Self::create(s, &self.observation, self.actions, self.skills, outcome).map(Some)
     }
-    /// The job supplies a validated prefix. Its proposed suffix still needs strict replay.
-    pub(crate) fn check_job(
+    pub fn check(&self, s: &Stage, b: &Budget) -> Result<()> {
+        self.check_from(s, None, b)
+    }
+    /// A job may reuse its validated prefix. Always replay the entire proposed suffix.
+    pub(crate) fn check_from(
         &self,
         s: &Stage,
-        obs: &Observation,
-        world: &World,
+        prefix: Option<(&Observation, &World)>,
         b: &Budget,
     ) -> Result<()> {
         ensure!(
-            &self.observation == obs && self.identity == s.identity,
+            prefix.is_none_or(|(obs, _)| &self.observation == obs) && self.identity == s.identity,
             "plan_identity_mismatch"
         );
-        ensure!(
-            self.fingerprint == self.digest()?,
-            "plan_fingerprint_mismatch"
-        );
-        self.check_suffix(s, world.clone(), b)
-    }
-    fn check_suffix(&self, s: &Stage, mut w: World, b: &Budget) -> Result<()> {
+        ensure!(self.fingerprint == self.digest()?, "plan_fingerprint_mismatch");
+        let mut w = match prefix {
+            Some((_, world)) => world.clone(),
+            None => World::observe(s, &self.observation, b)?,
+        };
         let outcome = w.replay(s, &self.actions, &self.skills, b)?;
         ensure!(self.outcome == outcome, "replay_outcome_mismatch");
         Ok(())

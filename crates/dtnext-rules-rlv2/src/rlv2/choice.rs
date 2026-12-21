@@ -583,7 +583,7 @@ fn grant_choice_item(
             item["count"] = json!(super::sami_totem::scale_node_reward(pkg, node, id, count));
         }
     }
-    let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
+    let pushes = RunRewards::new(pkg, theme, detail, now).item(state, player, current, &item)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
     items.push(json!({
         "id": item.get("id").cloned().unwrap_or(Value::Null),

@@ -244,79 +244,41 @@ fn game_settle_inner(
     let mut final_points = bp_to;
     let mut mission_samples = 0;
     let mut relic_samples = 0;
-    let mut month_team = None;
-    let mut sami_challenge = None;
-    if theme == "rogue_3" {
-        if mode == "MONTH_TEAM" {
-            month_team = crate::rlv2::sami::modes::settle_month_team(
-                state, pkg, &mut outer, &current, bp_from, bp_cap.unwrap_or(i64::MAX), now,
-            )?;
-            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
-                .and_then(Value::as_i64).unwrap_or(bp_from);
-        } else if mode == "CHALLENGE" {
-            sami_challenge = crate::rlv2::sami::modes::settle_challenge(state, pkg, &mut outer, &current, now)?;
-        }
-    }
-    let mut phantom_challenge = None;
-    if theme == "rogue_1" {
-        let predefined = crate::rlv2::phantom::opening::settle_predefined(
-            state, pkg, &current, &mut outer, now,
-        )?;
-        if mode == "MONTH_TEAM" {
-            month_team = predefined;
-            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
-                .and_then(Value::as_i64).unwrap_or(bp_from);
-        } else if mode == "CHALLENGE" {
-            phantom_challenge = predefined;
-        }
-    }
-    let mut sarkaz_challenge = None;
-    let mut caerula_challenge = None;
-    let mut jiyuan_challenge = None;
-    if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
+    let cap = bp_cap.unwrap_or(i64::MAX);
+    if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let start = current["game"]["start"].as_i64().unwrap_or(now);
-        let cap = bp_cap.unwrap_or(i64::MAX);
-        if mode == "NORMAL" {
-            mission_samples = crate::rlv2::monthly::settle_missions(
-                state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(bp_to).max(0),
-            )?;
-            final_points = bp_to.saturating_add(mission_samples);
-        } else if mode == "MONTH_TEAM" {
-            let id = current["game"]["predefined"].str_or_empty();
-            month_team = crate::rlv2::monthly::settle_practitioner(state, pkg, now, start, &theme, id, &mut outer, bp_from, cap)?;
-            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to")).and_then(Value::as_i64).unwrap_or(bp_from);
-        } else if theme == "rogue_4" && mode == "CHALLENGE" {
-            sarkaz_challenge = Some(crate::rlv2::sarkaz::progress::settle_challenge(
-                state, pkg, &current, &mut outer, &brief, &record, success == 1, now,
-            )?);
-        } else if theme == "rogue_5" && mode == "CHALLENGE" {
-            jiyuan_challenge = crate::rlv2::jiyuan::progress::settle_challenge(
-                state, pkg, &current, &mut outer, now,
-            )?;
-        }
-    }
-    if theme == "rogue_6" {
-        crate::rlv2::blackstream::relic_archive::settle(
-            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
+        mission_samples = super::monthly::settle_missions(
+            state, pkg, now, start, &theme, &mut outer, &record, success == 1, cap.saturating_sub(bp_to).max(0),
         )?;
+        final_points = bp_to.saturating_add(mission_samples);
     }
     if theme == "rogue_2" {
-        let collected = crate::rlv2::caerula::progress::settle(
+        let collected = super::caerula_progress::settle(
             state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
         )?;
-        relic_samples = collected.saturating_mul(crate::rlv2::caerula::progress::COLLECTION_SAMPLES)
-            .min(bp_cap.unwrap_or(i64::MAX).saturating_sub(final_points).max(0));
+        relic_samples = collected.saturating_mul(super::caerula_progress::COLLECTION_SAMPLES)
+            .min(cap.saturating_sub(final_points).max(0));
         final_points = final_points.saturating_add(relic_samples);
-        crate::rlv2::caerula::modes::sync_outer(pkg, &mut outer, now);
-        if mode == "MONTH_TEAM" {
-            month_team = crate::rlv2::caerula::modes::settle_month_team(
-                state, pkg, now, &mut outer, &current, bp_from, bp_cap.unwrap_or(i64::MAX),
-            )?;
-            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
-                .and_then(Value::as_i64).unwrap_or(bp_from);
-        } else if mode == "CHALLENGE" {
-            caerula_challenge = crate::rlv2::caerula::modes::settle_challenge(state, pkg, now, &mut outer, &brief)?;
-        }
+        super::caerula_modes::sync_outer(pkg, &mut outer, now);
+    }
+    let supported = matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6");
+    let run_mode = if theme == "rogue_1" { current["game"]["mode"].str_or_empty() } else { mode.as_str() };
+    let predefined = super::predefined::Predefined {
+        state, pkg, current: &current, outer: &mut outer, theme: &theme, now,
+    };
+    let result = match run_mode {
+        "CHALLENGE" => predefined.challenge(&brief, success == 1)?,
+        "MONTH_TEAM" if supported => predefined.month_team(bp_from, cap)?,
+        _ => None,
+    };
+    if mode == "MONTH_TEAM" && supported {
+        final_points = result.as_ref().and_then(|team| team.pointer("/bp/to"))
+            .and_then(Value::as_i64).unwrap_or(bp_from);
+    }
+    if theme == "rogue_6" {
+        super::blackstream_relic_archive::settle(
+            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
+        )?;
     }
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(final_points));
@@ -344,25 +306,21 @@ fn game_settle_inner(
     {
         game.insert("score".into(), score);
     }
-    if let Some(month_team) = month_team {
-        game.insert("monthTeam".into(), month_team);
-    }
-    if let Some(challenge) = phantom_challenge.or(sarkaz_challenge).or(caerula_challenge).or(jiyuan_challenge).or(sami_challenge) {
-        game.insert("challenge".into(), challenge);
+    if mode == "MONTH_TEAM" {
+        if let Some(team) = result {
+            game.insert("monthTeam".into(), team);
+        }
     } else if mode == "CHALLENGE" {
-        game.insert(
-            "challenge".into(),
-            json!({
-                "items": [],
-                "mission": {
-                    "before": brief.get("innerMission").and_then(Value::as_bool).unwrap_or(false),
-                    "complete": false,
-                    "process": Value::Null,
-                },
-            }),
-        );
+        let challenge = result.unwrap_or_else(|| json!({
+            "items": [],
+            "mission": {
+                "before": brief.field_bool("innerMission").unwrap_or(false),
+                "complete": false,
+                "process": Value::Null,
+            },
+        }));
+        game.insert("challenge".into(), challenge);
     }
-
     game.insert("brief".into(), brief);
     clear_current(state)?;
 

@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use super::{append_once, economy, field, flag, list, num, raid, strings, world, Action, Context};
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
+pub(in super::super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
         Action::RiftCreate => {
             if flag(&ctx.save["status"]["isRift"]) {

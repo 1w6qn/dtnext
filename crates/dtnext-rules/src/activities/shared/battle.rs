@@ -1,6 +1,7 @@
 use super::sidestory::SideStory;
-use dtnext_data::Package;
-use serde_json::Value;
+use dtnext_rules_core::prelude::*;
+use serde::{de::DeserializeOwned, Serialize};
+use crate::ext::{ext_read, ext_remove, ext_write};
 use dtnext_rules_core::activity::boss_rush_stage_belongs;
 
 use crate::{
@@ -8,6 +9,60 @@ use crate::{
     act36side, act38side, act42side, act44side, act46side, act_dp,
     football, vec_break, GrantedItem,
 };
+
+pub(in crate::activities) struct BattleSlot<'a, const N: usize = 2> {
+    pending: [&'a str; N],
+    receipt: [&'a str; N],
+    preload: bool,
+}
+
+pub(in crate::activities) enum Report<B, F> {
+    Pending(B, Value),
+    Retry(Option<F>),
+}
+
+impl<'a, const N: usize> BattleSlot<'a, N> {
+    pub const fn new(pending: [&'a str; N], receipt: [&'a str; N]) -> Self {
+        Self { pending, receipt, preload: false }
+    }
+
+    pub fn preload_receipt(mut self) -> Self {
+        self.preload = true;
+        self
+    }
+
+    pub fn start(&self, state: &mut PlayerState, battle: &impl Serialize) -> RuleResult {
+        ext_write(state, &self.pending, battle)?;
+        Ok(())
+    }
+
+    pub fn resolve<B: DeserializeOwned, R: DeserializeOwned, F>(
+        &self,
+        state: &mut PlayerState,
+        verify: impl Fn(&B) -> Option<Value>,
+        unpack: impl FnOnce(R) -> Option<(B, F)>,
+    ) -> RuleResult<Report<B, F>> {
+        let pending = ext_read::<B>(state, &self.pending)?;
+        let saved = self.preload.then(|| ext_read::<R>(state, &self.receipt)).transpose()?;
+        if let Some(battle) = pending {
+            if let Some(report) = verify(&battle) {
+                return Ok(Report::Pending(battle, report));
+            }
+        }
+        let receipt = match saved {
+            Some(saved) => saved,
+            None => ext_read(state, &self.receipt)?,
+        };
+        Ok(Report::Retry(receipt.and_then(unpack)
+            .and_then(|(battle, result)| verify(&battle).map(|_| result))))
+    }
+
+    pub fn settle<R: Serialize>(&self, state: &mut PlayerState, receipt: R) -> RuleResult<R> {
+        ext_write(state, &self.receipt, &receipt)?;
+        ext_remove(state, &self.pending)?;
+        Ok(receipt)
+    }
+}
 
 pub(crate) struct GrantedBattle<'a> {
     pub stage: &'a str,

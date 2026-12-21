@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use crate::prelude::*;
-use crate::activity::stage_cleared;
+use crate::activity::{stage_cleared, window::ActivityWindow};
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
@@ -72,18 +72,13 @@ pub fn counter_or_stage_progress(state: &mut PlayerState, meta: &MissionDef) -> 
     let stages = meta.param.get(1)?;
     match meta.template.as_str() {
         "CompleteMainStage" => {
-            let target = int_or(param_at(meta, 2), 1).max(1);
-            Some(stage_complete_times(state, stages).min(target))
+            Some(stage_complete_times(state, stages).min(target_of(meta)))
         }
         "CompleteStage" if param_at(meta, 0) == "0" => {
-            let target = int_or(param_at(meta, 2), 1).max(1);
-            let mut times = 0;
-            for stage in stages.split('^') {
-                if stage_cleared(state, stage) {
-                    times += stage_complete_times(state, stage);
-                }
-            }
-            Some(times.min(target))
+            let times = stages.split('^')
+                .filter_map(|id| stage_cleared(state, id).then(|| stage_complete_times(state, id)))
+                .sum::<i64>();
+            Some(times.min(target_of(meta)))
         }
         "CompleteAnyStage" => {
             let required = int_or(meta.param.get(2)?, 2).min(3);
@@ -135,20 +130,14 @@ pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef)
             return false;
         }
     }
-    if !meta.unlock_condition.is_empty() && meta.unlock_condition != "StageCondition" {
-        return false;
+    match meta.unlock_condition.as_str() {
+        "" => true,
+        "StageCondition" => match meta.unlock_param.as_slice() {
+            [minimum, id, ..] => stage_state(state, id) >= int_or(minimum, 1),
+            _ => false,
+        },
+        _ => false,
     }
-    if meta.unlock_condition == "StageCondition" {
-        if meta.unlock_param.len() < 2 {
-            return false;
-        }
-        let min_state = int_or(&meta.unlock_param[0], 1);
-        let stage_id = &meta.unlock_param[1];
-        if stage_state(state, stage_id) < min_state {
-            return false;
-        }
-    }
-    true
 }
 
 pub fn group_unlocked(state: &mut PlayerState, group: &GroupDef) -> bool {
@@ -537,6 +526,18 @@ pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> RuleResult<Optio
     }))
 }
 
+// 历史任务活动允许起点为零。
+fn mission_window<'a>(
+    pkg: &'a Package, id: &str, family: &str,
+) -> Option<(Record<'a>, i64, i64, i64)> {
+    let basic = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)?;
+    if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(family) {
+        return None;
+    }
+    let (start, end, claim) = ActivityWindow::from_fields(basic)?.bounds();
+    (0 <= start && start <= end && end <= claim).then_some((basic, start, end, claim))
+}
+
 fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {
     pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.list(ACTIVITY_MISSION_FIELD)
 }
@@ -580,21 +581,8 @@ pub fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<Mission
 
 pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
-    let groups = root.list("MissionGroup")?;
-    for group in groups.records() {
-        if group.str("Id") != Some(group_id) {
-            continue;
-        }
-        return Some(GroupDef {
-            ty: ACTIVITY_MISSION_TYPE.to_string(),
-            pre_mission_group: group.str("PreMissionGroup").unwrap_or("").to_string(),
-            mission_ids: str_list(&group, "MissionIds"),
-            rewards: rewards_of(pkg, &group),
-            start_ts: group.i64("StartTs").unwrap_or(-1),
-            end_ts: group.i64("EndTs").unwrap_or(-1),
-        });
-    }
-    None
+    let group = root.list("MissionGroup")?.find_by_str("Id", group_id)?;
+    Some(GroupDef::from_record(pkg, &group, ACTIVITY_MISSION_TYPE))
 }
 
 pub fn activity_missions(

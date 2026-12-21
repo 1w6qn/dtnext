@@ -935,10 +935,8 @@ fn node_completion_rewards(
             if !all_complete {
                 continue;
             }
-            pushes.extend(super::super::battle_reward::grant_reward_item(
-                state, pkg, "rogue_5", detail, player, current,
-                &json!({"id":resource,"count":count as i64}), now,
-            )?);
+            pushes.extend(RunRewards::new(pkg, "rogue_5", detail, now)
+                .give(state, player, current, &resource, count as i64)?);
             crate::ext::ext_set_i64(state, &used, 1)?;
             pushes.push(super::super::push::message("rlv2FinishRelicMission", json!({"relicId":id})));
             break;

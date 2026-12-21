@@ -3,30 +3,27 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
-    ActivityClaim, MissionOutcome, complete_rewardless_activity_group,
-    activity_missions, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MissionDef,
+    ActivityClaim, MissionOutcome, complete_rewardless_activity_group, activity_missions,
 };
 use serde::Deserialize;
 use super::{AutoChessData, season::state_path};
+use super::progression::{self, append_reward, claim_missions, season_missions, MissionFacts};
+pub use super::progression::MilestoneClaim as LegacyMilestoneClaim;
 use crate::grant::grant_rewards_with_chars;
 
 const SHARED: &str = "autochessSeason";
-const BUCKET: &str = "ACTIVITY";
 const DAILY_REWARD: i64 = 300;
 // 2025-11-18 18:00（UTC+8）闪断调整了盟约上半的独立模拟倍率。
 const ACT1_SINGLE_FACTOR_UPDATE: i64 = 1_763_460_000;
 
 pub(super) struct LegacyOutcome<'a> {
-    pub mode_id: &'a str,
+    pub mission: MissionFacts<'a>,
     pub band_id: &'a str,
-    pub pass_round: u8,
-    pub cleared: bool,
     pub eligible: bool,
     pub cooperative: bool,
     pub hidden_boss_defeated: bool,
-    pub active_bonds: &'a [(&'a str, i64)],
     pub deployed_bonds: &'a [&'a str],
-    pub specialist_acquisitions: Option<i64>,
+    pub specialist_acquisitions: i64,
 }
 
 #[derive(Default)]
@@ -59,24 +56,24 @@ impl BandUnlock {
 
     fn advance(&self, current: i64, difficulty: &str, facts: &LegacyOutcome<'_>) -> i64 {
         match self {
-            Self::Round(mode, _) if difficulty == *mode => current.max(facts.pass_round.into()),
-            Self::Clear(mode, _) if facts.cleared && mode.is_none_or(|mode| mode == difficulty) => {
+            Self::Round(mode, _) if difficulty == *mode => current.max(facts.mission.pass_round.into()),
+            Self::Clear(mode, _) if facts.mission.cleared && mode.is_none_or(|mode| mode == difficulty) => {
                 current + 1
             }
-            Self::MultiClear if facts.cleared && facts.cooperative => current + 1,
-            Self::Deployed(bond) if facts.cleared => {
+            Self::MultiClear if facts.mission.cleared && facts.cooperative => current + 1,
+            Self::Deployed(bond) if facts.mission.cleared => {
                 current.max(facts.deployed_bonds.iter().filter(|id| *id == bond).count() as i64)
             }
             Self::Bond(bond) => {
                 current
-                    + facts
+                    + facts.mission
                         .active_bonds
                         .iter()
                         .find_map(|(id, layer)| (id == bond).then_some(*layer))
                         .unwrap_or(0)
             }
-            Self::Specialist if facts.cleared => {
-                current.max(facts.specialist_acquisitions.unwrap_or(0))
+            Self::Specialist if facts.mission.cleared => {
+                current.max(facts.specialist_acquisitions)
             }
             _ => current,
         }
@@ -261,16 +258,16 @@ pub(super) fn settle(
     if !facts.eligible {
         return Ok(result);
     }
-    let mode = &season["modeDataDict"][facts.mode_id];
+    let mode = &season["modeDataDict"][facts.mission.mode_id];
     let difficulty = mode["modeDifficulty"].as_str().or_internal("无效的卫戍协议历史模式难度")?;
     if difficulty == "TRAINING" {
         return Ok(result);
     }
     let (normal, daily) = score(season, mode, activity, now, facts)?;
-    if facts.cleared {
+    if facts.mission.cleared {
         add_counter(
             state,
-            &state_path(activity, &["mode", facts.mode_id, "completeCnt"]),
+            &state_path(activity, &["mode", facts.mission.mode_id, "completeCnt"]),
             1,
         )?;
         refresh_modes(state, season, activity)?;
@@ -283,17 +280,12 @@ pub(super) fn settle(
     result.daily_milestone = add_counter(state, &milestone, bonus)?;
     result.daily_process_add = daily_add;
     if facts.cooperative {
-        let score = trophy_score(difficulty, facts.pass_round, facts.hidden_boss_defeated);
+        let score = trophy_score(difficulty, facts.mission.pass_round, facts.hidden_boss_defeated);
         result.trophy_gain = add_counter(state, &trophy_path, score)?;
         result.trophy += result.trophy_gain;
     }
-    update_missions(state, package, activity, now, Some(MissionFacts {
-        mode_id: facts.mode_id,
-        pass_round: facts.pass_round,
-        cleared: facts.cleared,
-        active_bonds: facts.active_bonds,
-    }))?;
-    if facts.cleared {
+    progression::update_missions(state, package, activity, now, Some(&facts.mission))?;
+    if facts.mission.cleared {
         record_medal_facts(state, package, season, activity, now, facts)?;
     }
     Ok(result)
@@ -306,7 +298,7 @@ fn update_bands(
     difficulty: &str,
     facts: &LegacyOutcome<'_>,
 ) -> RuleResult {
-    if facts.cleared && !facts.band_id.is_empty() {
+    if facts.mission.cleared && !facts.band_id.is_empty() {
         let path = state_path(activity, &["band", facts.band_id, "passCnt"]);
         if state.contains(&path) {
             add_counter(state, &path, 1)?;
@@ -346,10 +338,10 @@ fn score(
     now: i64,
     facts: &LegacyOutcome<'_>,
 ) -> RuleResult<(i64, i64)> {
-    if facts.pass_round == 0 {
+    if facts.mission.pass_round == 0 {
         return Ok((0, 0));
     }
-    let round = i64::from(facts.pass_round.min(14));
+    let round = i64::from(facts.mission.pass_round.min(14));
     let reward = season["baseRewardDataList"]
         .array_items().find(|row| row["round"] == round).or_internal("卫戍协议缺少历史回合奖励")?;
     let mode_type = mode["modeType"].str_or_empty();
@@ -402,19 +394,13 @@ fn advance_daily(
         return Ok((0, 0));
     }
     let path = state_path(activity, &["dailyMission"]);
-    let mut mission = state.get(&path).unwrap_or_default();
+    let mission = state.get(&path).unwrap_or_default();
     if mission["state"] == 1 {
         return Ok((0, 0));
     }
     let target = season["constData"]["dailyMissionParam"]
         .as_i64().filter(|target| *target > 0).or_internal("卫戍协议缺少历史每日防卫目标")?;
-    let previous = mission["process"].i64_or_zero().clamp(0, target);
-    let process = previous.saturating_add(amount).min(target);
-    let claimed = process >= target;
-    mission["process"] = json!(process);
-    mission["state"] = json!(i64::from(claimed));
-    state.set_value(&path, mission)?;
-    Ok((process - previous, if claimed { DAILY_REWARD } else { 0 }))
+    progression::advance_daily(state, &path, mission, amount, target, DAILY_REWARD)
 }
 
 // PRTS《卫戍协议：盟约》《卫戍协议：盟约 下半》的同盟奖杯分表。
@@ -444,13 +430,6 @@ fn add_counter(state: &mut PlayerState, path: &[&str], amount: i64) -> RuleResul
         state.set_i64(path, value)?;
     }
     Ok(value - previous)
-}
-
-#[derive(Default)]
-pub struct LegacyMilestoneClaim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-    pub medals: Vec<String>,
 }
 
 pub fn claim_milestones(
@@ -500,144 +479,10 @@ pub fn claim_milestones(
         outcome.milestones.push(id.to_owned());
     }
     RuleError::reject_if(!matched, "卫戍协议功勋奖励档位未开放或认证不足")?;
-    if !outcome.milestones.is_empty() {
-        let mut next = state.fork();
-        outcome.items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
-        next.set_value(&got_path, Value::Array(got))?;
-        outcome.medals = crate::medal_progress::settle_ungrouped_medals(&mut next, package, now, activity)?;
-        *state = next;
+    if outcome.milestones.is_empty() {
+        return Ok(outcome);
     }
-    Ok(outcome)
-}
-
-pub(super) fn refresh_missions(
-    state: &mut PlayerState,
-    package: &Package,
-    activity: &str,
-    now: i64,
-) -> RuleResult {
-    update_missions(state, package, activity, now, None)
-}
-
-pub(super) struct MissionFacts<'a> {
-    pub mode_id: &'a str,
-    pub pass_round: u8,
-    pub cleared: bool,
-    pub active_bonds: &'a [(&'a str, i64)],
-}
-
-struct RegulationMissions(Vec<MissionDef>);
-
-pub(super) fn update_missions(
-    state: &mut PlayerState,
-    package: &Package,
-    activity: &str,
-    now: i64,
-    facts: Option<MissionFacts<'_>>,
-) -> RuleResult {
-    let load = || activity_missions(package, activity).map(|(_, rows)| rows).unwrap_or_default();
-    let cached;
-    let missions = if activity == super::data::ACTIVITY_ID {
-        cached = package.cached_projection(|| RegulationMissions(load()));
-        &cached.0
-    } else {
-        &load()
-    };
-    for mission in missions {
-        let target = some_or!(mission_target(mission, activity), continue);
-        let path = mission_path(&mission.id);
-        let saved = state.get(&path).unwrap_or_default();
-        if saved["state"] == MISSION_STATE_CLAIMED {
-            continue;
-        }
-        let previous = saved["progress"][0]["value"].i64_or_zero();
-        let updated = facts.as_ref()
-            .filter(|facts| {
-                (mission.count_end_ts < 0 || now <= mission.count_end_ts)
-                    && mission.param[2]
-                        .split(';')
-                        .any(|mode| mode == facts.mode_id)
-            })
-            .map_or(previous, |facts| mission_progress(mission, facts, previous));
-        let value = updated.min(target).max(previous);
-        if saved["state"] != MISSION_STATE_ACTIVE
-            || saved["progress"][0]["target"] != target
-            || value != previous
-        {
-            write_mission_node(
-                state,
-                BUCKET,
-                &mission.id,
-                MISSION_STATE_ACTIVE,
-                target,
-                value,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn mission_path(id: &str) -> [&str; 4] {
-    ["mission", "missions", BUCKET, id]
-}
-
-fn mission_target(mission: &MissionDef, activity: &str) -> Option<i64> {
-    if mission.template_type != "0"
-        || mission.param.first()?.as_str() != "0"
-        || mission.param.get(1)?.as_str() != activity
-    {
-        return None;
-    }
-    let index = match mission.template.as_str() {
-        "ActAutoChessSeasonPassGame" => 3,
-        "ActAutoChessSeasonPassRound"
-        | "ActAutoChessSeasonBondEffectCnt"
-        | "ActAutoChessSeasonBondEffectCntWithoutPassGame" => 4,
-        _ => return None,
-    };
-    mission
-        .param
-        .get(index)?
-        .parse::<i64>()
-        .ok()
-        .filter(|target| *target > 0)
-}
-
-fn mission_progress(mission: &MissionDef, facts: &MissionFacts<'_>, previous: i64) -> i64 {
-    match mission.template.as_str() {
-        "ActAutoChessSeasonPassGame" => previous.saturating_add(i64::from(facts.cleared)),
-        "ActAutoChessSeasonPassRound" => {
-            let required = mission.param[3].parse::<u8>().unwrap_or(u8::MAX);
-            previous.saturating_add(i64::from(facts.pass_round >= required))
-        }
-        "ActAutoChessSeasonBondEffectCnt" if !facts.cleared => previous,
-        _ => facts
-            .active_bonds
-            .iter()
-            .filter(|(id, _)| mission.param[3].split(';').any(|bond| bond == *id))
-            .map(|(_, layer)| *layer)
-            .fold(previous, i64::max),
-    }
-}
-
-pub(super) fn claimable_node(
-    state: &mut PlayerState,
-    activity: &str,
-    mission: &MissionDef,
-    claim: &ActivityClaim<'_>,
-) -> Option<Value> {
-    let selected = match *claim {
-        ActivityClaim::Single(id) => mission.id == id,
-        ActivityClaim::List(ids) => ids.contains(&mission.id),
-        ActivityClaim::Group(id) => activity == id,
-    };
-    if !selected {
-        return None;
-    }
-    let target = mission_target(mission, activity)?;
-    let node = state.get(&mission_path(&mission.id))?;
-    (node["state"] == MISSION_STATE_ACTIVE && node["progress"][0]["value"].as_i64()? >= target)
-        .then_some(node)
+    state.try_update(|next| outcome.grant(next, package, now, activity, &got_path, got, &rewards))
 }
 
 pub(crate) fn confirm_missions(
@@ -647,7 +492,7 @@ pub(crate) fn confirm_missions(
     now: i64,
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
+    let out = MissionOutcome::default();
     let rewarding = package
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
         .is_some_and(|row| {
@@ -659,38 +504,23 @@ pub(crate) fn confirm_missions(
     }
     let (group, missions) = some_or!(activity_missions(package, activity), return Ok(out));
     let mut next = state.fork();
-    for mission in &missions {
-        let mut node = some_or!(claimable_node(&mut next, activity, mission, &claim), continue);
-        let path = mission_path(&mission.id);
-        for reward in &mission.rewards {
+    let missions = season_missions(&missions, activity);
+    let out = claim_missions(&mut next, activity, claim, missions, |state, out, rewards| {
+        for reward in rewards {
             if reward.item_type == "ACTIVITY_ITEM" && reward.id == format!("{activity}_token_chess")
             {
-                let count = add_counter(
-                    &mut next,
-                    &state_path(activity, &["milestone", "point"]),
-                    reward.count,
-                )?;
+                let count = add_counter(state, &state_path(activity, &["milestone", "point"]), reward.count)?;
                 if count > 0 {
-                    merge_items(
-                        &mut out.items,
-                        vec![GrantedItem {
-                            id: reward.id.clone(),
-                            ty: reward.item_type.clone(),
-                            count,
-                        }],
-                    );
-                    out.reward_items.push(json!({"id": reward.id, "type": reward.item_type, "count": count, "charGet": null}));
+                    append_reward(out, reward, count);
                 }
             } else {
-                let granted = grant_rewards_with_chars(&mut next, package, now, std::slice::from_ref(reward))?;
+                let granted = grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
                 merge_items(&mut out.items, granted.items);
                 out.reward_items.extend(granted.reward_items);
             }
         }
-        node["state"] = json!(MISSION_STATE_CLAIMED);
-        next.set_value(&path, node)?;
-        out.changed = true;
-    }
+        Ok(())
+    })?;
     if out.changed {
         complete_rewardless_activity_group(&mut next, activity, &group)?;
         crate::system_push::settle_activity_medals(&mut next, package, now, activity)?;
@@ -714,7 +544,7 @@ fn record_medal_facts(
         (
             "clearedBonds",
             &mut bonds,
-            facts
+            facts.mission
                 .active_bonds
                 .iter()
                 .filter_map(|(id, _)| {
@@ -756,7 +586,7 @@ fn record_medal_facts(
         package,
         now,
         activity,
-        facts.mode_id,
+        facts.mission.mode_id,
         bands.len(),
         bonds.len(),
         bands_with_badge,

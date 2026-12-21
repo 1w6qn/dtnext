@@ -1,5 +1,6 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::runes::Runes;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -82,30 +83,12 @@ pub(in crate::rlv2) fn close_shop(
     Ok(())
 }
 
-fn attr_rune(key: &str, values: &[(&str, f64)]) -> Value {
-    let blackboard: Vec<_> = values
-        .iter()
-        .map(|(key, value)| json!({"key":key,"value":value,"valueStr":null}))
-        .collect();
-    json!({"key":key,"blackboard":blackboard})
-}
-
-fn prefab_rune(key: &str, prefab: &str, values: &[(&str, f64)]) -> Value {
-    let mut rune = attr_rune(key, values);
-    rune["blackboard"]
-        .as_array_mut()
-        .expect("rune blackboard")
-        .insert(0, json!({"key":"key","value":0,"valueStr":prefab}));
-    rune
-}
-
 fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
     let enemy = "enemy_attribute_mul";
     let ally = "char_attribute_mul";
-    let mut runes = Vec::new();
+    let mut runes = Runes::new(THEME);
     match utopia {
-        Some("variation_7") => runes.push(prefab_rune(
-            "global_buff_normal",
+        Some("variation_7") => runes.global(
             "rogue_6_wooden_weather_7",
             &[
                 ("value", 1.0),
@@ -114,107 +97,73 @@ fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
                 ("atk_max", 0.4),
                 ("max_hp_max", 1.0),
             ],
-        )),
+        ),
         Some("variation_1") => {
-            runes.push(attr_rune(ally, &[("atk", 0.5)]));
-            runes.push(prefab_rune(
-                "char_ability_new",
-                "rogue_6_wooden_weather_1",
-                &[("damage_scale", 0.2)],
-            ));
+            runes.attr(ally, &[("atk", 0.5)]);
+            runes.prefab("char_ability_new", "rogue_6_wooden_weather_1", &[("damage_scale", 0.2)]);
         }
         Some("variation_2") => {
-            runes.push(attr_rune("char_skill_cost_mul", &[("scale", 0.6)]));
-            runes.push(prefab_rune(
-                "global_buff_normal",
-                "rogue_6_wooden_weather_2",
-                &[("cooldown", 3.0)],
-            ));
+            runes.attr("char_skill_cost_mul", &[("scale", 0.6)]);
+            runes.global("rogue_6_wooden_weather_2", &[("cooldown", 3.0)]);
         }
-        Some("variation_3") => runes.push(prefab_rune(
-            "global_buff_normal",
-            "rogue_6_wooden_weather_3",
-            &[("ally_damage", 0.03), ("enemy_damage", 0.005)],
-        )),
-        Some("variation_4") => runes.push(prefab_rune(
+        Some("variation_3") => runes.global("rogue_6_wooden_weather_3", &[("ally_damage", 0.03), ("enemy_damage", 0.005)]),
+        Some("variation_4") => runes.prefab(
             "char_ability_new",
             "rogue_6_wooden_weather_4",
             &[
                 ("rogue_6_wooden_weather_4[real].attack_speed", 30.0),
                 ("rogue_6_wooden_weather_4[down].attack_speed", -50.0),
             ],
-        )),
+        ),
         _ => {}
     }
-    let (family, suffix) = some_or!(main.and_then(|id| id.rsplit_once('_')), return runes);
+    let (family, suffix) = some_or!(main.and_then(|id| id.rsplit_once('_')), return runes.entries);
     let index = match suffix {
         "a" => 0,
         "b" => 1,
         "c" => 2,
-        _ => return runes,
+        _ => return runes.entries,
     };
     match family {
         "rogue_6_weather_1" => {
             let mult = [0.1, 0.2, 0.3][index];
-            runes.push(attr_rune(enemy, &[("atk", mult), ("max_hp", mult)]));
+            runes.attr(enemy, &[("atk", mult), ("max_hp", mult)]);
             // 关卡资产确认这些组都是猎犬 proto；少数关卡只有一到两组。
             for group in &["shsdgo", "shsdgo2", "shsdgo3", "shsdgo4"][..[1, 2, 4][index]] {
-                runes.push(prefab_rune("level_hidden_group_enable", group, &[]));
+                runes.prefab("level_hidden_group_enable", group, &[]);
             }
         }
         "rogue_6_weather_2" => {
-            runes.push(attr_rune(enemy, &[("move_speed", -0.15)]));
-            runes.push(prefab_rune(
-                "misc_add_env_system",
-                "env_047_rogue6_storm",
-                &[("atk", [-0.2, -0.35, -0.5][index])],
-            ));
+            runes.attr(enemy, &[("move_speed", -0.15)]);
+            runes.prefab("misc_add_env_system",
+                "env_047_rogue6_storm", &[("atk", [-0.2, -0.35, -0.5][index])]);
         }
         "rogue_6_weather_3" => {
-            runes.push(prefab_rune(
-                "char_ability_new",
-                "rogue_6_frozen[limited][once]",
-                &[("freeze", [5.0, 10.0, 15.0][index])],
-            ));
-            runes.push(prefab_rune(
-                "global_buff_normal",
+            runes.prefab("char_ability_new",
+                "rogue_6_frozen[limited][once]", &[("freeze", [5.0, 10.0, 15.0][index])]);
+            runes.global(
                 "rogue_6_weather_3",
                 &[
                     ("interval", [60.0, 45.0, 30.0][index]),
                     ("cold_duration", 15.0),
                 ],
-            ));
+            );
         }
-        "rogue_6_weather_4" => runes.push(prefab_rune(
-            "global_buff_normal",
-            "damage_scale[in][phy]",
-            &[("damage_scale", [1.25, 1.4, 1.7][index])],
-        )),
-        "rogue_6_weather_6" => runes.push(prefab_rune(
-            "global_buff_normal",
-            "rogue_6_char_loss_hp[max]",
-            &[("hp_ratio", [0.3, 0.5, 0.7][index])],
-        )),
-        "rogue_6_weather_7" => runes.push(attr_rune(
-            "level_cost_increase_time_mul",
-            &[("scale", 1.0 / [0.8, 0.75, 0.6][index])],
-        )),
-        "rogue_6_weather_8" => runes.push(attr_rune(
+        "rogue_6_weather_4" => runes.global("damage_scale[in][phy]", &[("damage_scale", [1.25, 1.4, 1.7][index])]),
+        "rogue_6_weather_6" => runes.global("rogue_6_char_loss_hp[max]", &[("hp_ratio", [0.3, 0.5, 0.7][index])]),
+        "rogue_6_weather_7" => runes.attr("level_cost_increase_time_mul", &[("scale", 1.0 / [0.8, 0.75, 0.6][index])]),
+        "rogue_6_weather_8" => runes.attr(
             ally,
             &[
                 ("atk", [0.1, 0.15, 0.2][index]),
                 ("max_hp", [0.1, 0.2, 0.3][index]),
             ],
-        )),
+        ),
         // 资产名的 Balck 拼写是原名，不是迷彩；只锁定模型色。
-        "rogue_6_weather_10" => runes.push(prefab_rune(
-            "char_ability_new",
-            "rogue_3_SetSpineColorBalck",
-            &[],
-        )),
+        "rogue_6_weather_10" => runes.prefab("char_ability_new", "rogue_3_SetSpineColorBalck", &[]),
         _ => {}
     }
-    runes
+    runes.entries
 }
 
 fn disable_marker(pkg: &Package) -> Option<&str> {
@@ -263,7 +212,7 @@ pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &V
                 for buff in buffs.iter().filter(|buff| buff.key == "char_attribute_mul") {
                     let attributes: Vec<_> = ["atk", "def", "max_hp"].into_iter()
                         .filter_map(|key| Some((key, buff.num(key)?))).collect();
-                    runes.push(attr_rune(&buff.key, &attributes));
+                    runes.push(runes::encode(THEME, &buff.key, &[], &attributes));
                 }
             }
             break;

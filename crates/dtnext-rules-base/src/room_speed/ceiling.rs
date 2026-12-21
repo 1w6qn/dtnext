@@ -288,7 +288,7 @@ impl Context<'_> {
                     if p.iter().any(|v| *v < 0.0) {
                         return None;
                     }
-                    resource_scaled_bonus_all(desc, self.pool)?
+                    resource_scaled_bonus(desc, self.pool, true)?
                 }
                 "manu_token_prod_spd" => {
                     let term = description_term_id(desc)?;

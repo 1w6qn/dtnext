@@ -1,41 +1,12 @@
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     activity_missions, complete_rewardless_activity_group, ActivityClaim, MissionOutcome,
-    MISSION_STATE_CLAIMED,
 };
 
 use super::data::{ACTIVITY_ID, is_regulation_version};
-use super::legacy::{MissionFacts, claimable_node, mission_path, update_missions};
+use super::progression::{append_reward, claim_missions, season_missions};
 use super::season::state_path;
-
-pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    update_missions(state, package, ACTIVITY_ID, now, None)
-}
-
-pub(super) fn settle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    mode_id: &str,
-    pass_round: u8,
-    cleared: bool,
-    active_bonds: &[(&str, i64)],
-) -> RuleResult {
-    update_missions(
-        state,
-        package,
-        ACTIVITY_ID,
-        now,
-        Some(MissionFacts {
-            mode_id,
-            pass_round,
-            cleared,
-            active_bonds,
-        }),
-    )
-}
 
 // 任务确认走通用活动入口，直接按业务时间定位当期奖励，避免重建完整棋局目录。
 fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
@@ -72,27 +43,13 @@ fn add_count(previous: i64, amount: i64) -> RuleResult<i64> {
         .or_internal("卫戍协议节点或认证计数无效")
 }
 
-fn append_reward(out: &mut MissionOutcome, reward: &RewardBundle) {
-    merge_items(
-        &mut out.items,
-        vec![GrantedItem {
-            id: reward.id.clone(),
-            ty: reward.item_type.clone(),
-            count: reward.count,
-        }],
-    );
-    out.reward_items.push(json!({
-        "id": reward.id, "type": reward.item_type, "count": reward.count, "charGet": null,
-    }));
-}
-
 pub(crate) fn confirm(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
-    let mut out = MissionOutcome::default();
+    let out = MissionOutcome::default();
     let season = some_or!(open_season(package, now), return Ok(out));
     let (group, missions) = some_or!(activity_missions(package, ACTIVITY_ID), return Ok(out));
     let path = state_path(ACTIVITY_ID, &["missionPoint"]);
@@ -101,9 +58,9 @@ pub(crate) fn confirm(
     }
     let mut next = state.fork();
     let mut points = next.get(&path).unwrap_or_default();
-    for mission in &missions {
-        let mut node = some_or!(claimable_node(&mut next, ACTIVITY_ID, mission, &claim), continue);
-        let [reward] = mission.rewards.as_slice() else {
+    let missions = season_missions(&missions, ACTIVITY_ID);
+    let mut out = claim_missions(&mut next, ACTIVITY_ID, claim, missions, |_, out, rewards| {
+        let [reward] = rewards else {
             return Err(RuleError::internal("卫戍协议目标奖励缺失"));
         };
         if reward.item_type != "AUTOCHESS_MISSION_POINT" || reward.id != "autochess_mission_point" {
@@ -113,11 +70,9 @@ pub(crate) fn confirm(
             points["point"].as_i64().unwrap_or(-1),
             reward.count
         )?);
-        append_reward(&mut out, reward);
-        node["state"] = json!(MISSION_STATE_CLAIMED);
-        next.set_value(&mission_path(&mission.id), node)?;
-        out.changed = true;
-    }
+        append_reward(out, reward, reward.count);
+        Ok(())
+    })?;
     if out.changed {
         grant_tiers(&mut next, package, season, &mut points, &mut out)?;
         next.set_value(&path, points)?;
@@ -207,7 +162,7 @@ fn grant_tiers(
         }
         gained = add_count(gained, reward.count)?;
         received.push(json!(id));
-        append_reward(out, reward);
+        append_reward(out, reward, reward.count);
     }
     if gained > 0 {
         // 两个商店共享余额，节点认证不累加对局上限计数 farmCoin。

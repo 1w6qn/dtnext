@@ -280,9 +280,7 @@ pub(in crate::rlv2) fn held_buffs<'a>(
     pkg: &'a Package,
     current: &'a Value,
 ) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"].object_values()
-        .filter_map(|instance| instance["id"].as_str())
-        .flat_map(move |id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+    super::super::content::inventory_buffs(pkg, current, THEME, true)
 }
 
 fn number(key: &str, value: f64) -> Value {

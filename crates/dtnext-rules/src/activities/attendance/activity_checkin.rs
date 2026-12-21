@@ -10,7 +10,7 @@ mod versus;
 mod video_bless;
 pub(crate) mod year5;
 
-pub use action::CheckinAction;
+pub use action::{claim, CheckinAction};
 
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
@@ -637,95 +637,6 @@ pub fn refresh(
     }
     year5::open_chapter(state, package, now)?;
     Ok(())
-}
-
-pub fn claim<'a>(
-    state: &mut PlayerState,
-    package: &'a Package,
-    now: i64,
-    action: &'a CheckinAction,
-    switch_releases: Option<&BTreeMap<String, i64>>,
-    totals: Option<&BTreeMap<String, i64>>,
-    seed: u64,
-) -> RuleResult<Value> {
-    use CheckinAction::*;
-
-    fn id(activity_id: &Option<String>) -> RuleResult<&str> {
-        require_string(activity_id.as_deref(), "activityId")
-    }
-
-    let event = |activity_id: &'a Option<String>| -> RuleResult<Event<'a>> {
-        Ok(Event { package, now, id: id(activity_id)? })
-    };
-    state.try_update(|state| {
-        let fields = match action {
-            CheckIn { activity_id, index, dyn_opt } => checkin_claim(
-                state, event(activity_id)?, "CHECKIN_ONLY", checkin_index(*index)?, dyn_opt.as_deref(),
-            )?,
-            LoginReward { activity_id } => login_claim(state, event(activity_id)?)?,
-            PrayReward { activity_id, pray_array } => {
-                login_variants::pray_claim(state, event(activity_id)?, pray_array.as_deref(), seed)?
-            }
-            GridGacha { activity_id } | GridGachaV2 { activity_id } => {
-                let version = if matches!(action, GridGacha { .. }) {
-                    grid_gacha::Version::Original
-                } else {
-                    grid_gacha::Version::V2
-                };
-                grid_gacha::claim(state, event(activity_id)?, version, seed)?
-            }
-            UniqueLoginReward { activity_id } => login_variants::unique_claim(state, event(activity_id)?)?,
-            FlipRaffle { activity_id, position } => flip_only::raffle(state, event(activity_id)?, *position, seed)?,
-            FlipGrandReward { activity_id } => flip_only::grand(state, event(activity_id)?)?,
-            FloatParade { activity_id, strategy } => {
-                float_parade::raffle(state, Event { package, now, id: activity_id }, *strategy, seed)?
-            }
-            SwitchReward { activity_id, reward } => switch_claim(
-                state, event(activity_id)?, require_string(reward.as_deref(), "reward")?, switch_releases,
-            )?,
-            AllPlayerCheckIn { activity_id, index } => checkin_claim(
-                state, event(activity_id)?, "CHECKIN_ALL_PLAYER", checkin_index(*index)?, None,
-            )?,
-            AllPlayerSync { activity_id } => all_player::sync(state, event(activity_id)?, totals, all_player::Sync)?,
-            AllPlayerBehaviorReward { activity_id, all_behavior_id } => {
-                all_player::sync(state, event(activity_id)?, totals, all_player::Claim(all_behavior_id.as_deref()))?
-            }
-            VersusSign { act_id, taste_choice } => {
-                let id = require_string(act_id.as_deref(), "actId")?;
-                versus::sign(state, Event { package, now, id }, *taste_choice, totals)?
-            }
-            VideoReward { activity_id, index } => {
-                video_bless::video_claim(state, event(activity_id)?, checkin_index(*index)?)?
-            }
-            CheckInReward { activity_id, .. } if activity_type(package, id(activity_id)?)? == "CHECKIN_ACCESS" => {
-                checkin_access_claim(state, event(activity_id)?)?
-            }
-            CheckInReward { activity_id, index, is_festival } | BlessReward { activity_id, index, is_festival } => {
-                video_bless::bless_claim(state, event(activity_id)?, *index, *is_festival)?
-            }
-            ChangeFestivalChar { activity_id, index, new_char } => {
-                video_bless::change_festival_char(state, event(activity_id)?, *index, new_char.as_deref())?
-            }
-            AccessReward { activity_id } => checkin_access_claim(state, event(activity_id)?)?,
-            RewardOnlyClaim { activity_id, pool_id } | RewardOnlyChoice { activity_id, pool_id } => {
-                let claim = matches!(action, RewardOnlyClaim { .. });
-                special::reward_only(state, event(activity_id)?, pool_id.as_deref(), claim)?
-            }
-            Year5Reward { activity_id, reward_count } => {
-                year5::claim(state, Event { package, now, id: activity_id }, *reward_count)?
-            }
-            OpenServerCheckIn { index } => {
-                let outcome = crate::open_server::v3::check_in_reward(state, package, now, checkin_index(*index)?)?;
-                Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
-            }
-            OpenServerMilestone { levels } => {
-                let levels = levels.as_deref().or_bad_request("levels 必须是整数列表")?;
-                let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
-                Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
-            }
-        };
-        Ok(Value::Object(fields))
-    })
 }
 
 fn activity_seed(state: &mut PlayerState, activity_id: &str, salt: u64) -> u64 {

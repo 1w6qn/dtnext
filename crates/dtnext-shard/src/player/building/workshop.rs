@@ -27,17 +27,6 @@ impl PlayerWorker {
         }))
     }
 
-    pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
-        let outcome =
-            dtnext_rules::upgrade_diy_level(&mut self.player, now).map_err(anyhow_to_shard)?;
-        tracing::info!(
-            changed = outcome.changed,
-            event_building = outcome.event_building,
-            "upgradeDiyLevel"
-        );
-        Ok(self.delta_reply(response::upgrade_diy_level_body))
-    }
-
     pub(crate) fn workshop_decomposition_response(
         &mut self,
         furni_id: &str,
@@ -62,48 +51,6 @@ impl PlayerWorker {
             None
         };
         self.json_delta_reply(&results, response::workshop_decomposition_body)
-    }
-
-    pub(crate) fn save_diy_preset_solution_response(
-        &mut self,
-        payload: &serde_json::Value,
-        furniture: &FurnitureIndex,
-    ) -> ShardResult {
-        let outcome = dtnext_rules::save_diy_preset_solution(&mut self.player, furniture, payload)
-            .map_err(anyhow_to_shard)?;
-        tracing::info!(
-            key = outcome.key,
-            applied = outcome.applied,
-            unknown = outcome.unknown_furniture.len(),
-            invalid = outcome.invalid,
-            "saveDiyPresetSolution"
-        );
-        Ok(self.delta_reply(response::save_diy_preset_solution_body))
-    }
-
-    pub(crate) fn change_diy_solution_response(
-        &mut self,
-        now: i64,
-        room_slot_id: &str,
-        solution: &serde_json::Value,
-        furniture: &FurnitureIndex,
-    ) -> ShardResult {
-        let outcome = dtnext_rules::diy::change_diy_solution_at(
-            &mut self.player,
-            furniture,
-            room_slot_id,
-            solution,
-            self.package.as_deref(),
-            now,
-        )
-        .map_err(anyhow_to_shard)?;
-        tracing::info!(
-            slot = outcome.slot_id,
-            applied = outcome.applied,
-            comfort = outcome.comfort,
-            "changeDiySolution"
-        );
-        Ok(self.delta_reply(response::change_diy_solution_body))
     }
 
     pub(crate) fn change_bgm_response(

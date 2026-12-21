@@ -7,7 +7,7 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use serde::{Deserialize, Serialize};
-use crate::ext::{ext_read, ext_remove, ext_set};
+use crate::activities::shared::battle::{BattleSlot, Report};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
@@ -150,36 +150,6 @@ pub struct Claim {
     pub medals: Vec<String>,
 }
 
-fn validate_squad(
-    state: &mut PlayerState,
-    package: &Package,
-    squad: &Value,
-    assist: Option<&str>,
-) -> RuleResult {
-    let mut chars = BTreeSet::new();
-    chars.extend(assist.map(str::to_owned));
-    for slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?
-        .into_iter()
-        .flatten()
-    {
-        let inst = slot.char_inst_id.to_string();
-        let char_id = state
-            .get_str(&["troop", "chars", &inst, "charId"])
-            .filter(|id| slot.char_inst_id > 0 && !id.is_empty())
-            .or_bad_request("纷争演绎编队包含未拥有的干员")?;
-        RuleError::reject_if(!chars.insert(char_id), "纷争演绎编队包含重复干员")?;
-        if let Some(tmpl) = slot.current_tmpl {
-            if !state.contains(&["troop", "chars", &inst, "tmpl", &tmpl])
-                || !dtnext_rules_core::character::template_unlocked(state, package, &tmpl)
-            {
-                return Err(RuleError::bad_request("纷争演绎编队干员形态未解锁"));
-            }
-        }
-    }
-    RuleError::reject_if(chars.is_empty(), "纷争演绎编队为空")?;
-    Ok(())
-}
-
 pub fn start(
     state: &mut PlayerState,
     package: &Package,
@@ -206,7 +176,10 @@ pub fn start(
         rating
     };
     let assist = request.assist_friend.field_str("charId");
-    validate_squad(state, package, request.squad, assist)?;
+    let size = super::squad_size(state, package, request.squad, assist, [
+        "纷争演绎编队包含未拥有的干员", "纷争演绎编队包含重复干员", "纷争演绎编队干员形态未解锁",
+    ])?;
+    RuleError::reject_if(size == 0, "纷争演绎编队为空")?;
     initialize(state, activity, now)?;
     let battle = Battle {
         id: request.battle_id.to_owned(),
@@ -218,8 +191,13 @@ pub fn start(
         rating,
         has_assist: assist.is_some(),
     };
-    ext_set(state, &[EXT, activity.id, "pending"], serde_json::to_value(&battle)?)?;
+    slot(activity.id, request.challenge).start(state, &battle)?;
     Ok(true)
+}
+
+fn slot(id: &str, challenge: bool) -> BattleSlot<'_, 3> {
+    let receipt = if challenge { "challengeReceipt" } else { "battleReceipt" };
+    BattleSlot::new([EXT, id, "pending"], [EXT, id, receipt])
 }
 
 fn battle_report(battle: &Battle, challenge: bool, data: &str) -> Option<Value> {
@@ -239,22 +217,14 @@ pub fn finish(
     battle_data: &Value,
 ) -> RuleResult<Finish> {
     let activity = activities(package).find(|a| a.id == activity_id).or_bad_request("纷争演绎活动不存在")?;
-    let pending = [EXT, activity.id, "pending"];
-    let receipt = [
-        EXT,
-        activity.id,
-        if challenge {
-            "challengeReceipt"
-        } else {
-            "battleReceipt"
-        },
-    ];
-    let Some((battle, mut report)) = ext_read::<Battle>(state, &pending)?
-        .and_then(|battle| battle_report(&battle, challenge, data).map(|report| (battle, report)))
-    else {
-        return ext_read::<Receipt>(state, &receipt)?
-            .filter(|receipt| battle_report(&receipt.battle, challenge, data).is_some())
-            .map(|receipt| receipt.outcome).or_bad_request("纷争演绎战报与开战记录不匹配");
+    let slot = slot(activity.id, challenge);
+    let (battle, mut report) = match slot.resolve(
+        state,
+        |battle| battle_report(battle, challenge, data),
+        |r: Receipt| Some((r.battle, r.outcome)),
+    )? {
+        Report::Pending(battle, report) => (battle, report),
+        Report::Retry(result) => return result.or_bad_request("纷争演绎战报与开战记录不匹配"),
     };
     RuleError::reject_if(!activity.schedule.accepts_result(battle.started_at, now), "纷争演绎战斗已过期")?;
     merge_activity_battle_stats(&mut report, Some(battle_data));
@@ -301,10 +271,7 @@ pub fn finish(
             .push
             .push(json!({"path":"medalFinish","payload":{"idList":medals}}));
     }
-    let settled = Receipt { battle, outcome };
-    ext_set(state, &receipt, serde_json::to_value(&settled)?)?;
-    ext_remove(state, &pending)?;
-    Ok(settled.outcome)
+    Ok(slot.settle(state, Receipt { battle, outcome })?.outcome)
 }
 
 pub fn claim(

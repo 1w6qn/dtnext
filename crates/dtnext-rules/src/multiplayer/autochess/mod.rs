@@ -9,6 +9,7 @@ pub mod hidden_boss;
 pub mod invitation;
 mod legacy;
 pub(super) mod medals;
+pub(super) mod progression;
 pub(crate) mod regulation_missions;
 mod special_preparation;
 pub mod simulation;
@@ -22,6 +23,7 @@ mod training;
 pub mod npc_battle;
 
 pub use data::AutoChessData;
+pub(super) use economy::promotion_materials;
 pub use legacy::{claim_milestones, LegacyMilestoneClaim};
 pub(crate) use legacy::confirm_missions as confirm_legacy_missions;
 

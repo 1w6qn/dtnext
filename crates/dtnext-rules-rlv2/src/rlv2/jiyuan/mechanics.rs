@@ -1187,7 +1187,7 @@ pub(in crate::rlv2) fn on_new_floor(
         let detail = pkg.rogue_detail(THEME).or_internal("界园内容包缺失")?;
         for reward in &mut rewards {
             let before = player["property"]["gold"].i64_or_zero();
-            grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
+            RunRewards::new(pkg, THEME, &detail, now).item(state, player, current, reward)?;
             if reward["id"] == "rogue_5_gold" {
                 reward["count"] = json!(player["property"]["gold"].i64_or_zero() - before);
             }

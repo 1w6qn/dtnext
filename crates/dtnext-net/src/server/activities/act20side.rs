@@ -15,9 +15,11 @@ use crate::state::{AuthMode, ServerState};
 const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
 
-crate::bindings::player_commands! {
-    battle_car(request::CarConfirmRequest => Act20SideCommand::BattleCar { car });
-    exhibition_car(request::ExhibitionCarConfirmRequest => Act20SideCommand::ExhibitionCar { activity_id, car });
+crate::bindings::forward_commands! {
+    act20side;
+    [Act20SideCommand] {
+        battle_car, exhibition_car, claim_packs, recycle,
+    }
 }
 
 pub(crate) async fn judge(
@@ -51,8 +53,6 @@ pub(crate) async fn pick(
 }
 
 crate::bindings::player_commands! {
-    claim_packs(request::ClaimMilestoneAwardRequest => Act20SideCommand::ClaimPacks { activity_id });
-    recycle(request::RecycleExtraPartsRequest => Act20SideCommand::Recycle { activity_id });
     competition_start(req: request::CarCompetitionStartRequest) => Act20SideCommand::CompetitionStart {
         scope: Act20SideScope::Activity(req.activity_id),
         stage_id: req.stage_id,

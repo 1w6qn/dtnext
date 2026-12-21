@@ -135,6 +135,47 @@ pub(super) fn increment(value: &mut Value, delta: i64) {
     *value = json!(value.as_i64().unwrap_or(0).saturating_add(delta));
 }
 
+pub(super) fn record_band(outer: &mut Value, band: &str, ending: &str, grade: i64, initial: i64) {
+    increment(&mut outer["record"]["bandCnt"][band][ending], 1);
+    let best = &mut outer["record"]["bandGrade"][band][ending];
+    *best = json!(best.as_i64().unwrap_or(initial).max(grade));
+}
+
+pub(super) fn record_history(
+    outer: &mut Value, detail: &Record<'_>, theme: &str, brief: &Value, success: bool, now: i64,
+) {
+    let constants = detail.table("DetailConst");
+    let count = constants.and_then(|row| row.i64("HistoricalRecordsCount"));
+    let start = constants.and_then(|row| row.i64("HistoricalRecordsStartTime"));
+    let limit = match theme {
+        "rogue_6" => 100,
+        "rogue_4" if now >= start.unwrap_or(0) => count.unwrap_or(6),
+        "rogue_5" if start.is_some_and(|start| now >= start) => count.unwrap_or(0),
+        _ => return,
+    };
+    if limit <= 0 {
+        return;
+    }
+    let mut row = json!({
+        "seed":brief["seed"], "bandId":brief["band"].str_or_empty(), "mode":"NORMAL",
+        "modeGrade":brief["modeGrade"].i64_or_zero(), "ending":brief["ending"].str_or_empty(),
+    });
+    match theme {
+        "rogue_5" => row["failEnding"] = brief["failEnding"].clone(),
+        "rogue_6" => row["failEnding"] = json!(brief["failEnding"].str_or_empty()),
+        _ => {}
+    }
+    row["result"] = json!(i64::from(success));
+    row["endTs"] = brief["endTs"].clone();
+    let history = &mut outer["record"]["history"];
+    if !history.is_array() {
+        *history = json!([]);
+    }
+    let rows = history.as_array_mut().expect("history array");
+    rows.push(row);
+    rows.drain(..rows.len().saturating_sub(limit as usize));
+}
+
 pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {
     if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
         for (stage, count) in stages {
@@ -195,6 +236,34 @@ pub(super) fn pending_event(event_type: &str, index: i64, content: Value) -> Val
         "type": event_type,
         "content": content,
     })
+}
+
+pub(super) fn sacrifice_rarity(detail: &Record<'_>, id: &str, kind: i64) -> Option<i64> {
+    let item = detail.dict_record("Items", id)?;
+    if item.i64("Type") != Some(kind) || item.bool("CanSacrifice") != Some(true) {
+        return None;
+    }
+    item.i64("Rarity").filter(|rarity| (2..=4).contains(rarity))
+}
+
+pub(super) fn sacrifice_event(state: &mut PlayerState, totem: bool, choice: Option<&str>) -> RuleResult<Value> {
+    let seq = next_event_index(state)?;
+    let mut content = json!({"sacrifice":{"type":i64::from(totem),"priceId":"","cost":0}});
+    if let Some(choice) = choice {
+        content["sacrifice"]["_choiceId"] = json!(choice);
+    }
+    Ok(pending_event("SACRIFICE", seq, content))
+}
+
+pub(super) fn exchange_result(
+    state: &mut PlayerState, scene: &str, choice: &str, ids: impl IntoIterator<Item = String>,
+) -> RuleResult<Value> {
+    let rewards: Vec<_> = ids.into_iter().map(|id| json!({"id":id,"type":"ITEM","count":1})).collect();
+    let seq = next_event_index(state)?;
+    Ok(pending_event("SCENE", seq, json!({"scene":{
+        "id":scene, "choices":{(choice):1},
+        "choiceAdditional":{(choice):{"rewards":rewards}}, "independent":false,
+    }})))
 }
 
 pub(super) fn next_event_index(state: &mut PlayerState) -> RuleResult<i64> {

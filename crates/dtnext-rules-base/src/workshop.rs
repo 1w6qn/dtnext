@@ -10,6 +10,7 @@ use crate::workshop_synth::{
     WorkshopProbContext,
 };
 use crate::ActiveBuff;
+use crate::skill_text::skill_values;
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 pub const FORMULA_WIRE: ActivationFlag = ActivationFlag(&["building", "workshopFormulaWireSince"]);
@@ -89,27 +90,9 @@ fn parse_number(raw: &str) -> Option<f64> {
 }
 
 fn first_percent(text: &str) -> Option<f64> {
-    let mut from = 0;
-    while let Some(offset) = text[from..].find("<@cc.") {
-        let start = from + offset;
-        let rest = &text[start..];
-        let tag_end = rest.find('>')? + 1;
-        let tag = &rest[..tag_end];
-        let negative = tag.contains("vdown");
-        let body = &rest[tag_end..];
-        let number_end = body.find('<')?;
-        let raw = &body[..number_end];
-        if raw.trim().ends_with('%') {
-            let value = parse_number(raw)?;
-            return Some(if negative {
-                -value / 100.0
-            } else {
-                value / 100.0
-            });
-        }
-        from = start + tag_end + number_end;
-    }
-    None
+    let tag = skill_values(text, 0).find(|tag| tag.raw.ends_with('%'))?;
+    let value = parse_number(tag.raw)?;
+    Some(if tag.kind.contains("vdown") { -value } else { value } / 100.0)
 }
 
 fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {

@@ -28,9 +28,21 @@ player_operation! { |uid, now|
                 }
             }
         });
+    UseItem { item_id: String, inst_id: Option<String>, count: i64 } [Ordinary] =>
+        commit_event_request(persist::OP_USE_ITEM, |player, _| {
+            let package = player.package.as_deref().ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
+            let req = rules::UseItemRequest::new(item_id, inst_id, count);
+            let outcome = rules::use_item(package, &mut player.player, now, &req)?;
+            player.json_delta_reply(&outcome.items, response::use_item_body)
+        });
     UseItems { items: serde_json::Value } [Ordinary] =>
-        commit_event_request(persist::OP_USE_ITEMS, |player, package|
-            player.use_items_response(&items, now, package));
+        commit_event_request(persist::OP_USE_ITEMS, |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用物品"))?;
+            let requests = parse_use_item_requests(&items).ok_or_else(|| rules::RuleError::bad_request("非法参数"))?;
+            let outcome = rules::use_items(package, &mut player.player, now, &requests)?;
+            operation_info!("player::account", count = outcome.items.len(), "useItems");
+            player.json_delta_reply(&outcome.items, response::use_items_body)
+        });
     Reslock {
         kind: rules::ReslockKind,
         item_id: String,
@@ -233,4 +245,23 @@ impl ShardWorker {
             Ok(item_list("itemGet", outcome.reward_items))
         })
     }
+}
+
+fn parse_use_item_requests(items: &serde_json::Value) -> Option<Vec<dtnext_rules::UseItemRequest>> {
+    let array = items.as_array()?;
+    let mut out = Vec::with_capacity(array.len());
+    for entry in array {
+        let item_id = entry.get("itemId")?.as_str()?.to_string();
+        let count = entry.get("cnt")?.as_i64()?;
+        let inst_id = match entry.get("instId") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(text)) => Some(text.parse::<i32>().ok()?.to_string()),
+            Some(serde_json::Value::Number(number)) => {
+                Some(i32::try_from(number.as_i64()?).ok()?.to_string())
+            }
+            _ => return None,
+        };
+        out.push(dtnext_rules::UseItemRequest::new(item_id, inst_id, count));
+    }
+    Some(out)
 }

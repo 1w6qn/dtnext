@@ -1,6 +1,6 @@
 use dtnext_rules_core::prelude::*;
-use super::super::battle_reward::grant_reward_item;
-use super::super::opening::{Predefined, sync_months};
+use super::super::battle_reward::RunRewards;
+use super::super::opening::sync_months;
 use super::super::*;
 
 const THEME: &str = "rogue_1";
@@ -408,16 +408,7 @@ pub(in crate::rlv2) fn choose_support(
         apply_resource_gain(&mut player["property"], &id, count);
         Vec::new()
     } else {
-        grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            detail,
-            &mut player,
-            &mut current,
-            &item,
-            now,
-        )?
+        RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, &mut current, &item)?
     };
     state.save_part("player", player)?;
     state.save_part("inventory", current["inventory"].take())?;
@@ -444,7 +435,7 @@ pub(in crate::rlv2) fn opening_mission(detail: &Record<'_>, id: &str) -> Option<
     Some(json!([{"tmpl":task.str("CompletionClass")?,"progress":[0,challenge_target(&task)?]}]))
 }
 
-fn challenge_progress<'a>(
+pub(in crate::rlv2) fn challenge_progress<'a>(
     state: &mut PlayerState,
     challenge: &Record<'a>,
     player: &Value,
@@ -515,36 +506,4 @@ pub(in crate::rlv2) fn recruit(
         }
     }
     refresh_mission(state, pkg, player);
-}
-
-pub(crate) fn settle_predefined(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    current: &Value,
-    outer: &mut Value,
-    now: i64,
-) -> RuleResult<Option<Value>> {
-    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let mode = current["game"]["mode"].as_str();
-    if mode == Some("CHALLENGE") {
-        let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
-        let (_, value, target) = some_or!(challenge_progress(state, &challenge, &current["player"]), return Ok(None));
-        return Predefined::Phantom.settle_challenge(
-            state, pkg, now, outer, id, &challenge, json!([value, target]),
-        );
-    }
-    if mode != Some("MONTH_TEAM") {
-        return Ok(None);
-    }
-    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
-    let reached = current["player"]["cursor"]["zone"].i64_or_zero();
-    let points = outer["bp"]["point"].i64_or_zero();
-    Predefined::Phantom.settle_month_team(state, pkg, now, outer, id, &row, reached, points, || {
-        let original = pkg.rogue_topic(THEME)
-            .and_then(|topic| topic.i64("FullStoredTime"))
-            .is_some_and(|time| now < time)
-            && row.i64("EndTime").is_some_and(|end| now < end);
-        original.then(|| super::super::sample_cap(pkg, THEME, now).unwrap_or(i64::MAX))
-    })
 }

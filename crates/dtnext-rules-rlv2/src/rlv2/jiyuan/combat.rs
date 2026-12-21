@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::runes::Runes;
 use super::super::*;
 
 const THEME: &str = "rogue_5";
@@ -6,12 +7,7 @@ const GOLD: &str = "rogue_5_gold";
 const EXP: &str = "rogue_5_exp";
 
 fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
-    current["inventory"]["relic"].object_values()
-        .filter(|item| item["used"].as_bool() != Some(true))
-        .filter_map(|item| item["id"].as_str())
-        .filter_map(|id| relic_buffs(pkg, THEME, id))
-        .flatten()
-        .collect()
+    content::inventory_buffs(pkg, current, THEME, false).collect()
 }
 
 pub(in crate::rlv2) fn level_rewards(
@@ -32,7 +28,7 @@ pub(in crate::rlv2) fn level_rewards(
             let Some(id) = buff.text("id") else { continue };
             let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
             let count = buff.num("count").unwrap_or(1.) as i64;
-            grant_reward_item(state, pkg, THEME, &detail, player, current, &json!({"id": id, "count": count}), now)?;
+            RunRewards::new(pkg, THEME, &detail, now).give(state, player, current, &id, count)?;
         }
     }
     Ok(())
@@ -322,16 +318,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
             });
         if let Some(id) = buff.text("id").filter(|_| meets) {
             let count = buff.num("count").unwrap_or(0.0) as i64;
-            grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                &detail,
-                &mut player,
-                current,
-                &json!({"id": id, "count": count}),
-                now,
-            )?;
+            RunRewards::new(pkg, THEME, &detail, now).give(state, &mut player, current, &id, count)?;
         }
     }
     let coins = super::super::jiyuan_copper::newly_drawn_buffs(pkg, current, draw);
@@ -352,39 +339,11 @@ pub(in crate::rlv2) fn confirm_divine_draw(
             .sum::<i64>();
         let count = cost - player["property"]["exp"].i64_or_zero();
         if count > 0 {
-            grant_reward_item(
-                state,
-                pkg,
-                THEME,
-                &detail,
-                &mut player,
-                current,
-                &json!({"id": EXP, "count": count}),
-                now,
-            )?;
+            RunRewards::new(pkg, THEME, &detail, now).give(state, &mut player, current, &EXP, count)?;
         }
     }
     current["player"] = player;
     Ok(())
-}
-
-fn rune(key: &str, amounts: &[(&str, f64)], labels: &[(&str, &str)]) -> Value {
-    let blackboard = amounts
-        .iter()
-        .map(|(key, value)| json!({"key": key, "value": value, "valueStr": null}))
-        .chain(
-            labels
-                .iter()
-                .map(|(key, text)| json!({"key": key, "value": 0, "valueStr": text})),
-        )
-        .collect::<Vec<_>>();
-    json!({"key": key, "blackboard": blackboard})
-}
-
-fn global(prefab: &str, amounts: &[(&str, f64)], selectors: &[(&str, &str)]) -> Value {
-    let mut labels = vec![("key", prefab)];
-    labels.extend_from_slice(selectors);
-    rune("global_buff_normal", amounts, &labels)
 }
 
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i64) -> Vec<Value> {
@@ -426,7 +385,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
     if grade >= 11 {
         atk *= 1.2;
     }
-    let mut runes = Vec::new();
+    let mut runes = Runes::new(THEME);
     for tier in ["NORMAL", "ELITE", "BOSS"] {
         let selector = [
             ("selector.enemy_level_type", tier),
@@ -446,25 +405,17 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
             1.0
         };
         if atk * strength != 1.0 {
-            runes.push(global(
-                "enemy_atk_down",
-                &[("atk", atk * strength)],
-                &selector,
-            ));
+            runes.targeted("enemy_atk_down", &[("atk", atk * strength)], &selector);
         }
         let life = if elite { hp * 1.2 } else { hp };
         if life != 1.0 {
-            runes.push(global("enemy_max_hp_down", &[("max_hp", life)], &selector));
+            runes.targeted("enemy_max_hp_down", &[("max_hp", life)], &selector);
         }
         if elite {
-            runes.push(global("enemy_def_down", &[("def", 1.2)], &selector));
+            runes.targeted("enemy_def_down", &[("def", 1.2)], &selector);
         }
         if grade >= 16 {
-            runes.push(global(
-                "enemy_attack_speed_down",
-                &[("attack_speed", 20.0)],
-                &selector,
-            ));
+            runes.targeted("enemy_attack_speed_down", &[("attack_speed", 20.0)], &selector);
         }
         if grade >= 5 {
             let scale = if tier == "BOSS" && grade >= 14 {
@@ -478,32 +429,21 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
                     ("selector.enemy_level_type", tier),
                     ("selector.enemy_exclude", "enemy_10062_cjblon"),
                 ];
-                runes.push(rune(
-                    "global_buff_stack_base_one",
-                    &[("damage_scale", scale)],
-                    &labels,
-                ));
+                runes.emit("global_buff_stack_base_one", &[("damage_scale", scale)], &labels);
             }
         }
     }
     if grade >= 4 {
         let selector = [("selector.enemy", "enemy_2101_dyspll|enemy_2121_dyspl2")];
-        runes.push(global(
-            "enemy_max_hp_down",
-            &[("max_hp", factor * 1.5)],
-            &selector,
-        ));
-        runes.push(global("enemy_atk_down", &[("atk", atk)], &selector));
+        runes.targeted("enemy_max_hp_down", &[("max_hp", factor * 1.5)], &selector);
+        runes.targeted("enemy_atk_down", &[("atk", atk)], &selector);
     }
     if grade >= 9 {
-        runes.push(rune("level_char_limit_add", &[("value", -1.0)], &[]));
+        runes.attr("level_char_limit_add", &[("value", -1.0)]);
     }
     if grade >= 13 {
-        runes.push(global(
-            "enemy_max_hp_down",
-            &[("max_hp", 1.5)],
-            &[("selector.enemy", "trap_222_rgdysm|trap_258_rgcssm")],
-        ));
+        runes.targeted("enemy_max_hp_down",
+            &[("max_hp", 1.5)], &[("selector.enemy", "trap_222_rgdysm|trap_258_rgcssm")]);
     }
     for (threshold, enemy, attribute, prefab, factor) in [
         (
@@ -526,29 +466,21 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         ),
     ] {
         if grade >= threshold {
-            runes.push(global(
-                prefab,
-                &[(attribute, factor)],
-                &[("selector.enemy", enemy)],
-            ));
+            runes.targeted(prefab, &[(attribute, factor)], &[("selector.enemy", enemy)]);
         }
     }
     boss_skill_runes(grade, stage, &mut runes);
     if grade >= 18 {
-        runes.push(rune(
-            "level_hidden_group_enable",
-            &[],
-            &[("key", "extra_enemy")],
-        ));
+        runes.prefab("level_hidden_group_enable", "extra_enemy", &[]);
     }
-    runes.extend(wrath_runes(current));
-    runes
+    runes.entries.extend(wrath_runes(current));
+    runes.entries
 }
 
-fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Vec<Value>) {
+fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Runes) {
     if grade >= 16 && stage == "ro5_b_7" {
         // 高难召唤分支定义在客户端读取的拓展Ⅱ关卡中。
-        runes.push(rune(
+        runes.emit(
             "enemy_skill_blackboard_assign",
             &[],
             &[
@@ -557,7 +489,7 @@ fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Vec<Value>) {
                 ("key", "branch_id"),
                 ("value_str", "dyjsww_summon_hard"),
             ],
-        ));
+        );
     }
 
     for (threshold, enemy, skill, key, value) in [
@@ -573,11 +505,11 @@ fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Vec<Value>) {
         (17, "enemy_2127_dysuih", "SendFireCard", "cnt", 2.0),
     ] {
         if grade >= threshold {
-            runes.push(rune(
+            runes.emit(
                 "enemy_skill_blackboard_assign",
                 &[("value", value)],
                 &[("selector.enemy", enemy), ("skill_name", skill), ("key", key)],
-            ));
+            );
         }
     }
 
@@ -589,11 +521,11 @@ fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Vec<Value>) {
         (18, "enemy_2126_dycyue", "MasterBlcok", "prob", 1.0),
     ] {
         if grade >= threshold {
-            runes.push(rune(
+            runes.emit(
                 "enemy_talent_blackboard_assign",
                 &[("value", value)],
                 &[("selector.enemy", enemy), ("talent_key", talent), ("key", key)],
-            ));
+            );
         }
     }
 }
@@ -606,7 +538,7 @@ const ANIMATED: &[(&str, &str)] = &[("selector.tag", "animated")];
 const CANDLE_BUFF: &str = "rogue_5_character_in_candle_holder_common_buff";
 
 fn wrath_runes(current: &Value) -> Vec<Value> {
-    let mut runes = Vec::new();
+    let mut runes = Runes::new(THEME);
     for id in current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|id| id.as_str()?.strip_prefix("rogue_5_wrath_"))
     {
@@ -633,125 +565,94 @@ fn wrath_runes(current: &Value) -> Vec<Value> {
                     "c_2" => "pioneer|sniper|caster",
                     _ => continue,
                 };
-                runes.push(global(
+                runes.targeted(
                     "rogue_5_character_first_deploy_with_enemy",
                     &[("cnt", 1.0)],
                     &[
                         ("selector.profession", professions),
                         ("enemy_key", "enemy_2101_dyspll"),
                     ],
-                ));
+                );
             }
-            "1" => runes.push(global(
-                "periodic_damage[enemy]",
-                &[("damage", 1.0)],
-                ANIMATED,
-            )),
+            "1" => runes.targeted("periodic_damage[enemy]", &[("damage", 1.0)], ANIMATED),
             "2" if level < 3 => {
-                runes.push(rune(
-                    "char_attribute_add",
-                    &[("cost", (level + 2) as f64)],
-                    OPERATORS,
-                ));
+                runes.emit("char_attribute_add", &[("cost", (level + 2) as f64)], OPERATORS);
             }
             "2" => {
-                runes.push(rune("char_attribute_add", &[("cost", -6.0)], OPERATORS));
-                runes.push(global(
-                    "rogue_5_first_character_create_card_buff_to_deck",
-                    &[("value", 6.0)],
-                    OPERATORS,
-                ));
+                runes.emit("char_attribute_add", &[("cost", -6.0)], OPERATORS);
+                runes.targeted("rogue_5_first_character_create_card_buff_to_deck",
+                    &[("value", 6.0)], OPERATORS);
             }
             "4" if level == 3 => {
-                runes.push(rune("level_life_point_add", &[("value", 1.0)], &[]));
+                runes.attr("level_life_point_add", &[("value", 1.0)]);
             }
             "5" if level < 3 => {
-                runes.push(global(
-                    "rogue_5_character_deploy_lose_sp",
-                    &[("prob", 1.0), ("sp", [0.1, 0.2, 0.3][level])],
-                    OPERATORS,
-                ));
+                runes.targeted("rogue_5_character_deploy_lose_sp",
+                    &[("prob", 1.0), ("sp", [0.1, 0.2, 0.3][level])], OPERATORS);
             }
             "5" => {
-                runes.push(rune("char_skill_cost_mul", &[("scale", 0.95)], OPERATORS));
+                runes.emit("char_skill_cost_mul", &[("scale", 0.95)], OPERATORS);
             }
             "6" if level < 3 => {
-                runes.push(global(
+                runes.targeted(
                     "rogue_5_character_deploy_attribute_down",
                     &[
                         ("prob", [0.1, 0.1, 0.15][level]),
                         ("max_hp", [-0.2, -0.3, -0.4][level]),
                     ],
                     OPERATORS,
-                ));
+                );
             }
-            "6" => runes.push(global(CANDLE_BUFF, &[("max_hp", 0.1)], &[])),
-            "7" if level == 3 => runes.push(global(CANDLE_BUFF, &[("atk", 0.1)], &[])),
-            "7" => runes.push(global(
-                "rogue_5_enemy_speg_weather",
-                &[("damage_scale", [1.1, 1.15, 1.25][level])],
-                &[],
-            )),
+            "6" => runes.global(CANDLE_BUFF, &[("max_hp", 0.1)]),
+            "7" if level == 3 => runes.global(CANDLE_BUFF, &[("atk", 0.1)]),
+            "7" => runes.global("rogue_5_enemy_speg_weather", &[("damage_scale", [1.1, 1.15, 1.25][level])]),
             "8" => {
                 let factor = [1.1, 1.2, 1.3, 0.95][level];
-                runes.push(global("enemy_atk_down", &[("atk", factor)], ANIMATED));
+                runes.targeted("enemy_atk_down", &[("atk", factor)], ANIMATED);
                 if level < 3 {
-                    runes.push(global("enemy_max_hp_down", &[("max_hp", factor)], ANIMATED));
+                    runes.targeted("enemy_max_hp_down", &[("max_hp", factor)], ANIMATED);
                 }
             }
             "9" if level < 3 => {
-                runes.push(global(
+                runes.global(
                     "rogue_5_character_random_add_stun",
                     &[
                         ("prob", [0.005, 0.01, 0.01][level]),
                         ("duration", [0.5, 0.5, 1.0][level]),
                     ],
-                    &[],
-                ));
+                );
             }
-            "9" => runes.push(global(
-                "rogue_5_first_attack_with_stun",
-                &[("duration", 1.0)],
-                OPERATORS,
-            )),
+            "9" => runes.targeted("rogue_5_first_attack_with_stun", &[("duration", 1.0)], OPERATORS),
             "10" => {
-                runes.push(global(
+                runes.global(
                     "rogue_5_enemy_take_damage_random_sleep",
                     &[("prob", 0.01), ("duration", 5.0)],
-                    &[],
-                ));
+                );
                 if level == 3 {
                     for prefab in [
                         "enemy_damage_scale[phy]",
                         "enemy_damage_scale[mag]",
                         "enemy_damage_scale[pure]",
                     ] {
-                        runes.push(rune(
-                            "global_buff_stack_base_one",
-                            &[("damage_scale", 1.05)],
-                            &[("key", prefab)],
-                        ));
+                        runes.prefab("global_buff_stack_base_one", prefab, &[("damage_scale", 1.05)]);
                     }
                 }
             }
             "11" if level == 3 => {
-                runes.push(rune("level_init_cost_add", &[("value", 3.0)], &[]));
+                runes.attr("level_init_cost_add", &[("value", 3.0)]);
             }
             "12" => {
                 let mut labels = vec![("key", "rogue_5_sp_recovery_with_tag")];
                 if level < 3 {
                     labels.push(("selector.tag", "sui"));
                 }
-                runes.push(rune(
-                    "global_buff_normal",
-                    &[("interval", [4.0, 3.0, 2.0, 3.0][level]), ("sp_value", 1.0)],
-                    &labels,
-                ));
+                runes.emit("global_buff_normal",
+                    &[("interval", [4.0, 3.0, 2.0, 3.0][level]), ("sp_value", 1.0)], &labels);
             }
             _ => {}
         }
     }
-    runes
+    runes.entries
 }
 
 const GOURDS: [&str; 3] = ["trap_223_dynbox", "trap_224_dyrbox", "trap_225_dysbox"];

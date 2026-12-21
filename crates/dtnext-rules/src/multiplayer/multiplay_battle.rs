@@ -109,6 +109,17 @@ pub(super) fn cached_multi_response(
     Ok(Some(response))
 }
 
+pub(super) fn save_match(
+    state: &mut PlayerState, receipt_path: &[&str], scene: &str, partner: &Value,
+    data: Value, medals: Vec<String>,
+) -> RuleResult<Value> {
+    let response = json!({"data":data});
+    let receipt = json!({"sceneId":scene,"partnerUid":partner,"response":response});
+    ext_set(state, receipt_path, receipt)?;
+    crate::system_push::enqueue_medals(state, medals)?;
+    Ok(response)
+}
+
 pub(super) fn matching_report(record: &Value, encrypted: &str) -> Option<Value> {
     let report =
         dtnext_rules_core::report::decrypt_battle_data(encrypted, record["loginTime"].as_i64()?)
@@ -122,16 +133,6 @@ pub(super) fn matching_report(record: &Value, encrypted: &str) -> Option<Value> 
     .then_some(report)
 }
 
-pub(super) fn cached_training_response(
-    state: &mut PlayerState,
-    receipt: &[&str],
-    encrypted: &str,
-) -> Option<Value> {
-    let mut record = ext_get(state, receipt)?;
-    matching_report(&record, encrypted)?;
-    record.get_mut("response").map(Value::take)
-}
-
 pub(super) fn has_cheat_flag(report: &Value, args: &Value) -> bool {
     [report, args].into_iter().any(|input| {
         let flag = &input["battleData"]["isCheat"];
@@ -143,14 +144,23 @@ pub(super) fn has_cheat_flag(report: &Value, args: &Value) -> bool {
     })
 }
 
-pub(super) fn save_training_response(
+pub(super) fn finish_training(
     state: &mut PlayerState,
     pending_path: &[&str],
     receipt_path: &[&str],
-    mut pending: Value,
-    settlement: Value,
-    first_clear: Option<GrantedItem>,
+    encrypted: &str,
+    validate: impl FnOnce(Option<Value>) -> RuleResult<Value>,
+    settle: impl FnOnce(&mut PlayerState, &Value) -> RuleResult<(Value, Option<GrantedItem>)>,
 ) -> RuleResult<Value> {
+    if let Some(mut record) = ext_get(state, receipt_path)
+        .filter(|record| matching_report(record, encrypted).is_some())
+    {
+        if let Some(response) = record.get_mut("response") {
+            return Ok(response.take());
+        }
+    }
+    let mut pending = validate(ext_get(state, pending_path))?;
+    let (settlement, first_clear) = settle(state, &pending)?;
     let first_clear_rewards = first_clear.as_slice();
     let response = json!({
         "result": 0, "data": settlement, "rewards": [], "unusualRewards": [],

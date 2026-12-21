@@ -132,9 +132,7 @@ pub(in crate::rlv2) fn enter_hidden(
         return Ok(pushes);
     }
     let id = relics[(rng_seed as usize) % relics.len()];
-    pushes.extend(super::super::battle_reward::grant_reward_item(
-        state, pkg, "rogue_4", detail, player, current, &json!({"id":id,"count":1}), now,
-    )?);
+    pushes.extend(RunRewards::new(pkg, "rogue_4", detail, now).give(state, player, current, &id, 1)?);
     if !player["zoneReward"].is_object() {
         player["zoneReward"] = json!({});
     }

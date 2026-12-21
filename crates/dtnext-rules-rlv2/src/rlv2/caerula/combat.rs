@@ -132,16 +132,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
             .pop()
             {
                 let mut player = current["player"].take();
-                super::super::battle_reward::grant_reward_item(
-                    state,
-                    pkg,
-                    THEME,
-                    detail,
-                    &mut player,
-                    current,
-                    &json!({"id":id,"count":1}),
-                    now,
-                )?;
+                RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, 1)?;
                 current["player"] = player;
                 crate::ext::ext_set_i64(state, &path, 1)?;
             }

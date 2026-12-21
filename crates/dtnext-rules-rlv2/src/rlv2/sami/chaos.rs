@@ -1,4 +1,5 @@
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::runes::Runes;
 use super::super::*;
 
 const THEME: &str = "rogue_3";
@@ -194,10 +195,7 @@ pub(in crate::rlv2) fn growth_reward(
     if current["module"]["chaos"]["value"].i64_or_zero() <= before {
         return;
     }
-    let gain: i64 = current["inventory"]["relic"].object_values()
-        .filter(|row| row["used"].as_bool() != Some(true))
-        .filter_map(|row| row["id"].as_str())
-        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
+    let gain: i64 = content::inventory_buffs(pkg, current, THEME, false)
         .filter(|buff| buff.key == "extra_gain_on_cost"
             && buff.text("id1").as_deref() == Some("rogue_3_chaos_purify")
             && buff.text("id2").as_deref() == Some("rogue_3_gold"))
@@ -390,9 +388,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
 }
 
 fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
-    current["inventory"]["relic"].object_values()
-        .filter_map(|relic| relic_buffs(pkg, THEME, relic["id"].as_str()?))
-        .flatten()
+    content::inventory_buffs(pkg, current, THEME, true)
         .filter(|buff| buff.key == key && buff.text("id").as_deref() == Some(PURIFY))
         .filter_map(|buff| buff.num("count").map(|count| count as i64))
         .sum()
@@ -407,19 +403,6 @@ pub(in crate::rlv2) fn battle_result(current: &mut Value, pkg: &Package, perfect
     };
     change(current, pkg, delta);
     current["module"]["chaos"]["lastBattleGain"] = json!(delta.max(0));
-}
-
-fn battle_rune(key: &str, values: &[(&str, f64)], prefab: Option<&str>) -> Value {
-    let blackboard: Vec<_> = prefab
-        .map(|prefab| json!({"key":"key","value":0,"valueStr":prefab}))
-        .into_iter()
-        .chain(
-            values
-                .iter()
-                .map(|(key, value)| json!({"key":key,"value":value,"valueStr":null})),
-        )
-        .collect();
-    json!({"key":key,"blackboard":blackboard})
 }
 
 pub(in crate::rlv2) fn battle_node(
@@ -437,7 +420,7 @@ pub(in crate::rlv2) fn battle_node(
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Value> {
     let difficulty = grade(current);
     let normal = current["game"]["mode"].as_str() == Some("NORMAL");
-    let mut runes = Vec::new();
+    let mut runes = Runes::new(THEME);
     if normal {
         let zone_level = if (1..=7).contains(&zone) {
             zone
@@ -478,11 +461,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
         if scale > 0.0 {
             for _ in 0..zone_level {
                 for (attr, prefab) in [("atk", "enemy_atk_down"), ("max_hp", "enemy_max_hp_down")] {
-                    runes.push(battle_rune(
-                        "global_buff_normal",
-                        &[(attr, 1.0 + scale)],
-                        Some(prefab),
-                    ));
+                    runes.global(prefab, &[(attr, 1.0 + scale)]);
                 }
             }
         }
@@ -516,54 +495,44 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
                 ),
             ] {
                 if v > base {
-                    let mut rune = battle_rune("global_buff_normal", &[(attr, v)], Some(prefab));
+                    let mut rune = runes::encode(THEME, "global_buff_normal", &[("key", prefab)], &[(attr, v)]);
                     rune["blackboard"]
                         .as_array_mut()
                         .expect("战斗黑板")
                         .push(json!({"key":"selector.enemy_level_type","valueStr":kind}));
-                    runes.push(rune);
+                    runes.entries.push(rune);
                 }
             }
         }
         if difficulty >= 9 {
-            runes.push(battle_rune(
-                "level_char_limit_add",
-                &[("value", -1.0)],
-                None,
-            ));
+            runes.attr("level_char_limit_add", &[("value", -1.0)]);
         }
     }
     if has_relic(current, "rogue_3_relic_boss_2b") && zone != 6 {
-        runes.push(battle_rune(
-            "level_hidden_group_enable",
-            &[],
-            Some("bossrelic"),
-        ));
+        runes.prefab("level_hidden_group_enable", "bossrelic", &[]);
     }
     if has_paradigm(current, "rogue_3_chaos_2_a") || has_paradigm(current, "rogue_3_chaos_2") {
         let deeper = has_paradigm(current, "rogue_3_chaos_2_a");
-        runes.push(battle_rune(
-            "global_buff_normal",
+        runes.global(
+            "rogue_3_blackfog[random_tile]",
             &[
                 ("cnt", if deeper { 8.0 } else { 4.0 }),
                 ("attack_speed", if deeper { -75.0 } else { -50.0 }),
                 ("rogue_3_blackfog[enemy].attack_speed", 0.0),
             ],
-            Some("rogue_3_blackfog[random_tile]"),
-        ));
+        );
     }
     if has_paradigm(current, "rogue_3_chaos_3") || has_paradigm(current, "rogue_3_chaos_3_a") {
         let deeper = has_paradigm(current, "rogue_3_chaos_3_a");
         let factor = if deeper { 1.2 } else { 1.15 };
-        runes.push(battle_rune(
-            "global_buff_normal",
+        runes.global(
+            "enemy_attr_final[tag]",
             &[
                 ("max_hp", factor),
                 ("move_speed", factor),
                 ("attack_speed", if deeper { 20.0 } else { 0.0 }),
             ],
-            Some("enemy_attr_final[tag]"),
-        ));
+        );
     }
     if has_paradigm(current, "rogue_3_chaos_7") || has_paradigm(current, "rogue_3_chaos_7_a") {
         let ratio = if has_paradigm(current, "rogue_3_chaos_7_a") {
@@ -571,74 +540,45 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
         } else {
             0.3
         };
-        runes.push(battle_rune(
-            "global_buff_normal",
-            &[("hp_ratio", ratio)],
-            Some("deploy_damage"),
-        ));
+        runes.global("deploy_damage", &[("hp_ratio", ratio)]);
     }
     if has_paradigm(current, "rogue_3_chaos_9_a") {
-        runes.push(battle_rune(
-            "global_buff_normal",
-            &[("max_hp", 1.10)],
-            Some("enemy_max_hp_down"),
-        ));
+        runes.global("enemy_max_hp_down", &[("max_hp", 1.10)]);
     }
     if has_paradigm(current, "rogue_3_chaos_6_a") {
-        runes.push(battle_rune(
-            "level_cost_increase_time_mul",
-            &[("scale", 1.0 / 0.6)],
-            None,
-        ));
+        runes.attr("level_cost_increase_time_mul", &[("scale", 1.0 / 0.6)]);
     } else if has_paradigm(current, "rogue_3_chaos_6") {
-        runes.push(battle_rune(
-            "level_cost_increase_time_mul",
-            &[("scale", 1.0 / 0.8)],
-            None,
-        ));
+        runes.attr("level_cost_increase_time_mul", &[("scale", 1.0 / 0.8)]);
     }
     if has_paradigm(current, "rogue_3_chaos_10") || has_paradigm(current, "rogue_3_chaos_10_a") {
-        runes.push(battle_rune(
-            "char_ability_new",
-            &[],
-            Some("rogue_3_SetSpineColorBalck"),
-        ));
+        runes.prefab("char_ability_new", "rogue_3_SetSpineColorBalck", &[]);
         if has_paradigm(current, "rogue_3_chaos_10_a") {
-            runes.push(battle_rune("char_cost_add", &[("value", 1.0)], None));
+            runes.attr("char_cost_add", &[("value", 1.0)]);
         }
     }
     if has_relic(current, "rogue_3_band_2") {
-        runes.push(battle_rune("level_char_limit_add", &[("value", 2.0)], None));
+        runes.attr("level_char_limit_add", &[("value", 2.0)]);
     }
     if has_relic(current, "rogue_3_band_4") {
-        runes.push(battle_rune(
-            "char_attribute_mul",
-            &[("atk", 0.15), ("max_hp", 0.15)],
-            None,
-        ));
+        runes.attr("char_attribute_mul", &[("atk", 0.15), ("max_hp", 0.15)]);
     }
     match super::super::sami_story::portal_variation(current, &zone.to_string()) {
         Some("variation_1") => {
-            runes.push(battle_rune(
-                "char_attribute_mul",
-                &[("atk", 0.3), ("max_hp", 0.3)],
-                None,
-            ));
-            runes.push(battle_rune(
-                "global_buff_normal",
+            runes.attr("char_attribute_mul", &[("atk", 0.3), ("max_hp", 0.3)]);
+            runes.global(
+                "rogue_3_blackfog[random_tile]",
                 &[
                     ("cnt", 12.0),
                     ("attack_speed", -50.0),
                     ("rogue_3_blackfog[enemy].attack_speed", 0.0),
                 ],
-                Some("rogue_3_blackfog[random_tile]"),
-            ));
+            );
         }
         Some("variation_2") => {
-            runes.push(battle_rune("char_attribute_mul", &[("atk", -0.4)], None));
+            runes.attr("char_attribute_mul", &[("atk", -0.4)]);
             // CheckDistance 的半径包含边界。取相邻的较小 f32，使恰好两格走增伤分支。
-            let mut rune = battle_rune(
-                "global_buff_normal",
+            let mut rune = runes::encode(
+                THEME, "global_buff_normal", &[("key", "damage_scale[type]")],
                 &[
                     ("range_radius", f64::from(2.0_f32.next_down())),
                     ("damage_resistance", -1.0),
@@ -647,66 +587,39 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
                     ("pure", 1.0),
                     ("element", 1.0),
                 ],
-                Some("damage_scale[type]"),
             );
             rune["blackboard"]
                 .as_array_mut()
                 .expect("战斗符文黑板应为数组")
                 .push(json!({"key":"selector.side","value":0,"valueStr":"enemy"}));
-            runes.push(rune);
+            runes.entries.push(rune);
         }
         Some("variation_3") => {
-            runes.push(battle_rune(
-                "level_char_limit_add",
-                &[("value", -4.0)],
-                None,
-            ));
-            runes.push(battle_rune(
-                "char_attribute_mul",
-                &[("respawn_time", -0.8)],
-                None,
-            ));
+            runes.attr("level_char_limit_add", &[("value", -4.0)]);
+            runes.attr("char_attribute_mul", &[("respawn_time", -0.8)]);
         }
         Some("variation_4") => {
-            runes.push(battle_rune("char_skill_cost_mul", &[("scale", 0.7)], None));
-            runes.push(battle_rune("char_ability_new", &[], Some("AutoSkillTrigger")));
+            runes.attr("char_skill_cost_mul", &[("scale", 0.7)]);
+            runes.prefab("char_ability_new", "AutoSkillTrigger", &[]);
         }
         Some("variation_5") => {
-            runes.push(battle_rune(
-                "enemy_attribute_mul",
-                &[("move_speed", -0.5)],
-                None,
-            ));
-            runes.push(battle_rune(
+            runes.attr("enemy_attribute_mul", &[("move_speed", -0.5)]);
+            runes.attr(
                 "enemy_attribute_add",
                 &[
                     ("def", 800.0),
                     ("magic_resistance", 30.0),
                     ("mass_level", 1.0),
                 ],
-                None,
-            ));
+            );
         }
         _ => {}
     }
-    runes
+    runes.entries
 }
 
 fn effects(pkg: &Package, current: &Value, keys: &[&str]) -> Vec<(String, RelicBuff)> {
-    let mut effects = Vec::new();
-    for (slot, relic) in current["inventory"]["relic"].object_entries() {
-        if relic["used"].as_bool() == Some(true) {
-            continue;
-        }
-        let Some(id) = relic["id"].as_str() else { continue };
-        for buff in relic_buffs(pkg, THEME, id).into_iter().flatten() {
-            if keys.contains(&buff.key.as_str()) {
-                effects.push((slot.clone(), buff));
-            }
-        }
-    }
-    effects.sort_by(|a, b| a.0.cmp(&b.0));
-    effects
+    content::slot_effects(pkg, current, THEME, keys)
 }
 
 fn move_reward(
@@ -770,7 +683,7 @@ pub(in crate::rlv2) fn node_rewards(
     if !grants.is_empty() {
         let mut player = current["player"].take();
         for (id, count) in grants {
-            grant_reward_item(state, pkg, THEME, detail, &mut player, current, &json!({"id":id,"count":count}), now)?;
+            RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, count)?;
         }
         current["player"] = player;
     }

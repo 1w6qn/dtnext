@@ -176,63 +176,29 @@ fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
-    let group = buff_group_key(buff_id).to_string();
-    if description.contains("心情消耗恒定为") {
-        let amount = first_tag_number_after(description, "心情消耗恒定为")?;
-        return Some(CostRule {
-            kind: CostRuleKind::Absolute,
-            need: 0.0,
-            threshold: false,
-            amount,
-            group,
-        });
-    }
-    let need = match first_tag_number_after(description, "心情消耗为") {
-        Some(need) => need,
-        None if fixed
-            && matches!(
-                buff_id,
-                "workshop_formula_cost[010]" | "workshop_formula_cost5[000]"
-            ) =>
-        {
-            let anchor = if description.contains("全部心情消耗") {
-                "全部心情消耗"
-            } else {
-                "相应配方全部"
-            };
-            return Some(CostRule {
-                kind: CostRuleKind::Delta,
-                need: 0.0,
-                threshold: true,
-                amount: first_tag_number_after(description, anchor)?,
-                group,
-            });
+    let (kind, need, threshold, anchor) = if description.contains("心情消耗恒定为") {
+        (CostRuleKind::Absolute, 0.0, false, "心情消耗恒定为")
+    } else if let Some(need) = first_tag_number_after(description, "心情消耗为") {
+        let threshold = clause_between(description, "心情消耗为")
+            .is_some_and(|clause| clause.contains("以上"));
+        if description.contains("全部除以") {
+            (CostRuleKind::Divide, need, threshold, "全部除以")
+        } else {
+            (CostRuleKind::Delta, need, threshold, "全部")
         }
-        None => return None,
+    } else if fixed && matches!(buff_id, "workshop_formula_cost[010]" | "workshop_formula_cost5[000]") {
+        let anchor = if description.contains("全部心情消耗") { "全部心情消耗" } else { "相应配方全部" };
+        (CostRuleKind::Delta, 0.0, true, anchor)
+    } else {
+        return None;
     };
-    let threshold = clause_between(description, "心情消耗为")
-        .is_some_and(|clause| clause.contains("以上"));
-    if description.contains("全部除以") {
-        let amount = first_tag_number_after(description, "全部除以")?;
-        return Some(CostRule {
-            kind: CostRuleKind::Divide,
-            need,
-            threshold,
-            amount,
-            group,
-        });
-    }
-    if description.contains("全部") {
-        let amount = first_tag_number_after(description, "全部")?;
-        return Some(CostRule {
-            kind: CostRuleKind::Delta,
-            need,
-            threshold,
-            amount,
-            group,
-        });
-    }
-    None
+    Some(CostRule {
+        kind,
+        need,
+        threshold,
+        amount: first_tag_number_after(description, anchor)?,
+        group: buff_group_key(buff_id).to_string(),
+    })
 }
 
 /// 「宿舍内每有<@cc.kw>10</>名心情<@cc.vup>12</>以下的干员时」→ `(12 点门槛, 10 名步长)`。
@@ -245,6 +211,10 @@ fn dorm_cost_condition(description: &str) -> Option<(i64, i64)> {
     Some((threshold, step))
 }
 
+fn cost_targets_match(buff: &ActiveBuff, formula: &WorkshopFormula) -> bool {
+    buff.targets.is_empty() || buff.targets.iter().any(|target| to_buff_type(target) == formula.buff_type)
+}
+
 fn collect_cost_rules(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
@@ -253,15 +223,7 @@ fn collect_cost_rules(
 ) -> Vec<CostRule> {
     let mut by_group: HashMap<String, CostRule> = HashMap::new();
     for buff in buffs {
-        if !workshop_skill_matches_formula(buff, formula, fixed) {
-            continue;
-        }
-        if !buff.targets.is_empty()
-            && !buff
-                .targets
-                .iter()
-                .any(|target| to_buff_type(target) == formula.buff_type)
-        {
+        if !workshop_skill_matches_formula(buff, formula, fixed) || !cost_targets_match(buff, formula) {
             continue;
         }
         if buff.description.contains("宿舍内每有") {
@@ -271,15 +233,10 @@ fn collect_cost_rules(
             }
         }
         let rule = some_or!(parse_cost_rule(&buff.description, &buff.buff_id, fixed), continue);
-        let better = match by_group.get(&rule.group) {
-            None => true,
-            Some(prev) => match (rule.kind, prev.kind) {
-                (CostRuleKind::Absolute, CostRuleKind::Absolute) => rule.need > prev.need,
-                (CostRuleKind::Absolute, _) => true,
-                (_, CostRuleKind::Absolute) => false,
-                _ => rule.need > prev.need,
-            },
-        };
+        let better = by_group.get(&rule.group).is_none_or(|prev| {
+            (rule.kind == CostRuleKind::Absolute, rule.need)
+                > (prev.kind == CostRuleKind::Absolute, prev.need)
+        });
         if better {
             by_group.insert(rule.group.clone(), rule);
         }
@@ -344,22 +301,10 @@ fn effective_ap_cost_with_fix(
 }
 
 pub fn effective_gold_cost(buffs: &[ActiveBuff], formula: &WorkshopFormula) -> i64 {
-    let base = formula.gold_cost.max(0);
     let waived = buffs.iter().any(|buff| {
-        if !buff.description.contains("减免龙门币消耗") {
-            return false;
-        }
-        buff.targets.is_empty()
-            || buff
-                .targets
-                .iter()
-                .any(|target| to_buff_type(target) == formula.buff_type)
+        buff.description.contains("减免龙门币消耗") && cost_targets_match(buff, formula)
     });
-    if waived {
-        0
-    } else {
-        base
-    }
+    if waived { 0 } else { formula.gold_cost.max(0) }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -596,11 +541,7 @@ fn ws_bonus_matches_active_skill(
 }
 
 fn first_tag_number(text: &str) -> Option<f64> {
-    let after_tag = &text[text.find("<@cc.")?..];
-    let close = after_tag.find(">")?;
-    let inner = &after_tag[close + 1..];
-    let end = inner.find("<")?;
-    inner[..end].trim().parse::<f64>().ok()
+    crate::skill_text::skill_values(text, 0).next()?.raw.parse().ok()
 }
 
 fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
@@ -609,10 +550,7 @@ fn first_tag_number_after(text: &str, anchor: &str) -> Option<f64> {
 }
 
 fn resource_tag_after(text: &str) -> Option<&str> {
-    let start = text.find("<$cc.")? + "<$cc.".len();
-    let rest = &text[start..];
-    let end = rest.find(">")?;
-    Some(&rest[..end])
+    crate::skill_text::cc_terms(text).next()
 }
 
 fn percent_after(text: &str, anchor: &str) -> Option<f64> {
@@ -704,49 +642,34 @@ pub fn workshop_prob_context(
     Ok(ctx)
 }
 
+fn resource_prob_extra(segment: &str, ctx: &WorkshopProbContext) -> Option<f64> {
+    let (_, rest) = segment.split_once('每')?;
+    if let Some(points) = crate::resource_points::resource_point_scaled_percent(segment, &ctx.resource_points) {
+        return Some(points / 100.0);
+    }
+    let step = first_tag_number(rest).filter(|step| *step > 0.0)?;
+    let points = ctx.point(resource_tag_after(rest)?).max(0) as f64;
+    Some((points / step).floor() * percent_after(rest, "额外提升")?)
+}
+
 fn conditional_prob_extras(desc: &str, ctx: &WorkshopProbContext) -> f64 {
     let mut extra = 0.0;
-    for segment in desc.split("；").flat_map(|part| part.split(";")) {
+    for segment in desc.split(['；', ';']) {
         if segment.contains("宿舍内每有") {
             continue;
         }
-        if segment.contains('每') {
-            if let Some(percent_points) =
-                crate::resource_points::resource_point_scaled_percent(segment, &ctx.resource_points)
-            {
-                extra += percent_points / 100.0;
-            } else if let Some((_, rest)) = segment.split_once('每') {
-                if let (Some(step), Some(point)) =
-                    (first_tag_number(rest), resource_tag_after(rest))
-                {
-                    if step > 0.0 {
-                        if let Some(percent) = percent_after(rest, "额外提升") {
-                            let points = ctx.point(point).max(0) as f64;
-                            extra += (points / step).floor() * percent;
-                        }
-                    }
-                }
-            }
+        if let Some(rate) = resource_prob_extra(segment, ctx) {
+            extra += rate;
         }
-        if let Some((_, rest)) = segment.split_once("达到") {
-            if let (Some(need), Some(point)) = (first_tag_number(rest), resource_tag_after(segment))
-            {
-                if ctx.point(point) >= need as i64 {
-                    if let Some(percent) = percent_after(rest, "额外提升") {
-                        extra += percent;
-                    }
-                }
-            }
+        let Some((_, rest)) = segment.split_once("达到") else { continue };
+        let Some(need) = first_tag_number(rest) else { continue };
+        if resource_tag_after(segment).is_some_and(|point| ctx.point(point) >= need as i64) {
+            extra += percent_after(rest, "额外提升").unwrap_or_default();
         }
     }
-    if let Some(split) = desc.find("进驻在宿舍") {
-        let prefix = &desc[..split];
-        if let Some(name) = keyword_name(prefix) {
-            if ctx.dorm_names.contains(name) {
-                if let Some(percent) = percent_after(&desc[split..], "额外提升") {
-                    extra += percent;
-                }
-            }
+    if let Some((head, rest)) = desc.split_once("进驻在宿舍") {
+        if keyword_name(head).is_some_and(|name| ctx.dorm_names.contains(name)) {
+            extra += percent_after(rest, "额外提升").unwrap_or_default();
         }
     }
     extra

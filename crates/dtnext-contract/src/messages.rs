@@ -14,6 +14,14 @@ macro_rules! request {
         impl $name {
             pub const BODY_MODE: $crate::BodyMode = $crate::BodyMode::$mode;
 
+            /// 用契约的主字段名传递解析后的命令。别名只在读取时生效。
+            #[cfg(feature = "routes")]
+            pub fn into_args(self) -> serde_json::Value {
+                serde_json::Value::Object(serde_json::Map::from_iter([
+                    $(($primary.to_owned(), serde_json::Value::from(self.$field)),)*
+                ]))
+            }
+
             pub fn parse(bytes: &[u8]) -> Result<Self, $crate::BodyError> {
                 let _body = &mut $crate::Body::parse(bytes, Self::BODY_MODE)?;
                 Ok(Self {

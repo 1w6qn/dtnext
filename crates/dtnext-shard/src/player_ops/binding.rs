@@ -72,6 +72,48 @@ macro_rules! player_operation {
     (@output $output:ty) => { $output };
 }
 
+// 每条规则先接收候选玩家状态。user 只提交分区，event 还提取当次新增通知。
+// 回执的圆括号传原生字段，方括号指定需序列化的 JSON 字段。
+macro_rules! player_rules {
+    (|$now:ident, $player:ident| $(
+        $(#[$doc:meta])* $name:ident $fields:tt [$policy:ident $op:ident]
+        |$package:tt $(: $missing:literal)?| $result:tt = $($rule:ident)::+ ($($arg:expr),* $(,)?)
+        $(map_err($map:path))? $(log($($log:tt)+))? $(reject($condition:expr, $reason:literal))?
+        => $response:ident $(($($prefix:expr),+))? $([$json:expr])?;
+    )+) => {
+        $(player_operation! {
+            $(#[$doc])* $name $fields [Ordinary] |worker, uid, $now|
+                player_rules!(@commit $policy, worker, uid, $now, $op, |$player, $package| {
+                    $(let $package = $package.ok_or_else(|| $crate::ShardError::internal($missing))?;)?
+                    let $result = $($rule)::+(&mut $player.player $(, $arg)*)$(.map_err($map))? ?;
+                    $(operation_info!($($log)+);)?
+                    $(if $condition {
+                        return Err(dtnext_rules::RuleError::bad_request($reason).into());
+                    })?
+                    player_rules!(@reply $player, $response $(($($prefix),+))? $([$json])?)
+                })
+        })+
+    };
+    (@commit user, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
+        $worker.commit_user_request_checked($uid, $now, $crate::persist::$op, $run)
+    };
+    (@commit event, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
+        $worker.commit_event_request($uid, $now, $crate::persist::$op, $run)
+    };
+    (@commit building, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
+        $worker.commit_building_request($uid, $now, $crate::persist::$op, $run)
+    };
+    (@commit timed, $worker:ident, $uid:ident, $now:ident, $op:ident, $run:expr) => {
+        $worker.commit_timed_building_request($uid, $now, $crate::persist::$op, $run)
+    };
+    (@reply $player:ident, $response:ident [$json:expr]) => {
+        $player.json_delta_reply(&$json, dtnext_contract::response::$response)
+    };
+    (@reply $player:ident, $response:ident $(($($prefix:expr),+))?) => {
+        Ok($player.delta_reply(|delta| dtnext_contract::response::$response($($($prefix,)+)? delta)))
+    };
+}
+
 macro_rules! activity_operation {
     ($name:ident $fields:tt [$operation:ident, $missing:literal]
         |$player:ident, $package:ident, $uid:ident, $now:ident| $body:block

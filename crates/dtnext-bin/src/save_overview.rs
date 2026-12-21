@@ -1,4 +1,5 @@
 use dtnext_rules::battle::archive;
+use dtnext_data::{Package, Record};
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
@@ -9,35 +10,40 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-fn operator_details(package: &dtnext_data::Package) -> BTreeMap<String, Value> {
+// 展示上限按原始键序计算，无法解析的行也占用名额。
+fn display_rows<'a>(
+    package: &'a Package, table: &'a str, field: &'a str,
+) -> impl Iterator<Item = (String, Record<'a>)> {
+    package.keys(table, field).into_iter().flatten().take(20_000).filter_map(move |id| {
+        let row = package.record(table, field, &id)?;
+        Some((id, row))
+    })
+}
+
+fn operator_catalog(package: &Package) -> (BTreeMap<String, &str>, BTreeMap<String, Value>) {
     const CHARACTERS: (&str, &str) = ("character_table", "Characters");
     const FORMS: (&str, &str) = ("char_patch_table", "PatchChars");
-    let stars = |record: &dtnext_data::Record<'_>| {
+    let stars = |record: &Record<'_>| {
         record
             .i64("Rarity")
             .filter(|n| (0..=5).contains(n))
             .map(|n| n + 1)
     };
     let mut template_sources = BTreeMap::<String, Option<(String, Option<i64>)>>::new();
+    let mut names = BTreeMap::new();
     let mut result = BTreeMap::new();
 
     for (table, container) in [CHARACTERS, FORMS] {
-        for id in package
-            .keys(table, container)
-            .into_iter()
-            .flatten()
-            .take(20_000)
-        {
-            let Some(row) = package.record(table, container, &id) else {
-                continue;
-            };
+        for (id, row) in display_rows(package, table, container) {
+            if let Some(name) = row.nonempty_str("Name") {
+                names.entry(id.clone()).or_insert(name);
+            }
             let profession = dtnext_rules::record_profession(package, &row);
-            let branch = row.str("SubProfessionId").filter(|id| !id.is_empty());
+            let branch = row.nonempty_str("SubProfessionId");
             let branch_name = branch.and_then(|branch| {
                 package
                     .record("uniequip_table", "SubProfDict", branch)?
-                    .str("SubProfessionName")
-                    .filter(|name| !name.is_empty())
+                    .nonempty_str("SubProfessionName")
             });
             let mut details = json!({
                 "profession": profession, "branch": branch, "branchName": branch_name,
@@ -68,7 +74,7 @@ fn operator_details(package: &dtnext_data::Package) -> BTreeMap<String, Value> {
             result.insert(id, details);
         }
     }
-    result
+    (names, result)
 }
 
 fn integer(value: &Value) -> Option<i64> {
@@ -82,16 +88,11 @@ fn instance(value: &Value) -> Option<u64> {
         .filter(|id| *id > 0)
 }
 
-fn stage_names(package: &dtnext_data::Package) -> BTreeMap<String, String> {
-    package
-        .keys("stage_table", "Stages")
-        .into_iter()
-        .flatten()
-        .take(20_000)
-        .filter_map(|id| {
-            let row = package.record("stage_table", "Stages", &id)?;
-            let code = row.str("Code").filter(|value| !value.is_empty());
-            let name = row.str("Name").filter(|value| !value.is_empty());
+fn stage_names(package: &Package) -> BTreeMap<String, String> {
+    display_rows(package, "stage_table", "Stages")
+        .filter_map(|(id, row)| {
+            let code = row.nonempty_str("Code");
+            let name = row.nonempty_str("Name");
             let label = match (code, name) {
                 (Some(code), Some(name)) if code != name => format!("{code} · {name}"),
                 (Some(value), _) | (_, Some(value)) => value.to_owned(),
@@ -103,78 +104,39 @@ fn stage_names(package: &dtnext_data::Package) -> BTreeMap<String, String> {
 }
 
 pub fn print_display_catalog(path: &Path) -> Result<()> {
-    let package = dtnext_data::Package::open(path)?;
-    let labels = |table, container| -> std::collections::BTreeMap<String, String> {
-        package
-            .keys(table, container)
-            .into_iter()
-            .flatten()
-            .take(20_000)
-            .filter_map(|id| {
-                let name = package.record(table, container, &id)?.str("Name")?;
-                (!name.is_empty()).then(|| (id.to_string(), name.to_owned()))
-            })
-            .collect()
-    };
-    let skill_names: BTreeMap<_, _> = package
-        .keys("skill_table", "Skills")
-        .into_iter()
-        .flatten()
-        .take(20_000)
-        .filter_map(|id| {
-            let name = package
-                .record("skill_table", "Skills", &id)?
-                .list("Levels")?
-                .table(0)?
-                .str("Name")?;
-            (!name.is_empty()).then(|| (id, name.to_owned()))
-        })
+    let package = Package::open(path)?;
+    let (operators, details) = operator_catalog(&package);
+    let module_names: BTreeMap<_, _> = display_rows(&package, "uniequip_table", "EquipDict")
+        .filter_map(|(id, row)| Some((id, row.nonempty_str("UniEquipName")?)))
         .collect();
-    let module_names: BTreeMap<_, _> = package
-        .keys("uniequip_table", "EquipDict")
-        .into_iter()
-        .flatten()
-        .take(20_000)
-        .filter_map(|id| {
-            let name = package
-                .record("uniequip_table", "EquipDict", &id)?
-                .str("UniEquipName")?;
-            (!name.is_empty()).then(|| (id, name.to_owned()))
-        })
-        .collect();
-    let mut operators = labels("character_table", "Characters");
-    for (id, name) in labels("char_patch_table", "PatchChars") {
-        operators.entry(id).or_insert(name);
+    let skill_names: BTreeMap<_, _> = display_rows(&package, "skill_table", "Skills")
+        .filter_map(|(id, row)| {
+            let name = row.list("Levels")?.table(0)?.nonempty_str("Name")?;
+            Some((id, name))
+        }).collect();
+    let mut items = BTreeMap::new();
+    let mut item_icons = BTreeMap::new();
+    let mut item_types = BTreeMap::new();
+    for (id, row) in display_rows(&package, "item_table", "Items") {
+        if let Some(name) = row.nonempty_str("Name") {
+            items.insert(id.clone(), name);
+        }
+        if let Some(icon) = row.nonempty_str("IconId").filter(|icon| *icon != id) {
+            item_icons.insert(id.clone(), icon);
+        }
+        if let Some(kind) = package.enum_name(dtnext_data::enums::ITEM_TYPE, row.i64_or_zero("ItemType")) {
+            item_types.insert(id, kind);
+        }
     }
-    let item_icons: std::collections::BTreeMap<_, _> = package
-        .keys("item_table", "Items")
-        .into_iter()
-        .flatten()
-        .take(20_000)
-        .filter_map(|id| {
-            let icon = package.record("item_table", "Items", &id)?.str("IconId")?;
-            (!icon.is_empty() && icon != id).then(|| (id, icon.to_owned()))
-        })
-        .collect();
-    let item_types: std::collections::BTreeMap<_, _> = package
-        .keys("item_table", "Items")
-        .into_iter()
-        .flatten()
-        .take(20_000)
-        .filter_map(|id| {
-            let kind = dtnext_rules::item::item_type_name(&package, &id)?;
-            Some((id, kind))
-        })
-        .collect();
     println!(
         "{}",
         json!({
             "contentHash": package.content_hash,
-            "items": labels("item_table", "Items"),
+            "items": items,
             "itemIcons": item_icons,
             "itemTypes": item_types,
             "operators": operators,
-            "operatorDetails": operator_details(&package),
+            "operatorDetails": details,
             "stageNames": stage_names(&package),
             "journeyRules": dtnext_rules::battle::journey::catalog(&package),
             "skillNames": skill_names,
@@ -328,7 +290,7 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     Ok(())
 }
 
-fn template_progress(seed: &Value, package: &dtnext_data::Package) -> Value {
+fn template_progress(seed: &Value, package: &Package) -> Value {
     let object_size = |pointer: &str| {
         seed.pointer(pointer).and_then(Value::as_object).map(|rows| rows.len())
     };
@@ -449,7 +411,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     } else {
         path.to_owned()
     };
-    let package = dtnext_data::Package::open(&package_path)?;
+    let package = Package::open(&package_path)?;
     let shop_sources = release.as_ref().map(|release| {
         let mut source = dtnext_rules::ConfigBlobs::new();
         for (key, bytes) in &release.configs {

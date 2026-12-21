@@ -29,6 +29,17 @@ pub struct GroupDef {
 }
 
 impl GroupDef {
+    pub(super) fn from_record(pkg: &Package, rec: &Record<'_>, ty: &str) -> Self {
+        Self {
+            ty: ty.to_owned(),
+            pre_mission_group: rec.str("PreMissionGroup").unwrap_or_default().to_owned(),
+            mission_ids: str_list(rec, "MissionIds"),
+            rewards: rewards_of(pkg, rec),
+            start_ts: rec.i64("StartTs").unwrap_or(-1),
+            end_ts: rec.i64("EndTs").unwrap_or(-1),
+        }
+    }
+
     pub fn is_open(&self, now: i64) -> bool {
         (self.start_ts <= 0 || now >= self.start_ts)
             && (self.end_ts <= 0 || now <= self.end_ts)
@@ -100,14 +111,7 @@ pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
 
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let rec = some_or!(pkg.record(MISSION_TABLE, "MissionGroups", group_id), return act3d0_daily::group(group_id));
-    Some(GroupDef {
-        ty: mission_type(pkg, &rec).to_owned(),
-        pre_mission_group: rec.str("PreMissionGroup").unwrap_or("").to_string(),
-        mission_ids: str_list(&rec, "MissionIds"),
-        rewards: rewards_of(pkg, &rec),
-        start_ts: rec.i64("StartTs").unwrap_or(-1),
-        end_ts: rec.i64("EndTs").unwrap_or(-1),
-    })
+    Some(GroupDef::from_record(pkg, &rec, mission_type(pkg, &rec)))
 }
 
 impl PeriodRewardDef {

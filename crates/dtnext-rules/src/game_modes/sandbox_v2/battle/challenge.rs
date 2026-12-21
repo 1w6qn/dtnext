@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{Action, Context, economy, flag, grant_global, list, num, object_mut, raid, strings};
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
+pub(in super::super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
         Action::EnterChallenge => enter(ctx)?,
         Action::ExitChallenge => {

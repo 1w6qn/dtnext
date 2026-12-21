@@ -419,13 +419,7 @@ fn drawn(coin: &Value) -> bool {
 }
 
 fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
-    current["inventory"]["relic"].as_object()
-        .into_iter()
-        .flat_map(|relics| relics.values())
-        .filter_map(|relic| relic["id"].as_str())
-        .filter_map(|id| relic_buffs(pkg, THEME, id))
-        .flatten()
-        .collect()
+    content::inventory_buffs(pkg, current, THEME, true).collect()
 }
 
 fn coin_buffs(pkg: &Package, coin: &Record<'_>) -> Vec<RelicBuff> {
@@ -1301,16 +1295,7 @@ fn coin_gained(
                 } else {
                     count
                 };
-                grant_reward_item(
-                    state,
-                    pkg,
-                    THEME,
-                    &detail,
-                    &mut player,
-                    current,
-                    &json!({"id": id, "count": count}),
-                    now,
-                )?;
+                RunRewards::new(pkg, THEME, &detail, now).give(state, &mut player, current, &id, count)?;
             }
             "secret_into_reward_once"
                 if !sky && buff.text("trig_type").as_deref() == Some("GAIN") =>
@@ -1408,6 +1393,7 @@ fn apply_reward_buffs(
     now: i64,
 ) -> RuleResult {
     let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
+    let grant = RunRewards::new(pkg, THEME, &detail, now);
     let mut player = current["player"].take();
     for buff in buffs {
         let count = buff.num("count").unwrap_or(1.) as i64;
@@ -1440,8 +1426,7 @@ fn apply_reward_buffs(
                 };
                 let cost = available.min(buff.num("limit_cost").unwrap_or(f64::MAX) as i64);
                 if cost <= 0 { continue }
-                grant_reward_item(state, pkg, THEME, &detail, &mut player, current,
-                    &json!({"id": source, "count": -cost}), now)?;
+                grant.give(state, &mut player, current, &source, -cost)?;
                 let per = buff.num("per_a").unwrap_or(1.).max(1.) as i64;
                 (buff.text("id_b"), cost / per * buff.num("per_b").unwrap_or(1.) as i64)
             }
@@ -1451,21 +1436,11 @@ fn apply_reward_buffs(
         if matches!(id.as_str(), "pool_relic_rdm" | "pool_battle_1") {
             let random = seed(now, THEME, &format!("coin-relic|{id}|{}", next_event_index(state)?));
             for relic in jiyuan_mechanics::pick_relics(state, &detail, current, false, random, count as usize)? {
-                grant_reward_item(state, pkg, THEME, &detail, &mut player, current,
-                    &json!({"id": relic, "count": 1}), now)?;
+                grant.give(state, &mut player, current, &relic, 1)?;
             }
             continue;
         }
-        grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            &detail,
-            &mut player,
-            current,
-            &json!({"id": id, "count": count}),
-            now,
-        )?;
+        grant.give(state, &mut player, current, &id, count)?;
         if id == GOLD {
             player["property"]["gold"] =
                 json!(player["property"]["gold"].i64_or_zero().max(0));
@@ -1528,9 +1503,7 @@ pub(in crate::rlv2) fn grant_nonbattle_rewards(
         }
         let Some(id) = buff.text("id") else { continue };
         let count = buff.num("count").unwrap_or(1.0) as i64;
-        grant_reward_item(
-            state, pkg, THEME, detail, &mut player, current, &json!({"id": id, "count": count}), now,
-        )?;
+        RunRewards::new(pkg, THEME, detail, now).give(state, &mut player, current, &id, count)?;
     }
     current["player"] = player;
     Ok(())

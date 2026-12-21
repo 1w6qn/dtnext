@@ -1,7 +1,10 @@
 use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use super::{
-    super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, medals, AutoChessData},
+    super::{
+        data::{is_regulation_version, ACTIVITY_ID},
+        legacy::{self, LegacyOutcome}, medals, progression::{self, MissionFacts}, AutoChessData,
+    },
     enum_is, int, text, Phase, Run,
 };
 
@@ -175,6 +178,15 @@ pub(super) struct Participation {
     pub violation: bool,
 }
 
+fn mission_facts<'a>(run: &'a Run, active_bonds: &'a [(&'a str, i64)]) -> MissionFacts<'a> {
+    MissionFacts {
+        mode_id: &run.mode_id,
+        pass_round: run.pass_round,
+        cleared: run.game_code == 3,
+        active_bonds,
+    }
+}
+
 fn settle_legacy(
     state: &mut PlayerState,
     package: &Package,
@@ -195,16 +207,13 @@ fn settle_legacy(
         .flatten().filter_map(Value::as_str).collect();
     let progress = legacy::settle(state, package, season, &run.activity_id, run.end_ts,
         &LegacyOutcome {
-            mode_id: &run.mode_id,
+            mission: mission_facts(run, &active_bonds),
             band_id: &run.band_id,
-            pass_round: run.pass_round,
-            cleared: run.game_code == 3,
             eligible,
             cooperative,
             hidden_boss_defeated: run.boss_record.iter().any(|boss| boss["isHiddenBoss"] == true),
-            active_bonds: &active_bonds,
             deployed_bonds: &deployed_bonds,
-            specialist_acquisitions: Some(run.specialist_acquisitions),
+            specialist_acquisitions: run.specialist_acquisitions,
         },
     )?;
     if violation {
@@ -345,14 +354,12 @@ pub(super) fn settle(
             *peak = (*peak).max(layers);
         }
         let bond_layers: Vec<_> = peaks.iter().map(|(id, &layers)| (id.as_str(), layers)).collect();
-        let cleared = run.game_code == 3;
-        super::super::regulation_missions::settle(
-            &mut next, package, run.end_ts, &run.mode_id, run.pass_round, cleared, &active_bonds,
-        )?;
+        let mission = mission_facts(run, &active_bonds);
+        progression::update_missions(&mut next, package, ACTIVITY_ID, run.end_ts, Some(&mission))?;
         medals::record_perm(
             &mut next, package, run.end_ts, &run.activity_id, season,
             medals::PermFacts {
-                cleared_mode: if cleared { &run.mode_id } else { "" },
+                cleared_mode: if mission.cleared { &run.mode_id } else { "" },
                 upgrades: run.economy.title_counters().map_or(0, |c| c.character_promotions as i64),
                 active_bonds: &active_bonds,
                 bond_layers: &bond_layers,

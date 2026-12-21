@@ -97,11 +97,25 @@ impl Modifier {
             .or_else(|| self.targets.get(&format!("{prefix}_id")));
         t.is_none_or(|s| s.split('|').any(|k| k.trim() == id))
     }
-    fn edit(&self, field: &str, x: f32, add: bool) -> f32 {
+    fn edit(&self, field: &str, x: f32) -> f32 {
         let Some(v) = self.values.get(field) else {
             return x;
         };
-        if add { x + v } else { x * v }
+        if self.key.ends_with("_add") { x + v } else { x * v }
+    }
+    fn edit_stats(&self, hp: &mut i32, attack: &mut i32, defense: &mut i32, res: &mut i32) {
+        *hp = self.edit("max_hp", *hp as f32).round() as i32;
+        *attack = self.edit("atk", *attack as f32).round() as i32;
+        *defense = self.edit("def", *defense as f32).round() as i32;
+        *res = self.edit("magic_resistance", *res as f32).round() as i32;
+    }
+    fn has_unknown_stat(&self, extra: &str) -> bool {
+        self.values.keys().any(|k| {
+            k != extra && !matches!(
+                k.as_str(),
+                "max_hp" | "atk" | "def" | "magic_resistance" | "attack_speed"
+            )
+        })
     }
 }
 
@@ -207,33 +221,23 @@ impl Rules {
                                     (i32::from(op.block) + m.integer("value")?).clamp(0, 16) as u8
                             }
                             _ => {
-                                let add = key == "char_attribute_add";
-                                op.hp = m.edit("max_hp", op.hp as f32, add).round() as i32;
-                                op.attack = m.edit("atk", op.attack as f32, add).round() as i32;
-                                op.defense = m.edit("def", op.defense as f32, add).round() as i32;
-                                op.res =
-                                    m.edit("magic_resistance", op.res as f32, add).round() as i32;
+                                m.edit_stats(
+                                    &mut op.hp,
+                                    &mut op.attack,
+                                    &mut op.defense,
+                                    &mut op.res,
+                                );
                                 op.block =
-                                    m.edit("block_cnt", op.block as f32, add)
+                                    m.edit("block_cnt", op.block as f32)
                                         .round()
                                         .clamp(0., 16.) as u8;
-                                op.attack_speed = m.edit("attack_speed", op.attack_speed, add);
+                                op.attack_speed = m.edit("attack_speed", op.attack_speed);
                                 ensure!(op.attack_speed.is_finite(), "invalid_attack_speed");
                                 op.interval = crate::roster::period(
                                     op.base_attack_time,
                                     op.attack_speed.max(20.),
                                 )?;
-                                if m.values.keys().any(|k| {
-                                    !matches!(
-                                        k.as_str(),
-                                        "max_hp"
-                                            | "atk"
-                                            | "def"
-                                            | "magic_resistance"
-                                            | "block_cnt"
-                                            | "attack_speed"
-                                    )
-                                }) {
+                                if m.has_unknown_stat("block_cnt") {
                                     warnings.insert("unmodeled_operator_modifier".into());
                                 }
                             }
@@ -358,24 +362,10 @@ impl Rules {
                 "enemy_attackradius_mul" => e.radius *= m.num("scale")?,
                 "ebuff_attack_radius" => e.radius *= m.num("range_scale")?,
                 _ => {
-                    let add = m.key.ends_with("_add");
-                    e.hp = m.edit("max_hp", e.hp as f32, add).round() as i32;
-                    e.attack = m.edit("atk", e.attack as f32, add).round() as i32;
-                    e.defense = m.edit("def", e.defense as f32, add).round() as i32;
-                    e.res = m.edit("magic_resistance", e.res as f32, add).round() as i32;
-                    e.speed = m.edit("move_speed", e.speed, add);
-                    *attack_speed = m.edit("attack_speed", *attack_speed, add);
-                    if m.values.keys().any(|k| {
-                        !matches!(
-                            k.as_str(),
-                            "max_hp"
-                                | "atk"
-                                | "def"
-                                | "magic_resistance"
-                                | "move_speed"
-                                | "attack_speed"
-                        )
-                    }) {
+                    m.edit_stats(&mut e.hp, &mut e.attack, &mut e.defense, &mut e.res);
+                    e.speed = m.edit("move_speed", e.speed);
+                    *attack_speed = m.edit("attack_speed", *attack_speed);
+                    if m.has_unknown_stat("move_speed") {
                         warnings.insert("unmodeled_enemy_modifier".into());
                     }
                 }

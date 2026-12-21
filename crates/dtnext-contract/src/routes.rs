@@ -156,6 +156,13 @@ macro_rules! post_routes {
         }
 
         #[macro_export]
+        macro_rules! for_each_post_handler {
+            $(($domain, $emit:ident) => {
+                $($emit!($action, $variant, $input);)*
+            };)*
+        }
+
+        #[macro_export]
         macro_rules! define_post_dispatch {
             ($bindings:ident, $ctx:ident, $bytes:ty, $reply:ty, $bad:path) => {
                 pub(super) async fn dispatch(route: $crate::PostRoute, ctx: $ctx<'_>, body: $bytes) -> $reply {
@@ -179,7 +186,7 @@ macro_rules! post_routes {
             (@decode $data:ident, $error:path, (fallible $parser:ident)) => {
                 $crate::request::$parser::parse(&$data)
             };
-            (@decode $data:ident, $error:path, ($parser:ident)) => {
+            (@decode $data:ident, $error:path, ($parser:ident $fields:tt)) => {
                 match $crate::request::$parser::parse(&$data) {
                     Ok(req) => req,
                     Err(_) => return $error(),

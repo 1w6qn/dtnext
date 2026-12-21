@@ -2,36 +2,61 @@ use crate::{persist, ShardError};
 use dtnext_contract::response;
 use dtnext_rules as rules;
 
+player_rules! { |now, player|
+    ChangeSecretary { char_inst_id: i64, skin_id: Option<String> } [user OP_CHANGE_SECRETARY]
+        |_| applied = rules::change_secretary(player.package.as_deref(), char_inst_id, skin_id.as_deref().unwrap_or_default())
+        log("player::account", applied, char_inst_id, "changeSecretary") => change_secretary_body;
+    ChangeAvatar { avatar_type: String, avatar_id: String } [user OP_CHANGE_AVATAR]
+        |package| _ = rules::change_avatar(package, &avatar_type, &avatar_id)
+        log("player::account", avatar_type, avatar_id, "changeAvatar") => change_avatar_body;
+    ChangeResume { resume: String } [user OP_CHANGE_RESUME]
+        |_| _ = rules::change_resume(&resume)
+        log("player::account", "changeResume") => change_resume_body(0);
+    BindNickName { nick_name: String } [user OP_BIND_NICK_NAME]
+        |_| result = rules::bind_nick_name(&nick_name)
+        log("player::account", result, "bindNickName") => bind_nick_name_body(result);
+    SetHomeTheme { theme_id: String } [user OP_SET_HOME_THEME]
+        |package| changed = rules::set_home_theme(package, &theme_id)
+        log("player::account", theme = %theme_id, changed, "homeThemeChange") => home_theme_change_body;
+    SetBackground { bg_id: String } [user OP_SET_BACKGROUND]
+        |package| changed = rules::set_background(package, &bg_id)
+        log("player::account", background = %bg_id, changed, "setBackground") => set_background_body;
+    BindBirthday { month: i64, day: i64 } [user OP_BIND_BIRTHDAY]
+        |_| _ = rules::birthday::bind_birthday(month, day) => bind_birthday_body;
+    SetFriendPrivate { enabled: bool } [user OP_SET_FRIEND_PRIVATE]
+        |_| _ = rules::social_profile::set_friend_private(enabled) => set_friend_private_body;
+    SetLowPower { new_value: i64 } [user OP_SET_LOW_POWER]
+        |_| changed = rules::set_low_power(new_value)
+        log("player::account", new_value, changed, "setLowPower") => set_low_power_body;
+    NpcAudioChangeLan { char_id: String, voice_lan: String } [user OP_NPC_AUDIO_CHANGE_LAN]
+        |package| outcome = rules::npc_audio_change_lan(package, &char_id, &voice_lan)
+        log("player::account", char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan")
+        => npc_audio_change_lan_body(outcome.result);
+    CharRotationSetPresetRandom { enabled: bool, preset_id: String } [user OP_CHAR_ROTATION_SET_PRESET_RANDOM]
+        |package| _ = rules::set_preset_random(package, enabled, &preset_id) => char_rotation_set_preset_random_body;
+    CharRotationSetCurrent { preset_id: String } [user OP_CHAR_ROTATION_SET_CURRENT]
+        |package| changed = rules::set_current(package, &preset_id)
+        log("player::account", inst_id = %preset_id, changed, "charRotationSetCurrent")
+        => char_rotation_set_current_body;
+    CharRotationCreatePreset {} [user OP_CHAR_ROTATION_CREATE_PRESET]
+        |package| inst_id = rules::create_preset(package)
+        log("player::account", inst_id = %inst_id, "charRotationCreatePreset")
+        => char_rotation_create_preset_body[inst_id];
+    CharRotationDeletePreset { preset_id: String } [user OP_CHAR_ROTATION_DELETE_PRESET]
+        |_| changed = rules::delete_preset(&preset_id)
+        log("player::account", inst_id = %preset_id, changed, "charRotationDeletePreset")
+        => char_rotation_delete_preset_body;
+    CharRotationUpdatePreset { preset_id: String, flag: i64, data: serde_json::Value }
+        [user OP_CHAR_ROTATION_UPDATE_PRESET]
+        |package| outcome = rules::update_preset(package, &preset_id, flag, &data)
+        log("player::account", inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset")
+        => char_rotation_update_preset_body(outcome.result);
+    EditNameCard { flag: i64, content: serde_json::Value } [user OP_EDIT_NAME_CARD]
+        |package| changed = rules::edit_name_card(package, flag, &content)
+        log("player::account", flag, changed, "editNameCard") => business_card_edit_name_card_body;
+}
+
 player_operation! { |uid, now|
-    ChangeSecretary { char_inst_id: i64, skin_id: Option<String> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHANGE_SECRETARY, |player, _| {
-            let applied = rules::change_secretary(
-                &mut player.player,
-                player.package.as_deref(),
-                char_inst_id,
-                skin_id.as_deref().unwrap_or_default(),
-            )?;
-            operation_info!("player::account", applied, char_inst_id, "changeSecretary");
-            Ok(player.delta_reply(response::change_secretary_body))
-        });
-    ChangeAvatar { avatar_type: String, avatar_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHANGE_AVATAR, |player, package| {
-            rules::change_avatar(&mut player.player, package, &avatar_type, &avatar_id)?;
-            operation_info!("player::account", avatar_type, avatar_id, "changeAvatar");
-            Ok(player.delta_reply(response::change_avatar_body))
-        });
-    ChangeResume { resume: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHANGE_RESUME, |player, _| {
-            rules::change_resume(&mut player.player, &resume)?;
-            operation_info!("player::account", "changeResume");
-            Ok(player.delta_reply(|delta| response::change_resume_body(0, delta)))
-        });
-    BindNickName { nick_name: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_BIND_NICK_NAME, |player, _| {
-            let result = rules::bind_nick_name(&mut player.player, &nick_name)?;
-            operation_info!("player::account", result, "bindNickName");
-            Ok(player.delta_reply(|delta| response::bind_nick_name_body(result, delta)))
-        });
     UseRenameCard { item_id: String, inst_id: Option<i64>, nick_name: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_USE_RENAME_CARD, |player, package| {
             let inst = inst_id.map(|id| id.to_string());
@@ -47,23 +72,6 @@ player_operation! { |uid, now|
             operation_info!("player::account", item_id, result = outcome.result, "useRenameCard");
             Ok(player.delta_reply(|delta| response::use_rename_card_body(outcome.result, delta)))
         });
-    SetHomeTheme { theme_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_HOME_THEME, |player, package| {
-            let changed = rules::set_home_theme(&mut player.player, package, &theme_id)?;
-            operation_info!("player::account", theme = %theme_id, changed, "homeThemeChange");
-            Ok(player.delta_reply(response::home_theme_change_body))
-        });
-    SetBackground { bg_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_BACKGROUND, |player, package| {
-            let changed = rules::set_background(&mut player.player, package, &bg_id)?;
-            operation_info!("player::account", background = %bg_id, changed, "setBackground");
-            Ok(player.delta_reply(response::set_background_body))
-        });
-    BindBirthday { month: i64, day: i64 } [Ordinary] =>
-        commit_user_request_checked(persist::OP_BIND_BIRTHDAY, |player, _| {
-            rules::birthday::bind_birthday(&mut player.player, month, day)?;
-            Ok(player.delta_reply(response::bind_birthday_body))
-        });
     ConfirmShareMission { share_mission_id: String } [Ordinary] =>
         commit_package_request(persist::OP_CONFIRM_SHARE_MISSION, "分享任务数据未加载", |player, package| {
             let items = rules::share::confirm_share_mission(
@@ -72,57 +80,5 @@ player_operation! { |uid, now|
             let items = serde_json::to_vec(&items)?;
             let part = player.take_delta_part();
             Ok(response::confirm_share_mission_body(&items, part.as_bytes()))
-        });
-    SetFriendPrivate { enabled: bool } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_FRIEND_PRIVATE, |player, _| {
-            rules::social_profile::set_friend_private(&mut player.player, enabled)?;
-            Ok(player.delta_reply(response::set_friend_private_body))
-        });
-    SetLowPower { new_value: i64 } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_LOW_POWER, |player, _| {
-            let changed = rules::set_low_power(&mut player.player, new_value)?;
-            operation_info!("player::account", new_value, changed, "setLowPower");
-            Ok(player.delta_reply(response::set_low_power_body))
-        });
-    NpcAudioChangeLan { char_id: String, voice_lan: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_NPC_AUDIO_CHANGE_LAN, |player, package| {
-            let outcome = rules::npc_audio_change_lan(&mut player.player, package, &char_id, &voice_lan)?;
-            operation_info!("player::account", char_id = %char_id, voice_lan = %voice_lan, result = outcome.result, changed = outcome.changed, "npcAudioChangeLan");
-            Ok(player.delta_reply(|delta| response::npc_audio_change_lan_body(outcome.result, delta)))
-        });
-    CharRotationSetPresetRandom { enabled: bool, preset_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHAR_ROTATION_SET_PRESET_RANDOM, |player, package| {
-            rules::set_preset_random(&mut player.player, package, enabled, &preset_id)?;
-            Ok(player.delta_reply(response::char_rotation_set_preset_random_body))
-        });
-    CharRotationSetCurrent { preset_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHAR_ROTATION_SET_CURRENT, |player, package| {
-            let changed = rules::set_current(&mut player.player, package, &preset_id)?;
-            operation_info!("player::account", inst_id = %preset_id, changed, "charRotationSetCurrent");
-            Ok(player.delta_reply(response::char_rotation_set_current_body))
-        });
-    CharRotationCreatePreset {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHAR_ROTATION_CREATE_PRESET, |player, package| {
-            let inst_id = rules::create_preset(&mut player.player, package)?;
-            operation_info!("player::account", inst_id = %inst_id, "charRotationCreatePreset");
-            player.json_delta_reply(&inst_id, response::char_rotation_create_preset_body)
-        });
-    CharRotationDeletePreset { preset_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHAR_ROTATION_DELETE_PRESET, |player, _| {
-            let changed = rules::delete_preset(&mut player.player, &preset_id)?;
-            operation_info!("player::account", inst_id = %preset_id, changed, "charRotationDeletePreset");
-            Ok(player.delta_reply(response::char_rotation_delete_preset_body))
-        });
-    CharRotationUpdatePreset { preset_id: String, flag: i64, data: serde_json::Value } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CHAR_ROTATION_UPDATE_PRESET, |player, package| {
-            let outcome = rules::update_preset(&mut player.player, package, &preset_id, flag, &data)?;
-            operation_info!("player::account", inst_id = %preset_id, changed = outcome.changed, result = outcome.result, "charRotationUpdatePreset");
-            Ok(player.delta_reply(|delta| response::char_rotation_update_preset_body(outcome.result, delta)))
-        });
-    EditNameCard { flag: i64, content: serde_json::Value } [Ordinary] =>
-        commit_user_request_checked(persist::OP_EDIT_NAME_CARD, |player, package| {
-            let changed = rules::edit_name_card(&mut player.player, package, flag, &content)?;
-            operation_info!("player::account", flag, changed, "editNameCard");
-            Ok(player.delta_reply(response::business_card_edit_name_card_body))
         });
 }

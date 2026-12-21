@@ -1,6 +1,7 @@
 use crate::rlv2::content::RogueTables;
 use dtnext_rules_core::prelude::*;
 use crate::rlv2::common::RunState;
+use super::RunRewards;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
@@ -324,9 +325,7 @@ pub(super) fn grant_mode_relics(
     let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
     let mut grant = |id: &str, count: i64| -> RuleResult {
-        pushes.extend(super::battle_reward::grant_reward_item(
-            state, pkg, theme, &detail, player, current, &json!({"id":id,"count":count}), now,
-        )?);
+        pushes.extend(RunRewards::new(pkg, theme, &detail, now).give(state, player, current, &id, count)?);
         Ok(())
     };
     for item in items {
@@ -680,121 +679,4 @@ pub(super) fn sync_months(
         outer["monthTeam"] = json!({"reward":{},"mission":{}});
     }
     outer["monthTeam"]["valid"] = json!(valid);
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Predefined {
-    Phantom,
-    Caerula,
-}
-
-impl Predefined {
-    fn assign_rewards(
-        self,
-        state: &mut PlayerState,
-        pkg: &crate::Context<'_>,
-        now: i64,
-        definition: &Record<'_>,
-        key: &str,
-    ) -> RuleResult<Vec<Value>> {
-        let rewards = definition
-            .list(key)
-            .map(|list| RewardBundle::from_list(pkg, list))
-            .unwrap_or_default();
-        let granted = (pkg.services.grant)(state, pkg, now, &rewards)?;
-        if matches!(self, Self::Phantom) {
-            return Ok(granted.reward_items);
-        }
-        Ok(rewards
-            .iter()
-            .map(|r| json!({"id":r.id,"count":r.count,"type":r.item_type}))
-            .collect())
-    }
-
-    pub(super) fn settle_challenge(
-        self,
-        state: &mut PlayerState,
-        pkg: &crate::Context<'_>,
-        now: i64,
-        outer: &mut Value,
-        id: &str,
-        challenge: &Record<'_>,
-        progress: Value,
-    ) -> RuleResult<Option<Value>> {
-        let before = super::common::challenge_completed(outer, id);
-        let complete = !before
-            && progress[0]
-                .as_i64()
-                .zip(progress[1].as_i64())
-                .is_some_and(|(value, target)| target > 0 && value >= target);
-        let items = if complete {
-            let items = self.assign_rewards(state, pkg, now, challenge, "Rewards")?;
-            outer["challenge"]["reward"][id] = json!(1);
-            outer["challenge"]["grade"][id] = json!(2);
-            items
-        } else {
-            Vec::new()
-        };
-        if matches!(self, Self::Caerula) {
-            super::caerula_modes::sync_outer(pkg, outer, now);
-        }
-        let progress = if before { Value::Null } else { progress };
-        let tasks = if progress.is_null() {
-            Vec::new()
-        } else {
-            vec![json!({"taskId":challenge.str("DefaultTaskId"),"progress":progress})]
-        };
-        Ok(Some(
-            json!({"items":items,"before":before,"complete":complete,"tasks":tasks,
-            "score":0,"isHighScore":false,"mission":{"before":before,"complete":complete,"process":progress}}),
-        ))
-    }
-
-    pub(super) fn settle_month_team(
-        self,
-        state: &mut PlayerState,
-        pkg: &crate::Context<'_>,
-        now: i64,
-        outer: &mut Value,
-        id: &str,
-        row: &Record<'_>,
-        reached: i64,
-        points: i64,
-        reward_cap: impl FnOnce() -> Option<i64>,
-    ) -> RuleResult<Option<Value>> {
-        let target = row
-            .str("ZoneId")
-            .and_then(|id| id.strip_prefix("zone_"))
-            .and_then(|id| id.parse::<i64>().ok())
-            .unwrap_or(3);
-        if reached > 0 {
-            if let Some(chat) = row.nonempty_str("ChatId") {
-                let previous = outer["collect"]["chat"][chat].i64_or_zero();
-                outer["collect"]["chat"][chat] = json!(previous.max(reached));
-            }
-        }
-        if matches!(self, Self::Caerula) {
-            super::caerula_modes::sync_outer(pkg, outer, now);
-        }
-        let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
-        let complete = !before && reached >= target;
-        let mut to = points;
-        let items = if complete {
-            let items = self.assign_rewards(state, pkg, now, row, "Items")?;
-            outer["monthTeam"]["reward"][id] = json!(1);
-            if let Some(cap) = reward_cap() {
-                to = points
-                    .saturating_add(row.i64_or_zero("TokenRewardNum"))
-                    .min(cap)
-                    .max(points);
-            }
-            items
-        } else {
-            Vec::new()
-        };
-        Ok(Some(
-            json!({"bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-            "mission":{"before":before,"complete":complete,"process":[reached,target]}}),
-        ))
-    }
 }

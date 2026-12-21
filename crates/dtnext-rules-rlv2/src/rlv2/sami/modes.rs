@@ -28,27 +28,6 @@ pub(in crate::rlv2) fn grant_gold(state: &mut PlayerState, player: &mut Value, c
     }
 }
 
-fn monthly_character<'a>(
-    pkg: &Package,
-    detail: &Record<'a>,
-    id: &str,
-    now: i64,
-) -> Option<&'a str> {
-    let topic = pkg.rogue_topic(THEME)?;
-    let row = detail.dict_record("MonthSquad", id)?;
-    let archived = topic
-        .i64("FullStoredTime")
-        .is_some_and(|stored| stored > 0 && now >= stored);
-    let active = row
-        .i64("StartTime")
-        .zip(row.i64("EndTime"))
-        .is_some_and(|(start, end)| (start..end).contains(&now));
-    if now < topic.i64("StartTime")? || !(active || archived) {
-        return None;
-    }
-    row.list("TeamChars")?.table(0)?.str("TeamCharId")
-}
-
 fn interview_character(pkg: &Package, id: &str) -> RuleResult<Value> {
     let mut character = super::super::mercenary::character(pkg, id, 1)
         .or_internal("萨米访谈对象养成数据缺失")?;
@@ -106,7 +85,7 @@ pub(in crate::rlv2) fn sync_outer(
     if played {
         let valid: Vec<_> = key_values(detail.list("MonthSquad"))
             .map(|(id, _)| id)
-            .filter(|id| monthly_character(pkg, detail, id, now).is_some())
+            .filter(|id| monthly::monthly_character(pkg, detail, THEME, id, now).is_some())
             .collect();
         outer["monthTeam"]["valid"] = json!(valid);
     }
@@ -148,7 +127,7 @@ pub(in crate::rlv2) fn check_entry(
     id: &str,
     now: i64,
 ) -> RuleResult {
-    RuleError::reject_if(mode == INTERVIEW && monthly_character(pkg, detail, id, now).is_none(), "该探索者档案尚未开放")?;
+    RuleError::reject_if(mode == INTERVIEW && monthly::monthly_character(pkg, detail, THEME, id, now).is_none(), "该探索者档案尚未开放")?;
     if mode == INVESTIGATION {
         let mut outer = state
             .get(&["rlv2", "outer", THEME])
@@ -242,7 +221,7 @@ pub(in crate::rlv2) fn prepare_run(
         ));
     }
     if mode == INTERVIEW {
-        let char_id = monthly_character(pkg, detail, &id, now).or_internal("缺少探索者档案访谈对象")?;
+        let char_id = monthly::monthly_character(pkg, detail, THEME, &id, now).or_internal("缺少探索者档案访谈对象")?;
         let character = interview_character(pkg, char_id)?;
         events.push(pending_event("GAME_INIT_TEAM",0,json!({"initTeam":{
             "team":id,"chars":[{"charId":char_id,"tmplId":null,"uniEquipIdOfChar":character["currentEquip"],"type":"MONTHLY"}]
@@ -523,50 +502,21 @@ pub(in crate::rlv2) fn record_battle(
     }
     match game["mode"].as_str() {
         Some(INTERVIEW) => {
+            let deployments = |id: &str| outcome.deployments.get(id).copied().unwrap_or(0);
+            let triggers = |id: &str| outcome.skill_triggers.get(id).copied().unwrap_or(0);
             let count = match game["predefined"].as_str() {
                 Some("month_team_1") => [
                     "token_10005_mgllan_drone1",
                     "token_10005_mgllan_drone2",
                     "token_10005_mgllan_drone3",
-                ]
-                .into_iter()
-                .filter_map(|id| outcome.deployments.get(id).copied())
-                .fold(0_i64, i64::saturating_add),
-                Some("month_team_2") => outcome
-                    .deployments
-                    .get("char_2012_typhon")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_3") => outcome
-                    .skill_triggers
-                    .get("skchr_sntlla_2")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_4") => outcome
-                    .skill_triggers
-                    .get("skchr_threye_2")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_5") => outcome
-                    .deployments
-                    .get("char_350_surtr")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_6") => outcome
-                    .deployments
-                    .get("token_10030_mlyss_wtrman")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_7") => outcome
-                    .deployments
-                    .get("token_10002_kalts_mon3tr")
-                    .copied()
-                    .unwrap_or(0),
-                Some("month_team_8") => outcome
-                    .deployments
-                    .get("char_291_aglina")
-                    .copied()
-                    .unwrap_or(0),
+                ].into_iter().map(deployments).fold(0_i64, i64::saturating_add),
+                Some("month_team_2") => deployments("char_2012_typhon"),
+                Some("month_team_3") => triggers("skchr_sntlla_2"),
+                Some("month_team_4") => triggers("skchr_threye_2"),
+                Some("month_team_5") => deployments("char_350_surtr"),
+                Some("month_team_6") => deployments("token_10030_mlyss_wtrman"),
+                Some("month_team_7") => deployments("token_10002_kalts_mon3tr"),
+                Some("month_team_8") => deployments("char_291_aglina"),
                 _ => 0,
             };
             run_counter_add(state, &["samiInterviewTask"], count);
@@ -598,7 +548,7 @@ pub(in crate::rlv2) fn refresh_investigation_tasks(
     Ok(())
 }
 
-fn challenge_tasks(
+pub(in crate::rlv2) fn challenge_tasks(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
@@ -656,72 +606,6 @@ fn challenge_tasks(
         .collect()
 }
 
-fn grant(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    row: &Record<'_>,
-    field: &str,
-    now: i64,
-) -> RuleResult<Vec<Value>> {
-    let items = row
-        .list(field)
-        .map(|list| RewardBundle::from_list(pkg, list))
-        .unwrap_or_default();
-    (pkg.services.grant)(state, pkg, now, &items)?;
-    Ok(items
-        .into_iter()
-        .map(|item| json!({"id":item.id,"type":item.item_type,"count":item.count}))
-        .collect())
-}
-
-pub(crate) fn settle_challenge(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    outer: &mut Value,
-    current: &Value,
-    now: i64,
-) -> RuleResult<Option<Value>> {
-    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let row = some_or!(detail.dict_record("Challenges", id), return Ok(None));
-    let before = common::challenge_completed(outer, id);
-    let tasks = if before {
-        Vec::new()
-    } else {
-        challenge_tasks(state, pkg, current, &detail)
-    };
-    let complete = !tasks.is_empty()
-        && tasks.iter().all(|task| {
-            task["progress"][0]
-                .as_i64()
-                .zip(task["progress"][1].as_i64())
-                .is_some_and(|(n, target)| target > 0 && n >= target)
-        });
-    let mut items = Vec::new();
-    if complete {
-        items = grant(state, pkg, &row, "Rewards", now)?;
-        outer["challenge"]["grade"][id] = json!(2);
-        outer["challenge"]["reward"][id] = json!(1);
-        sync_outer(pkg, &detail, outer, true, now);
-    }
-    let process = tasks
-        .first()
-        .map(|task| task["progress"].clone())
-        .unwrap_or(Value::Null);
-    let score = ext_get_i64(state, &["rlv2", "run", "samiExp"])
-        .unwrap_or(0)
-        .max(0);
-    let best = &mut outer["challenge"]["highScore"][id];
-    let record = score > best.i64_or_zero();
-    if record {
-        *best = json!(score);
-    }
-    Ok(Some(
-        json!({"items":items,"before":before,"complete":complete,"tasks":tasks,
-        "score":score,"isHighScore":record,"mission":{"before":before,"complete":complete,"process":process}}),
-    ))
-}
-
 pub(in crate::rlv2) fn record_vision(state: &mut PlayerState, current: &Value) -> RuleResult {
     if investigation(current) == Some(4) {
         let path = ["rlv2", "run", "samiMaxVision"];
@@ -731,71 +615,4 @@ pub(in crate::rlv2) fn record_vision(state: &mut PlayerState, current: &Value) -
         }
     }
     Ok(())
-}
-
-pub(crate) fn settle_month_team(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    outer: &mut Value,
-    current: &Value,
-    points: i64,
-    cap: i64,
-    now: i64,
-) -> RuleResult<Option<Value>> {
-    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
-    let start = current["game"]["start"].as_i64().unwrap_or(now);
-    if monthly_character(pkg, &detail, id, start).is_none() {
-        return Ok(None);
-    }
-    let target = match id {
-        "month_team_1" => 25,
-        "month_team_7" => 20,
-        _ => 10,
-    };
-    let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
-    let delta = ext_get_i64(state, &["rlv2", "run", "samiInterviewTask"]).unwrap_or(0);
-    let previous = outer["monthTeam"]["mission"][id][0].i64_or_zero()
-        .max(0);
-    let progress = if before {
-        previous
-    } else {
-        previous.saturating_add(delta).max(0)
-    };
-    outer["monthTeam"]["mission"][id] = json!([progress, target]);
-    let complete = !before && progress >= target;
-    let mut items = Vec::new();
-    let mut to = points;
-    if complete {
-        items = grant(state, pkg, &row, "Items", now)?;
-        outer["monthTeam"]["reward"][id] = json!(1);
-        let period = row.i64("EndTime").is_some_and(|end| now < end);
-        let stored = pkg.rogue_topic(THEME)
-            .and_then(|topic| topic.i64("FullStoredTime"));
-        if period && stored.is_some_and(|end| now < end) {
-            to = points
-                .saturating_add(row.i64_or_zero("TokenRewardNum"))
-                .min(cap)
-                .max(points);
-        }
-    }
-    if let Some(chat) = row.str("ChatId") {
-        let floor = current["map"]["zones"].object_values()
-            .filter_map(|zone| {
-                zone["id"]
-                    .as_str()?
-                    .strip_prefix("zone_")?
-                    .parse::<i64>()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(0);
-        outer["collect"]["chat"][chat] =
-            json!(floor.max(outer["collect"]["chat"][chat].as_i64().unwrap_or(0)));
-    }
-    Ok(Some(
-        json!({"bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-        "mission":{"before":before,"complete":complete,"process":[progress,target]}}),
-    ))
 }

@@ -25,13 +25,7 @@ fn exchange_rarity(detail: &Record<'_>, instance: &Value, totem: bool) -> Option
     if totem && (instance["used"] == true || !instance["index"].is_string()) {
         return None;
     }
-    let item = detail.dict_record("Items", instance["id"].as_str()?)?;
-    if item.bool("CanSacrifice") != Some(true)
-        || item.i64("Type") != Some(if totem { 25 } else { 9 })
-    {
-        return None;
-    }
-    item.i64("Rarity").filter(|rarity| (2..=4).contains(rarity))
+    common::sacrifice_rarity(detail, instance["id"].as_str()?, if totem { 25 } else { 9 })
 }
 
 fn exchange_step<'a>(id: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
@@ -64,10 +58,7 @@ pub(in crate::rlv2) fn enqueue(
     if origin["content"]["scene"]["id"].as_str() != Some(format!("scene_{family}_enter").as_str()) {
         return Err(RuleError::bad_request("失与得选项与当前场景不符"));
     }
-    let seq = next_event_index(state)?;
-    let event = pending_event("SACRIFICE", seq, json!({"sacrifice":{
-        "type": i64::from(family == TOTEM_FAMILY), "priceId":"", "cost":0
-    }}));
+    let event = common::sacrifice_event(state, family == TOTEM_FAMILY, None)?;
     crate::ext::ext_set(
         state,
         EXCHANGE,

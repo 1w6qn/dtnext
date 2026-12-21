@@ -309,9 +309,9 @@ pub(crate) fn scan(
                     remember(cell.radices, &mut shape, scope)?;
                     results.push(json!({"scope": scope, "status":"infeasible", "complete": true,
                         "evaluated": cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices": cell.tail_radices,
-                        "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
-                        "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
-                        "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
+                        "prunedGoldPackingPrefixes": cell.prunes.gold_packing, "prunedPremiumCrewOrderPrefixes": cell.prunes.premium_crew_order,
+                        "prunedPostActionFactoryChoices": cell.prunes.post_action_factory,
+                        "prunedJointFactoryRecipePrefixes": cell.prunes.joint_factory_recipe}));
                 }
                 Err(error) => match error.downcast::<proof::UnfinishedCell>() {
                     Ok(cell) => {
@@ -321,9 +321,9 @@ pub(crate) fn scan(
                         remember(cell.radices, &mut shape, scope)?;
                         results.push(json!({"scope":scope, "status":"unknown", "complete":false,
                             "reason":reason, "evaluated":cell.evaluated, "firstTurnBoundary":cell.first_boundary, "tailRadices":cell.tail_radices, "nextUnresolved":cell.next_unresolved,
-                            "prunedGoldPackingPrefixes": cell.gold_packing_prunes, "prunedPremiumCrewOrderPrefixes": cell.premium_crew_order_prunes,
-                        "prunedPostActionFactoryChoices": cell.post_action_factory_prunes,
-                        "prunedJointFactoryRecipePrefixes": cell.joint_factory_recipe_prunes}));
+                            "prunedGoldPackingPrefixes": cell.prunes.gold_packing, "prunedPremiumCrewOrderPrefixes": cell.prunes.premium_crew_order,
+                        "prunedPostActionFactoryChoices": cell.prunes.post_action_factory,
+                        "prunedJointFactoryRecipePrefixes": cell.prunes.joint_factory_recipe}));
                     }
                     Err(error) => {
                         let reason = error.to_string();

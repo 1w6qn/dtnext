@@ -32,6 +32,14 @@ struct Roster {
     current: Vec<usize>,
 }
 
+impl Roster {
+    fn opening_speed(&self, state: &mut PlayerState, start: i64) -> Option<f64> {
+        let stamp = state.get_i64(&["building", "rooms", "TRADING", &self.id, "lastUpdateTime"])?;
+        if stamp < start { return None; }
+        state.get_f64(&["building", "rooms", "TRADING", &self.id, "buff", "speed"])
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Cursor {
@@ -77,11 +85,35 @@ fn gold_recipe_digits(default: bool, choices: impl IntoIterator<Item = bool>) ->
         .filter_map(|(digit, gold)| gold.then_some(digit)).collect()
 }
 
-fn filter_joint_factory_batches(projections: &[Option<work::ImprovementPair>], mut bits: u32, caps: &[Option<i64>]) -> u32 {
-    for (i, row) in projections.iter().enumerate().take(u32::BITS as usize) {
-        if bits & (1_u32 << i) != 0 && row.as_ref().is_some_and(|pair| !pair.fits(caps)) { bits &= !(1_u32 << i); }
+struct FactoryPairs<'a> {
+    rows: &'a [Option<Vec<i64>>],
+    projections: &'a [Option<work::ImprovementPair>],
+    caps: [Option<i64>; 3],
+    compatible: u32,
+}
+
+impl FactoryPairs<'_> {
+    fn observe(&mut self, station: usize, cap: i64) -> bool {
+        self.compatible = work::filter_factory_pairs(self.rows, self.compatible, station, cap);
+        let Some(out) = self.caps.get_mut(station) else { return false };
+        *out = Some(out.map_or(cap, |prior| prior.min(cap)));
+        true
     }
-    bits
+
+    fn filter_batches(&mut self) {
+        for (i, row) in self.projections.iter().enumerate() {
+            let mask = 1_u32 << i;
+            if self.compatible & mask != 0 && row.as_ref().is_some_and(|pair| !pair.fits(&self.caps)) {
+                self.compatible &= !mask;
+            }
+        }
+    }
+
+    fn limit(&mut self, station: usize, cap: i64) {
+        if self.observe(station, cap) {
+            self.filter_batches();
+        }
+    }
 }
 
 fn combine_factory_floors(
@@ -130,6 +162,63 @@ fn merge_final_premium(current: &mut Option<FinalPremium>, candidate: Option<Fin
     true
 }
 
+macro_rules! prune_counters {
+    (root { $($root:ident => $root_key:literal,)* } frames { $($name:ident => $key:literal,)* }) => {
+        #[derive(Default, Debug)]
+        pub(crate) struct Prunes {
+            $(pub(crate) $root: usize,)*
+            $(pub(crate) $name: usize,)*
+        }
+
+        impl Prunes {
+            fn merge(&mut self, frame: &Self, include_gold: bool) {
+                if include_gold {
+                    $(self.$root = self.$root.saturating_add(frame.$root);)*
+                }
+                $(self.$name = self.$name.saturating_add(frame.$name);)*
+            }
+
+            fn write(&self, report: &mut Value) {
+                $(report[$root_key] = json!(self.$root);)*
+                $(report[$key] = json!(self.$name);)*
+            }
+        }
+    };
+}
+
+prune_counters! {
+    root {
+        gold_role => "prunedGoldRolePrefixes",
+        gold_packing => "prunedGoldPackingPrefixes",
+    }
+    frames {
+        premium_role => "prunedOpeningPremiumPrefixes",
+        premium_crew_work => "prunedPremiumCrewWorkPrefixes",
+        premium_crew_order => "prunedPremiumCrewOrderPrefixes",
+        repeat_premium => "prunedRepeatedPremiumPrefixes",
+        gold_recipe => "prunedRequiredGoldRecipePrefixes",
+        recipe_trajectory => "prunedRecipeTrajectoryPrefixes",
+        opening_factory_work => "prunedOpeningFactoryWorkPrefixes",
+        final_factory_work => "prunedFinalFactoryWorkPrefixes",
+        post_action_factory => "prunedPostActionFactoryChoices",
+        joint_factory_recipe => "prunedJointFactoryRecipePrefixes",
+    }
+}
+
+fn cached_bound<K: Ord, V: Copy>(
+    cache: &mut BTreeMap<K, V>, key: K, capacity: usize, compute: impl FnOnce(&K) -> V,
+) -> V {
+    if let Some(&value) = cache.get(&key) {
+        return value;
+    }
+    let value = compute(&key);
+    if cache.len() >= capacity {
+        cache.clear();
+    }
+    cache.insert(key, value);
+    value
+}
+
 struct Frame {
     node: Node,
     opening_action_prefix: RefCell<Option<OpeningPrefix>>,
@@ -138,13 +227,9 @@ struct Frame {
     choices_first: bool,
     cell: Option<CellBounds>,
     opening_gold: Option<gold_requirement::GoldRequirement>,
-    gold_role_prunes: usize,
-    gold_packing_prunes: usize,
+    prunes: Prunes,
     gold_packing_cache: BTreeMap<gold_requirement::GoldPackingKey, bool>,
-    premium_role_prunes: usize,
-    premium_crew_work_prunes: usize,
     profiled_trade_pool: Option<bool>,
-    premium_crew_order_prunes: usize,
     trade_opening_clock: Option<Option<rules::trading::CrewOrderClock>>,
     trade_seat_catalog: BTreeMap<String, Option<rules::trading::CrewSeatCatalog>>,
     trade_after_factories: BTreeMap<Vec<usize>, bool>,
@@ -153,9 +238,7 @@ struct Frame {
     no_repeat_premium: Option<(i64, String)>,
     final_premium: Option<FinalPremium>,
     requires_fresh_boundary_lock: bool,
-    repeat_premium_prunes: usize,
     gold_recipes: Option<GoldRecipeFilter>,
-    gold_recipe_prunes: usize,
     digits: Vec<usize>,
     radix: Vec<usize>,
     floors: Vec<i64>,
@@ -163,23 +246,19 @@ struct Frame {
     done: bool,
     ceiling: Option<candidates::Rank>,
     recipe_cases: Option<work::RecipeCases>,
-    production_limit: Option<(Vec<usize>, Option<candidates::Rank>)>,
     final_recipe_ranks: Option<Vec<Option<candidates::Rank>>>,
     recipe_mask_key: Option<(Vec<usize>, Option<usize>)>,
     opening_factory_minimums: Option<Vec<Option<Vec<i64>>>>,
     first_factory_pairs: Option<Vec<Vec<Option<Vec<i64>>>>>,
     improvement_factory_pairs: Option<Vec<Vec<Option<work::ImprovementPair>>>>,
-    joint_factory_recipe_prunes: usize,
     opening_factory_peaks: BTreeMap<String, (Vec<i64>, Option<i64>)>,
     fixed_control_bases: BTreeMap<Vec<Vec<i64>>, Option<i64>>,
     fixed_trade_control_bases: BTreeMap<Vec<Vec<i64>>, Option<i64>>,
-    opening_factory_work_prunes: usize,
     unprofiled_factory_pool: Option<Vec<i64>>,
-    final_factory_work_prunes: usize,
     final_factory_frame: bool,
     work_interval_start: i64,
-    recipe_trajectory_prunes: usize,
-    factory_limits: BTreeMap<usize, (Vec<usize>, Option<candidates::Rank>)>,
+    // 已固定贸易站的生产前缀用 None，只固定部分制造站的前缀按长度区分。
+    prefix_limits: BTreeMap<Option<usize>, (Vec<usize>, Option<candidates::Rank>)>,
 }
 
 impl Frame {
@@ -297,13 +376,9 @@ impl Frame {
             choices_first,
             cell: None,
             opening_gold: None,
-            gold_role_prunes: 0,
-            gold_packing_prunes: 0,
+            prunes: Prunes::default(),
             gold_packing_cache: BTreeMap::new(),
-            premium_role_prunes: 0,
-            premium_crew_work_prunes: 0,
             profiled_trade_pool: None,
-            premium_crew_order_prunes: 0,
             trade_opening_clock: None,
             trade_seat_catalog: BTreeMap::new(),
             trade_after_factories: BTreeMap::new(),
@@ -312,9 +387,7 @@ impl Frame {
             no_repeat_premium: None,
             final_premium: None,
             requires_fresh_boundary_lock: false,
-            repeat_premium_prunes: 0,
             gold_recipes: None,
-            gold_recipe_prunes: 0,
             digits: vec![0; radix.len()],
             radix,
             floors,
@@ -322,23 +395,18 @@ impl Frame {
             done: false,
             ceiling: None,
             recipe_cases: None,
-            production_limit: None,
             final_recipe_ranks: None,
             recipe_mask_key: None,
             opening_factory_minimums: None,
             first_factory_pairs: None,
             improvement_factory_pairs: None,
-            joint_factory_recipe_prunes: 0,
             opening_factory_peaks: BTreeMap::new(),
             fixed_control_bases: BTreeMap::new(),
             fixed_trade_control_bases: BTreeMap::new(),
-            opening_factory_work_prunes: 0,
             unprofiled_factory_pool: None,
-            final_factory_work_prunes: 0,
             final_factory_frame: false,
             work_interval_start: shift.start,
-            recipe_trajectory_prunes: 0,
-            factory_limits: BTreeMap::new(),
+            prefix_limits: BTreeMap::new(),
         })
     }
 
@@ -354,6 +422,12 @@ impl Frame {
     }
 
     // 前缀非法时直接跳过其所有后缀；只有最高位进位才算穷尽普通节点。
+    fn skip_prefix(&mut self, before: &[usize], end: usize) {
+        self.digits.clone_from_slice(before);
+        self.done = false;
+        self.advance(end);
+    }
+
     fn advance(&mut self, through: usize) {
         self.digits[through + 1..].fill(0);
         for i in (0..=through).rev() {
@@ -533,12 +607,19 @@ impl Frame {
         self.recipe_mask_key.as_ref().and_then(|(_, mask)| *mask)
     }
 
+    fn premium_crew(&self) -> Option<(i64, i64)> {
+        self.final_premium.as_ref().map(|&(holder, need, _)| (holder, need))
+            .or_else(|| self.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
+                .map(|p| (p.holder, p.first_new_required)))
+    }
+
     fn next_with_cursor(&mut self, pool: &[i64], cap: usize, capture: bool,
         trade_work: Option<(&rules::trading::LongOrderBound, i64, i64)>,
         trajectory: Option<(&Model<'_>, &work::Work, Option<candidates::Rank>)>,
         recipe_ranks: Option<&[Option<candidates::Rank>]>,
         deadline: Option<Instant>,
     ) -> Option<(Choice, Option<Vec<usize>>)> {
+        let premium_crew = self.premium_crew();
         let requires_fresh_boundary_lock = self.requires_fresh_boundary_lock
             || self.opening_gold.as_ref().and_then(|g| g.first_premium.as_ref())
                 .is_some_and(|premium| premium.requires_fresh_boundary_lock);
@@ -552,8 +633,8 @@ impl Frame {
             || req.first_trade_factory_footprints.as_ref().is_some_and(Vec::is_empty)
             || req.first_premium.as_ref().is_some_and(|premium| premium.stations.is_empty()))
         {
-            self.premium_role_prunes += 1;
-            self.gold_role_prunes += 1;
+            self.prunes.premium_role += 1;
+            self.prunes.gold_role += 1;
             self.done = true;
         }
         'candidate: while !self.done {
@@ -562,7 +643,7 @@ impl Frame {
             if self.outside_cell() { self.done = true; break; }
             if let Some(recipes) = &self.gold_recipes {
                 if recipes.impossible {
-                    self.gold_recipe_prunes = self.gold_recipe_prunes.saturating_add(1);
+                    self.prunes.gold_recipe = self.prunes.gold_recipe.saturating_add(1);
                     self.done = true;
                     break;
                 }
@@ -571,7 +652,7 @@ impl Frame {
                     (!allowed.contains(&digit)).then(|| (*axis, allowed.range(digit..).next().copied()))
                 });
                 if let Some((axis, next)) = invalid {
-                    self.gold_recipe_prunes = self.gold_recipe_prunes.saturating_add(1);
+                    self.prunes.gold_recipe = self.prunes.gold_recipe.saturating_add(1);
                     self.seek_required_seat(axis, next);
                     continue 'candidate;
                 }
@@ -582,7 +663,7 @@ impl Frame {
             if let Some(((_, _, incumbent), bounds)) = trajectory.filter(|_| self.choices_first).zip(self.final_recipe_ranks.as_ref()) {
                 let recipe_count = self.choices.len();
                 if recipe_trajectory_blocked(bounds, active_mask, incumbent) {
-                    self.recipe_trajectory_prunes = self.recipe_trajectory_prunes.saturating_add(1);
+                    self.prunes.recipe_trajectory = self.prunes.recipe_trajectory.saturating_add(1);
                     if let Some(last) = recipe_count.checked_sub(1) { self.advance(last); }
                     else { self.done = true; }
                     continue 'candidate;
@@ -609,7 +690,7 @@ impl Frame {
                 (self.rooms.iter().filter(|r| stations.contains(&r.id)).map(|r| r.current.len()).sum::<usize>(), false)
             });
             if final_premium == Some((0, false)) {
-                self.premium_role_prunes = self.premium_role_prunes.saturating_add(1);
+                self.prunes.premium_role = self.prunes.premium_role.saturating_add(1);
                 self.done = true;
                 break;
             }
@@ -624,16 +705,19 @@ impl Frame {
             });
             let factory_limits = active_mask.and_then(|mask| self.opening_factory_minimums.as_ref()?.get(mask)?.as_deref())
                 .zip(trajectory.map(|(_, work, _)| work));
-            let pairs = active_mask.and_then(|mask| self.first_factory_pairs.as_ref()?.get(mask))
-                .filter(|rows| rows.len() <= u32::BITS as usize);
-            let improvement = active_mask.and_then(|mask| self.improvement_factory_pairs.as_ref()?.get(mask))
-                .filter(|rows| rows.len() <= u32::BITS as usize);
-            let mut factory_caps: [Option<i64>; 3] = [None; 3];
+            let mut pairs = active_mask.and_then(|mask| {
+                let rows = self.first_factory_pairs.as_ref()?.get(mask)?;
+                if rows.len() > u32::BITS as usize { return None; }
+                let projections = self.improvement_factory_pairs.as_ref().and_then(|p| p.get(mask))
+                    .filter(|p| p.len() <= u32::BITS as usize).map(Vec::as_slice).unwrap_or_default();
+                let compatible = rows.iter().enumerate().fold(0_u32, |bits, (i, row)| {
+                    if row.is_some() { bits | (1_u32 << i) } else { bits }
+                });
+                Some(FactoryPairs { rows, projections, compatible, caps: [None; 3] })
+            });
             let mut fixed_makers = Vec::<(String, usize, Vec<i64>)>::new();
             let mut fixed_production = Vec::<(String, Vec<i64>)>::new();
             let mut fixed_premium_crew: Option<(String, Vec<i64>, Vec<i64>, i64, f64)> = None;
-            let mut compatible_pairs = pairs.map(|rows| rows.iter().enumerate()
-                .fold(0_u32, |bits, (i, row)| bits | if row.is_some() { 1_u32 << i } else { 0 }));
             for room in &self.rooms {
                 let floor = if room.manufacturing {
                     factory_limits.and_then(|(row, work)| {
@@ -654,8 +738,8 @@ impl Frame {
                                     let pick = candidate_pick(d);
                                     (pick == 0 || !used.contains(&pick)) && domain.contains(&pool[pick])
                                 });
-                                self.gold_packing_prunes += 1;
-                                self.gold_role_prunes += 1;
+                                self.prunes.gold_packing += 1;
+                                self.prunes.gold_role += 1;
                                 self.seek_required_seat(index, next);
                                 continue 'candidate;
                             }
@@ -678,8 +762,8 @@ impl Frame {
                     if let Some((target, premium)) = deadline.filter(|(target, _)| *target != Some(digit)) {
                         // Every skipped digit has the same infeasible role
                         // prefix; seeking also respects fixed-cell prefixes.
-                        self.gold_role_prunes = self.gold_role_prunes.saturating_add(1);
-                        if premium { self.premium_role_prunes = self.premium_role_prunes.saturating_add(1); }
+                        self.prunes.gold_role = self.prunes.gold_role.saturating_add(1);
+                        if premium { self.prunes.premium_role = self.prunes.premium_role.saturating_add(1); }
                         self.seek_required_seat(index, target);
                         continue 'candidate;
                     }
@@ -687,7 +771,7 @@ impl Frame {
                         if stations.contains(&room.id) {
                             let target = Self::required_seat_digit(pool, &used, holder, old, digit);
                             if target != Some(digit) {
-                                self.premium_role_prunes = self.premium_role_prunes.saturating_add(1);
+                                self.prunes.premium_role = self.prunes.premium_role.saturating_add(1);
                                 self.seek_required_seat(index, target);
                                 continue 'candidate;
                             }
@@ -709,7 +793,7 @@ impl Frame {
                         }
                     }
                     if self.no_repeat_premium.as_ref().is_some_and(|(holder, slot)| *holder == id && slot == &room.id) {
-                        self.repeat_premium_prunes = self.repeat_premium_prunes.saturating_add(1);
+                        self.prunes.repeat_premium = self.prunes.repeat_premium.saturating_add(1);
                         self.advance(index);
                         continue 'candidate;
                     }
@@ -717,7 +801,7 @@ impl Frame {
                         let allowed = stations.contains(&room.id);
                         if allowed { *left -= 1; *found |= id == *holder; }
                         if (!allowed && id == *holder) || (!*found && *left == 0) {
-                            self.premium_role_prunes = self.premium_role_prunes.saturating_add(1);
+                            self.prunes.premium_role = self.prunes.premium_role.saturating_add(1);
                             self.advance(index);
                             continue 'candidate;
                         }
@@ -753,9 +837,9 @@ impl Frame {
                             |id| pool.binary_search(&id).is_ok_and(|position| !used.contains(&position)))
                     });
                     if impossible || slow {
-                        self.gold_role_prunes = self.gold_role_prunes.saturating_add(1);
+                        self.prunes.gold_role = self.prunes.gold_role.saturating_add(1);
                         if premium_impossible {
-                            self.premium_role_prunes = self.premium_role_prunes.saturating_add(1);
+                            self.prunes.premium_role = self.prunes.premium_role.saturating_add(1);
                         }
                         self.advance(index);
                         continue 'candidate;
@@ -767,11 +851,7 @@ impl Frame {
                         let pos = known_index.unwrap_or(complete_factories);
                         factories[pos] = team.clone();
                         let mut cached_pack = |key| {
-                            if let Some(known) = self.gold_packing_cache.get(&key) { return *known; }
-                            let possible = req.packing_can_finish(&key);
-                            if self.gold_packing_cache.len() >= 2048 { self.gold_packing_cache.clear(); }
-                            self.gold_packing_cache.insert(key, possible);
-                            possible
+                            cached_bound(&mut self.gold_packing_cache, key, 2048, |key| req.packing_can_finish(key))
                         };
                         let mut possible = req.packing_key(&factories).is_none_or(&mut cached_pack);
                         if let Some(rows) = req.first_trade_factory_footprints.as_ref().filter(|_| possible) {
@@ -784,8 +864,8 @@ impl Frame {
                             });
                         }
                         if !possible {
-                            self.gold_packing_prunes += 1;
-                            self.gold_role_prunes += 1;
+                            self.prunes.gold_packing += 1;
+                            self.prunes.gold_role += 1;
                             self.advance(index);
                             continue 'candidate;
                         }
@@ -793,16 +873,11 @@ impl Frame {
                     }
 
                     if room.production && !room.manufacturing && seat + 1 < room.current.len() {
-                        let requirement = self.final_premium.as_ref().map(|(holder, need, _)| (*holder, *need))
-                            .or_else(|| self.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
-                                .map(|p| (p.holder, p.first_new_required)));
-                        if let Some(((holder, need), (bound, start, seconds))) = requirement.zip(trade_work) {
+                        if let Some(((holder, need), (bound, start, seconds))) = premium_crew.zip(trade_work) {
                             if need > 0 && team.contains(&holder)
                                 && *self.profiled_trade_pool.get_or_insert_with(|| bound.trade_candidates_known(pool))
                             {
-                                let path = |field| ["building", "rooms", "TRADING", room.id.as_str(), field];
-                                let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
-                                    .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
+                                let old = room.opening_speed(&mut self.node.state, start);
                                 let required_opening_roles = self.opening_gold.as_ref()
                                     .filter(|_| self.final_premium.is_none());
                                 let available = |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos))
@@ -817,31 +892,29 @@ impl Frame {
                                     bound.crew_new_long_cap_after_incoming(&prior, &cap_team, old, seconds, incoming)
                                 });
                                 if work_cap.is_some_and(|peak| peak < need) {
-                                    self.premium_crew_work_prunes += 1;
+                                    self.prunes.premium_crew_work += 1;
                                     self.advance(index);
                                     continue 'candidate;
                                 }
                                 if old.is_some() {
-                                    if self.trade_opening_clock.is_none() {
-                                        self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
-                                    }
-                                    if let Some(clock) = self.trade_opening_clock.as_ref().and_then(Option::as_ref) {
+                                    let clock = self.trade_opening_clock.get_or_insert_with(||
+                                        bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                    let cap = clock.as_ref().and_then(|clock| {
                                         let catalog = self.trade_seat_catalog.entry(room.id.clone())
                                             .or_insert_with(|| bound.crew_seat_catalog(clock, &mut self.node.state, &room.id));
-                                        if catalog.as_ref().and_then(|roles| bound.partial_warm_holder_cap(
-                                            clock, &room.id, roles, &team, need, available)).is_some_and(|cap| cap < need)
-                                        {
-                                            self.premium_crew_order_prunes += 1;
-                                            self.advance(index);
-                                            continue 'candidate;
-                                        }
+                                        bound.partial_warm_holder_cap(clock, &room.id, catalog.as_ref()?, &team, need, available)
+                                    });
+                                    if cap.is_some_and(|cap| cap < need) {
+                                        self.prunes.premium_crew_order += 1;
+                                        self.advance(index);
+                                        continue 'candidate;
                                     }
                                 }
                             }
                         }
                     }
                     if seat + 1 < room.current.len() {
-                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
+                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || pairs.is_some()) {
                             let left = room.current.len() - seat - 1;
                             let unknown = self.unprofiled_factory_pool.get_or_insert_with(|| pool.iter().copied()
                                 .filter(|id| *id > 0 && work.speed.opening_member_rates.get(id).is_none_or(Option::is_none))
@@ -850,19 +923,13 @@ impl Frame {
                                 &mut self.node.state, &room.id, &team, left, self.work_interval_start, unknown,
                                 |id| pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos)),
                             ) {
-                                if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
-                                    *bits = work::filter_factory_pairs(rows, *bits, station, cap);
-                                    if let Some(out) = factory_caps.get_mut(station) {
-                                        *out = Some(out.map_or(cap, |prior| prior.min(cap)));
-                                        if let Some(projections) = improvement {
-                                            *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
-                                        }
-                                    }
+                                if let Some(pairs) = &mut pairs {
+                                    pairs.limit(station, cap);
                                 }
-                                if cap < need || compatible_pairs == Some(0) {
-                                    if cap >= need { self.joint_factory_recipe_prunes += 1; }
-                                    if self.final_factory_frame { self.final_factory_work_prunes += 1; }
-                                    else { self.opening_factory_work_prunes += 1; }
+                                if cap < need || pairs.as_ref().is_some_and(|pairs| pairs.compatible == 0) {
+                                    if cap >= need { self.prunes.joint_factory_recipe += 1; }
+                                    if self.final_factory_frame { self.prunes.final_factory_work += 1; }
+                                    else { self.prunes.opening_factory_work += 1; }
                                     self.advance(index);
                                     continue 'candidate;
                                 }
@@ -889,10 +956,9 @@ impl Frame {
                                         let always_makers = self.opening_gold.as_ref()
                                             .filter(|r| r.min_hunters == r.hunters.len()).map(|r| &r.hunters);
                                         let impossible = known.unwrap_or_else(|| {
-                                            if self.trade_opening_clock.is_none() {
-                                                self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
-                                            }
-                                            let Some(clock) = self.trade_opening_clock.as_ref().and_then(Option::as_ref) else { return false; };
+                                            let clock = self.trade_opening_clock.get_or_insert_with(||
+                                                bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                            let Some(clock) = clock.as_ref() else { return false; };
                                             let allowed = |id| Some(id) != reserved_center
                                                 && always_makers.is_none_or(|workers| !workers.contains(&id))
                                                 && pool.binary_search(&id).is_ok_and(|pos| !used.contains(&pos));
@@ -906,7 +972,7 @@ impl Frame {
                                         if self.trade_after_factories.len() >= 128 { self.trade_after_factories.clear(); }
                                         self.trade_after_factories.insert(taken, impossible);
                                         if impossible {
-                                            self.premium_crew_order_prunes += 1;
+                                            self.prunes.premium_crew_order += 1;
                                             self.advance(index);
                                             continue 'candidate;
                                         }
@@ -924,23 +990,18 @@ impl Frame {
                                 (fixed_premium_crew.as_ref(), trade_work, trajectory)
                             {
                                 if *need > 0 && rules::accrue::building_clock(&mut self.node.state) == Some(start) {
-                                    let base = if let Some(&known) = self.fixed_trade_control_bases.get(&frozen_key()) { known }
-                                    else {
-                                        let base = rules::room_speed::conditioned_trade_opening_base(
-                                            model.package, &mut self.node.state, &room.id, &team, &fixed_production);
-                                        if self.fixed_trade_control_bases.len() >= 64 { self.fixed_trade_control_bases.clear(); }
-                                        self.fixed_trade_control_bases.insert(frozen_key(), base);
-                                        base
-                                    };
+                                    let base = cached_bound(&mut self.fixed_trade_control_bases, frozen_key(), 64, |_| {
+                                        rules::room_speed::conditioned_trade_opening_base(
+                                            model.package, &mut self.node.state, &room.id, &team, &fixed_production)
+                                    });
                                     if let Some(base) = base {
-                                        if self.trade_opening_clock.is_none() {
-                                            self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
-                                        }
-                                        if self.trade_opening_clock.as_ref().and_then(Option::as_ref).and_then(|clock|
+                                        let clock = self.trade_opening_clock.get_or_insert_with(||
+                                            bound.crew_order_clock(&mut self.node.state, start, seconds));
+                                        if clock.as_ref().and_then(|clock|
                                             bound.crew_orders_with_control_base(clock, &mut self.node.state, slot,
                                                 initial, final_crew, *old, base, requires_fresh_boundary_lock)).is_some_and(|cap| cap < *need)
                                         {
-                                            self.premium_crew_order_prunes += 1;
+                                            self.prunes.premium_crew_order += 1;
                                             self.advance(index);
                                             continue 'candidate;
                                         }
@@ -953,14 +1014,10 @@ impl Frame {
                         {
                             if let Some(((model, work, _), (row, _))) = trajectory.zip(factory_limits) {
                                 if row.len() == 3 && row.iter().any(|&need| need > 0) {
-                                    let base = if let Some(&known) = self.fixed_control_bases.get(&frozen_key()) { known }
-                                    else {
-                                        let base = rules::room_speed::conditioned_manufacture_opening_base(
-                                            model.package, &mut self.node.state, &room.id, &team, 3, &fixed_production);
-                                        if self.fixed_control_bases.len() >= 64 { self.fixed_control_bases.clear(); }
-                                        self.fixed_control_bases.insert(frozen_key(), base);
-                                        base
-                                    };
+                                    let base = cached_bound(&mut self.fixed_control_bases, frozen_key(), 64, |_| {
+                                        rules::room_speed::conditioned_manufacture_opening_base(
+                                            model.package, &mut self.node.state, &room.id, &team, 3, &fixed_production)
+                                    });
                                     if let Some(base) = base {
                                         let mut impossible = false;
                                         for (id, station, makers) in &fixed_makers {
@@ -968,19 +1025,16 @@ impl Frame {
                                                 &mut self.node.state, id, makers, self.work_interval_start, base);
                                             if let Some(cap) = peak {
                                                 impossible |= row.get(*station).is_some_and(|&need| cap < need);
-                                                if let Some((bits, rows)) = compatible_pairs.as_mut().zip(pairs) {
-                                                    *bits = work::filter_factory_pairs(rows, *bits, *station, cap);
-                                                    if let Some(out) = factory_caps.get_mut(*station) {
-                                                        *out = Some(out.map_or(cap, |prior| prior.min(cap)));
-                                                    }
+                                                if let Some(pairs) = &mut pairs {
+                                                    pairs.observe(*station, cap);
                                                 }
                                             }
                                         }
-                                        if let Some((bits, projections)) = compatible_pairs.as_mut().zip(improvement) {
-                                            *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
+                                        if let Some(pairs) = &mut pairs {
+                                            pairs.filter_batches();
                                         }
-                                        if impossible || compatible_pairs == Some(0) {
-                                            self.joint_factory_recipe_prunes += 1;
+                                        if impossible || pairs.as_ref().is_some_and(|pairs| pairs.compatible == 0) {
+                                            self.prunes.joint_factory_recipe += 1;
                                             self.advance(index);
                                             continue 'candidate;
                                         }
@@ -988,7 +1042,7 @@ impl Frame {
                                 }
                             }
                         }
-                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || compatible_pairs.is_some()) {
+                        if let Some((need, station, work)) = floor.filter(|(need, _, _)| *need > 0 || pairs.is_some()) {
                             // A support-room suffix does not change this
                             // conservative old/new/opening projection ceiling.
                             let peak = match self.opening_factory_peaks.get(&room.id) {
@@ -999,47 +1053,35 @@ impl Frame {
                                     peak
                                 }
                             };
-                            if let Some((cap, (bits, rows))) = peak.zip(compatible_pairs.as_mut().zip(pairs)) {
-                                *bits = work::filter_factory_pairs(rows, *bits, station, cap);
-                                if let Some(out) = factory_caps.get_mut(station) {
-                                    *out = Some(out.map_or(cap, |prior| prior.min(cap)));
-                                    if let Some(projections) = improvement {
-                                        *bits = filter_joint_factory_batches(projections, *bits, &factory_caps);
-                                    }
-                                }
+                            if let Some((cap, pairs)) = peak.zip(pairs.as_mut()) {
+                                pairs.limit(station, cap);
                             }
                             let independently_too_slow = peak.is_some_and(|cap| cap < need);
-                            if independently_too_slow || compatible_pairs == Some(0) {
+                            if independently_too_slow || pairs.as_ref().is_some_and(|pairs| pairs.compatible == 0) {
                                 if !independently_too_slow {
-                                    self.joint_factory_recipe_prunes = self.joint_factory_recipe_prunes.saturating_add(1);
+                                    self.prunes.joint_factory_recipe = self.prunes.joint_factory_recipe.saturating_add(1);
                                 }
-                                let count = if self.final_factory_frame { &mut self.final_factory_work_prunes }
-                                    else { &mut self.opening_factory_work_prunes };
+                                let count = if self.final_factory_frame { &mut self.prunes.final_factory_work }
+                                    else { &mut self.prunes.opening_factory_work };
                                 *count = count.saturating_add(1);
                                 self.advance(index);
                                 continue 'candidate;
                             }
                         }
-                        let premium = self.final_premium.as_ref().map(|(holder, need, _)| (*holder, *need))
-                            .or_else(|| self.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
-                                .map(|p| (p.holder, p.first_new_required)));
-                        if let Some(((holder, need), (bound, start, seconds))) = premium.zip(trade_work) {
+                        if let Some(((holder, need), (bound, start, seconds))) = premium_crew.zip(trade_work) {
                             if team.contains(&holder) {
-                                let path = |field| ["building", "rooms", "TRADING", room.id.as_str(), field];
-                                let old = self.node.state.get_i64(&path("lastUpdateTime")).filter(|at| *at >= start)
-                                    .and_then(|_| self.node.state.get_f64(&["building", "rooms", "TRADING", &room.id, "buff", "speed"]));
+                                let old = room.opening_speed(&mut self.node.state, start);
                                 let prior: Vec<i64> = room.current.iter().map(|&i| pool[i]).collect();
                                 let incoming = bound.required_locked_opening_work(&mut self.node.state, &room.id, start);
                                 let work_too_low = old.and_then(|speed| bound.crew_new_long_cap_after_incoming(&prior, &team, speed, seconds, incoming))
                                     .is_some_and(|jobs| jobs < need);
                                 let orders_too_low = !work_too_low && need > 0 && old.is_some_and(|speed| {
-                                    if self.trade_opening_clock.is_none() {
-                                        self.trade_opening_clock = Some(bound.crew_order_clock(&mut self.node.state, start, seconds));
-                                    }
+                                    let clock = self.trade_opening_clock.get_or_insert_with(||
+                                        bound.crew_order_clock(&mut self.node.state, start, seconds));
                                     let cap = match self.trade_order_team_cap.get(&room.id) {
                                         Some((fixed, cap)) if fixed == &team => *cap,
                                         _ => {
-                                            let cap = self.trade_opening_clock.as_ref().and_then(Option::as_ref).and_then(|clock|
+                                            let cap = clock.as_ref().and_then(|clock|
                                                 bound.crew_orders_at_most_with_boundary(clock, &mut self.node.state, &room.id,
                                                     &prior, &team, speed, requires_fresh_boundary_lock));
                                             self.trade_order_team_cap.insert(room.id.clone(), (team.clone(), cap));
@@ -1052,8 +1094,8 @@ impl Frame {
                                     fixed_premium_crew = Some((room.id.clone(), prior, team.clone(), need, old));
                                 }
                                 if work_too_low || orders_too_low {
-                                    self.premium_crew_order_prunes += usize::from(orders_too_low);
-                                    self.premium_crew_work_prunes = self.premium_crew_work_prunes.saturating_add(1);
+                                    self.prunes.premium_crew_order += usize::from(orders_too_low);
+                                    self.prunes.premium_crew_work = self.prunes.premium_crew_work.saturating_add(1);
                                     self.advance(index);
                                     continue 'candidate;
                                 }
@@ -1073,9 +1115,8 @@ impl Frame {
                                     .cloned().collect::<Vec<_>>();
                                 if fixed.len() == sites.len() {
                                     let key = (fixed, *need, requires_fresh_boundary_lock);
-                                    let excludes = if let Some(&known) = self.trade_clock_cut_by_teams.get(&key) { known }
-                                    else {
-                                        let excludes = bound.crew_order_clock_with_trade_rosters(&mut self.node.state, start, seconds, Some(&key.0))
+                                    let excludes = cached_bound(&mut self.trade_clock_cut_by_teams, key, 64, |key| {
+                                        bound.crew_order_clock_with_trade_rosters(&mut self.node.state, start, seconds, Some(&key.0))
                                             .is_some_and(|clock| {
                                                 if bound.crew_orders_at_most_with_boundary(&clock, &mut self.node.state, slot,
                                                     initial, crew, *old, requires_fresh_boundary_lock).is_some_and(|cap| cap < *need) {
@@ -1089,13 +1130,10 @@ impl Frame {
                                                         bound.crew_orders_at_most_with_boundary(&case_clock, &mut self.node.state, slot,
                                                             initial, crew, *old, carry).is_some_and(|cap| cap < needed)
                                                     }))
-                                            });
-                                        if self.trade_clock_cut_by_teams.len() >= 64 { self.trade_clock_cut_by_teams.clear(); }
-                                        self.trade_clock_cut_by_teams.insert(key, excludes);
-                                        excludes
-                                    };
+                                            })
+                                    });
                                     if excludes {
-                                        self.premium_crew_order_prunes += 1;
+                                        self.prunes.premium_crew_order += 1;
                                         self.advance(index);
                                         continue 'candidate;
                                     }
@@ -1178,6 +1216,21 @@ pub(crate) struct FirstTurnBoundary {
     greatest_cash_upper_at_cut: Option<i64>,
 }
 
+impl FirstTurnBoundary {
+    fn observe_trade(&mut self, depth: usize, group: &envelope::Ceiling) {
+        if depth == 0 && group.opening_trade_premium_reduction > 0 {
+            self.coupled_opening_trade_frames += 1;
+            self.greatest_opening_premium_reduction = self.greatest_opening_premium_reduction
+                .max(group.opening_trade_premium_reduction);
+        }
+        if depth > 0 && group.terminal_trade_premium_reduction > 0 {
+            self.coupled_terminal_trade_frames += 1;
+            self.greatest_terminal_premium_reduction = self.greatest_terminal_premium_reduction
+                .max(group.terminal_trade_premium_reduction);
+        }
+    }
+}
+
 /// This typed outcome is only constructed after a freshly visited cell has
 /// ruled out every feasible terminal. A timeout or resume never returns it.
 #[derive(Debug)]
@@ -1189,18 +1242,7 @@ pub(crate) struct EmptyCell {
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
     pub(crate) first_boundary: FirstTurnBoundary,
-    pub(crate) gold_role_prunes: usize,
-    pub(crate) gold_packing_prunes: usize,
-    pub(crate) premium_role_prunes: usize,
-    pub(crate) premium_crew_work_prunes: usize,
-    pub(crate) premium_crew_order_prunes: usize,
-    pub(crate) repeat_premium_prunes: usize,
-    pub(crate) gold_recipe_prunes: usize,
-    pub(crate) recipe_trajectory_prunes: usize,
-    pub(crate) opening_factory_work_prunes: usize,
-    pub(crate) final_factory_work_prunes: usize,
-    pub(crate) post_action_factory_prunes: usize,
-    pub(crate) joint_factory_recipe_prunes: usize,
+    pub(crate) prunes: Prunes,
 }
 
 impl std::fmt::Display for EmptyCell {
@@ -1213,25 +1255,15 @@ impl std::error::Error for EmptyCell {}
 
 impl EmptyCell {
     pub(crate) fn report(&self) -> Value {
-        json!({"kind": "infeasible_root_proof_cell", "provenOptimal": false,
+        let mut report = json!({"kind": "infeasible_root_proof_cell", "provenOptimal": false,
             "optimalityProof": {"complete": false, "primaryObjectiveProven": false,
-                "termination": "cell_exhausted", "evaluated": self.evaluated, "firstTurnBoundary":self.first_boundary,
-                "prunedGoldRolePrefixes": self.gold_role_prunes,
-                "prunedGoldPackingPrefixes": self.gold_packing_prunes,
-                "prunedOpeningPremiumPrefixes": self.premium_role_prunes,
-                "prunedPremiumCrewWorkPrefixes": self.premium_crew_work_prunes,
-                "prunedPremiumCrewOrderPrefixes": self.premium_crew_order_prunes,
-                "prunedRepeatedPremiumPrefixes": self.repeat_premium_prunes,
-                "prunedRequiredGoldRecipePrefixes": self.gold_recipe_prunes,
-                "prunedRecipeTrajectoryPrefixes": self.recipe_trajectory_prunes,
-                "prunedOpeningFactoryWorkPrefixes": self.opening_factory_work_prunes,
-                "prunedFinalFactoryWorkPrefixes": self.final_factory_work_prunes,
-                "prunedPostActionFactoryChoices": self.post_action_factory_prunes,
-                "prunedJointFactoryRecipePrefixes": self.joint_factory_recipe_prunes,
-                "rootCell": {"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
-                    "nextDigit": self.scope.next_digit, "tail": self.scope.tail,
-                    "radices": self.radices, "tailRadices": self.tail_radices,
-                    "complete": true, "infeasible": true}}})
+                "termination": "cell_exhausted", "evaluated": self.evaluated, "firstTurnBoundary":self.first_boundary}});
+        let proof = &mut report["optimalityProof"];
+        self.prunes.write(proof);
+        proof["rootCell"] = json!({"version": self.version, "binding": self.binding, "prefix": self.scope.prefix,
+            "nextDigit": self.scope.next_digit, "tail": self.scope.tail, "radices": self.radices,
+            "tailRadices": self.tail_radices, "complete": true, "infeasible": true});
+        report
     }
 }
 
@@ -1244,12 +1276,9 @@ pub(crate) struct UnfinishedCell {
     pub(crate) tail_radices: Option<Vec<usize>>,
     pub(crate) evaluated: usize,
     pub(crate) first_boundary: FirstTurnBoundary,
+    pub(crate) prunes: Prunes,
     pub(crate) cutoff: &'static str,
     pub(crate) next_unresolved: Option<Vec<usize>>,
-    pub(crate) gold_packing_prunes: usize,
-    pub(crate) premium_crew_order_prunes: usize,
-    pub(crate) post_action_factory_prunes: usize,
-    pub(crate) joint_factory_recipe_prunes: usize,
 }
 impl std::fmt::Display for UnfinishedCell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1262,33 +1291,6 @@ impl std::error::Error for UnfinishedCell {}
 pub(super) struct Proof {
     pub(super) complete: bool,
     pub(super) report: Value,
-}
-
-#[derive(Default)]
-struct Incumbent {
-    best: Option<Node>,
-    leaves: usize,
-    feasible: usize,
-}
-
-impl Incumbent {
-    fn consider(&mut self, model: &Model<'_>, child: Node) {
-        self.leaves += 1;
-        if model
-            .targets(&child)
-            .iter()
-            .all(|(_, goal, got)| got >= goal)
-        {
-            self.feasible += 1;
-            if self
-                .best
-                .as_ref()
-                .is_none_or(|old| model.rank(&child, true) > model.rank(old, true))
-            {
-                self.best = Some(child);
-            }
-        }
-    }
 }
 
 fn validate_terminal_shape(
@@ -1562,7 +1564,7 @@ pub(super) fn run(
             } else { None };
             return Err(EmptyCell { version: order, binding, scope,
                 radices: frame.radix, evaluated: usize::from(tail_radices.is_some()), tail_radices, first_boundary: FirstTurnBoundary::default(),
-                gold_role_prunes: 0, gold_packing_prunes: 0, premium_role_prunes: 0, premium_crew_work_prunes: 0, premium_crew_order_prunes: 0, repeat_premium_prunes: 0, gold_recipe_prunes: 0, recipe_trajectory_prunes: 0, opening_factory_work_prunes: 0, final_factory_work_prunes: 0, post_action_factory_prunes: 0, joint_factory_recipe_prunes: 0 }.into());
+                prunes: Prunes::default() }.into());
         }
         for (target, goal, upper) in model.targets(&top.top) {
             ensure!(
@@ -2052,19 +2054,8 @@ pub(super) fn run(
         }
     }
     let mut budget_ceiling = None;
-    let mut gold_role_prunes = 0_usize;
-    let mut gold_packing_prunes = 0_usize;
-    let mut premium_role_prunes = 0_usize;
-    let mut premium_crew_work_prunes = 0_usize;
-    let mut premium_crew_order_prunes = 0_usize;
-    let mut repeat_premium_prunes = 0_usize;
-    let mut gold_recipe_prunes = 0_usize;
-    let mut recipe_trajectory_prunes = 0_usize;
-    let mut opening_factory_work_prunes = 0_usize;
-    let mut final_factory_work_prunes = 0_usize;
-    let mut post_action_factory_prunes = 0_usize;
+    let mut prunes = Prunes::default();
     let mut first_boundary = FirstTurnBoundary::default();
-    let mut joint_factory_recipe_prunes = 0_usize;
     let root_recipes = (order >= 4 && !resume).then(|| {
         ceiling.as_ref()?.recipe_cases.as_ref()?.final_by_opening.as_ref()
             .zip(envelope.as_ref()?.work.as_ref())
@@ -2173,17 +2164,7 @@ pub(super) fn run(
                 break;
             }
             let completed = stack.pop().unwrap();
-            gold_role_prunes = gold_role_prunes.saturating_add(completed.gold_role_prunes);
-            gold_packing_prunes = gold_packing_prunes.saturating_add(completed.gold_packing_prunes);
-            premium_role_prunes = premium_role_prunes.saturating_add(completed.premium_role_prunes);
-            premium_crew_work_prunes = premium_crew_work_prunes.saturating_add(completed.premium_crew_work_prunes);
-            premium_crew_order_prunes = premium_crew_order_prunes.saturating_add(completed.premium_crew_order_prunes);
-            repeat_premium_prunes = repeat_premium_prunes.saturating_add(completed.repeat_premium_prunes);
-            gold_recipe_prunes = gold_recipe_prunes.saturating_add(completed.gold_recipe_prunes);
-            recipe_trajectory_prunes = recipe_trajectory_prunes.saturating_add(completed.recipe_trajectory_prunes);
-            opening_factory_work_prunes = opening_factory_work_prunes.saturating_add(completed.opening_factory_work_prunes);
-            final_factory_work_prunes = final_factory_work_prunes.saturating_add(completed.final_factory_work_prunes);
-            joint_factory_recipe_prunes = joint_factory_recipe_prunes.saturating_add(completed.joint_factory_recipe_prunes);
+            prunes.merge(&completed.prunes, true);
             if !unpruned {
                 if cache.len() == 256 {
                     cache.pop_front();
@@ -2204,125 +2185,84 @@ pub(super) fn run(
             budget_ceiling = remaining;
             break;
         }
-        {
-            let cases = if depth == 0 { ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref()) } else { frame.recipe_cases.as_ref() };
-            if let Some((cases, work)) = cases.zip(envelope.as_ref().and_then(|e| e.work.as_ref())) {
-                if let Some(mask) = work.opening_mask(model, &mut frame.node.state, &choice.actions) {
-                    if let Some(cap) = cases.ranks.get(mask) {
-                        let weaker = cap.is_none_or(|upper| incumbent.best.as_ref().is_some_and(|old| upper <= model.rank(old, true)));
-                        if weaker {
-                            recipe_pruned += 1;
-                            if let Some((end, before)) = recipe_prefix.zip(ticket.as_ref()) {
-                                // The batch upper depends only on recipe actions, not on
-                                // any of the still-unexplored staffing or floor choices.
-                                frame.digits.clone_from(before);
-                                frame.done = false;
-                                frame.advance(end);
-                                recipe_prefix_pruned += 1;
-                            }
-                            continue;
-                        }
-                    }
+        let cases = if depth == 0 {
+            ceiling.as_ref().and_then(|n| n.recipe_cases.as_ref())
+        } else {
+            frame.recipe_cases.as_ref()
+        };
+        if let Some((cases, work)) = cases.zip(envelope.as_ref().and_then(|env| env.work.as_ref())) {
+            let mask = work.opening_mask(model, &mut frame.node.state, &choice.actions);
+            if mask.and_then(|mask| cases.ranks.get(mask)).is_some_and(|cap| {
+                cap.is_none_or(|upper| incumbent.best.as_ref().is_some_and(|old| upper <= model.rank(old, true)))
+            }) {
+                recipe_pruned += 1;
+                if let Some((end, before)) = recipe_prefix.zip(ticket.as_deref()) {
+                    frame.skip_prefix(before, end);
+                    recipe_prefix_pruned += 1;
                 }
+                continue;
             }
         }
-        if (depth == 0 && ceiling.as_ref().is_some_and(|n| n.recipe_cases.is_some())) || frame.recipe_cases.is_some() {
-            if let Some(env) = &envelope {
-                let incumbent_rank = incumbent.best.as_ref().map(|old| model.rank(old, true));
-                // Failure to meet a configured target is independent of the
-                // incumbent. A search looking for its first feasible policy
-                // can still discard every such production prefix.
-                let dominated = |cap: Option<candidates::Rank>|
-                    cap.is_none_or(|rank| incumbent_rank.is_some_and(|old| rank <= old));
-                if let Some(before) = ticket.as_ref() {
-                    let mut fixed = Vec::new();
-                    let mut empty = false;
-                    let mut cut = None;
-                    for (id, end) in &factory_prefix {
-                        fixed.push(id.clone());
-                        empty |= choice.actions.iter().any(|a| matches!(a, Action::Assign(slot, ids) if slot == id && ids.iter().all(|&id| id <= 0)));
-                        if !empty && fixed.len() < factory_prefix.len() { continue; }
-                        let key = &before[..=*end];
-                        let cached = frame.factory_limits.get(end)
-                            .filter(|(digits, _)| digits.as_slice() == key)
-                            .map(|(_, rank)| *rank);
-                        let cap = cached.unwrap_or_else(|| {
-                            let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: frame.choices_first, fixed_traders: false, fixed_factory_prefix: Some(&fixed) };
-                            let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                            group.possible.then_some(group.rank)
-                        });
-                        if frame.choices_first && cached.is_none() {
-                            frame.factory_limits.insert(*end, (key.to_vec(), cap));
-                        }
-                        if dominated(cap) {
-                            partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
-                            cut = Some(*end);
-                            break;
-                        }
-                    }
-                    if let Some(end) = cut {
-                        frame.digits.clone_from(before);
-                        frame.done = false;
-                        frame.advance(end);
-                        opening_cohort_pruned += 1;
-                        continue;
+        if let Some(env) = envelope.as_ref().filter(|_| cases.is_some() || frame.recipe_cases.is_some()) {
+            let incumbent_rank = incumbent.best.as_ref().map(|old| model.rank(old, true));
+            let dominated = |cap: Option<candidates::Rank>|
+                cap.is_none_or(|rank| incumbent_rank.is_some_and(|old| rank <= old));
+            let mut project = |frame: &mut Frame, fixed: Option<&[String]>, prefix: Option<&[usize]>| {
+                let cache_id = fixed.and_then(|_| prefix.map(|digits| digits.len()));
+                if let Some(key) = prefix {
+                    if let Some((_, cap)) = frame.prefix_limits.get(&cache_id).filter(|(digits, _)| digits.as_slice() == key) {
+                        return *cap;
                     }
                 }
-                let mut exact_group_checked = false;
-                if let Some((end, before)) = production_prefix.zip(ticket.as_ref()) {
-                    // In v4 recipes are fixed before the first production seat.
-                    // The same tight bound therefore covers every support suffix.
-                    let key = &before[..=end];
-                    let cached = frame.production_limit.as_ref()
-                        .filter(|(digits, _)| digits.as_slice() == key)
-                        .map(|(_, rank)| *rank);
-                    let cap = cached.unwrap_or_else(|| {
-                        let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: frame.choices_first, fixed_traders: true, fixed_factory_prefix: None };
-                        let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                        if depth == 0 && group.opening_trade_premium_reduction > 0 {
-                            first_boundary.coupled_opening_trade_frames += 1;
-                            first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
-                                .max(group.opening_trade_premium_reduction);
-                        }
-                        if depth > 0 && group.terminal_trade_premium_reduction > 0 {
-                            first_boundary.coupled_terminal_trade_frames += 1;
-                            first_boundary.greatest_terminal_premium_reduction = first_boundary.greatest_terminal_premium_reduction
-                                .max(group.terminal_trade_premium_reduction);
-                        }
-                        group.possible.then_some(group.rank)
-                    });
-                    if frame.choices_first && cached.is_none() {
-                        // This value is determined by the already-fixed prefix
-                        // and frame state, and does not use the incumbent.
-                        frame.production_limit = Some((key.to_vec(), cap));
+                let selection = work::OpeningConstraint {
+                    actions: &choice.actions,
+                    exact_recipes: prefix.is_none() || frame.choices_first,
+                    fixed_traders: fixed.is_none(),
+                    fixed_factory_prefix: fixed,
+                };
+                let group = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
+                if fixed.is_none() {
+                    first_boundary.observe_trade(depth, &group);
+                }
+                let cap = group.possible.then_some(group.rank);
+                // 只有配方排在座次前，固定前缀的上界才与未枚举的后缀无关。
+                if let Some(key) = prefix.filter(|_| frame.choices_first) {
+                    frame.prefix_limits.insert(cache_id, (key.to_vec(), cap));
+                }
+                cap
+            };
+            let mut exact_group_checked = false;
+            if let Some(before) = ticket.as_deref() {
+                let mut fixed = Vec::new();
+                let mut empty = false;
+                let mut cut = None;
+                for (id, end) in &factory_prefix {
+                    fixed.push(id.clone());
+                    empty |= choice.actions.iter().any(|a| matches!(a, Action::Assign(slot, ids) if slot == id && ids.iter().all(|&id| id <= 0)));
+                    if !empty && fixed.len() < factory_prefix.len() { continue; }
+                    if dominated(project(frame, Some(&fixed), Some(&before[..=*end]))) {
+                        partial_factory_pruned += usize::from(fixed.len() < factory_prefix.len());
+                        cut = Some(*end);
+                        break;
                     }
-                    if dominated(cap) {
-                        frame.digits.clone_from(before);
-                        frame.done = false;
-                        frame.advance(end);
+                }
+                if let Some(end) = cut {
+                    frame.skip_prefix(before, end);
+                    opening_cohort_pruned += 1;
+                    continue;
+                }
+                if let Some(end) = production_prefix {
+                    if dominated(project(frame, None, Some(&before[..=end]))) {
+                        frame.skip_prefix(before, end);
                         production_cohort_pruned += 1;
                         continue;
                     }
                     exact_group_checked = frame.choices_first;
                 }
-                if !exact_group_checked {
-                    let selection = work::OpeningConstraint { actions: &choice.actions, exact_recipes: true, fixed_traders: true, fixed_factory_prefix: None };
-                    let conditional = env.ceiling(model, &frame.node, visits[depth], &shifts[depth..], seconds[depth], false, Some(selection));
-                    if depth == 0 && conditional.opening_trade_premium_reduction > 0 {
-                        first_boundary.coupled_opening_trade_frames += 1;
-                        first_boundary.greatest_opening_premium_reduction = first_boundary.greatest_opening_premium_reduction
-                            .max(conditional.opening_trade_premium_reduction);
-                    }
-                    if depth > 0 && conditional.terminal_trade_premium_reduction > 0 {
-                        first_boundary.coupled_terminal_trade_frames += 1;
-                        first_boundary.greatest_terminal_premium_reduction = first_boundary.greatest_terminal_premium_reduction
-                            .max(conditional.terminal_trade_premium_reduction);
-                    }
-                    if dominated(conditional.possible.then_some(conditional.rank)) {
-                        opening_staff_pruned += 1;
-                        continue;
-                    }
-                }
+            }
+            if !exact_group_checked && dominated(project(frame, None, None)) {
+                opening_staff_pruned += 1;
+                continue;
             }
         }
         evaluated += 1;
@@ -2342,9 +2282,7 @@ pub(super) fn run(
             (pairs.is_some() || rates.iter().any(|need| *need > 0)).then_some((work, mask, rates, pairs))
         });
         let trade_cap = envelope.as_ref().and_then(|e| e.long_orders.as_ref());
-        let needed_trade = frame.final_premium.as_ref().map(|&(holder, need, _)| (holder, need))
-            .or_else(|| frame.opening_gold.as_ref().and_then(|r| r.first_premium.as_ref())
-                .map(|p| (p.holder, p.first_new_required)));
+        let needed_trade = frame.premium_crew();
         let trade_probe = trade_cap.zip(needed_trade).and_then(|(bound, (holder, need))| {
             trade_opening::TradeOpening::capture(&mut frame.node.state, holder, need, shifts[depth])
                 .map(|probe| (bound, probe))
@@ -2375,10 +2313,10 @@ pub(super) fn run(
         let Some(child) = child else {
             if depth == 0 { first_boundary.rejected_openings += 1; }
             if opening_cut {
-                post_action_factory_prunes = post_action_factory_prunes.saturating_add(1);
+                prunes.post_action_factory = prunes.post_action_factory.saturating_add(1);
                 pruned += 1;
             } else if trade_cut {
-                premium_crew_order_prunes = premium_crew_order_prunes.saturating_add(1);
+                prunes.premium_crew_order = prunes.premium_crew_order.saturating_add(1);
                 pruned += 1;
             } else { rejected += 1; }
             continue;
@@ -2432,17 +2370,10 @@ pub(super) fn run(
         }
     }
     let exhausted = stack.is_empty();
-    gold_role_prunes = gold_role_prunes.saturating_add(stack.first().map_or(0, |f| f.gold_role_prunes));
-    gold_packing_prunes = gold_packing_prunes.saturating_add(stack.first().map_or(0, |f| f.gold_packing_prunes));
-    premium_role_prunes = stack.iter().fold(premium_role_prunes, |sum, f| sum.saturating_add(f.premium_role_prunes));
-    premium_crew_work_prunes = stack.iter().fold(premium_crew_work_prunes, |sum, f| sum.saturating_add(f.premium_crew_work_prunes));
-    premium_crew_order_prunes = stack.iter().fold(premium_crew_order_prunes, |sum, f| sum.saturating_add(f.premium_crew_order_prunes));
-    repeat_premium_prunes = stack.iter().fold(repeat_premium_prunes, |sum, f| sum.saturating_add(f.repeat_premium_prunes));
-    gold_recipe_prunes = stack.iter().fold(gold_recipe_prunes, |sum, f| sum.saturating_add(f.gold_recipe_prunes));
-    recipe_trajectory_prunes = stack.iter().fold(recipe_trajectory_prunes, |sum, f| sum.saturating_add(f.recipe_trajectory_prunes));
-    opening_factory_work_prunes = stack.iter().fold(opening_factory_work_prunes, |sum, f| sum.saturating_add(f.opening_factory_work_prunes));
-    final_factory_work_prunes = stack.iter().fold(final_factory_work_prunes, |sum, f| sum.saturating_add(f.final_factory_work_prunes));
-    joint_factory_recipe_prunes = stack.iter().fold(joint_factory_recipe_prunes, |sum, f| sum.saturating_add(f.joint_factory_recipe_prunes));
+    // 未弹出的帧仅从根帧计入初始赤金约束。
+    for (depth, frame) in stack.iter().enumerate() {
+        prunes.merge(&frame.prunes, depth == 0);
+    }
     let complete = exhausted && !resume && !scoped;
     let cell_complete = scoped && exhausted;
     if cell_complete && tail_request.is_some() && tail_radices.is_none() {
@@ -2450,7 +2381,7 @@ pub(super) fn run(
             return Err(UnfinishedCell {
                 version: order, binding, scope: root_cell.expect("scoped frame"),
                 radices: cell_radices.expect("scoped frame has radices"), tail_radices,
-                evaluated, first_boundary, cutoff: "budget", next_unresolved: None, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+                evaluated, first_boundary, cutoff: "budget", next_unresolved: None, prunes,
             }.into());
         }
         tail_radices = Some(validate_terminal_shape(model, &opening, &pool,
@@ -2549,12 +2480,12 @@ pub(super) fn run(
     }
     if cell_complete && best.is_none() {
         return Err(EmptyCell { version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, gold_role_prunes, gold_packing_prunes, premium_role_prunes, premium_crew_work_prunes, premium_crew_order_prunes, repeat_premium_prunes, gold_recipe_prunes, recipe_trajectory_prunes, opening_factory_work_prunes, final_factory_work_prunes, post_action_factory_prunes, joint_factory_recipe_prunes }.into());
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, prunes }.into());
     }
     if scoped && best.is_none() {
         return Err(UnfinishedCell {
             version: order, binding, scope: root_cell.expect("scoped frame"),
-            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, cutoff, next_unresolved, gold_packing_prunes, premium_crew_order_prunes, post_action_factory_prunes, joint_factory_recipe_prunes,
+            radices: cell_radices.expect("scoped frame has radices"), tail_radices, evaluated, first_boundary, cutoff, next_unresolved, prunes,
         }.into());
     }
     let best = best.ok_or_else(|| {
@@ -2566,8 +2497,8 @@ pub(super) fn run(
         if !complete {
             return anyhow::anyhow!(
                 "proof stopped at the {cutoff} limit after {evaluated} evaluations without a feasible witness; feasibility unknown{}",
-                if gold_role_prunes == 0 { String::new() } else {
-                    format!(" ({gold_role_prunes} opening prefixes excluded by the Gold requirement)")
+                if prunes.gold_role == 0 { String::new() } else {
+                    format!(" ({} opening prefixes excluded by the Gold requirement)", prunes.gold_role)
                 }
             );
         }
@@ -2661,18 +2592,7 @@ pub(super) fn run(
     report["prunedPartialFactoryPrefixes"] = json!(partial_factory_pruned);
     report["prunedProductionPrefixes"] = json!(production_cohort_pruned);
     report["firstTurnBoundary"] = json!(first_boundary);
-    report["prunedGoldRolePrefixes"] = json!(gold_role_prunes);
-    report["prunedGoldPackingPrefixes"] = json!(gold_packing_prunes);
-    report["prunedOpeningPremiumPrefixes"] = json!(premium_role_prunes);
-    report["prunedPremiumCrewWorkPrefixes"] = json!(premium_crew_work_prunes);
-    report["prunedPremiumCrewOrderPrefixes"] = json!(premium_crew_order_prunes);
-    report["prunedRepeatedPremiumPrefixes"] = json!(repeat_premium_prunes);
-    report["prunedRequiredGoldRecipePrefixes"] = json!(gold_recipe_prunes);
-    report["prunedRecipeTrajectoryPrefixes"] = json!(recipe_trajectory_prunes);
-    report["prunedOpeningFactoryWorkPrefixes"] = json!(opening_factory_work_prunes);
-    report["prunedFinalFactoryWorkPrefixes"] = json!(final_factory_work_prunes);
-    report["prunedPostActionFactoryChoices"] = json!(post_action_factory_prunes);
-    report["prunedJointFactoryRecipePrefixes"] = json!(joint_factory_recipe_prunes);
+    prunes.write(&mut report);
     report["replayedWitnessAlternatives"] = json!(deletion_trials);
     report["certificateVerified"] = json!(checking && complete);
     report["initialWitnessReplayed"] = json!(seed.is_some() && !checking);

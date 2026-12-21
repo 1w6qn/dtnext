@@ -2,9 +2,10 @@ mod challenge;
 mod raid;
 mod rift;
 mod settlement;
+pub(super) use {challenge::apply as challenge, rift::apply as rift};
 
 use std::collections::{BTreeMap, BTreeSet};
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use dtnext_rules_core::prelude::*;
 use super::{Action, Context, array_mut, economy, flag, list, number as num, world};
 use crate::grant;
@@ -15,26 +16,6 @@ pub(super) use raid::{
     trigger as trigger_raid,
 };
 pub(super) use rift::reserve_rift;
-
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
-    match action {
-        Action::SetSquad => set_squad(ctx, req),
-        Action::BattleStart => start(ctx, req, false),
-        Action::MonthBattleStart => start(ctx, req, true),
-        Action::BattleFinish => finish(ctx, req, false),
-        Action::MonthBattleFinish => finish(ctx, req, true),
-        Action::RiftCreate
-        | Action::RiftClose
-        | Action::RiftSetDifficulty
-        | Action::RiftSetTeam
-        | Action::RiftSettle => rift::apply(ctx, action, req),
-        Action::EnterChallenge
-        | Action::ExitChallenge
-        | Action::SettleChallenge
-        | Action::GetChallengeReward => challenge::apply(ctx, action, req),
-        _ => bail!("无此沙洲遗闻战斗操作"),
-    }
-}
 
 pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     ctx.private["battle"] = Value::Null;
@@ -80,7 +61,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("缺少 {key}"))
 }
 
-fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let index = req["index"].as_u64().context("缺少编队编号")? as usize;
     let config = &ctx.data["basicConst"];
     let max_squads = num(&config["totalSquadCnt"]).max(0) as usize;
@@ -152,7 +133,7 @@ fn battle_uuid(ctx: &mut Context<'_>, node: &str) -> String {
     ctx.battle_id(seq as u64, node)
 }
 
-fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
+pub(super) fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     let index = req["squadIdx"].as_i64().context("缺少出战编队")?;
     let dungeon = ctx.active_dungeon();
     let day = num(&ctx.save[dungeon]["game"]["day"]);
@@ -322,7 +303,7 @@ fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     Ok(response)
 }
 
-fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
+pub(super) fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     let encoded = field(req, "data")?;
     let pending = ctx.private["battle"].clone();
     let login_time = pending["loginTime"]

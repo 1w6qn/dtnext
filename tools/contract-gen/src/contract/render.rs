@@ -39,7 +39,7 @@ impl Contracts {
         let mut out = String::from("#[cfg(feature = \"routes\")]\nmod routes {\n    ");
         include_template(&mut out, "routes.rs", in_out_dir);
         out.push('\n');
-        render_handlers(&self.declarations.handlers, &mut out);
+        render_handlers(self, &mut out);
         writeln!(out, "    pub const ENDPOINT_COUNT: usize = {};", self.rows.len()).unwrap();
         out.push_str("    pub static ENDPOINTS: &[Endpoint] = &[\n");
         for row in &self.rows {
@@ -84,10 +84,17 @@ fn render_endpoint(row: &Row, out: &mut String) {
     out.push_str("),\n");
 }
 
-fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
+fn render_handlers(contracts: &Contracts, out: &mut String) {
+    let mut fields = BTreeMap::new();
+    for &index in &contracts.declarations.request_rows {
+        let row = &contracts.rows[index];
+        let body = row.body.as_ref().expect("validated request body");
+        let names: Vec<_> = body.fields.iter().map(|field| field.name.as_str()).collect();
+        fields.insert(row.request.as_deref().expect("validated request type"), names.join(", "));
+    }
     let mut domains = BTreeMap::<_, Vec<_>>::new();
     out.push_str("    get_routes! {\n");
-    for h in handlers {
+    for h in &contracts.declarations.handlers {
         match &h.input {
             HandlerInput::Get(query) => {
                 let parser = query.as_ref().map(|_| format!("{}Query", h.variant)).unwrap_or_default();
@@ -101,7 +108,7 @@ fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
         writeln!(out, "        {} {domain} post_{domain} {{", handler_variant(domain)).unwrap();
         for (handler, input) in group {
             let parser = match input {
-                PostInput::Request(name) => name.clone(),
+                PostInput::Request(name) => format!("{name} {{{}}}", fields[name.as_str()]),
                 PostInput::Fallible(name) => format!("fallible {name}"),
                 PostInput::Raw => "raw".to_owned(),
                 PostInput::Ignored => "ignored".to_owned(),

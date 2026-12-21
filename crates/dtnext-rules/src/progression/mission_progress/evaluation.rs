@@ -24,31 +24,20 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     let need_phase = int_or(&meta.param[2], 0);
     let need_level = int_or(&meta.param[3], 1);
     let need_rarity = int_or(&meta.param[4], -1);
-    let profession = meta
-        .param
-        .get(5)
-        .cloned()
-        .unwrap_or_else(|| "ALL".to_string());
-    let insts = some_or!(state.object_keys(&["troop", "chars"]), return 0);
-    let mut matched = 0;
-    for inst in insts {
-        let level = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "level"]);
-        let phase = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "evolvePhase"]);
+    let profession = meta.param.get(5).map_or("ALL", String::as_str);
+    let Some(chars) = state.object_rows(&["troop", "chars"]) else { return 0 };
+    chars.filter(|(_, row)| {
+        let level = row.get_i64("level").unwrap_or_default();
+        let phase = row.get_i64("evolvePhase").unwrap_or_default();
         // 精英化后等级归 1；更高阶段已跨过低阶段的等级门槛。
         if (phase, level) < (need_phase, need_level) {
-            continue;
+            return false;
         }
-        let char_id = some_or!(state.get_str(&["troop", "chars", inst.as_str(), "charId"]), continue);
+        let Some(id) = row.get_str("charId") else { return false };
         // 三星养成返还指定的是三星干员，四/五星不能代替。
-        if need_rarity > 0 && char_rarity(pkg, &char_id) != need_rarity {
-            continue;
-        }
-        if profession != "ALL" && dtnext_rules_core::character::char_profession(pkg, &char_id).as_deref() != Some(profession.as_str()) {
-            continue;
-        }
-        matched += 1;
-    }
-    matched
+        (need_rarity <= 0 || char_rarity(pkg, &id) == need_rarity)
+            && (profession == "ALL" || dtnext_rules_core::character::char_profession(pkg, &id).as_deref() == Some(profession))
+    }).count() as i64
 }
 
 // HasEquipment 按符合条件的模组数计，同一干员可贡献多次。
@@ -56,41 +45,31 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     if meta.param.len() < 4 {
         return -1;
     }
-    let rarities: Vec<i64> = meta.param[1]
-        .split('^')
-        .filter_map(|value| value.parse::<i64>().ok())
-        .collect();
-    let levels: Vec<i64> = meta.param[2]
-        .split('^')
-        .filter_map(|value| value.parse::<i64>().ok())
-        .collect();
-    let insts = some_or!(state.object_keys(&["troop", "chars"]), return 0);
+    let numbers = |param: &str| param.split('^').filter_map(|value| value.parse().ok()).collect::<Vec<i64>>();
+    let rarities = numbers(&meta.param[1]);
+    let levels = numbers(&meta.param[2]);
+    let chars = some_or!(state.object_rows(&["troop", "chars"]), return 0);
     let mut matched = 0;
-    for inst in insts {
-        let phase = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "evolvePhase"]);
-        if phase < 2 {
+    for (_, row) in chars {
+        if row.get_i64("evolvePhase").unwrap_or_default() < 2 {
             continue;
         }
-        let char_id = some_or!(state.get_str(&["troop", "chars", inst.as_str(), "charId"]), continue);
+        let char_id = some_or!(row.get_str("charId"), continue);
         let rarity = char_rarity(pkg, &char_id);
         if !rarities.is_empty() && !rarities.contains(&rarity) {
             continue;
         }
-        let equip = some_or!(state.get(&["troop", "chars", inst.as_str(), "equip"]), continue);
-        let map = some_or!(equip.as_object(), continue);
-        for (equip_id, entry) in map {
+        let equip = some_or!(row.get_value("equip"), continue);
+        for (equip_id, entry) in equip.object_entries() {
             if entry.field_i64("locked") != Some(0) {
                 continue;
             }
             let def = some_or!(pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id), continue);
             // INITIAL 是精二默认的干员证章；只有真正解锁的 ADVANCED 模组才计数。
-            if def.i64("Type") != Some(1) || def.str("CharId") != Some(char_id.as_str()) {
+            if def.i64("Type") != Some(1) || def.str("CharId") != Some(char_id.as_ref()) {
                 continue;
             }
-            let level = entry
-                .get("level")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0);
+            let level = entry["level"].i64_or_zero();
             if levels.is_empty() || levels.contains(&level) {
                 matched += 1;
             }
@@ -105,22 +84,12 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     }
     let need_level = int_or(&meta.param[2], 1);
     let room_type = &meta.param[3];
-    let slots = some_or!(state.object_keys(&["building", "roomSlots"]), return 0);
-    let mut matched = 0;
-    for slot in slots {
-        let room_id = state
-            .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
-            .unwrap_or_default();
-        if room_id != *room_type {
-            continue;
-        }
-        let level = state.get_i64_or_zero(&["building", "roomSlots", slot.as_str(), "level"]);
-        let slot_state = state.get_i64_or_zero(&["building", "roomSlots", slot.as_str(), "state"]);
-        if level >= need_level && slot_state == 2 {
-            matched += 1;
-        }
-    }
-    matched
+    let Some(slots) = state.object_rows(&["building", "roomSlots"]) else { return 0 };
+    slots.filter(|(_, room)| {
+        room.get_str("roomId").as_deref().unwrap_or_default() == room_type.as_str()
+            && room.get_i64("level").unwrap_or_default() >= need_level
+            && room.get_i64("state") == Some(2)
+    }).count() as i64
 }
 
 /// 历史存档可能保留空栏、已锁栏或失效实例，任务回算只计实际在岗的不同干员。

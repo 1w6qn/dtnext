@@ -6,27 +6,20 @@ use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::random::seeded_stage_drop;
 
-pub(crate) fn adjust_drops(
-    DropRound { package, started_at, stage, battle_id, rank, .. }: DropRound<'_>,
-    Drops { first, normal, .. }: &mut Drops,
-) {
-    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-        return;
-    };
-    side_battle::clear_currency(first, normal, |id| id == COIN);
-    if !stage_open(package, &stage.stage_id, started_at) {
-        return;
-    }
+pub(crate) fn adjust_drops(round: DropRound<'_>, drops: &mut Drops) {
     // 首通旧磁带的件数见 PRTS r440192，关卡表只提供种类。
-    let Some(first_count) = side_battle::first_clear_8(suffix) else { return };
-    first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
+    let Some((suffix, first_count)) = drops.fixed_currency(
+        round, STAGE_PREFIX, COIN, stage_open, side_battle::first_clear_8,
+    ) else { return };
+    let DropRound { stage, battle_id, rank, .. } = round;
+    drops.first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     if suffix.len() != 2 {
         return;
     }
     // 二星旧磁带数量缺少样本，按常规活动结算为理智的一半。
-    normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
+    drops.normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
     if rank == COMPLETE_STATE {
-        roll_materials(suffix, &stage.stage_id, battle_id, normal);
+        roll_materials(suffix, &stage.stage_id, battle_id, &mut drops.normal);
     }
 }
 

@@ -217,8 +217,7 @@ impl EffectState {
             let pool = buff.text("pool")?;
             let tier = effect_shop::reward_tier(pool).or_internal("卫戍协议干员奖励池无效")?;
             RuleError::internal_if(kind != "char" || count <= 0, "卫戍协议回合奖励无效")?;
-            let mut candidates = prepared.reward_candidates(&context, tier)?;
-            candidates.retain(|good| effect_shop::character_tier(season, &good.chess_id).ok() == Some(tier));
+            let candidates = context.tier_rewards(&prepared, tier)?;
             effects.grant_random_recruits(&context, &mut prepared, &candidates, count)?;
         }
         effects.open_directive_choice(&context, &prepared)?;
@@ -231,10 +230,7 @@ impl EffectState {
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
         prepared.bonds = bonds;
-        effects.settle_shop_bonds(&context, &mut prepared)?;
-        *economy = prepared;
-        *self = effects;
-        Ok(())
+        self.commit_shop(&context, economy, effects, prepared, false)
     }
 
     pub fn end_preparation(
@@ -269,11 +265,7 @@ impl EffectState {
                 }
             }
             if layers > 0 {
-                for id in economy.character_bond_ids(season, carrier) {
-                    if let Some(status) = bonds.get_mut(id) {
-                        add_activated_bond_layer(season, id, status, layers);
-                    }
-                }
+                garrison::add_layers(season, &mut bonds, economy.character_bond_ids(season, carrier), layers);
             }
         }
         let strategy = shop_level_effect(season, band_id, economy.shop_level)?;
@@ -286,11 +278,7 @@ impl EffectState {
                 StdRng::seed_from_u64((u64::from(self.seed as u32) << 8) | u64::from(round));
             for candidates in characters.values() {
                 let unit = candidates[rng.gen_range(0..candidates.len())];
-                for id in economy.character_bond_ids(season, unit) {
-                    if let Some(status) = bonds.get_mut(id) {
-                        add_activated_bond_layer(season, id, status, layer);
-                    }
-                }
+                garrison::add_layers(season, &mut bonds, economy.character_bond_ids(season, unit), layer);
             }
         }
         for (id, bond) in &economy.bonds {
@@ -743,6 +731,13 @@ impl<'a> Buff<'a> {
             .and_then(|row| row["valueStr"].as_str())
             .filter(|value| !value.is_empty())
             .ok_or_else(|| self.invalid_parameter(key))
+    }
+
+    fn matching_numbers(&self, key: &str, matches: impl Fn(i32) -> bool) -> RuleResult<i32> {
+        self.text(key)?.split(',').try_fold(0, |count, text| {
+            let number = text.parse().map_err(|_| self.invalid_parameter(key))?;
+            Ok(count + i32::from(matches(number)))
+        })
     }
 
     fn invalid_parameter(&self, key: &str) -> RuleError {

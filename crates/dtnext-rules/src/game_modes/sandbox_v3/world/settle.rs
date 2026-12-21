@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use super::*;
 
-pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
+pub(in super::super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     if ctx.save["current"].is_null() {
         return ctx
             .private

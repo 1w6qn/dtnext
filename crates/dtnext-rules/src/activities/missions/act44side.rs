@@ -15,12 +15,7 @@ pub fn refresh_informant(state: &mut PlayerState, pkg: &Package, now: i64) -> Ru
     if !entry_unlocked(state) {
         return Ok(());
     }
-    if let Some((_, missions)) = activity_missions(pkg, edition) {
-        for meta in missions {
-            stage_clear::refresh_mission(state, pkg, &meta)?;
-        }
-    }
-    Ok(())
+    stage_clear::ClearRule::Informant.apply(state, pkg, edition, None)
 }
 
 pub(crate) fn record_informant_battle(
@@ -34,25 +29,7 @@ pub(crate) fn record_informant_battle(
         return Ok(());
     }
     let edition = some_or!(crate::act44side::edition_at(pkg, started_at, false), return Ok(()));
-    let (_, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));
-    for meta in missions {
-        if !param_at(&meta, 1).split('^').any(|id| id == stage_id)
-            || !mission_active(state, pkg, &meta)
-        {
-            continue;
-        }
-        let value = saved_value(state, &meta).max(0);
-        let value = match (meta.template.as_str(), param_at(&meta, 0)) {
-            ("CompleteAnyStage", "0") if rank >= int_or(param_at(&meta, 2), 2) => value.max(1),
-            ("CompleteStageAct", "0") => value.saturating_add(1),
-            ("CompleteStageAct", "1") if rank >= int_or(param_at(&meta, 3), 2) => {
-                value.saturating_add(1)
-            }
-            _ => continue,
-        };
-        write_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), value)?;
-    }
-    Ok(())
+    stage_clear::ClearRule::Informant.apply(state, pkg, edition, Some((stage_id, rank)))
 }
 
 pub(crate) fn claim_open(

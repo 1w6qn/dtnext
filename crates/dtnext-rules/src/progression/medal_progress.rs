@@ -356,6 +356,37 @@ fn refresh_with_defs(
     finish_refresh(state, defs, now, newly_finished, scope.is_full(), out)
 }
 
+fn write_event_progress(
+    state: &mut PlayerState,
+    now: i64,
+    id: &str,
+    value: Option<(i64, i64)>,
+    completed: bool,
+    finished: &mut Vec<String>,
+) -> RuleResult {
+    ensure_medal_entry(state, id)?;
+    if let Some((progress, target)) = value {
+        state.set_value(&["medal", "medals", id, "val"], json!([[progress, target]]))?;
+    }
+    if completed {
+        state.set_i64(&["medal", "medals", id, "fts"], now)?;
+        finished.push(id.to_owned());
+    }
+    Ok(())
+}
+
+// 集齐章与最后一枚前置章在同一事件内达成，事件回执保留本次达成顺序。
+fn finish_event_medals(
+    state: &mut PlayerState,
+    defs: &[MedalDef],
+    now: i64,
+    finished: &mut Vec<String>,
+) -> RuleResult {
+    let seeds = finished.iter().cloned().collect();
+    finished.extend(settle_collection_defs(state, defs, now, seeds)?);
+    mark_pending_finished(state, finished)
+}
+
 pub(crate) fn record_car_accessory(
     state: &mut PlayerState,
     package: &Package,
@@ -366,32 +397,17 @@ pub(crate) fn record_car_accessory(
         return Ok(());
     }
     let defs = medal_defs(package, now);
-    let mut finished = HashSet::new();
+    let mut finished = Vec::new();
     for def in defs.iter() {
         let target = some_or!(activity_medals::car_accessory_target(def, accessory), continue);
         let id = &def.id;
-        if state
-            .get_i64(&["medal", "medals", id, "fts"])
-            .is_some_and(|v| v > 0)
-        {
+        if state.get_i64_or_zero(&["medal", "medals", id, "fts"]) > 0 {
             continue;
         }
-        let before = state
-            .get(&["medal", "medals", id, "val"])
-            .and_then(|value| value[0][0].as_i64())
-            .unwrap_or_default()
-            .max(0);
-        let after = before.saturating_add(1);
-        ensure_medal_entry(state, id)?;
-        state.set_value(&["medal", "medals", id, "val"], json!([[after, target]]))?;
-        if after >= target {
-            state.set_i64(&["medal", "medals", id, "fts"], now)?;
-            finished.insert(id.clone());
-        }
+        let after = saved_progress(state, id).saturating_add(1);
+        write_event_progress(state, now, id, Some((after, target)), after >= target, &mut finished)?;
     }
-    let mut events: Vec<_> = finished.iter().cloned().collect();
-    events.extend(settle_collection_defs(state, &defs, now, finished)?);
-    mark_pending_finished(state, &events)
+    finish_event_medals(state, &defs, now, &mut finished)
 }
 
 pub fn settle_counter_medals(

@@ -49,14 +49,6 @@ impl Trade {
     }
 }
 
-fn rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
-    let item = detail.dict_record("Items", id)?;
-    if item.i64("Type") != Some(9) || item.bool("CanSacrifice") != Some(true) {
-        return None;
-    }
-    item.i64("Rarity").filter(|rarity| matches!(rarity, 2..=4))
-}
-
 fn inventory_ids(current: &Value) -> impl Iterator<Item = &str> {
     current["inventory"]["relic"]
         .as_object()
@@ -70,7 +62,7 @@ pub(in crate::rlv2) fn choice_available(
     choice: &str,
 ) -> Option<bool> {
     Trade::from_choice(choice)?;
-    Some(inventory_ids(current).any(|id| rarity(detail, id).is_some()))
+    Some(inventory_ids(current).any(|id| common::sacrifice_rarity(detail, id, 9).is_some()))
 }
 
 pub(in crate::rlv2) fn enqueue(
@@ -87,12 +79,7 @@ pub(in crate::rlv2) fn enqueue(
         return Err(RuleError::bad_request("收藏品交换选项与当前场景不符"));
     }
     RuleError::reject_if(choice_available(detail, current, choice) != Some(true), "没有可以交换的收藏品")?;
-    let seq = next_event_index(state)?;
-    let event = pending_event(
-        "SACRIFICE",
-        seq,
-        json!({"sacrifice": {"type": 0, "priceId": "", "cost": 0}}),
-    );
+    let event = common::sacrifice_event(state, false, None)?;
     ext_set(
         state,
         EXCHANGE,
@@ -125,7 +112,7 @@ pub(in crate::rlv2) fn resolve(
         let id = current["inventory"]["relic"][instance]["id"]
             .as_str().or_bad_request("待交换收藏品实例不存在")?;
         let detail = pkg.rogue_detail(THEME).or_internal("界园主题缺失")?;
-        let tier = rarity(&detail, id).or_bad_request("该收藏品不可交换")?;
+        let tier = common::sacrifice_rarity(&detail, id, 9).or_bad_request("该收藏品不可交换")?;
         let trade = context["choice"]
             .as_str().and_then(Trade::from_choice).or_internal("收藏品交换选项缺失")?;
         let variant = match id {
@@ -136,14 +123,14 @@ pub(in crate::rlv2) fn resolve(
         let (scene, accept) = trade.result(variant);
         let config = active_pool_config(&mut candidate, THEME)?;
         let pool = jiyuan_mechanics::relic_pool(&mut candidate, &detail, &current, false).into_iter()
-            .filter(|item| rarity(&detail, item).is_some()
+            .filter(|item| common::sacrifice_rarity(&detail, item, 9).is_some()
                 && relic_buffs(pkg, THEME, item).is_some())
             .collect::<Vec<_>>();
         let mut ids = if id == LOCK {
             vec![UPGRADED_LOCK.to_owned()]
         } else {
             let same_tier = pool.iter()
-                .filter(|item| rarity(&detail, item) == Some(tier))
+                .filter(|item| common::sacrifice_rarity(&detail, item, 9) == Some(tier))
                 .cloned().collect::<Vec<_>>();
             let count = if id == CUP { 2 } else { 1 };
             let random = seed(now, THEME, &format!("relic-exchange|{}|{instance}", event["index"]));
@@ -164,21 +151,7 @@ pub(in crate::rlv2) fn resolve(
             ids.extend(pick_pool_n(random, &pool, extra, config.as_ref(), PoolKind::ItemRelic));
         }
         jiyuan_mechanics::trade_hope(pkg, &current, &mut player, "gift_on_sacrifice");
-        let rewards = ids
-            .into_iter()
-            .map(|reward| json!({"id": reward, "type": "ITEM", "count": 1}))
-            .collect::<Vec<_>>();
-        let seq = next_event_index(&mut candidate)?;
-        player["pending"][0] = pending_event(
-            "SCENE",
-            seq,
-            json!({"scene": {
-                "id": scene,
-                "choices": {(accept.as_str()): 1},
-                "choiceAdditional": {(accept.as_str()): {"rewards": rewards}},
-                "independent": false,
-            }}),
-        );
+        player["pending"][0] = common::exchange_result(&mut candidate, &scene, &accept, ids)?;
         candidate.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
         crate::rlv2::settle::mark_traded_relic(&mut candidate, pkg, &current, id)?;
     }

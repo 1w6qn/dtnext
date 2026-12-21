@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::Archive;
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
@@ -148,24 +148,19 @@ pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
         .find(|id| content::edition_open(package, id, now, false))
 }
 
-pub fn stage_belongs(stage: &str) -> bool {
-    STAGES.belongs(stage)
-}
-
 pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
     content::car_constants(package)
         .and_then(|row| row.list("SpStageIds"))
         .is_some_and(|rows| content::strings(rows).any(|id| id == stage))
 }
 
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: "act20side_",
-    zone_prefixes: [RERUN, ORIGINAL],
-    retro: Archive::Activity(PERMANENT),
-    active_id,
+crate::activities::shared::sidestory::story_stages! {
+    "act20side_", [RERUN, ORIGINAL], Archive::Activity(PERMANENT);
+    active: active_id,
     entered: |_| true,
     allowed: |state, _, archived| !archived || retro_unlocked(state),
-};
+    favor: battle::FAVORED,
+}
 
 pub(crate) fn retro_unlocked(state: &mut PlayerState) -> bool {
     state

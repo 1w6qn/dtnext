@@ -20,7 +20,9 @@ use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::activities::shared::battle::{BattleSlot, Report};
+use crate::activities::shared::stages;
+use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 use content::{Activity, Actor, Content, Operation};
 
@@ -30,6 +32,7 @@ pub const MAIN_STAGE: &str = "main_01-10";
 pub(crate) const SHOP_ID: &str = "shop_act53side";
 const COIN_PATH: [&str; 4] = ["activity", ACTIVITY_TYPE, ACTIVITY_ID, "actCoin"];
 const ROOT: &str = "arkodc";
+const SLOT: BattleSlot<'static> = BattleSlot::new([ROOT, "pending"], [ROOT, "receipt"]);
 const FIRST_BATTLE: &str = "act53side_sp01";
 const SECOND_BATTLE: &str = "act53side_sp02";
 pub const GUIDE_STORY_ID: &str = "activities/act53side/ark_odc_act53side_guide";
@@ -349,36 +352,10 @@ pub fn start_battle(
         started_at: now,
         origins,
     };
-    let mut entry = state.dungeon_stage_entry_with_defaults(stage_id)?;
-    let starts = entry.get(DungeonStageField::StartTimes);
-    entry.set(DungeonStageField::StartTimes, starts.saturating_add(1));
-    state.put_dungeon_stage_entry(entry)?;
-    save_battle(state, "pending", &battle)?;
+    stages::record_start(state, stage_id)?;
+    SLOT.start(state, &battle)?;
     ext_set_i64(state, &[ROOT, "sequence"], sequence)?;
     Ok(id)
-}
-
-fn save_battle(state: &mut PlayerState, key: &str, battle: &Battle) -> RuleResult {
-    let value = serde_json::to_value(battle)?;
-    ext_set(state, &[ROOT, key], value)?;
-    Ok(())
-}
-
-fn read_battle(state: &mut PlayerState, key: &str) -> RuleResult<Option<Battle>> {
-    ext_get(state, &[ROOT, key])
-        .map(|value| {
-            serde_json::from_value(value).map_err(RuleError::from)
-        })
-        .transpose()
-}
-
-fn matching_report(battle: &Battle, data: &str) -> Option<Value> {
-    let report = dtnext_rules_core::report::decrypt_battle_data(data, battle.login_time).ok()?;
-    let matches = report.field_str("battleId") == Some(battle.id.as_str())
-        && report
-            .get("stageId")
-            .is_none_or(|id| id.as_str() == Some(battle.stage_id.as_str()));
-    matches.then_some(report)
 }
 
 fn battle_origin<'a>(battle: &'a Battle, actor: &str, operation: &str) -> Option<&'a BattleOrigin> {
@@ -402,16 +379,16 @@ pub fn finish_battle(
     {
         return Err(RuleError::bad_request("旅行小记战报校验失败"));
     }
-    let Some((battle, report)) = read_battle(state, "pending")?
-        .and_then(|battle| matching_report(&battle, data).map(|report| (battle, report)))
-    else {
-        if read_battle(state, "receipt")?.is_some_and(|battle| {
-            battle_origin(&battle, actor_id, operation_id).is_some()
-                && matching_report(&battle, data).is_some()
-        }) {
-            return Ok(());
-        }
-        return Err(RuleError::bad_request("旅行小记战报与待结算对局不匹配"));
+    let (battle, report) = match SLOT.resolve(
+        state,
+        |b: &Battle| dtnext_rules_core::report::match_stage_report(data, b.login_time, &b.id, &b.stage_id),
+        |battle| {
+            battle_origin(&battle, actor_id, operation_id)?;
+            Some((battle, ()))
+        },
+    )? {
+        Report::Pending(battle, report) => (battle, report),
+        Report::Retry(result) => return result.or_bad_request("旅行小记战报与待结算对局不匹配"),
     };
     let activity = Activity::load(package, &battle.group_id)
         .filter(|activity| activity.topic_id == battle.topic_id).or_internal("旅行小记战斗内容不可用")?;
@@ -427,14 +404,7 @@ pub fn finish_battle(
     });
     if !aborted {
         initialize_topic(state, &activity)?;
-        let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id)?;
-        let previous = entry.get(DungeonStageField::State);
-        entry.set(DungeonStageField::State, previous.max(rank));
-        if rank >= 2 {
-            let clears = entry.get(DungeonStageField::CompleteTimes);
-            entry.set(DungeonStageField::CompleteTimes, clears.saturating_add(1));
-        }
-        state.put_dungeon_stage_entry(entry)?;
+        stages::record_result(state, &battle.stage_id, rank)?;
         if let Some(effect) = story::battle_effect(&origin.actor_id, rank) {
             let (key, before, after) = effect;
             if variable(state, &battle.topic_id, key) == before {
@@ -443,7 +413,6 @@ pub fn finish_battle(
             }
         }
     }
-    save_battle(state, "receipt", &battle)?;
-    ext_remove(state, &[ROOT, "pending"])?;
+    SLOT.settle(state, battle)?;
     Ok(())
 }

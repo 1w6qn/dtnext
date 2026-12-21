@@ -15,7 +15,7 @@ fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
         .filter(|&t| t > 0)
 }
 
-fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
+pub(super) fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
     let start = pkg.rogue_topic(theme)?.i64("StartTime")?;
     if now < start || stored_at(pkg, theme).is_some_and(|end| now >= end) {
         return None;
@@ -335,20 +335,11 @@ fn practitioner_task<'a>(char_id: &'a str, tmpl_id: Option<&'a str>) -> (&'stati
     }
 }
 
-pub(crate) fn settle_practitioner(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    start: i64,
-    theme: &str,
-    id: &str,
-    outer: &mut Value,
-    points: i64,
-    cap: i64,
-) -> RuleResult<Option<Value>> {
-    let detail = some_or!(detail(pkg, theme), return Ok(None));
-    let row = some_or!(month_squad(&detail, id), return Ok(None));
-    let char_id = some_or!(monthly_character(pkg, &detail, theme, id, start), return Ok(None));
+pub(super) fn practitioner_progress(
+    state: &mut PlayerState, pkg: &Package, detail: &Record<'_>, row: &Record<'_>,
+    start: i64, theme: &str, id: &str, outer: &mut Value,
+) -> Option<(i64, i64)> {
+    let char_id = monthly_character(pkg, detail, theme, id, start)?;
     let tmpl_id = row.list("TeamChars").and_then(|chars| chars.table(0)).and_then(|character| character.str("TeamTmplId"));
     let (kind, target_id) = practitioner_task(char_id, tmpl_id);
     let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };
@@ -360,43 +351,9 @@ pub(crate) fn settle_practitioner(
         outer["monthTeam"] = json!({"reward":{},"mission":{}});
     }
     let team = &mut outer["monthTeam"];
-    let before = team["reward"][id].as_i64() == Some(1);
-    let progress = team["mission"][id][0].i64_or_zero()
-        .saturating_add(delta)
-        .min(target);
-    let progress = if theme == RL04 {
-        progress.max(team["mission"][id][0].i64_or_zero())
-    } else {
-        progress
-    };
-    let complete = before || progress >= target;
-    let mut items = Vec::new();
-    let mut to = points;
-    if !before && complete {
-        let rewards = row
-            .list("Items")
-            .map(|list| RewardBundle::from_list(pkg, list))
-            .unwrap_or_default();
-        (pkg.services.grant)(state, pkg, now, &rewards)?;
-        items = rewards
-            .iter()
-            .map(|r| json!({"id":r.id,"count":r.count,"type":r.item_type}))
-            .collect();
-        team["reward"][id] = json!(1);
-        if update_id(pkg, &detail, theme, now).is_some() && row.i64("EndTime").is_some_and(|end| now < end)
-        {
-            to = points
-                .saturating_add(row.i64_or_zero("TokenRewardNum"))
-                .min(cap)
-                .max(points);
-        }
-    }
-    let process = if matches!(theme, RL04 | JIYUAN) { json!([progress, target]) } else { json!([progress]) };
-    team["mission"][id] = process.clone();
-    Ok(Some(json!({
-        "bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-        "mission":{"before":before,"complete":complete,"process":process},
-    })))
+    let previous = team["mission"][id][0].i64_or_zero();
+    let progress = previous.saturating_add(delta).min(target);
+    Some((if theme == RL04 { progress.max(previous) } else { progress }, target))
 }
 
 pub(super) fn visit_node(state: &mut PlayerState, pkg: &Package, kind: i64) {

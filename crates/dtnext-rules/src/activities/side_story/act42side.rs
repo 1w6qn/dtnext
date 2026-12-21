@@ -36,9 +36,7 @@ pub struct Outcome {
     pub push: Vec<Value>,
 }
 
-pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act42side_")
-}
+pub use economy::stage_belongs;
 
 fn task_state(state: &mut PlayerState, id: &str, task: &str) -> i64 {
     state

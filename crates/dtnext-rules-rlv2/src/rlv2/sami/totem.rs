@@ -538,7 +538,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     }
     let mut player = current["player"].clone();
     for item in rewards {
-        grant_reward_item(state, pkg, THEME, detail, &mut player, current, &item, now)?;
+        RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &item)?;
     }
     current["player"] = player;
     Ok(true)

@@ -35,6 +35,33 @@ pub(crate) mod resume;
 use schedule::Shift;
 use schedule::VisitSchedule;
 
+#[derive(Default)]
+struct Incumbent {
+    best: Option<Node>,
+    leaves: usize,
+    feasible: usize,
+}
+
+impl Incumbent {
+    fn consider(&mut self, model: &Model<'_>, child: Node) {
+        self.leaves += 1;
+        if model
+            .targets(&child)
+            .iter()
+            .all(|(_, goal, got)| got >= goal)
+        {
+            self.feasible += 1;
+            if self
+                .best
+                .as_ref()
+                .is_none_or(|old| model.rank(&child, true) > model.rank(old, true))
+            {
+                self.best = Some(child);
+            }
+        }
+    }
+}
+
 const GOLD_BAR: &str = "3003";
 const LMD: &str = "4001";
 const LOW_MOOD: f64 = rules::FULL_AP as f64 / 3.0;

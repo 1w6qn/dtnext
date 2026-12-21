@@ -3,7 +3,7 @@ use crate::execution::PlayerTask;
 use super::runtime::run_shard;
 use super::storage::PreparedStore;
 use super::*;
-use dtnext_ops::control::{PartitionRead, PlayerList, PlayerMeta, SaveImport, SaveImportMode, ShardStat};
+pub use crate::control::ControlRequest;
 use tokio::sync::mpsc;
 
 mod layout;
@@ -78,111 +78,6 @@ impl ShardHandle {
         })?;
         response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
-}
-
-/// 管理线程通过独立的有界队列交给所属分片执行，不持有玩家状态。
-pub enum ControlRequest {
-    Stats {
-        reply: oneshot::Sender<ControlResult<ShardStat>>,
-    },
-    /// 列出当前驻留内存的玩家 uid；不会为了列表去物化新玩家。
-    ListPlayers {
-        prefix: String,
-        limit: usize,
-        reply: oneshot::Sender<PlayerList>,
-    },
-    PlayerMeta {
-        uid: String,
-        reply: oneshot::Sender<ControlResult<Option<PlayerMeta>>>,
-    },
-    ReadPartition {
-        uid: String,
-        key: String,
-        /// Only supplied for business-time player projections by the authenticated read handler.
-        now: Option<i64>,
-        trace: Option<(String, std::time::Instant)>,
-        reply: oneshot::Sender<ControlResult<PartitionRead>>,
-    },
-    StrongholdAdmin {
-        now: i64,
-        command: dtnext_ops::stronghold::Command,
-        reply: oneshot::Sender<dtnext_ops::stronghold::Result>,
-    },
-    StrongholdSave {
-        uid: String,
-        now: i64,
-        phase_now: i64,
-        edit: Option<dtnext_ops::stronghold::SaveEdit>,
-        request_id: String,
-        reply: oneshot::Sender<dtnext_ops::stronghold::SaveResult>,
-    },
-    OperatorGold {
-        uid: String,
-        edit: dtnext_ops::gold::GoldEdit,
-        request_id: String,
-        reply: oneshot::Sender<dtnext_ops::gold::GoldResult>,
-    },
-    ReadReplay {
-        uid: String,
-        stage_id: String,
-        reply: oneshot::Sender<ControlResult<Option<String>>>,
-    },
-    EditSquad {
-        uid: String,
-        now: i64,
-        squad_id: i64,
-        edit: dtnext_ops::squad::EditSquad,
-        reply: oneshot::Sender<dtnext_ops::squad::EditResult>,
-    },
-    EarnedProgress {
-        uid: String,
-        now: i64,
-        input: Option<dtnext_ops::earned_progress::Claim>,
-        reply: oneshot::Sender<dtnext_ops::earned_progress::Result>,
-    },
-    EditBuildingRoom {
-        uid: String,
-        now: i64,
-        edit: dtnext_ops::building_room::EditRoom,
-        reply: oneshot::Sender<dtnext_ops::building_room::EditResult>,
-    },
-    BuildingFastForward {
-        uid: String,
-        now: i64,
-        edit: dtnext_ops::building::FastForward,
-        reply: oneshot::Sender<dtnext_ops::building::FastForwardResult>,
-    },
-    OperatorBackup {
-        uid: String,
-        now: i64,
-        operation: dtnext_ops::backup::BackupOperation,
-        request_id: String,
-        reply: oneshot::Sender<dtnext_ops::backup::BackupResult>,
-    },
-    OperatorMail {
-        uid: String,
-        now: i64,
-        operation: dtnext_ops::mail::MailOperation,
-        request_id: String,
-        reply: oneshot::Sender<dtnext_ops::mail::MailResult>,
-    },
-    ImportSave {
-        uid: String,
-        body: Bytes,
-        mode: SaveImportMode,
-        reply: oneshot::Sender<std::result::Result<SaveImport, SaveImportError>>,
-    },
-    PreparePlayerTemplate {
-        uid: String,
-        template: dtnext_rules::SaveTemplate,
-        now: i64,
-        reply: oneshot::Sender<anyhow::Result<bool>>,
-    },
-    ClaimEarnedRecordRestoration {
-        uid: String,
-        now: i64,
-        reply: oneshot::Sender<anyhow::Result<usize>>,
-    },
 }
 
 pub type ControlResult<T> = std::result::Result<T, ControlError>;

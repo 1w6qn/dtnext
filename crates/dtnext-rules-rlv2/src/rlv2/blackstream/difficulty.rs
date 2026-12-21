@@ -3,6 +3,7 @@
 use crate::rlv2::content::RogueTables;
 use super::super::add_property_i64;
 use dtnext_rules_core::prelude::*;
+use crate::rlv2::runes::Runes;
 
 const THEME: &str = "rogue_6";
 const DOG: &str = "enemy_2137_shsdgo";
@@ -292,23 +293,6 @@ pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Valu
     }
 }
 
-fn rune(key: &str, numbers: &[(&str, f64)], texts: &[(&str, &str)]) -> Value {
-    let blackboard: Vec<_> = texts
-        .iter()
-        .map(|(key, text)| json!({"key":key,"value":0,"valueStr":text}))
-        .chain(
-            numbers
-                .iter()
-                .map(|(key, value)| json!({"key":key,"value":value,"valueStr":null})),
-        )
-        .collect();
-    json!({"key":key,"blackboard":blackboard})
-}
-
-fn global(prefab: &str, selector: (&str, &str), numbers: &[(&str, f64)]) -> Value {
-    rune("global_buff_normal", numbers, &[("key", prefab), selector])
-}
-
 pub(in crate::rlv2) fn battle_runes(
     state: &mut PlayerState,
     pkg: &Package,
@@ -316,7 +300,7 @@ pub(in crate::rlv2) fn battle_runes(
     zone: i64,
 ) -> Vec<Value> {
     let effects = DifficultyEffects::for_run(pkg, current);
-    let mut runes = Vec::new();
+    let mut runes = Runes::new(THEME);
     // r450683：含第一层、排除黑潭。特殊区域继承父层的倍率但不多叠一层。
     let parent = if (1000..=1005).contains(&zone) {
         zone
@@ -329,8 +313,8 @@ pub(in crate::rlv2) fn battle_runes(
     let floor_scale = (1.0 + effects.floor_scale_pct as f64 / 100.0).powi(depth);
     if let Some((atk, hp)) = effects.low_grade_factors {
         let selector = ("selector.profession", "none");
-        runes.push(global("enemy_atk_down", selector, &[("atk", atk)]));
-        runes.push(global("enemy_max_hp_down", selector, &[("max_hp", hp)]));
+        runes.targeted("enemy_atk_down", &[("atk", atk)], &[selector]);
+        runes.targeted("enemy_max_hp_down", &[("max_hp", hp)], &[selector]);
     } else {
         let hp = floor_scale * (1.0 + effects.enemy_hp_pct as f64 / 100.0);
         for role in ["NORMAL", "ELITE", "BOSS"] {
@@ -342,46 +326,30 @@ pub(in crate::rlv2) fn battle_runes(
             };
             let atk = floor_scale * role_atk;
             if atk != 1.0 {
-                runes.push(global("enemy_atk_down", selector, &[("atk", atk)]));
+                runes.targeted("enemy_atk_down", &[("atk", atk)], &[selector]);
             }
             if hp != 1.0 {
-                runes.push(global("enemy_max_hp_down", selector, &[("max_hp", hp)]));
+                runes.targeted("enemy_max_hp_down", &[("max_hp", hp)], &[selector]);
             }
         }
     }
     if effects.deployment_delta != 0 {
-        runes.push(rune(
-            "level_char_limit_add",
-            &[("value", effects.deployment_delta as f64)],
-            &[],
-        ));
+        runes.attr("level_char_limit_add", &[("value", effects.deployment_delta as f64)]);
     }
     if effects.boss_resist_pct != 0 {
-        runes.push(global(
+        runes.targeted(
             "enemy_damage_resistance[inf]",
-            ("selector.enemy_level_type", "BOSS"),
             &[("damage_resistance", effects.boss_resist_pct as f64 / 100.0)],
-        ));
+            &[("selector.enemy_level_type", "BOSS")],
+        );
     }
     if effects.chimera_buff {
-        runes.push(global(
-            "enemy_def_down",
-            ("selector.enemy", CHIMERA),
-            &[("def", 1.5)],
-        ));
-        runes.push(global(
-            "rogue_6_level_13",
-            ("selector.enemy", CHIMERA),
-            &[("ep_damage_ratio", 0.1)],
-        ));
+        runes.targeted("enemy_def_down", &[("def", 1.5)], &[("selector.enemy", CHIMERA)]);
+        runes.targeted("rogue_6_level_13", &[("ep_damage_ratio", 0.1)], &[("selector.enemy", CHIMERA)]);
     }
     if effects.orb_buff {
-        runes.push(global(
-            "enemy_max_hp_down",
-            ("selector.enemy", ORB),
-            &[("max_hp", 2.0)],
-        ));
-        runes.push(rune(
+        runes.targeted("enemy_max_hp_down", &[("max_hp", 2.0)], &[("selector.enemy", ORB)]);
+        runes.emit(
             "enemy_talent_blackboard_assign",
             &[("value", 100.0)],
             &[
@@ -389,28 +357,20 @@ pub(in crate::rlv2) fn battle_runes(
                 ("key", "value_damage"),
                 ("selector.enemy", ORB),
             ],
-        ));
+        );
     }
     if effects.dog_exit_cost > 0 {
-        runes.push(global(DOG_EXIT_EVENT, ("selector.enemy", DOG), &[]));
+        runes.targeted(DOG_EXIT_EVENT, &[], &[("selector.enemy", DOG)]);
     }
     if effects.dog_heal {
-        runes.push(global(
-            "enemy_max_hp_down",
-            ("selector.enemy", DOG),
-            &[("max_hp", 1.5)],
-        ));
-        runes.push(global(
-            "rogue_6_level_15",
-            ("selector.enemy", DOG),
-            &[("hp_ratio", 0.01)],
-        ));
+        runes.targeted("enemy_max_hp_down", &[("max_hp", 1.5)], &[("selector.enemy", DOG)]);
+        runes.targeted("rogue_6_level_15", &[("hp_ratio", 0.01)], &[("selector.enemy", DOG)]);
     }
     for id in current["inventory"]["relic"].object_values()
         .filter_map(|slot| slot["id"].as_str())
         .filter_map(|id| relic_variant(pkg, current, id))
     {
-        runes.extend(
+        runes.entries.extend(
             super::super::relic_buffs(pkg, THEME, id)
                 .unwrap_or_default()
                 .into_iter()
@@ -420,13 +380,8 @@ pub(in crate::rlv2) fn battle_runes(
                         "char_attribute_add" | "char_attribute_mul" | "level_char_limit_add"
                     )
                 })
-                .map(|buff| {
-                    let blackboard = buff.entries.into_iter().map(|(key, value, text)| {
-                        json!({"key":key,"value":value.unwrap_or_default(),"valueStr":text})
-                    }).collect::<Vec<_>>();
-                    json!({"key":buff.key,"blackboard":blackboard})
-                }),
+                .map(super::super::RelicBuff::into_rune),
         );
     }
-    runes
+    runes.entries
 }

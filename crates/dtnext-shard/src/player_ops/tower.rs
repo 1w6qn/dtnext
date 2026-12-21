@@ -2,44 +2,61 @@ use crate::*;
 use persist::OP_TOWER;
 use serde_json::{to_vec, Value};
 
+macro_rules! tower_rules {
+    (|$worker:ident, $uid:ident, $player:ident, $now:ident| $(
+        $name:ident $fields:tt $([let $value:ident = $expr:expr])?
+        run $result:tt = $rule:ident($($arg:expr),*) log($($fields_log:tt)+) => $reply:expr;
+    )+) => {
+        player_operation! { |$worker, $uid, $now|
+            $($name $fields [Ordinary] => {
+                $(let $value = $expr;)?
+                $worker.commit_tower_request($uid, $now, |$player, package| {
+                    let $result = dtnext_rules::$rule(&mut $player.player, package $(, $arg)*)?;
+                    operation_info!("tower", $($fields_log)+);
+                    $reply
+                })
+            })+
+        }
+    };
+}
+
+tower_rules! { |worker, uid, player, now|
+    TowerCreateGame { tower: String, is_hard: bool }
+        run applied = create_game(&tower, is_hard, now)
+        log(tower, is_hard, applied, "towerCreateGame") => Ok(player.tower_reply(applied));
+    TowerInitGodCard { god_card_id: String }
+        run _ = init_god_card(&god_card_id, now)
+        log(god_card_id, "towerInitGodCard") => Ok(player.tower_reply(true));
+    TowerInitGame { strategy: String, tactical: Value }
+        run _ = init_game(&strategy, &tactical, now)
+        log(strategy, "towerInitGame") => Ok(player.tower_reply(true));
+    TowerInitCard { slots: Value, assist: Value, resolved_assists: Vec<Value> }
+        [let slots = tower_slots(&slots)?]
+        run applied = init_card(&slots, &assist, &resolved_assists, now)
+        log(slots = slots.len(), assist = resolved_assists.len(), applied, "towerInitCard")
+        => Ok(player.tower_reply(applied));
+    TowerRecruit { group_id: String, char_id: String, give_up: bool }
+        [let seed = worker.tower_seed_for(uid, now, "recruit")]
+        run _ = recruit(&group_id, &char_id, give_up, now, seed)
+        log(group_id, char_id, give_up, "towerRecruit") => Ok(player.tower_reply(true));
+    TowerChooseSubGodCard { sub_god_card_id: String }
+        run _ = choose_sub_god_card(&sub_god_card_id, now)
+        log(sub_god_card_id, "towerChooseSubGodCard") => Ok(player.tower_reply(true));
+    TowerSettleGame {}
+        run outcome = settle_game(now)
+        log(cleared_layers = outcome.cleared_layers, granted = outcome.granted.len(), "towerSettleGame")
+        => Ok(player.delta_reply(|delta| response::tower_settle_game_body(now, delta, None)));
+    TowerLayerReward { tower: Option<String>, layers: Value }
+        run items = layer_reward(tower.as_deref(), Some(&layers), now)
+        log(layers = ?layers.as_array().map(Vec::len), items = items.len(), "towerLayerReward")
+        => player.json_delta_reply(&items, |items, delta| response::tower_layer_reward_body(items, delta, None));
+    TowerSeasonMissionAward { mission_ids: Vec<String> }
+        run items = season_mission_award(&mission_ids, now)
+        log(mission_ids = mission_ids.len(), items = items.len(), "towerSeasonMissionAward")
+        => player.json_delta_reply(&items, |items, delta| response::tower_season_missons_award_body(items, delta, None));
+}
+
 player_operation! { |worker, uid, now|
-    TowerCreateGame { tower: String, is_hard: bool } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            let applied = dtnext_rules::create_game(&mut player.player, package, &tower, is_hard, now)?;
-            operation_info!("tower", tower, is_hard, applied, "towerCreateGame");
-            Ok(player.tower_reply(applied))
-        })
-    }
-    TowerInitGodCard { god_card_id: String } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::init_god_card(&mut player.player, package, &god_card_id, now)?;
-            operation_info!("tower", god_card_id, "towerInitGodCard");
-            Ok(player.tower_reply(true))
-        })
-    }
-    TowerInitGame { strategy: String, tactical: serde_json::Value } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::init_game(&mut player.player, package, &strategy, &tactical, now)?;
-            operation_info!("tower", strategy, "towerInitGame");
-            Ok(player.tower_reply(true))
-        })
-    }
-    TowerInitCard {
-        slots: serde_json::Value,
-        assist: serde_json::Value,
-        resolved_assists: Vec<serde_json::Value>,
-    } [Ordinary] => {
-        let slots = tower_slots(&slots)?;
-        worker.commit_tower_request(uid, now, |player, package| {
-            let applied = dtnext_rules::init_card(
-                &mut player.player, package, &slots, &assist, &resolved_assists, now,
-            )?;
-            operation_info!("tower",
-                slots = slots.len(), assist = resolved_assists.len(), applied, "towerInitCard",
-            );
-            Ok(player.tower_reply(applied))
-        })
-    }
     TowerBattleStart { stage_id: String } [Ordinary] => {
         let seed = worker.tower_seed_for(uid, now, "battleStart");
         let battle_id = training_battle_id(now, &format!("{uid}:tower:{seed}"));
@@ -71,54 +88,6 @@ player_operation! { |worker, uid, now|
                 player.take_delta_part().as_bytes(),
                 None,
             )))
-        })
-    }
-    TowerRecruit { group_id: String, char_id: String, give_up: bool } [Ordinary] => {
-        let seed = worker.tower_seed_for(uid, now, "recruit");
-        worker.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::recruit(&mut player.player, package, &group_id, &char_id, give_up, now, seed)?;
-            operation_info!("tower", group_id, char_id, give_up, "towerRecruit");
-            Ok(player.tower_reply(true))
-        })
-    }
-    TowerChooseSubGodCard { sub_god_card_id: String } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            dtnext_rules::choose_sub_god_card(&mut player.player, package, &sub_god_card_id, now)?;
-            operation_info!("tower", sub_god_card_id, "towerChooseSubGodCard");
-            Ok(player.tower_reply(true))
-        })
-    }
-    TowerSettleGame {} [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            let outcome = dtnext_rules::settle_game(&mut player.player, package, now)?;
-            operation_info!("tower",
-                cleared_layers = outcome.cleared_layers,
-                granted = outcome.granted.len(),
-                "towerSettleGame"
-            );
-            Ok(ShardReply::plain(response::tower_settle_game_body(now, player.take_delta_part().as_bytes(), None)))
-        })
-    }
-    TowerLayerReward { tower: Option<String>, layers: serde_json::Value } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            let items = dtnext_rules::layer_reward(&mut player.player, package, tower.as_deref(), Some(&layers), now)?;
-            operation_info!("tower",
-                layers = ?layers.as_array().map(Vec::len), items = items.len(), "towerLayerReward",
-            );
-            player.json_delta_reply(&items, |items, delta| {
-                response::tower_layer_reward_body(items, delta, None)
-            })
-        })
-    }
-    TowerSeasonMissionAward { mission_ids: Vec<String> } [Ordinary] => {
-        worker.commit_tower_request(uid, now, |player, package| {
-            let items = dtnext_rules::season_mission_award(&mut player.player, package, &mission_ids, now)?;
-            operation_info!("tower",
-                mission_ids = mission_ids.len(), items = items.len(), "towerSeasonMissionAward",
-            );
-            player.json_delta_reply(&items, |items, delta| {
-                response::tower_season_missons_award_body(items, delta, None)
-            })
         })
     }
     TowerSweepGame {

@@ -44,116 +44,25 @@ fn evaluation_bound(shifts: &[Shift], width: usize) -> Result<usize> {
     Ok(bound)
 }
 
+fn supported(options: &Options) -> bool {
+    options.max_drones == 0 && !options.drain_natural_drones
+        && options.orundum.is_none() && options.end_gold_reserve.is_none()
+}
+
 pub(super) fn tree(model: &Model<'_>, initial: Node, shifts: &[Shift]) -> Result<Optimum> {
     let options = model.options;
-    // 不加速时原班表已包含在每轮的空操作中。搓玉和额外库存下限有另一组交单分支。
-    ensure!(
-        options.max_drones == 0
-            && !options.drain_natural_drones
-            && options.orundum.is_none()
-            && options.end_gold_reserve.is_none(),
-        "tree check requires no drones, orundum or end_gold_reserve"
-    );
+    ensure!(supported(options), "tree check requires no drones, orundum or end_gold_reserve");
     let width = options.branches
         + model.pairing_budget()
         + options.refine_rounds * (2 * options.branches).min(96);
-    let bound = evaluation_bound(shifts, width)?;
-    let mut tree = Tree {
-        last_visit: shifts.iter().rev().find(|s| s.visit_at_end).map(|s| s.end),
-        evaluated: 0,
-        leaves: 0,
-        feasible: 0,
-        optimum: None,
-    };
     let opening = initial.state.fork();
-    tree.visit(model, initial, shifts)?;
-    let best = tree
-        .optimum
-        .ok_or_else(|| anyhow::anyhow!("no feasible plan in candidate tree"))?;
-    let replay = model.verify(&opening, &best, true)?;
-    let objective = model.rank(&best, true).0;
-    let report = json!({
-        "scope": "generated_candidate_tree",
-        "exhaustiveStaffing": false,
-        "evaluated": tree.evaluated,
-        "evaluationUpperBound": bound,
-        "leaves": tree.leaves,
-        "feasibleLeaves": tree.feasible,
-        "objective": objective,
-        "lmd": best.lmd,
-        "exp": best.exp,
-        "replay": replay,
-    });
-    Ok(Optimum {
-        objective,
-        report,
-        best,
-    })
-}
-
-struct Tree {
-    last_visit: Option<i64>,
-    evaluated: usize,
-    leaves: usize,
-    feasible: usize,
-    optimum: Option<Node>,
-}
-
-impl Tree {
-    fn visit(&mut self, model: &Model<'_>, mut parent: Node, shifts: &[Shift]) -> Result<()> {
-        let Some((&shift, rest)) = shifts.split_first() else {
-            self.leaves += 1;
-            if model
-                .targets(&parent)
-                .iter()
-                .all(|(_, goal, got)| got >= goal)
-            {
-                self.feasible += 1;
-                if self
-                    .optimum
-                    .as_ref()
-                    .is_none_or(|old| model.rank(&parent, true) > model.rank(old, true))
-                {
-                    self.optimum = Some(parent);
-                }
-            }
-            return Ok(());
-        };
-        if !shift.can_plan() {
-            self.evaluated += 1;
-            if let Some(child) = model.evaluate(&parent, &[], shift, 0, true, None)? {
-                self.visit(model, child, rest)?;
-            }
-            return Ok(());
-        }
-        let terminal = rest.is_empty() || self.last_visit == Some(shift.end);
-        let mut count = 0;
-        let mut result = Ok(());
-        model.search_shift(
-            &mut parent,
-            shift,
-            &mut count,
-            None,
-            terminal,
-            |child, _| {
-                if result.is_ok() {
-                    result = self.visit(model, child, rest);
-                }
-            },
-        )?;
-        self.evaluated += count;
-        result
-    }
+    let last_visit = shifts.iter().rev().find(|s| s.visit_at_end).map(|s| s.end);
+    Reference::Tree { last_visit }.run(model, initial, &opening, shifts, width)
 }
 
 pub(super) fn enumerate(model: &Model<'_>, initial: Node, shifts: &[Shift]) -> Result<Optimum> {
-    let options = model.options;
     ensure!(
-        options.refine_rounds == 0
-            && options.max_drones == 0
-            && !options.drain_natural_drones
-            && options.orundum.is_none()
-            && options.end_gold_reserve.is_none(),
+        model.options.refine_rounds == 0 && supported(model.options),
         "reference requires refine_rounds=0, no drones, no orundum and no end_gold_reserve"
     );
     let mut opening = initial.state.fork();
@@ -184,45 +93,18 @@ pub(super) fn enumerate(model: &Model<'_>, initial: Node, shifts: &[Shift]) -> R
     let width = rooms.iter().fold(staff.layouts.len(), |n, room| {
         n.saturating_mul(1 + room.production.options.len())
     });
-    let bound = evaluation_bound(shifts, width)?;
-
-    let mut reference = Reference {
-        rooms,
-        staff,
-        evaluated: 0,
-        optimum: None,
-    };
-    reference.visit(model, initial, shifts)?;
-    let optimum = reference
-        .optimum
-        .ok_or_else(|| anyhow::anyhow!("no feasible reference plan"))?;
-    let replay = model.verify(&opening, &optimum, true)?;
-    let exact = model.rank(&optimum, true);
-    let report = json!({
-        "scope": "ordered seats in unlocked rooms, canonical slot order, O_GOLD, explicit manufacturing policies, no drones or orundum, no end_gold_reserve",
-        "staffRooms": reference.staff.rooms.iter().map(|room| &room.id).collect::<Vec<_>>(),
-        "eligibleStaff": reference.staff.eligible,
-        "staffLayouts": reference.staff.layouts.len(),
-        "autoRooms": reference.rooms.len(),
-        "evaluated": reference.evaluated,
-        "evaluationUpperBound": bound,
-        "objective": exact.0,
-        "lmd": optimum.lmd,
-        "exp": optimum.exp,
-        "replay": replay,
-    });
-    Ok(Optimum {
-        objective: exact.0,
-        report,
-        best: optimum,
-    })
+    Reference::Seats { rooms, staff }.run(model, initial, &opening, shifts, width)
 }
 
-struct Reference<'a> {
-    rooms: Vec<&'a Room>,
-    staff: Staffing<'a>,
+enum Reference<'a> {
+    Tree { last_visit: Option<i64> },
+    Seats { rooms: Vec<&'a Room>, staff: Staffing<'a> },
+}
+
+#[derive(Default)]
+struct Visits {
     evaluated: usize,
-    optimum: Option<Node>,
+    incumbent: Incumbent,
 }
 
 pub(super) fn eligible_staff(rooms: &[&Room], state: &mut PlayerState) -> Result<BTreeSet<i64>> {
@@ -325,59 +207,98 @@ impl<'a> Staffing<'a> {
 }
 
 impl Reference<'_> {
-    fn visit(&mut self, model: &Model<'_>, mut node: Node, shifts: &[Shift]) -> Result<()> {
+    fn run(
+        self, model: &Model<'_>, initial: Node, opening: &PlayerState, shifts: &[Shift], width: usize,
+    ) -> Result<Optimum> {
+        let bound = evaluation_bound(shifts, width)?;
+        let mut visits = Visits::default();
+        self.visit(model, initial, shifts, &mut visits)?;
+        let Incumbent { best, leaves, feasible } = visits.incumbent;
+        let best = best.ok_or_else(|| match &self {
+            Self::Tree { .. } => anyhow::anyhow!("no feasible plan in candidate tree"),
+            Self::Seats { .. } => anyhow::anyhow!("no feasible reference plan"),
+        })?;
+        let replay = model.verify(opening, &best, true)?;
+        let objective = model.rank(&best, true).0;
+        let mut report = match self {
+            Self::Tree { .. } => json!({
+                "scope": "generated_candidate_tree", "exhaustiveStaffing": false,
+                "evaluated": visits.evaluated, "evaluationUpperBound": bound,
+                "leaves": leaves, "feasibleLeaves": feasible,
+            }),
+            Self::Seats { rooms, staff } => json!({
+                "scope": "ordered seats in unlocked rooms, canonical slot order, O_GOLD, explicit manufacturing policies, no drones or orundum, no end_gold_reserve",
+                "staffRooms": staff.rooms.iter().map(|room| &room.id).collect::<Vec<_>>(),
+                "eligibleStaff": staff.eligible,
+                "staffLayouts": staff.layouts.len(),
+                "autoRooms": rooms.len(),
+                "evaluated": visits.evaluated, "evaluationUpperBound": bound,
+            }),
+        };
+        report["objective"] = json!(objective);
+        report["lmd"] = json!(best.lmd);
+        report["exp"] = json!(best.exp);
+        report["replay"] = json!(replay);
+        Ok(Optimum { objective, report, best })
+    }
+
+    fn visit(&self, model: &Model<'_>, mut node: Node, shifts: &[Shift], visits: &mut Visits) -> Result<()> {
         let Some((&shift, rest)) = shifts.split_first() else {
-            if model
-                .targets(&node)
-                .iter()
-                .all(|(_, target, got)| got >= target)
-                && self
-                    .optimum
-                    .as_ref()
-                    .is_none_or(|old| model.rank(&node, true) > model.rank(old, true))
-            {
-                self.optimum = Some(node);
-            }
+            visits.incumbent.consider(model, node);
             return Ok(());
         };
-        let mut plans = vec![Vec::new()];
-        if shift.can_plan() {
-            for room in &self.rooms {
-                let active =
-                    node.state
-                        .get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "state"])
-                        == Some(1);
-                let current = current_formula(&mut node.state, &room.id);
-                let previous = plans.len();
-                for recipe in &room.production.options {
-                    if active && current.as_ref() == Some(recipe) {
-                        continue;
+        if !shift.can_plan() {
+            visits.evaluated += 1;
+            if let Some(child) = model.evaluate(&node, &[], shift, 0, true, None)? {
+                self.visit(model, child, rest, visits)?;
+            }
+            return Ok(());
+        }
+        match self {
+            Self::Tree { last_visit } => {
+                let terminal = rest.is_empty() || *last_visit == Some(shift.end);
+                let mut count = 0;
+                let mut result = Ok(());
+                model.search_shift(&mut node, shift, &mut count, None, terminal, |child, _| {
+                    if result.is_ok() {
+                        result = self.visit(model, child, rest, visits);
                     }
-                    for i in 0..previous {
-                        let mut plan = plans[i].clone();
-                        plan.push(Action::Formula(room.id.clone(), recipe.clone(), None));
-                        plans.push(plan);
+                })?;
+                visits.evaluated += count;
+                result
+            }
+            Self::Seats { rooms, staff } => {
+                let mut plans = vec![Vec::new()];
+                for room in rooms {
+                    let active = node.state.get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "state"]) == Some(1);
+                    let current = current_formula(&mut node.state, &room.id);
+                    let previous = plans.len();
+                    for recipe in &room.production.options {
+                        if active && current.as_ref() == Some(recipe) {
+                            continue;
+                        }
+                        for i in 0..previous {
+                            let mut plan = plans[i].clone();
+                            plan.push(Action::Formula(room.id.clone(), recipe.clone(), None));
+                            plans.push(plan);
+                        }
                     }
                 }
-            }
-        }
-        let assignments = if shift.can_plan() {
-            self.staff.actions(&mut node.state)
-        } else {
-            vec![Vec::new()]
-        };
-        for mut plan in plans {
-            let recipes = plan.len();
-            for team in &assignments {
-                plan.truncate(recipes);
-                plan.extend_from_slice(team);
-                self.evaluated += 1;
-                if let Some(child) = model.evaluate(&node, &plan, shift, 0, true, None)? {
-                    self.visit(model, child, rest)?;
+                let assignments = staff.actions(&mut node.state);
+                for mut plan in plans {
+                    let recipes = plan.len();
+                    for team in &assignments {
+                        plan.truncate(recipes);
+                        plan.extend_from_slice(team);
+                        visits.evaluated += 1;
+                        if let Some(child) = model.evaluate(&node, &plan, shift, 0, true, None)? {
+                            self.visit(model, child, rest, visits)?;
+                        }
+                    }
                 }
+                Ok(())
             }
         }
-        Ok(())
     }
 }
 

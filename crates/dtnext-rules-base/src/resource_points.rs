@@ -6,6 +6,7 @@ use dtnext_rules_core::prelude::*;
 use crate::building_skills::{ActiveBuff, Operator};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
+use crate::skill_text::{cc_terms, percentages, skill_values, stat_values, SkillValue};
 
 pub const LOCAL_DORM_POINTS: ActivationFlag = ActivationFlag(&["building", "localDormPointsSince"]);
 const FACILITY_LEVEL_SCOPE: &[&str] = &["building", "facilityLevelScopeSince"];
@@ -89,52 +90,31 @@ fn step_after_phrase(text: &str, phrase: &str) -> Option<i64> {
     let rest = text[pos..].trim_start();
     let rest = rest.strip_prefix('有').unwrap_or(rest).trim_start();
     if rest.starts_with("<@cc.") {
-        return parse_tag_number_at(rest, 0).map(|number| number.value as i64);
+        return skill_values(rest, 0).next().and_then(tag_number).map(|number| number.value as i64);
     }
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse::<i64>().ok()
 }
 
+fn faction_term(text: &str) -> Option<String> {
+    let tag = cc_terms(text).next()?;
+    (tag.starts_with("g.") || tag.starts_with("tag.")).then(|| format!("cc.{tag}"))
+}
+
 fn control_faction_term(description: &str) -> Option<String> {
-    let pos = description.find("中枢内每有")?;
-    let rest = &description[pos..];
-    let start = rest.find("<$cc.")? + "<$cc.".len();
-    let end = rest[start..].find('>')?;
-    let tag = &rest[start..start + end];
-    if tag.starts_with("g.") || tag.starts_with("tag.") {
-        Some(format!("cc.{tag}"))
-    } else {
-        None
-    }
+    faction_term(description.split_once("中枢内每有")?.1)
 }
 
 fn external_faction_term(description: &str) -> Option<String> {
     if description.contains("中枢内每有") || description.contains("宿舍和活动室以外") {
         return None;
     }
-    let pos = description.find("每有")?;
-    let rest = &description[pos..];
-    let start = rest.find("<$cc.")? + "<$cc.".len();
-    let end = rest[start..].find('>')?;
-    let tag = &rest[start..start + end];
-    if tag.starts_with("g.") || tag.starts_with("tag.") {
-        Some(format!("cc.{tag}"))
-    } else {
-        None
-    }
+    faction_term(description.split_once("每有")?.1)
 }
 
 fn work_facility_term(description: &str) -> Option<String> {
-    let pos = description.find("宿舍和活动室以外")?;
-    let head = &description[..pos];
-    let start = head.rfind("<$cc.")? + "<$cc.".len();
-    let end = head[start..].find('>')?;
-    let tag = &head[start..start + end];
-    if tag.starts_with("g.") || tag.starts_with("tag.") {
-        Some(format!("cc.{tag}"))
-    } else {
-        None
-    }
+    let (head, _) = description.split_once("宿舍和活动室以外")?;
+    faction_term(&head[head.rfind("<$cc.")?..])
 }
 
 fn term_counts(
@@ -443,86 +423,34 @@ struct TagNumber {
     end: usize,
 }
 
-fn parse_tag_number_at(text: &str, tag_start: usize) -> Option<TagNumber> {
-    let rest = &text[tag_start..];
-    let close = rest.find(">")?;
-    let inner = &rest[close + 1..];
-    let end = inner.find("<")?;
-    let raw = inner[..end].trim();
-    let has_percent = raw.ends_with("%");
-    let value = raw.trim_end_matches("%").parse::<f64>().ok()?;
+fn tag_number(tag: SkillValue<'_>) -> Option<TagNumber> {
     Some(TagNumber {
-        value,
-        has_percent,
-        end: tag_start + close + 1 + end,
+        value: tag.raw.trim_end_matches('%').parse().ok()?,
+        has_percent: tag.raw.ends_with('%'),
+        end: tag.end,
     })
 }
 
-fn next_number_tag(text: &str, from: usize) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    for tag in ["<@cc.vup>", "<@cc.vdown>"] {
-        if let Some(pos) = text[from..].find(tag) {
-            let at = from + pos;
-            best = Some(best.map_or(at, |cur| cur.min(at)));
-        }
-    }
-    best
-}
-
 fn first_number_after(text: &str, from: usize) -> Option<TagNumber> {
-    let at = next_number_tag(text, from)?;
-    parse_tag_number_at(text, at)
+    tag_number(stat_values(text, from).next()?)
 }
 
-/// 内容包也用 kw 标签表示人数或心情阈值。
 fn first_number_in_any_tag_after(text: &str, from: usize) -> Option<TagNumber> {
-    let mut cursor = from;
-    while let Some(pos) = text[cursor..].find("<@cc.") {
-        let at = cursor + pos;
-        if let Some(parsed) = parse_tag_number_at(text, at) {
-            return Some(parsed);
-        }
-        cursor = at + 4;
-    }
-    None
+    skill_values(text, from).find_map(tag_number)
 }
 
 fn number_before(text: &str, at: usize) -> Option<TagNumber> {
     let head = &text[..at];
-    let mut cursor = 0;
-    let mut found: Option<usize> = None;
-    while let Some(pos) = head[cursor..].find("<@cc.") {
-        let tag_at = cursor + pos;
-        if let Some(parsed) = parse_tag_number_at(head, tag_at) {
-            let gap = head[parsed.end..]
-                .trim_start_matches(|c: char| c == '<' || c == '/' || c == '>' || c == ' ')
-                .trim_end_matches('<');
-            if gap.is_empty() || gap == "点" || gap == "层" || gap == "个" || gap == "处" {
-                found = Some(tag_at);
-            }
-        }
-        cursor = tag_at + 4;
-        if cursor >= head.len() {
-            break;
-        }
-    }
-    let tag_at = found?;
-    parse_tag_number_at(head, tag_at)
+    skill_values(head, 0).filter_map(tag_number).filter(|number| {
+        let gap = head[number.end..]
+            .trim_start_matches(['<', '/', '>', ' '])
+            .trim_end_matches('<');
+        matches!(gap, "" | "点" | "层" | "个" | "处")
+    }).last()
 }
 
-fn resource_tags(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut cursor = 0;
-    while let Some(pos) = text[cursor..].find("<$cc.") {
-        let start = cursor + pos + 5;
-        let end = some_or!(text[start..].find(">"), break);
-        let tag = &text[start..start + end];
-        if tag.starts_with("bd_") {
-            out.push(tag);
-        }
-        cursor = start + end;
-    }
-    out
+fn resource_tags(text: &str) -> impl Iterator<Item = &str> {
+    cc_terms(text).filter(|term| term.starts_with("bd_"))
 }
 
 fn resource_tag_position(text: &str, tag: &str) -> Option<usize> {
@@ -537,119 +465,57 @@ fn value_for_tag(text: &str, tag: &str) -> Option<f64> {
     number_before(text, pos).map(|before| before.value)
 }
 
-/// 通用「每 N 点/个/瓶/层 <资源> … +M%」消费倍率（返回百分点；5.0 表示 +5%）。
-///
-/// 与产出端共享同一套步长/单位识别，供加工站等消费方复用（frost 的
-/// `每 1 点 bd_ash 额外提升 5%`）。识别不到消费句式时返回 `None`。
+pub(crate) fn scaled_bonus<'a>(
+    text: &'a str,
+    pool: &HashMap<String, i64>,
+    step: f64,
+    legacy: bool,
+) -> Option<(&'a str, f64)> {
+    if step <= 0.0 {
+        return None;
+    }
+    let start = text.find("<$cc.bd_")? + "<$cc.".len();
+    let (tag, tail) = text[start..].split_once('>')?;
+    // 旧速度规则的取值窗口含资源标签末尾的 >，共 40 个字符。
+    let rate = if legacy {
+        percentages(&tail.chars().take(39).collect::<String>()).next()?
+    } else {
+        percentages(tail).next()?
+    };
+    let points = pool.get(tag).copied().unwrap_or_default().max(0) as f64;
+    Some((tag, (points / step).floor() * rate))
+}
+
+fn consumption_step(rest: &str) -> Option<(f64, &str)> {
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix("拥有").or_else(|| rest.strip_prefix('有')).unwrap_or(rest).trim_start();
+    let (step, tail) = if rest.starts_with("<@cc.") {
+        let number = tag_number(skill_values(rest, 0).next()?)?;
+        (number.value, &rest[number.end..])
+    } else {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        (rest[..digits].parse().ok()?, &rest[digits..])
+    };
+    let tail = tail.trim_start();
+    let tail = tail.strip_prefix("</>").unwrap_or(tail).trim_start();
+    let mut tail = tail.strip_prefix(['点', '瓶', '个', '层'])?;
+    while tail.starts_with("<@cc.") {
+        tail = tail.split_once('>')?.1;
+    }
+    tail.starts_with("<$cc.bd_").then_some((step, tail))
+}
+
+/// 加工站和会客室使用百分点，5.0 表示 +5%。
 pub fn resource_point_scaled_percent(
     description: &str,
     pool: &HashMap<String, i64>,
 ) -> Option<f64> {
-    let at = description.find('每')?;
-    let mut rest = description[at + 3..].trim_start();
-    if let Some(tail) = rest.strip_prefix("拥有") {
-        rest = tail.trim_start();
-    } else if let Some(tail) = rest.strip_prefix('有') {
-        rest = tail.trim_start();
-    }
-    let (step, after_step) = if rest.starts_with("<@cc.") {
-        let number = parse_tag_number_at(rest, 0)?;
-        (number.value, &rest[number.end..])
-    } else {
-        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
-        if digits == 0 {
-            return None;
-        }
-        (rest[..digits].parse::<f64>().ok()?, &rest[digits..])
-    };
-    if step <= 0.0 {
-        return None;
-    }
-    let after = after_step.trim_start();
-    let after = after
-        .strip_prefix("</>")
-        .map(str::trim_start)
-        .unwrap_or(after);
-    let unit_len = match after.chars().next()? {
-        '点' => '点'.len_utf8(),
-        '瓶' => '瓶'.len_utf8(),
-        '个' => '个'.len_utf8(),
-        '层' => '层'.len_utf8(),
-        _ => return None,
-    };
-    let mut tail = &after[unit_len..];
-    while tail.starts_with("<@cc.") {
-        let close = tail.find('>')?;
-        tail = &tail[close + 1..];
-    }
-    let tag_start = tail.strip_prefix("<$cc.")?;
-    let tag_end = tag_start.find('>')?;
-    let tag = &tag_start[..tag_end];
-    if !tag.starts_with("bd_") {
-        return None;
-    }
-    let percent = crate::mood::parse_percent_values(&tag_start[tag_end..])
-        .first()
-        .copied()?;
-    let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
-    Some((points / step).floor() * percent * 100.0)
+    let (step, tail) = consumption_step(description.split_once('每')?.1)?;
+    Some(scaled_bonus(tail, pool, step, false)?.1 * 100.0)
 }
 
-/// 步长可能为纯数字或富文本，资源标签前还可能嵌套 kw 标签。
 fn is_consumption_clause(text: &str) -> bool {
-    let mut search = 0usize;
-    while let Some(pos) = text[search..].find('每') {
-        let at = search + pos;
-        let mut rest = text[at + 3..].trim_start();
-        if let Some(tail) = rest.strip_prefix("拥有") {
-            rest = tail.trim_start();
-        } else if let Some(tail) = rest.strip_prefix('有') {
-            rest = tail.trim_start();
-        }
-        let after_step = if rest.starts_with("<@cc.") {
-            parse_tag_number_at(rest, 0).map(|number| number.end)
-        } else {
-            let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
-            if digits == 0 {
-                search = at + 3;
-                continue;
-            }
-            Some(digits)
-        };
-        let Some(end) = after_step else {
-            search = at + 3;
-            continue;
-        };
-        let after = rest[end..].trim_start();
-        let after = after
-            .strip_prefix("</>")
-            .map(str::trim_start)
-            .unwrap_or(after);
-        let unit_tail = after
-            .strip_prefix('点')
-            .or_else(|| after.strip_prefix('瓶'))
-            .or_else(|| after.strip_prefix('个'))
-            .or_else(|| after.strip_prefix('层'));
-        let Some(mut tail) = unit_tail else {
-            search = at + 3;
-            continue;
-        };
-        while tail.starts_with("<@cc.") {
-            if let Some(close) = tail.find('>') {
-                tail = &tail[close + 1..];
-            } else {
-                break;
-            }
-        }
-        if tail.starts_with("<$cc.bd_") {
-            return true;
-        }
-        search = at + 3;
-        if search >= text.len() {
-            break;
-        }
-    }
-    false
+    text.match_indices('每').any(|(pos, marker)| consumption_step(&text[pos + marker.len()..]).is_some())
 }
 
 fn plain_number_after(text: &str, phrase: &str) -> Option<i64> {
@@ -862,14 +728,7 @@ fn produce_for_room(
 }
 
 fn resource_tag_after(text: &str, from: usize) -> Option<&str> {
-    let pos = text[from..].find("<$cc.")? + from + 5;
-    let end = text[pos..].find(">")?;
-    let tag = &text[pos..pos + end];
-    if tag.starts_with("bd_") {
-        Some(tag)
-    } else {
-        None
-    }
+    cc_terms(&text[from..]).next().filter(|term| term.starts_with("bd_"))
 }
 
 fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<ResourceConversion> {

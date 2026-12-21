@@ -1,5 +1,5 @@
 use dtnext_rules_core::prelude::*;
-use super::super::opening::{Predefined, sync_months};
+use super::super::opening::sync_months;
 use super::super::*;
 
 const THEME: &str = "rogue_2";
@@ -215,16 +215,7 @@ pub(in crate::rlv2) fn opening_virtues(
     for reward in virtue_relics(state, detail, current, generosity, now, "initial", pool) {
         // 官服 268/270：开局启示发出的 4 件计入进度，确认模式固定藏品时不再计数。
         progress(pkg, current, &mut player, "ITEM_GET", "RELIC", 1);
-        pushes.extend(grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            detail,
-            &mut player,
-            current,
-            &reward,
-            now,
-        )?);
+        pushes.extend(RunRewards::new(pkg, THEME, detail, now).item(state, &mut player, current, &reward)?);
     }
     current["player"] = player;
     Ok(pushes)
@@ -410,38 +401,6 @@ pub(in crate::rlv2) fn record_month_floor(
     Ok(())
 }
 
-pub(crate) fn settle_challenge(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    outer: &mut Value,
-    brief: &Value,
-) -> RuleResult<Option<Value>> {
-    let id = some_or!(brief["predefined"].as_str(), return Ok(None));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
-    Predefined::Caerula.settle_challenge(
-        state, pkg, now, outer, id, &challenge, brief["innerMissionProcess"].clone(),
-    )
-}
-
-pub(crate) fn settle_month_team(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    outer: &mut Value,
-    current: &Value,
-    points: i64,
-    cap: i64,
-) -> RuleResult<Option<Value>> {
-    let id = some_or!(current["game"]["predefined"].as_str(), return Ok(None));
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let row = some_or!(detail.dict_record("MonthSquad", id), return Ok(None));
-    let reached = current["map"]["zones"].object_values()
-        .filter_map(|zone| zone["id"].as_str()?.strip_prefix("zone_")?.parse::<i64>().ok())
-        .max()
-        .unwrap_or(0);
-    Predefined::Caerula.settle_month_team(state, pkg, now, outer, id, &row, reached, points, || {
-        (active_month(&row, now) && !topic_stored(pkg, now)).then_some(cap)
-    })
+pub(in crate::rlv2) fn awards_samples(pkg: &Package, row: &Record<'_>, now: i64) -> bool {
+    active_month(row, now) && !topic_stored(pkg, now)
 }

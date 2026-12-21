@@ -2,32 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use super::base_layout::{self, parse_cell, Board, Building};
-use super::{add_unique, list, Action, BagSlot, Context, INIT_GAP, NORM_GAP};
+use super::{add_unique, list, BagSlot, Context, INIT_GAP, NORM_GAP};
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> Result<Value> {
-    match action {
-        Action::HomeEnter => Ok(json!({})),
-        Action::HomeSave => home_save(ctx, request),
-        Action::HomeUpgrade => home_upgrade(ctx),
-        Action::HomeShopBuy => home_buy(ctx, request),
-        Action::HomeShopSell => sell(ctx, request, true),
-        Action::ProductionRefresh => {
-            sync_base(ctx)?;
-            ensure!(
-                on(&ctx.save["base"]["production"]["unlock"]),
-                "基地生产尚未解锁"
-            );
-            ctx.save["base"]["production"]["refreshTs"] = json!(ctx.now);
-            Ok(json!({}))
-        }
-        Action::ProductionHarvest => harvest(ctx),
-        Action::ShopBuy => shop_buy(ctx, request),
-        Action::ShopSell => sell(ctx, request, false),
-        Action::ShopRefresh => shop_refresh(ctx),
-        Action::ShopBuyRecruit => buy_recruit(ctx),
-        Action::EatFood => eat_food(ctx, request),
-        _ => unreachable!("非重启锚点建设命令"),
-    }
+pub(super) fn refresh_production(ctx: &mut Context<'_>) -> Result<Value> {
+    sync_base(ctx)?;
+    ensure!(on(&ctx.save["base"]["production"]["unlock"]), "基地生产尚未解锁");
+    ctx.save["base"]["production"]["refreshTs"] = json!(ctx.now);
+    Ok(json!({}))
 }
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {
@@ -127,7 +108,7 @@ fn good_available(ctx: &Context<'_>, id: &str) -> bool {
     description.is_empty()
 }
 
-fn home_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
+pub(super) fn home_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let id = name(request, "goodId")?;
     let count = count(request)?;
     let good = ctx.data["baseShopGoodData"]
@@ -172,7 +153,7 @@ fn rest(ctx: &Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn sell(ctx: &mut Context<'_>, request: &Value, home: bool) -> Result<Value> {
+pub(super) fn sell(ctx: &mut Context<'_>, request: &Value, home: bool) -> Result<Value> {
     if !home {
         rest(ctx)?;
     }
@@ -255,7 +236,7 @@ fn base_progress(data: &Value, save: &Value, level: &Value) -> Result<Vec<[i64; 
         .collect()
 }
 
-fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     let next = number(&ctx.save["base"]["level"]) + 1;
     let row = level_row(ctx, next).context("基地已达到最高等级")?;
     let progress = sync_base(ctx)?;
@@ -456,7 +437,7 @@ fn update_animals(ctx: &mut Context<'_>, request: &Value) -> Result<()> {
     Ok(())
 }
 
-fn home_save(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
+pub(super) fn home_save(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let operations = request["operation"]
         .as_array()
         .context("缺少基地建造操作")?;
@@ -659,7 +640,7 @@ fn cap_base_coin(ctx: &mut Context<'_>, id: &str) {
     }
 }
 
-fn harvest(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn harvest(ctx: &mut Context<'_>) -> Result<Value> {
     sync_base(ctx)?;
     let production = &ctx.save["base"]["production"];
     ensure!(on(&production["unlock"]), "基地生产尚未解锁");
@@ -854,7 +835,7 @@ pub(super) fn init_shop(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
     rest(ctx)?;
     let shop = stage_shop(ctx, current_stage_id(ctx)?, "REST")
         .context("当前关卡没有休整售货部")?;
@@ -879,7 +860,7 @@ fn shop_refresh(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
+pub(super) fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     rest(ctx)?;
     let index = request["index"]
         .as_u64()
@@ -950,7 +931,7 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     Ok(response)
 }
 
-fn buy_recruit(ctx: &mut Context<'_>) -> Result<Value> {
+pub(super) fn buy_recruit(ctx: &mut Context<'_>) -> Result<Value> {
     rest(ctx)?;
     let constants = &ctx.data["gameConst"];
     let current = &mut ctx.save["current"];
@@ -981,7 +962,7 @@ fn buy_recruit(ctx: &mut Context<'_>) -> Result<Value> {
     Ok(json!({}))
 }
 
-fn eat_food(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
+pub(super) fn eat_food(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     rest(ctx)?;
     let id = request["charInstId"]
         .as_i64()

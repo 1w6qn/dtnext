@@ -4,9 +4,8 @@ use super::activity_medals::battle::{
     BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, battle_event, cumulative_battle_delta,
 };
 use super::{
-    MedalDef, bump_counter, counter_key, counter_value, ensure_medal_entry, entry_done,
-    freeze_baselines, load_stages, mark_pending_finished, medal_defs, saved_progress, saved_target,
-    settle_collection_medals,
+    MedalDef, bump_counter, counter_key, counter_value, entry_done,
+    finish_event_medals, freeze_baselines, load_stages, medal_defs, saved_progress, saved_target, write_event_progress,
 };
 
 pub struct BattleMedalStats<'a> {
@@ -42,6 +41,30 @@ pub struct BattleMedalOutcome {
     pub vals: Vec<(String, i64, i64)>,
 }
 
+impl BattleMedalOutcome {
+    fn record_progress(
+        &mut self,
+        state: &mut PlayerState,
+        now: i64,
+        def: &MedalDef,
+        progress: i64,
+        target: i64,
+        partial: bool,
+        update_value: bool,
+    ) -> RuleResult {
+        let id = &def.id;
+        if progress < target && !partial && !state.contains(&["medal", "medals", id]) {
+            return Ok(());
+        }
+        let value = update_value.then_some((progress, target));
+        write_event_progress(state, now, id, value, progress >= target, &mut self.achieved)?;
+        if update_value {
+            self.vals.push((id.clone(), progress, target));
+        }
+        Ok(())
+    }
+}
+
 pub fn record_battle_stats(
     state: &mut PlayerState,
     pkg: &Package,
@@ -60,52 +83,22 @@ pub fn record_battle_stats(
             continue;
         }
         let award = some_or!(event.single_award(pkg, def, stats), continue);
-        ensure_medal_entry(state, &def.id)?;
-        if matches!(award, SingleAward::Progress) {
-            state.set_value(
-                &["medal", "medals", def.id.as_str(), "val"],
-                json!([[1, 1]]),
-            )?;
-        }
-        state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
-        out.achieved.push(def.id.clone());
+        let value = matches!(award, SingleAward::Progress).then_some((1, 1));
+        write_event_progress(state, now, &def.id, value, true, &mut out.achieved)?;
     }
     // 活动关卡章仅在活动窗口内由通关事件推进。dungeon.stages 包含常驻后的通关，无法据此回补。
-    let stage_medals: Vec<&MedalDef> = defs
-        .iter()
-        .filter(|def| stats.complete_state >= 2 && def.template == "PassStageSome")
-        .collect();
-    if !stage_medals.is_empty() {
-        // 仅命中活动关卡章时才加载关卡快照，避免每场扫描全表。
-        let mut stages = None;
-        for def in stage_medals {
-            if entry_done(state, &def.id) {
-                continue;
-            }
-            let rule = some_or!(event.stage_rule(def, stats), continue);
-            let target = rule.target;
-            let stages = stages.get_or_insert_with(|| load_stages(state));
-            let progress = rule.wanted
-                .iter()
-                .filter(|id| stages.get(id.as_str()).copied().unwrap_or(0) >= rule.need)
-                .count() as i64;
-            if progress <= saved_progress(state, &def.id) {
-                continue;
-            }
-            let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target && !rule.partial {
-                continue;
-            }
-            ensure_medal_entry(state, &def.id)?;
-            state.set_value(
-                &["medal", "medals", def.id.as_str(), "val"],
-                json!([[progress, target]]),
-            )?;
-            out.vals.push((def.id.clone(), progress, target));
-            if progress >= target {
-                state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
-                out.achieved.push(def.id.clone());
-            }
+    let mut stages = None;
+    for def in defs.iter().filter(|def| stats.complete_state >= 2 && def.template == "PassStageSome") {
+        if entry_done(state, &def.id) {
+            continue;
+        }
+        let rule = some_or!(event.stage_rule(def, stats), continue);
+        let stages = stages.get_or_insert_with(|| load_stages(state));
+        let progress = rule.wanted.iter()
+            .filter(|id| stages.get(id.as_str()).copied().unwrap_or(0) >= rule.need)
+            .count() as i64;
+        if progress > saved_progress(state, &def.id) {
+            out.record_progress(state, now, def, progress, rule.target, rule.partial, true)?;
         }
     }
     let consumption = super::activity_consumption::Targets::for_package(pkg);
@@ -130,32 +123,14 @@ pub fn record_battle_stats(
                 continue;
             }
             let rule = some_or!(event.counter_rule(def, saved_target(state, &def.id)), continue);
-            let target = rule.target;
             let base = baselines.get(key.as_str()).copied().unwrap_or(0);
-            let progress = base
-                .saturating_add(counter_value(state, &key))
-                .max(saved_progress(state, &def.id));
-            let exists = state.contains(&["medal", "medals", &def.id]);
-            if progress < target && !exists && !rule.partial {
-                continue;
-            }
-            ensure_medal_entry(state, &def.id)?;
-            if progress > saved_progress(state, &def.id) || rule.correct_target {
-                state.set_value(
-                    &["medal", "medals", def.id.as_str(), "val"],
-                    json!([[progress, target]]),
-                )?;
-                out.vals.push((def.id.clone(), progress, target));
-            }
-            if progress >= target {
-                state.set_i64(&["medal", "medals", def.id.as_str(), "fts"], now)?;
-                out.achieved.push(def.id.clone());
-            }
+            let saved = saved_progress(state, &def.id);
+            let progress = base.saturating_add(counter_value(state, &key)).max(saved);
+            out.record_progress(
+                state, now, def, progress, rule.target, rule.partial, progress > saved || rule.correct_target,
+            )?;
         }
     }
-    // 集齐章与最后一枚前置章在同一事件内达成。
-    let collections = settle_collection_medals(state, pkg, now, &out.achieved)?;
-    out.achieved.extend(collections);
-    mark_pending_finished(state, &out.achieved)?;
+    finish_event_medals(state, &medal_defs(pkg, now), now, &mut out.achieved)?;
     Ok(out)
 }

@@ -7,6 +7,33 @@ pub(in crate::activities) use stages::{
     stage_state, stage_valid, valid_at,
 };
 
+macro_rules! story_stages {
+    ($prefix:expr, $zones:expr, $archive:expr;
+        active: $active:expr, entered: $entered:expr, allowed: $allowed:expr,
+        $(entries: $entries:expr,)? $(favor: $favor:expr,)?
+    ) => {
+        pub(in crate::activities) const STAGES: $crate::activities::shared::sidestory::SideStoryStages =
+            $crate::activities::shared::sidestory::SideStoryStages {
+                prefix: $prefix, zone_prefixes: $zones, retro: $archive,
+                active_id: $active, entered: $entered, allowed: $allowed,
+            };
+
+        pub fn stage_belongs(stage: &str) -> bool {
+            STAGES.belongs(stage)
+        }
+
+        $(pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
+            STAGES.seed_entries(state, package, now, $entries)
+        })?
+
+        $(pub(crate) fn favor_bonus(package: &Package, stage: &str, started: i64, character: &str) -> bool {
+            stage_belongs(stage) && (STAGES.active_id)(package, started).is_some() && $favor.contains(&character)
+        })?
+    };
+}
+
+pub(in crate::activities) use story_stages;
+
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::battle::BattleStage;
 use dtnext_rules_core::activity::wallet::ActivityWallet;

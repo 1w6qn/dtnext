@@ -3,7 +3,7 @@
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use dtnext_rules_core::prelude::*;
-use super::skill_text::{character_name, room_has_name, term_member_names};
+use super::skill_text::{character_name, room_has_name, stat_values, term_member_names};
 pub use crate::building_skills::{
     active_buffs, buff_group_key, ActiveBuff,
 };
@@ -89,25 +89,18 @@ pub fn headcount_relief(headcount: usize) -> i64 {
 }
 
 pub fn parse_vup_values(description: &str) -> Vec<f64> {
-    parse_tagged_values(description, "<@cc.vup>")
+    parse_tagged_values(description, "vup")
 }
 
 fn parse_vdown_values(description: &str) -> Vec<f64> {
-    parse_tagged_values(description, "<@cc.vdown>")
+    parse_tagged_values(description, "vdown")
 }
 
-fn parse_tagged_values(description: &str, marker: &str) -> Vec<f64> {
-    let mut out = Vec::new();
-    let mut rest = description;
-    while let Some(start) = rest.find(marker) {
-        let after = &rest[start + marker.len()..];
-        let Some(end) = after.find('<') else { break };
-        if let Ok(value) = after[..end].trim().parse::<f64>() {
-            out.push(value);
-        }
-        rest = &after[end..];
-    }
-    out
+fn parse_tagged_values(description: &str, kind: &str) -> Vec<f64> {
+    stat_values(description, 0)
+        .filter(|value| value.kind == kind)
+        .filter_map(|value| value.raw.parse().ok())
+        .collect()
 }
 
 /// 心情点数 → raw AP（1 点 = 360000 AP，上限 24 点）。
@@ -237,28 +230,9 @@ pub fn parse_mood_eliminate(description: &str) -> bool {
     description.contains("消除") && description.contains("心情消耗")
 }
 
-fn parse_next_stat_tag(text: &str) -> Option<(&'static str, f64)> {
-    let (start, kind) = match (text.find("<@cc.vup>"), text.find("<@cc.vdown>")) {
-        (Some(up), Some(down)) => {
-            if up < down {
-                (up, "vup")
-            } else {
-                (down, "vdown")
-            }
-        }
-        (Some(up), None) => (up, "vup"),
-        (None, Some(down)) => (down, "vdown"),
-        (None, None) => return None,
-    };
-    let tag_len = if kind == "vup" {
-        "<@cc.vup>".len()
-    } else {
-        "<@cc.vdown>".len()
-    };
-    let after = &text[start + tag_len..];
-    let end = after.find('<')?;
-    let raw = after[..end].trim();
-    raw.parse::<f64>().ok().map(|v| (kind, v))
+fn parse_next_stat_tag(text: &str) -> Option<(&str, f64)> {
+    let tag = stat_values(text, 0).next()?;
+    Some((tag.kind, tag.raw.parse().ok()?))
 }
 
 fn room_staffing(state: &mut PlayerState, slot_id: &str) -> SlotInfo {

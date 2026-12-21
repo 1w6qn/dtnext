@@ -3,16 +3,11 @@ use dtnext_rules_core::prelude::*;
 use super::{number, required_text, text, Catalog, FAMILY, ID};
 use crate::autochess::chess_pool::{
     cultivate_effect, definition, ordinal, profile, roster, skill_at_level, template_matches,
-    diy_rarity, equip_matches, unlocked, Roster,
+    assist_info, check_borrow_limit, diy_rarity, equip_matches, unlocked, Roster,
+    Squad as Cards, ASSIST, BACK_UP as BACKUP, DIY, OWN,
 };
 
 const PATH: &[&str] = &["activity", FAMILY, ID, "chessPool"];
-const OWN: i64 = 0;
-const BACKUP: i64 = 1;
-const ASSIST: i64 = 2;
-const DIY: i64 = 3;
-
-type Cards = Map<String, Value>;
 
 fn kind(card: &Value) -> Option<i64> {
     card["type"].as_i64()
@@ -336,15 +331,7 @@ pub(super) fn execute(
             {
                 return Err(RuleError::bad_request("该棋位无法使用所选助战"));
             }
-            if occupied != Some(ASSIST)
-                && cards
-                    .values()
-                    .filter(|slot| kind(slot) == Some(ASSIST))
-                    .count()
-                    >= catalog.activity.const_data.borrow_count
-            {
-                return Err(RuleError::bad_request("卫戍协议助战已达上限"));
-            }
+            check_borrow_limit(&cards, occupied, catalog.activity.const_data.borrow_count)?;
             cards.insert(id.to_owned(), slot.clone());
         }
         _ => return Err(RuleError::bad_request("卫戍协议棋池命令无效")),
@@ -410,9 +397,7 @@ pub(super) fn assist_candidate(
     } else {
         ""
     });
-    slot["assistInfo"] = json!({
-        "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
-    });
+    slot["assistInfo"] = assist_info(uid, &social);
     let entry = json!({
         "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
         "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],

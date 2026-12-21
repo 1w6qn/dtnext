@@ -72,16 +72,8 @@ pub fn dice_choice(
                 .unwrap_or_default();
             let mut pushes = Vec::new();
             for reward in rewards.into_iter().chain(virtue_rewards) {
-                pushes.extend(grant_reward_item(
-                    state,
-                    pkg,
-                    &theme,
-                    &detail,
-                    &mut player,
-                    &mut current,
-                    &reward,
-                    now,
-                )?);
+                pushes.extend(RunRewards::new(pkg, &theme, &detail, now)
+                    .item(state, &mut player, &mut current, &reward)?);
             }
             if theme == "rogue_2" {
                 super::caerula_commission::resources(&mut player, &current, mission_before);

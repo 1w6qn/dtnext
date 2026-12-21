@@ -72,3 +72,26 @@ pub(super) fn items(package: &Package, items: Value) -> Result<Map<String, Value
     }
     Ok(items)
 }
+
+// 同一份声明定义对外动作及执行入口。前置条件先于参数读取，保持错误返回顺序。
+macro_rules! actions {
+    (|$ctx:ident, $req:ident $(, $action:ident)?| $(
+        $($variant:ident)|+ $(if $guard:path)? => $handler:expr,
+    )+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Action { $($($variant,)+)+ }
+
+        impl Action {
+            fn execute(self, $ctx: &mut Context<'_>, $req: &Value) -> Result<Value> {
+                $(let $action = self;)?
+                match self {
+                    $($(Self::$variant)|+ => {
+                        $($guard($ctx)?;)?
+                        $handler
+                    },)+
+                }
+            }
+        }
+    };
+}
+pub(super) use actions;

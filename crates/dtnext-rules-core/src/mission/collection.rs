@@ -27,62 +27,26 @@ pub struct Edition {
 
 impl Edition {
     fn load(pkg: &Package, id: &str, detail: Record<'_>) -> Option<Self> {
-        let basic = pkg.record(ACTIVITY_TABLE, "BasicInfo", id)?;
-        if pkg.enum_name(dtnext_data::enums::ACTIVITY_TYPE, basic.i64("Type")?) != Some(FAMILY) {
-            return None;
-        }
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
-        if !(0 <= start && start <= end && end <= reward_end) {
-            return None;
-        }
+        let (basic, start, end, reward_end) = mission_window(pkg, id, FAMILY)?;
         let (group, missions) = activity_missions(pkg, id)?;
-        let rows = detail.list("Collections")?;
-        let milestones: BTreeMap<_, _> = (0..rows.len())
-            .filter_map(|i| {
-                let row = rows.table(i)?;
-                let index = row.i64("Id")?;
-                let point_id = row.str("PointId")?;
-                let threshold = row.i64("PointCnt")?;
-                let item_id = row.str("ItemId")?;
-                let item_type = pkg.enum_name(ITEM_TYPE_ENUM, row.i64("ItemType")?)?;
-                let count = row.i64("ItemCnt")?;
-                (index > 0
-                    && threshold > 0
-                    && count > 0
-                    && !point_id.is_empty()
-                    && !item_id.is_empty())
-                .then(|| {
-                    (
-                        index,
-                        Milestone {
-                            point_id: point_id.to_owned(),
-                            threshold,
-                            reward: RewardBundle::new(item_id, count, item_type),
-                        },
-                    )
-                })
-            })
-            .collect();
+        let milestones: BTreeMap<_, _> = detail.records("Collections").filter_map(|row| {
+            let index = row.i64("Id").filter(|&n| n > 0)?;
+            let point_id = row.nonempty_str("PointId")?.to_owned();
+            let threshold = row.i64("PointCnt").filter(|&n| n > 0)?;
+            let item_id = row.nonempty_str("ItemId")?;
+            let item_type = pkg.enum_name(ITEM_TYPE_ENUM, row.i64("ItemType")?)?;
+            let count = row.i64("ItemCnt").filter(|&n| n > 0)?;
+            let reward = RewardBundle::new(item_id, count, item_type);
+            Some((index, Milestone { point_id, threshold, reward }))
+        }).collect();
         if milestones.is_empty() {
             return None;
         }
-        let mut expiries = Map::new();
-        if let Some(rows) = detail.list("ApSupplyOutOfDateDict") {
-            for index in 0..rows.len() {
-                if let Some(row) = rows.table(index) {
-                    if let (Some(id), Some(expiry)) = (row.str("Key"), row.i64("Value")) {
-                        expiries.insert(id.to_owned(), json!(expiry));
-                    }
-                }
-            }
-        }
+        let expiries = detail.records("ApSupplyOutOfDateDict")
+            .filter_map(|row| Some((row.str("Key")?.to_owned(), json!(row.i64("Value")?))))
+            .collect();
         let config = detail.table("Consts");
-        let automatic = config
-            .as_ref()
-            .and_then(|config| config.bool("IsSimpleMode"))
-            .unwrap_or(false);
+        let automatic = config.and_then(|config| config.bool("IsSimpleMode")).unwrap_or(false);
         let daily_start = config.and_then(|config| {
             (!config.bool("DailyTaskDisabled").unwrap_or(false))
                 .then(|| config.i64_or_zero("DailyTaskStartTime").max(start))
@@ -170,46 +134,27 @@ impl Edition {
             state.set_value(&path, json!({"point": points, "history": {}}))?;
         } else {
             let history = ["activity", FAMILY, self.id.as_str(), "history"];
-            if !state.contains(&history) {
-                state.set_value(&history, json!({}))?;
-            }
+            state.set_if_missing(&history, || json!({}))?;
             for (point_id, value) in points {
                 let point = ["activity", FAMILY, self.id.as_str(), "point", &point_id];
-                if !state.contains(&point) {
-                    state.set_value(&point, value)?;
-                }
+                state.set_if_missing(&point, || value)?;
             }
         }
         Ok(())
     }
 }
 
-static EDITIONS: Mutex<Option<(String, Arc<Vec<Edition>>)>> = Mutex::new(None);
-
 pub fn editions(pkg: &Package) -> Arc<Vec<Edition>> {
-    let mut cache = EDITIONS.lock().unwrap();
-    if let Some((hash, editions)) = cache.as_ref() {
-        if hash == &pkg.content_hash {
-            return Arc::clone(editions);
-        }
-    }
-    let rows = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("DefaultCollectionData"));
-    let mut loaded: Vec<_> = rows
-        .into_iter()
-        .flat_map(|rows| {
-            (0..rows.len()).filter_map(move |index| {
-                let row = rows.table(index)?;
-                Edition::load(pkg, row.str("Key")?, row.table("Value")?)
-            })
-        })
-        .collect();
-    loaded.sort_by(|left, right| left.id.cmp(&right.id));
-    let loaded = Arc::new(loaded);
-    *cache = Some((pkg.content_hash.clone(), Arc::clone(&loaded)));
-    loaded
+    pkg.cached_projection(|| {
+        let rows = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+            .and_then(|root| root.table("Activity"))
+            .and_then(|activity| activity.list("DefaultCollectionData"));
+        let mut editions: Vec<_> = dtnext_data::record::key_values(rows)
+            .filter_map(|(id, detail)| Edition::load(pkg, id, detail))
+            .collect();
+        editions.sort_by(|left, right| left.id.cmp(&right.id));
+        editions
+    })
 }
 
 pub fn is_activity(pkg: &Package, id: &str) -> bool {
@@ -272,22 +217,21 @@ pub fn training_template(meta: &MissionDef) -> bool {
 
 pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
     let mut has_operator = false;
-    for key in state.object_keys(&["troop", "chars"]).unwrap_or_default() {
-        let char = some_or!(state.get(&["troop", "chars", &key]), return false);
-        let id = some_or!(char.field_str("charId"), return false);
-        if crate::special_operator::is_special_operator(pkg, id) {
+    for (_, char) in state.object_rows(&["troop", "chars"]).into_iter().flatten() {
+        let id = some_or!(char.get_str("charId"), return false);
+        if crate::special_operator::is_special_operator(pkg, &id) {
             continue;
         }
         let Some(phases) = pkg
-            .record(CHARACTER_TABLE, CHARACTER_CONTAINER, id)
+            .record(CHARACTER_TABLE, CHARACTER_CONTAINER, &id)
             .and_then(|row| row.list("Phases"))
         else {
             return false;
         };
         let last = some_or!(phases.len().checked_sub(1), return false);
         let max = some_or!(phases.table(last).and_then(|phase| phase.i64("MaxLevel")), return false);
-        if char["evolvePhase"].i64_or_zero() != last as i64
-            || char["level"].i64_or_zero() < max
+        if char.get_i64("evolvePhase").unwrap_or_default() != last as i64
+            || char.get_i64("level").unwrap_or_default() < max
         {
             return false;
         }
@@ -413,7 +357,7 @@ pub fn advance(
     delta: i64,
     accept: impl Fn(&[String]) -> bool,
 ) -> RuleResult<usize> {
-    advance_matching(state, pkg, now, None, template, delta, accept)
+    advance_matching(state, pkg, now, Source::Any, template, delta, |_, meta| accept(&meta.param))
 }
 
 pub fn advance_in_activity(
@@ -425,32 +369,39 @@ pub fn advance_in_activity(
     delta: i64,
     accept: impl Fn(&[String]) -> bool,
 ) -> RuleResult<usize> {
-    advance_matching(state, pkg, now, Some(activity_id), template, delta, accept)
+    advance_matching(state, pkg, now, Source::Activity(activity_id), template, delta, |_, meta| {
+        accept(&meta.param)
+    })
+}
+
+enum Source<'a> {
+    Any,
+    Activity(&'a str),
+    Training(&'a str),
 }
 
 fn advance_matching(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-    activity_id: Option<&str>,
+    source: Source<'_>,
     template: &str,
     delta: i64,
-    accept: impl Fn(&[String]) -> bool,
+    accept: impl Fn(&Edition, &MissionDef) -> bool,
 ) -> RuleResult<usize> {
     if delta <= 0 {
         return Ok(0);
     }
     let mut touched = 0;
-    for edition in editions(pkg)
-        .iter()
-        .filter(|edition| edition.counts(now) && activity_id.is_none_or(|id| edition.id == id))
-    {
-        if !edition.rewards_open(state, now) || !group_unlocked(state, &edition.group) {
+    for edition in editions(pkg).iter().filter(|edition| edition.counts(now)) {
+        if matches!(source, Source::Activity(id) if edition.id != id)
+            || !edition.rewards_open(state, now) || !group_unlocked(state, &edition.group)
+        {
             continue;
         }
         for meta in &edition.missions {
             if meta.template != template
-                || !accept(&meta.param)
+                || !accept(edition, meta)
                 || (meta.count_end_ts >= 0 && now > meta.count_end_ts)
                 || !available(state, pkg, meta)
             {
@@ -458,17 +409,18 @@ fn advance_matching(
             }
             let Some(target) = target(meta) else { continue };
             let value = saved_value(state, meta).max(0);
-            if value < target
-                && write_node(
-                    state,
-                    meta,
-                    MISSION_STATE_ACTIVE,
-                    target,
-                    value.saturating_add(delta),
-                )?
-            {
-                touched += 1;
+            if value >= target {
+                continue;
             }
+            if let Source::Training(char_id) = source {
+                let seen = [FAMILY, &edition.id, "trained", &meta.id, char_id];
+                if crate::ext::ext_get(state, &seen).is_some() {
+                    continue;
+                }
+                crate::ext::ext_set_i64(state, &seen, 1)?;
+            }
+            let next = value.saturating_add(delta);
+            touched += usize::from(write_node(state, meta, MISSION_STATE_ACTIVE, target, next)?);
         }
     }
     Ok(touched)
@@ -487,75 +439,37 @@ pub fn record_operator(
     char_inst_id: i64,
     event: OperatorEvent,
 ) -> RuleResult {
-    let editions = editions(pkg);
-    if !editions.iter().any(|edition| {
-        edition.counts(now)
-            && edition.missions.iter().any(|meta| {
-                meta.template.starts_with("ActUpgrade") || meta.template == "ActEvolveChar"
-            })
+    let leveling = matches!(event, OperatorEvent::Level { .. });
+    let (template, previous, field) = match event {
+        OperatorEvent::Evolve { previous } => ("ActEvolveChar", previous, "evolvePhase"),
+        OperatorEvent::Level { previous } => ("ActUpgradeChar", previous, "level"),
+        OperatorEvent::Skill { previous } => ("ActUpgradeSkill", previous, "mainSkillLvl"),
+    };
+    if !editions(pkg).iter().any(|edition| {
+        edition.counts(now) && edition.missions.iter().any(|meta| meta.template == template)
     }) {
         return Ok(());
     }
-    let instance = char_inst_id.to_string();
-    let operator = some_or!(state.get(&["troop", "chars", &instance]), return Ok(()));
-    let char_id = some_or!(operator.field_str("charId"), return Ok(()));
-    let Some(rarity) = pkg
-        .record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id)
+    let path = ["troop", "chars", &char_inst_id.to_string()];
+    let operator = some_or!(state.object_row(&path), return Ok(()));
+    let char_id = some_or!(operator.get_str("charId"), return Ok(())).into_owned();
+    let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, &char_id)
         .and_then(|row| row.i64("Rarity"))
-        .map(|value| value + 1)
     else {
         return Ok(());
     };
-    let phase = operator.field_i64("evolvePhase")
-        .unwrap_or(0);
-    let level = operator.field_i64("level").unwrap_or(0);
-    let skill = operator.field_i64("mainSkillLvl")
-        .unwrap_or(0);
-    for edition in editions.iter().filter(|edition| edition.counts(now)) {
-        if !edition.rewards_open(state, now) || !group_unlocked(state, &edition.group) {
-            continue;
+    let rarity = rarity + 1;
+    let phase = operator.get_i64("evolvePhase").unwrap_or_default();
+    let current = operator.get_i64(field).unwrap_or_default();
+    advance_matching(state, pkg, now, Source::Training(&char_id), template, 1, |edition, meta| {
+        if leveling && phase != int_or(param_at(meta, 4), i64::MAX) {
+            return false;
         }
-        for meta in &edition.missions {
-            let crossed = match (&event, meta.template.as_str()) {
-                (OperatorEvent::Evolve { previous }, "ActEvolveChar") => {
-                    let required = int_or(param_at(meta, 4), i64::MAX);
-                    *previous < required && phase >= required
-                }
-                (OperatorEvent::Level { previous }, "ActUpgradeChar") => {
-                    let required = int_or(param_at(meta, 5), i64::MAX);
-                    phase == int_or(param_at(meta, 4), i64::MAX)
-                        && *previous < required
-                        && level >= required
-                }
-                (OperatorEvent::Skill { previous }, "ActUpgradeSkill") => {
-                    let required = int_or(param_at(meta, 4), i64::MAX);
-                    *previous < required && skill >= required
-                }
-                _ => false,
-            };
-            if !crossed
-                || param_at(meta, 1) != edition.id
-                || rarity != int_or(param_at(meta, 3), 0)
-                || (meta.count_end_ts >= 0 && now > meta.count_end_ts)
-                || !available(state, pkg, meta)
-            {
-                continue;
-            }
-            let Some(target) = target(meta) else { continue };
-            let value = saved_value(state, meta).max(0);
-            let seen = [
-                FAMILY,
-                edition.id.as_str(),
-                "trained",
-                meta.id.as_str(),
-                char_id,
-            ];
-            if value < target && crate::ext::ext_get(state, &seen).is_none() {
-                crate::ext::ext_set_i64(state, &seen, 1)?;
-                write_node(state, meta, MISSION_STATE_ACTIVE, target, value + 1)?;
-            }
-        }
-    }
+        let required = int_or(param_at(meta, if leveling { 5 } else { 4 }), i64::MAX);
+        previous < required && current >= required
+            && param_at(meta, 1) == edition.id
+            && rarity == int_or(param_at(meta, 3), 0)
+    })?;
     Ok(())
 }
 

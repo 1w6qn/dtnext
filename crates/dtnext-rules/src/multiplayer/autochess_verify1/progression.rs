@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
-    write_mission_node, ActivityClaim, MissionOutcome, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
+    ActivityClaim, MissionOutcome, ACTIVITY_MISSION_TYPE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::reward::merge_items;
 use serde::Deserialize;
 use super::{Catalog, Constants, EXT, ID, PATH, RUN, TRAINING};
+use super::super::autochess::progression::{self as shared, claim_missions, mission_path, write_mission};
+pub use super::super::autochess::progression::MilestoneClaim;
 use crate::grant::grant_rewards_with_chars;
 
 const FUNNY: &str = "mode_funny";
@@ -15,7 +17,6 @@ const MILESTONE_POINT: [&str; 5] = [PATH[0], PATH[1], PATH[2], "milestone", "poi
 const MILESTONE_GOT: [&str; 5] = [PATH[0], PATH[1], PATH[2], "milestone", "got"];
 const DAILY: [&str; 4] = [PATH[0], PATH[1], PATH[2], "dailyMission"];
 const DAILY_DAY: [&str; 3] = [EXT[0], EXT[1], "dailyDay"];
-const MISSION_TYPE: &str = "ACTIVITY";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -352,24 +353,14 @@ fn advance_daily(
     constants: &Constants,
     earned: i64,
 ) -> RuleResult<(i64, i64)> {
-    let mut mission = state.get(&DAILY).or_internal("卫戍协议缺少每日任务进度")?;
+    let mission = state.get(&DAILY).or_internal("卫戍协议缺少每日任务进度")?;
     if earned <= 0 || mission["state"] == 1 {
         return Ok((0, 0));
     }
-    let target = constants.daily_mission_param;
-    let previous = mission["process"].i64_or_zero()
-        .clamp(0, target);
-    let count = previous.saturating_add(earned).min(target);
-    let reached = count >= target;
-    let bonus = if reached {
-        constants.daily_mission_reward_count
-    } else {
-        0
-    };
-    mission["process"] = json!(count);
-    mission["state"] = json!(i64::from(reached));
-    state.set_value(&DAILY, mission)?;
-    Ok((count - previous, bonus))
+    shared::advance_daily(
+        state, &DAILY, mission, earned,
+        constants.daily_mission_param, constants.daily_mission_reward_count,
+    )
 }
 
 fn add_points(state: &mut PlayerState, catalog: &Catalog, earned: i64) -> RuleResult<i64> {
@@ -413,15 +404,6 @@ pub(crate) fn grant_points(
     }))
 }
 
-fn mission_path(id: &str) -> [&str; 4] {
-    ["mission", "missions", MISSION_TYPE, id]
-}
-
-fn write_mission(state: &mut PlayerState, id: &str, target: i64, value: i64) -> RuleResult {
-    write_mission_node(state, MISSION_TYPE, id, MISSION_STATE_ACTIVE, target, value)?;
-    Ok(())
-}
-
 fn advance_missions(state: &mut PlayerState, catalog: &Catalog, result: &Outcome<'_>) -> RuleResult {
     for row in &catalog.missions {
         if !row.param.modes.split(';').any(|mode| mode == result.mode) {
@@ -451,36 +433,20 @@ pub(crate) fn confirm_missions(
     claim: ActivityClaim<'_>,
 ) -> RuleResult<MissionOutcome> {
     let catalog = Catalog::get()?;
-    let mut out = MissionOutcome::default();
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
-        return Ok(out);
+        return Ok(MissionOutcome::default());
     }
-    for row in &catalog.missions {
-        let id = row.id.as_str();
-        let selected = match claim {
-            ActivityClaim::Single(wanted) => id == wanted,
-            ActivityClaim::List(ids) => ids.iter().any(|wanted| id == wanted),
-            ActivityClaim::Group(group) => group == ID,
-        };
-        if !selected {
-            continue;
-        }
-        let mut node = state.get(&mission_path(id)).unwrap_or(Value::Null);
-        if node["state"] != MISSION_STATE_ACTIVE
-            || node["progress"][0]["value"].i64_or_zero() < row.param.target
-        {
-            continue;
-        }
-        let granted = grant_rewards_with_chars(state, package, now, &row.rewards)?;
-        node["state"] = json!(MISSION_STATE_CLAIMED);
-        state.set_value(&mission_path(id), node)?;
+    let missions = catalog.missions.iter()
+        .map(|row| (row.id.as_str(), row.param.target, row.rewards.as_slice()));
+    let out = claim_missions(state, ID, claim, missions, |state, out, rewards| {
+        let granted = grant_rewards_with_chars(state, package, now, rewards)?;
         merge_items(&mut out.items, granted.items);
         out.reward_items.extend(granted.reward_items);
-        out.changed = true;
-    }
+        Ok(())
+    })?;
     if out.changed {
         if catalog.missions.iter().all(|row| {
-            state.get_i64(&["mission", "missions", MISSION_TYPE, &row.id, "state"])
+            state.get_i64(&["mission", "missions", ACTIVITY_MISSION_TYPE, &row.id, "state"])
                 == Some(MISSION_STATE_CLAIMED)
         }) {
             state.set_i64(&["mission", "missionGroups", ID], 1)?;
@@ -488,13 +454,6 @@ pub(crate) fn confirm_missions(
         crate::system_push::settle_activity_medals(state, package, now, ID)?;
     }
     Ok(out)
-}
-
-#[derive(Default)]
-pub struct MilestoneClaim {
-    pub milestones: Vec<String>,
-    pub items: Vec<Value>,
-    pub medals: Vec<String>,
 }
 
 pub fn claim_milestones(
@@ -510,7 +469,7 @@ pub fn claim_milestones(
         .get(&MILESTONE_GOT)
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
-    let mut claimed = Vec::new();
+    let mut outcome = MilestoneClaim::default();
     let mut rewards = Vec::new();
     let mut eligible = milestone_id.is_none();
     for row in &catalog.activity.mile_stone_list {
@@ -519,21 +478,14 @@ pub fn claim_milestones(
         }
         eligible = true;
         if !got.iter().any(|got| got == row.milestone_id.as_str()) {
-            claimed.push(row.milestone_id.clone());
+            outcome.milestones.push(row.milestone_id.clone());
             rewards.push(row.item.clone());
         }
     }
     RuleError::reject_if(!eligible, "卫戍协议功勋奖励档位不存在或认证不足")?;
-    if claimed.is_empty() {
-        return Ok(MilestoneClaim::default());
+    if outcome.milestones.is_empty() {
+        return Ok(outcome);
     }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    got.extend(claimed.iter().map(|id| json!(id)));
-    state.set_value(&MILESTONE_GOT, Value::Array(got))?;
-    let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, ID)?;
-    Ok(MilestoneClaim {
-        milestones: claimed,
-        items,
-        medals,
-    })
+    got.extend(outcome.milestones.iter().map(|id| json!(id)));
+    outcome.grant(state, package, now, ID, &MILESTONE_GOT, got, &rewards)
 }

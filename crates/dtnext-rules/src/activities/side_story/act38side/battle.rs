@@ -2,7 +2,7 @@ use crate::battle::activity::{DropRound, Drops};
 use dtnext_rules_core::prelude::*;
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::Archive;
 
 const STAGE_PREFIX: &str = "act38side_";
 pub(super) const TRUST_BONUS: [&str; 4] = [
@@ -12,38 +12,13 @@ pub(super) const TRUST_BONUS: [&str; 4] = [
     "char_4155_talr",
 ];
 
-pub fn stage_belongs(stage: &str) -> bool {
-    STAGES.belongs(stage)
-}
-
-pub(in crate::activities) const STAGES: SideStoryStages = SideStoryStages {
-    prefix: STAGE_PREFIX,
-    zone_prefixes: [ORIGINAL, RERUN],
-    retro: Archive::ListedStage(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    STAGE_PREFIX, [ORIGINAL, RERUN], Archive::ListedStage(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
     entered: entry_unlocked,
     allowed: |state, _, archived| !archived || dtnext_rules_core::activity::retro::block_open(state, RETRO),
-};
-
-pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    STAGES.seed_entries(
-        state,
-        package,
-        now,
-        [
-            "act38side_st01",
-            "act38side_ex01",
-            "act38side_s01",
-            "act38side_sp01",
-        ],
-    )
-}
-
-pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    stage_belongs(stage)
-        && side_battle::stage_favor_bonus(&TRUST_BONUS, char_id, || {
-            edition_at(package, started_at, false).is_some()
-        })
+    entries: ["act38side_st01", "act38side_ex01", "act38side_s01", "act38side_sp01"],
+    favor: TRUST_BONUS,
 }
 
 pub(crate) fn adjust_drops(

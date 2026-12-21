@@ -199,42 +199,18 @@ fn progress(state: &mut PlayerState, task: &Record<'_>) -> Option<[i64; 2]> {
     Some([value, target])
 }
 
-pub(crate) fn settle_challenge(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    current: &Value,
-    outer: &mut Value,
-    now: i64,
-) -> RuleResult<Option<Value>> {
-    let id = current["game"]["predefined"].str_or_empty();
-    let detail = some_or!(pkg.rogue_detail(THEME), return Ok(None));
-    let challenge = some_or!(detail.dict_record("Challenges", id), return Ok(None));
-    let tasks: Vec<_> = challenge_tasks(&challenge)
-        .filter_map(|(id, task)| Some((id, progress(state, &task)?)))
-        .collect();
-    let before = outer["challenge"]["reward"][id].as_i64() == Some(1)
-        || outer["challenge"]["grade"][id].as_i64() == Some(2);
-    let complete = !tasks.is_empty() && tasks.iter().all(|(_, [value, target])| value >= target);
-    let mut items = Vec::new();
-    if complete && !before {
-        let rewards = challenge.list("Rewards")
-            .map(|list| RewardBundle::from_list(pkg, list)).unwrap_or_default();
-        (pkg.services.grant)(state, pkg, now, &rewards)?;
-        items.extend(rewards.into_iter().map(|reward| {
-            json!({"id":reward.id,"count":reward.count,"type":reward.item_type})
-        }));
-        outer["challenge"]["reward"][id] = json!(1);
-        outer["challenge"]["grade"][id] = json!(2);
+pub(in crate::rlv2) fn settled_tasks(state: &mut PlayerState, row: &Record<'_>) -> Vec<Value> {
+    challenge_tasks(row).filter_map(|(id, task)| {
+        let [value, target] = progress(state, &task)?;
+        Some(json!({"taskId":id,"progress":[value.min(target), target]}))
+    }).collect()
+}
+
+pub(in crate::rlv2) fn sync_challenges(detail: &Record<'_>, outer: &mut Value) {
+    for (id, row) in challenges(detail) {
+        let status = challenge_status(detail, outer, id, &row);
+        outer["challenge"]["grade"][id] = json!(status);
     }
-    for (other, row) in challenges(&detail) {
-        let status = challenge_status(&detail, outer, other, &row);
-        outer["challenge"]["grade"][other] = json!(status);
-    }
-    let tasks: Vec<_> = tasks.into_iter().map(|(id, [value, target])| {
-        json!({"taskId":id, "progress":[value.min(target), target]})
-    }).collect();
-    Ok(Some(json!({"items":items, "before":before, "complete":complete || before,
-        "tasks":tasks, "score":0, "isHighScore":false})))
 }
 
 pub(crate) fn settle_normal(
@@ -246,12 +222,7 @@ pub(crate) fn settle_normal(
     now: i64,
 ) -> RuleResult {
     let detail = common::theme_detail(pkg, THEME)?;
-    if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
-        for (stage, count) in stages {
-            let slot = &mut outer["record"]["stageCnt"][stage];
-            *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(count.as_i64().unwrap_or(0)));
-        }
-    }
+    common::record_won_stages(state, outer);
     let band = brief["band"].str_or_empty();
     let ending = brief["ending"].str_or_empty();
     let grade = brief["modeGrade"].i64_or_zero();
@@ -259,26 +230,9 @@ pub(crate) fn settle_normal(
         let root = band_ref_rows(&detail).into_iter().find(|(id, _)| id == band)
             .map(|(_, row)| row.normal_band_id).filter(|id| !id.is_empty())
             .unwrap_or_else(|| band.to_owned());
-        let slot = &mut outer["record"]["bandCnt"][&root][ending];
-        *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(1));
-        let slot = &mut outer["record"]["bandGrade"][&root][ending];
-        *slot = json!(slot.as_i64().unwrap_or(grade).max(grade));
+        common::record_band(outer, &root, ending, grade, grade);
     }
-    let constants = detail.table("DetailConst");
-    let limit = constants.as_ref().and_then(|row| row.i64("HistoricalRecordsCount"))
-        .and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0);
-    let start = constants.and_then(|row| row.i64("HistoricalRecordsStartTime"));
-    if let Some(limit) = limit.filter(|_| start.is_some_and(|start| now >= start)) {
-        let history = &mut outer["record"]["history"];
-        if !history.is_array() {
-            *history = json!([]);
-        }
-        let history = history.as_array_mut().expect("history array");
-        history.push(json!({"seed":brief["seed"], "bandId":band, "mode":"NORMAL", "modeGrade":grade,
-            "ending":ending, "failEnding":brief["failEnding"], "result":i64::from(success), "endTs":brief["endTs"]}));
-        let excess = history.len().saturating_sub(limit);
-        history.drain(..excess);
-    }
+    common::record_history(outer, &detail, THEME, brief, success, now);
     for kind in ["copper", "relic"] {
         if let Some(Value::Object(entries)) =
             crate::ext::ext_get(state, &["rlv2", "run", "archive", kind])

@@ -6,39 +6,19 @@ use dtnext_rules_core::activity::act25side::{
 use super::KIND;
 use crate::activities::shared::currency::ShopCoin;
 
-pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
-    let edition = match shop {
-        ORIGINAL_SHOP => ORIGINAL,
-        RERUN_SHOP => RERUN,
-        _ => return None,
-    };
-    Some(["activity", KIND, edition, "actCoin"])
-}
-
-pub(super) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
-    match edition {
-        ORIGINAL => credit_currency(state, ORIGINAL_SHOP, 0),
-        RERUN => credit_currency(state, RERUN_SHOP, 0),
-        _ => Ok(()),
+crate::activities::shared::currency::edition_shops! {
+    grant_currency, sync_currency;
+    [(ORIGINAL, ORIGINAL_SHOP, ORIGINAL_COIN), (RERUN, RERUN_SHOP, RERUN_COIN)]
+    => |state, edition, shop, _item, gain| {
+        let wallet = ShopCoin::new(shop, ["activity", KIND, edition, "actCoin"]);
+        let balance = wallet.balance(state).max(0).checked_add(gain).or_internal("孤星商店余额溢出")?;
+        wallet.write(state, balance)
     }
 }
 
-pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
-    let shop = match reward.id.as_str() {
-        ORIGINAL_COIN => ORIGINAL_SHOP,
-        RERUN_COIN => RERUN_SHOP,
-        _ => return Ok(false),
-    };
-    credit_currency(state, shop, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> RuleResult {
-    let mirror = coin_mirror(shop).expect("孤星商店活动币路径");
-    let wallet = ShopCoin::new(shop, mirror);
-    let balance = wallet
-        .balance(state).max(0).checked_add(count).or_internal("孤星商店余额溢出")?;
-    wallet.write(state, balance)
+pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
+    let (edition, _, _) = CURRENCIES.into_iter().find(|&(_, id, _)| id == shop)?;
+    Some(["activity", KIND, edition, "actCoin"])
 }
 
 /// 复刻商店与指令目录使用相同的家具持有上限和情报凭证档位。

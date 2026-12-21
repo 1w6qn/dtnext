@@ -64,7 +64,9 @@ use sarkaz::{
 mod content;
 mod inventory;
 mod opening;
+mod predefined;
 mod random;
+mod runes;
 mod scene;
 
 use content::{
@@ -176,7 +178,7 @@ mod training_effects;
 pub use training::training_progress;
 
 use battle::battle_id_for;
-use battle_reward::grant_reward_item;
+use battle_reward::RunRewards;
 use common::{
     current_theme, default_ending, mode_id, next_event_index, pending_event, run_counter_add, seed,
     set_event_seq, RunState,

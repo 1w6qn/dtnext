@@ -95,54 +95,45 @@ pub(super) fn finish_training(
     args: &Value,
 ) -> RuleResult<Value> {
     let encrypted = string(args, "data")?;
-    let receipt_path = [EXT, GUIDE_RECEIPT];
-    if let Some(response) =
-        multiplay_battle::cached_training_response(state, &receipt_path, encrypted)
-    {
-        return Ok(response);
-    }
-    let pending_path = [EXT, GUIDE_PENDING];
-    let pending = pending_finish(ext_get(state, &pending_path), package, now)?;
-    let report = multiplay_battle::matching_report(&pending, encrypted)
-        .or_bad_request("促融共竞教学战报与开局记录不符")?;
-    RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞教学战报校验失败")?;
+    multiplay_battle::finish_training(
+        state, &[EXT, GUIDE_PENDING], &[EXT, GUIDE_RECEIPT], encrypted,
+        |pending| pending_finish(pending, package, now),
+        |state, pending| {
+            let report = multiplay_battle::matching_report(pending, encrypted)
+                .or_bad_request("促融共竞教学战报与开局记录不符")?;
+            RuleError::reject_if(multiplay_battle::has_cheat_flag(&report, args), "促融共竞教学战报校验失败")?;
 
-    let stage = string(&pending, "stageId")?;
-    let (_, mode) = stage_mode(data, stage)?;
-    let give_up = args["giveUp"] == true;
-    let result_info = &args[project_key(mode.project)];
-    let result = Score::read(data, mode, result_info, give_up)?;
-    let complete = !give_up
-        && report["completeState"]
-            .as_i64()
-            .is_some_and(|rank| rank >= 3);
-    let previous = stage_score(state, stage);
-    let first = first_clear(
-        state,
-        package,
-        now,
-        stage,
-        complete && previous < result.clear_threshold(data),
-    )?;
-    if !give_up {
-        save_stage(state, stage, previous.max(result.score))?;
-    }
-    refresh(state, package, now)?;
-    let settlement = result.response(
-        previous,
-        give_up,
-        result_info,
-        &Value::Null,
-        false,
-        progression::StageAward::default(),
-    );
-    multiplay_battle::save_training_response(
-        state,
-        &pending_path,
-        &receipt_path,
-        pending,
-        settlement,
-        first,
+            let stage = string(pending, "stageId")?;
+            let (_, mode) = stage_mode(data, stage)?;
+            let give_up = args["giveUp"] == true;
+            let result_info = &args[project_key(mode.project)];
+            let result = Score::read(data, mode, result_info, give_up)?;
+            let complete = !give_up
+                && report["completeState"]
+                    .as_i64()
+                    .is_some_and(|rank| rank >= 3);
+            let previous = stage_score(state, stage);
+            let first = first_clear(
+                state,
+                package,
+                now,
+                stage,
+                complete && previous < result.clear_threshold(data),
+            )?;
+            if !give_up {
+                save_stage(state, stage, previous.max(result.score))?;
+            }
+            refresh(state, package, now)?;
+            let settlement = result.response(
+                previous,
+                give_up,
+                result_info,
+                &Value::Null,
+                false,
+                progression::StageAward::default(),
+            );
+            Ok((settlement, first))
+        },
     )
 }
 
@@ -214,19 +205,10 @@ pub(super) fn finish_multi(
         args["isFriend"] == true,
         award,
     );
-    let mut response = json!({"data":settlement});
-    let receipt = json!({
-        "sceneId":scene,"partnerUid":pending["partnerUid"],"response":response,
-    });
-    ext_set(state, &receipt_path, receipt)?;
-    crate::system_push::enqueue_medals(state, medals)?;
-    notices.finish_scene(
-        state,
-        ID,
-        scene,
-        action == super::Action::RecordOutcome,
-        &mut response,
+    let mut response = multiplay_battle::save_match(
+        state, &receipt_path, scene, &pending["partnerUid"], settlement, medals,
     )?;
+    notices.finish_scene(state, ID, scene, action == super::Action::RecordOutcome, &mut response)?;
     ext_remove(state, &pending_path)?;
     Ok(response)
 }

@@ -174,7 +174,7 @@ pub struct Counterexample {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Certificate {
     pub assumption: &'static str,
     pub source_fingerprint: String,
@@ -213,15 +213,7 @@ fn certify(
         assumption: ASSUMPTION,
         source_fingerprint: plan.fingerprint.clone(),
         variants: total,
-        checked: 0,
-        all_model_perfect: false,
-        warnings: BTreeSet::new(),
-        min_kills: None,
-        max_kills: None,
-        latest_tick: 0,
-        max_deaths: 0,
-        digest: None,
-        failed: None,
+        ..Certificate::default()
     };
     // 优先检查边界分支和已知反例，摘要始终按分支编号排列。
     let mut evidence = plan.fingerprint.as_bytes().to_vec();
@@ -286,7 +278,7 @@ pub fn verify_all(c: &Catalog, p: &Plan, b: &Budget) -> Result<Certificate> {
     certify(c, c.stage(key)?, p, deck.variants, b, &BTreeSet::new())
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct RobustReport {
     pub assumption: &'static str,
     pub client_verified: bool,
@@ -345,20 +337,9 @@ pub fn robust(
     let e = c.stage(key)?;
     let mut report = RobustReport {
         assumption: ASSUMPTION,
-        client_verified: false,
         stage: e.id.clone(),
-        variants: 0,
-        rounds: 0,
-        replays: 0,
-        attempts: 0,
-        rejected: 0,
         stop: "exhausted",
-        quality: None,
-        model_clear: false,
-        plan: None,
-        certificate: None,
-        last_counterexample: None,
-        elapsed_us: 0,
+        ..RobustReport::default()
     };
     let mut search = || -> Result<()> {
         let (_, deck) = c.variants(key, b)?;
@@ -439,20 +420,10 @@ pub fn robust(
                 if !seen.insert(timeline_key(&trial)?) {
                     break;
                 }
-                let mut w = World::observe(&prep.stage, &trial.observation, b)?;
-                let Ok(outcome) = w.replay(&prep.stage, &trial.actions, &trial.skills, b) else {
+                let w = World::observe(&prep.stage, &trial.observation, b)?;
+                let Some(p) = trial.replay_perfect(&prep.stage, w, b)? else {
                     break;
                 };
-                if outcome.end != End::Perfect {
-                    break;
-                }
-                let p = Plan::create(
-                    &prep.stage,
-                    &trial.observation,
-                    trial.actions,
-                    trial.skills,
-                    outcome,
-                )?;
                 if report.check(c, e, &p, b, &mut early)? {
                     break;
                 }

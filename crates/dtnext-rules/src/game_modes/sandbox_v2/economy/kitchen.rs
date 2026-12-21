@@ -7,7 +7,7 @@ use dtnext_rules_core::tables::SANDBOX_ITEM_TYPE;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-pub(super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let cost = number(&ctx.data["basicConst"]["drinkCostOnce"]);
     let bottles = number(&ctx.data["basicConst"]["drinkMakeLimit"]);
     let limit = multiply(cost, bottles)?;
@@ -61,7 +61,7 @@ pub(super) fn extract(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     Ok(json!({"item":{"id":stamina,"count":produced}}))
 }
 
-pub(super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
     let mut main = ingredients(ctx, &req["main"], "MAIN", 3)?;
     ensure!(
@@ -216,7 +216,7 @@ pub(super) fn spend_food_by_id(ctx: &mut Context<'_>, id: &str, mut count: i64) 
     Ok(())
 }
 
-pub(super) fn eat(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(in super::super) fn eat(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     let char_inst = req["charInstId"].as_i64().context("missing sandbox V2 operator")?;
     let key = char_inst.to_string();
     ensure!(

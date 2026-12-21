@@ -70,24 +70,6 @@ struct Cli {
     action: Option<Action>,
 }
 
-#[derive(Args, Clone, Copy)]
-struct Limits {
-    /// 每关候选上限，首个零漏敌解即停
-    #[arg(long,default_value_t=Options::default().attempts,value_parser=clap::value_parser!(u32).range(1..=100000))]
-    attempts: u32,
-    /// 固定种子保证相同输入和尝试上限下的可复现性
-    #[arg(long, default_value_t = 0)]
-    seed: u64,
-}
-impl From<Limits> for Options {
-    fn from(v: Limits) -> Self {
-        Self {
-            attempts: v.attempts,
-            seed: v.seed,
-        }
-    }
-}
-
 #[derive(Args)]
 struct PlanSource {
     /// 单份计划文件，也可以改用 --library 与 --stage
@@ -108,6 +90,53 @@ impl PlanSource {
             _ => bail!("请指定 --plan，或同时指定 --library 和 --stage"),
         }
     }
+}
+
+#[derive(Args, Default)]
+struct Scenario {
+    #[arg(long, default_value = DEFAULT_STAGE)]
+    stage: String,
+    /// 要固定的假设分支（从 0 开始；默认拒绝含随机组的关卡）
+    #[arg(long)]
+    variant: Option<u64>,
+    #[arg(long)]
+    observation: Option<PathBuf>,
+}
+
+#[derive(Args, Default)]
+struct Solve {
+    #[command(flatten)]
+    scenario: Scenario,
+    #[arg(long)]
+    budget_ms: Option<u64>,
+    /// 在搜索计时之外单独复演，输出换人候选、部署前费用和首漏复盘
+    #[arg(long)]
+    review: bool,
+    /// 首个模型可行解复验通过后即返回，未清场的近似解仍只用于诊断
+    #[arg(long)]
+    first_clear: bool,
+    /// 读取上一次的已验证方案；保留已有开局，在同阵容、同关卡尝试改进
+    #[arg(long, conflicts_with_all=["observation","lock_plan"])]
+    resume_plan: Option<PathBuf>,
+    /// 出现此标记文件时在候选边界停下并返回已复验的最好方案；不会修改标记
+    #[arg(long)]
+    pause_file: Option<PathBuf>,
+    /// 只从已验证、同身份方案的前缀继续，不更改锁定动作
+    #[arg(long, requires = "lock_through", conflicts_with = "observation")]
+    lock_plan: Option<PathBuf>,
+    #[arg(long, requires = "lock_plan")]
+    lock_through: Option<u32>,
+    /// 首个零漏敌解通过后尝试删去多余部署与开技能，逐次重新复验
+    #[arg(long)]
+    compact: bool,
+    /// 输出到新 JSON；不覆盖已有文件
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// 在终端直接显示部署图与操作表，--out 仍保存完整 JSON
+    #[arg(long)]
+    sheet: bool,
+    #[command(flatten)]
+    limits: Options,
 }
 
 #[derive(Subcommand)]
@@ -136,58 +165,12 @@ enum Action {
         #[arg(long)]
         out: Option<PathBuf>,
         #[command(flatten)]
-        limits: Limits,
+        limits: Options,
     },
     /// 查看地图、波次、警告及指定时刻的阵容和在场敌人
-    Inspect {
-        #[arg(long, default_value = DEFAULT_STAGE)]
-        stage: String,
-        /// 要固定的假设分支（从 0 开始；默认拒绝含随机组的关卡）
-        #[arg(long)]
-        variant: Option<u64>,
-        #[arg(long)]
-        observation: Option<PathBuf>,
-    },
+    Inspect(Scenario),
     /// 静态求解；传入时间预算切换为限时模式
-    Solve {
-        #[arg(long, default_value = DEFAULT_STAGE)]
-        stage: String,
-        /// 要固定的假设分支（从 0 开始；默认拒绝含随机组的关卡）
-        #[arg(long)]
-        variant: Option<u64>,
-        #[arg(long)]
-        observation: Option<PathBuf>,
-        #[arg(long)]
-        budget_ms: Option<u64>,
-        /// 在搜索计时之外单独复演，输出换人候选、部署前费用和首漏复盘
-        #[arg(long)]
-        review: bool,
-        /// 首个模型可行解复验通过后即返回，未清场的近似解仍只用于诊断
-        #[arg(long)]
-        first_clear: bool,
-        /// 读取上一次的已验证方案；保留已有开局，在同阵容、同关卡尝试改进
-        #[arg(long, conflicts_with_all=["observation","lock_plan"])]
-        resume_plan: Option<PathBuf>,
-        /// 出现此标记文件时在候选边界停下并返回已复验的最好方案；不会修改标记
-        #[arg(long)]
-        pause_file: Option<PathBuf>,
-        /// 只从已验证、同身份方案的前缀继续，不更改锁定动作
-        #[arg(long, requires = "lock_through", conflicts_with = "observation")]
-        lock_plan: Option<PathBuf>,
-        #[arg(long, requires = "lock_plan")]
-        lock_through: Option<u32>,
-        /// 首个零漏敌解通过后尝试删去多余部署与开技能，逐次重新复验
-        #[arg(long)]
-        compact: bool,
-        /// 输出到新 JSON；不覆盖已有文件
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// 在终端直接显示部署图与操作表，--out 仍保存完整 JSON
-        #[arg(long)]
-        sheet: bool,
-        #[command(flatten)]
-        limits: Limits,
-    },
+    Solve(Solve),
     /// 改动一条部署或技能，逐帧复演，不重新搜索或覆盖原方案
     Adjust(workshop::Edit),
     /// 从本地资源重新加载关卡，按原时间戳严格复验单份结果
@@ -233,7 +216,7 @@ enum Action {
         #[arg(long)]
         variant: Option<u64>,
         #[command(flatten)]
-        limits: Limits,
+        limits: Options,
     },
 }
 
@@ -328,7 +311,7 @@ fn print(v: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct Solved {
     scope: &'static str,
     client_verified: bool,
@@ -366,33 +349,12 @@ impl Solved {
     fn empty(e: &Entry) -> Self {
         Self {
             scope: DISCLAIMER,
-            client_verified: false,
             stage: e.id.clone(),
             code: e.code.clone(),
             name: e.name.clone(),
-            warnings: vec![],
-            max_base: false,
-            maxed: false,
-            placements: 0,
-            preparation_us: 0,
-            elapsed_us: 0,
-            overrun_us: 0,
-            first_verified_us: None,
-            first_clear_us: None,
-            attempts: 0,
-            candidates: 0,
-            rejected: 0,
-            improvements: 0,
-            quality: None,
-            model_clear: false,
             stop: "unsupported",
-            reason: None,
-            hint: None,
-            map: vec![],
-            frames_per_second: FPS as u32,
-            guide: vec![],
-            review: None,
-            plan: None,
+            frames_per_second: FPS,
+            ..Self::default()
         }
     }
     fn finish(&mut self, r: Report<Plan, i64>, prep: &Prepared) -> Result<()> {
@@ -439,7 +401,7 @@ fn solve(
     c: &Catalog,
     e: &Entry,
     variant: Option<u64>,
-    limits: Limits,
+    limits: Options,
     ms: Option<u64>,
     input: session::Input,
     compact: bool,
@@ -453,7 +415,7 @@ fn solve(
         Ok(p) => {
             out.warnings = p.stage.warnings.iter().cloned().collect();
             out.placements = p.placements();
-            Job::new(p, input.observation, limits.into(), &b)
+            Job::new(p, input.observation, limits, &b)
         }
         Err(err) => {
             out.elapsed_us = micros(start.elapsed());
@@ -585,7 +547,7 @@ enum Request {
         quit: bool,
     },
 }
-fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
+fn stream(prep: Arc<Prepared>, limits: Options) -> Result<()> {
     let s = &prep.stage;
     print(
         &json!({"event":"ready","identity":s.identity,"scope":DISCLAIMER,"client_verified":false,
@@ -612,7 +574,7 @@ fn stream(prep: Arc<Prepared>, limits: Limits) -> Result<()> {
                     let b = budget(started, Some(budget_ms))?.with_reserve(
                         (Duration::from_millis(budget_ms) / 4).min(Duration::from_micros(400)),
                     );
-                    match cursor.job(observation, limits.into(), &b) {
+                    match cursor.job(observation, limits, &b) {
                         Ok(input) => Ok(Command::Submit {
                             revision,
                             input,
@@ -664,21 +626,10 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         rogue: cli.rogue,
     })?;
     let cold = micros(started.elapsed());
-    let action = cli.action.unwrap_or_else(|| Action::Solve {
-        stage: DEFAULT_STAGE.into(),
-        variant: None,
-        observation: None,
-        budget_ms: None,
-        compact: false,
-        review: false,
-        first_clear: false,
-        pause_file: None,
-        resume_plan: None,
-        lock_plan: None,
-        lock_through: None,
-        out: None,
-        sheet: false,
-        limits: Limits { attempts: Options::default().attempts, seed: 0 },
+    let action = cli.action.unwrap_or_else(|| {
+        let mut solve = Solve::default();
+        solve.scenario.stage = DEFAULT_STAGE.into();
+        Action::Solve(solve)
     });
     match action {
         Action::Catalog { prefix, operators } => {
@@ -715,48 +666,33 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
             out,
         } => {
             let b = budget(Instant::now(), budget_ms)?;
-            let report = crate::variants::robust(&c, &stage, limits.into(), rounds, &b)?;
+            let report = crate::variants::robust(&c, &stage, limits, rounds, &b)?;
             if let Some(path) = out {
                 write_new(&path, &report)?
             }
             print(&report)?
         }
-        Action::Inspect {
-            stage,
-            variant,
-            observation,
-        } => {
-            let s = Stage::load_variant(&c, c.stage(&stage)?, &Budget::unlimited(), variant).map_err(explain)?;
-            print(&inspect(&s, &get_obs(observation.as_deref())?)?)?
+        Action::Inspect(input) => {
+            let e = c.stage(&input.stage)?;
+            let s = Stage::load_variant(&c, e, &Budget::unlimited(), input.variant).map_err(explain)?;
+            print(&inspect(&s, &get_obs(input.observation.as_deref())?)?)?
         }
-        Action::Solve {
-            stage,
-            variant,
-            observation,
-            budget_ms,
-            out,
-            limits,
-            compact,
-            sheet,
-            review,
-            first_clear,
-            pause_file,
-            resume_plan,
-            lock_plan,
-            lock_through,
-        } => {
-            let prior = resume_plan.as_deref().map(load_plan).transpose()?;
-            let obs = if let Some(plan)=&prior {
-                ensure!(plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant==variant,
+        Action::Solve(config) => {
+            let Scenario { stage, variant, observation } = config.scenario;
+            let prior = config.resume_plan.as_deref().map(load_plan).transpose()?;
+            let obs = if let Some(plan) = &prior {
+                ensure!(
+                    plan.identity.stage == c.stage(&stage)?.id && plan.identity.variant == variant,
                     "继续搜索时关卡或分支不符");
                 c.verify(plan, &Budget::unlimited())?;
                 plan.observation.clone()
-            } else if let (Some(path), Some(tick)) = (lock_plan, lock_through) {
+            } else if let (Some(path), Some(tick)) = (config.lock_plan, config.lock_through) {
                 let old = load_plan(&path)?;
-                ensure!(old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
+                ensure!(
+                    old.identity.stage == c.stage(&stage)?.id && old.identity.variant == variant,
                     "锁定开局与当前关卡或分支不符");
                 let budget = Budget::unlimited();
-                let s = Stage::load_variant(&c, c.stage(&stage)?, &budget, variant)?;
+                let s = c.plan_stage(&old, &budget)?;
                 old.checkpoint(&s, tick, &budget)?
             } else {
                 get_obs(observation.as_deref())?
@@ -765,19 +701,24 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
                 &c,
                 c.stage(&stage)?,
                 variant,
-                limits,
-                budget_ms,
-                session::Input {observation:obs, prior, first_clear, pause:pause_file},
-                compact,
+                config.limits,
+                config.budget_ms,
+                session::Input {
+                    observation: obs,
+                    prior,
+                    first_clear: config.first_clear,
+                    pause: config.pause_file,
+                },
+                config.compact,
             )?;
-            if review && let Some(plan) = &solved.plan {
-                let s = Stage::load_variant(&c, c.stage(&plan.identity.stage)?, &Budget::unlimited(), plan.identity.variant)?;
+            if config.review && let Some(plan) = &solved.plan {
+                let s = c.plan_stage(plan, &Budget::unlimited())?;
                 workshop::review(&s, &mut solved)?;
             }
-            if let Some(path) = out {
+            if let Some(path) = config.out {
                 write_new(&path, &solved)?
             }
-            if sheet {
+            if config.sheet {
                 if let Some(plan) = &solved.plan {
                     let s = c.verify(plan, &Budget::unlimited())?;
                     crate::sheet(&s, plan)?;
@@ -832,13 +773,13 @@ pub fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()
         Action::Margin { plan, frames } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
-            let s = Stage::load_variant(&c, c.stage(&p.identity.stage)?, &b, p.identity.variant)?;
+            let s = c.plan_stage(&p, &b)?;
             print(&crate::margin(&s, &p, frames, &b)?)?
         }
         Action::Checkpoint { plan, tick, out } => {
             let p = plan.read(&c)?;
             let b = Budget::unlimited();
-            let s = Stage::load_variant(&c, c.stage(&p.identity.stage)?, &b, p.identity.variant)?;
+            let s = c.plan_stage(&p, &b)?;
             let obs = p.checkpoint(&s, tick, &b)?;
             if let Some(path) = out {
                 write_new(&path, &obs)?

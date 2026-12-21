@@ -211,7 +211,69 @@ fn count_entities(
     count
 }
 
-/// 资源点产出不计恢复。`dorm_rec_single&oneself` 的两个值依次用于目标和自身。
+impl DormBuffSplit {
+    fn split_owner_effect(&mut self, group: &str, description: &str) {
+        for clause in description.split(['，', '；', '。']) {
+            let personal = clause.contains("自身心情每小时恢复");
+            let value = parse_vup_values(clause).first().copied().or_else(|| {
+                if personal { parse_vdown_values(clause).first().copied() } else { None }
+            });
+            let Some(value) = value else { continue };
+            let group = group.to_owned();
+            if personal {
+                self.self_only.push(DormBuffEntry { group, value });
+            } else if clause.contains("除自身以外所有干员") {
+                self.individuals.push(DormIndividualEntry {
+                    group,
+                    value,
+                    target: DormIndividualTarget::EveryoneExceptOwner,
+                });
+            } else if clause.contains("所有干员") {
+                self.all.push(DormBuffEntry { group, value });
+            }
+        }
+    }
+}
+
+fn recovery_condition(id: &str, desc: &str, values: &[f64]) -> Option<(f64, DormConditionKind)> {
+    let base = values.first().copied().unwrap_or_default();
+    let per = values.get(1).copied().unwrap_or_default();
+    let kind = if id.starts_with("dorm_rec_all&tired") && desc.contains("以下") {
+        let (base, threshold, extra) = if desc.contains("所有干员") {
+            (base, per, values.get(2).copied().unwrap_or_default())
+        } else {
+            (0.0, base, per)
+        };
+        let threshold_points = threshold.round() as i64;
+        return Some((base, DormConditionKind::MoodAtMost { threshold_points, extra }));
+    } else if id.starts_with("dorm_rec_all&unfull") && desc.contains("名心情未满的干员") && desc.contains("每有") {
+        DormConditionKind::PerUnfull { per }
+    } else if id.starts_with("dorm_rec_all&lv") && desc.contains("每级") {
+        DormConditionKind::PerLevel { per }
+    } else if id.starts_with("dorm_powToRecAll") && desc.contains("发电站") {
+        DormConditionKind::RoomCount { room: "POWER", per }
+    } else if id.starts_with("dorm_hireToRecAll") && desc.contains("每个招募位") {
+        DormConditionKind::RecruitSlots { per }
+    } else if desc.contains("每名") {
+        let keyword = if id.starts_with("dorm_rec_all&profession") {
+            keyword_text(desc).unwrap_or_default().to_string()
+        } else if id.starts_with("dorm_rec_all&group") {
+            group_term_id(desc)?
+        } else {
+            return None;
+        };
+        return Some((0.0, DormConditionKind::EntityCount {
+            keyword,
+            per: base,
+            cap: entity_cap(desc),
+        }));
+    } else {
+        return None;
+    };
+    Some((base, kind))
+}
+
+/// 资源点产出不计恢复。单体兼自身的两个值依次用于目标和自身。
 fn split_dorm_buffs(
     buffs: &[ActiveBuff],
     scope_package: Option<&Package>,
@@ -227,39 +289,13 @@ fn split_dorm_buffs(
         }
         let group = buff_group_key(id).to_string();
         if scope_package.is_some() && group == "dorm_rec_all&oneself" {
-            for clause in desc.split(['，', '；', '。']) {
-                if clause.contains("自身心情每小时恢复") {
-                    let value = parse_vup_values(clause)
-                        .first()
-                        .copied()
-                        .or_else(|| parse_vdown_values(clause).first().copied());
-                    if let Some(value) = value {
-                        out.self_only.push(DormBuffEntry {
-                            group: group.clone(),
-                            value,
-                        });
-                    }
-                } else if clause.contains("除自身以外所有干员") {
-                    if let Some(value) = parse_vup_values(clause).first().copied() {
-                        out.individuals.push(DormIndividualEntry {
-                            group: group.clone(),
-                            value,
-                            target: DormIndividualTarget::EveryoneExceptOwner,
-                        });
-                    }
-                } else if clause.contains("所有干员") {
-                    if let Some(value) = parse_vup_values(clause).first().copied() {
-                        out.all.push(DormBuffEntry {
-                            group: group.clone(),
-                            value,
-                        });
-                    }
-                }
-            }
+            out.split_owner_effect(&group, desc);
             continue;
         }
+        let values = parse_vup_values(desc);
+        let value = values.first().copied().unwrap_or_default();
         if let Some(package) = scope_package.filter(|_| group == "dorm_rec_toone") {
-            if let Some((term, value)) = group_term_id(desc).zip(parse_vup_values(desc).first().copied()) {
+            if let Some((term, &value)) = group_term_id(desc).zip(values.first()) {
                 let names = term_member_names(package, &term);
                 if !names.is_empty() {
                     out.individuals.push(DormIndividualEntry {
@@ -269,160 +305,34 @@ fn split_dorm_buffs(
                     });
                 }
             }
-            continue;
-        }
-        if id.starts_with("dorm_recExcludeOther") {
-            let value = parse_vup_values(desc).first().copied().unwrap_or(0.0);
+        } else if id.starts_with("dorm_recExcludeOther") {
             out.exclude_self.push(DormBuffEntry { group, value });
-            continue;
-        }
-        if id.starts_with("dorm_rec_single&oneself") {
-            let values = parse_vup_values(desc);
-            out.single.push(DormBuffEntry {
-                group: group.clone(),
-                value: values.first().copied().unwrap_or(0.0),
-            });
+        } else if id.starts_with("dorm_rec_single&oneself") {
+            out.single.push(DormBuffEntry { group: group.clone(), value });
             out.self_only.push(DormBuffEntry {
                 group,
-                value: values.get(1).copied().unwrap_or(0.0),
+                value: values.get(1).copied().unwrap_or_default(),
             });
-            continue;
-        }
-        if dorm_self_count_fix
-            && group == "dorm_rec_oneself2"
-            && desc.contains("其他干员")
-        {
-            let values = parse_vup_values(desc);
-            out.self_only.push(DormBuffEntry {
-                group: group.clone(),
-                value: values.first().copied().unwrap_or(0.0),
-            });
-            if let Some(value) = values.get(1).copied() {
+        } else if dorm_self_count_fix && group == "dorm_rec_oneself2" && desc.contains("其他干员") {
+            out.self_only.push(DormBuffEntry { group: group.clone(), value });
+            if let Some(&value) = values.get(1) {
                 out.self_per_other.push(DormBuffEntry { group, value });
             }
-            continue;
-        }
-        // 车尔尼的恢复使用普通单体目标锁；「小节」仍由资源点模块产出。
-        if dorm_measure_scope && group == "dorm_rec_bd_n1_n3" {
-            if let Some(value) = parse_vup_values(desc).first().copied() {
+        } else if dorm_measure_scope && group == "dorm_rec_bd_n1_n3" {
+            // 车尔尼的恢复使用普通单体目标锁，「小节」仍由资源点模块产出。
+            if !values.is_empty() {
                 out.single.push(DormBuffEntry { group, value });
             }
-            continue;
-        }
-        if id.starts_with("dorm_rec_all&tired") && desc.contains("以下") {
-            let values = parse_vup_values(desc);
-            let (base, threshold, extra) = if desc.contains("所有干员") {
-                (
-                    values.first().copied().unwrap_or(0.0),
-                    values.get(1).copied().unwrap_or(0.0),
-                    values.get(2).copied().unwrap_or(0.0),
-                )
-            } else {
-                (
-                    0.0,
-                    values.first().copied().unwrap_or(0.0),
-                    values.get(1).copied().unwrap_or(0.0),
-                )
+        } else if let Some((base, kind)) = recovery_condition(id, desc, &values) {
+            out.conditionals.push(DormConditional { group, base, kind });
+        } else {
+            let target = match classify_dorm_scope(id) {
+                DormScope::All => &mut out.all,
+                DormScope::SelfOnly => &mut out.self_only,
+                DormScope::Single => &mut out.single,
+                DormScope::Shared => &mut out.shared,
             };
-            out.conditionals.push(DormConditional {
-                group,
-                base,
-                kind: DormConditionKind::MoodAtMost {
-                    threshold_points: threshold.round() as i64,
-                    extra,
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_rec_all&unfull")
-            && desc.contains("名心情未满的干员")
-            && desc.contains("每有")
-        {
-            let values = parse_vup_values(desc);
-            out.conditionals.push(DormConditional {
-                group,
-                base: values.first().copied().unwrap_or(0.0),
-                kind: DormConditionKind::PerUnfull {
-                    per: values.get(1).copied().unwrap_or(0.0),
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_rec_all&lv") && desc.contains("每级") {
-            let values = parse_vup_values(desc);
-            out.conditionals.push(DormConditional {
-                group,
-                base: values.first().copied().unwrap_or(0.0),
-                kind: DormConditionKind::PerLevel {
-                    per: values.get(1).copied().unwrap_or(0.0),
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_powToRecAll") && desc.contains("发电站") {
-            let values = parse_vup_values(desc);
-            out.conditionals.push(DormConditional {
-                group,
-                base: values.first().copied().unwrap_or(0.0),
-                kind: DormConditionKind::RoomCount {
-                    room: "POWER",
-                    per: values.get(1).copied().unwrap_or(0.0),
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_hireToRecAll") && desc.contains("每个招募位") {
-            let values = parse_vup_values(desc);
-            out.conditionals.push(DormConditional {
-                group,
-                base: values.first().copied().unwrap_or(0.0),
-                kind: DormConditionKind::RecruitSlots {
-                    per: values.get(1).copied().unwrap_or(0.0),
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_rec_all&profession") && desc.contains("每名") {
-            let values = parse_vup_values(desc);
-            let keyword = keyword_text(desc).unwrap_or_default().to_string();
-            out.conditionals.push(DormConditional {
-                group,
-                base: 0.0,
-                kind: DormConditionKind::EntityCount {
-                    keyword,
-                    per: values.first().copied().unwrap_or(0.0),
-                    cap: entity_cap(desc),
-                },
-            });
-            continue;
-        }
-        if id.starts_with("dorm_rec_all&group") && desc.contains("每名") {
-            let values = parse_vup_values(desc);
-            let Some(keyword) = group_term_id(desc) else {
-                out.all.push(DormBuffEntry {
-                    group,
-                    value: values.first().copied().unwrap_or(0.0),
-                });
-                continue;
-            };
-            out.conditionals.push(DormConditional {
-                group,
-                base: 0.0,
-                kind: DormConditionKind::EntityCount {
-                    keyword,
-                    per: values.first().copied().unwrap_or(0.0),
-                    cap: entity_cap(desc),
-                },
-            });
-            continue;
-        }
-        let value = parse_vup_values(desc).first().copied().unwrap_or(0.0);
-        let entry = DormBuffEntry { group, value };
-        match classify_dorm_scope(id) {
-            DormScope::All => out.all.push(entry),
-            DormScope::SelfOnly => out.self_only.push(entry),
-            DormScope::Single => out.single.push(entry),
-            DormScope::Shared => out.shared.push(entry),
+            target.push(DormBuffEntry { group, value });
         }
     }
     out

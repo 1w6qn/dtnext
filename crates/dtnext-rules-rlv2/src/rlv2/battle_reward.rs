@@ -241,25 +241,62 @@ pub(super) fn append_recruit_ticket_rewards(
     Ok(())
 }
 
-pub(super) fn grant_reward_item(
+#[derive(Clone, Copy)]
+pub(super) struct RunRewards<'a> {
+    pkg: &'a crate::Context<'a>,
+    theme: &'a str,
+    detail: &'a Record<'a>,
+    now: i64,
+}
+
+impl<'a> RunRewards<'a> {
+    pub(super) fn new(pkg: &'a crate::Context<'a>, theme: &'a str, detail: &'a Record<'a>, now: i64) -> Self {
+        Self { pkg, theme, detail, now }
+    }
+
+    pub(super) fn item(
+        self, state: &mut PlayerState, player: &mut Value, current: &mut Value, item: &Value,
+    ) -> RuleResult<Vec<Value>> {
+        grant_reward_item(
+            self, state, player, current, item.field_str("id").unwrap_or(""),
+            item.field_i64("count").unwrap_or(1), item.field_str("_actual_id"),
+        )
+    }
+
+    pub(super) fn give(
+        self, state: &mut PlayerState, player: &mut Value, current: &mut Value, id: &str, count: i64,
+    ) -> RuleResult<Vec<Value>> {
+        grant_reward_item(self, state, player, current, id, count, None)
+    }
+}
+
+fn record_capacity(state: &mut PlayerState, theme: &str, player: &Value) -> RuleResult {
+    let property = &player["property"];
+    match theme {
+        "rogue_2" => super::caerula_archive::record_capacity(state, property),
+        "rogue_6" => super::blackstream_relic_archive::record_max(
+            state, "maxCapacity", property["capacity"].i64_or_zero(),
+        ),
+        _ => Ok(()),
+    }
+}
+
+fn grant_reward_item(
+    grant: RunRewards<'_>,
     state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    theme: &str,
-    detail: &Record<'_>,
     player: &mut Value,
     current: &mut Value,
-    item: &Value,
-    now: i64,
+    id: &str,
+    count: i64,
+    actual: Option<&str>,
 ) -> RuleResult<Vec<Value>> {
+    let RunRewards { pkg, theme, detail, now } = grant;
     let mut pushes = Vec::new();
-    let id = item.field_str("id").unwrap_or("");
-    let count = item.field_i64("count").unwrap_or(1);
     let count = if theme == "rogue_5" {
         super::jiyuan_copper::gain_count(pkg, current, id, count)
     } else {
         count
     };
-    let actual = item.field_str("_actual_id");
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
         super::caerula_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
@@ -321,15 +358,12 @@ pub(super) fn grant_reward_item(
             }
             let key = if count >= 0 { "max" } else { "cost" };
             let delta = if count >= 0 { count } else { -count };
-            if let Some(property) = player.field_object("property").cloned() {
-                let mut property = property;
-                let mut pop = property.field_object("population")
-                    .cloned()
-                    .unwrap_or_default();
-                let cur = pop.get(key).and_then(Value::as_i64).unwrap_or(0);
-                pop.insert(key.to_string(), json!(cur.saturating_add(delta)));
-                property.insert("population".into(), Value::Object(pop));
-                player["property"] = Value::Object(property);
+            if let Some(property) = player.get_mut("property").filter(|v| v.is_object()) {
+                let population = &mut property["population"];
+                if !population.is_object() {
+                    *population = json!({});
+                }
+                common::increment(&mut population[key], delta);
             }
         }
         "EXP" => {
@@ -339,88 +373,38 @@ pub(super) fn grant_reward_item(
             let before = player["property"]["level"].as_i64().unwrap_or(1);
             let rows = super::battle::player_level_table(detail);
             add_property_i64(player, "exp", count);
-            if let Some(mut property) = player.field_object("property").cloned() {
-                let mut level = property.field_i64("level").unwrap_or(1);
-                let max_level = property.field_i64("maxLevel")
-                    .unwrap_or(i64::MAX);
-                let mut exp = property.field_i64("exp").unwrap_or(0);
-                while level < max_level {
-                    let row = some_or!(rows.iter().find(|row| row.level == level + 1), break);
-                    if row.exp <= 0 || exp < row.exp {
-                        break;
-                    }
-                    exp -= row.exp;
-                    level += 1;
+            if player["property"].is_object() {
+                let mut property = player["property"].clone();
+                let limit = property["maxLevel"].as_i64().unwrap_or(i64::MAX);
+                let exp = property["exp"].i64_or_zero();
+                let (level, exp) = super::battle::advance_levels(&rows, before, limit, exp, |row| {
                     if row.population_up != 0 {
                         super::caerula_modes::progress(pkg, current, player, "ITEM_GET", "POPULATION", row.population_up);
                         if matches!(theme, "rogue_2" | "rogue_6") || phantom_exploring {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
-                        if let Some(pop) = property.field_object("population")
-                            .cloned()
-                        {
-                            let mut pop = pop;
-                            let cur = pop.field_i64("max").unwrap_or(0);
-                            pop.insert("max".into(), json!(cur.saturating_add(row.population_up)));
-                            property.insert("population".into(), Value::Object(pop));
-                        }
                     }
-                    if row.squad_capacity_up != 0 {
-                        let cur = property.field_i64("capacity")
-                            .unwrap_or(0);
-                        property.insert(
-                            "capacity".into(),
-                            json!(cur.saturating_add(row.squad_capacity_up)),
-                        );
-                    }
-                    if row.max_hp_up != 0 {
-                        if let Some(hp) = property.field_object("hp").cloned() {
-                            let mut hp = hp;
-                            let cur = hp.field_i64("max").unwrap_or(0);
-                            hp.insert("max".into(), json!(cur.saturating_add(row.max_hp_up)));
-                            let cur = hp.field_i64("current").unwrap_or(0);
-                            hp.insert("current".into(), json!(cur.saturating_add(row.max_hp_up)));
-                            property.insert("hp".into(), Value::Object(hp));
-                        }
-                    }
-                }
+                    row.apply_stats(&mut property, i64::saturating_add);
+                });
                 if matches!(theme, "rogue_4" | "rogue_5" | "rogue_6") {
                     run_counter_add(state, &["levelUps"], (level - before).max(0));
                 }
-                property.insert("level".into(), json!(level));
-                property.insert("exp".into(), json!(exp));
-                player["property"] = Value::Object(property);
-                if theme == "rogue_2" {
-                    super::caerula_archive::record_capacity(state, &player["property"])?;
-                }
+                property["level"] = json!(level);
+                property["exp"] = json!(exp);
+                player["property"] = property;
                 if theme == "rogue_5" {
                     super::jiyuan_combat::level_rewards(state, pkg, current, player, before, now)?;
                 }
                 if theme == "rogue_6" {
-                    super::blackstream_relics::triggers::level_rewards(
-                        pkg, current, player, before,
-                    );
-                    super::blackstream_relic_archive::record_max(
-                        state,
-                        "maxCapacity",
-                        player["property"]["capacity"].i64_or_zero(),
-                    )?;
+                    super::blackstream_relics::triggers::level_rewards(pkg, current, player, before);
                 }
+                record_capacity(state, theme, player)?;
             }
         }
         "SQUAD_CAPACITY" => {
             add_property_i64(player, "capacity", count);
-            if theme == "rogue_2" {
-                super::caerula_archive::record_capacity(state, &player["property"])?;
-            }
-            if theme == "rogue_6" {
-                super::blackstream_relic_archive::record_max(
-                    state,
-                    "maxCapacity",
-                    player["property"]["capacity"].i64_or_zero(),
-                )?;
-            }
-            }
+            record_capacity(state, theme, player)?;
+        }
         "SHIELD" => add_property_i64(player, "shield", count),
         "RELIC" | "LEGACY" => {
             let id = actual.unwrap_or(id);
@@ -455,20 +439,14 @@ pub(super) fn grant_reward_item(
                         }
                         let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
                         if resource != id && amount > 0.0 {
-                            pushes.extend(grant_reward_item(
-                                state, pkg, theme, detail, player, current,
-                                &json!({"id":resource,"count":amount as i64}), now,
-                            )?);
+                            pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
                         }
                     }
                     super::jiyuan_mechanics::on_story_relic(current, player, id);
                     for (resource, extra, multiplier) in
                         super::jiyuan_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
                     {
-                        pushes.extend(grant_reward_item(
-                            state, pkg, theme, detail, player, current,
-                            &json!({"id":resource,"count":extra}), now,
-                        )?);
+                        pushes.extend(grant.give(state, player, current, &resource, extra)?);
                         pushes.push(super::push::message(
                             "rlv2ItemRandMultiply", json!({"id":resource,"mult":multiplier}),
                         ));
@@ -486,10 +464,7 @@ pub(super) fn grant_reward_item(
                         match roguelike_item_type(pkg, detail, &resource).as_deref() {
                             Some("HP") => apply_resource_gain(&mut player["property"], &resource, amount as i64),
                             Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP" | "UPGRADE_TICKET") => {
-                                pushes.extend(grant_reward_item(
-                                    state, pkg, theme, detail, player, current,
-                                    &json!({"id":resource,"count":amount as i64}), now,
-                                )?);
+                                pushes.extend(grant.give(state, player, current, &resource, amount as i64)?);
                             }
                             _ => {}
                         }
@@ -503,10 +478,7 @@ pub(super) fn grant_reward_item(
                                 let reward = some_or!(buff.text("id").filter(|reward| reward != id), continue);
                                 let count = if buff.key == "immediate_cost" { -amount } else { amount };
                                 if count != 0 {
-                                    pushes.extend(grant_reward_item(
-                                        state, pkg, theme, detail, player, current,
-                                        &json!({"id":reward,"count":count}), now,
-                                    )?);
+                                    pushes.extend(grant.give(state, player, current, &reward, count)?);
                                 }
                             }
                             "immediate_mutation" => dice::grant_immediate_mutation(state, detail, current, now, id)?,
@@ -538,10 +510,8 @@ pub(super) fn grant_reward_item(
                         let Some(amount) = buff.num("count") else { continue };
                         let Some(kind) = roguelike_item_type(pkg, detail, &resource) else { continue };
                         if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY" | "UPGRADE_TICKET") {
-                            pushes.extend(grant_reward_item(
-                                state, pkg, theme, detail, player, current,
-                                &json!({"id":resource,"count":sign * amount as i64}), now,
-                            )?);
+                            pushes.extend(grant
+                                .give(state, player, current, &resource, sign * amount as i64)?);
                             if kind == "HPMAX" && sign * (amount as i64) < 0 {
                                 for key in ["current", "max"] {
                                     let hp = &mut player["property"]["hp"][key];
@@ -599,7 +569,7 @@ pub(super) fn grant_reward_item(
                     current["inventory"]["consumable"][&key_id] = json!(have - key_cnt);
                     super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", key_cnt);
                     if theme == "rogue_2" && roguelike_item_type(pkg, detail, relic_id).as_deref() == Some("RELIC") {
-                        pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &json!({"id":relic_id,"count":1}), now)?);
+                        pushes.extend(grant.give(state, player, current, &relic_id, 1)?);
                     } else {
                         gain_exploration_relic(state, pkg, current, theme, relic_id, now)?;
                     }
@@ -834,7 +804,7 @@ pub fn choose_battle_reward(
     let pushes = if treasure && sub != 0 {
         Vec::new()
     } else {
-        grant_reward_item(state, pkg, &theme, &detail, &mut player, &mut current, &item, now)?
+        RunRewards::new(pkg, &theme, &detail, now).item(state, &mut player, &mut current, &item)?
     };
     if theme == "rogue_1" {
         super::phantom_endings::update_route(&current, &mut player);

@@ -22,16 +22,10 @@ struct SpecialOperatorIds(HashSet<String>);
 
 pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
     let known = pkg.cached_projection(|| {
-        let mut ids = HashSet::new();
-        if let Some(list) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
-            .and_then(|root| root.list("OperatorBasicData"))
-        {
-            for i in 0..list.len() {
-                if let Some(id) = list.table(i).and_then(|entry| entry.str("Key")).filter(|id| !id.is_empty()) {
-                    ids.insert(id.to_owned());
-                }
-            }
-        }
+        let ids = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+            .into_iter().flat_map(|root| root.records("OperatorBasicData"))
+            .filter_map(|entry| entry.nonempty_str("Key").map(str::to_owned))
+            .collect();
         SpecialOperatorIds(ids)
     });
     let mut owned = HashSet::new();
@@ -55,7 +49,7 @@ pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) ->
 struct WeeklyGroup {
     start: i64,
     end: i64,
-    ids: Vec<String>,
+    tasks: Vec<MissionDef>,
 }
 
 struct SpecialOperatorMissions {
@@ -66,39 +60,37 @@ struct SpecialOperatorMissions {
 fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
     pkg.cached_projection(|| {
         // 同一轮播种可能满足后续任务的前置，保留表内顺序。
-        let mut training = Vec::new();
-        if let Some(list) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
-            .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD))
-        {
-            for i in 0..list.len() {
-                let Some(entry) = list.table(i) else { continue };
-                let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };
-                training.push(meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)));
-            }
-        }
+        let rows = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+            .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD));
+        let training = dtnext_data::record::key_values(rows)
+            .map(|(id, row)| meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
+            .collect();
         let mut weekly = Vec::new();
         for key in pkg.keys(MISSION_TABLE, "SoCharMissionGroupInfo").unwrap_or_default() {
             let Some(rec) = pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", &key) else { continue };
-            let Some(list) = rec.list("MissionIds") else { continue };
-            let ids = (0..list.len()).filter_map(|i| list.str(i))
-                .filter(|id| meta_of(pkg, id).is_some())
-                .map(str::to_owned)
+            let tasks = dtnext_data::record::strings(rec.list("MissionIds"))
+                .filter_map(|id| meta_of(pkg, id))
                 .collect();
             weekly.push(WeeklyGroup {
                 start: rec.i64_or_zero("StartTs"),
                 end: rec.i64("EndTs").unwrap_or(i64::MAX),
-                ids,
+                tasks,
             });
         }
         SpecialOperatorMissions { training, weekly }
     })
 }
 
-pub(super) fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
-    special_operator_missions(pkg).weekly.iter()
-        .filter(|group| group.start <= now && now <= group.end)
-        .flat_map(|group| group.ids.iter().cloned())
-        .collect()
+impl SpecialOperatorMissions {
+    fn weekly_at(&self, now: i64) -> impl Iterator<Item = &MissionDef> {
+        self.weekly.iter()
+            .filter(move |group| (group.start..=group.end).contains(&now))
+            .flat_map(|group| &group.tasks)
+    }
+}
+
+pub(super) fn active_special_operator_weekly(pkg: &Package, now: i64, id: &str) -> bool {
+    special_operator_missions(pkg).weekly_at(now).any(|task| task.id == id)
 }
 
 pub(super) fn seed_special_operator_weekly(
@@ -111,31 +103,27 @@ pub(super) fn seed_special_operator_weekly(
     if owned.is_empty() {
         return Ok(0);
     }
+    let bucket = SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE;
     if !special_operator_board_unlocked(state, pkg) {
-        if state
-            .object_len(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE])
-            .is_some_and(|len| len > 0)
-        {
-            state.set_value(
-                &["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE],
-                json!({}),
-            )?;
-            return Ok(1);
+        let path = ["mission", "missions", bucket];
+        if state.object_len(&path).unwrap_or_default() == 0 {
+            return Ok(0);
         }
-        return Ok(0);
+        state.set_value(&path, json!({}))?;
+        return Ok(1);
     }
-    let ids = active_special_operator_weekly_ids(pkg, now);
+    let missions = special_operator_missions(pkg);
+    let weekly = missions.weekly_at(now);
     if reset {
-        return reseed_group_bucket(state, pkg, SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, &ids);
+        return reseed_group_bucket(state, pkg, bucket, weekly.map(|task| task.id.as_str()));
     }
     let mut touched = 0;
-    for id in ids {
-        let path = ["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, id.as_str()];
+    for meta in weekly {
+        let path = state_path(bucket, &meta.id);
         if state.contains(&path) {
             continue;
         }
-        let meta = some_or!(meta_of(pkg, &id), continue);
-        state.set_value(&path, seed_node(&meta))?;
+        state.set_value(&path, seed_node(meta))?;
         touched += 1;
     }
     Ok(touched)
@@ -215,23 +203,23 @@ pub(crate) fn on_special_board_stage_clear(
 pub(crate) fn on_rlv2_settled(
     state: &mut PlayerState, pkg: &Package, now: i64, theme: &str,
 ) -> RuleResult {
-    if owned_special_operators(state, pkg).is_empty() {
+    let owned = owned_special_operators(state, pkg);
+    if owned.is_empty() {
         return Ok(());
     }
     refresh_mission_period(state, pkg, now)?;
-    sync_special_weekly(state, pkg, now)?;
-    for id in active_special_operator_weekly_ids(pkg, now) {
-        let Some(meta) = meta_of(pkg, &id) else { continue };
+    seed_special_operator_weekly(state, pkg, now, false, &owned)?;
+    for meta in special_operator_missions(pkg).weekly_at(now) {
         if !(meta.template == "Rlv2SettleGameTimes"
-            || (meta.template == "Rlv2SettleGame" && param_at(&meta, 2) == theme))
-            || state_of(state, &meta.ty, &id) != MISSION_STATE_ACTIVE
+            || (meta.template == "Rlv2SettleGame" && param_at(meta, 2) == theme))
+            || state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE
         {
             continue;
         }
-        let target = target_of(&meta);
-        let value = saved_value(state, &meta);
+        let target = target_of(meta);
+        let value = saved_value(state, meta);
         if value < target {
-            set_node(state, &meta, MISSION_STATE_ACTIVE, target, value + 1)?;
+            set_node(state, meta, MISSION_STATE_ACTIVE, target, value + 1)?;
         }
     }
     Ok(())
@@ -239,19 +227,8 @@ pub(crate) fn on_rlv2_settled(
 
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
-    let list = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?;
-    for entry in list.records() {
-        if entry.str("Key") == Some(mission_id) {
-            let value = entry.table("Value")?;
-            return Some(meta_from_record(
-                pkg,
-                mission_id,
-                &value,
-                Some(SPECIAL_OPERATOR_MISSION_TYPE),
-            ));
-        }
-    }
-    None
+    let entry = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?.find_by_str("Key", mission_id)?;
+    Some(meta_from_record(pkg, mission_id, &entry.table("Value")?, Some(SPECIAL_OPERATOR_MISSION_TYPE)))
 }
 
 /// 从同一主题的已结算事实回算任务。难度、结局、分队和招募条件必须在同一桶命中。
@@ -279,9 +256,7 @@ fn training_value(
     } else {
         (p(2), n(3))
     };
-    let buckets = totals["modes"].object_entries()
-        .filter(|(key, _)| key.as_str() == mode)
-        .flat_map(|(_, rows)| rows.object_entries())
+    let buckets = totals["modes"][mode].object_entries()
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);
     let detail = by_band

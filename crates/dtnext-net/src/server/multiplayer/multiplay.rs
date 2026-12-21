@@ -22,13 +22,12 @@ async fn room_command(
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
 crate::bindings::json_commands! {
-    operation Multiplay;
-    copy_squad(Act17D1CopySquadRequest) => Action::CopySquad,
-        { "activityId": activity_id, "stageGroupId": stage_group_id };
-    squad_formation(Act17D1EditSquadRequest) => Action::SquadFormation,
-        { "activityId": activity_id, "stageGroupId": stage_group_id, "index": index, "slots": slots };
-    set_squad_name(Act17D1RenameSquadRequest) => Action::SetSquadName,
-        { "activityId": activity_id, "stageGroupId": stage_group_id, "index": index, "name": name };
+    multiplay => operation Multiplay(Action);
+    manual [
+        battle_start, create_team, get_friend_team_list, join_team,
+        upload_client_log, query_match, start_match,
+    ];
+    via status [battle_finish, get_forbidden_status];
 }
 
 pub(crate) async fn create_team(
@@ -113,13 +112,6 @@ pub(crate) async fn battle_start(
             args,
         })
         .await
-}
-
-crate::bindings::json_commands! {
-    call status;
-    battle_finish(Act17D1BattleFinishRequest) => Action::BattleFinish, { "activityId": activity_id };
-    get_forbidden_status(Act17D1GetForbiddenStatusRequest) => Action::GetForbiddenStatus,
-        { "activityId": activity_id };
 }
 
 pub(crate) async fn upload_client_log(

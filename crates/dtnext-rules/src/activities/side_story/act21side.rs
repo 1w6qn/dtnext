@@ -53,9 +53,7 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
     crate::activities::shared::window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
-pub fn stage_belongs(id: &str) -> bool {
-    battle::STAGES.belongs(id)
-}
+pub use battle::stage_belongs;
 
 fn retro_available(package: &Package, now: i64) -> bool {
     crate::activities::shared::sidestory::archive_open(package, RETRO, now)

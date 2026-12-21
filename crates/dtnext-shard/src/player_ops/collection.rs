@@ -1,14 +1,52 @@
 use crate::*;
 use dtnext_rules as rules;
 
-player_operation! { |uid, now|
-    MedalReward { medal_id: String, group: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_MEDAL_REWARD, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验勋章"))?;
-            let outcome = rules::medal::reward_medal_v2(&mut player.player, package, now, &medal_id, &group)?;
-            operation_info!("player::progression", medal_id, items = outcome.items.len(), finished = outcome.finished, "rewardMedal");
-            player.json_delta_reply(&outcome.items, response::medal_reward_medal_body)
-        });
+player_rules! { |now, player|
+    MedalReward { medal_id: String, group: String } [user OP_MEDAL_REWARD]
+        |package: "内容包未加载，无法校验勋章"| outcome = rules::medal::reward_medal_v2(package, now, &medal_id, &group)
+        log("player::progression", medal_id, items = outcome.items.len(), finished = outcome.finished, "rewardMedal")
+        => medal_reward_medal_body[outcome.items];
+    CgAddCollection { cg_id: String } [user OP_CG_COLLECTION]
+        |package: "内容包未加载，无法校验 CG"| list = rules::add_cg_collection(package, &cg_id) => cg_add_collection_body[list];
+    CgRemoveCollection { cg_id: String } [user OP_CG_COLLECTION]
+        |_| list = rules::remove_cg_collection(&cg_id) => cg_remove_collection_body[list];
+    MainlineClueRewards { ids: Vec<String> } [event OP_MAINLINE_CLUE]
+        |package: "内容包未加载，无法结算主线线索奖励"| items = rules::claim_mainline_clue_rewards(package, now, &ids)
+        => mainline_clue_rewards_body[items];
+    UnlockSpecialOperatorNode { inst_id: String, node_id: String } [user OP_UNLOCK_SPECIAL_OPERATOR_NODE]
+        |package: "内容包未加载"| _ = rules::special_operator::unlock_training_node(package, now, &inst_id, &node_id)
+        => troop_unlock_special_operator_node_body;
+    PinSpecialOperator { inst_id: String } [user OP_PIN_SPECIAL_OPERATOR]
+        |package: "内容包未加载"| changed = rules::special_operator::pin(package, &inst_id)
+        log(worker, inst_id, changed, "pinSpecialOperator") => troop_pin_special_operator_body;
+    TeamCollectionReward { reward_id: String } [event OP_TEAM_COLLECTION_REWARD]
+        |package: "内容包未加载，无法校验团队收集奖励"| items = rules::team_collection_reward(package, now, &reward_id)
+        log("player::progression", reward_id, items = items.len(), "receiveTeamCollectionReward")
+        => user_receive_team_collection_reward_body[items];
+    StoryReviewMarkAcceKnown {} [user OP_STORY_REVIEW_MARK_ACCE_KNOWN]
+        |_| changed = rules::mark_story_acce_known()
+        log("player::progression", changed, "markStoryAcceKnown") => storyreview_mark_acce_known_body;
+    StoryReviewRead { story_id: String } [event OP_STORY_REVIEW_READ]
+        |package| read_count = rules::read_story(package, now, &story_id)
+        log("player::progression", story_id, read_count, "readStory")
+        => storyreview_read_story_body(read_count.unwrap_or(0));
+    StoryReviewUnlock { story_id: String } [event OP_STORY_REVIEW_UNLOCK_BY_COIN]
+        |package| unlock_ts = rules::unlock_story_by_coin(package, now, &story_id)
+        log("player::progression", story_id, unlock_ts, "unlockStoryByCoin")
+        => storyreview_unlock_story_by_coin_body(unlock_ts.unwrap_or(0));
+    StoryReviewRewardGroup { group_id: String } [event OP_STORY_REVIEW_REWARD_GROUP]
+        |package| items = rules::reward_group(package, now, &group_id)
+        log("player::progression", group_id, items = items.len(), "rewardGroup")
+        => storyreview_reward_group_body[items];
+    SpCharMissionReward { char_id: String, mission_id: String } [event OP_SP_CHAR_MISSION_REWARD]
+        |package: "内容包未加载，无法领取异格干员任务奖励"| outcome = rules::get_sp_char_mission_reward(package, now, &char_id, &mission_id)
+        log("player::progression", char_id, mission_id, items = outcome.items.len(), changed = outcome.changed, "getSpCharMissionReward")
+        => char_build_get_sp_char_mission_reward_body[outcome.items];
+    /// 历史复刻的回溯通关奖励补领；rewardPerm 是待领取权限。
+    RetroPassReward { retro_id: String, activity_id: String }
+        [event OP_RETRO_PASS_REWARD]
+        |package: "内容包未加载，无法处理回溯补领"| items = rules::retro_pass_reward(package, now, &retro_id, &activity_id)
+        => retro_pass_reward_body[items];
 }
 
 player_operation! {
@@ -27,73 +65,8 @@ player_operation! {
 }
 
 player_operation! { |uid, now|
-    CgAddCollection { cg_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CG_COLLECTION, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验 CG"))?;
-            let list = rules::add_cg_collection(&mut player.player, package, &cg_id)?;
-            player.json_delta_reply(&list, response::cg_add_collection_body)
-        });
-    CgRemoveCollection { cg_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CG_COLLECTION, |player, _| {
-            let list = rules::remove_cg_collection(&mut player.player, &cg_id)?;
-            player.json_delta_reply(&list, response::cg_remove_collection_body)
-        });
     MainlineClueUnlock { clue_id: String } [Ordinary] => mainline_clue_mark(&clue_id, false);
     MainlineClueRead { clue_id: String } [Ordinary] => mainline_clue_mark(&clue_id, true);
-    MainlineClueRewards { ids: Vec<String> } [Ordinary] =>
-        commit_event_request(persist::OP_MAINLINE_CLUE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法结算主线线索奖励"))?;
-            let items = rules::claim_mainline_clue_rewards(&mut player.player, package, now, &ids)?;
-            player.json_delta_reply(&items, response::mainline_clue_rewards_body)
-        });
-    UnlockSpecialOperatorNode { inst_id: String, node_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_UNLOCK_SPECIAL_OPERATOR_NODE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-            rules::special_operator::unlock_training_node(
-                &mut player.player, package, now, &inst_id, &node_id,
-            )?;
-            Ok(player.delta_reply(response::troop_unlock_special_operator_node_body))
-        });
-    PinSpecialOperator { inst_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_PIN_SPECIAL_OPERATOR, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-            let changed = rules::special_operator::pin(&mut player.player, package, &inst_id)?;
-            operation_info!(worker, inst_id, changed, "pinSpecialOperator");
-            Ok(player.delta_reply(response::troop_pin_special_operator_body))
-        });
-    TeamCollectionReward { reward_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_TEAM_COLLECTION_REWARD, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验团队收集奖励"))?;
-            let items = rules::team_collection_reward(&mut player.player, package, now, &reward_id)?;
-            operation_info!("player::progression", reward_id, items = items.len(), "receiveTeamCollectionReward");
-            player.json_delta_reply(&items, response::user_receive_team_collection_reward_body)
-        });
-    StoryReviewMarkAcceKnown {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_STORY_REVIEW_MARK_ACCE_KNOWN, |player, _| {
-            let changed = rules::mark_story_acce_known(&mut player.player)?;
-            operation_info!("player::progression", changed, "markStoryAcceKnown");
-            Ok(player.delta_reply(response::storyreview_mark_acce_known_body))
-        });
-    StoryReviewRead { story_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_STORY_REVIEW_READ, |player, package| {
-            let read_count = rules::read_story(&mut player.player, package, now, &story_id)?;
-            operation_info!("player::progression", story_id, read_count, "readStory");
-            Ok(player.delta_reply(|delta| response::storyreview_read_story_body(read_count.unwrap_or(0), delta)))
-        });
-    StoryReviewUnlock { story_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_STORY_REVIEW_UNLOCK_BY_COIN, |player, package| {
-            let unlock_ts = rules::unlock_story_by_coin(&mut player.player, package, now, &story_id)?;
-            operation_info!("player::progression", story_id, unlock_ts, "unlockStoryByCoin");
-            Ok(player.delta_reply(|delta| {
-                response::storyreview_unlock_story_by_coin_body(unlock_ts.unwrap_or(0), delta)
-            }))
-        });
-    StoryReviewRewardGroup { group_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_STORY_REVIEW_REWARD_GROUP, |player, package| {
-            let items = rules::reward_group(&mut player.player, package, now, &group_id)?;
-            operation_info!("player::progression", group_id, items = items.len(), "rewardGroup");
-            player.json_delta_reply(&items, response::storyreview_reward_group_body)
-        });
     StoryReviewTrailReward { group_id: String, reward_ids: Vec<String> } [Ordinary] =>
         commit_event_request(persist::OP_STORY_REVIEW_TRAIL_REWARD, |player, package| {
             let outcome = rules::trail_reward(&mut player.player, package, now, &group_id, &reward_ids)?;
@@ -101,19 +74,6 @@ player_operation! { |uid, now|
             player.trail_reward_reply(&outcome.items, outcome.push_messages, response::storyreview_trail_reward_body)
         });
     FinishStory { story_id: String } [Ordinary] => finish_story(&story_id);
-    SpCharMissionReward { char_id: String, mission_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_SP_CHAR_MISSION_REWARD, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取异格干员任务奖励"))?;
-            let outcome = rules::get_sp_char_mission_reward(
-                &mut player.player,
-                package,
-                now,
-                &char_id,
-                &mission_id,
-            )?;
-            operation_info!("player::progression", char_id, mission_id, items = outcome.items.len(), changed = outcome.changed, "getSpCharMissionReward");
-            player.json_delta_reply(&outcome.items, response::char_build_get_sp_char_mission_reward_body)
-        });
     AddonStoryUnlock { char_id: String, story_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_ADDON_STORY_UNLOCK, |player, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法解锁密录"))?;
@@ -148,15 +108,6 @@ player_operation! { |uid, now|
             player.trail_reward_reply(
                 &outcome.items, outcome.push_messages, response::retro_trail_reward_body,
             )
-        });
-    /// 历史复刻的回溯通关奖励补领；rewardPerm 是待领取权限。
-    RetroPassReward { retro_id: String, activity_id: String } [Ordinary] =>
-        commit_event_request(persist::OP_RETRO_PASS_REWARD, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯补领"))?;
-            let items = rules::retro_pass_reward(
-                &mut player.player, package, now, &retro_id, &activity_id,
-            )?;
-            player.json_delta_reply(&items, response::retro_pass_reward_body)
         });
 }
 

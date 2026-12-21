@@ -25,7 +25,7 @@ pub(super) struct Sweep {
     #[arg(long,default_value_t=0,value_parser=clap::value_parser!(u32).range(0..=1024))]
     robust_rounds: u32,
     #[command(flatten)]
-    limits: Limits,
+    limits: Options,
 }
 
 #[derive(Serialize, Default)]
@@ -95,22 +95,20 @@ fn load_checkpoint(path: &Path, e: &Entry) -> Result<Plan> {
     );
     Ok(p)
 }
-fn one(
-    c: &Catalog,
-    e: &Entry,
-    out: Option<&Path>,
-    ms: Option<u64>,
-    limits: Limits,
-    rounds: u32,
-) -> Result<Row> {
+fn one(c: &Catalog, e: &Entry, config: &Sweep) -> Result<Row> {
     let mut r = Row {
         id: e.id.clone(),
         code: e.code.clone(),
         status: "unsupported",
         ..Row::default()
     };
-    let file = out.map(|d| d.join(checkpoint(c, e)));
-    if let Some(path) = &file
+    let ms = config.budget_ms;
+    let rounds = config.robust_rounds;
+    let file = config.out_dir.as_ref().map(|dir| {
+        let name = checkpoint(c, e);
+        (dir.join(&name), name)
+    });
+    if let Some((path, name)) = &file
         && path.try_exists()?
     {
         let b = budget(Instant::now(), ms)?;
@@ -140,19 +138,19 @@ fn one(
         }
         r.warnings = checked?.into_iter().collect();
         r.status = "resumed";
-        r.checkpoint = Some(checkpoint(c, e));
+        r.checkpoint = Some(name.clone());
         r.outcome = Some(p.outcome);
         return Ok(r);
     }
     let start = Instant::now();
-    let v = solve(c, e, None, limits, ms, Default::default(), false)?;
+    let v = solve(c, e, None, config.limits, ms, Default::default(), false)?;
+    r.preparation_us = v.preparation_us;
     if rounds > 0 && v.reason.as_deref() == Some("random_spawn_group") {
         // Share the absolute cutoff with the initial attempt. All branches
         // must reproduce the same fixed timeline before a file is published.
         let b = budget(start, ms)?;
-        let result = crate::variants::robust(c, &e.id, limits.into(), rounds, &b);
+        let result = crate::variants::robust(c, &e.id, config.limits, rounds, &b);
         r.elapsed_us = micros(b.elapsed());
-        r.preparation_us = v.preparation_us;
         r.overrun_us = b.deadline().map_or(0, |d| micros(d.elapsed()));
         let report = match result {
             Ok(v) => v,
@@ -181,9 +179,9 @@ fn one(
             );
             r.warnings = cert.warnings.iter().cloned().collect();
             r.certificate_digest = cert.digest.clone();
-            if let Some(path) = file {
+            if let Some((path, name)) = file {
                 write_new(&path, &report)?;
-                r.checkpoint = Some(checkpoint(c, e));
+                r.checkpoint = Some(name);
             }
         } else if let Some(f) = &report.last_counterexample {
             r.reason = Some(format!("failed_branch: {}", f.reason))
@@ -192,22 +190,25 @@ fn one(
     }
     r.elapsed_us = v.elapsed_us;
     r.overrun_us = v.overrun_us;
-    r.preparation_us = v.preparation_us;
     r.attempts = v.attempts;
     r.rejected = v.rejected;
     r.status = v.stop;
     if let Some(p) = &v.plan {
         if p.outcome.end == End::Perfect
-            && let Some(path) = file
+            && let Some((path, name)) = file
         {
             write_new(&path, &v)?;
-            r.checkpoint = Some(checkpoint(c, e));
+            r.checkpoint = Some(name);
         }
         r.outcome = Some(p.outcome.clone())
     }
     r.warnings = v.warnings;
     r.reason = v.reason;
     Ok(r)
+}
+
+fn stages<'a>(c: &'a Catalog, prefix: &'a str) -> impl Iterator<Item = &'a Entry> {
+    c.entries.values().filter(move |e| !e.script_only && e.id.starts_with(prefix))
 }
 
 fn parallel<T: Send>(
@@ -240,30 +241,16 @@ fn parallel<T: Send>(
 }
 
 pub(super) fn execute(c: &Catalog, config: Sweep) -> Result<Value> {
-    let Sweep {
-        prefix,
-        jobs,
-        budget_ms: ms,
-        out_dir,
-        detail,
-        robust_rounds,
-        limits,
-    } = config;
-    let jobs = jobs as usize;
-    let out = out_dir.as_deref();
-    let _ = budget(Instant::now(), ms)?;
-    let entries: Vec<_> = c
-        .entries
-        .values()
-        .filter(|e| !e.script_only && e.id.starts_with(&prefix))
-        .collect();
+    let jobs = config.jobs as usize;
+    let _ = budget(Instant::now(), config.budget_ms)?;
+    let entries: Vec<_> = stages(c, &config.prefix).collect();
     ensure!(!entries.is_empty(), "没有匹配的可战斗关卡记录");
-    if let Some(path) = out {
+    if let Some(path) = &config.out_dir {
         fs::create_dir_all(path)?
     }
     let t = Instant::now();
     let mut rows = parallel(&entries, jobs, |e| {
-        one(c, e, out, ms, limits, robust_rounds).unwrap_or_else(|err| Row {
+        one(c, e, &config).unwrap_or_else(|err| Row {
             id: e.id.clone(),
             code: e.code.clone(),
             status: "error",
@@ -321,16 +308,16 @@ pub(super) fn execute(c: &Catalog, config: Sweep) -> Result<Value> {
         .filter(|r| r.certificate_digest.is_some())
         .collect();
     let mut v = json!({"scope":DISCLAIMER,"model":MODEL,"client_verified":false,"release":c.release,"package":c.package_hash(),
-        "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"prefix":prefix,"seed":limits.seed,
-        "robust_rounds":robust_rounds,"robust_assumption":crate::variants::ASSUMPTION,
+        "roster_hash":c.roster().hash,"max_base":c.roster().max_base,"prefix":config.prefix,"seed":config.limits.seed,
+        "robust_rounds":config.robust_rounds,"robust_assumption":crate::variants::ASSUMPTION,
         "all_branch_perfect":certified.len(),"certified_variants":certified.iter().filter_map(|r|r.variants).sum::<u64>(),
-        "attempt_limit":limits.attempts,"budget_ms":ms,"jobs":jobs,"records":rows.len(),"states":states,
+        "attempt_limit":config.limits.attempts,"budget_ms":config.budget_ms,"jobs":jobs,"records":rows.len(),"states":states,
         "reasons":reasons,"warnings":risks,"model_perfect":perfect,"model_cleared_with_leaks":cleared,
         "first_attempt_perfect":no_leak_first,"replayed_enemy_count":expected,"rejected":rejects,"over_budget":overrun,
         "modeled_records":rows.len()-states.get("unsupported").copied().unwrap_or_default()-states.get("error").copied().unwrap_or_default(),
         "perfect_without_stage_warnings":clean,"new_searches":elapsed.len(),"stage_us":{"p50":quantile(50),"p95":quantile(95),"p99":quantile(99),"max":elapsed.last()},
         "elapsed_us":micros(t.elapsed())});
-    if detail {
+    if config.detail {
         v["records_detail"] = serde_json::to_value(rows)?
     }
     Ok(v)
@@ -425,11 +412,7 @@ pub(super) fn polish(c: &Catalog, config: Polish) -> Result<Value> {
         ensure!(!out.try_exists()?, "图册文件已存在，请另选路径");
     }
     let mut entries = Vec::new();
-    for e in c
-        .entries
-        .values()
-        .filter(|e| !e.script_only && e.id.starts_with(&config.prefix))
-    {
+    for e in stages(c, &config.prefix) {
         if config.library.join(checkpoint(c, e)).try_exists()? {
             entries.push(e);
         }

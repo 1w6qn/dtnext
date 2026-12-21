@@ -21,7 +21,7 @@ pub(crate) fn claim_reward(
             "DAILY" if meta.mission_group != daily_mission_group(pkg, now) => ClaimGate::Expired,
             WEEKLY_MISSION_TYPE if !weekly_open(pkg, meta, now) => ClaimGate::Expired,
             SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE => {
-                if !active_special_operator_weekly_ids(pkg, now).contains(&meta.id) {
+                if !active_special_operator_weekly(pkg, now, &meta.id) {
                     return ClaimGate::Expired;
                 }
                 if !special_operator_board_unlocked(state, pkg) {

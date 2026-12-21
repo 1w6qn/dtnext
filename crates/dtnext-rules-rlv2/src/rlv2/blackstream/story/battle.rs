@@ -50,12 +50,7 @@ pub(in crate::rlv2) fn battle_runes(
     if stage == "ro6_b_6" {
         for id in crate::ext::ext_object_keys(state, WEAKENINGS) {
             if let Some(buffs) = relic_buffs(pkg, THEME, &id) {
-                for buff in buffs {
-                    let blackboard: Vec<_> = buff.entries.into_iter()
-                        .map(|(key, value, text)| json!({"key":key,"value":value.unwrap_or_default(),"valueStr":text}))
-                        .collect();
-                    out.push(json!({"key":buff.key,"blackboard":blackboard}));
-                }
+                out.extend(buffs.into_iter().map(RelicBuff::into_rune));
             }
         }
     }

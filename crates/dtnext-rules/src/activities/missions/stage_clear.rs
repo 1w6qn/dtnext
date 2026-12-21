@@ -35,7 +35,7 @@ impl StageMissionActivity {
 
     pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let edition = some_or!(self.open_edition(state, pkg, now, true), return Ok(()));
-        refresh_edition(state, pkg, edition)
+        ClearRule::Ranked.apply(state, pkg, edition, None)
     }
 
     pub(crate) fn record_battle(
@@ -54,7 +54,7 @@ impl StageMissionActivity {
             return Ok(());
         }
         let edition = some_or!(self.open_edition(state, pkg, started_at, false), return Ok(()));
-        record_clear(state, pkg, edition, stage, rank)
+        ClearRule::Ranked.apply(state, pkg, edition, Some((stage, rank)))
     }
 
     pub(crate) fn can_refresh_for_claim(
@@ -70,44 +70,61 @@ impl StageMissionActivity {
     }
 }
 
-pub(super) fn refresh_edition(state: &mut PlayerState, pkg: &Package, edition: &str) -> RuleResult {
-    for meta in &unlocked_missions(state, pkg, edition) {
-        refresh_mission(state, pkg, meta)?;
-    }
-    Ok(())
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClearRule {
+    Ranked,
+    LoneTrail,
+    Informant,
 }
 
-pub(super) fn record_clear(
-    state: &mut PlayerState,
-    pkg: &Package,
-    edition: &str,
-    stage: &str,
-    rank: i64,
-) -> RuleResult {
-    let lone_trail = act25side::is_edition(edition);
-    let missions = if lone_trail {
-        let (_, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));
-        missions
-    } else {
-        unlocked_missions(state, pkg, edition)
-    };
-    for meta in &missions {
-        let required = |index| param_at(meta, index).parse::<i64>().ok().or(lone_trail.then_some(3));
+impl ClearRule {
+    pub(super) fn apply(
+        self, state: &mut PlayerState, pkg: &Package, edition: &str, battle: Option<(&str, i64)>,
+    ) -> RuleResult {
+        let (group, missions) = some_or!(activity_missions(pkg, edition), return Ok(()));
+        if self == Self::Ranked && !group_unlocked(state, &group) {
+            return Ok(());
+        }
+        for meta in &missions {
+            if let Some((stage, rank)) = battle {
+                self.record(state, pkg, meta, stage, rank)?;
+            } else if self != Self::LoneTrail {
+                refresh_mission(state, pkg, meta)?;
+            } else if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == 0 && conditions_met(state, pkg, meta) {
+                set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), 0)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record(self, state: &mut PlayerState, pkg: &Package, meta: &MissionDef, stage: &str, rank: i64) -> RuleResult {
+        let required = |index| param_at(meta, index).parse::<i64>().ok().or(match self {
+            Self::Ranked => None,
+            Self::LoneTrail => Some(3),
+            Self::Informant => Some(2),
+        });
         let minimum = match (meta.template.as_str(), param_at(meta, 0)) {
             ("CompleteAnyStage", "0") => required(2),
             ("CompleteStageAct", "0") => Some(2),
             ("CompleteStageAct", "1") => required(3),
             _ => None,
         };
-        if minimum.is_some_and(|minimum| rank >= minimum)
-            && param_at(meta, 1).split('^').any(|id| id == stage)
-            && mission_active(state, pkg, meta)
+        if minimum.is_none_or(|minimum| rank < minimum)
+            || !param_at(meta, 1).split('^').any(|id| id == stage)
+            || !mission_active(state, pkg, meta)
         {
+            return Ok(());
+        }
+        if self == Self::Informant {
+            let saved = saved_value(state, meta).max(0);
+            let value = if meta.template == "CompleteAnyStage" { saved.max(1) } else { saved.saturating_add(1) };
+            write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value)?;
+        } else {
             let progress = saved_progress(state, meta).saturating_add(1);
             set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), progress)?;
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn saved_progress(state: &mut PlayerState, meta: &MissionDef) -> i64 {

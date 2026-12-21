@@ -223,10 +223,7 @@ pub(in crate::rlv2) fn buff_amount(pkg: &Package, current: &Value, key: &str, en
 }
 
 pub(in crate::rlv2) fn buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"].object_values()
-        .filter_map(|relic| relic["id"].as_str())
-        .filter_map(|id| relic_buffs(pkg, THEME, id))
-        .flatten()
+    super::super::content::inventory_buffs(pkg, current, THEME, true)
 }
 
 pub fn use_inspiration(
@@ -777,16 +774,7 @@ pub fn alchemy_reward(
     let mut player = current["player"].take();
     let pending = player["pending"].as_array_mut().expect("validated pending");
     pending.remove(0);
-    let pushes = grant_reward_item(
-        state,
-        pkg,
-        THEME,
-        &detail,
-        &mut player,
-        &mut current,
-        &item,
-        now,
-    )?;
+    let pushes = RunRewards::new(pkg, THEME, &detail, now).item(state, &mut player, &mut current, &item)?;
     if let Some(next) = player["pending"]
         .as_array_mut()
         .and_then(|pending| pending.first_mut())

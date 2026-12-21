@@ -11,14 +11,11 @@ use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::template_trap::{trap_count, valid_template_squad};
+use crate::template_trap::{unlock_traps, valid_template_squad};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
 pub const TRAP_DOMAIN: &str = "template_trap_46side";
-pub use dtnext_rules_core::activity::act46side::stage_belongs;
 use dtnext_rules_core::activity::act46side::STAGE_PREFIX;
-const ORIGINAL_COIN: &str = "act46side_token_detector";
-const RERUN_COIN: &str = "act46side_token_detector_rep_1";
 const DOMAIN: &[&str] = &["templateTrap", "domains", TRAP_DOMAIN];
 const TRAP_UNLOCKS: [(&str, &str); 3] = [
     ("act46side_trap_unlock_1", "act46side_02"),
@@ -60,21 +57,17 @@ pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, n
     Ok(())
 }
 
-pub(in crate::activities) const STAGES: sidestory::SideStoryStages = sidestory::SideStoryStages {
-    prefix: STAGE_PREFIX,
-    zone_prefixes: [ORIGINAL, RERUN],
-    retro: sidestory::Archive::TimedStage(RETRO),
-    active_id: |pkg, now| edition_at(pkg, now, false),
+crate::activities::shared::sidestory::story_stages! {
+    STAGE_PREFIX, [ORIGINAL, RERUN], sidestory::Archive::TimedStage(RETRO);
+    active: |pkg, now| edition_at(pkg, now, false),
     entered: entry_unlocked,
     allowed: |state, _, archived| !archived || retro::block_open(state, RETRO),
-};
+    entries: ["act46side_st01", "act46side_ex01", "act46side_s01"],
+    favor: FAVOR_CHARACTERS,
+}
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     STAGES.is_retro(package, stage, now)
-}
-
-pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
-    STAGES.seed_entries(state, package, now, ["act46side_st01", "act46side_ex01", "act46side_s01"])
 }
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
@@ -87,21 +80,12 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
     }
 }
 
-pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    side_battle::favor_bonus(
-        stage_belongs(stage),
-        || edition_at(package, started_at, false).is_some(),
-        &FAVOR_CHARACTERS,
-        char_id,
-    )
-}
-
 pub(crate) fn adjust_drops(
     DropRound { package, started_at, stage, rank, .. }: DropRound<'_>,
     drops: &mut Drops,
 ) {
-    let Some((suffix, coin)) = drops.edition_currency(
-        &stage.stage_id, STAGE_PREFIX, [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+    let Some((suffix, _, coin)) = drops.edition_currency(
+        &stage.stage_id, STAGE_PREFIX, super::currency::CURRENCIES,
         || edition_at(package, started_at, false),
     ) else { return };
     // 两期关卡的探测器数量见 PRTS，内容包的 DisplayDetailRewards 仅存掉落种类。
@@ -140,70 +124,7 @@ pub(crate) fn refresh_traps(
     now: i64,
 ) -> RuleResult<Vec<TrapUnlock>> {
     let config = some_or!(trap_config(state, package, now), return Ok(Vec::new()));
-    let Some(missions) = package
-        .record(ACTIVITY_TABLE, "ActivityTrapMissions", TRAP_DOMAIN)
-        .and_then(|row| row.list("TrapMissions"))
-    else {
-        return Ok(Vec::new());
-    };
-    let traps = some_or!(config.list("TemplateTraps"), return Ok(Vec::new()));
-    let current = state.get(DOMAIN);
-    let mut next = current
-        .clone()
-        .filter(|value| !value.is_null())
-        .unwrap_or_else(|| json!({"squad": [], "traps": {}}));
-    let has_trap = next["traps"].as_object().is_some_and(|traps| {
-        traps
-            .values()
-            .any(|trap| trap["count"].as_i64().is_some_and(|count| count > 0))
-    });
-    let mut unlocks = Vec::new();
-    for (mission, stage) in TRAP_UNLOCKS {
-        if !cleared(state, stage) {
-            continue;
-        }
-        let Some(rewards) = missions.records()
-            .find(|row| row.str("Key") == Some(mission))
-            .and_then(|row| row.table("Value"))
-            .and_then(|row| row.list("Rewards"))
-        else {
-            continue;
-        };
-        for reward in rewards.records() {
-            let (id, count) = some_or!(reward.str("Id").zip(reward.i64("Count")), continue);
-            if count <= 0
-                || trap_count(&next, id) > 0
-                || !traps.records()
-                    .any(|row| row.str("Key") == Some(id))
-            {
-                continue;
-            }
-            next["traps"].as_object_mut().or_internal("积雪清理系统装备存档结构无效")?
-                .insert(id.to_owned(), json!({"count": count}));
-            unlocks.push(TrapUnlock {
-                id: id.to_owned(),
-                is_first: !has_trap && unlocks.is_empty(),
-            });
-        }
-    }
-    // 客户端在读到已装备的首项后才显示系统已解锁。
-    if !next["squad"]
-        .as_array()
-        .and_then(|squad| squad.first())
-        .and_then(Value::as_str)
-        .is_some_and(|id| trap_count(&next, id) > 0)
-    {
-        if let Some(id) = traps.records()
-            .filter_map(|row| row.str("Key"))
-            .find(|id| trap_count(&next, id) > 0)
-        {
-            next["squad"] = json!([id]);
-        }
-    }
-    if current.as_ref() != Some(&next) {
-        state.set_value(DOMAIN, next)?;
-    }
-    Ok(unlocks)
+    unlock_traps(state, package, TRAP_DOMAIN, &TRAP_UNLOCKS, Some(config), "积雪清理系统装备存档结构无效")
 }
 
 pub(crate) fn record_trap_clear(
@@ -212,10 +133,7 @@ pub(crate) fn record_trap_clear(
     started_at: i64,
     stage: &str,
 ) -> RuleResult<Vec<TrapUnlock>> {
-    if TRAP_UNLOCKS
-        .iter()
-        .any(|(_, unlock_stage)| stage == *unlock_stage)
-    {
+    if TRAP_UNLOCKS.iter().any(|&(_, unlock_stage)| stage == unlock_stage) {
         return refresh_traps(state, package, started_at);
     }
     Ok(Vec::new())

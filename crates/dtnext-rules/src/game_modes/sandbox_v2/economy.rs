@@ -2,17 +2,19 @@ mod achievement;
 mod base;
 mod kitchen;
 
-use super::{array_mut, number, Action, Context};
+use super::{array_mut, number, Context};
 use anyhow::{bail, ensure, Context as _, Result};
 use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 
 pub(super) use achievement::{add as add_achievement, record as record_achievement};
+pub(super) use kitchen::{cook, eat, extract};
 pub(super) use base::{
+    construct, shop_buy, upgrade, unlock_tech, set_supply, remove_supply,
     daily_production, refresh_building_runes, refresh_upgrade_progress, settle_supply, sync_unlocks,
 };
 
-pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
+pub(super) fn require_running(ctx: &Context<'_>) -> Result<()> {
     ensure!(
         matches!(ctx.save["status"]["state"].as_i64(), Some(1 | 2)),
         "sandbox V2 is not running"
@@ -21,20 +23,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
         ctx.private["battle"].is_null() && ctx.private["racing"]["battle"].is_null(),
         "sandbox V2 battle is still running"
     );
-    match action {
-        Action::Extract => kitchen::extract(ctx, req),
-        Action::Cook => kitchen::cook(ctx, req),
-        Action::EatFood => kitchen::eat(ctx, req),
-        Action::Build => craft(ctx, req),
-        Action::Alchemy => alchemy(ctx, req),
-        Action::ShopBuy => base::shop_buy(ctx, req),
-        Action::HomeBuildSave => base::construct(ctx, req),
-        Action::BaseUpgrade => base::upgrade(ctx),
-        Action::UnlockTech => base::unlock_tech(ctx, req),
-        Action::SetSupply => base::set_supply(ctx, req),
-        Action::RemoveSupply => base::remove_supply(ctx, req),
-        _ => bail!("unknown sandbox V2 economy operation"),
-    }
+    Ok(())
 }
 
 pub(super) fn item_count(ctx: &Context<'_>, id: &str) -> Result<i64> {
@@ -134,7 +123,7 @@ fn unlock_hunting_recipe(ctx: &mut Context<'_>, animal: &str) {
     }
 }
 
-fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn craft(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     base::sync_unlocks(ctx);
     let id = string(req, "itemId")?;
     let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;
@@ -192,7 +181,7 @@ fn record_crafted(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
     Ok(())
 }
 
-fn alchemy(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
+pub(super) fn alchemy(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     base::sync_unlocks(ctx);
     let id = string(req, "recipeId")?;
     let count = quantity(req, number(&ctx.data["basicConst"]["workbenchMakeLimit"]))?;

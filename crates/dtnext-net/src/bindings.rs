@@ -66,15 +66,63 @@ macro_rules! scoped_commands {
 }
 pub(crate) use scoped_commands;
 
-macro_rules! json_commands {
-    ($kind:ident $target:ident; $(
-        $name:ident($input:ident) => $action:expr, { $($wire:literal: $field:ident),+ $(,)? };
-    )+) => {$(
-        pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$input) -> PlayerResponse {
-            $crate::bindings::json_commands!(@$kind ctx, $target, $action,
-                serde_json::json!({ $($wire: req.$field),+ }))
+// 只转发同名字段。增删字段或修改类型时，分片命令的构造会同步受到编译检查。
+macro_rules! forward_commands {
+    ($domain:ident; $($scope:tt { $($name:ident $(as $rename:ident)?,)+ })+) => {
+        macro_rules! forward {
+            $($(($name, $variant:ident, ($input:ident $fields:tt)) => {
+                $crate::bindings::forward_commands!(
+                    @select $name $input $fields $scope $variant $(as $rename)?
+                );
+            };)+)+
+            ($other:ident, $variant:ident, $input:tt) => {};
         }
-    )+};
+        dtnext_contract::for_each_post_handler!($domain, forward);
+    };
+    (@select $name:ident $input:ident $fields:tt $scope:tt $variant:ident as $rename:ident) => {
+        $crate::bindings::forward_commands!(@select $name $input $fields $scope $rename);
+    };
+    (@select $name:ident $input:ident { $($field:ident),* } [$($scope:ident)::+] $variant:ident) => {
+        $crate::bindings::player_commands! {
+            $name(_req: dtnext_contract::request::$input) => $($scope)::+::$variant { $($field: _req.$field,)* };
+        }
+    };
+}
+pub(crate) use forward_commands;
+
+// 直接投递的命令沿用契约的动作和字段。手写入口仍可在转发前组队、取助战或补全上下文。
+macro_rules! json_commands {
+    ($domain:ident => $kind:ident $target:ident($action:ident);
+        $(manual [$($manual:ident),+ $(,)?];)?
+        $(via $call:ident [$($routed:ident),+ $(,)?];)*
+        $(handle $custom:ident($ctx:ident, $req:ident) => $handler:expr;)*
+    ) => {
+        macro_rules! bind {
+            $($(($manual, $variant:ident, $input:tt) => {};)*)?
+            $($(($routed, $variant:ident, ($input:ident $fields:tt)) => {
+                $crate::bindings::json_commands!(@bind $routed $variant $input, call $call($action));
+            };)*)*
+            $(($custom, $variant:ident, ($input:ident $fields:tt)) => {
+                pub(crate) async fn $custom($ctx: PostContext<'_>, $req: dtnext_contract::request::$input) -> PlayerResponse {
+                    $handler
+                }
+            };)*
+            ($name:ident, $variant:ident, ($input:ident $fields:tt)) => {
+                $crate::bindings::json_commands!(@bind $name $variant $input, $kind $target($action));
+            };
+        }
+        dtnext_contract::for_each_post_handler!($domain, bind);
+    };
+    (@bind $name:ident $variant:ident $input:ident, $kind:ident $target:ident($action:ident)) => {
+        pub(crate) async fn $name(ctx: PostContext<'_>, req: dtnext_contract::request::$input) -> PlayerResponse {
+            let action = $crate::bindings::json_commands!(@action $action, $variant, ctx);
+            $crate::bindings::json_commands!(@$kind ctx, $target, action, req.into_args())
+        }
+    };
+    (@action path, $variant:ident, $ctx:ident) => {
+        $ctx.endpoint.path.rsplit('/').next().expect("contract path")
+    };
+    (@action $action:ident, $variant:ident, $ctx:ident) => { $action::$variant };
     (@operation $ctx:ident, $op:ident, $action:expr, $args:expr) => {
         $ctx.player().execute($op { action: $action, args: $args }).await
     };

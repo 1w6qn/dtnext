@@ -631,7 +631,7 @@ fn refresh_season(
     let season = data.season(activity_id, version_id).or_internal("missing AutoChess season")?;
     if data.is_legacy() {
         legacy::refresh(state, season, activity_id, now)?;
-        legacy::refresh_missions(state, package, activity_id, now)?;
+        super::progression::update_missions(state, package, activity_id, now, None)?;
         return Ok(data.active_version(now) == Some((activity_id, version_id)));
     }
     let period = version.get("periodType").and_then(|value| {
@@ -642,7 +642,7 @@ fn refresh_season(
     }
     ensure_regulation_activity(state, activity_id)?;
     if super::data::is_regulation_version(version_id) && period == "SEASON" {
-        super::regulation_missions::refresh(state, package, now)?;
+        super::progression::update_missions(state, package, super::data::ACTIVITY_ID, now, None)?;
     }
     super::shop::sync_permanent_balance(state, data, now)?;
     Ok(true)

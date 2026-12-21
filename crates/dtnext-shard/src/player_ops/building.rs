@@ -1,21 +1,30 @@
 mod worker;
 mod commands;
 pub use commands::*;
+pub use super::inventory::UseItem;
 
-use crate::{anyhow_to_shard, persist, ShardError, ShardReply, ShardResult, ShardWorker};
+use crate::{anyhow_to_shard, persist, ShardReply, ShardResult, ShardWorker};
 use dtnext_contract::response;
-use dtnext_rules::grant::RewardBundle;
+use dtnext_rules::{self as rules, construction::{self, BuildReject, UpgradeReject}, grant::RewardBundle, intimacy};
 use tokio::sync::oneshot;
 
 player_commands! {
     BuildingCommand [Ordinary] |worker, uid, now| {
         Sync { accept_gzip: bool } => building_sync(accept_gzip);
+        /// 客户端根据 supplement 判断有多少房间完成了结算。
         SettleManufacture { room_slot_ids: Vec<String>, supplement: i64 } =>
             commit_timed_building_request(persist::OP_SETTLE_MANUFACTURE, |player, resources| {
-                player.settle_manufacture_response(
-                    now, &room_slot_ids, supplement,
-                    resources.manufact_input_capacity, &resources.manufact_formulas,
-                ).map_err(ShardError::from)
+                let timed = player.accrue_before_building_action(now)?;
+                let formulas = &resources.manufact_formulas;
+                let outcome = rules::settle_manufacture(
+                    &mut player.player, player.package.as_deref(), formulas, &room_slot_ids,
+                    supplement, resources.manufact_input_capacity, now,
+                )?;
+                if timed {
+                    player.refresh_manufacture_action(formulas, &room_slot_ids, now)?;
+                }
+                Ok(player.delta_reply(|delta|
+                    response::settle_manufacture_body(outcome.supplemented_rooms as i64, delta)))
             });
         ChangeManufactureSolution {
             room_slot_id: String,
@@ -23,17 +32,43 @@ player_commands! {
             solution_count: i64,
         } =>
             commit_timed_building_request(persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
-                player.change_manufacture_solution_response(
-                    &resources.manufact_formulas, &room_slot_id, &target_formula_id,
-                    solution_count, resources.manufact_input_capacity, now,
-                ).map_err(ShardError::from)
+                let package = player.package.as_deref();
+                let formulas = &resources.manufact_formulas;
+                let outcome = construction::apply_timed_change(
+                    &mut player.player, package, now,
+                    |state| rules::change_manufacture_solution(
+                        state, package, formulas, &room_slot_id, &target_formula_id,
+                        solution_count, resources.manufact_input_capacity, now,
+                    ),
+                    |outcome| outcome.accepted,
+                )?;
+                if outcome.accepted && rules::accrue::building_clock(&mut player.player).is_some()
+                    && !rules::trading::PRODUCTION_IDLE.enabled(&mut player.player)
+                {
+                    player.refresh_manufacture_action(formulas, std::slice::from_ref(&room_slot_id), now)?;
+                }
+                operation_info!("player::building::manufacture", room = room_slot_id.as_str(),
+                    target = target_formula_id.as_str(), found = outcome.found, accepted = outcome.accepted,
+                    settled = outcome.settlement.batches(), "changeManufactureSolution applied");
+                Ok(player.delta_reply(|delta| response::change_manufacture_solution_body(false, delta)))
             });
         AccelerateSolution { slot_id: String, cost: Option<i64> } =>
             commit_timed_building_request(persist::OP_ACCELERATE_SOLUTION, |player, resources| {
                 let unit = resources.package.as_deref()
                     .map(dtnext_rules::manufact_reduce_time_unit)
                     .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-                player.accelerate_solution_response(now, &slot_id, cost, &resources.manufact_formulas, unit)
+                if rules::labor::assist_unlocked(&mut player.player, player.package.as_deref()) {
+                    let timed = player.accrue_before_building_action(now)?;
+                    let formulas = &resources.manufact_formulas;
+                    let outcome = rules::accelerate_solution(&mut player.player, formulas, &slot_id, cost, unit, now)?;
+                    if timed && outcome.applied {
+                        player.refresh_manufacture_action(formulas, std::slice::from_ref(&slot_id), now)?;
+                    }
+                    operation_info!("player::building::manufacture", slot = outcome.slot_id, applied = outcome.applied,
+                        drones = outcome.drone_cost, produced = outcome.produced, remain = outcome.remain,
+                        "accelerateSolution");
+                }
+                Ok(player.delta_reply(response::accelerate_solution_body))
             });
         SettleRecycleRoom { room_slot_ids: Vec<String> } =>
             commit_recycle_request(persist::OP_SETTLE_RECYCLE_ROOM, |player, package| {
@@ -70,11 +105,33 @@ player_commands! {
             });
         AccelerateOrder { slot_id: String, order_id: Option<i64>, cost: Option<i64> } =>
             commit_timed_building_request(persist::OP_ACCELERATE_ORDER, |player, resources| {
-                player.accelerate_order_response(now, &slot_id, order_id, cost, &resources.trading)
+                if rules::labor::assist_unlocked(&mut player.player, player.package.as_deref()) {
+                    let trading = &resources.trading;
+                    if let Some(order_id) = order_id {
+                        let outcome = player.edit_order(trading, now,
+                            |state, package| rules::accelerate_order(state, trading, &slot_id, order_id, cost, now, package),
+                            |o| o.applied,
+                        )?;
+                        operation_info!("player::building::trading", slot = slot_id.as_str(),
+                            order_id, applied = outcome.applied, drone_cost = outcome.drone_cost, "accelerateOrder");
+                    } else {
+                        tracing::warn!(target: "dtnext_shard::player::building::trading",
+                            slot = slot_id.as_str(), "accelerateOrder missing orderId; empty delta");
+                    }
+                    rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
+                }
+                // 客户端 result 恒为 0，实际变化由 delta 表达。
+                Ok(player.delta_reply(|delta| response::accelerate_order_body(0, delta)))
             });
         ChangeStrategy { slot_id: String, strategy: String } =>
             commit_timed_building_request(persist::OP_CHANGE_STRATEGY, |player, resources| {
-                player.change_strategy_response(now, &slot_id, &strategy, &resources.trading)
+                player.accrue_before_building_action(now)?;
+                let outcome = rules::trading::change_strategy_with_constants(
+                    &mut player.player, &resources.trading, &slot_id, &strategy,
+                )?;
+                operation_info!("player::building::trading", slot = slot_id.as_str(),
+                    found = outcome.room_found, changed = outcome.changed, "changeStrategy");
+                Ok(player.delta_reply(response::change_strategy_body))
             });
         ChangeSaleSolution {
             slot_id: String,
@@ -82,11 +139,35 @@ player_commands! {
             stock_limit: Option<i64>,
         } =>
             commit_timed_building_request(persist::OP_CHANGE_SALE_SOLUTION, |player, resources| {
-                player.change_sale_solution_response(now, &slot_id, strategy.as_deref(), stock_limit, &resources.trading)
+                let timed = player.accrue_before_building_action(now)?;
+                let trading = &resources.trading;
+                let outcome = rules::change_sale_solution(
+                    &mut player.player, trading, &slot_id, strategy.as_deref(), stock_limit,
+                )?;
+                if timed && outcome.changed {
+                    if let Some(package) = player.package.as_deref() {
+                        if rules::trading::LONG_ORDER_MOOD.enabled(&mut player.player) {
+                            rules::mood::refresh_trade_solution_mood(&mut player.player, package, now)?;
+                        } else {
+                            rules::trading::prepare_fixed_orders(&mut player.player, package, now)?;
+                        }
+                    }
+                    rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
+                }
+                operation_info!("player::building::trading", slot = slot_id.as_str(),
+                    locked = outcome.strategy_locked, changed = outcome.changed, "changeSaleSolution");
+                Ok(player.delta_reply(response::change_sale_solution_body))
             });
         DeleteOrder { slot_id: String, order_id: i64 } =>
             commit_timed_building_request(persist::OP_DELETE_ORDER, |player, resources| {
-                player.delete_order_response(now, &slot_id, order_id, &resources.trading)
+                let trading = &resources.trading;
+                let outcome = player.edit_order(trading, now,
+                    |state, _| rules::delete_order(state, &slot_id, order_id), |o| o.removed,
+                )?;
+                rules::refresh_trading_timeline(&mut player.player, trading, &[slot_id.as_str()], now)?;
+                operation_info!("player::building::trading", slot = slot_id.as_str(), order = order_id,
+                    removed = outcome.removed, remaining = outcome.remaining, "deleteOrder");
+                Ok(player.delta_reply(response::delete_order_body))
             });
     }
 
@@ -108,56 +189,137 @@ player_commands! {
     }
 }
 
+player_rules! { |now, player|
+    SetPrivateDormOwner { slot_id: String, char_inst_id: Option<i64> } [user OP_SET_PRIVATE_DORM_OWNER]
+        |_| outcome = rules::set_private_dorm_owner(&slot_id, char_inst_id)
+        log("player::building::construction", slot = slot_id.as_str(), char_inst_id, changed = outcome.changed,
+            reject = ?outcome.reject, "setPrivateDormOwner") => set_private_dorm_owner_body;
+    CleanRoomSlot { room_slot_id: String } [user OP_CLEAR_CONSTRUCTION_SLOT]
+        |package| outcome = construction::clean_room_slot(package, now, &room_slot_id)
+        log("player::building::construction", slot = room_slot_id.as_str(), cleaned = outcome.is_none(),
+            reject = ?outcome, "cleanRoomSlot") => clean_room_slot_body(i64::from(outcome.is_some()));
+    BuyLabor { buy_count: Option<i64>, cost_ap: Option<i64> } [timed OP_BUY_LABOR]
+        |_| outcome = rules::labor::buy_labor_at(player.package.as_deref(), now, buy_count, cost_ap)
+        log("player::building", applied = outcome.applied, reject = ?outcome.reject, ap_spent = outcome.ap_spent,
+            diamond_spent = outcome.diamond_spent, labor_gained = outcome.labor_gained,
+            labor_value = outcome.labor_value, "buyLabor") => buy_labor_body;
+    UpgradeDiyLevel {} [user OP_UPGRADE_DIY_LEVEL]
+        |_| outcome = rules::upgrade_diy_level(now) map_err(anyhow_to_shard)
+        log("player::building::workshop", changed = outcome.changed, event_building = outcome.event_building,
+            "upgradeDiyLevel") => upgrade_diy_level_body;
+    SaveDiyPresetSolution { payload: serde_json::Value } [building OP_SAVE_DIY_PRESET_SOLUTION]
+        |resources| outcome = rules::save_diy_preset_solution(&resources.furniture, &payload) map_err(anyhow_to_shard)
+        log("player::building::workshop", key = outcome.key, applied = outcome.applied,
+            unknown = outcome.unknown_furniture.len(), invalid = outcome.invalid, "saveDiyPresetSolution")
+        => save_diy_preset_solution_body;
+    ChangeDiySolution { room_slot_id: String, solution: serde_json::Value } [timed OP_CHANGE_DIY_SOLUTION]
+        |resources| outcome = rules::diy::change_diy_solution_at(
+            &resources.furniture, &room_slot_id, &solution, player.package.as_deref(), now,
+        ) map_err(anyhow_to_shard)
+        log("player::building::workshop", slot = outcome.slot_id, applied = outcome.applied,
+            comfort = outcome.comfort, "changeDiySolution") => change_diy_solution_body;
+    ConfirmPrivateDormIntimacy { char_inst_id: i64 } [building OP_CONFIRM_PRIVATE_DORM_INTIMACY]
+        |resources| outcome = rules::intimacy::consume_private_dorm_intimacy(
+            player.package.as_deref(), char_inst_id, resources.max_favor,
+        ) map_err(anyhow_to_shard)
+        log("player::building::social", applied = outcome.applied, char = char_inst_id,
+            favor = outcome.favor, "confirmPrivateDormIntimacy") => confirm_private_dorm_intimacy_body;
+    /// 官服报告只展示已结束的游戏日，当日结算只累计到 cur。
+    GetAssistReport {} [user OP_GET_ASSIST_REPORT]
+        |_| reports = rules::building_report::assist_report_read(now, rules::DEFAULT_MAX_FAVOR)
+        => get_assist_report_body[reports];
+}
+
+// 建造和升级回调都把非零 result 视作无人机同步失败。
+const LABOR_SYNC_FAILED_RESULT: &[u8] = b"1";
+const CONSTRUCTION_LOG: &str = "dtnext_shard::player::building::construction";
+
 player_operation! { |uid, now|
     BuildRoom { room_slot_id: String, room_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_BUILD_ROOM, |player, package|
-            player.build_room_response(now, &room_slot_id, &room_id, package));
+        commit_user_request_checked(persist::OP_BUILD_ROOM, |player, package| {
+            let outcome = construction::apply_timed_change(
+                &mut player.player, package, now,
+                |state| rules::build_room(state, package, &room_slot_id, &room_id, now),
+                |outcome| outcome.built,
+            )?;
+            if let Some(reject) = &outcome.reject {
+                tracing::warn!(target: CONSTRUCTION_LOG, slot = room_slot_id.as_str(), room = room_id.as_str(),
+                    ?reject, "buildRoom rejected; returning empty delta");
+            }
+            let failed = matches!(&outcome.reject, Some(BuildReject::CannotAfford { id, .. }) if id == "labor");
+            Ok(player.delta_reply(|delta| response::build_room_body(failed.then_some(LABOR_SYNC_FAILED_RESULT), delta)))
+        });
     UpgradeRoom { room_slot_id: String, target_level: i64 } [Ordinary] =>
-        commit_building_request(persist::OP_UPGRADE_ROOM, |player, resources|
-            player.upgrade_room_response(now, &room_slot_id, target_level,
-                resources.package.as_deref(), &resources.furniture));
+        commit_building_request(persist::OP_UPGRADE_ROOM, |player, resources| {
+            let outcome = change_room_level(player, resources, now, &room_slot_id, false,
+                |state, package| rules::upgrade_room(state, package, now, &room_slot_id, target_level),
+                |outcome| outcome.upgraded,
+            )?;
+            if let Some(reject) = &outcome.reject {
+                tracing::warn!(target: CONSTRUCTION_LOG, slot = room_slot_id.as_str(), target = target_level,
+                    ?reject, "upgradeRoom rejected; returning empty delta");
+            }
+            let failed = matches!(&outcome.reject, Some(UpgradeReject::CannotAfford { id, .. }) if id == "labor");
+            Ok(player.delta_reply(|delta| response::upgrade_room_body(failed.then_some(LABOR_SYNC_FAILED_RESULT), delta)))
+        });
     CompleteUpgradeRoom { room_slot_id: String, target_level: i64 } [Ordinary] =>
-        commit_building_request(persist::OP_COMPLETE_UPGRADE_ROOM, |player, resources|
-            player.complete_upgrade_room_response(now, &room_slot_id, target_level,
-                resources.package.as_deref(), &resources.furniture));
+        commit_building_request(persist::OP_COMPLETE_UPGRADE_ROOM, |player, resources| {
+            let outcome = change_room_level(player, resources, now, &room_slot_id, true,
+                |state, package| construction::complete_upgrade_room_targeted(state, package, &room_slot_id, target_level, now),
+                |outcome| !outcome.completed.is_empty(),
+            )?;
+            tracing::info!(target: CONSTRUCTION_LOG, completed = outcome.completed.len(),
+                event_building = outcome.event_building, "completeUpgradeRoom applied");
+            Ok(player.delta_reply(response::complete_upgrade_room_body))
+        });
     DegradeRoom { room_slot_id: String, target_level: Option<i64> } [Ordinary] =>
-        commit_building_request(persist::OP_DEGRADE_ROOM, |player, resources|
-            player.degrade_room_response(now, &room_slot_id, target_level,
-                resources.package.as_deref(), &resources.furniture));
+        commit_building_request(persist::OP_DEGRADE_ROOM, |player, resources| {
+            let (_, payback) = change_room_level(player, resources, now, &room_slot_id, false,
+                |state, package| construction::degrade_room_with_refund(state, package, now, &room_slot_id, target_level),
+                |outcome| outcome.0,
+            )?;
+            player.json_delta_reply(&payback, response::degrade_room_body)
+        });
     ChangeBgm { music_id: String } [Ordinary] =>
         commit_user_request_checked(persist::OP_CHANGE_BGM, |player, package|
             player.change_bgm_response(now, &music_id, package));
-    BuyLabor { buy_count: Option<i64>, cost_ap: Option<i64> } [Ordinary] =>
-        commit_timed_building_request(persist::OP_BUY_LABOR, |player, _|
-            player.buy_labor_response(now, buy_count, cost_ap));
-    SetPrivateDormOwner { slot_id: String, char_inst_id: Option<i64> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_PRIVATE_DORM_OWNER, |player, _|
-            player.set_private_dorm_owner_response(&slot_id, char_inst_id));
-    CleanRoomSlot { room_slot_id: String } [Ordinary] =>
-        commit_user_request_checked(persist::OP_CLEAR_CONSTRUCTION_SLOT, |player, package|
-            player.clean_room_slot_response(now, &room_slot_id, package));
-    UseItem { item_id: String, inst_id: Option<String>, count: i64 } [Ordinary] =>
-        commit_event_request(persist::OP_USE_ITEM, |player, _|
-            player.use_item_response(now, &item_id, inst_id.as_deref(), count));
     WorkshopSynthesis { formula_id: String, times: i64 } [Ordinary] => workshop_synthesis(&formula_id, times);
     Clue { op: ClueOp } [Ordinary] =>
         commit_timed_building_request(persist::OP_CLUE, |player, resources|
-            player.clue_response(now, &op, &resources.clue));
+            op.apply(player, &resources.clue, now));
     GainIntimacy { char_inst_id: i64 } [Ordinary] =>
-        commit_building_request(persist::OP_GAIN_INTIMACY, |player, resources|
-            player.gain_intimacy_response(now, resources.max_favor, char_inst_id));
+        commit_building_request(persist::OP_GAIN_INTIMACY, |player, resources| {
+            let outcome = claim_favor(player, now,
+                |state, package| intimacy::consume_intimacy(state, package, char_inst_id, resources.max_favor),
+                |o| o.applied, |o| o.applied.then_some(1),
+            )?;
+            operation_info!("player::building::social", applied = outcome.applied, char = char_inst_id,
+                favor = outcome.favor, gain = outcome.gain, "gainIntimacy");
+            Ok(player.delta_reply(response::gain_intimacy_body))
+        });
     GainAllIntimacy {} [Ordinary] =>
-        commit_building_request(persist::OP_GAIN_ALL_INTIMACY, |player, resources|
-            player.gain_all_intimacy_response(now, resources.max_favor));
+        commit_building_request(persist::OP_GAIN_ALL_INTIMACY, |player, resources| {
+            let outcome = claim_favor(player, now,
+                |state, package| intimacy::consume_all_intimacy(state, package, resources.max_favor),
+                |o| o.normal > 0 || o.assist > 0 || o.private_related > 0,
+                |o| Some(o.normal.saturating_add(o.assist).saturating_add(o.private_related)),
+            )?;
+            operation_info!("player::building::social", normal = outcome.normal, assist = outcome.assist, "gainAllIntimacy");
+            let push = crate::building::assist_favor_push(outcome.full_favor_assists);
+            Ok(player.delta_reply(|delta| response::gain_all_intimacy_body(
+                outcome.normal, outcome.assist, outcome.private_related, delta, push.as_deref(),
+            )))
+        });
     GainAssistIntimacy { char_inst_id: i64 } [Ordinary] =>
-        commit_building_request(persist::OP_GAIN_ASSIST_INTIMACY, |player, resources|
-            player.gain_assist_intimacy_response(now, resources.max_favor, char_inst_id));
-    ConfirmPrivateDormIntimacy { char_inst_id: i64 } [Ordinary] =>
-        commit_building_request(persist::OP_CONFIRM_PRIVATE_DORM_INTIMACY, |player, resources|
-            player.confirm_private_dorm_intimacy_response(char_inst_id, resources.max_favor));
-    GetAssistReport {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_GET_ASSIST_REPORT, |player, _|
-            player.get_assist_report_response(now));
+        commit_building_request(persist::OP_GAIN_ASSIST_INTIMACY, |player, resources| {
+            let outcome = claim_favor(player, now,
+                |state, package| intimacy::consume_assist_intimacy_for(state, package, char_inst_id, resources.max_favor),
+                |o| o.assist > 0, |o| Some(o.assist),
+            )?;
+            operation_info!("player::building::social", char = char_inst_id, assist = outcome.assist, "gainAssistIntimacy");
+            let push = crate::building::assist_favor_push(outcome.reached_cap.then_some(char_inst_id));
+            Ok(player.delta_reply(|delta| response::gain_assist_intimacy_body(delta, push.as_deref())))
+        });
 }
 
 player_operation! {
@@ -167,18 +329,9 @@ player_operation! {
 }
 
 player_operation! { |uid, now|
-    UpgradeDiyLevel {} [Ordinary] =>
-        commit_user_request_checked(persist::OP_UPGRADE_DIY_LEVEL, |player, _|
-            player.upgrade_diy_level_response(now));
     WorkshopDecomposition { furni_id: String, times: i64 } [Ordinary] =>
         commit_building_request(persist::OP_WORKSHOP_DECOMPOSITION, |player, resources|
             player.workshop_decomposition_response(&furni_id, times, &resources.furniture));
-    SaveDiyPresetSolution { payload: serde_json::Value } [Ordinary] =>
-        commit_building_request(persist::OP_SAVE_DIY_PRESET_SOLUTION, |player, resources|
-            player.save_diy_preset_solution_response(&payload, &resources.furniture));
-    ChangeDiySolution { room_slot_id: String, solution: serde_json::Value } [Ordinary] =>
-        commit_timed_building_request(persist::OP_CHANGE_DIY_SOLUTION, |player, resources|
-            player.change_diy_solution_response(now, &room_slot_id, &solution, &resources.furniture));
 }
 
 player_operation! {
@@ -187,4 +340,43 @@ player_operation! {
         let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, uid);
         ShardReply::json(&snapshot)
     }
+}
+
+fn claim_favor<T>(
+    player: &mut crate::PlayerWorker,
+    now: i64,
+    consume: impl FnOnce(&mut crate::PlayerState, Option<&crate::Package>) -> anyhow::Result<T>,
+    applied: impl FnOnce(&T) -> bool,
+    mission_count: impl FnOnce(&T) -> Option<i64>,
+) -> ShardResult<T> {
+    let package = player.package.as_deref();
+    let outcome = intimacy::with_favor_claim_window(
+        &mut player.player, package, now, |state| consume(state, package), applied,
+    ).map_err(anyhow_to_shard)?;
+    if let (Some(package), Some(count)) = (package, mission_count(&outcome)) {
+        rules::mission_on_gain_intimacy(&mut player.player, package, now, count)?;
+    }
+    Ok(outcome)
+}
+
+fn change_room_level<T>(
+    player: &mut crate::PlayerWorker,
+    resources: &crate::resources::ShardResources,
+    now: i64,
+    slot: &str,
+    completing: bool,
+    apply: impl FnOnce(&mut crate::PlayerState, Option<&crate::Package>) -> Result<T, rules::RuleError>,
+    applied: impl Fn(&T) -> bool,
+) -> Result<T, rules::RuleError> {
+    let package = resources.package.as_deref();
+    construction::apply_timed_change(&mut player.player, package, now, |state| {
+        let outcome = apply(state, package)?;
+        if applied(&outcome) {
+            rules::diy::reproject_dorm_comfort(state, &resources.furniture, package, slot)?;
+            if completing && state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() == Some("MEETING") {
+                rules::initialize_friend_assist_slots(state, package)?;
+            }
+        }
+        Ok(outcome)
+    }, &applied)
 }

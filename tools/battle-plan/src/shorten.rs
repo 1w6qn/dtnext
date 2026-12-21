@@ -12,31 +12,13 @@ pub fn compact(s: &Stage, p: &mut Plan, b: &Budget) -> Result<()> {
         return Ok(());
     }
     let start = World::observe(s, &p.observation, b)?;
-    let trim = |trial: &mut Plan| {
+    let trim = |trial: Plan| {
         if b.should_stop() {
-            return false;
+            return None;
         }
-        let mut w = start.clone();
-        let Ok(outcome) = w.replay(s, &trial.actions, &trial.skills, b) else {
-            return false;
-        };
-        if outcome.end != End::Perfect {
-            return false;
-        }
-        let Ok(c) = Plan::create(
-            s,
-            &trial.observation,
-            trial.actions.clone(),
-            trial.skills.clone(),
-            outcome,
-        ) else {
-            return false;
-        };
-        if c.check(s, b).is_err() {
-            return false;
-        }
-        *trial = c;
-        true
+        let candidate = trial.replay_perfect(s, start.clone(), b).ok().flatten()?;
+        candidate.check(s, b).ok()?;
+        Some(candidate)
     };
     // Drop suffix deployments first; an earlier unit may earn DP for them.
     for i in (0..p.actions.len()).rev() {
@@ -46,7 +28,7 @@ pub fn compact(s: &Stage, p: &mut Plan, b: &Budget) -> Result<()> {
         let mut trial = p.clone();
         let id = trial.actions.remove(i).operator;
         trial.skills.retain(|a| a.operator != id);
-        if trim(&mut trial) {
+        if let Some(trial) = trim(trial) {
             *p = trial
         }
     }
@@ -63,7 +45,7 @@ pub fn compact(s: &Stage, p: &mut Plan, b: &Budget) -> Result<()> {
             let mut trial = p.clone();
             trial.skills.drain(j..(j + chunk).min(p.skills.len()));
             passes += 1;
-            if trim(&mut trial) {
+            if let Some(trial) = trim(trial) {
                 *p = trial
             } else {
                 j += chunk

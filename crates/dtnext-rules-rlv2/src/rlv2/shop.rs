@@ -1236,7 +1236,7 @@ fn buy_shop_good(
         super::sarkaz_mechanics::add_fragment(state, pkg, current, &item_id, now)?;
     } else {
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
-        pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?);
+        pushes.extend(RunRewards::new(pkg, theme, detail, now).item(state, player, current, &item)?);
         if theme == "rogue_5" && !sky_shop && item_id == super::jiyuan_mechanics::WHISTLE {
             crate::ext::ext_set(state, &["rlv2", "run", "whistleShop"], json!(event_index))?;
         }
