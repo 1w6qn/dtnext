@@ -1346,7 +1346,6 @@ fn combined_costs<'a>(
     pool: &PoolInfo,
     now: i64,
     items: &'a [(String, i64)],
-    unit: i64,
 ) -> RuleResult<Vec<Cost<'a>>> {
     RuleError::reject_if(items.is_empty(), "使用组合券或道具十连时必须提供 itemList")?;
     // 按首次出现顺序合并，避免同一物品分项校验通过后总余额不足。
@@ -1359,14 +1358,15 @@ fn combined_costs<'a>(
             merged.push((id, *count));
         }
     }
-    let mut value = 0i64;
+    let mut tickets = 0i64;
+    let mut shards = 0i64;
     let mut costs = Vec::with_capacity(merged.len());
     for (id, count) in merged {
         let cost = Cost::item(package, id, count)?;
-        let paid = match cost.ty {
-            "DIAMOND_SHD" => count,
+        match cost.ty {
+            "DIAMOND_SHD" => shards = shards.saturating_add(count),
             "TKT_GACHA" | "CLASSIC_TKT_GACHA" | "LINKAGE_TKT_GACHA" | "EXCLUSIVE_TKT_GACHA" => {
-                count.saturating_mul(unit)
+                tickets = tickets.saturating_add(count);
             }
             "TKT_GACHA_10" | "CLASSIC_TKT_GACHA_10" | "LINKAGE_TKT_GACHA_10"
             | "EXCLUSIVE_TKT_GACHA_10" | "LIMITED_TKT_GACHA_10" => {
@@ -1383,14 +1383,20 @@ fn combined_costs<'a>(
                         )));
                     }
                 }
-                count.saturating_mul(unit).saturating_mul(10)
+                tickets = tickets.saturating_add(count.saturating_mul(10));
             }
             _ => return Err(RuleError::bad_request(format!("物品不可用于抽卡：{id}"))),
         };
-        value = value.saturating_add(paid);
         costs.push(cost);
     }
-    RuleError::reject_if(value < unit.saturating_mul(10), "十连所付抽卡券不足 10 抽")?;
+    let missing = 10_i64.saturating_sub(tickets).max(0);
+    let enough = if shards == 0 {
+        missing == 0
+    } else {
+        let price = pool.price.or_internal("内容包缺少有效的寻访单价")?;
+        i128::from(shards) >= i128::from(missing) * i128::from(price)
+    };
+    RuleError::reject_if(!enough, "十连所付抽卡券不足 10 抽")?;
     Ok(costs)
 }
 
@@ -1428,12 +1434,12 @@ fn pay_draw(
 ) -> RuleResult {
     use Draw::{Single, Ten};
     let ten = matches!(draw, Ten(_));
-    let unit = || pool.price.or_internal("内容包缺少有效的寻访单价");
     let costs = match (draw, use_tkt) {
         (_, gacha_type::DIAMOND) => vec![Cost {
             id: DIAMOND_SHARD_ID,
             ty: "DIAMOND_SHD",
-            count: unit()?.checked_mul(if ten { 10 } else { 1 }).or_internal("寻访费用溢出")?,
+            count: pool.price.or_internal("内容包缺少有效的寻访单价")?
+                .checked_mul(if ten { 10 } else { 1 }).or_internal("寻访费用溢出")?,
         }],
         (Single(_), gacha_type::SINGLE_TICKET) => vec![Cost::ticket("TKT_GACHA", 1)],
         (Single(_), gacha_type::LIMIT_SINGLE) => vec![Cost::ticket("LIMITED_FREE_GACHA", 1)],
@@ -1447,7 +1453,7 @@ fn pay_draw(
         (Ten(_), gacha_type::CLASSIC_TEN) => vec![Cost::ticket("CLASSIC_TKT_GACHA_10", 1)],
         (Ten(_), gacha_type::CLASSIC_TEN_SINGLE) => vec![Cost::ticket("CLASSIC_TKT_GACHA", 10)],
         (Ten(items), gacha_type::COMBINE_TEN | gacha_type::USE_ITEM) => {
-            combined_costs(package, tables, pool, now, items, unit()?)?
+            combined_costs(package, tables, pool, now, items)?
         }
         (Single(_), other) => return Err(RuleError::bad_request(format!(
             "不支持的抽卡类型：{other}（单抽入口）"

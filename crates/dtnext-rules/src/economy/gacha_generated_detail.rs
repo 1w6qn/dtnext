@@ -42,49 +42,49 @@ pub(super) fn from_package(
         .record(GACHA_TABLE, "GachaPoolClient", id)
         .and_then(|record| dynamic_value(&record, "DynMeta"))
         .unwrap_or(Value::Null);
-    let mut ranks = Vec::new();
-    let newbee = package
-        .record(GACHA_TABLE, "NewbeeGachaPoolClient", id)
-        .and_then(|record| record.str("GachaPoolDetail"))
-        .map(|text| text.replace("\\n", "\n"));
-    for (rank, weight) in [(5, 0.02), (4, 0.08), (3, 0.50), (2, 0.40)] {
-        let roster = avail_chars(roster, rank);
-        if roster.is_empty() {
-            continue;
-        }
-        let candidates = if rank == SIX_STAR && pool.rule_type == SPECIFIED_SIX {
-            specified_six(package, &meta)?
-        } else if let Some(newbee) = newbee.as_deref() {
-            newbee_candidates(package, newbee, rank, &roster)
-        } else if rank == SIX_STAR && matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN")
-        {
-            valid_candidates(package, string_list(meta.get("attainRare6CharList")), rank)
-        } else {
-            Vec::new()
-        };
-        let mut candidates = if candidates.is_empty() {
-            headhunting_candidates(package, pool, rank, roster)
-        } else {
-            candidates
-        };
-        if let Some(selection) = selection
-            .into_iter()
-            .flatten()
-            .find(|entry| entry.rank == rank)
-        {
-            if rank == SIX_STAR && selection.percent == 1.0 {
-                candidates.clone_from(&selection.candidates);
+    let mut ranks = if pool.rule_type == "NEWBEE" {
+        let record = package.record(GACHA_TABLE, "NewbeeGachaPoolClient", id)?;
+        newbee_ranks(package, record.str("GachaPoolDetail")?, roster)?
+    } else {
+        let mut ranks = Vec::new();
+        for (rank, weight) in [(5, 0.02), (4, 0.08), (3, 0.50), (2, 0.40)] {
+            let roster = avail_chars(roster, rank);
+            if roster.is_empty() {
+                continue;
+            }
+            let candidates = if rank == SIX_STAR && pool.rule_type == SPECIFIED_SIX {
+                specified_six(package, &meta)?
+            } else if rank == SIX_STAR && matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN")
+            {
+                valid_candidates(package, string_list(meta.get("attainRare6CharList")), rank)
             } else {
-                candidates.extend(selection.candidates.iter().cloned());
+                Vec::new()
+            };
+            let mut candidates = if candidates.is_empty() {
+                headhunting_candidates(package, pool, rank, roster)
+            } else {
+                candidates
+            };
+            if let Some(selection) = selection
+                .into_iter()
+                .flatten()
+                .find(|entry| entry.rank == rank)
+            {
+                if rank == SIX_STAR && selection.percent == 1.0 {
+                    candidates.clone_from(&selection.candidates);
+                } else {
+                    candidates.extend(selection.candidates.iter().cloned());
+                }
+                candidates.sort_unstable();
+                candidates.dedup();
+                if selection.percent < 1.0 && candidates.len() <= selection.count {
+                    return None;
+                }
             }
-            candidates.sort_unstable();
-            candidates.dedup();
-            if selection.percent < 1.0 && candidates.len() <= selection.count {
-                return None;
-            }
+            ranks.push((rank, weight, candidates));
         }
-        ranks.push((rank, weight, candidates));
-    }
+        ranks
+    };
 
     let mut up = Vec::new();
     for (rank, _, candidates) in &ranks {
@@ -133,6 +133,7 @@ pub(super) fn from_package(
         Vec::new()
     };
     let notice = match pool.rule_type.as_str() {
+        "NEWBEE" => "名单与各星级基础概率取自本期新人寻访说明。",
         "SINGLE" => "本池使用私服生成的概率和候选。当前内容包缺少 UP 目标，本池暂停定向选调。",
         _ => "本池详情由内容包生成。候选、概率和 UP 以此页显示的私服配置为准。",
     };
@@ -328,25 +329,42 @@ fn headhunting_candidates(
     }
 }
 
-fn newbee_candidates(package: &Package, detail: &str, rank: i64, roster: &[String]) -> Vec<String> {
-    let heading = format!("{}(", "★".repeat(rank as usize + 1));
-    let Some(names) = detail
-        .lines()
-        .skip_while(|line| !line.trim_start().starts_with(&heading))
-        .nth(1)
-    else {
-        return Vec::new();
-    };
-    names
-        .split('/')
-        .map(|name| {
-            roster.iter().find_map(|id| {
-                let operator = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
-                (operator.str("Name")? == name.trim()).then(|| id.clone())
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default()
+fn newbee_ranks(package: &Package, detail: &str, roster: &Value) -> Option<Vec<(i64, f64, Vec<String>)>> {
+    // 已知两种排版仅换行转义不同；不能把未知分档或名字悄悄补成全角色池。
+    let detail = detail.replace("\\n", "\n");
+    let mut lines = detail.lines().map(str::trim);
+    let mut ranks = Vec::new();
+    let mut total = 0.0f64;
+    while let Some(header) = lines.next() {
+        if !header.starts_with('★') { continue; }
+        let (stars, label) = header.split_once('(')?;
+        if !stars.chars().all(|ch| ch == '★') { return None; }
+        let rank = i64::try_from(stars.chars().count()).ok()?.checked_sub(1)?;
+        if !(0..=SIX_STAR).contains(&rank) || ranks.iter().any(|(other, _, _)| *other == rank) {
+            return None;
+        }
+        let label = label.strip_suffix("%)")?;
+        if !label.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.') { return None; }
+        let percent: f64 = label.parse().ok()?;
+        if !(percent > 0.0 && percent <= 100.0) { return None; }
+        let candidates = avail_chars(roster, rank);
+        let mut ids = Vec::new();
+        for name in lines.next()?.split('/').map(str::trim) {
+            if name.is_empty() { return None; }
+            let mut matches = candidates.iter().filter(|id| {
+                package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+                    .and_then(|row| row.str("Name")) == Some(name)
+            });
+            let id = matches.next()?;
+            if matches.next().is_some() || ids.contains(id) { return None; }
+            ids.push(id.clone());
+        }
+        total += percent;
+        ranks.push((rank, percent, ids));
+    }
+    ((total - 100.0).abs() < 1e-8
+        && [FIVE_STAR, SIX_STAR].iter().all(|required| ranks.iter().any(|(rank, _, _)| rank == required)))
+        .then_some(ranks)
 }
 
 fn text(kind: i64, param: &str) -> Value {
