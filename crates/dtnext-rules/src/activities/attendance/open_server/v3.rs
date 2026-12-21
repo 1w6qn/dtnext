@@ -21,7 +21,6 @@ const CHECK_IN_HISTORY: &[&str] = &["openServerV3", "checkIn", "history"];
 const MILESTONE: &[&str] = &["openServerV3", "mission", "milestone"];
 const MILESTONE_GROUP: &[&str] = &["openServerV3", "mission", "milestone", "groupId"];
 pub(crate) const MILESTONE_POINTS: &[&str] = &["openServerV3", "mission", "milestone", "point"];
-pub(crate) const POINT_ITEM: &str = "openserver3_point_token";
 const MILESTONE_CLAIMED: &[&str] = &["openServerV3", "mission", "milestone", "got"];
 const FULL_OPEN: &[&str] = &["openServerV3", "fullOpen"];
 const FULL_OPEN_REMAIN: &[&str] = &["openServerV3", "fullOpen", "remain"];
@@ -125,12 +124,20 @@ fn initialize(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
     Ok(())
 }
 
+pub(crate) fn milestone_point_id<'a>(state: &mut PlayerState, data: Record<'a>) -> RuleResult<&'a str> {
+    state.get_str(MILESTONE_GROUP)
+        .and_then(|id| lookup(data, "MilestoneGroupData", &id))
+        .and_then(|group| group.nonempty_str("RewardPointId"))
+        .or_internal("见习任务里程碑分组缺少积分物品")
+}
+
 fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
     let point = some_or!(state.get_i64(MILESTONE_POINTS), return Ok(()));
     if !state.contains(&["mission", "missions", "GUIDE_V3"]) {
         return Ok(());
     }
     let missions = some_or!(data.list("MissionData"), return Ok(()));
+    let point_id = milestone_point_id(state, data)?;
     let mut total = 0i64;
     for definition in missions.records()
         .filter_map(|entry| entry.table("Value"))
@@ -141,7 +148,7 @@ fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
         {
             continue;
         }
-        for reward in definition.records("Rewards").filter(|item| item.str("Id") == Some(POINT_ITEM)) {
+        for reward in definition.records("Rewards").filter(|item| item.str("Id") == Some(point_id)) {
             total = total.saturating_add(reward.i64_or_zero("Count").max(0));
         }
     }

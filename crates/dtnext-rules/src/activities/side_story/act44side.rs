@@ -188,7 +188,7 @@ pub fn apply(
                     }
                 }
                 Action::Select(index) => game.select(&activity, index, training, &mut rng)?,
-                Action::Insight => game.use_insight()?,
+                Action::Insight => game.use_insight(&activity)?,
             }
             game
         }

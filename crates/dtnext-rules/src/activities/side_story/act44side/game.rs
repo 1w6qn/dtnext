@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use crate::random::next_u64;
 use dtnext_rules_core::prelude::*;
-use super::content::Activity;
+use super::content::{Activity, NewsEffect};
 
 const ENTRY: i64 = 0;
 const CHOICE: i64 = 1;
@@ -84,7 +84,7 @@ impl Game {
             news_id: if training {
                 String::new()
             } else {
-                pick(rng, &activity.news).clone()
+                pick(rng, &activity.news).id.clone()
             },
             customer_id: String::new(),
             round: 0,
@@ -151,9 +151,9 @@ impl Game {
         let choice = activity
             .choices
             .get(id).or_internal("相谈策略已不在内容包中")?;
-        let news = self.news_id.as_str();
-        self.trade_info.trust += adjust_gain(choice.trust, news, "news_06");
-        self.trade_info.attention += adjust_gain(choice.attention, news, "news_05");
+        let news = activity.news_effect(&self.news_id)?;
+        self.trade_info.trust += adjust_gain(choice.trust, news, &NewsEffect::TrustGain);
+        self.trade_info.attention += adjust_gain(choice.attention, news, &NewsEffect::AttentionGain);
         self.keeper_line = id.strip_prefix("dialogue_").and_then(|suffix| {
             dialog(
                 rng,
@@ -166,7 +166,7 @@ impl Game {
         self.boom = if training {
             self.round >= activity.beginner_dialogue_round
         } else {
-            self.round + choice.patience >= self.profile()?.impatient_round
+            self.round + choice.patience >= self.profile(activity)?.impatient_round
         };
         self.state = if self.boom {
             BEFORE_SINGLE_RESULT
@@ -176,11 +176,11 @@ impl Game {
         Ok(())
     }
 
-    pub fn use_insight(&mut self) -> RuleResult {
+    pub fn use_insight(&mut self, activity: &Activity) -> RuleResult {
         RuleError::reject_if(self.state != CHOICE, "当前阶段无法望气")?;
         if self.insight.is_none() {
             RuleError::reject_if(self.insight_times <= 0, "今日望气次数已用完")?;
-            self.insight = Some(self.thresholds()?);
+            self.insight = Some(self.thresholds(activity)?);
             self.insight_times -= 1;
         }
         Ok(())
@@ -203,14 +203,14 @@ impl Game {
             )
         } else {
             (
-                draw_regular(activity, &self.news_id, rng).to_owned(),
+                draw_regular(activity, activity.news_effect(&self.news_id)?, rng).to_owned(),
                 pick(rng, &activity.tags).clone(),
             )
         };
         self.state = ENTRY;
         self.round = 0;
         self.boom = false;
-        self.basic_income = self.profile()?.deposit;
+        self.basic_income = self.profile(activity)?.deposit;
         self.customer_line = dialog(
             rng,
             &activity.customer_lines,
@@ -262,7 +262,7 @@ impl Game {
     }
 
     fn settle_customer(&mut self, activity: &Activity, rng: &mut u64) -> RuleResult {
-        let profile = self.profile()?;
+        let profile = self.profile(activity)?;
         let trust = if self.boom {
             0
         } else {
@@ -307,13 +307,13 @@ impl Game {
             &format!("shopkeeper_{keeper_phase}_"),
         )
         .or_else(|| dialog(rng, &activity.keeper_lines, "shopkeeper_normalDeal_"));
-        self.insight = Some(self.thresholds()?);
+        self.insight = Some(self.thresholds(activity)?);
         self.state = SINGLE_RESULT;
         Ok(())
     }
 
-    fn thresholds(&self) -> RuleResult<Insight> {
-        let profile = self.profile()?;
+    fn thresholds(&self, activity: &Activity) -> RuleResult<Insight> {
+        let profile = self.profile(activity)?;
         Ok(Insight {
             trust_recommended: TRUST_RECOMMENDED - profile.trust,
             trust_max: TRUST_MAX - profile.trust,
@@ -322,7 +322,8 @@ impl Game {
         })
     }
 
-    fn profile(&self) -> RuleResult<Profile> {
+    fn profile(&self, activity: &Activity) -> RuleResult<Profile> {
+        let news = activity.news_effect(&self.news_id)?;
         // 原版《PRTS御影手记》r402566 的实测客人、性格和快讯参数。
         let (deposit, impatient_round, trust, attention) = match self.customer_id.as_str() {
             BEGINNER => (360, 2, 0, 30),
@@ -350,9 +351,9 @@ impl Game {
         };
         Ok(Profile {
             deposit: deposit + extra_deposit,
-            impatient_round: impatient_round + extra_round + i64::from(self.news_id == "news_02"),
-            trust: trust + extra_trust + if self.news_id == "news_03" { 10 } else { 0 },
-            attention: attention + extra_attention + if self.news_id == "news_04" { 10 } else { 0 },
+            impatient_round: impatient_round + extra_round + i64::from(news == Some(&NewsEffect::Patience)),
+            trust: trust + extra_trust + if news == Some(&NewsEffect::InitialTrust) { 10 } else { 0 },
+            attention: attention + extra_attention + if news == Some(&NewsEffect::InitialAttention) { 10 } else { 0 },
         })
     }
 }
@@ -364,8 +365,8 @@ struct Profile {
     attention: i64,
 }
 
-fn adjust_gain(value: i64, news: &str, strong_news: &str) -> i64 {
-    if news == strong_news {
+fn adjust_gain(value: i64, news: Option<&NewsEffect>, strong: &NewsEffect) -> i64 {
+    if news == Some(strong) {
         value
             + match value {
                 8 => 1,
@@ -373,7 +374,7 @@ fn adjust_gain(value: i64, news: &str, strong_news: &str) -> i64 {
                 24 => 4,
                 _ => 0,
             }
-    } else if news == "news_01" {
+    } else if news == Some(&NewsEffect::BothGains) {
         value
             + match value {
                 16 => 1,
@@ -398,20 +399,17 @@ fn income_rate(attention: i64) -> i64 {
     }
 }
 
-fn draw_regular<'a>(activity: &'a Activity, news: &str, rng: &mut u64) -> &'a str {
-    let favored: &[&str] = match news {
-        "news_07" => &["fans", "fansFemale"],
-        "news_08" => &["yakuza", "yakuzaFemale"],
-        "news_09" => &["punk"],
-        "news_10" => &["businessmen"],
+fn draw_regular<'a>(activity: &'a Activity, news: Option<&'a NewsEffect>, rng: &mut u64) -> &'a str {
+    let favored: &[String] = match news {
+        Some(NewsEffect::Favored(members)) => members,
         _ => &[],
     };
-    let total = activity.customers.len() + favored.len();
-    let index = sample(rng, total);
-    activity
-        .customers
-        .get(index)
-        .map_or_else(|| favored[index - activity.customers.len()], String::as_str)
+    let index = sample(rng, activity.customers.len() + favored.len());
+    if let Some(customer) = activity.customers.get(index) {
+        customer
+    } else {
+        &favored[index - activity.customers.len()]
+    }
 }
 
 fn sample(rng: &mut u64, size: usize) -> usize {

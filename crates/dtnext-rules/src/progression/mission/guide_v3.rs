@@ -304,9 +304,8 @@ pub(super) fn confirm(
     id: &str,
     out: &mut MissionOutcome,
 ) -> RuleResult {
-    let Some(definition) = v3::available_data(state, package, now)
-        .and_then(|data| v3::lookup(data, "MissionData", id))
-    else {
+    let Some(data) = v3::available_data(state, package, now) else { return Ok(()) };
+    let Some(definition) = v3::lookup(data, "MissionData", id) else {
         return Ok(());
     };
     refresh(state, package, now)?;
@@ -320,11 +319,17 @@ pub(super) fn confirm(
         .list("Rewards")
         .map(|list| RewardBundle::from_list(package, list))
         .filter(|rewards| !rewards.is_empty()).or_internal("见习任务奖励配置缺失")?;
-    let (points, rewards): (Vec<_>, Vec<_>) = rewards
-        .into_iter()
-        .partition(|reward| reward.id == v3::POINT_ITEM);
     let mut prepared = state.fork();
     v3::refresh_daily(&mut prepared, package, now)?;
+    let point_id = v3::milestone_point_id(&mut prepared, data)?;
+    let (points, rewards): (Vec<_>, Vec<_>) = rewards
+        .into_iter()
+        .partition(|reward| reward.id == point_id);
+    RuleError::internal_if(
+        points.iter().any(|reward| reward.item_type != POINT_TYPE)
+            || rewards.iter().any(|reward| reward.item_type == POINT_TYPE),
+        "见习任务积分奖励与里程碑配置不符",
+    )?;
     if !points.is_empty() {
         let previous = prepared.get_i64(v3::MILESTONE_POINTS).unwrap_or(0);
         let new_total = points.iter().fold(previous, |total, reward| {

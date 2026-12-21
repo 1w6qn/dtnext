@@ -1,13 +1,27 @@
 use super::{backend, os};
 use anyhow::Result;
 use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    net::{Ipv4Addr, SocketAddrV4},
+    path::Path,
+};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-fn port(pattern: &Regex, text: &str) -> Option<u16> {
-    let port = pattern.captures(text)?[1].parse().ok()?;
-    (port >= 1024).then_some(port)
+#[derive(Deserialize)]
+struct ServiceListeners {
+    listen: SocketAddrV4,
+    manage: ManageListener,
+}
+
+#[derive(Deserialize)]
+struct ManageListener {
+    listen: SocketAddrV4,
+}
+
+fn desktop_port(address: SocketAddrV4) -> Option<u16> {
+    (*address.ip() == Ipv4Addr::LOCALHOST && address.port() >= 1024).then_some(address.port())
 }
 
 // 发现外部服务只检查桌面启动配置与监听归属，不读取管理凭据。
@@ -28,8 +42,6 @@ pub(super) fn discover(repo: &Path) -> Result<Value> {
     );
     let directory = Regex::new(r"^service-[0-9]+-[0-9]+$")?;
     let slot_pattern = Regex::new(r"^(normal|maxed|slot-[a-f0-9]{16})$")?;
-    let game = Regex::new(r#"\Alisten\s*=\s*"127\.0\.0\.1:([0-9]{4,5})""#)?;
-    let manage = Regex::new(r#"(?m)^\[manage\]\s*\r?\nlisten\s*=\s*"127\.0\.0\.1:([0-9]{4,5})""#)?;
     let found = system
         .processes()
         .iter()
@@ -54,8 +66,9 @@ pub(super) fn discover(repo: &Path) -> Result<Value> {
                 return None;
             }
             let text = String::from_utf8(backend::read_limit(config, 16384).ok()?).ok()?;
-            let game = port(&game, &text)?;
-            let manage = port(&manage, &text)?;
+            let listeners: ServiceListeners = toml::from_str(&text).ok()?;
+            let game = desktop_port(listeners.listen)?;
+            let manage = desktop_port(listeners.manage.listen)?;
             (game != manage
                 && handle.running()
                 && os::listening(game, pid)

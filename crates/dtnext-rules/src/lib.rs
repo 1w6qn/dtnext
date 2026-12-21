@@ -49,7 +49,7 @@ pub use activities::{
     standalone::{april_fool, arcade, arkodc, default_activity, halfidle},
 };
 pub use open_server::{
-    chain_login_final_rewards, chain_login_reward, open_server_checkin_reward, CHAIN_FINAL_INDEX,
+    chain_login_final_rewards, chain_login_reward, open_server_checkin_reward,
     CHAIN_LOGIN_CONTAINER, CHECKIN_CONTAINER, DATA_MAP_FIELD, OPEN_SERVER_ROOT_CLASS,
     OPEN_SERVER_TABLE, SCHEDULE_FIELD,
 };

@@ -22,10 +22,36 @@ pub(super) struct Activity {
     pub tags: Vec<String>,
     pub special_tag: String,
     pub choices: BTreeMap<String, Choice>,
-    pub news: Vec<String>,
+    pub news: Vec<News>,
     pub customer_lines: Vec<String>,
     pub keeper_lines: Vec<String>,
     pub milestones: Vec<Milestone>,
+}
+
+pub(super) struct News {
+    pub id: String,
+    effect: Option<NewsEffect>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum NewsEffect {
+    BothGains,
+    Patience,
+    InitialTrust,
+    InitialAttention,
+    TrustGain,
+    AttentionGain,
+    Favored(Vec<String>),
+}
+
+impl Activity {
+    pub(super) fn news_effect(&self, id: &str) -> RuleResult<Option<&NewsEffect>> {
+        if id.is_empty() {
+            return Ok(None); // 试营业没有快讯。
+        }
+        self.news.iter().find(|row| row.id == id).and_then(|row| row.effect.as_ref())
+            .map(Some).or_internal("无法识别当前相谈室快讯的效果")
+    }
 }
 
 pub(super) struct Choice {
@@ -89,7 +115,6 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    let news = keys(row.list("NewsDataMap")?)?;
     let customer_lines = keys(row.list("CustomerDialogMap")?)?;
     let keeper_lines = keys(row.list("KeeperDialogMap")?)?;
     if !customers.iter().any(|id| id == BEGINNER_CUSTOMER)
@@ -99,7 +124,6 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
             .any(|id| !known_specials.contains(id))
         || tags.is_empty()
         || choices.len() < 2
-        || news.is_empty()
         || customer_lines.is_empty()
         || keeper_lines.is_empty()
         || milestones.is_empty()
@@ -108,6 +132,23 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
     }
     customers.retain(|id| id != BEGINNER_CUSTOMER);
     if customers.is_empty() {
+        return None;
+    }
+    let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for entry in pairs(row.list("CustomerDataMap")?) {
+        let (id, customer) = entry?;
+        if customers.iter().any(|member| member == id) {
+            groups.entry(customer.nonempty_str("Name")?).or_default().push(id.to_owned());
+        }
+    }
+    let news = pairs(row.list("NewsDataMap")?).map(|entry| {
+        let (id, row) = entry?;
+        (row.nonempty_str("Id")? == id).then(|| News {
+            id: id.to_owned(),
+            effect: row.str("Desc1").and_then(|text| news_rule(id, text, &groups)),
+        })
+    }).collect::<Option<Vec<_>>>()?;
+    if news.is_empty() {
         return None;
     }
     milestones.sort_by(|a, b| (a.points, &a.id).cmp(&(b.points, &b.id)));
@@ -129,6 +170,45 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
         customer_lines,
         keeper_lines,
         milestones,
+    })
+}
+
+// Desc1 是玩法说明；Desc2 是新闻正文，常含与结算无关的百分比。
+fn news_rule(id: &str, text: &str, groups: &BTreeMap<&str, Vec<String>>) -> Option<NewsEffect> {
+    let body = text.trim().strip_prefix("本营业日内，")?.strip_suffix('。')?;
+    let plain;
+    let body = if let Some((prefix, color)) = body.split_once("<color=#") {
+        let (rgb, tail) = color.split_once('>')?;
+        let action = tail.strip_suffix("</color>")?;
+        if !matches!(rgb.len(), 6 | 8) || !rgb.bytes().all(|ch| ch.is_ascii_hexdigit())
+            || !matches!(action, "提升" | "增加") {
+            return None;
+        }
+        plain = format!("{prefix}{action}");
+        plain.as_str()
+    } else {
+        body
+    };
+    Some(match body {
+        "客人兴味及信任均更易提升" => NewsEffect::BothGains,
+        "客人进入焦躁状态所需的回合增加" => NewsEffect::Patience,
+        "客人初始信任提升" => NewsEffect::InitialTrust,
+        "客人初始兴味提升" => NewsEffect::InitialAttention,
+        "客人的兴味更易提升" => NewsEffect::AttentionGain,
+        "客人的信任值更易提升" => NewsEffect::TrustGain,
+        _ => {
+            let name = body.strip_suffix("客人出现概率提升")?;
+            let members = if let Some(members) = groups.get(name) {
+                members.clone()
+            } else if (id, name) == ("news_10", "商人")
+                && groups.get("体面人").is_some_and(|ids| ids.iter().any(|id| id == "businessmen")) {
+                // 两期的快讯和客人表用词不一致，保留原版实测类别，不做模糊匹配。
+                vec!["businessmen".to_owned()]
+            } else {
+                return None;
+            };
+            NewsEffect::Favored(members)
+        }
     })
 }
 

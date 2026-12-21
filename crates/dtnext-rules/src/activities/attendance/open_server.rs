@@ -14,9 +14,6 @@ pub const DATA_MAP_FIELD: &str = "DataMap";
 pub const CHAIN_LOGIN_CONTAINER: &str = "ChainLoginData";
 pub const CHECKIN_CONTAINER: &str = "CheckInData";
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
-pub const CHAIN_DAYS: usize = 7;
-pub const CHECKIN_DAYS: usize = 14;
-pub const CHAIN_FINAL_INDEX: usize = 6;
 const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
@@ -27,13 +24,33 @@ fn active_schedule_id(package: &Package, now: i64) -> Option<&str> {
         .str("Id")
 }
 
-fn reward_at(
-    package: &Package,
-    record: &Record<'_>,
-    container: &str,
-    index: usize,
-) -> Option<GrantedItem> {
-    let item = record.list(container)?.table(index)?.table("Item")?;
+struct LoginSchedule<'a> {
+    chain: Vec<Record<'a>>,
+    check_in: Vec<Record<'a>>,
+}
+
+impl<'a> LoginSchedule<'a> {
+    fn active(package: &'a Package, now: i64) -> RuleResult<Option<Self>> {
+        let Some(id) = active_schedule_id(package, now) else { return Ok(None) };
+        let data = package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, id)
+            .or_internal("开服签到排期缺少奖励配置")?;
+        let rewards = |container: &str| -> RuleResult<Vec<Record<'a>>> {
+            let list = data.list(container).or_internal("开服签到日程缺失")?;
+            let mut rows: Vec<_> = list.records().collect();
+            rows.sort_by_key(|row| row.i64_or_zero("Order"));
+            RuleError::internal_if(list.is_empty() || rows.len() != list.len()
+                || rows.iter().enumerate().any(|(index, row)| row.i64("Order") != Some(index as i64 + 1)),
+                "开服签到奖励日序必须从 1 开始且连续唯一")?;
+            Ok(rows)
+        };
+        let chain = rewards(CHAIN_LOGIN_CONTAINER)?;
+        RuleError::internal_if(chain.len() > i64::BITS as usize, "开服连签天数超出已领位图容量")?;
+        Ok(Some(Self { chain, check_in: rewards(CHECKIN_CONTAINER)? }))
+    }
+}
+
+fn reward_item(package: &Package, row: Record<'_>) -> Option<GrantedItem> {
+    let item = row.table("Item")?;
     let id = item.nonempty_str("ItemId")?.to_owned();
     let count = item.i64("Count").filter(|&count| count > 0)?;
     Some(GrantedItem {
@@ -88,10 +105,11 @@ fn advance_chain_login(
     state: &mut PlayerState,
     chain: &mut Map<String, Value>,
     gap_days: i64,
+    days: usize,
 ) -> RuleResult {
     let length = {
         let history = history_mut(chain, "history");
-        if history.len() >= CHAIN_DAYS {
+        if history.len() >= days {
             return Ok(());
         }
         let mut claimed = ext_get_i64(state, CHAIN_CLAIMED).unwrap_or(0);
@@ -112,9 +130,9 @@ fn advance_chain_login(
     Ok(())
 }
 
-fn advance_checkin(check_in: &mut Map<String, Value>) {
+fn advance_checkin(check_in: &mut Map<String, Value>, days: usize) {
     let history = history_mut(check_in, "history");
-    if history.len() < CHECKIN_DAYS {
+    if history.len() < days {
         history.push(Value::from(1));
     }
 }
@@ -126,15 +144,12 @@ fn update_availability(map: &mut Map<String, Value>, key: &str, days: usize, act
     activity.insert("isAvailable".to_string(), Value::Bool(active && !exhausted));
 }
 
-fn ensure_daily<'a>(
+fn ensure_daily(
     state: &mut PlayerState,
     map: &mut Map<String, Value>,
-    package: &'a Package,
+    schedule: Option<&LoginSchedule<'_>>,
     now: i64,
-) -> RuleResult<Option<&'a str>> {
-    let schedule_id = active_schedule_id(package, now);
-    let active = schedule_id.is_some();
-
+) -> RuleResult<bool> {
     object_mut(map, "chainLogin").entry("nowIndex").or_insert(Value::from(-1));
     let full = object_mut(map, "fullOpen");
     full.entry("isAvailable").or_insert(Value::Bool(false));
@@ -144,32 +159,42 @@ fn ensure_daily<'a>(
 
     let day = crate::reset::game_day_key(now);
     let stored = ext_get_i64(state, REFRESH_DAY);
-    if active && stored.is_none_or(|previous| day > previous) {
+    if let Some(schedule) = schedule.filter(|_| stored.is_none_or(|previous| day > previous)) {
         ext_set_i64(state, REFRESH_DAY, day)?;
         advance_chain_login(
             state,
             object_mut(map, "chainLogin"),
             day - stored.unwrap_or(day),
+            schedule.chain.len(),
         )?;
-        advance_checkin(object_mut(map, "checkIn"));
+        advance_checkin(object_mut(map, "checkIn"), schedule.check_in.len());
     }
-    for track in [CHAIN, CHECK_IN] {
-        update_availability(map, track.key, track.days, active);
+    for (key, days) in [
+        ("chainLogin", schedule.map(|s| s.chain.len())),
+        ("checkIn", schedule.map(|s| s.check_in.len())),
+    ] {
+        update_availability(map, key, days.unwrap_or(0), days.is_some());
     }
-    Ok(schedule_id.filter(|_| stored.is_none_or(|previous| day >= previous)))
+    Ok(schedule.is_some() && stored.is_none_or(|previous| day >= previous))
 }
 
 // openServer 的历史数组可能仍在 Raw 叶子中，整分区写回，未命中奖励也要提交日刷新。
-fn update_daily<T>(
+fn update_daily<'a, T, R>(
     state: &mut PlayerState,
-    package: &Package,
+    package: &'a Package,
     now: i64,
-    apply: impl FnOnce(&mut PlayerState, &mut Map<String, Value>, &str) -> RuleResult<T>,
-) -> RuleResult<Option<T>> {
+    select: impl FnOnce(&LoginSchedule<'a>) -> Option<T>,
+    apply: impl FnOnce(&mut PlayerState, &mut Map<String, Value>, T) -> RuleResult<R>,
+) -> RuleResult<Option<R>> {
+    let schedule = LoginSchedule::active(package, now)?;
+    let selected = schedule.as_ref().and_then(select);
+    if schedule.is_some() && selected.is_none() {
+        return Ok(None);
+    }
     state.try_update(|prepared| {
         let mut map = read_partition(prepared);
-        let schedule = ensure_daily(prepared, &mut map, package, now)?;
-        let result = schedule.map(|id| apply(prepared, &mut map, id)).transpose()?;
+        let active = ensure_daily(prepared, &mut map, schedule.as_ref(), now)?;
+        let result = selected.filter(|_| active).map(|target| apply(prepared, &mut map, target)).transpose()?;
         prepared.set_value(&["openServer"], Value::Object(map))?;
         Ok(result)
     })
@@ -177,39 +202,46 @@ fn update_daily<T>(
 
 pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
     let before = state.version();
-    let active = update_daily(state, package, now, |_, _, _| Ok(()))?.is_some();
+    let active = update_daily(state, package, now, |_| Some(()), |_, _, _| Ok(()))?.is_some();
     Ok(active && state.version() != before)
 }
 
-struct LoginTrack {
-    key: &'static str,
-    container: &'static str,
-    days: usize,
+#[derive(Clone, Copy)]
+enum LoginClaim {
+    ChainDay(usize),
+    ChainFinal,
+    CheckIn(usize),
 }
 
-const CHAIN: LoginTrack = LoginTrack { key: "chainLogin", container: CHAIN_LOGIN_CONTAINER, days: CHAIN_DAYS };
-const CHECK_IN: LoginTrack = LoginTrack { key: "checkIn", container: CHECKIN_CONTAINER, days: CHECKIN_DAYS };
+impl LoginClaim {
+    fn target<'a>(self, schedule: &LoginSchedule<'a>) -> Option<(&'static str, usize, usize, Record<'a>)> {
+        let (key, rows, index) = match self {
+            Self::ChainDay(index) if index < schedule.chain.len().checked_sub(1)? =>
+                ("chainLogin", &schedule.chain, index),
+            Self::ChainDay(_) => return None,
+            Self::ChainFinal => ("chainLogin", &schedule.chain, schedule.chain.len().checked_sub(1)?),
+            Self::CheckIn(index) => ("checkIn", &schedule.check_in, index),
+        };
+        Some((key, rows.len(), index, *rows.get(index)?))
+    }
+}
 
 fn claim_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    track: LoginTrack,
-    index: usize,
+    claim: LoginClaim,
 ) -> RuleResult<Option<GrantedItem>> {
-    update_daily(state, package, now, |prepared, map, schedule| {
-        let history = history_mut(object_mut(map, track.key), "history");
+    update_daily(state, package, now, |s| claim.target(s), |prepared, map, (key, days, index, row)| {
+        let history = history_mut(object_mut(map, key), "history");
         let slot = some_or!(history.get_mut(index).filter(|v| slot_value(v) == 1), return Ok(None));
-        let reward = package.record(OPEN_SERVER_TABLE, DATA_MAP_FIELD, schedule)
-            .and_then(|record| reward_at(package, &record, track.container, index));
-        if let Some(item) = &reward {
-            let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
-            let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
-            RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
-            *slot = Value::from(0);
-            update_availability(map, track.key, track.days, true);
-        }
-        Ok(reward)
+        let item = reward_item(package, row).or_internal("开服签到奖励配置无效")?;
+        let bundle = RewardBundle::new(&item.id, item.count, &item.ty);
+        let granted = crate::grant_rewards(prepared, Some(package), now, &[bundle])?;
+        RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
+        *slot = Value::from(0);
+        update_availability(map, key, days, true);
+        Ok(Some(item))
     }).map(Option::flatten)
 }
 
@@ -219,10 +251,8 @@ pub fn chain_login_reward(
     now: i64,
     index: i64,
 ) -> RuleResult<Option<GrantedItem>> {
-    if index < 0 || index >= CHAIN_FINAL_INDEX as i64 {
-        return Ok(None);
-    }
-    claim_reward(state, package, now, CHAIN, index as usize)
+    let Ok(index) = usize::try_from(index) else { return Ok(None) };
+    claim_reward(state, package, now, LoginClaim::ChainDay(index))
 }
 
 pub fn chain_login_final_rewards(
@@ -230,7 +260,7 @@ pub fn chain_login_final_rewards(
     package: &Package,
     now: i64,
 ) -> RuleResult<Vec<GrantedItem>> {
-    let reward = claim_reward(state, package, now, CHAIN, CHAIN_FINAL_INDEX)?;
+    let reward = claim_reward(state, package, now, LoginClaim::ChainFinal)?;
     Ok(reward.into_iter().collect())
 }
 
@@ -240,10 +270,8 @@ pub fn open_server_checkin_reward(
     now: i64,
     index: i64,
 ) -> RuleResult<Option<GrantedItem>> {
-    if index < 0 || index >= CHECKIN_DAYS as i64 {
-        return Ok(None);
-    }
-    claim_reward(state, package, now, CHECK_IN, index as usize)
+    let Ok(index) = usize::try_from(index) else { return Ok(None) };
+    claim_reward(state, package, now, LoginClaim::CheckIn(index))
 }
 
 pub(super) enum Welcome<'a> {
