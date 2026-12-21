@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_3";
@@ -8,7 +9,7 @@ fn module(pkg: &Package) -> Option<Record<'_>> {
 }
 
 fn grade(current: &Value) -> i64 {
-    current["game"]["modeGrade"].as_i64().unwrap_or(0)
+    current["game"]["modeGrade"].i64_or_zero()
 }
 
 fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64, predefined: Option<&str>) -> Option<Vec<(i64, i64, i64)>> {
@@ -63,15 +64,15 @@ fn paradigms<'a>(chaos: &Record<'a>) -> Vec<Paradigm<'a>> {
             let row = entry.table("Value")?;
             Some(Paradigm {
                 id: entry.str("Key")?,
-                next: row.str("NextChaosId").filter(|id| !id.is_empty()),
-                previous: row.str("PrevChaosId").filter(|id| !id.is_empty()),
+                next: row.nonempty_str("NextChaosId"),
+                previous: row.nonempty_str("PrevChaosId"),
             })
         })
         .collect()
 }
 
 fn rng_for(current: &Value, salt: &str) -> SeededRng {
-    let ts = current["game"]["start"].as_i64().unwrap_or(0);
+    let ts = current["game"]["start"].i64_or_zero();
     let zone = &current["player"]["cursor"]["zone"];
     let position = &current["player"]["cursor"]["position"];
     SeededRng::new(seed(ts, THEME, &format!("{zone}|{position}|{salt}")))
@@ -118,7 +119,7 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     let Some(data) = module(pkg).and_then(|module| module.table("Chaos")) else {
         return;
     };
-    let mode = current["game"]["mode"].as_str().unwrap_or_default();
+    let mode = current["game"]["mode"].str_or_empty();
     let Some(ranges) = chaos_ranges(&data, mode, grade(current), current["game"]["predefined"].as_str()) else {
         return;
     };
@@ -134,11 +135,9 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
     else {
         return;
     };
-    let before = chaos["value"].as_i64().unwrap_or(0).max(0);
+    let before = chaos["value"].i64_or_zero().max(0);
     let value = before.saturating_add(delta).max(0);
-    let previous_level = chaos["level"]
-        .as_i64()
-        .unwrap_or(0)
+    let previous_level = chaos["level"].i64_or_zero()
         .clamp(0, ranges.len() as i64 - 1);
     let (level, _, end) = ranges
         .iter()
@@ -146,14 +145,11 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
         .find(|row| value >= row.1)
         .copied()
         .unwrap_or(ranges[0]);
-    let mut list: Vec<_> = chaos["chaosList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut list: Vec<_> = chaos["chaosList"].array_items()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let mut predict = chaos["predict"].as_str().unwrap_or_default().to_owned();
+    let mut predict = chaos["predict"].str_or_empty().to_owned();
     let mut changed = Vec::new();
     for _ in previous_level..level {
         let Some((index, id)) = next_paradigm(&data, &list, slots as usize, &predict, &mut rng)
@@ -210,10 +206,10 @@ pub(in crate::rlv2) fn change(current: &mut Value, pkg: &Package, delta: i64) {
 pub(in crate::rlv2) fn growth_reward(
     state: &mut PlayerState, pkg: &Package, current: &Value, player: &mut Value, before: i64,
 ) {
-    if current["module"]["chaos"]["value"].as_i64().unwrap_or(0) <= before {
+    if current["module"]["chaos"]["value"].i64_or_zero() <= before {
         return;
     }
-    let gain: i64 = current["inventory"]["relic"].as_object().into_iter().flat_map(Map::values)
+    let gain: i64 = current["inventory"]["relic"].object_values()
         .filter(|row| row["used"].as_bool() != Some(true))
         .filter_map(|row| row["id"].as_str())
         .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
@@ -231,13 +227,13 @@ pub(in crate::rlv2) fn change_level(current: &mut Value, pkg: &Package, delta: i
     let Some(chaos) = module(pkg).and_then(|module| module.table("Chaos")) else {
         return;
     };
-    let mode = current["game"]["mode"].as_str().unwrap_or_default();
+    let mode = current["game"]["mode"].str_or_empty();
     let Some(ranges) = chaos_ranges(&chaos, mode, grade(current), current["game"]["predefined"].as_str()) else {
         return;
     };
     let chaos = &current["module"]["chaos"];
-    let level = chaos["level"].as_i64().unwrap_or(0);
-    let value = chaos["value"].as_i64().unwrap_or(0);
+    let level = chaos["level"].i64_or_zero();
+    let value = chaos["value"].i64_or_zero();
     let target = level
         .saturating_add(delta)
         .clamp(0, ranges.len() as i64 - 1);
@@ -253,11 +249,8 @@ pub(in crate::rlv2) fn record_changes(
     pkg: &Package,
     current: &Value,
     now: i64,
-) -> Result<(), RuleError> {
-    for id in current["module"]["chaos"]["chaosList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+) -> RuleResult {
+    for id in current["module"]["chaos"]["chaosList"].array_items()
         .filter_map(Value::as_str)
     {
         super::super::sami_progress::mark_collected(state, pkg, "chaos", id, now)?;
@@ -267,7 +260,7 @@ pub(in crate::rlv2) fn record_changes(
 
 pub(in crate::rlv2) fn effective_vision_max(pkg: &Package, inventory: &Value) -> i64 {
     let base = exploration::vision_max(pkg, THEME).unwrap_or(6).max(0);
-    inventory["relic"].as_object().into_iter().flat_map(|held| held.values())
+    inventory["relic"].object_values()
         .filter_map(|relic| relic["id"].as_str())
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -325,7 +318,7 @@ pub(in crate::rlv2) fn random_totem(current: &Value, pkg: &Package, salt: &str) 
             let entry = data.table(i)?;
             let id = entry.str("Key")?;
             let row = entry.table("Value")?;
-            (row.i64("Color").unwrap_or(0) > 0 && !id.contains("_boss")).then_some(id)
+            (row.i64_or_zero("Color") > 0 && !id.contains("_boss")).then_some(id)
         })
         .collect();
     pick(&options, &mut rng_for(current, salt)).map(|id| (*id).to_owned())
@@ -385,7 +378,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
         Some(13) if zone == 1 => change(current, pkg, 12),
         _ => {}
     }
-    if current["module"]["chaos"]["level"].as_i64().unwrap_or(0) < 3
+    if current["module"]["chaos"]["level"].i64_or_zero() < 3
         || has_relic(current, "rogue_3_band_12")
     {
         current["module"]["chaos"]["predict"] = json!("");
@@ -396,16 +389,11 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
             .table("ModuleConsts")
             .and_then(|c| c.i64("MaxChaosSlot"))
             .unwrap_or(4);
-        let list: Vec<_> = current["module"]["chaos"]["chaosList"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let list: Vec<_> = current["module"]["chaos"]["chaosList"].array_items()
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let old = current["module"]["chaos"]["predict"]
-            .as_str()
-            .unwrap_or_default();
+        let old = current["module"]["chaos"]["predict"].str_or_empty();
         let next = next_paradigm(
             &paradigms(&data),
             &list,
@@ -421,10 +409,7 @@ pub(in crate::rlv2) fn enter_zone(current: &mut Value, pkg: &Package, zone: i64)
 }
 
 fn count_buff(pkg: &Package, current: &Value, key: &str) -> i64 {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|relics| relics.values())
+    current["inventory"]["relic"].object_values()
         .filter_map(|relic| relic_buffs(pkg, THEME, relic["id"].as_str()?))
         .flatten()
         .filter(|buff| buff.key == key && buff.text("id").as_deref() == Some(PURIFY))
@@ -493,7 +478,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
             .and_then(|detail| detail.list("Difficulties"))
             .and_then(|rows| {
                 rows.records()
-                    .find(|row| row.i64("Grade").unwrap_or(0) == difficulty)
+                    .find(|row| row.i64_or_zero("Grade") == difficulty)
             })
             .and_then(|row| row.i64("BossValue"))
             .unwrap_or(0) as f64
@@ -729,7 +714,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
 
 fn effects(pkg: &Package, current: &Value, keys: &[&str]) -> Vec<(String, RelicBuff)> {
     let mut effects = Vec::new();
-    for (slot, relic) in current["inventory"]["relic"].as_object().into_iter().flatten() {
+    for (slot, relic) in current["inventory"]["relic"].object_entries() {
         if relic["used"].as_bool() == Some(true) {
             continue;
         }
@@ -769,7 +754,7 @@ fn move_reward(
 pub(in crate::rlv2) fn node_rewards(
     state: &mut PlayerState, pkg: &crate::Context<'_>, detail: &Record<'_>, current: &mut Value,
     node_type: i64, x: i64, now: i64, event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let vision = exploration::vision_value(&current["module"]);
     let direction = current["player"]["cursor"]["position"]["x"].as_i64()
         .map(|old| if old == x { "VERTICAL" } else { "HORIZONTAL" });
@@ -813,7 +798,7 @@ pub(in crate::rlv2) fn node_rewards(
 }
 
 pub(in crate::rlv2) fn chaos_exp_bonus(pkg: &Package, current: &Value) -> i64 {
-    let level = current["module"]["chaos"]["level"].as_i64().unwrap_or(0);
+    let level = current["module"]["chaos"]["level"].i64_or_zero();
     effects(pkg, current, &["chaos_player_exp_up"]).into_iter().map(|(_, buff)| {
         let step = (buff.num("count").unwrap_or(1.0) as i64).max(1);
         (level / step) * (100.0 * buff.num("up").unwrap_or(0.0)).round() as i64
@@ -826,16 +811,16 @@ pub(in crate::rlv2) fn victory_effects(
     current: &mut Value,
     player: &mut Value,
     battle_id: &str,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let mut rng = rng_for(current, &format!("victory|{battle_id}"));
-    let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    let before = player["property"]["hp"]["current"].i64_or_zero();
     for (slot, buff) in effects(pkg, current, &["layer_after_battle_data", "battle_extra_reward"]) {
         if !rng_chance(&mut rng, buff.num("prob").unwrap_or(1.0)) {
             continue;
         }
         if buff.key == "layer_after_battle_data" {
             let layer = &mut current["inventory"]["relic"][&slot]["layer"];
-            let old = layer.as_i64().unwrap_or(0);
+            let old = layer.i64_or_zero();
             let max = buff.num("max").unwrap_or(i64::MAX as f64) as i64;
             let new = old.saturating_add(buff.num("scale").unwrap_or(1.0) as i64).min(max);
             if new != old {

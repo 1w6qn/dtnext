@@ -1,8 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::BattleMissionCtx;
 use dtnext_rules_core::report::{decrypt_battle_data, report_fields};
 
@@ -22,9 +18,7 @@ fn matching_report(data: &str, login_time: i64, battle_id: &str, stage_id: &str)
     let (id, rank, _) = report_fields(&report);
     (id == battle_id
         && (1..=3).contains(&rank)
-        && report
-            .get("stageId")
-            .and_then(Value::as_str)
+        && report.field_str("stageId")
             .is_none_or(|id| id == stage_id))
     .then_some(report)
 }
@@ -37,7 +31,7 @@ fn advance_battle_missions(
     rank: i64,
     kills: i64,
     has_assist: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     crate::mission::on_battle_finish(
         state,
         package,

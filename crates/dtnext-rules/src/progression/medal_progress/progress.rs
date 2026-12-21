@@ -21,7 +21,7 @@ pub(super) fn evaluate_progress(
             crate::multiplay_verify2::missions::medal_progress(state, pkg, now, template, param)
         }
         "PlayerLevel" => {
-            let level = state.get_i64(&["status", "level"]).unwrap_or(0);
+            let level = state.get_i64_or_zero(&["status", "level"]);
             Some((level, param_num(param, 0, 0)))
         }
         "JoinGameDays" => {
@@ -351,7 +351,7 @@ pub(super) fn evaluate_progress(
             if season_id.is_empty() || stage_id.is_empty() || threshold <= 0 {
                 return None;
             }
-            let record = state.get_i64(&["recalRune", "seasons", season_id, "stage", stage_id, "record"]).unwrap_or(0);
+            let record = state.get_i64_or_zero(&["recalRune", "seasons", season_id, "stage", stage_id, "record"]);
             Some((i64::from(record >= threshold), 1))
         }
         "CampaignsDiamondLimit" => {

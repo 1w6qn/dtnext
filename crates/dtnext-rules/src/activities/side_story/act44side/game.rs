@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
-
 use crate::random::next_u64;
-use crate::{RuleError, RuleOptionExt};
-
+use dtnext_rules_core::prelude::*;
 use super::content::Activity;
 
 const ENTRY: i64 = 0;
@@ -73,7 +71,7 @@ pub(super) struct Settlement {
 }
 
 impl Game {
-    pub fn start(activity: &Activity, day: i64, rng: &mut u64) -> Result<Self, RuleError> {
+    pub fn start(activity: &Activity, day: i64, rng: &mut u64) -> RuleResult<Self> {
         let training = day == 0;
         let mut customer_list = vec![0; if training { 1 } else { CUSTOMERS_PER_DAY }];
         if !training && sample(rng, CUSTOMERS_PER_DAY) == 0 {
@@ -110,7 +108,7 @@ impl Game {
         requested: i64,
         training: bool,
         rng: &mut u64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         match (self.state, requested) {
             (ENTRY, ENTRY) => self.enter_choice(activity, training, rng)?,
             (CHOICE_END, CHOICE_END) => {
@@ -143,7 +141,7 @@ impl Game {
         index: i64,
         training: bool,
         rng: &mut u64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if matches!(self.state, CHOICE_END | BEFORE_SINGLE_RESULT) {
             return Ok(());
         }
@@ -178,7 +176,7 @@ impl Game {
         Ok(())
     }
 
-    pub fn use_insight(&mut self) -> Result<(), RuleError> {
+    pub fn use_insight(&mut self) -> RuleResult {
         RuleError::reject_if(self.state != CHOICE, "当前阶段无法望气")?;
         if self.insight.is_none() {
             RuleError::reject_if(self.insight_times <= 0, "今日望气次数已用完")?;
@@ -194,12 +192,7 @@ impl Game {
             .fold(0i64, |sum, row| sum.saturating_add(row.income))
     }
 
-    fn deal(
-        &mut self,
-        activity: &Activity,
-        training: bool,
-        rng: &mut u64,
-    ) -> Result<(), RuleError> {
+    fn deal(&mut self, activity: &Activity, training: bool, rng: &mut u64) -> RuleResult {
         let special = self.customer_list.get(self.cur_customer) == Some(&1);
         (self.customer_id, self.tag_id) = if training {
             (BEGINNER.to_owned(), String::new())
@@ -229,12 +222,7 @@ impl Game {
         Ok(())
     }
 
-    fn enter_choice(
-        &mut self,
-        activity: &Activity,
-        training: bool,
-        rng: &mut u64,
-    ) -> Result<(), RuleError> {
+    fn enter_choice(&mut self, activity: &Activity, training: bool, rng: &mut u64) -> RuleResult {
         let mut options: Vec<&String> = activity.choices.keys().collect();
         if training {
             let pair = if self.round == 0 {
@@ -273,7 +261,7 @@ impl Game {
         Ok(())
     }
 
-    fn settle_customer(&mut self, activity: &Activity, rng: &mut u64) -> Result<(), RuleError> {
+    fn settle_customer(&mut self, activity: &Activity, rng: &mut u64) -> RuleResult {
         let profile = self.profile()?;
         let trust = if self.boom {
             0
@@ -324,7 +312,7 @@ impl Game {
         Ok(())
     }
 
-    fn thresholds(&self) -> Result<Insight, RuleError> {
+    fn thresholds(&self) -> RuleResult<Insight> {
         let profile = self.profile()?;
         Ok(Insight {
             trust_recommended: TRUST_RECOMMENDED - profile.trust,
@@ -334,7 +322,7 @@ impl Game {
         })
     }
 
-    fn profile(&self) -> Result<Profile, RuleError> {
+    fn profile(&self) -> RuleResult<Profile> {
         // 原版《PRTS御影手记》r402566 的实测客人、性格和快讯参数。
         let (deposit, impatient_round, trust, attention) = match self.customer_id.as_str() {
             BEGINNER => (360, 2, 0, 30),

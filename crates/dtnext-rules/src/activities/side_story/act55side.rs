@@ -9,17 +9,11 @@ use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use crate::grant::grant_rewards_with_chars;
-
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) use drops::adjust_drops;
 
@@ -109,7 +103,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Unlocks, RuleError> {
+) -> RuleResult<Unlocks> {
     if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage_belongs(stage))
         || !rewarding(package, now)
         || !entered(state)
@@ -126,11 +120,7 @@ pub fn refresh(
     refresh_activity(state, package, &activity, now)
 }
 
-fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_stage_entries(
         state,
         package,
@@ -145,7 +135,7 @@ fn refresh_activity(
     package: &Package,
     activity: &Activity,
     now: i64,
-) -> Result<Unlocks, RuleError> {
+) -> RuleResult<Unlocks> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
     state.set_if_missing_or_null(&base, || json!({}))?;
@@ -202,7 +192,7 @@ fn sync_influence(
     activity: &Activity,
     total: i64,
     outer_open: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let level = activity
         .influence_thresholds
         .iter()
@@ -259,7 +249,7 @@ pub fn settle(
     activity_id: &str,
     newspaper_id: &str,
     card_list: &[String],
-) -> Result<Settlement, RuleError> {
+) -> RuleResult<Settlement> {
     let activity = content::load(package, activity_id)?;
     if !(activity.start..=activity.end).contains(&now) || !entered(state) {
         return Err(RuleError::bad_request("战时新闻委员会当前不可印刷"));
@@ -305,7 +295,7 @@ pub fn settle(
             json!({"highScore": score, "state": next_state, "cardList": card_list}),
         )?;
         let total_path = ["activity", TYPE, activity_id, "totalHighScore"];
-        let total = state.get_i64(&total_path).unwrap_or(0);
+        let total = state.get_i64_or_zero(&total_path);
         let total = total - prev_score + score;
         state.set_i64(&total_path, total)?;
         sync_influence(state, package, &activity, total, true)?;
@@ -322,7 +312,7 @@ pub fn settle(
     })
 }
 
-fn score(paper: &Paper, cards: &[String]) -> Result<i64, RuleError> {
+fn score(paper: &Paper, cards: &[String]) -> RuleResult<i64> {
     RuleError::reject_if(cards.len() != paper.slots, "请填满报纸的所有空栏")?;
     let mut used = BTreeSet::new();
     let mut total = 0;

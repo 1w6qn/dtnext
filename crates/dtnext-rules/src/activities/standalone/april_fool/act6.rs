@@ -1,23 +1,14 @@
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{achievements, dict, entry, fun_data, grant, text};
-use crate::{RuleError, RuleOptionExt};
 
 const USER: [&str; 2] = ["aprilFool", "act6fun"];
 const PASS: i64 = 2;
 
-fn data(package: &Package) -> Result<Record<'_>, RuleError> {
+fn data(package: &Package) -> RuleResult<Record<'_>> {
     fun_data(package)?.table("Act6FunData").or_internal("缺少 Act6FunData")
 }
 
-pub(super) fn unlocked(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-) -> Result<bool, RuleError> {
+pub(super) fn unlocked(state: &mut PlayerState, package: &Package, stage: &str) -> RuleResult<bool> {
     let data = data(package)?;
     if dict(data, "StageAdditionMap", stage).is_none() {
         return Ok(false);
@@ -50,7 +41,7 @@ pub(super) fn finish(
     stage: &str,
     report: &Value,
     complete: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let elapsed_ms = report
         .pointer("/battleData/completeTime")
         .and_then(Value::as_i64)
@@ -60,9 +51,7 @@ pub(super) fn finish(
     let stats = &report["battleData"]["stats"];
     let coin = achievements::coin_count(stats).unwrap_or(0);
     let speedrunning = &[USER[0], USER[1], "stages", stage, "speedrunning"];
-    let previous = state
-        .get_i64(&[USER[0], USER[1], "stages", stage, "state"])
-        .unwrap_or(0);
+    let previous = state.get_i64_or_zero(&[USER[0], USER[1], "stages", stage, "state"]);
     let old = state.get_i64(speedrunning).filter(|value| *value >= 0);
     let new_record = complete >= PASS && (previous < PASS || old.is_none_or(|sec| pass_sec < sec));
     let earned = achievements::earned(package, stage, complete, elapsed_ms, stats)?;
@@ -86,7 +75,7 @@ pub(super) fn receive_reward(
     package: &Package,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = text(args, "rewardId")?;
     let data = data(package)?;
     let reward = dict(data, "AchievementRewardList", id).or_bad_request("未知成就奖励")?;

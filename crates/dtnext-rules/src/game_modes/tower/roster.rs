@@ -1,16 +1,12 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use super::{
     advance_recruit_mission, at_i64, at_str, detail_const, ensure_period,
     read_tower, require_state, store_tower, tower_seed, Rng, TowerSlot, ASSIST_USED,
     CHARACTER_TABLE, CHARS_CONTAINER, EQUIP_DICT, TACTICAL_KEYS, UNIEQUIP_TABLE,
 };
-use crate::{ext::ext_set, RuleError, RuleOptionExt};
+use crate::ext::ext_set;
 
 // 3★ 预备与 5★ 特派使用内容包中的对应角色，卫戍协议的同名角色有独立 ID。
 const RESERVE_OPERATORS: [&str; 5] = [
@@ -35,7 +31,7 @@ pub fn init_card(
     assist: &Value,
     resolved_assists: &[Value],
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
     require_state(&root, "INIT_CARD")?;
@@ -151,7 +147,7 @@ fn select_skill_equip(
     template: &str,
     skill: Option<i64>,
     equip: Option<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(index) = skill {
         let skills = profile["skills"]
             .as_array()
@@ -176,24 +172,18 @@ fn select_skill_equip(
             .and_then(|pkg| pkg.record(UNIEQUIP_TABLE, EQUIP_DICT, id))
             .filter(|row| {
                 row.str("CharId") == Some(char_id)
-                    && row
-                        .str("TmplId")
-                        .filter(|id| !id.is_empty())
+                    && row.nonempty_str("TmplId")
                         .unwrap_or(char_id)
                         == template
             })
             .is_some_and(|row| {
-                row.i64("Type").unwrap_or(0) == 0
+                row.i64_or_zero("Type") == 0
                     || profile["equip"].get(id).is_some_and(|entry| {
                         entry["locked"].as_bool() == Some(false)
                             || entry["locked"].as_i64() == Some(0)
                     })
             });
-        if !equipped {
-            return Err(RuleError::bad_request(
-                "保全派驻所选模组未解锁或与干员形态不符",
-            ));
-        }
+        RuleError::reject_if(!equipped, "保全派驻所选模组未解锁或与干员形态不符")?;
     }
     profile["currentEquip"] = json!(equip);
     Ok(())
@@ -310,7 +300,7 @@ pub fn recruit(
     give_up: bool,
     now: i64,
     seed: u64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "RECRUIT")?;
@@ -320,10 +310,7 @@ pub fn recruit(
     RuleError::reject_if(rounds <= 0, "当前没有保全派驻增调轮次")?;
     let mut profession = None;
     if !give_up {
-        let mut card = current["halftime"]["candidate"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut card = current["halftime"]["candidate"].array_items()
             .find(|candidate| at_str(candidate, "groupId") == group_id)
             .and_then(|candidate| candidate["cards"].as_array())
             .and_then(|cards| cards.iter().find(|card| at_str(card, "charId") == char_id))
@@ -382,18 +369,12 @@ fn build_recruit_candidate(
     current: &Value,
     seed: u64,
 ) -> Value {
-    let used: BTreeSet<_> = current["cards"]
-        .as_object()
-        .into_iter()
-        .flat_map(|cards| cards.values())
+    let used: BTreeSet<_> = current["cards"].object_values()
         .filter(|card| at_str(card, "type") != "NPC")
         .map(|card| at_str(card, "charId"))
         .collect();
     let chars = state.get(&["troop", "chars"]).unwrap_or(Value::Null);
-    let mut owned: Vec<_> = chars
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut owned: Vec<_> = chars.object_entries()
         .filter_map(|(inst, char)| inst.parse::<i64>().ok().map(|id| (id, inst, char)))
         .collect();
     owned.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));

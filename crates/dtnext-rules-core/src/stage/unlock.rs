@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-
-use dtnext_data::Package;
-
+use crate::prelude::*;
 use super::{prerequisites, STAGES_CONTAINER, STAGE_TABLE};
 
 pub struct UnlockIndex {
@@ -58,7 +56,7 @@ fn build_unlock_index(package: &Package) -> UnlockIndex {
         let mut conditions = Vec::new();
         let mut progress = 0;
         if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &key) {
-            progress = record.i64("SlProgress").unwrap_or(0);
+            progress = record.i64_or_zero("SlProgress");
             conditions = prerequisites(package, &record)
                 .map(|(stage, need)| (stage.trim().to_owned(), need))
                 .collect();

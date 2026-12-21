@@ -1,10 +1,9 @@
-use dtnext_data::{List, Package};
+use crate::prelude::*;
+use dtnext_data::List;
 use crate::activity::stage_state;
 use crate::stage::required_state;
 use crate::favor::{FAVOR_CLASS, FAVOR_TABLE};
-use crate::{RuleError, reward::ITEM_TYPE_ENUM};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
+use crate::reward::ITEM_TYPE_ENUM;
 
 pub const CHARACTER_TABLE: &str = "character_table";
 pub const CHARS_CONTAINER: &str = "Characters";
@@ -76,10 +75,7 @@ pub fn official_skills(package: &Package, char_id: &str) -> Vec<(String, i64)> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for index in 0..skills.len() {
-        let Some(skill) = skills.table(index) else {
-            continue;
-        };
+    for skill in skills.records() {
         let Some(skill_id) = skill.str("SkillId") else {
             continue;
         };
@@ -110,8 +106,7 @@ pub fn char_object(
 }
 
 pub fn char_id_of(char: &Map<String, Value>) -> Option<String> {
-    char.get("charId")
-        .and_then(Value::as_str)
+    char.field_str("charId")
         .map(str::to_string)
 }
 
@@ -122,12 +117,10 @@ pub fn char_i64(char: &Map<String, Value>, name: &str) -> Option<i64> {
 /// 基础职业也可能保存在 tmpl[charId]，此时写本体字段不会生效。
 pub fn active_profile_ref(char: &Map<String, Value>) -> Option<(&str, Option<&str>, &Map<String, Value>)> {
     let base = char.get("charId")?.as_str()?;
-    let target = char
-        .get("currentTmpl")
-        .and_then(Value::as_str)
+    let target = char.field_str("currentTmpl")
         .filter(|id| !id.is_empty())
         .unwrap_or(base);
-    if let Some(profile) = char.get("tmpl").and_then(Value::as_object).and_then(|map| map.get(target)) {
+    if let Some(profile) = char.field_object("tmpl").and_then(|map| map.get(target)) {
         return Some((target, Some(target), profile.as_object()?));
     }
     (target == base).then_some((base, None, char))
@@ -211,7 +204,7 @@ pub fn initial_template_profile(
     let mut initial_skills = Vec::with_capacity(skills.len());
     for index in 0..skills.len() {
         let skill = skills.table(index)?;
-        let skill_id = skill.str("SkillId").filter(|id| !id.is_empty())?;
+        let skill_id = skill.nonempty_str("SkillId")?;
         let condition = skill.table("InitialUnlockCond").or_else(|| skill.table("UnlockCond"));
         let required = (
             condition.and_then(|cond| cond.i64("Phase")).unwrap_or(0),
@@ -242,22 +235,22 @@ pub fn initial_template_profile(
     }
     // 基础职业从旧本体迁入时只保留本体已有的对应数据，不丢专精和装备进度。
     if template == base {
-        if let Some(existing) = char.get("skills").and_then(Value::as_array) {
+        if let Some(existing) = char.field_array("skills") {
             for skill in &mut initial_skills {
                 if let Some(previous) = existing.iter().find(|item| item.get("skillId") == skill.get("skillId")) {
                     *skill = previous.clone();
                 }
             }
         }
-        if let Some(existing) = char.get("skin").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        if let Some(existing) = char.field_str("skin").filter(|id| !id.is_empty()) {
             if package.record(SKIN_TABLE, SKINS_CONTAINER, existing).is_some_and(|skin| {
                 skin.str("CharId") == Some(base)
-                    && skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(base) == base
+                    && skin.nonempty_str("TmplId").unwrap_or(base) == base
             }) {
                 skin_id = existing.to_string();
             }
         }
-        if let Some(existing) = char.get("equip").and_then(Value::as_object) {
+        if let Some(existing) = char.field_object("equip") {
             for (id, value) in existing {
                 if equips.contains_key(id) {
                     equips.insert(id.clone(), value.clone());
@@ -266,22 +259,22 @@ pub fn initial_template_profile(
         }
     }
     let mut default_skill = initial_skills.iter()
-        .position(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1))
+        .position(|skill| skill.field_i64("unlock") == Some(1))
         .map(|index| index as i64).unwrap_or(-1);
     if template == base {
         if let Some(saved) = char_i64(char, "defaultSkillIndex").filter(|index| *index >= 0) {
             if initial_skills.get(saved as usize)
-                .is_some_and(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1)) {
+                .is_some_and(|skill| skill.field_i64("unlock") == Some(1)) {
                 default_skill = saved;
             }
         }
     }
     let selected_equip = if template == base {
-        char.get("currentEquip").and_then(Value::as_str)
-            .filter(|id| equips.get(*id).is_some_and(|value| value.get("locked").and_then(Value::as_i64) == Some(0)))
+        char.field_str("currentEquip")
+            .filter(|id| equips.get(*id).is_some_and(|value| value.field_i64("locked") == Some(0)))
             .map(str::to_string)
     } else { None }.or_else(|| equips.iter()
-        .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
+        .find(|(_, value)| value.field_i64("locked") == Some(0))
         .map(|(id, _)| id.clone()));
     Some(Map::from_iter([
         ("skinId".into(), Value::String(skin_id)),
@@ -304,14 +297,11 @@ pub fn template_unlocked(
     let Some(list) = record.list("Conds") else {
         return true;
     };
-    for index in 0..list.len() {
-        let Some(cond) = list.table(index) else {
+    for cond in list.records() {
+        let Some(stage_id) = cond.nonempty_str("StageId") else {
             continue;
         };
-        let Some(stage_id) = cond.str("StageId").filter(|id| !id.is_empty()) else {
-            continue;
-        };
-        let raw = cond.i64("CompleteState").unwrap_or(0);
+        let raw = cond.i64_or_zero("CompleteState");
         if required_state(package, raw)
             .is_some_and(|need| need > 0 && stage_state(state, stage_id) < need)
         {
@@ -334,11 +324,11 @@ pub fn cost_items<'a>(
 ) -> impl Iterator<Item = CharCostItem> + 'a {
     (0..list.len()).filter_map(move |index| {
         let item = list.table(index)?;
-        let count = item.i64("Count").unwrap_or(0);
+        let count = item.i64_or_zero("Count");
         (count > 0).then(|| CharCostItem {
             id: item.str("Id").unwrap_or_default().to_owned(),
             ty: package
-                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
+                .enum_name(ITEM_TYPE_ENUM, item.i64_or_zero("Type"))
                 .unwrap_or("MATERIAL")
                 .to_owned(),
             count,
@@ -351,7 +341,7 @@ pub fn set_char_value(
     char_inst_id: i64,
     name: &str,
     value: Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let key = char_key(char_inst_id);
     Ok(state.set_value(&["troop", "chars", key.as_str(), name], value)?)
 }
@@ -363,11 +353,11 @@ pub fn set_profile_value(
     template: Option<&str>,
     name: &str,
     value: Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(template) = template else {
         return set_char_value(state, char_inst_id, name, value);
     };
-    let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() else {
+    let Some(mut templates) = char.field_object("tmpl").cloned() else {
         return Ok(false);
     };
     let Some(profile) = templates.get_mut(template).and_then(Value::as_object_mut) else {
@@ -388,7 +378,7 @@ pub fn pay_costs(
     package: &Package,
     now: i64,
     costs: &[CharCostItem],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     crate::item::pay_materials(
         state, Some((package, now)),
         costs.iter().map(|cost| (cost.id.as_str(), cost.ty == "GOLD", cost.count)),

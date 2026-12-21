@@ -1,17 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, SHOP_CLIENT_CLASS, SHOP_CLIENT_TABLE};
 use dtnext_rules_core::item::{is_consumable_type, Resource, ITEM_TYPE_ENUM};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{RuleError, RuleOptionExt};
 
 #[path = "gacha_guarantee.rs"]
 mod guarantee;
@@ -278,7 +273,7 @@ impl GachaTables {
                 let Some(rec) = package.record(GACHA_TABLE, "GachaPoolClient", &pool_id) else {
                     continue;
                 };
-                let Some(rule_type) = package.enum_name(RULE_TYPE_ENUM, rec.i64("GachaRuleType").unwrap_or(0)) else {
+                let Some(rule_type) = package.enum_name(RULE_TYPE_ENUM, rec.i64_or_zero("GachaRuleType")) else {
                     continue;
                 };
                 let limit = dynamic_value(&rec, "LimitParam");
@@ -335,8 +330,8 @@ impl GachaTables {
                     PoolInfo {
                         pool_id,
                         rule_type: rule_type.to_owned(),
-                        open_time: rec.i64("OpenTime").unwrap_or(0),
-                        end_time: rec.i64("EndTime").unwrap_or(0),
+                        open_time: rec.i64_or_zero("OpenTime"),
+                        end_time: rec.i64_or_zero("EndTime"),
                         lmtgsid: rec.str("LMTGSID").unwrap_or("").to_string(),
                         price: 0,
                         times: 0,
@@ -396,9 +391,9 @@ impl GachaTables {
                 free.insert(
                     pool_id,
                     FreeEntry {
-                        open_time: rec.i64("OpenTime").unwrap_or(0),
-                        end_time: rec.i64("EndTime").unwrap_or(0),
-                        count: rec.i64("FreeCount").unwrap_or(0),
+                        open_time: rec.i64_or_zero("OpenTime"),
+                        end_time: rec.i64_or_zero("EndTime"),
+                        count: rec.i64_or_zero("FreeCount"),
                     },
                 );
             }
@@ -409,12 +404,10 @@ impl GachaTables {
                 let Some(rec) = package.record(GACHA_TABLE, "LimitTenGachaItem", &item_id) else {
                     continue;
                 };
-                let id = rec
-                    .str("ItemId")
-                    .filter(|value| !value.is_empty())
+                let id = rec.nonempty_str("ItemId")
                     .unwrap_or(item_id.as_str())
                     .to_string();
-                limit_ten.insert(id, rec.i64("EndTime").unwrap_or(0));
+                limit_ten.insert(id, rec.i64_or_zero("EndTime"));
             }
         }
         let mut bound_tickets = HashMap::new();
@@ -426,7 +419,7 @@ impl GachaTables {
                             item_id,
                             BoundTicket {
                                 pool_id: rec.str("GachaPoolId").unwrap_or("").to_string(),
-                                end_time: rec.i64("EndTime").unwrap_or(0),
+                                end_time: rec.i64_or_zero("EndTime"),
                                 ten: rec.bool("IsTen").unwrap_or(false),
                             },
                         );
@@ -460,7 +453,7 @@ impl GachaTables {
         let all_operators = all_operator_detail(package);
         let mut details = Map::new();
         if let Some(root) = detail {
-            if let Some(map) = root.get("details").and_then(Value::as_object) {
+            if let Some(map) = root.field_object("details") {
                 for (pool_id, source) in map {
                     let mut detail = source.clone();
                     filter_detail(package, &mut detail);
@@ -722,7 +715,7 @@ fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value)
             let names = string_list(up.get("charIdList"));
             let existing_off = string_list(current.get("charIdList"))
                 .iter().any(|id| !names.contains(id));
-            let weighted_off = detail.get("weightUpCharInfoList").and_then(Value::as_array)
+            let weighted_off = detail.field_array("weightUpCharInfoList")
                 .into_iter().flatten().any(|extra| {
                     extra["rarityRank"].as_i64() == Some(rank)
                         && extra["charId"].as_str().is_some_and(|id| names.iter().all(|up| up != id))
@@ -847,7 +840,7 @@ fn all_operator_detail(package: &Package) -> Option<Value> {
         if record.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let Some(rank) = ranks.get_mut(record.i64("Rarity").unwrap_or(0) as usize) else {
+        let Some(rank) = ranks.get_mut(record.i64_or_zero("Rarity") as usize) else {
             continue;
         };
         rank.push(id);
@@ -904,9 +897,7 @@ fn filter_detail(package: &Package, detail: &mut Value) {
         list.retain_mut(|entry| {
             if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
                 ids.retain(|id| {
-                    id.as_str()
-                        .map(|id| char_exists(package, id))
-                        .unwrap_or(false)
+                    id.as_str().is_some_and(|id| char_exists(package, id))
                 });
                 !ids.is_empty()
             } else {
@@ -922,9 +913,7 @@ fn filter_detail(package: &Package, detail: &mut Value) {
         list.retain_mut(|entry| {
             if let Some(ids) = entry.get_mut("charIdList").and_then(Value::as_array_mut) {
                 ids.retain(|id| {
-                    id.as_str()
-                        .map(|id| char_exists(package, id))
-                        .unwrap_or(false)
+                    id.as_str().is_some_and(|id| char_exists(package, id))
                 });
                 !ids.is_empty()
             } else {
@@ -934,9 +923,7 @@ fn filter_detail(package: &Package, detail: &mut Value) {
     }
     if let Some(list) = detail.get_mut("limitedChar").and_then(Value::as_array_mut) {
         list.retain(|id| {
-            id.as_str()
-                .map(|id| char_exists(package, id))
-                .unwrap_or(false)
+            id.as_str().is_some_and(|id| char_exists(package, id))
         });
     }
     if let Some(list) = detail
@@ -944,11 +931,7 @@ fn filter_detail(package: &Package, detail: &mut Value) {
         .and_then(Value::as_array_mut)
     {
         list.retain(|entry| {
-            entry
-                .get("charId")
-                .and_then(Value::as_str)
-                .map(|id| char_exists(package, id))
-                .unwrap_or(false)
+            entry.field_str("charId").is_some_and(|id| char_exists(package, id))
         });
     }
 }
@@ -962,7 +945,7 @@ pub fn char_exists(package: &Package, char_id: &str) -> bool {
 pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .map(|record| record.i64("Rarity").unwrap_or(0))
+        .map(|record| record.i64_or_zero("Rarity"))
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
@@ -984,7 +967,7 @@ fn avail_entry(detail: &Value, rank: i64) -> Option<&Value> {
         .get("perAvailList")?
         .as_array()?
         .iter()
-        .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
+        .find(|entry| entry.field_i64("rarityRank") == Some(rank))
 }
 
 fn per_char_entry(detail: &Value, rank: i64) -> Option<&Value> {
@@ -993,7 +976,7 @@ fn per_char_entry(detail: &Value, rank: i64) -> Option<&Value> {
         .get("perCharList")?
         .as_array()?
         .iter()
-        .find(|entry| entry.get("rarityRank").and_then(Value::as_i64) == Some(rank))
+        .find(|entry| entry.field_i64("rarityRank") == Some(rank))
 }
 
 fn avail_chars(detail: &Value, rank: i64) -> Vec<String> {
@@ -1110,7 +1093,7 @@ struct GachaPityRecord {
 }
 
 // 同一规则枚举可能同时包含标准和限定池。只有明确的跨池延续文案才能证明共享关系。
-pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, RuleError> {
+pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> RuleResult<String> {
     let pool = tables.pool(pool_id).ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     if pool.rule_type == "BACKFLOW" {
         return Ok(format!("pool:{pool_id}"));
@@ -1126,9 +1109,9 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
         match value {
             Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
             Value::Object(object)
-                if object.get("gachaObject").and_then(Value::as_str) == Some("TEXT") =>
+                if object.field_str("gachaObject") == Some("TEXT") =>
             {
-                let Some(text) = object.get("param").and_then(Value::as_str) else {
+                let Some(text) = object.field_str("param") else {
                     return;
                 };
                 let mut plain = String::with_capacity(text.len());
@@ -1167,7 +1150,7 @@ fn live_gacha_pity_scope(
     tables: &GachaTables,
     state: &mut PlayerState,
     pool_id: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     if tables.verified_generated_single(pool_id)
         || tables
             .pool(pool_id)
@@ -1181,7 +1164,7 @@ fn live_gacha_pity_scope(
     gacha_pity_scope(tables, pool_id)
 }
 
-fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), RuleError> {
+fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> RuleResult {
     let scope_valid = matches!(record.scope.as_str(), "standard" | "classic")
         || record.scope == format!("pool:{pool_id}");
     let count_valid = record
@@ -1199,7 +1182,7 @@ fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), R
     Ok(())
 }
 
-pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> Result<(), RuleError> {
+pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> RuleResult {
     state.remove_value_with_delta(&["gacha", "backflow", pool_id])?;
     state.remove_value_with_delta(&["gacha", "normal", pool_id])?;
     crate::ext::ext_remove(state, &["gacha", "normal", pool_id])?;
@@ -1212,7 +1195,7 @@ pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64
     })
 }
 
-fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {
+fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> RuleResult {
     let path = ["gacha", "pityV3", record.scope.as_str()];
     ext_set_i64(state, &[path[0], path[1], path[2], "version"], 3)?;
     crate::ext::ext_set(
@@ -1234,7 +1217,7 @@ fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Resul
 }
 
 // 仅新建账号可初始化共享保底，空寻访表不足以证明是新账号。
-pub fn initialize_fresh_gacha_pity(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn initialize_fresh_gacha_pity(state: &mut PlayerState) -> RuleResult {
     if no_pity_v3_ledger(state) {
         ext_set_i64(state, &["gacha", "freshOriginV3"], 1)?;
     }
@@ -1263,7 +1246,7 @@ fn no_pity_v3_ledger(state: &mut PlayerState) -> bool {
     }
 }
 
-fn fresh_origin_v3(state: &mut PlayerState) -> Result<bool, RuleError> {
+fn fresh_origin_v3(state: &mut PlayerState) -> RuleResult<bool> {
     match state.get(&["dnExt", "gacha", "freshOriginV3"]) {
         None => Ok(false),
         Some(value) if value.as_i64() == Some(1) => Ok(true),
@@ -1275,15 +1258,13 @@ fn read_pity_record_v3(
     state: &mut PlayerState,
     scope: String,
     pool_id: &str,
-) -> Result<Option<GachaPityRecord>, RuleError> {
+) -> RuleResult<Option<GachaPityRecord>> {
     if !state.contains(&["dnExt", "gacha", "pityV3", &scope]) {
         return Ok(None);
     }
     let count = state.get(&["dnExt", "gacha", "pityV3", &scope, "nonHit"]);
     if count
-        .as_ref()
-        .map(|value| value.as_i64().is_none())
-        .unwrap_or(false)
+        .as_ref().is_some_and(|value| value.as_i64().is_none())
     {
         return Err(RuleError::internal("v3 寻访保底计数类型无效"));
     }
@@ -1309,7 +1290,7 @@ fn prepare_pity_v3(
     tables: &GachaTables,
     pool_id: &str,
     now: i64,
-) -> Result<GachaPityRecord, RuleError> {
+) -> RuleResult<GachaPityRecord> {
     let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     if let Some(record) = read_pity_record_v3(state, scope.clone(), pool_id)? {
         return Ok(record);
@@ -1325,7 +1306,7 @@ fn prepare_pity_v3(
     Ok(record)
 }
 
-fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> Result<(), RuleError> {
+fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> RuleResult {
     if rank == SIX_STAR {
         record.non_hit_before = Some(0);
         record.source = "six_star".to_string();
@@ -1340,9 +1321,7 @@ fn advance_pity_v3(record: &mut GachaPityRecord, rank: i64, now: i64) -> Result<
 
 fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
     PityState {
-        cnt: state
-            .get_i64(&["gacha", "normal", pool_id, "cnt"])
-            .unwrap_or(0),
+        cnt: state.get_i64_or_zero(&["gacha", "normal", pool_id, "cnt"]),
         max_cnt: state
             .get_i64(&["gacha", "normal", pool_id, "maxCnt"])
             .unwrap_or(DEFAULT_FIVE_STAR_GUARANTEE_DRAWS),
@@ -1354,7 +1333,7 @@ fn read_pity(state: &mut PlayerState, pool_id: &str) -> PityState {
     }
 }
 
-fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Result<(), RuleError> {
+fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> RuleResult {
     // 客户端展示的 rarity 从 4 起。逐字段写入，避免 Raw 对象阻断后续子路径。
     if !state.contains(&["gacha", "normal", pool_id]) {
         state.set_i64(&["gacha", "normal", pool_id, "cnt"], 0)?;
@@ -1376,14 +1355,10 @@ fn write_pity(state: &mut PlayerState, pool_id: &str, pity: &PityState) -> Resul
 
 /// 不同期新人名单共用一个存档名额。首次确定后保留原名单和累计次数。
 fn newbee_cnt(state: &mut PlayerState) -> i64 {
-    state.get_i64(&["gacha", "newbee", "cnt"]).unwrap_or(0)
+    state.get_i64_or_zero(&["gacha", "newbee", "cnt"])
 }
 
-fn assert_newbee_quota(
-    state: &mut PlayerState,
-    pool: &PoolInfo,
-    count: i64,
-) -> Result<(), RuleError> {
+fn assert_newbee_quota(state: &mut PlayerState, pool: &PoolInfo, count: i64) -> RuleResult {
     if pool.rule_type != "NEWBEE" || pool.times <= 0 {
         return Ok(());
     }
@@ -1404,7 +1379,7 @@ fn assert_newbee_quota(
     Ok(())
 }
 
-fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> Result<bool, RuleError> {
+fn advance_newbee(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<bool> {
     if pool.rule_type != "NEWBEE" {
         return Ok(false);
     }
@@ -1426,7 +1401,7 @@ fn refresh_limit_free(
     tables: &GachaTables,
     pool_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(free) = tables.free.get(pool_id) else {
         return Ok(());
     };
@@ -1440,10 +1415,8 @@ fn refresh_limit_free(
     Ok(())
 }
 
-fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> Result<(), RuleError> {
-    let cnt = state
-        .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
-        .unwrap_or(0)
+fn advance_limit_cnt(state: &mut PlayerState, pool_id: &str) -> RuleResult {
+    let cnt = state.get_i64_or_zero(&["gacha", "limit", pool_id, "poolCnt"])
         + 1;
     state.set_i64(&["gacha", "limit", pool_id, "poolCnt"], cnt)?;
     Ok(())
@@ -1474,7 +1447,7 @@ impl LinkageWell {
         Some(Self { threshold, target, looping })
     }
 
-    fn reset(&self, state: &mut PlayerState, pool: &PoolInfo, active: bool) -> Result<(), RuleError> {
+    fn reset(&self, state: &mut PlayerState, pool: &PoolInfo, active: bool) -> RuleResult {
         let id = pool.pool_id.as_str();
         let rule = pool.linkage_rule_id.as_str();
         let target = if active { self.target.as_str() } else { "" };
@@ -1520,12 +1493,7 @@ struct LinkageDraw<'a> {
 }
 
 impl LinkageDraw<'_> {
-    fn finish(
-        self,
-        state: &mut PlayerState,
-        pool: &PoolInfo,
-        char_id: &str,
-    ) -> Result<(), RuleError> {
+    fn finish(self, state: &mut PlayerState, pool: &PoolInfo, char_id: &str) -> RuleResult {
         let id = pool.pool_id.as_str();
         let rule = pool.linkage_rule_id.as_str();
         if !state.contains(&["gacha", "linkage", id, rule]) {
@@ -1591,7 +1559,7 @@ fn roll_rank(
     draw: &DrawPool<'_>,
     non_hit: i64,
     guaranteed_five: bool,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     if rng.next_f64() < six_star_rate(draw.detail, non_hit) {
         return Ok(SIX_STAR);
     }
@@ -1602,11 +1570,7 @@ fn roll_rank(
     }
 }
 
-fn choose_char(
-    rng: &mut Rng,
-    draw: &DrawPool<'_>,
-    rank: i64,
-) -> Result<String, RuleError> {
+fn choose_char(rng: &mut Rng, draw: &DrawPool<'_>, rank: i64) -> RuleResult<String> {
     let detail = draw.detail;
     let pool = draw.pool;
     if let Some(up) = &draw.up {
@@ -1633,18 +1597,18 @@ fn choose_char(
             .get("percent")
             .and_then(Value::as_f64)
             .unwrap_or(DEFAULT_UP_PERCENT);
-        let count = entry.get("count").and_then(Value::as_i64).unwrap_or(1);
+        let count = entry.field_i64("count").unwrap_or(1);
         let up_set = string_list(entry.get("charIdList"));
         if rng.next_f64() < percent * count as f64 {
             up_set
         } else {
             let mut list = avail_chars(detail, rank);
-            if let Some(weights) = detail.get("weightUpCharInfoList").and_then(Value::as_array) {
+            if let Some(weights) = detail.field_array("weightUpCharInfoList") {
                 for extra in weights {
-                    if extra.get("rarityRank").and_then(Value::as_i64) != Some(rank) {
+                    if extra.field_i64("rarityRank") != Some(rank) {
                         continue;
                     }
-                    if let Some(char_id) = extra.get("charId").and_then(Value::as_str) {
+                    if let Some(char_id) = extra.field_str("charId") {
                         list.extend(std::iter::repeat(char_id.to_string()).take(4));
                     }
                 }
@@ -1677,7 +1641,7 @@ impl<'a> Cost<'a> {
         Self { id: ty, ty, count }
     }
 
-    fn item(package: &'a Package, id: &'a str, count: i64) -> Result<Self, RuleError> {
+    fn item(package: &'a Package, id: &'a str, count: i64) -> RuleResult<Self> {
         let ty = package.record(ITEM_TABLE, ITEMS_CONTAINER, id)
             .and_then(|record| package.enum_name(ITEM_TYPE_ENUM, record.i64("ItemType")?))
             .ok_or_else(|| RuleError::bad_request(format!("物品不存在或不可用于抽卡：{id}")))?;
@@ -1692,12 +1656,8 @@ fn combined_costs<'a>(
     now: i64,
     items: &'a [(String, i64)],
     unit: i64,
-) -> Result<Vec<Cost<'a>>, RuleError> {
-    if items.is_empty() {
-        return Err(RuleError::bad_request(
-            "使用组合券或道具十连时必须提供 itemList",
-        ));
-    }
+) -> RuleResult<Vec<Cost<'a>>> {
+    RuleError::reject_if(items.is_empty(), "使用组合券或道具十连时必须提供 itemList")?;
     // 按首次出现顺序合并，避免同一物品分项校验通过后总余额不足。
     let mut merged: Vec<(&str, i64)> = Vec::with_capacity(items.len());
     for (id, count) in items {
@@ -1747,7 +1707,7 @@ fn valid_tickets(
     state: &mut PlayerState,
     item_id: &str,
     now: i64,
-) -> Result<Vec<consumable::Instance>, RuleError> {
+) -> RuleResult<Vec<consumable::Instance>> {
     let mut seen = HashSet::new();
     let mut instances = Vec::new();
     for key in state.object_keys(&["consumable", item_id]).unwrap_or_default() {
@@ -1755,8 +1715,8 @@ fn valid_tickets(
             .parse::<i32>()
             .map_err(|_| RuleError::bad_request("寻访券实例键不是有效 Int32"))?;
         RuleError::reject_if(!seen.insert(id), "寻访券实例编号重复")?;
-        let count = state.get_i64(&["consumable", item_id, &key, "count"]).unwrap_or(0);
-        let ts = state.get_i64(&["consumable", item_id, &key, "ts"]).unwrap_or(0);
+        let count = state.get_i64_or_zero(&["consumable", item_id, &key, "count"]);
+        let ts = state.get_i64_or_zero(&["consumable", item_id, &key, "ts"]);
         if count > 0 && (ts < 0 || ts > now) {
             instances.push(consumable::Instance { id, key, ts, count });
         }
@@ -1774,7 +1734,7 @@ fn pay_draw(
     now: i64,
     use_tkt: i64,
     draw: Draw<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use Draw::{Single, Ten};
     let ten = matches!(draw, Ten(_));
     let unit = if pool.price > 0 { pool.price } else { 600 };
@@ -1817,7 +1777,7 @@ fn pay_draw(
     let mut plan = Vec::with_capacity(costs.len());
     for cost in costs {
         if cost.ty == "LIMITED_FREE_GACHA" {
-            let available = state.get_i64(&free_path).unwrap_or(0);
+            let available = state.get_i64_or_zero(&free_path);
             RuleError::reject_if(available < cost.count, "资源不足，无法抽卡")?;
             plan.push(Debit::Free(available - cost.count));
             continue;
@@ -1870,7 +1830,7 @@ fn pay_draw(
     Ok(())
 }
 
-fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> Result<(), RuleError> {
+fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> RuleResult {
     if pool.rule_type == "BACKFLOW" && !dtnext_rules_core::backflow::gacha_available(state, &pool.pool_id, now) {
         return Err(RuleError::bad_request("回归寻访未开放或已结束"));
     }
@@ -1896,7 +1856,7 @@ fn validate_draw<'a>(
     state: &mut PlayerState,
     pool: &'a PoolInfo,
     now: i64,
-) -> Result<DrawPool<'a>, RuleError> {
+) -> RuleResult<DrawPool<'a>> {
     validate_pool_window(state, pool, now)?;
     let detail = tables.detail(&pool.pool_id).or_bad_request("该卡池详情尚未配置，无法寻访")?;
     let up = selected_up(tables, state, pool);
@@ -1932,7 +1892,7 @@ fn validate_payment(
     use_tkt: i64,
     costs: &[Cost<'_>],
     ten: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for cost in costs {
         match cost.ty {
             "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
@@ -1951,9 +1911,7 @@ fn validate_payment(
             | "LINKAGE_TKT_GACHA_10"
             | "EXCLUSIVE_TKT_GACHA"
             | "EXCLUSIVE_TKT_GACHA_10" => {
-                let Some(ticket) = tables.bound_tickets.get(cost.id) else {
-                    return Err(RuleError::bad_request("定向寻访券缺少有效配置"));
-                };
+                let ticket = tables.bound_tickets.get(cost.id).or_bad_request("定向寻访券缺少有效配置")?;
                 if ticket.pool_id != pool.pool_id || now > ticket.end_time || (!ten && ticket.ten) {
                     return Err(RuleError::bad_request("寻访券与当前卡池、次数或时间不匹配"));
                 }
@@ -1969,7 +1927,7 @@ fn grant_extra_item_v3(
     tables: &GachaTables,
     outcome: &mut CharGetOutcome,
     pool: &PoolInfo,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let end = tables.limited_shop_end(pool)
         .filter(|_| !pool.lmtgsid.is_empty()).or_internal("限定寻访契约币缺少精确商店到期配置")?;
     consumable::grant(
@@ -1993,7 +1951,7 @@ fn pull_one_v3(
     now: i64,
     rng: &mut Rng,
     shared: &mut GachaPityRecord,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     let pool = draw.pool;
     let tables = draw.tables;
     let pool_id = pool.pool_id.as_str();
@@ -2025,9 +1983,7 @@ fn pull_one_v3(
     } else {
         choose_char(rng, draw, rank)?
     };
-    if char_rarity(package, &char_id) != Some(rank) {
-        return Err(RuleError::internal("寻访保证候选的稀有度不匹配"));
-    }
+    RuleError::internal_if(char_rarity(package, &char_id) != Some(rank), "寻访保证候选的稀有度不匹配")?;
     pity.cnt = ordinal;
     pity.non_hit = if rank == SIX_STAR {
         0
@@ -2073,7 +2029,7 @@ pub fn draw(
     use_tkt: i64,
     draw: Draw<'_>,
     seed: u64,
-) -> Result<Vec<CharGetOutcome>, RuleError> {
+) -> RuleResult<Vec<CharGetOutcome>> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
@@ -2127,12 +2083,8 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
             return;
         }
         let has_rule = list.iter().any(|entry| {
-            entry.get("gachaObject").and_then(Value::as_str) == Some("TEXT")
-                && entry
-                    .get("param")
-                    .and_then(Value::as_str)
-                    .map(|text| text.contains("寻访"))
-                    .unwrap_or(false)
+            entry.field_str("gachaObject") == Some("TEXT")
+                && entry.field_str("param").is_some_and(|text| text.contains("寻访"))
         });
         if has_rule {
             return;
@@ -2152,7 +2104,7 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
     }
     let has_attain = list
         .iter()
-        .any(|entry| entry.get("gachaObject").and_then(Value::as_str) == Some("ATTAIN_CHAR"));
+        .any(|entry| entry.field_str("gachaObject") == Some("ATTAIN_CHAR"));
     if !has_attain {
         list.push(json!({
             "gachaObject": "ATTAIN_CHAR",
@@ -2166,7 +2118,7 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
 /// 中坚甄选客户端还按索引读取展示分组。
 fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) {
     let Some(detail) = detail.as_object_mut() else { return };
-    if detail.get("gachaObjList").and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
+    if detail.field_array("gachaObjList").is_some_and(|rows| !rows.is_empty()) {
         return;
     }
     let selection = |rank| ranks.iter().find(|row| row.rank == rank).map(|row| row.count);
@@ -2205,7 +2157,7 @@ pub fn pool_detail(
     tables: Option<&GachaTables>,
     state: &mut PlayerState,
     pool_id: &str,
-) -> Result<PoolDetail, RuleError> {
+) -> RuleResult<PoolDetail> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
@@ -2310,13 +2262,10 @@ fn char_rarity_in_detail(detail: &Value, char_id: &str) -> Option<i64> {
         .as_array()?
         .iter()
         .find(|entry| {
-            entry
-                .get("charIdList")
-                .and_then(Value::as_array)
-                .map(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
-                .unwrap_or(false)
+            entry.field_array("charIdList")
+                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(char_id)))
         })
-        .and_then(|entry| entry.get("rarityRank").and_then(Value::as_i64))
+        .and_then(|entry| entry.field_i64("rarityRank"))
 }
 
 pub fn choose_pool_up(
@@ -2326,7 +2275,7 @@ pub fn choose_pool_up(
     pool_id: &str,
     choose_char: &Value,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let Some(pool) = tables.pool(pool_id) else {
         return Ok(false);
@@ -2365,7 +2314,7 @@ pub fn claim_free_char_v4(
     tables: Option<&GachaTables>,
     now: i64,
     pool_id: &str,
-) -> Result<Option<CharGetOutcome>, RuleError> {
+) -> RuleResult<Option<CharGetOutcome>> {
     let tables = tables.or_internal("寻访静态表未加载")?;
     let pool = tables
         .pool(pool_id)
@@ -2380,9 +2329,7 @@ pub fn claim_free_char_v4(
     if pool.limited_char_id.is_empty() || !char_exists(package, &pool.limited_char_id) {
         return Err(RuleError::internal("限定赠送干员配置缺失或无效"));
     }
-    let count = state
-        .get_i64(&["gacha", "limit", pool_id, "poolCnt"])
-        .unwrap_or(0);
+    let count = state.get_i64_or_zero(&["gacha", "limit", pool_id, "poolCnt"]);
     let recruited = state
         .get(&["gacha", "limit", pool_id, "recruitedFreeChar"])
         .and_then(|value| value.as_bool())

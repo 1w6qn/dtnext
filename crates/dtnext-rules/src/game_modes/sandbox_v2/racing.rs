@@ -2,10 +2,8 @@ mod talent;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-
 use anyhow::{Context as _, Result, ensure};
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{Action, Context, economy, world};
 
 const TRAINING: &str = "sandbox_1_95";
@@ -37,14 +35,11 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
         return;
     }
     let Some(rule) = ctx.racing else { return };
-    let level = ctx.save["base"]["baseLv"].as_i64().unwrap_or(0);
+    let level = ctx.save["base"]["baseLv"].i64_or_zero();
     let Some(cap) = rule.rearing_capacity(level) else { return };
-    let preview_expanded = ctx.data["baseUpdate"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let preview_expanded = ctx.data["baseUpdate"].array_items()
         .filter(|row| row["baseLevel"].as_i64().is_some_and(|required| level >= required))
-        .flat_map(|row| row["previewDatas"].as_array().into_iter().flatten())
+        .flat_map(|row| row["previewDatas"].array_items())
         .any(|row| row["detailData"]["unlockType"].as_i64() == Some(8));
     if !racing_zone_is_open(ctx) && !preview_expanded {
         return;
@@ -90,7 +85,7 @@ fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
     let valid_stage = |node: &Value| {
         node["stageId"].as_str().is_some_and(|id| stages[id]["stageId"] == id)
     };
-    map["node"].as_object().into_iter().flatten().any(|(gate_id, gate)| {
+    map["node"].object_entries().any(|(gate_id, gate)| {
         let gate_stage = &ctx.save["main"]["stage"]["node"][gate_id];
         layout["nodes"][gate_id].is_object()
             && valid_stage(gate)
@@ -102,7 +97,7 @@ fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
                     door["key"] == door_id && super::flag(&door["isDead"]) && door["hpRatio"] == 0
                 })
             })
-            && gate["relate"]["adj"].as_array().into_iter().flatten()
+            && gate["relate"]["adj"].array_items()
                 .filter_map(Value::as_str)
                 .any(|capture_id| {
                     let capture = &map["node"][capture_id];
@@ -125,19 +120,13 @@ pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>>
     }
     let data = &ctx.data["racingData"];
     let item_id = data["enemyItemMap"][id].as_str().unwrap_or(id);
-    let (racer_id, config) = data["racerBasicInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let (racer_id, config) = data["racerBasicInfo"].object_entries()
         .find(|(_, config)| config["itemId"].as_str() == Some(item_id))
         .context("未知的源石虫品种")?;
     let sequence = ["bag", "bagTmp"]
         .into_iter()
         .flat_map(|bag| {
-            ctx.save["racing"][bag]["racer"]
-                .as_object()
-                .into_iter()
-                .flatten()
+            ctx.save["racing"][bag]["racer"].object_entries()
         })
         .filter_map(|(_, racer)| racer["inst"].as_i64())
         .chain(ctx.private["racing"]["sequence"].as_i64())
@@ -147,10 +136,7 @@ pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>>
         .context("源石虫编号耗尽")?;
     let inst = sequence.to_string();
     ctx.private["racing"]["sequence"] = json!(sequence);
-    let attrib: Vec<_> = config["attributeMaxValue"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let attrib: Vec<_> = config["attributeMaxValue"].array_items()
         .enumerate()
         .map(|(index, value)| {
             let maximum = value.as_i64().unwrap_or(1).max(1);
@@ -165,7 +151,7 @@ pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>>
         "id":racer_id,"inst":sequence,"level":0,"attrib":attrib,
         "skill":{"born":born_talent(racer_id), "learned":""}
     });
-    let caught = ctx.private["racingCatch"].as_i64().unwrap_or(0);
+    let caught = ctx.private["racingCatch"].i64_or_zero();
     ctx.private["racingCatch"] = json!(caught.saturating_add(1));
     economy::add_achievement(ctx, "achieve_3_25", 1, 50);
     economy::refresh_upgrade_progress(ctx)?;
@@ -223,22 +209,17 @@ fn learn(ctx: &mut Context<'_>, inst: &str) -> Result<Value> {
         ctx.private["racing"]["battle"]["racer"].as_str() != Some(inst),
         "源石虫正在参赛"
     );
-    let previous = racer["skill"]["learned"].as_str().unwrap_or("");
-    let talents: Vec<_> = ctx.data["racingData"]["racerTalentInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let previous = racer["skill"]["learned"].str_or_empty();
+    let talents: Vec<_> = ctx.data["racingData"]["racerTalentInfo"].object_entries()
         .filter(|(id, row)| id.as_str() != previous && row["talentType"].as_i64() == Some(1))
         .map(|(id, _)| id.as_str())
         .collect();
-    let token = ctx.save["racing"]["token"].as_i64().unwrap_or(0);
+    let token = ctx.save["racing"]["token"].i64_or_zero();
     ensure!(
         token > 0 && !talents.is_empty(),
         "学习诱导器不足或没有可学特性"
     );
-    let attempts = ctx.private["racing"]["training"]
-        .as_i64()
-        .unwrap_or(0)
+    let attempts = ctx.private["racing"]["training"].i64_or_zero()
         .saturating_add(1);
     let talent = talents[(random(ctx, (inst, attempts)) % talents.len() as u64) as usize];
     ctx.private["racing"]["training"] = json!(attempts);
@@ -265,7 +246,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     );
     ensure!(ctx.private["battle"].is_null(), "已有待结算战斗");
     let pending = &ctx.private["racing"]["battle"];
-    let day = ctx.save["main"]["game"]["day"].as_i64().unwrap_or(0);
+    let day = ctx.save["main"]["game"]["day"].i64_or_zero();
     if pending["racer"] == inst && pending["node"] == node && pending["day"] == day {
         return Ok(pending["response"].clone());
     }
@@ -284,15 +265,13 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     };
     let racer = &ctx.save["racing"]["bag"]["racer"][inst];
     ensure!(racer.is_object(), "饲养箱没有该源石虫");
-    let ap = ctx.save["main"]["game"]["ap"].as_i64().unwrap_or(0);
+    let ap = ctx.save["main"]["game"]["ap"].i64_or_zero();
     let cost = ctx.data["stageData"][&stage]["actionCost"]
         .as_i64()
         .context("赛道缺少决断消耗")?;
     ensure!(cost >= 0 && ap >= cost, "决断点不足");
 
-    let sequence = ctx.private["racing"]["raceSequence"]
-        .as_i64()
-        .unwrap_or(0)
+    let sequence = ctx.private["racing"]["raceSequence"].i64_or_zero()
         .saturating_add(1);
     let random_id = random(ctx, (node, sequence));
     let battle_id = format!(
@@ -305,10 +284,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
     );
     let mut roster = vec![start_row(ctx, inst, racer)];
     let mut standings = vec![finish_row(inst, racer)];
-    let choices: Vec<_> = ctx.data["racingData"]["racerBasicInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let choices: Vec<_> = ctx.data["racingData"]["racerBasicInfo"].object_entries()
         .collect();
     ensure!(!choices.is_empty(), "缺少源石虫品种配置");
     for index in 0..opponents {
@@ -320,7 +296,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
         roster.push(start_row(ctx, &inst, &racer));
         standings.push(finish_row(&inst, &racer));
     }
-    roster.sort_by_key(|row| random(ctx, (&battle_id, row["inst"].as_str().unwrap_or(""))));
+    roster.sort_by_key(|row| random(ctx, (&battle_id, row["inst"].str_or_empty())));
     let login_time = dtnext_rules_core::report::login_time_of(ctx.player);
     let response =
         json!({"result":0,"battleId":battle_id,"myRacer":inst,"racers":roster,"extraRunes":[]});
@@ -380,7 +356,7 @@ fn finish(ctx: &mut Context<'_>, args: &Value) -> Result<Value> {
         (
             time < 0,
             time.max(0),
-            std::cmp::Reverse(row["dist"].as_i64().unwrap_or(0)),
+            std::cmp::Reverse(row["dist"].i64_or_zero()),
         )
     });
     for row in &mut standings {
@@ -457,11 +433,8 @@ fn unlock_champion_recipe(ctx: &mut Context<'_>) {
     if catalog.is_none_or(|rows| rows.is_empty()) {
         return;
     }
-    let won: std::collections::BTreeSet<_> = ctx.save["racing"]["bag"]["racer"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .flat_map(|(_, racer)| racer["medal"].as_array().into_iter().flatten())
+    let won: std::collections::BTreeSet<_> = ctx.save["racing"]["bag"]["racer"].object_entries()
+        .flat_map(|(_, racer)| racer["medal"].array_items())
         .filter_map(Value::as_str)
         .collect();
     if catalog.is_some_and(|rows| rows.keys().all(|id| won.contains(id.as_str()))) {
@@ -471,7 +444,7 @@ fn unlock_champion_recipe(ctx: &mut Context<'_>) {
 
 fn settle_rewards(ctx: &mut Context<'_>, stage: &str, position: usize) -> Result<Vec<Value>> {
     let progress = &mut ctx.private["racing"]["tracks"][stage];
-    let seen = progress["ranks"].as_i64().unwrap_or(0);
+    let seen = progress["ranks"].i64_or_zero();
     let first = seen & (1 << position) == 0;
     if stage == TRAINING && seen != 0 {
         return Ok(Vec::new());
@@ -481,13 +454,11 @@ fn settle_rewards(ctx: &mut Context<'_>, stage: &str, position: usize) -> Result
     // The pack exposes item categories, without server-side payout counts.
     let preview =
         &ctx.data["rewardConfigData"]["stageDetailPreviewRewardDict"][stage]["rewardList"];
-    let token_id = ctx.data["racingData"]["constData"]["slugItemId"]
-        .as_str()
-        .unwrap_or("");
+    let token_id = ctx.data["racingData"]["constData"]["slugItemId"].str_or_empty();
     let mut rewards = Vec::new();
-    for row in preview.as_array().into_iter().flatten() {
+    for row in preview.array_items() {
         let item = string(row, "rewardItem")?;
-        let category = ctx.items[item]["itemType"].as_str().unwrap_or("");
+        let category = ctx.items[item]["itemType"].str_or_empty();
         let count = if category == "COIN" {
             let count = if first && position < 3 {
                 5 - position as i64
@@ -497,7 +468,7 @@ fn settle_rewards(ctx: &mut Context<'_>, stage: &str, position: usize) -> Result
             economy::change_item(ctx, item, count)?;
             count
         } else if item == token_id && (first && position < 3 || stage == TRAINING) {
-            let balance = ctx.save["racing"]["token"].as_i64().unwrap_or(0);
+            let balance = ctx.save["racing"]["token"].i64_or_zero();
             ctx.save["racing"]["token"] = json!(balance.saturating_add(1));
             1
         } else if category == "BUILDINGMAT" || category == "FOODMAT" {
@@ -537,7 +508,7 @@ fn name(ctx: &Context<'_>, seed: &str) -> Result<Value> {
 }
 
 fn start_row(ctx: &Context<'_>, inst: &str, racer: &Value) -> Value {
-    let learned = talent::learned(ctx, racer["skill"]["learned"].as_str().unwrap_or(""));
+    let learned = talent::learned(ctx, racer["skill"]["learned"].str_or_empty());
     json!({"inst":inst,"id":racer["id"],"attrib":racer["attrib"],
         "skill":{"born":null,"learned":learned}})
 }

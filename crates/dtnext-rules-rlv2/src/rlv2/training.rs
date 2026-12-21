@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -58,7 +59,7 @@ fn add(target: &mut Value, delta: i64) {
     *target = json!(target.as_i64().unwrap_or(0).saturating_add(delta));
 }
 
-fn record(state: &mut PlayerState, key: &[&str], delta: i64) -> Result<(), RuleError> {
+fn record(state: &mut PlayerState, key: &[&str], delta: i64) -> RuleResult {
     if delta <= 0 {
         return Ok(());
     }
@@ -69,11 +70,7 @@ fn record(state: &mut PlayerState, key: &[&str], delta: i64) -> Result<(), RuleE
     crate::ext::ext_set_i64(state, &path, total).map(drop)
 }
 
-pub(super) fn pass_zone(
-    state: &mut PlayerState,
-    current: &Value,
-    zone: i64,
-) -> Result<(), RuleError> {
+pub(super) fn pass_zone(state: &mut PlayerState, current: &Value, zone: i64) -> RuleResult {
     if !normal(current) {
         return Ok(());
     }
@@ -104,7 +101,7 @@ pub(super) fn node(
     zone: i64,
     index: &str,
     kind: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !normal(current) {
         return Ok(());
     }
@@ -131,7 +128,7 @@ pub(super) fn nonbattle_node(
     zone: i64,
     index: &str,
     kind: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let theme = current["game"]["theme"].as_str();
     let name = match (theme, kind) {
         (Some("rogue_5"), 32)
@@ -149,23 +146,14 @@ pub(super) fn nonbattle_node(
     node(state, current, zone, index, name)
 }
 
-pub(super) fn spent(
-    state: &mut PlayerState,
-    current: &Value,
-    key: &str,
-    count: i64,
-) -> Result<(), RuleError> {
+pub(super) fn spent(state: &mut PlayerState, current: &Value, key: &str, count: i64) -> RuleResult {
     if normal(current) {
         record(state, &[key], count)?;
     }
     Ok(())
 }
 
-pub(super) fn scraps_gained(
-    state: &mut PlayerState,
-    current: &Value,
-    count: i64,
-) -> Result<(), RuleError> {
+pub(super) fn scraps_gained(state: &mut PlayerState, current: &Value, count: i64) -> RuleResult {
     if relevant(current) {
         record(state, &["items", "SCRAP"], count)?;
     }
@@ -177,7 +165,7 @@ pub(super) fn recruit(
     current: &Value,
     result: &Value,
     candle: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
         return Ok(());
     };
@@ -195,14 +183,14 @@ pub(super) fn recruit(
         if !upgrade {
             record(state, &["recruits", char_id], 1)?;
         }
-        if upgrade || result["upgradePhase"].as_i64().unwrap_or(0) > 0 {
+        if upgrade || result["upgradePhase"].i64_or_zero() > 0 {
             record(state, &["upgrades", char_id], 1)?;
         }
     }
     Ok(())
 }
 
-pub(super) fn candle_acquired(state: &mut PlayerState, char_id: &str) -> Result<(), RuleError> {
+pub(super) fn candle_acquired(state: &mut PlayerState, char_id: &str) -> RuleResult {
     let path = ["rlv2", "run", "training", "candleChars", char_id];
     if crate::ext::ext_get_i64(state, &path).is_none() {
         crate::ext::ext_set_i64(state, &path, 1)?;
@@ -238,16 +226,10 @@ pub(super) fn stage_event_count(report: &Value) -> i64 {
         rest == RADIAN_EVENT || rest.split_once(',').is_some_and(|(_, event)| event == RADIAN_EVENT)
     };
     let event = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = event
-        .as_object()
-        .into_iter()
-        .flatten()
+    let keyed = event.object_entries()
         .filter(|(key, _)| matches(key))
         .filter_map(|(_, count)| count.as_i64());
-    let pairs = event
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pairs = event.array_items()
         .filter(|entry| entry["Key"].as_str().is_some_and(matches))
         .filter_map(|entry| entry["Value"].as_i64());
     keyed.chain(pairs).max().unwrap_or(0).max(0)
@@ -261,12 +243,12 @@ pub(super) fn victory(
     zone: i64,
     index: &str,
     radian_event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !normal(current) {
         return Ok(());
     }
-    let theme = current["game"]["theme"].as_str().unwrap_or_default();
-    let stage = snapshot["stage"].as_str().unwrap_or_default();
+    let theme = current["game"]["theme"].str_or_empty();
+    let stage = snapshot["stage"].str_or_empty();
     if theme == "rogue_5" && matches!(stage, "ro5_b_4" | "ro5_b_4_b") {
         record(
             state,
@@ -294,7 +276,7 @@ pub(super) fn victory(
     }
     if node == "BATTLE_ELITE" {
         if let Some(id) = operator(theme) {
-            if run_value(state, "recruits")[id].as_i64().unwrap_or(0) > 0 {
+            if run_value(state, "recruits")[id].i64_or_zero() > 0 {
                 record(state, &["eliteWithChar", id], 1)?;
             }
         }
@@ -316,16 +298,11 @@ fn merge_counts(totals: &mut Value, current: &Value) {
     }
 }
 
-pub(crate) fn settle(
-    state: &mut PlayerState,
-    current: &Value,
-    brief: &Value,
-    won: bool,
-) -> Result<(), RuleError> {
+pub(crate) fn settle(state: &mut PlayerState, current: &Value, brief: &Value, won: bool) -> RuleResult {
     if !relevant(current) {
         return Ok(());
     }
-    let theme = current["game"]["theme"].as_str().unwrap_or_default();
+    let theme = current["game"]["theme"].str_or_empty();
     let Some(id) = operator(theme) else {
         return Ok(());
     };
@@ -333,9 +310,7 @@ pub(crate) fn settle(
         return Ok(());
     }
     let mode = current["game"]["mode"].as_str().unwrap_or("NORMAL");
-    let grade = current["game"]["modeGrade"]
-        .as_i64()
-        .unwrap_or(0)
+    let grade = current["game"]["modeGrade"].i64_or_zero()
         .to_string();
     let path = ["rlv2", "training", id];
     let mut totals = training_progress(state, id);
@@ -367,15 +342,15 @@ pub(crate) fn settle(
     }
     if won && normal(current) {
         if let Some(ending) = brief["ending"].as_str().filter(|id| !id.is_empty()) {
-            let band = brief["band"].as_str().unwrap_or_default();
+            let band = brief["band"].str_or_empty();
             let result = &mut grade["endings"][ending]["bands"][band];
             add(&mut result["count"], 1);
-            if run["recruits"][id].as_i64().unwrap_or(0) > 0 {
+            if run["recruits"][id].i64_or_zero() > 0 {
                 let character = &mut result["recruited"][id];
                 add(&mut character["count"], 1);
                 let sp_battles = ["BATTLE", "BATTLE_HARD"]
                     .into_iter()
-                    .map(|kind| run["nodes"][kind].as_i64().unwrap_or(0))
+                    .map(|kind| run["nodes"][kind].i64_or_zero())
                     .sum::<i64>();
                 let candle_chars: BTreeSet<_> = current
                     .pointer("/troop/chars")

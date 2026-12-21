@@ -23,10 +23,7 @@ impl MaterialVoucherPools {
             let Some(reward_type) = real_type(package, &item_id) else {
                 continue;
             };
-            for index in 0..relations.len() {
-                let Some(relation) = relations.table(index) else {
-                    continue;
-                };
+            for relation in relations.records() {
                 let (Some(voucher_id), Some(voucher_type)) = (
                     relation.str("VoucherId"),
                     relation.i64("VoucherItemType"),

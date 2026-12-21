@@ -1,16 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Value};
-
 use super::{entries, rows, strings, Content, Progress, Upgrade};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::random::next_u64;
-use crate::{RuleError, RuleOptionExt};
 
 const AMIYA: &str = "char_002_amiya";
 const PITY: &[&str] = &["halfidle", "normalPity"];
@@ -90,7 +86,7 @@ fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
 }
 
 fn rarity(package: &Package, id: &str) -> Option<i64> {
-    character(package, id).map(|row| row.i64("Rarity").unwrap_or(0))
+    character(package, id).map(|row| row.i64_or_zero("Rarity"))
 }
 
 type OwnedInstances = BTreeMap<String, Arc<str>>;
@@ -152,7 +148,7 @@ fn add_operator(
     package: &Package,
     id: &str,
     is_assist: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(operator) = chars.values_mut().find(|operator| operator.char_id == id) {
         operator.is_assist |= is_assist;
         return Ok(());
@@ -183,7 +179,7 @@ pub(super) fn init(
     content: &Content<'_>,
     player: &mut PlayerState,
     package: &Package,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for (id, pool) in entries(content.detail.list("GachaPoolData")) {
         progress
             .recruit
@@ -210,7 +206,7 @@ pub(super) fn init(
     super::tech::sync_assists(progress, content)
 }
 
-fn cost_for_pool(pool: Record<'_>, used: i64, count: i64) -> Result<i64, RuleError> {
+fn cost_for_pool(pool: Record<'_>, used: i64, count: i64) -> RuleResult<i64> {
     let mut tiers = rows(pool.list("ConsumeData"))
         .filter_map(|row| Some((row.i64("GachaTimes")?, row.i64("Consume")?)))
         .collect::<Vec<_>>();
@@ -228,14 +224,8 @@ fn cost_for_pool(pool: Record<'_>, used: i64, count: i64) -> Result<i64, RuleErr
     Ok(cost)
 }
 
-fn spend_balance(
-    inventory: &BTreeMap<String, i64>,
-    item: &str,
-    cost: i64,
-) -> Result<i64, RuleError> {
-    if cost < 0 {
-        return Err(RuleError::internal("次生预案道具消耗配置无效"));
-    }
+fn spend_balance(inventory: &BTreeMap<String, i64>, item: &str, cost: i64) -> RuleResult<i64> {
+    RuleError::internal_if(cost < 0, "次生预案道具消耗配置无效")?;
     let balance = *inventory.get(item).unwrap_or(&0);
     if balance < cost {
         return Err(RuleError::bad_request(format!(
@@ -245,7 +235,7 @@ fn spend_balance(
     Ok(balance - cost)
 }
 
-fn pool_item(pool: Record<'_>) -> Result<&str, RuleError> {
+fn pool_item(pool: Record<'_>) -> RuleResult<&str> {
     pool.str("ItemId").or_internal("次生预案缺少任命道具配置")
 }
 
@@ -337,7 +327,7 @@ pub(super) fn recruit_normal(
     pool_id: &str,
     count: i64,
     mut seed: u64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let pool = content.detail.dict_record("GachaPoolData", pool_id).or_bad_request("次生预案任命池不存在")?;
     let kind = PoolKind::read(pool)
         .filter(|kind| *kind != PoolKind::Direct).or_bad_request("该任命池不支持随机任命")?;
@@ -376,9 +366,7 @@ pub(super) fn recruit_normal(
         PoolKind::Pack => {
             RuleError::reject_if(used != 0, "该机动密令已使用")?;
             targets.extend(strings(pool.list("CharData")).map(|id| (id, 0)));
-            if targets.is_empty() {
-                return Err(RuleError::internal("机动密令的干员名单为空"));
-            }
+            RuleError::internal_if(targets.is_empty(), "机动密令的干员名单为空")?;
         }
         PoolKind::Direct => unreachable!(),
     }
@@ -440,7 +428,7 @@ pub(super) fn recruit_direct(
     package: &Package,
     pool_id: &str,
     char_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let pool = content.detail.dict_record("GachaPoolData", pool_id)
         .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Direct))
         .or_bad_request("次生预案特约任命池不存在")?;
@@ -506,7 +494,7 @@ fn accumulated(
     level_field: &str,
     total_field: &str,
     level: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     rows(list)
         .find(|row| row.i64(level_field) == Some(level))
         .and_then(|row| row.i64(total_field))
@@ -526,9 +514,7 @@ impl TrainingDiscount {
             return Self {
                 phase: content.constants.i64("MaxEvolvePhase"),
                 skill: content
-                    .constants
-                    .i64("NpcMaxDiscountSkillLevel")
-                    .unwrap_or(0),
+                    .constants.i64_or_zero("NpcMaxDiscountSkillLevel"),
             };
         }
         let Some(owned) = owned else {
@@ -539,31 +525,23 @@ impl TrainingDiscount {
         };
         let max_spec = std::iter::once(owned)
             .chain(
-                owned
-                    .get("tmpl")
-                    .and_then(Value::as_object)
+                owned.field_object("tmpl")
                     .into_iter()
                     .flat_map(|templates| templates.values()),
             )
-            .filter_map(|profile| profile.get("skills").and_then(Value::as_array))
+            .filter_map(|profile| profile.field_array("skills"))
             .flatten()
-            .filter_map(|skill| skill.get("specializeLevel").and_then(Value::as_i64))
+            .filter_map(|skill| skill.field_i64("specializeLevel"))
             .max()
             .unwrap_or(0)
             .clamp(0, 3);
-        let main_skill = owned
-            .get("mainSkillLvl")
-            .and_then(Value::as_i64)
+        let main_skill = owned.field_i64("mainSkillLvl")
             .unwrap_or(0);
         let minimum = content
-            .constants
-            .i64("DefaultMaxDiscountSkillLevel")
-            .unwrap_or(0);
+            .constants.i64_or_zero("DefaultMaxDiscountSkillLevel");
         Self {
             phase: Some(
-                owned
-                    .get("evolvePhase")
-                    .and_then(Value::as_i64)
+                owned.field_i64("evolvePhase")
                     .unwrap_or(0),
             ),
             skill: (main_skill.saturating_add(max_spec)).max(minimum),
@@ -571,7 +549,7 @@ impl TrainingDiscount {
     }
 }
 
-fn discounted_cost(content: &Content<'_>, full: i64, eligible: i64) -> Result<i64, RuleError> {
+fn discounted_cost(content: &Content<'_>, full: i64, eligible: i64) -> RuleResult<i64> {
     if eligible <= 0 {
         return Ok(full);
     }
@@ -590,7 +568,7 @@ fn level_cost(
     operator: &Operator,
     dest: i64,
     discount: &TrainingDiscount,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let phase = content.detail.dict_record("CharRankData", &phase_key(operator.evolve_phase))
         .or_internal("次生预案缺少等级培训表")?;
     let list = phase.list("ExpData");
@@ -620,7 +598,7 @@ fn skill_cost(
     rank: i64,
     dest: i64,
     discount: &TrainingDiscount,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let tier = content.detail.dict_record("CharSkillRankData", &tier(rank))
         .or_internal("次生预案缺少技能培训表")?;
     let list = tier.list("SkillRankData");
@@ -658,7 +636,7 @@ fn evolve(
     operator: &mut Operator,
     dest: i64,
     discount: &TrainingDiscount,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if operator.evolve_phase.checked_add(1) != Some(dest)
         || rank_cap(content, rank, dest).is_none()
         || operator.level != cap.level
@@ -709,7 +687,7 @@ pub(super) fn upgrade(
     char_id: &str,
     dest: i64,
     kind: Upgrade,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let owned = owned(player);
     let (key, mut operator) = progress
         .troop
@@ -720,7 +698,7 @@ pub(super) fn upgrade(
         }).map(|(key, operator)| (key.clone(), operator.clone())).or_bad_request("干员尚未加入战备")?;
     let character =
         character(package, char_id).or_internal("次生预案缺少干员配置")?;
-    let rank = character.i64("Rarity").unwrap_or(0);
+    let rank = character.i64_or_zero("Rarity");
     let cap = rank_cap(content, rank, operator.evolve_phase).or_internal("次生预案缺少干员培训上限配置")?;
     let profile = owned.get(char_id).and_then(|inst| player.get(&["troop", "chars", inst]));
     let discount = TrainingDiscount::for_operator(
@@ -808,7 +786,7 @@ pub(super) fn set_assist(
     package: &Package,
     index: i64,
     assist_friend: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let slots = super::tech::assist_slots(&progress.tech, content)?;
     let index = usize::try_from(index)
         .ok().filter(|index| *index < slots).or_bad_request("次生预案助战槽位尚未解锁")?;

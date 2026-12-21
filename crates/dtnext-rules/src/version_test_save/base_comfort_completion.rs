@@ -1,16 +1,12 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::{construction::{room_type_flag, BUILDING_TABLE}, diy, load_furniture_index, RuleError};
 
 const ROOMS: usize = 4;
 const FURNITURE_TYPE: &str = "enum__Torappu_BuildingData_FurnitureType";
 
 // 只采用完整的 QuickSetup 布局，预设是摆放位置和朝向的依据。
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let missing = |what| RuleError::internal(format!("Maxed dormitory template: {what}"));
     let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
         .ok_or_else(|| missing("missing building content"))?;
@@ -31,7 +27,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     let mut draft=state.fork();
     let slots = draft.get(&["building","roomSlots"]).ok_or_else(|| missing("missing completed slots"))?;
     let mut dorms = Vec::new();
-    for (slot, room) in slots.as_object().into_iter().flatten() {
+    for (slot, room) in slots.object_entries() {
         if room["roomId"]!="DORMITORY" { continue; }
         if room["state"]!=2 { return Err(missing("unbuilt dormitory")); }
         let phase=room["level"].as_i64().and_then(|v|usize::try_from(v-1).ok())
@@ -94,7 +90,7 @@ fn native_layout(
         let def=defs.get(id)?;
         if def.i64("EnableRoomType").is_some_and(|mask|mask>0 && mask&room_type==0) { return None; }
         *counts.entry(id.to_owned()).or_default()+=1;
-        let kind=package.enum_name(FURNITURE_TYPE,def.i64("Type").unwrap_or(0))?;
+        let kind=package.enum_name(FURNITURE_TYPE,def.i64_or_zero("Type"))?;
         match kind {
             "WALLPAPER" if wall.is_none() => wall=Some(id),
             "FLOOR" if floor.is_none() => floor=Some(id),

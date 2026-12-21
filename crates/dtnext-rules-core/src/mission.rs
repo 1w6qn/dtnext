@@ -1,15 +1,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use crate::prelude::*;
 use crate::activity::stage_cleared;
 use crate::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
 use crate::reward::{GrantedItem, RewardBundle, ITEM_TYPE_ENUM};
-use crate::{str_list, RuleError};
+use crate::str_list;
 
 pub mod act3d0_daily;
 pub mod collection;
@@ -59,17 +55,13 @@ pub fn state_path<'a>(bucket: &'a str, mission_id: &'a str) -> [&'a str; 4] {
 
 pub fn state_of(state: &mut PlayerState, bucket: &str, mission_id: &str) -> i64 {
     let path = state_path(bucket, mission_id);
-    state
-        .get_i64(&[path[0], path[1], path[2], path[3], "state"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&[path[0], path[1], path[2], path[3], "state"])
 }
 
 pub use crate::activity::stage_state;
 
 pub fn stage_complete_times(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "completeTimes"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["dungeon", "stages", stage_id, "completeTimes"])
 }
 
 /// 独立累计值优先于关卡存档。演习、突袭等无法区分场次的目标保留原进度。
@@ -114,9 +106,7 @@ pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
 
 // 旧日常组没有前置。解锁判定不需要展开整组的成员和奖励。
 pub fn group_dependency<'a>(pkg: &'a Package, group: &str) -> Option<&'a str> {
-    pkg.record(MISSION_TABLE, "MissionGroups", group)?
-        .str("PreMissionGroup")
-        .filter(|id| !id.is_empty())
+    pkg.record(MISSION_TABLE, "MissionGroups", group)?.nonempty_str("PreMissionGroup")
 }
 
 pub fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
@@ -181,8 +171,8 @@ pub fn progress_entries(
     };
     entries.into_iter().map(|entry| {
         (
-            entry.get("target").and_then(Value::as_i64).unwrap_or(0),
-            entry.get("value").and_then(Value::as_i64).unwrap_or(0),
+            entry.field_i64("target").unwrap_or(0),
+            entry.field_i64("value").unwrap_or(0),
         )
     })
 }
@@ -239,7 +229,7 @@ pub fn set_node(
     node_state: i64,
     target: i64,
     value: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let target = MissionTarget::new(meta, target.max(1));
     write_mission_node(
         state, &meta.ty, &meta.id, node_state, target.display, value.clamp(0, target.required()),
@@ -252,7 +242,7 @@ pub fn write_node(
     node_state: i64,
     target: i64,
     value: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let target = MissionTarget::new(meta, target);
     let value = target.team_requirement.map_or(value, |cap| value.clamp(0, cap));
     write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
@@ -286,7 +276,7 @@ pub fn write_mission_node(
     node_state: i64,
     target: i64,
     value: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let node = mission_node(node_state, target, value);
     let path = state_path(bucket, mission_id);
     let current = state.get(&path);
@@ -302,7 +292,7 @@ pub fn add_progress(
     pkg: &Package,
     template: MissionTemplate,
     delta: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if delta <= 0 {
         return Ok(0);
     }
@@ -315,7 +305,7 @@ fn add_progress_where(
     template: MissionTemplate,
     delta: i64,
     accept: &dyn Fn(&MissionDef) -> bool,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if delta <= 0 {
         return Ok(0);
     }
@@ -524,7 +514,7 @@ impl MissionIndex {
 }
 
 pub fn last_refresh_ts(state: &mut PlayerState) -> i64 {
-    state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
+    state.get_i64_or_zero(&LAST_REFRESH_PATH)
 }
 
 pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
@@ -542,7 +532,7 @@ pub struct PeriodReset {
 }
 
 /// 换日先清理独立计数和已结束的限定日常。上层完成任务播种与兑换档位重建后才更新刷新锚。
-pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> Result<Option<PeriodReset>, RuleError> {
+pub fn begin_period_reset(state: &mut PlayerState, now: i64) -> RuleResult<Option<PeriodReset>> {
     let last = last_refresh_ts(state);
     if !refresh_due(last, now) {
         return Ok(None);
@@ -597,10 +587,7 @@ pub fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<Mission
 pub fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let groups = root.list("MissionGroup")?;
-    for index in 0..groups.len() {
-        let Some(group) = groups.table(index) else {
-            continue;
-        };
+    for group in groups.records() {
         if group.str("Id") != Some(group_id) {
             continue;
         }
@@ -661,10 +648,7 @@ pub fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, e
         return 0;
     }
     // 战报缺少自定义击杀事件时，按同一敌人的有效死亡数回算。
-    enemies
-        .as_array()
-        .into_iter()
-        .flatten()
+    enemies.array_items()
         .filter_map(|entry| {
             let key = entry.get("Key")?;
             if key["enemyId"].as_str() != Some(unit)
@@ -679,7 +663,7 @@ pub fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, e
         .fold(0, i64::saturating_add)
 }
 
-pub fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub fn ensure_group_marker(state: &mut PlayerState, id: &str) -> RuleResult {
     let path = ["mission", "missionGroups", id];
     if !state.contains(&path) {
         state.set_i64(&path, 0)?;
@@ -694,7 +678,7 @@ pub fn advance_auto_activity_mission(
     meta: &MissionDef,
     target: i64,
     delta: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !group_unlocked(state, group)
         || !conditions_met(state, pkg, meta)
@@ -717,7 +701,7 @@ pub fn complete_rewardless_activity_group(
     state: &mut PlayerState,
     group_id: &str,
     group: &GroupDef,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if group.rewards.is_empty()
         && !group.mission_ids.is_empty()
         && group

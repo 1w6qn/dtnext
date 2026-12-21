@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 pub(crate) const TERMINAL_ZONE: &str = "zone_portal_end_3";
@@ -7,7 +7,7 @@ const FAIL_ENDING: &str = "ro4_fail_ending_1";
 const DESTINATION: &[&str] = &["rlv2", "run", "sarkaz", "rescueDestination"];
 const TERMINAL_DEFEAT: &[&str] = &["rlv2", "run", "sarkaz", "terminalDefeat"];
 
-pub(in crate::rlv2) fn mark_terminal_defeat(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn mark_terminal_defeat(state: &mut PlayerState) -> RuleResult {
     crate::ext::ext_set_i64(state, TERMINAL_DEFEAT, 1)?;
     Ok(())
 }
@@ -80,7 +80,7 @@ pub(in crate::rlv2) fn protection(
             let slot_order = slot
                 .strip_prefix("r_")
                 .and_then(|value| value.parse::<u64>().ok());
-            let time = relic["ts"].as_i64().unwrap_or(0);
+            let time = relic["ts"].i64_or_zero();
             Some((
                 (time, slot_order.unwrap_or(u64::MAX), slot.as_str()),
                 Protection {
@@ -101,10 +101,10 @@ impl Protection {
         player: &mut Value,
         zone: i64,
         node: &str,
-    ) -> Result<i64, RuleError> {
+    ) -> RuleResult<i64> {
         let hp = &mut player["property"]["hp"];
-        let before = hp["current"].as_i64().unwrap_or(0);
-        let max = hp["max"].as_i64().unwrap_or(0);
+        let before = hp["current"].i64_or_zero();
+        let max = hp["max"].i64_or_zero();
         let recovered = self.hp.min(max.saturating_sub(before));
         if recovered <= 0 {
             return Ok(0);
@@ -134,7 +134,7 @@ pub(in crate::rlv2) fn enter_after_node(
     zone: i64,
     node: &str,
     now: i64,
-) -> Result<Option<Vec<Value>>, RuleError> {
+) -> RuleResult<Option<Vec<Value>>> {
     let Some(destination) = crate::ext::ext_get(state, DESTINATION) else {
         return Ok(None);
     };

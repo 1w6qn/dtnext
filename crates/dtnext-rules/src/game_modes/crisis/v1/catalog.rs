@@ -92,7 +92,7 @@ pub(super) struct Reward {
 }
 
 pub(super) fn groups<'a>(season: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    season[key].as_array().into_iter().flatten()
+    season[key].array_items()
 }
 
 pub(super) fn permanent(season: &Value) -> Option<&Value> {
@@ -130,10 +130,7 @@ pub(super) fn stage<'a>(
 }
 
 pub(super) fn point_entries(group: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    group["stagePointLevelInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    group["stagePointLevelInfo"].object_entries()
         .map(|(key, value)| (key.as_str(), value))
 }
 
@@ -348,7 +345,7 @@ impl Rules {
         Self::validate_runes(
             data,
             id,
-            runes.iter().map(|v| v.as_str().unwrap_or_default()),
+            runes.iter().map(|v| v.str_or_empty()),
         )
     }
 
@@ -410,7 +407,7 @@ impl Rules {
             Self::validate_runes(
                 data,
                 id,
-                required.iter().map(|v| v.as_str().unwrap_or_default()),
+                required.iter().map(|v| v.str_or_empty()),
             )?;
             validate_reward(task)?;
         }

@@ -4,19 +4,14 @@ mod v2;
 pub use v2::{buy_v2, refresh_v2_progress};
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_state::PlayerState;
 use serde::de::{MapAccess, Visitor};
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use super::{CrisisEmptyOutcome, CrisisTables};
 use crate::grant::grant_rewards;
-use crate::{RuleError, RuleOptionExt};
 
 const CATALOG: &str = include_str!("../../../../../data/crisis-shop/prts-catalog.json");
 const CLIENT_MAX: i64 = i32::MAX as i64;
@@ -163,7 +158,7 @@ where
 }
 
 impl Catalog {
-    pub fn load() -> Result<Self, RuleError> {
+    pub fn load() -> RuleResult<Self> {
         let document: Document = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
         if document.version != 1
             || document.sources.is_empty()
@@ -297,7 +292,7 @@ impl Good {
                 == previous.good_type.as_deref().unwrap_or("NORMAL")
     }
 
-    fn validate(&self, v2: bool, permanent: bool) -> Result<(), RuleError> {
+    fn validate(&self, v2: bool, permanent: bool) -> RuleResult {
         if !valid_text(&self.good_id)
             || !valid_text(&self.display_name)
             || !valid_text(&self.item.id)
@@ -434,11 +429,9 @@ fn partition(v2: bool) -> &'static str {
     }
 }
 
-fn read_shop(state: &mut PlayerState, v2: bool) -> Result<Value, RuleError> {
+fn read_shop(state: &mut PlayerState, v2: bool) -> RuleResult<Value> {
     let root = state.get(&[partition(v2)]);
-    if root.as_ref().is_some_and(|value| !value.is_object()) {
-        return Err(RuleError::internal("危机合约存档分区无效"));
-    }
+    RuleError::internal_if(root.as_ref().is_some_and(|value| !value.is_object()), "危机合约存档分区无效")?;
     let shop = root.as_ref().and_then(|root| root.get("shop"));
     let shop = match shop {
         None => json!({"coin": 0, "info": [], "progressInfo": {}}),
@@ -450,7 +443,7 @@ fn read_shop(state: &mut PlayerState, v2: bool) -> Result<Value, RuleError> {
     Ok(shop)
 }
 
-fn balance(value: Option<&Value>) -> Result<i64, RuleError> {
+fn balance(value: Option<&Value>) -> RuleResult<i64> {
     match value {
         None => Ok(0),
         Some(value) => value
@@ -459,7 +452,7 @@ fn balance(value: Option<&Value>) -> Result<i64, RuleError> {
 }
 
 /// 不迁移未知 id，也不合并既有重复条目以掩盖损坏的购买记录。
-fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
+fn purchase_counts(shop: &Value) -> RuleResult<BTreeMap<String, i64>> {
     let mut counts = BTreeMap::new();
     let Some(info) = shop.get("info") else {
         return Ok(counts);
@@ -467,14 +460,10 @@ fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
     let info = info.as_array().or_internal("危机合约购买记录无效")?;
     for entry in info {
         let id = entry
-            .get("id")
-            .and_then(Value::as_str).filter(|id| valid_text(id)).or_internal("危机合约购买记录 id 无效")?;
+            .field_str("id").filter(|id| valid_text(id)).or_internal("危机合约购买记录 id 无效")?;
         let count = entry
-            .get("count")
-            .and_then(Value::as_i64).filter(|count| *count >= 0).or_internal("危机合约购买记录数量无效")?;
-        if counts.insert(id.to_string(), count).is_some() {
-            return Err(RuleError::internal("危机合约购买记录 id 重复"));
-        }
+            .field_i64("count").filter(|count| *count >= 0).or_internal("危机合约购买记录数量无效")?;
+        RuleError::internal_if(counts.insert(id.to_string(), count).is_some(), "危机合约购买记录 id 重复")?;
     }
     Ok(counts)
 }
@@ -485,7 +474,7 @@ pub fn list(
     tables: &CrisisTables,
     now: i64,
     v2: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if !v2 {
         super::v1::check_entry(state)?;
     }
@@ -561,7 +550,7 @@ struct PurchaseLedger {
 }
 
 impl PurchaseLedger {
-    fn load(state: &mut PlayerState, v2: bool, shop: &Value) -> Result<Self, RuleError> {
+    fn load(state: &mut PlayerState, v2: bool, shop: &Value) -> RuleResult<Self> {
         Ok(Self {
             own: purchase_counts(shop)?,
             other: purchase_counts(&read_shop(state, !v2)?)?,
@@ -591,7 +580,7 @@ fn check_capacity(
     state: &mut PlayerState,
     reward: &RewardBundle,
     unique_furniture: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
         vec!["status", field]
     } else if reward.item_type == "FURN" {
@@ -628,7 +617,7 @@ pub fn buy(
     good_id: &str,
     count: i64,
     perm: Option<i64>,
-) -> Result<CrisisEmptyOutcome, RuleError> {
+) -> RuleResult<CrisisEmptyOutcome> {
     if !v2 {
         super::v1::check_entry(state)?;
     }
@@ -711,7 +700,7 @@ pub fn buy(
     let info = shop["info"].as_array_mut().or_internal("危机合约购买记录无效")?;
     if let Some(entry) = info
         .iter_mut()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(good.good_id.as_str()))
+        .find(|entry| entry.field_str("id") == Some(good.good_id.as_str()))
     {
         entry["count"] = json!(purchased);
     } else {

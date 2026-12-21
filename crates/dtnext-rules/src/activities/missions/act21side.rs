@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act21side::economy::{ORIGINAL_COIN, RERUN_COIN};
 
@@ -14,11 +15,7 @@ pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, "main_01-10")
 }
 
-pub fn refresh_siracusano(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_siracusano(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(edition) = crate::act21side::edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -36,9 +33,7 @@ pub fn refresh_siracusano(
 }
 
 fn combat_count(rows: &Value, id_field: &str, id: &str, counter: &str) -> i64 {
-    rows.as_array()
-        .into_iter()
-        .flatten()
+    rows.array_items()
         .filter_map(|row| {
             let key = row.get("Key")?;
             (key.get(id_field)?.as_str()? == id && key.get("counterType")?.as_str()? == counter)
@@ -79,9 +74,7 @@ fn deployed_owned_char(
         return 0;
     }
     let own = battle
-        .squad
-        .get("slots")
-        .and_then(Value::as_array)
+        .squad.field_array("slots")
         .into_iter()
         .flatten()
         .filter_map(|slot| slot.get("charInstId")?.as_i64().filter(|id| *id > 0))
@@ -155,7 +148,7 @@ pub(crate) fn record_siracusano_battle(
     pkg: &Package,
     started_at: i64,
     battle: &SiracusanoBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(edition) = crate::act21side::edition_at(pkg, started_at, false) else {
         return Ok(());
     };
@@ -185,10 +178,8 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    if meta.rewards.is_empty() {
-        return Err(RuleError::internal("宴会菜单缺少奖励定义"));
-    }
+) -> RuleResult<Vec<RewardBundle>> {
+    RuleError::internal_if(meta.rewards.is_empty(), "宴会菜单缺少奖励定义")?;
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
         if matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN) {

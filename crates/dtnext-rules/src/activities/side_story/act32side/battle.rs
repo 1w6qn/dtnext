@@ -1,11 +1,7 @@
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
 use crate::activities::shared::sidestory;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::RuleError;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
@@ -17,11 +13,7 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
     })
 }
 
-pub(super) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !playing(package, now) || !unlocked(state) {
         return Ok(());
     }
@@ -104,7 +96,7 @@ pub(crate) fn record_campaign(
     stage: &str,
     started_at: i64,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !stage_open(package, stage, started_at) {
         return Ok(());
     }
@@ -119,7 +111,7 @@ pub(crate) fn record_campaign(
         return Ok(());
     }
     let path = ["activity", TYPE, ID, "campaignCnt"];
-    if kills > state.get_i64(&path).unwrap_or_default() {
+    if kills > state.get_i64_or_zero(&path) {
         state.set_i64(&path, kills)?;
     }
     Ok(())
@@ -131,10 +123,10 @@ pub(crate) fn record_clear(
     stage: &str,
     started_at: i64,
     rank: i64,
-) -> Result<Vec<TrapUnlock>, RuleError> {
+) -> RuleResult<Vec<TrapUnlock>> {
     if !stage_open(package, stage, started_at) {
         return Ok(Vec::new());
     }
-    crate::activities::missions::record_act32side_battle(state, package, started_at, stage, rank)?;
+    crate::activities::missions::stage_records::record_clear(state, package, started_at, stage, rank)?;
     super::refresh_traps(state, package, started_at)
 }

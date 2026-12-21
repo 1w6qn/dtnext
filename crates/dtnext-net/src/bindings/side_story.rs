@@ -1,6 +1,6 @@
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{
-    self, Act25SideCommand, Act27SideCommand, Act29SideCommand, Act35SideCommand, Act42SideCommand,
+    Act25SideCommand, Act27SideCommand, Act29SideCommand, Act35SideCommand, Act42SideCommand,
     Act44SideCommand, Act45SideAction, Act54SideCommand,
 };
 
@@ -16,9 +16,13 @@ macro_rules! side_story_bindings {
         $(pub(crate) mod $module {
             use super::*;
 
-            $(pub(crate) async fn $action(ctx: PostContext<'_>, $req: request::$parser) -> PlayerResponse {
-                ctx.player().execute(side_story::$family { $id: $req.$wire_id, $op: $command }).await
-            })+
+            use dtnext_shard::player_ops::side_story::$family;
+
+            crate::bindings::scoped_commands! {
+                $family($req) { $id: $req.$wire_id, $op } {
+                    $($action: $parser => $command;)+
+                }
+            }
         })+
     };
 }

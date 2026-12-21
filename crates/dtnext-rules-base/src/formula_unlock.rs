@@ -37,8 +37,8 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
             let Some(flag) = room_type_flag(&room_id) else {
                 continue;
             };
-            let raw_level = state.get_i64(&["building", "roomSlots", &slot_id, "level"]).unwrap_or_default();
-            let status = state.get_i64(&["building", "roomSlots", &slot_id, "state"]).unwrap_or_default();
+            let raw_level = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "level"]);
+            let status = state.get_i64_or_zero(&["building", "roomSlots", &slot_id, "state"]);
             let level = crate::construction::completed_slot_level(status, raw_level);
             if level == 0 {
                 continue;
@@ -93,9 +93,7 @@ pub fn requirements_satisfied_with(
         }
     }
     for req in stages {
-        let stars = state
-            .get_i64(&["dungeon", "stages", &req.stage_id, "state"])
-            .unwrap_or(0);
+        let stars = state.get_i64_or_zero(&["dungeon", "stages", &req.stage_id, "state"]);
         if stars < req.rank {
             return false;
         }

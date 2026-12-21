@@ -1,12 +1,9 @@
-use dtnext_state::PlayerState;
-use serde_json::json;
-
+use crate::prelude::*;
 use crate::reward::RewardBundle;
-use crate::RuleError;
 
 pub const PARTITION: &str = "TYPE_ACT4D0";
 
-pub fn init(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub fn init(state: &mut PlayerState, id: &str) -> RuleResult {
     let root = ["activity", PARTITION, id];
     if !state.get(&root).is_some_and(|entry| entry.is_object()) {
         state.set_value(
@@ -31,9 +28,7 @@ pub fn init(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
 }
 
 pub fn point_total(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&["activity", PARTITION, id, "milestone", "point"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["activity", PARTITION, id, "milestone", "point"])
 }
 
 pub fn currency_activity(item_id: &str) -> Option<&'static str> {
@@ -45,10 +40,7 @@ pub fn currency_activity(item_id: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(super) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let Some(id) = currency_activity(&reward.id) else {
         return Ok(false);
     };

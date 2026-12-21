@@ -5,9 +5,8 @@ use super::{
     set_node, stage_progress, stage_cleared, state_of, target_of, GroupDef, MissionDef, MISSION_STATE_ACTIVE,
     MISSION_STATE_CLAIMED,
 };
-use crate::{act38side, act46side, RuleError};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
+use crate::{act38side, act46side};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageMissionActivity {
@@ -40,7 +39,7 @@ impl StageMissionActivity {
         }
     }
 
-    pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    pub(crate) fn refresh(self, state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
         let Some(edition) = self.open_edition(state, pkg, now, true) else {
             return Ok(());
         };
@@ -62,7 +61,7 @@ impl StageMissionActivity {
         started_at: i64,
         stage: &str,
         rank: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let belongs = match self {
             Self::Firework => act38side::stage_belongs(stage),
             Self::Rebuild => act46side::stage_belongs(stage),
@@ -119,7 +118,7 @@ pub(crate) fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !active(state, pkg, meta) {
         return Ok(false);
     }

@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 pub fn active_recruit_ticket(
@@ -6,7 +5,7 @@ pub fn active_recruit_ticket(
     pkg: &Package,
     now: i64,
     id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     change_ticket(state, |state, current| {
         activate_and_save(state, pkg, now, id, current)
     })
@@ -18,7 +17,7 @@ pub(super) fn activate_and_save(
     now: i64,
     id: &str,
     current: &mut Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !activate_recruit_ticket_in_current(state, pkg, now, id, current)? {
         return Ok(false);
     }
@@ -40,7 +39,7 @@ pub(super) fn activate_recruit_ticket_in_current(
     now: i64,
     id: &str,
     current: &mut Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let theme = ticket_theme(current)?.to_owned();
     let detail = common::theme_detail(pkg, &theme)?;
     let Some(ticket) = current["inventory"]["recruit"].get(id) else {
@@ -125,7 +124,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             } else if temporary {
                 return Err(RuleError::bad_request("没有符合条件的临时干员"));
             }
-        } else if info.i64("ExtraEliteNum").unwrap_or(0) == 0 {
+        } else if info.i64_or_zero("ExtraEliteNum") == 0 {
             let mut candidates = if !initial && theme == "rogue_3" {
                 crate::rlv2::sami_totem::temporary_recruit_rarities(pkg, current)
             } else {
@@ -151,7 +150,7 @@ pub(super) fn activate_recruit_ticket_in_current(
                 temporary_chars.push(candidate.clone());
             }
         }
-        let elite_count = info.i64("ExtraEliteNum").unwrap_or(0).max(0) as usize;
+        let elite_count = info.i64_or_zero("ExtraEliteNum").max(0) as usize;
         if elite_count > 0 {
             let pool = temporary_pool(pkg, current, &professions, None);
             for char_id in pick_n(seed(run_seed, &theme, &format!("elite|{id}")), &pool, elite_count) {
@@ -168,7 +167,7 @@ pub(super) fn activate_recruit_ticket_in_current(
             .and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
         // 助战和临时招募使用本次探索的养成数据，即使本人持有同名干员。
-        for (inst, member) in current["troop"]["chars"].as_object().into_iter().flatten() {
+        for (inst, member) in current["troop"]["chars"].object_entries() {
             let Some(char_id) = member["charId"].as_str() else { continue };
             if !matches!(member["type"].as_str(), Some("ASSIST" | "FREE" | "THIRD" | "THIRD_LOW")) {
                 continue;
@@ -196,7 +195,7 @@ pub(super) fn activate_recruit_ticket_in_current(
         entries.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let revision = crate::rlv2::recruit_effects::hope_pricing_revision(state);
         for (_, _, source) in entries {
-            let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
+            let Some(char_id) = source.field_str("charId") else {
                 continue;
             };
             if temporary_chars.iter().any(|(id, _, _)| id == char_id) {
@@ -413,7 +412,7 @@ pub fn repair_pending_reward_tickets(
     state: &PlayerState,
     pkg: &Package,
     current: &mut Value,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let tickets = common::pending_slice(&current["player"])
         .iter()
         .filter_map(pending_ticket_index)

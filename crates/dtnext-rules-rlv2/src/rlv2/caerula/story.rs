@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_2";
@@ -72,22 +72,16 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
 pub(in crate::rlv2) fn choice_available(current: &Value, player: &Value, choice: &str) -> Option<bool> {
     match choice {
         "choice_ro2_bossa1_1" => {
-            let available = player["property"]["population"]["max"]
-                .as_i64()
-                .unwrap_or(0)
+            let available = player["property"]["population"]["max"].i64_or_zero()
                 .saturating_sub(
-                    player["property"]["population"]["cost"]
-                        .as_i64()
-                        .unwrap_or(0),
+                    player["property"]["population"]["cost"].i64_or_zero(),
                 );
             return Some(available >= 2);
         }
         "choice_ro2_bossb2_6" => return Some(true),
         "choice_ro2_teleport_1" => {
             return Some(
-                current["inventory"]["consumable"]["rogue_2_key"]
-                    .as_i64()
-                    .unwrap_or(0)
+                current["inventory"]["consumable"]["rogue_2_key"].i64_or_zero()
                     > 0,
             );
         }
@@ -159,19 +153,13 @@ pub(in crate::rlv2) fn record_has_clear(record: &Value, ending: &str) -> bool {
     record["endingCnt"]["NORMAL"][ending]
         .as_i64()
         .is_some_and(|count| count > 0)
-        || record["history"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        || record["history"].array_items()
             .any(|entry| {
                 entry["mode"].as_str() == Some("NORMAL")
                     && entry["result"].as_i64() == Some(1)
                     && entry["ending"].as_str() == Some(ending)
             })
-        || record["bandCnt"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        || record["bandCnt"].object_entries()
             .any(|(band, rows)| {
                 rows[ending].as_i64().is_some_and(|count| count > 0)
                     && record["bandGrade"][band][ending]
@@ -186,7 +174,7 @@ pub(in crate::rlv2) fn prepare_floor(
     current: &Value,
     generated: &mut Value,
     zone: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone_key = zone.to_string();
     let opening = zone == 3 && eligible_clear(state, ENDINGS[1]);
     let scenes: Vec<(&str, i64)> = match zone {
@@ -237,9 +225,7 @@ pub(in crate::rlv2) fn prepare_floor(
         )?;
     }
     if let Some(stage) = boss_stage(current, zone) {
-        if detail.dict_record("Stages", stage).is_none() {
-            return Err(RuleError::internal("水月与深蓝之树结局关卡缺失"));
-        }
+        RuleError::internal_if(detail.dict_record("Stages", stage).is_none(), "水月与深蓝之树结局关卡缺失")?;
         for node in nodes
             .values_mut()
             .filter(|node| node["type"].as_i64() == Some(4))
@@ -255,7 +241,7 @@ pub(in crate::rlv2) fn take_scene(
     current: &Value,
     zone: &str,
     node: &str,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let path = ["rlv2", "run", "caerulaStory", zone, node];
     let Some(scene) = crate::ext::ext_get(state, &path) else {
         return Ok(None);
@@ -327,10 +313,7 @@ pub(in crate::rlv2) fn relic_ending_preview(current: &Value, player: &mut Value,
 }
 
 pub(in crate::rlv2) fn knight_lost(report: &Value) -> bool {
-    report["battleData"]["stats"]["charStats"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    report["battleData"]["stats"]["charStats"].array_items()
         .any(|row| {
             row["Key"]["charId"].as_str() == Some("trap_079_allydonq")
                 && (row["Key"]["counterType"].as_str() == Some("DEAD")
@@ -346,7 +329,7 @@ pub(in crate::rlv2) fn after_battle(
     zone: i64,
     outcome: &BattleOutcome,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(Vec::new());
     };
@@ -402,7 +385,7 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
             let Some(id) = row["Key"]["charId"].as_str() else {
                 continue;
             };
-            let count = row["Value"].as_i64().unwrap_or(0).max(0);
+            let count = row["Value"].i64_or_zero().max(0);
             let kind = &row["Key"]["counterType"];
             let died = kind == "DEAD" || kind == 1;
             if died && id == "trap_027_stone" {
@@ -417,7 +400,7 @@ pub(in crate::rlv2) fn endbook_battle_facts(report: &Value) -> u8 {
     if let Some(enemies) = stats["enemyStats"].as_array() {
         let mut unit_arrived = false;
         for row in enemies {
-            if row["Value"].as_i64().unwrap_or(0) <= 0 {
+            if row["Value"].i64_or_zero() <= 0 {
                 continue;
             }
             let kind = &row["Key"]["counterType"];
@@ -436,7 +419,7 @@ pub(in crate::rlv2) fn record_endbook_battle(
     stage: &str,
     ending: &str,
     facts: u8,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let required = match (stage, ending) {
         ("ro2_b_4", "ro2_ending_1") => NO_LEVITATION_BREAK,
         ("ro2_b_5", "ro2_ending_2") => RUBBLE_LEFT,
@@ -456,14 +439,12 @@ pub(crate) fn record_clear(
     outer: &mut Value,
     brief: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let ending = brief["ending"]
         .as_str().filter(|id| ENDINGS.contains(id)).or_internal("水月与深蓝之树结算缺少有效结局")?;
-    if detail.dict_record("Endings", ending).is_none() {
-        return Err(RuleError::internal("水月与深蓝之树结局不在内容包中"));
-    }
-    let mode = brief["mode"].as_str().unwrap_or_default();
-    let grade = brief["modeGrade"].as_i64().unwrap_or(0);
+    RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "水月与深蓝之树结局不在内容包中")?;
+    let mode = brief["mode"].str_or_empty();
+    let grade = brief["modeGrade"].i64_or_zero();
     let count = &mut outer["record"]["endingCnt"][mode][ending];
     *count = json!(count.as_i64().unwrap_or(0).saturating_add(1));
     if mode == "NORMAL" {
@@ -491,14 +472,11 @@ pub(crate) fn record_clear(
     else {
         return Ok(());
     };
-    if let Some(cg) = book.str("CgId").filter(|id| !id.is_empty()) {
+    if let Some(cg) = book.nonempty_str("CgId") {
         let row = &mut outer["collect"]["pic"][cg];
         *row = json!(row.as_i64().unwrap_or(0).max(1));
     }
-    let clears = outer["record"]["endingCnt"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let clears = outer["record"]["endingCnt"].object_entries()
         .filter_map(|(_, counts)| counts[ending].as_i64())
         .fold(0_i64, i64::saturating_add);
     let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
@@ -524,9 +502,7 @@ pub(crate) fn record_clear(
             if !enrolled {
                 continue;
             }
-            if outer["collect"]["endBook"][id]["state"]
-                .as_i64()
-                .unwrap_or(0)
+            if outer["collect"]["endBook"][id]["state"].i64_or_zero()
                 >= 1
             {
                 continue;

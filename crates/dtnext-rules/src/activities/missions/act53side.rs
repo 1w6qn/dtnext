@@ -1,5 +1,5 @@
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeSet;
-
 use super::*;
 use crate::arkodc::{entered, rewarding, ACTIVITY_ID};
 
@@ -15,7 +15,7 @@ pub(crate) fn refresh(
     now: i64,
     activity_id: &str,
     topic_id: &str,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if activity_id != ACTIVITY_ID || !claim_open(state, pkg, now) {
         return Ok(0);
     }
@@ -41,7 +41,7 @@ pub(crate) fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -88,9 +88,7 @@ fn reward_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i
     let collected = wanted
         .into_iter()
         .filter(|id| {
-            state
-                .get_i64(&["arkodc", "topics", topic, "rewards", id])
-                .unwrap_or_default()
+            state.get_i64_or_zero(&["arkodc", "topics", topic, "rewards", id])
                 > 0
         })
         .count() as i64;

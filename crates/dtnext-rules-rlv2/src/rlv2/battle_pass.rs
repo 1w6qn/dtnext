@@ -1,6 +1,6 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
+use dtnext_rules_core::reward::item_type_name;
 
 fn milestones<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
     detail.records("Milestones")
@@ -45,7 +45,7 @@ fn deliver<'a>(
     theme: &str,
     mut bp: Value,
     rows: impl IntoIterator<Item = Record<'a>>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut rewards = Vec::new();
     let mut changed = false;
     let mut claimed = bp["reward"].as_object().cloned().unwrap_or_default();
@@ -57,16 +57,14 @@ fn deliver<'a>(
         {
             continue;
         }
-        let count = row.i64("ItemCount").unwrap_or(0);
+        let count = row.i64_or_zero("ItemCount");
         if count > 0 {
             let item = row
                 .str("ItemID")
                 .or_else(|| row.str("ItemId"))
                 .filter(|id| !id.is_empty()).or_internal("里程碑缺少奖励物品")?;
-            let kind = item_type_name(pkg, row.i64("ItemType").unwrap_or(0));
-            if kind == "NONE" {
-                return Err(RuleError::internal("里程碑奖励类型无效"));
-            }
+            let kind = item_type_name(pkg, row.i64_or_zero("ItemType"));
+            RuleError::internal_if(kind == "NONE", "里程碑奖励类型无效")?;
             rewards.push(RewardBundle::new(item, count, kind));
         }
         claimed.insert(id.to_owned(), json!(1));
@@ -86,7 +84,7 @@ pub fn claim_samples(
     now: i64,
     theme: &str,
     rewards: &[String],
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Ok(Vec::new());
     };
@@ -96,9 +94,7 @@ pub fn claim_samples(
     else {
         return Ok(Vec::new());
     };
-    let eligible = bp["point"]
-        .as_i64()
-        .unwrap_or(0)
+    let eligible = bp["point"].i64_or_zero()
         .min(sample_cap(pkg, theme, now).unwrap_or(0));
     let rows: std::collections::BTreeMap<_, _> = milestones(&detail)
         .filter(|row| row.i64("TokenNum").is_some_and(|token| token <= eligible))
@@ -126,7 +122,7 @@ pub fn purchase_levels(
     theme: &str,
     target: &str,
     quoted: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let topic = pkg.record(RLV2_TABLE, "Topics", theme).or_bad_request("未知集成战略主题")?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).or_bad_request("未知集成战略主题")?;
     let stored = topic
@@ -144,7 +140,7 @@ pub fn purchase_levels(
         .get(&["rlv2", "outer", theme, "bp"])
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({"point":0,"reward":{}}));
-    let point = bp["point"].as_i64().unwrap_or(0);
+    let point = bp["point"].i64_or_zero();
     let rows: Vec<_> = milestones(&detail).collect();
     let active_cap = cap(&detail, now).unwrap_or(0);
     let (level, base) = rows
@@ -154,7 +150,7 @@ pub fn purchase_levels(
         .max()
         .unwrap_or((0, 0));
     let row = rows.iter().find(|row| row.str("Id") == Some(target)).or_bad_request("无效的目标等级")?;
-    let wanted = row.i64("Level").unwrap_or(0);
+    let wanted = row.i64_or_zero("Level");
     let threshold = row
         .i64("TokenNum").filter(|&n| n > base || wanted <= level).or_internal("里程碑缺少有效积分阈值")?;
     if wanted <= level {
@@ -162,7 +158,7 @@ pub fn purchase_levels(
     }
     let cost = wanted - level;
     RuleError::reject_if(quoted != cost || threshold > active_cap, "购买价格或开放等级已变化")?;
-    let diamond = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
+    let diamond = state.get_i64_or_zero(&["status", "androidDiamond"]);
     RuleError::reject_if(diamond < cost, "至纯源石不足")?;
     let point = point.saturating_add(threshold - base).min(active_cap);
     bp["point"] = json!(point);

@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +24,7 @@ impl PushSnapshot {
             return Ok(Vec::new());
         };
         let before = self.0;
-        let topic = before["game"]["theme"].as_str().unwrap_or_default();
+        let topic = before["game"]["theme"].str_or_empty();
         if before["game"]["theme"] != after["game"]["theme"] {
             return Ok(Vec::new());
         }
@@ -165,7 +166,7 @@ pub fn newly_unlocked_challenge(topic: &str, before: &Value, after: &Value) -> O
     let before = &before["challenge"]["grade"];
     let added: Vec<_> = entries(&after["challenge"]["grade"])
         .into_iter()
-        .filter(|(id, status)| status.as_i64() == Some(1) && before[*id].as_i64().unwrap_or(0) == 0)
+        .filter(|(id, status)| status.as_i64() == Some(1) && before[*id].i64_or_zero() == 0)
         .map(|(id, _)| id)
         .collect();
     (!added.is_empty()).then(|| {
@@ -232,19 +233,14 @@ pub(super) fn scrap_limit() -> Value {
 }
 
 fn strings(v: &Value) -> BTreeSet<&str> {
-    v.as_array()
-        .into_iter()
-        .flatten()
+    v.array_items()
         .filter_map(Value::as_str)
         .filter(|s| !s.is_empty())
         .collect()
 }
 
 fn entries(v: &Value) -> Vec<(&str, &Value)> {
-    let mut rows: Vec<_> = v
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut rows: Vec<_> = v.object_entries()
         .map(|(key, value)| (key.as_str(), value))
         .collect();
     rows.sort_unstable_by_key(|(key, _)| *key);

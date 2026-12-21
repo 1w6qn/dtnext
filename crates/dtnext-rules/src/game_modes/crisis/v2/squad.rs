@@ -1,10 +1,8 @@
-use crate::RuleOptionExt;
 use dtnext_rules_core::character::{
     profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use super::*;
 use std::sync::Arc;
-
 
 #[derive(Debug, Default)]
 pub(in crate::game_modes::crisis) struct ProfessionMasks {
@@ -49,12 +47,12 @@ pub(super) fn check_restrictions(
     squad: &[Value],
     assist: &Value,
     professions: &ProfessionMasks,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let actors = squad.iter().chain((!assist.is_null()).then_some(assist));
     for slot in slots {
         let id = json_str(&detail["nodeDataMap"][slot], "runeId");
         let rune = &detail["runeDataMap"][id]["packedRune"];
-        for effect in rune["runes"].as_array().into_iter().flatten() {
+        for effect in rune["runes"].array_items() {
             match json_str(effect, "key") {
                 "global_squad_num_limit" => {
                     let limit = effect["blackboard"]
@@ -97,7 +95,7 @@ pub(super) fn capture(
     state: &mut PlayerState,
     squad: &Value,
     assist: &Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let slots = dtnext_rules_core::squad::parse_slots(&squad["slots"])?;
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
@@ -154,12 +152,7 @@ pub(super) fn capture(
     Ok(result)
 }
 
-fn profile(
-    char: &Value,
-    skill: i64,
-    equip: Option<&str>,
-    validate: bool,
-) -> Result<Value, RuleError> {
+fn profile(char: &Value, skill: i64, equip: Option<&str>, validate: bool) -> RuleResult<Value> {
     let skills = char["skills"]
         .as_array()
         .map(Vec::as_slice)

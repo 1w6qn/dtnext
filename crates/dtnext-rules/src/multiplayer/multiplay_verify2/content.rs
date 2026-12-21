@@ -1,14 +1,8 @@
 use std::{collections::BTreeMap, sync::OnceLock};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-
-use crate::RuleError;
-
 use super::{FAMILY, ID, stage_score};
 
 pub(super) struct Window {
@@ -171,7 +165,7 @@ impl Content {
     }
 }
 
-pub(super) fn load() -> Result<&'static Content, RuleError> {
+pub(super) fn load() -> RuleResult<&'static Content> {
     static CONTENT: OnceLock<Result<Content, serde_json::Error>> = OnceLock::new();
     CONTENT
         .get_or_init(|| {

@@ -7,10 +7,7 @@ mod world;
 
 use anyhow::{ensure, Context as _, Result};
 use bag::BagSlot;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::TemplateShopTables;
 
 const PARTITION: &str = "sandboxPerm";
@@ -154,7 +151,7 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
+    value.i64_or_zero()
 }
 
 fn flag(value: &Value) -> bool {
@@ -239,7 +236,7 @@ fn archive_map_music(music: &mut Value) -> Result<bool> {
 
 pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
     root_defaults(player)?;
-    for (topic, data) in content.topics.as_object().into_iter().flatten() {
+    for (topic, data) in content.topics.object_entries() {
         content.restore_shop_toolkits(player, topic)?;
         let path = [PARTITION, "template", TEMPLATE, topic];
         if !player.contains(&path) {

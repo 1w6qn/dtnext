@@ -1,24 +1,16 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::RETRO_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use crate::mainss;
 
-use crate::{mainss, RuleError};
-
-fn seed_owned_base_operators(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn seed_owned_base_operators(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
     let Some(roster) = state.get(&["troop", "chars"]) else {
         return Ok(());
     };
     let existing = state.get(&["building", "chars"]);
-    let missing: Vec<_> = roster.as_object().into_iter().flatten().filter_map(|(key, operator)| {
+    let missing: Vec<_> = roster.object_entries().filter_map(|(key, operator)| {
         let instance = key.parse::<i64>().ok().filter(|id| *id > 0)?;
         let char_id = operator["charId"].as_str()?;
         if existing.as_ref().is_some_and(|rows| rows.get(key).is_some())
@@ -36,7 +28,7 @@ fn seed_owned_base_operators(
     let slots = state.get(&["building", "roomSlots"]);
     let mut assignments = BTreeMap::new();
     for (slot_id, slot) in slots.as_ref().and_then(Value::as_object).into_iter().flatten() {
-        for (index, value) in slot["charInstIds"].as_array().into_iter().flatten().enumerate() {
+        for (index, value) in slot["charInstIds"].array_items().enumerate() {
             if let Some(instance) = value.as_i64().filter(|id| *id > 0) {
                 assignments.entry(instance)
                     .and_modify(|seat| *seat = None)
@@ -62,18 +54,12 @@ fn seed_owned_base_operators(
     Ok(())
 }
 
-pub(super) fn seed_standard_access(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn seed_standard_access(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     open_retro_blocks(state, package, now)?;
     seed_owned_base_operators(state, package, now)
 }
 
-fn open_retro_blocks(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn open_retro_blocks(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut ids = package
         .keys(RETRO_TABLE, "RetroActList")
         .unwrap_or_default();
@@ -82,7 +68,7 @@ fn open_retro_blocks(
         let Some(row) = package.record(RETRO_TABLE, "RetroActList", &id) else {
             continue;
         };
-        let kind = package.enum_name("enum__Torappu_RetroType", row.i64("Type").unwrap_or(0));
+        let kind = package.enum_name("enum__Torappu_RetroType", row.i64_or_zero("Type"));
         if !matches!(kind, Some("SIDESTORY" | "BRANCHLINE"))
             || !row
                 .i64("StartTime")

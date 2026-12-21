@@ -1,9 +1,7 @@
 pub(super) use dtnext_data::record::{rows, key_values as entries};
-use dtnext_data::{Package, Record};
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::activities::shared::stages::unlocked_stage;
-use dtnext_state::PlayerState;
 
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 pub(super) const TYPE: &str = "ACT_FOOTBALL";
@@ -85,7 +83,7 @@ pub(super) fn stage_open(
     package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id)
         .is_none_or(|window| {
-            now >= window.i64("StartTs").unwrap_or_default()
+            now >= window.i64_or_zero("StartTs")
                 && window.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
         })
         && unlocked_stage(state, package, stage_id, now).is_some()

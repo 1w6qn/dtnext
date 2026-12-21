@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 pub const STEP_DURATION_MS: i32 = 100;
 pub const SOLO_GROUP: i32 = 1;
@@ -161,11 +159,7 @@ impl BossSimulation {
         actions
     }
 
-    pub fn publish(
-        &mut self,
-        step_sequence: i32,
-        actions: Vec<StepAction>,
-    ) -> Result<(), RuleError> {
+    pub fn publish(&mut self, step_sequence: i32, actions: Vec<StepAction>) -> RuleResult {
         self.check_step(step_sequence)?;
         self.append_actions(step_sequence, actions);
         Ok(())
@@ -188,7 +182,7 @@ impl BossSimulation {
         step_sequence: i32,
         actions: &[StepAction],
         active: impl Fn(u8) -> bool,
-    ) -> Result<Option<usize>, RuleError> {
+    ) -> RuleResult<Option<usize>> {
         let group = if self.groups.is_empty() {
             (player_index == 0).then_some(SOLO_GROUP)
         } else {
@@ -305,7 +299,7 @@ impl BossSimulation {
         Ok(Some(applied))
     }
 
-    pub fn timeout(&mut self, step_sequence: i32) -> Result<bool, RuleError> {
+    pub fn timeout(&mut self, step_sequence: i32) -> RuleResult<bool> {
         self.check_step(step_sequence)?;
         if self.finished() || self.reduce_time_seconds == 0 {
             return Ok(false);
@@ -322,7 +316,7 @@ impl BossSimulation {
         Ok(loss > 0)
     }
 
-    fn check_step(&self, step_sequence: i32) -> Result<(), RuleError> {
+    fn check_step(&self, step_sequence: i32) -> RuleResult {
         RuleError::reject_if(step_sequence < self.last_rule_step, "卫戍协议领袖战推送序号无效")?;
         Ok(())
     }
@@ -347,7 +341,7 @@ impl BossSimulation {
         }
     }
 
-    fn validate_action(&self, action: &StepAction, group: i32) -> Result<(), RuleError> {
+    fn validate_action(&self, action: &StepAction, group: i32) -> RuleResult {
         let attacker_in_group = |instance_id, source, player| {
             if self.groups.is_empty() {
                 return valid_attacker(instance_id, source, player);

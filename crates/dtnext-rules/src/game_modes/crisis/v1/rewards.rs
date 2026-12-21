@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
@@ -14,7 +13,7 @@ pub enum V1Claim<'a> {
     All,
 }
 
-fn add_client_amount(value: &mut Value, amount: i64) -> Result<(), RuleError> {
+fn add_client_amount(value: &mut Value, amount: i64) -> RuleResult {
     let old = match value {
         Value::Null => 0,
         _ => value
@@ -32,7 +31,7 @@ fn grant_currency(
     bounty: i64,
     protocol: i64,
     items: &mut Vec<GrantedItem>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if bounty > 0 {
         add_client_amount(&mut root["shop"]["coin"], bounty)?;
         merge_item(
@@ -68,7 +67,7 @@ fn grant(
     now: i64,
     bundles: impl IntoIterator<Item = RewardBundle>,
     items: &mut Vec<GrantedItem>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for bundle in bundles {
         match bundle.item_type.as_str() {
             ty if ty == BOUNTY.1 && bundle.id == BOUNTY.0 => {
@@ -92,7 +91,7 @@ fn grant_supply(
     package: Option<&Package>,
     bundle: RewardBundle,
     items: &mut Vec<GrantedItem>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(pkg) = package {
         let ty = pkg
             .record(ITEM_TABLE, ITEMS_CONTAINER, &bundle.id)
@@ -124,7 +123,7 @@ pub fn v1_claim_live(
     requested_season: &str,
     kind: StageKind,
     claim: V1Claim<'_>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     check_season(requested_season, season_id)?;
@@ -261,7 +260,7 @@ pub fn v1_unlock_map_rank_live(
     now: i64,
     map_id: &str,
     requested: Option<i64>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     let known = [&data["trainingInfo"]["stages"], &season["stages"]]
@@ -308,14 +307,12 @@ pub(super) fn queue_season_boxes(
     tables: &CrisisTables,
     root: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(package) = package else {
         return Ok(());
     };
     let active = tables.v1_season_id();
-    let Some(seasons) = root["season"].as_object_mut() else {
-        return Err(RuleError::internal("危机合约 V1 赛季存档非法"));
-    };
+    let seasons = root["season"].as_object_mut().or_internal("危机合约 V1 赛季存档非法")?;
     let mut boxes = Vec::new();
     for (id, season) in seasons {
         let count = json_i64(season, "tCoin");
@@ -348,9 +345,7 @@ pub(super) fn queue_season_boxes(
             })
             .and_then(|item| item.str("Id"))
             .filter(|id| !id.is_empty()).or_internal("危机合约 V1 赛季物资定义缺失")?;
-        if count > MAX_CLIENT {
-            return Err(RuleError::internal("危机合约 V1 累计行动协议超出范围"));
-        }
+        RuleError::internal_if(count > MAX_CLIENT, "危机合约 V1 累计行动协议超出范围")?;
         boxes.push(json!({"id":reward,"count":count,"type":"VOUCHER_MGACHA"}));
         season["coin"] = json!(0);
         season["tCoin"] = json!(0);
@@ -367,7 +362,7 @@ pub fn v1_get_all_items_live(
     package: Option<&Package>,
     tables: &CrisisTables,
     now: i64,
-) -> Result<(Vec<GrantedItem>, Value, Value), RuleError> {
+) -> RuleResult<(Vec<GrantedItem>, Value, Value)> {
     check_entry(state)?;
     let mut root = read_crisis(state);
     queue_season_boxes(package, tables, &mut root, now)?;

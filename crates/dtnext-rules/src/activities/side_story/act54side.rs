@@ -3,16 +3,10 @@
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::StandardBattleStage;
 use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
@@ -152,12 +146,8 @@ pub fn compile(package: &Package) -> Option<Config> {
                     slots,
                     repeatable,
                     order: spread.i64("SortId")?,
-                    stage: spread
-                        .str("UnlockStageId")
-                        .filter(|value| !value.is_empty()).map(str::to_owned),
-                    previous: spread
-                        .str("UnlockSpreadId")
-                        .filter(|value| !value.is_empty()).map(str::to_owned),
+                    stage: spread.nonempty_str("UnlockStageId").map(str::to_owned),
+                    previous: spread.nonempty_str("UnlockSpreadId").map(str::to_owned),
                     rewards: spread
                         .list("Rewards")
                         .map(|list| RewardBundle::from_list(package, list))
@@ -191,7 +181,7 @@ pub fn compile(package: &Package) -> Option<Config> {
     })
 }
 
-fn load(saved: Option<&Value>) -> Result<Progress, RuleError> {
+fn load(saved: Option<&Value>) -> RuleResult<Progress> {
     match saved.filter(|value| !value.is_null()) {
         Some(value) => Progress::deserialize(value)
             .map_err(|error| RuleError::internal(format!("今日答案存档无效：{error}"))),
@@ -297,7 +287,7 @@ fn save(
     previous: Option<Value>,
     progress: Progress,
     push: Vec<Value>,
-) -> Result<Update, RuleError> {
+) -> RuleResult<Update> {
     let value = serde_json::to_value(progress)
         .map_err(|error| RuleError::internal(format!("今日答案存档编码失败：{error}")))?;
     Ok(Update {
@@ -311,7 +301,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Update, RuleError> {
+) -> RuleResult<Update> {
     if !rewarding(package, now) {
         return Ok(Update::default());
     }
@@ -327,7 +317,7 @@ pub fn refresh_compiled(
     now: i64,
     cleared_stage: Option<&str>,
     activity: &Config,
-) -> Result<Update, RuleError> {
+) -> RuleResult<Update> {
     if !(activity.start..=activity.reward_end).contains(&now) {
         return Ok(Update::default());
     }
@@ -378,7 +368,7 @@ pub(crate) fn battle_clear(
     stage: &StandardBattleStage,
     battle_id: &str,
     was_cleared: bool,
-) -> Result<Update, RuleError> {
+) -> RuleResult<Update> {
     if stage.stage_id == MAIN_ENTRY {
         return refresh(state, package, now, Some(MAIN_ENTRY));
     }
@@ -429,7 +419,7 @@ pub(crate) fn battle_clear(
                     !spread
                         .cards
                         .iter()
-                        .any(|card| card.get("id").and_then(Value::as_str) == Some(*id))
+                        .any(|card| card.field_str("id") == Some(*id))
                 })
                 .collect();
             // SR-1 只开放两种牌，首阵有三槽，牌种用尽后仍允许填满。
@@ -475,7 +465,7 @@ pub fn apply(
     activity_id: &str,
     action: Action<'_>,
     mut seed: u64,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     RuleError::reject_if(activity_id != ID, "未知的今日答案活动")?;
     let activity = compile(package).or_internal("今日答案内容不可用")?;
     if !(activity.start..=activity.reward_end).contains(&now) {

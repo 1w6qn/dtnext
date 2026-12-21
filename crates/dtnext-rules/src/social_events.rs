@@ -1,10 +1,6 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::account::social_events::{apply_sender, prune_board_receipts, text};
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
 
 pub fn apply(
     state: &mut PlayerState,
@@ -13,7 +9,7 @@ pub fn apply(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if action != "receive" {
         return apply_sender(state, package, uid, now, action, args);
     }
@@ -27,7 +23,7 @@ pub fn apply(
     if ext_get(state, &["socialReceipts", event]).is_some() {
         return Ok(Value::Null);
     }
-    let ts = args.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let ts = args.field_i64("ts").unwrap_or(now);
     let payload = args.get("payload").unwrap_or(&Value::Null);
     if (event.starts_with("board-visit:") || event.starts_with("board-emoji:"))
         && crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1)
@@ -39,9 +35,7 @@ pub fn apply(
     }
     match text(args, "kind")? {
         "clue" => {
-            if payload
-                .get("ts")
-                .and_then(Value::as_i64)
+            if payload.field_i64("ts")
                 .is_some_and(|end| end > now)
             {
                 let constants = crate::clue::load_clue_constants(package);

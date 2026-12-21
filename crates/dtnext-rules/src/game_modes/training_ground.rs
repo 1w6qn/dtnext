@@ -1,16 +1,10 @@
 // TrainingCampBattleFinishRequest 继承 CommonFinishBattleRequest。首通须核验战报，只有开战凭证不能发奖。
 
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS};
 pub const TRAINING_CAMP_DATA: &str = "TrainingCampData";
@@ -57,10 +51,7 @@ impl TrainingGroundTables {
             }
         }
         if let Some(list) = camp.list(STAGE_DATA) {
-            for index in 0..list.len() {
-                let Some(entry) = list.table(index) else {
-                    continue;
-                };
+            for entry in list.records() {
                 let Some(value) = entry.table("Value") else {
                     continue;
                 };
@@ -140,7 +131,7 @@ fn partition(state: &mut PlayerState) -> Value {
     }
 }
 
-fn store(state: &mut PlayerState, value: Value) -> Result<bool, RuleError> {
+fn store(state: &mut PlayerState, value: Value) -> RuleResult<bool> {
     Ok(state.set_value(&[PARTITION], value)?)
 }
 
@@ -158,7 +149,7 @@ pub(crate) fn seed_template_completion(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let tables = TrainingGroundTables::load(package);
     if tables.stages.is_empty() || !entry_unlocked(state, &tables) {
         return Ok(());
@@ -210,7 +201,7 @@ fn grant_first_clear_reward(
     draft: &mut PlayerState,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     // A clamped balance must not be counted as a complete first-clear grant.
     if let Some(field) = dtnext_rules_core::item::status_field(&reward.item_type) {
         let held = draft.get_i64(&["status", field]).unwrap_or(0);
@@ -225,7 +216,7 @@ pub fn battle_start(
     now: i64,
     stage_id: Option<&str>,
     battle_id: &str,
-) -> Result<TrainingGroundStart, RuleError> {
+) -> RuleResult<TrainingGroundStart> {
     let requested = stage_id.unwrap_or("").trim();
     if requested.is_empty()
         || !tables.has_stage(requested)
@@ -257,7 +248,7 @@ pub fn battle_finish(
     data: Option<&str>,
     is_cheat: Option<&str>,
     now: i64,
-) -> Result<TrainingGroundFinish, RuleError> {
+) -> RuleResult<TrainingGroundFinish> {
     let pending = ext_get(state, &["trainingGround", PENDING_BATTLE]);
     let stage_id = pending
         .as_ref()
@@ -289,8 +280,8 @@ pub fn battle_finish(
     let Ok(report) = dtnext_rules_core::report::decrypt_battle_data(data, login_time) else {
         return Ok(TrainingGroundFinish::default());
     };
-    let complete_state = report.get("completeState").and_then(Value::as_i64);
-    if report.get("battleId").and_then(Value::as_str) != Some(pending_battle)
+    let complete_state = report.field_i64("completeState");
+    if report.field_str("battleId") != Some(pending_battle)
         || !complete_state.is_some_and(|value| (1..=CLEARED_STATE).contains(&value))
     {
         return Ok(TrainingGroundFinish::default());
@@ -331,7 +322,7 @@ mod template_tests {
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.8.01 data"]
-    fn maxed_template_training_ground_projects_authored_first_clears_once() -> Result<(), RuleError> {
+    fn maxed_template_training_ground_projects_authored_first_clears_once() -> RuleResult {
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package");
         let package = Package::open(path)?;
         let now = 1_797_744_000;

@@ -1,13 +1,10 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{positive_replication_exchange, split_furniture, RewardBundle};
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::{positive_replication_exchange, split_furniture};
 use dtnext_rules_core::activity::act25side::{
     ORIGINAL, ORIGINAL_COIN, ORIGINAL_SHOP, RERUN, RERUN_COIN, RERUN_SHOP,
 };
 use super::KIND;
 use crate::activities::shared::currency::ShopCoin;
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
     let edition = match shop {
@@ -18,7 +15,7 @@ pub(crate) fn coin_mirror(shop: &str) -> Option<[&'static str; 4]> {
     Some(["activity", KIND, edition, "actCoin"])
 }
 
-pub(super) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+pub(super) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
     match edition {
         ORIGINAL => credit_currency(state, ORIGINAL_SHOP, 0),
         RERUN => credit_currency(state, RERUN_SHOP, 0),
@@ -26,10 +23,7 @@ pub(super) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<()
     }
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let shop = match reward.id.as_str() {
         ORIGINAL_COIN => ORIGINAL_SHOP,
         RERUN_COIN => RERUN_SHOP,
@@ -39,7 +33,7 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> Result<(), RuleError> {
+fn credit_currency(state: &mut PlayerState, shop: &str, count: i64) -> RuleResult {
     let mirror = coin_mirror(shop).expect("孤星商店活动币路径");
     let wallet = ShopCoin::new(shop, mirror);
     let balance = wallet
@@ -52,7 +46,7 @@ pub(crate) fn replicate_furniture(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let Some((limit, value)) = positive_replication_exchange(package, RERUN, &reward.id) else {
         return Ok(vec![reward.clone()]);
     };

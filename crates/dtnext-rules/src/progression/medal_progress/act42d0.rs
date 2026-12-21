@@ -1,12 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
+use dtnext_rules_core::prelude::*;
 use super::{
     ensure_medal_entry, entry_done, activity_medals, mark_pending_finished, medal_defs,
     saved_progress, settle_collection_defs,
 };
-use crate::RuleError;
 
 /// 更新勋章前，战斗结算已写回区域和创伤干预状态。
 pub(crate) fn settle_act42d0_medals(
@@ -14,7 +10,7 @@ pub(crate) fn settle_act42d0_medals(
     package: &Package,
     now: i64,
     battle: activity_medals::Act42D0Battle<'_>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if !dtnext_rules_core::activity::window::event_open(package, battle.activity_id, now) {
         return Ok(Vec::new());
     }

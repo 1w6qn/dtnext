@@ -1,12 +1,10 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
     activity_missions, conditions_met, group_unlocked, param_at, saved_value, set_node, state_of, MissionDef,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_state::PlayerState;
 
 use super::{entered, reward_open, stage_score, FAMILY, ID};
-use crate::RuleError;
 
 const STAGE_SCORE: &str = "ActMultiplayVerify2PassStageWithScore";
 
@@ -18,7 +16,7 @@ pub(crate) fn update_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     let stage_id = param_at(meta, 2);
     let Ok(target) = param_at(meta, 1).parse::<i64>() else {
         return Ok(None);
@@ -37,7 +35,7 @@ pub(crate) fn update_mission(
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value).map(Some)
 }
 
-pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     if !available(state, pkg, now) {
         return Ok(());
     }
@@ -80,9 +78,7 @@ pub(crate) fn medal_progress(
             (total, target(2)?)
         }
         dtnext_rules_core::activity::act44side::MEDAL_TEMPLATE => (
-            state
-                .get_i64(&["activity", FAMILY, ID, "milestone", "point"])
-                .unwrap_or(0),
+            state.get_i64_or_zero(&["activity", FAMILY, ID, "milestone", "point"]),
             target(1)?,
         ),
         _ => return None,

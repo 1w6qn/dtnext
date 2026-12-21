@@ -1,12 +1,9 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::milestone::Milestone;
 use crate::activities::shared::window::ActivityWindow;
-
 use dtnext_rules_core::activity::act44side::{details, schedule};
 
 const BEGINNER_CUSTOMER: &str = "citizen_beginner";
@@ -36,7 +33,7 @@ pub(super) struct Choice {
     pub patience: i64,
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let schedule =
         schedule(package, id).or_bad_request("未知的相谈室·御影活动")?;
     detail(package, id)
@@ -75,8 +72,8 @@ fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> 
             Some((
                 nonempty(entry, "Key")?.to_owned(),
                 Choice {
-                    trust: value.i64("TrustValue").unwrap_or_default(),
-                    attention: value.i64("AttentionValue").unwrap_or_default(),
+                    trust: value.i64_or_zero("TrustValue"),
+                    attention: value.i64_or_zero("AttentionValue"),
                     patience: positive(value, "PatienceValue")?,
                 },
             ))
@@ -146,7 +143,7 @@ fn read_reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
     Some(RewardBundle::new(
         nonempty(row, "Id")?,
         positive(row, "Count")?,
-        package.enum_name(ITEM_TYPE_ENUM, row.i64("Type").unwrap_or_default())?,
+        package.enum_name(ITEM_TYPE_ENUM, row.i64_or_zero("Type"))?,
     ))
 }
 

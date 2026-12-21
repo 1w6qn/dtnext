@@ -1,5 +1,5 @@
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeSet;
-
 use super::*;
 use crate::act20side::{active_id, stage_belongs, ORIGINAL, RERUN};
 
@@ -42,9 +42,7 @@ fn owned_count(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         .collect();
     ids.into_iter()
         .filter(|id| {
-            state
-                .get_i64(&["car", "accessories", id, "num"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["car", "accessories", id, "num"])
                 > 0
         })
         .count() as i64
@@ -56,7 +54,7 @@ pub(crate) fn refresh_claim(
     now: i64,
     meta: &MissionDef,
     group: &GroupDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
@@ -79,7 +77,7 @@ pub(crate) fn refresh_act20side(
     pkg: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_edition(activity_id) {
         return Ok(());
     }
@@ -163,7 +161,7 @@ pub(crate) fn record_act20side(
     now: i64,
     activity_id: &str,
     event: Act20sideEvent<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let is_pack_claim = matches!(event, Act20sideEvent::SeekAccessories(_));
     if !is_edition(activity_id) || (!is_pack_claim && active_id(pkg, now) != Some(activity_id)) {
         return Ok(());
@@ -229,7 +227,7 @@ fn update_on_event(
     group: &GroupDef,
     meta: &MissionDef,
     advance: Advance,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
         || !group.mission_ids.contains(&meta.id)
@@ -251,7 +249,7 @@ pub(crate) fn record_act20side_battle(
     pkg: &Package,
     started_at: i64,
     battle: &Act20sideBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !stage_belongs(battle.stage_id) {
         return Ok(());
     }

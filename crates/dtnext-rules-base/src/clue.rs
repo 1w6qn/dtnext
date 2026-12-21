@@ -1,19 +1,15 @@
 //! 上板线索仍在库存中，以 inUse 标记。定时搜集受技能影响，每日线索均匀抽取。
 
 use crate::building_timeline::ActivationFlag;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::CLUE_ROOT_CLASS;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::HashMap;
-
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) mod tendency;
 pub use tendency::{enable as enable_tendency, enabled as tendency_enabled, TENDENCY_SCOPE};
@@ -127,12 +123,7 @@ fn load_meeting(state: &mut PlayerState) -> Option<(String, Value)> {
     Some((slot_id.to_string(), room.to_value()))
 }
 
-fn commit_room(
-    state: &mut PlayerState,
-    slot_id: &str,
-    old: &Value,
-    new: &Value,
-) -> Result<(), RuleError> {
+fn commit_room(state: &mut PlayerState, slot_id: &str, old: &Value, new: &Value) -> RuleResult {
     for field in ROOM_FIELDS {
         let before = &old[field];
         let after = &new[field];
@@ -153,12 +144,12 @@ fn commit_room(
     Ok(())
 }
 
-fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> Result<(), RuleError> {
+fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> RuleResult {
     let mut pending = false;
     for key in ["ownStock", "receiveStock"] {
         if let Some(list) = room.get(key).and_then(Value::as_array) {
             for clue in list {
-                if clue.get("inUse").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                if clue.field_i64("inUse").unwrap_or(0) == 0 {
                     pending = true;
                 }
             }
@@ -175,9 +166,9 @@ fn refresh_clue_flag(state: &mut PlayerState, room: &Value) -> Result<(), RuleEr
     Ok(())
 }
 
-fn add_social_point(state: &mut PlayerState, amount: i64) -> Result<i64, RuleError> {
+fn add_social_point(state: &mut PlayerState, amount: i64) -> RuleResult<i64> {
     if amount == 0 {
-        return Ok(state.get_i64(&["status", "socialPoint"]).unwrap_or(0));
+        return Ok(state.get_i64_or_zero(&["status", "socialPoint"]));
     }
     crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, amount)
 }
@@ -191,12 +182,8 @@ fn meeting_staffed(state: &mut PlayerState) -> bool {
         return false;
     };
     map.values().any(|slot| {
-        slot.get("roomId").and_then(Value::as_str) == Some("MEETING")
-            && slot
-                .get("charInstIds")
-                .and_then(Value::as_array)
-                .map(|list| !list.is_empty())
-                .unwrap_or(false)
+        slot.field_str("roomId") == Some("MEETING")
+            && slot.field_array("charInstIds").is_some_and(|list| !list.is_empty())
     })
 }
 
@@ -233,17 +220,7 @@ const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
 const GUARANTEE_ENABLED_AT: &[&str] = &["clue", "guaranteeEnabledAt"];
 pub const ELAPSED_IDLE: ActivationFlag = ActivationFlag(&["clue", "elapsedIdleSince"]);
 
-pub fn guarantee_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, GUARANTEE_ENABLED_AT).is_some()
-}
-
-/// 只由新版 tick 启用；重复调用不移动起算时间。
-pub fn enable_guarantee(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !guarantee_enabled(state) {
-        ext_set_i64(state, GUARANTEE_ENABLED_AT, now)?;
-    }
-    Ok(())
-}
+activation_switch!(GUARANTEE_ENABLED_AT, guarantee_enabled, enable_guarantee);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeetingAccrual {
@@ -472,7 +449,7 @@ fn meeting_special_speed(
     members: &[i64],
     buff: &ActiveBuff,
     pool: &mut Option<HashMap<String, i64>>,
-) -> Result<Option<f64>, RuleError> {
+) -> RuleResult<Option<f64>> {
     let desc = buff.description.as_str();
     match buff_family(&buff.buff_id) {
         "meet_spd_bd" => {
@@ -572,9 +549,7 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
             let char_level = state
                 .get_i64(&["troop", "chars", key.as_str(), "level"])
                 .unwrap_or(1);
-            let phase = state
-                .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-                .unwrap_or(0);
+            let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
             let ap = read_building_ap(state, &key).unwrap_or(1.0);
             for buff in active_buffs_with_slot_selection(
                 package,
@@ -723,9 +698,7 @@ impl SoloConsumption {
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         // 2.7.91 内容包：两档均为严格超过 16 心情，分别保证莱茵生命、罗德岛制药。
         let faction = active_buffs_with_slot_selection(
             package, &char_id, level, phase, "MEETING", false, true,
@@ -816,7 +789,7 @@ impl GuaranteeAccrual {
         package: &Package,
         slot: &str,
         enabled_at: i64,
-    ) -> Result<Self, RuleError> {
+    ) -> RuleResult<Self> {
         let previous = ext_read(state, &["clue", "guaranteeRun", slot])?;
         Ok(Self {
             solo: SoloConsumption::load(state, package, slot, enabled_at, previous),
@@ -861,7 +834,7 @@ impl GuaranteeAccrual {
         }
     }
 
-    fn store(self, state: &mut PlayerState, slot: &str) -> Result<bool, RuleError> {
+    fn store(self, state: &mut PlayerState, slot: &str) -> RuleResult<bool> {
         let run_path = ["clue", "guaranteeRun", slot];
         let run_changed = match self.solo.filter(|solo| solo.run.consumed > 0.0) {
             Some(solo) => ext_write(state, &run_path, &solo.run)?,
@@ -886,7 +859,7 @@ pub fn next_clue_completion(
     package: &Package,
     constants: &ClueConstants,
     cursor: i64,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     next_clue_completion_at(state, package, constants, cursor, None)
 }
 
@@ -896,7 +869,7 @@ pub(crate) fn next_clue_completion_at(
     constants: &ClueConstants,
     cursor: i64,
     fixed_calendar: Option<i64>,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let Some(enabled_at) = ext_get_i64(state, GUARANTEE_ENABLED_AT) else {
         return Ok(None);
     };
@@ -916,7 +889,7 @@ pub(crate) fn next_clue_completion_at(
             continue;
         };
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
-        let remaining = threshold.saturating_sub(room["processPoint"].as_i64().unwrap_or(0));
+        let remaining = threshold.saturating_sub(room["processPoint"].i64_or_zero());
         let at = if remaining <= 0 {
             let own_count = room["ownStock"].as_array().map_or(0, Vec::len) as i64;
             if own_count >= constants.inventory_limit {
@@ -937,19 +910,13 @@ pub(crate) fn next_clue_completion_at(
     Ok(next)
 }
 
-fn refresh_daily_boundary(
-    state: &mut PlayerState,
-    room: &mut Value,
-    now: i64,
-) -> Result<bool, RuleError> {
+fn refresh_daily_boundary(state: &mut PlayerState, room: &mut Value, now: i64) -> RuleResult<bool> {
     let today = local_day(now);
     if ext_get_i64(state, &DAILY_CLUE_DAY) == Some(today) {
         return Ok(false);
     }
     let had_reward = room
-        .get("dailyReward")
-        .map(|value| !value.is_null())
-        .unwrap_or(false);
+        .get("dailyReward").is_some_and(|value| !value.is_null());
     if had_reward {
         room["dailyReward"] = Value::Null;
     }
@@ -960,7 +927,7 @@ fn refresh_daily_boundary(
 /// 快进跨请求沿用账号的完成序号，满库滞留时保留该次抽取。
 fn fast_forward_clue_serial(
     state: &mut PlayerState, slot: &str, held: bool, full: bool,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let held_key = ["clue", "fastForwardHeldSerial", slot];
     if held {
         let serial = ext_get_i64(state, &held_key);
@@ -985,7 +952,7 @@ fn make_clue(
     (seed_time, salt): (i64, u64),
     stable_serial: Option<i64>,
     guaranteed: Option<&str>,
-) -> Result<(Value, String), RuleError> {
+) -> RuleResult<(Value, String)> {
     let uid = state
         .get_str(&["status", "uid"])
         .unwrap_or_else(|| "0".to_string());
@@ -1016,7 +983,7 @@ pub fn accrue_meeting(
     package: Option<&Package>,
     constants: &ClueConstants,
     now: i64,
-) -> Result<MeetingAccrual, RuleError> {
+) -> RuleResult<MeetingAccrual> {
     accrue_meeting_interval(state, package, constants, now, None)
 }
 
@@ -1026,7 +993,7 @@ pub(crate) fn accrue_meeting_interval(
     constants: &ClueConstants,
     now: i64,
     fixed_calendar: Option<i64>,
-) -> Result<MeetingAccrual, RuleError> {
+) -> RuleResult<MeetingAccrual> {
     let calendar = fixed_calendar.unwrap_or(now);
     let mut outcome = MeetingAccrual::default();
     let Some(package) = package else {
@@ -1049,12 +1016,10 @@ pub(crate) fn accrue_meeting_interval(
         if refresh_daily_boundary(state, &mut room, calendar)? {
             outcome.changed = true;
         }
-        let last = room
-            .get("lastUpdateTime")
-            .and_then(Value::as_i64)
+        let last = room.field_i64("lastUpdateTime")
             .unwrap_or(now);
         let last = last.max(earliest_work.unwrap_or(last));
-        let initial = room["processPoint"].as_i64().unwrap_or(0);
+        let initial = room["processPoint"].i64_or_zero();
         let held = enabled_at.is_some() && initial >= threshold;
         let speed = meeting_speed_at(state, package, &slot_id, &room, fixed_calendar)?;
         if speed.is_none() && !held {
@@ -1166,7 +1131,7 @@ fn meeting_speed_at(
     slot_id: &str,
     room: &Value,
     fixed_calendar: Option<i64>,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
@@ -1181,9 +1146,7 @@ fn meeting_speed_at(
         Some(cursor) => room["infoShare"]["ts"]
             .as_i64()
             .is_some_and(|deadline| deadline > cursor),
-        None => room
-            .get("board")
-            .and_then(Value::as_object)
+        None => room.field_object("board")
             .is_some_and(|board| !board.is_empty()),
     };
     let mut deficit = 0.0;
@@ -1215,9 +1178,7 @@ fn meeting_speed_at(
         let char_level = state
             .get_i64(&["troop", "chars", key.as_str(), "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
         let ap = read_building_ap(state, &key).unwrap_or(1.0);
         let dispersed = ap <= 0.0;
         deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
@@ -1264,9 +1225,7 @@ fn meeting_speed_at(
             in_exchange,
             extra_recruit_slots,
             elapsed_clock_active.then(|| {
-                state
-                    .get_i64(&["building", "chars", &key, "warmupSec"])
-                    .unwrap_or(0)
+                state.get_i64_or_zero(&["building", "chars", &key, "warmupSec"])
             }),
             control_condition_active,
             |name| {
@@ -1326,7 +1285,7 @@ fn array_of<'a>(room: &'a Value, key: &str) -> Vec<Value> {
 
 fn find_clue(list: &[Value], id: &str) -> Option<usize> {
     list.iter()
-        .position(|clue| clue.get("id").and_then(Value::as_str) == Some(id))
+        .position(|clue| clue.field_str("id") == Some(id))
 }
 
 fn board_of(room: &Value) -> Value {
@@ -1363,7 +1322,7 @@ pub fn get_daily_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
     now: i64,
-) -> Result<DailyClueOutcome, RuleError> {
+) -> RuleResult<DailyClueOutcome> {
     let mut outcome = DailyClueOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
@@ -1372,9 +1331,7 @@ pub fn get_daily_clue(
     let boundary_changed = refresh_daily_boundary(state, &mut room, now)?;
     // 历史存档的 dailyReward 可能为 null。
     if room
-        .get("dailyReward")
-        .map(|value| !value.is_null())
-        .unwrap_or(false)
+        .get("dailyReward").is_some_and(|value| !value.is_null())
     {
         if boundary_changed {
             commit_room(state, &slot_id, &old, &room)?;
@@ -1445,7 +1402,7 @@ pub fn send_clue(
     clue_id: &str,
     friend_id: &str,
     now: i64,
-) -> Result<SendClueOutcome, RuleError> {
+) -> RuleResult<SendClueOutcome> {
     let outcome = send_clue_inner(state, constants, clue_id, friend_id, now)?;
     if outcome.sent {
         if let Some(package) = package {
@@ -1461,7 +1418,7 @@ fn send_clue_inner(
     clue_id: &str,
     friend_id: &str,
     now: i64,
-) -> Result<SendClueOutcome, RuleError> {
+) -> RuleResult<SendClueOutcome> {
     let mut outcome = SendClueOutcome::default();
     if clue_id.is_empty() {
         return Ok(outcome);
@@ -1497,7 +1454,7 @@ pub fn send_clue_auto(
     state: &mut PlayerState,
     constants: &ClueConstants,
     now: i64,
-) -> Result<SendClueOutcome, RuleError> {
+) -> RuleResult<SendClueOutcome> {
     let outcome = SendClueOutcome::default();
     let Some((_, room)) = load_meeting(state) else {
         return Ok(outcome);
@@ -1505,22 +1462,15 @@ pub fn send_clue_auto(
     let Some(first) = room["ownStock"].as_array().and_then(|own| own.first()) else {
         return Ok(outcome);
     };
-    let clue_id = first["id"].as_str().unwrap_or_default();
-    let friend_id = first["uid"].as_str().unwrap_or_default();
+    let clue_id = first["id"].str_or_empty();
+    let friend_id = first["uid"].str_or_empty();
     send_clue_inner(state, constants, clue_id, friend_id, now)
 }
 
 fn giftable_clue(clue: &Value, now: i64) -> bool {
-    clue.get("id")
-        .and_then(Value::as_str)
-        .map(|id| !id.is_empty())
-        .unwrap_or(false)
-        && clue.get("inUse").and_then(Value::as_i64) == Some(0)
-        && clue
-            .get("ts")
-            .and_then(Value::as_i64)
-            .map(|ts| ts > now)
-            .unwrap_or(false)
+    clue.field_str("id").is_some_and(|id| !id.is_empty())
+        && clue.field_i64("inUse") == Some(0)
+        && clue.field_i64("ts").is_some_and(|ts| ts > now)
 }
 
 /// 官方线索 uid 为整数，兼容既有存档中的字符串表示；不改写原字段。
@@ -1533,9 +1483,9 @@ fn clue_uid(value: &Value) -> Option<String> {
 }
 
 /// 校验跨玩家投递对象；不以库存数量或裸 clue id 推测接收上限／全局唯一性。
-fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Result<(), RuleError> {
+fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> RuleResult {
     RuleError::reject_if(!gift.is_object() || !giftable_clue(gift, now), "线索不存在、已过期或正在使用")?;
-    let faction = gift.get("type").and_then(Value::as_str);
+    let faction = gift.field_str("type");
     if !constants
         .factions
         .iter()
@@ -1543,33 +1493,24 @@ fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Resu
     {
         return Err(RuleError::bad_request("线索阵营无效"));
     }
-    let valid_number = gift
-        .get("number")
-        .and_then(Value::as_i64)
-        .map(|number| (1..=i64::from(i32::MAX)).contains(&number))
-        .unwrap_or(false);
+    let valid_number = gift.field_i64("number").is_some_and(|number| (1..=i64::from(i32::MAX)).contains(&number));
     if !valid_number
         || gift.get("uid").and_then(clue_uid).is_none()
-        || gift.get("name").and_then(Value::as_str).is_none()
-        || gift.get("nickNum").and_then(Value::as_str).is_none()
+        || gift.field_str("name").is_none()
+        || gift.field_str("nickNum").is_none()
     {
         return Err(RuleError::bad_request("线索来源字段无效"));
     }
-    let Some(chars) = gift.get("chars").and_then(Value::as_array) else {
-        return Err(RuleError::bad_request("线索干员字段无效"));
-    };
+    let chars = gift.field_array("chars").or_bad_request("线索干员字段无效")?;
     for character in chars {
-        let char_id = character.get("charId").and_then(Value::as_str);
+        let char_id = character.field_str("charId");
         let valid_numbers = ["level", "evolvePhase"].iter().all(|key| {
             character
                 .get(key)
                 .and_then(Value::as_i64)
-                .map(|number| (0..=i64::from(i32::MAX)).contains(&number))
-                .unwrap_or(false)
+                .is_some_and(|number| (0..=i64::from(i32::MAX)).contains(&number))
         });
-        if !char_id.map(|id| !id.is_empty()).unwrap_or(false) || !valid_numbers {
-            return Err(RuleError::bad_request("线索干员字段无效"));
-        }
+        RuleError::reject_if(!char_id.is_some_and(|id| !id.is_empty()) || !valid_numbers, "线索干员字段无效")?;
     }
     Ok(())
 }
@@ -1577,7 +1518,7 @@ fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Resu
 /// 旧服务端会把领取的外来线索移到 ownStock。只用本地投递回执、
 /// 稳定事件 ID 与发送/接收归属共同证明它确实是他人投递的线索。
 fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) -> bool {
-    let Some(id) = clue.get("id").and_then(Value::as_str) else {
+    let Some(id) = clue.field_str("id") else {
         return false;
     };
     let mut parts = id.splitn(4, ':');
@@ -1615,7 +1556,7 @@ pub fn prepare_clue_gift(
     friend_id: &str,
     now: i64,
     count_mission: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let source_uid = state
         .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索赠送来源账号无效")?;
     if clue_id.is_empty() || friend_id.is_empty() || friend_id == source_uid {
@@ -1647,7 +1588,7 @@ pub fn accept_clue_gift(
     constants: &ClueConstants,
     gift: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     validate_clue_gift(constants, gift, now)?;
     let receiver_uid = state
         .get(&["status", "uid"]).and_then(|value| clue_uid(&value)).or_bad_request("线索接收账号无效")?;
@@ -1673,7 +1614,7 @@ pub struct ReceiveClueOutcome {
 }
 
 /// 旧档计数没有日期，首次同步取较大值以免重复奖励，之后按国服 04:00 重置。
-pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> RuleResult {
     let Some(slot) = state
         .object_keys(&["building", "rooms", "MEETING"])
         .and_then(|slots| slots.into_iter().next())
@@ -1706,7 +1647,7 @@ pub fn receive_clue_to_stock(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_ids: &[String],
-) -> Result<ReceiveClueOutcome, RuleError> {
+) -> RuleResult<ReceiveClueOutcome> {
     receive_clue_to_stock_inner(state, constants, clue_ids, None)
 }
 
@@ -1715,7 +1656,7 @@ pub fn receive_clue_to_stock_at(
     constants: &ClueConstants,
     clue_ids: &[String],
     now: i64,
-) -> Result<ReceiveClueOutcome, RuleError> {
+) -> RuleResult<ReceiveClueOutcome> {
     refresh_received_clue_day(state, now)?;
     receive_clue_to_stock_inner(state, constants, clue_ids, Some(now))
 }
@@ -1725,7 +1666,7 @@ fn receive_clue_to_stock_inner(
     constants: &ClueConstants,
     clue_ids: &[String],
     now: Option<i64>,
-) -> Result<ReceiveClueOutcome, RuleError> {
+) -> RuleResult<ReceiveClueOutcome> {
     let wire_counter = now.is_some();
     let mut outcome = ReceiveClueOutcome::default();
     if clue_ids.is_empty() {
@@ -1739,7 +1680,7 @@ fn receive_clue_to_stock_inner(
     let mut receive = array_of(&room, "receiveStock");
     let legacy_count_path = ["clue", "receiveCount", slot_id.as_str()];
     let mut receive_count = if wire_counter {
-        room.get("received").and_then(Value::as_i64).unwrap_or(0)
+        room.field_i64("received").unwrap_or(0)
     } else {
         ext_get_i64(state, &legacy_count_path).unwrap_or(0)
     };
@@ -1750,9 +1691,7 @@ fn receive_clue_to_stock_inner(
         };
         // 缺失到期时间的旧线索仍可领取。
         if now.is_some_and(|now| {
-            receive[index]
-                .get("ts")
-                .and_then(Value::as_i64)
+            receive[index].field_i64("ts")
                 .is_some_and(|ts| ts <= now)
         }) {
             continue;
@@ -1791,10 +1730,7 @@ pub struct BoardOutcome {
     pub count: usize,
 }
 
-pub fn put_clue_to_the_board(
-    state: &mut PlayerState,
-    clue_id: &str,
-) -> Result<BoardOutcome, RuleError> {
+pub fn put_clue_to_the_board(state: &mut PlayerState, clue_id: &str) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
     if clue_id.is_empty() {
         return Ok(outcome);
@@ -1807,7 +1743,7 @@ pub fn put_clue_to_the_board(
     let Some(index) = find_clue(&own, clue_id) else {
         return Ok(outcome);
     };
-    let Some(ty) = own[index].get("type").and_then(Value::as_str) else {
+    let Some(ty) = own[index].field_str("type") else {
         return Ok(outcome);
     };
     let ty = ty.to_string();
@@ -1828,7 +1764,7 @@ pub fn put_clue_to_the_board_auto(
     state: &mut PlayerState,
     constants: &ClueConstants,
     now: i64,
-) -> Result<BoardOutcome, RuleError> {
+) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
@@ -1841,13 +1777,13 @@ pub fn put_clue_to_the_board_auto(
             continue;
         }
         let Some((_, index)) = own.iter().enumerate().filter_map(|(index, clue)| {
-            if clue.get("type").and_then(Value::as_str) != Some(faction.as_str())
-                || clue.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
-                || clue.get("inUse").and_then(Value::as_i64).unwrap_or(0) != 0
+            if clue.field_str("type") != Some(faction.as_str())
+                || clue.field_str("id").is_none_or(str::is_empty)
+                || clue.field_i64("inUse").unwrap_or(0) != 0
             {
                 return None;
             }
-            let expires = clue.get("ts").and_then(Value::as_i64).unwrap_or(i64::MAX);
+            let expires = clue.field_i64("ts").unwrap_or(i64::MAX);
             (expires > now).then_some((expires, index))
         }).min() else {
             continue;
@@ -1867,7 +1803,7 @@ pub fn put_clue_to_the_board_auto(
     Ok(outcome)
 }
 
-pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> Result<BoardOutcome, RuleError> {
+pub fn take_clue_from_board(state: &mut PlayerState, ty: &str) -> RuleResult<BoardOutcome> {
     let mut outcome = BoardOutcome::default();
     if ty.is_empty() {
         return Ok(outcome);
@@ -1908,7 +1844,7 @@ pub fn delete_own_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_id: &str,
-) -> Result<DeleteClueOutcome, RuleError> {
+) -> RuleResult<DeleteClueOutcome> {
     let mut outcome = DeleteClueOutcome::default();
     if clue_id.is_empty() {
         return Ok(outcome);
@@ -1921,7 +1857,7 @@ pub fn delete_own_clue(
         return Ok(outcome);
     };
     let before = own.len();
-    own.retain(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id));
+    own.retain(|clue| clue.field_str("id") != Some(clue_id));
     if own.len() == before {
         return Ok(outcome);
     }
@@ -1934,10 +1870,7 @@ pub fn delete_own_clue(
     Ok(outcome)
 }
 
-pub fn delete_receive_clue(
-    state: &mut PlayerState,
-    clue_id: &str,
-) -> Result<DeleteClueOutcome, RuleError> {
+pub fn delete_receive_clue(state: &mut PlayerState, clue_id: &str) -> RuleResult<DeleteClueOutcome> {
     let mut outcome = DeleteClueOutcome::default();
     if clue_id.is_empty() {
         return Ok(outcome);
@@ -1950,7 +1883,7 @@ pub fn delete_receive_clue(
         return Ok(outcome);
     };
     let before = receive.len();
-    receive.retain(|clue| clue.get("id").and_then(Value::as_str) != Some(clue_id));
+    receive.retain(|clue| clue.field_str("id") != Some(clue_id));
     if receive.len() == before {
         return Ok(outcome);
     }
@@ -1973,7 +1906,7 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
         }
         let mut kept = Vec::with_capacity(list.len());
         for mut clue in list {
-            let ts = clue.get("ts").and_then(Value::as_i64);
+            let ts = clue.field_i64("ts");
             match ts {
                 None => {
                     clue["ts"] = json!(now.saturating_add(expiry));
@@ -1981,8 +1914,8 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
                 }
                 Some(ts) if ts > now => kept.push(clue),
                 Some(_) => {
-                    if clue.get("inUse").and_then(Value::as_i64) == Some(1) {
-                        if let Some(id) = clue.get("id").and_then(Value::as_str) {
+                    if clue.field_i64("inUse") == Some(1) {
+                        if let Some(id) = clue.field_str("id") {
                             clear_board_entry(room, id);
                         }
                     }
@@ -1995,7 +1928,7 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
     let alive: Vec<String> = ["ownStock", "receiveStock"]
         .iter()
         .flat_map(|key| array_of(room, key))
-        .filter_map(|clue| clue.get("id").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|clue| clue.field_str("id").map(str::to_string))
         .collect();
     let mut board = board_of(room);
     let mut changed = false;
@@ -2003,9 +1936,7 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
         let dead: Vec<String> = map
             .iter()
             .filter(|(_, id)| {
-                id.as_str()
-                    .map(|id| !alive.iter().any(|alive| alive == id))
-                    .unwrap_or(false)
+                id.as_str().is_some_and(|id| !alive.iter().any(|alive| alive == id))
             })
             .map(|(ty, _)| ty.clone())
             .collect();
@@ -2030,7 +1961,7 @@ pub fn get_clue_box(
     state: &mut PlayerState,
     constants: &ClueConstants,
     now: i64,
-) -> Result<ClueBoxOutcome, RuleError> {
+) -> RuleResult<ClueBoxOutcome> {
     let mut outcome = ClueBoxOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
@@ -2043,19 +1974,17 @@ pub fn get_clue_box(
     }
     // 旧档的 receiveStock 仍混合待收和裸记录。只排除明确不待领的条目，
     // 不能将未分类的有效记录凭来源或数量猜成已收。
-    let placed: std::collections::BTreeSet<&str> = room
-        .get("board")
-        .and_then(Value::as_object)
+    let placed: std::collections::BTreeSet<&str> = room.field_object("board")
         .into_iter()
         .flat_map(|board| board.values().filter_map(Value::as_str))
         .collect();
-    if let Some(receive) = room.get("receiveStock").and_then(Value::as_array) {
+    if let Some(receive) = room.field_array("receiveStock") {
         outcome.boxed.extend(receive.iter().filter(|clue| {
             let in_use = clue.get("inUse").is_some_and(|flag| {
                 flag.as_i64().is_some_and(|value| value != 0) || flag.as_bool() == Some(true)
             });
             !in_use
-                && !clue.get("id").and_then(Value::as_str).is_some_and(|id| placed.contains(id))
+                && !clue.field_str("id").is_some_and(|id| placed.contains(id))
         }).cloned());
     }
     Ok(outcome)
@@ -2066,14 +1995,14 @@ pub struct MeetingRewardOutcome {
     pub granted: i64,
 }
 
-pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOutcome, RuleError> {
+pub fn get_meetingroom_reward(state: &mut PlayerState) -> RuleResult<MeetingRewardOutcome> {
     let mut outcome = MeetingRewardOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
     };
     let mut room = old.clone();
     let mut granted = 0i64;
-    if let Some(reward) = room.get("socialReward").and_then(Value::as_object) {
+    if let Some(reward) = room.field_object("socialReward") {
         for key in ["daily", "search"] {
             granted = granted.saturating_add(reward.get(key).and_then(Value::as_i64).unwrap_or(0));
         }
@@ -2093,9 +2022,7 @@ pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOu
         });
     if !managed_share
         && room
-            .get("infoShare")
-            .map(|v| v.is_object())
-            .unwrap_or(false)
+            .get("infoShare").is_some_and(|v| v.is_object())
     {
         room["infoShare"]["reward"] = json!(0);
     }

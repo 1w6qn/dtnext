@@ -4,13 +4,8 @@
 use dtnext_rules_core::character::{
     active_profile_ref, char_key, char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
-use serde_json::{Map, Value};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::building_skills::active_buffs_with_slot_selection;
-use crate::RuleError;
 
 mod assistance;
 mod wisdom;
@@ -146,7 +141,7 @@ pub fn spec_cond(
 }
 
 fn has_max_main_skill(package: &Package, operator: &Map<String, Value>) -> bool {
-    let Some(char_id) = operator.get("charId").and_then(Value::as_str) else {
+    let Some(char_id) = operator.field_str("charId") else {
         return false;
     };
     // 主技能升级由基础干员记录控制、不随升变职业切换。第一等级没有升级条目。
@@ -188,10 +183,10 @@ pub(crate) fn can_select_trainee(
     else {
         return false;
     };
-    profile.get("skills").and_then(Value::as_array).is_some_and(|skills| {
+    profile.field_array("skills").is_some_and(|skills| {
         skills.iter().enumerate().any(|(index, skill)| {
             skill.is_object()
-                && skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0) < room_level
+                && skill.field_i64("specializeLevel").unwrap_or(0) < room_level
                 && definitions.table(index)
                     .and_then(|definition| definition.list("SpecializeLevelUpData"))
                     .is_some_and(|ranks| !ranks.is_empty())
@@ -217,7 +212,7 @@ fn training_rooms(state: &mut PlayerState) -> Option<Map<String, Value>> {
 }
 
 fn room_trainee(room: &Value) -> Option<&Map<String, Value>> {
-    room.get("trainee").and_then(Value::as_object)
+    room.field_object("trainee")
 }
 
 fn trainee_inst(room: &Value) -> i64 {
@@ -295,7 +290,7 @@ fn training_time_reduction(
     room: &Value,
     slot_id: &str,
     trainee: i64,
-) -> Result<f64, RuleError> {
+) -> RuleResult<f64> {
     if TRAINING_ASSIST.enabled(state) {
         return assistance::consume_reduction(state, package, slot_id, room, trainee);
     }
@@ -305,9 +300,7 @@ fn training_time_reduction(
         return Ok(0.0);
     }
     let key = char_key(trainer);
-    let warmup_sec = state
-        .get_i64(&["building", "chars", key.as_str(), "warmupSec"])
-        .unwrap_or(0);
+    let warmup_sec = state.get_i64_or_zero(&["building", "chars", key.as_str(), "warmupSec"]);
     Ok(if warmup_sec >= 5 * 3600 { 0.5 } else { 0.0 })
 }
 
@@ -322,9 +315,7 @@ fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) 
     let level = state
         .get_i64(&["troop", "chars", key.as_str(), "level"])
         .unwrap_or(1);
-    let phase = state
-        .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-        .unwrap_or(0);
+    let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
     active_buffs_with_slot_selection(
         package,
         &char_id,
@@ -356,11 +347,9 @@ fn wisdom_profession(
     let key = char_key(inst);
     let troop = state.get(&["troop", "chars", key.as_str()])?;
     let troop = troop.as_object()?;
-    let char_id = troop.get("charId").and_then(Value::as_str)?;
-    let level = troop.get("level").and_then(Value::as_i64).unwrap_or(0);
-    let evolve = troop
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let char_id = troop.field_str("charId")?;
+    let level = troop.field_i64("level").unwrap_or(0);
+    let evolve = troop.field_i64("evolvePhase")
         .unwrap_or(0);
     let buffs = active_buffs_with_slot_selection(
         package,
@@ -392,7 +381,7 @@ fn set_wisdom(
     activated: bool,
     reset: bool,
     fulltime: Option<bool>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = |field| ["building", "rooms", TRAINING_ROOMS_FIELD, slot_id, "buff", "reduceTimeBd", field];
     state.set_i64(&path("cnt"), cnt)?;
     state.set_value(&path("activated"), Value::from(activated))?;
@@ -403,7 +392,7 @@ fn set_wisdom(
     Ok(())
 }
 
-fn reset_training_room_waiting(state: &mut PlayerState, slot: &str, now: i64) -> Result<(), RuleError> {
+fn reset_training_room_waiting(state: &mut PlayerState, slot: &str, now: i64) -> RuleResult {
     state.set_i64(&seat_path(slot, "trainee", "state"), SEAT_WAITING)?;
     state.set_i64(&seat_path(slot, "trainee", "targetSkill"), -1)?;
     state.set_i64(&seat_path(slot, "trainer", "state"), SEAT_WAITING)?;
@@ -417,14 +406,14 @@ pub(crate) fn clear_stale_completed_training(
     slot: &str,
     room: &Value,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if trainee_state(room) != SEAT_COMPLETE {
         return Ok(false);
     }
     let inst = trainee_inst(room);
     let Some(index) = trainee_skill(room).filter(|index| *index >= 0) else { return Ok(false) };
     let Some(level) = read_skill(state, inst, index)
-        .and_then(|skill| skill.get("specializeLevel").and_then(Value::as_i64))
+        .and_then(|skill| skill.field_i64("specializeLevel"))
         .filter(|level| *level >= 3) else { return Ok(false) };
     settle_skill(state, inst, index, level)?;
     reset_training_room_waiting(state, slot, now)?;
@@ -444,7 +433,7 @@ fn profile_skill(profile: &Map<String, Value>, index: i64) -> Option<&Value> {
 }
 
 fn next_specialization_level(skill: &Map<String, Value>) -> Option<i64> {
-    let level = skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0).max(0);
+    let level = skill.field_i64("specializeLevel").unwrap_or(0).max(0);
     (level < 3).then(|| level + 1)
 }
 
@@ -453,7 +442,7 @@ fn update_skill(
     inst: i64,
     index: usize,
     update: impl FnOnce(&mut Map<String, Value>) -> bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(char) = crate::character::char_object(state, inst) else { return Ok(false) };
     let Some((_, template, profile)) = active_profile_ref(&char) else { return Ok(false) };
     let Some(mut skills) = profile.get("skills").cloned() else { return Ok(false) };
@@ -470,7 +459,7 @@ pub(crate) fn translate_training_deadline(
     state: &mut PlayerState,
     slot: &str,
     seconds: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(room) = state.get(&["building", "rooms", TRAINING_ROOMS_FIELD, slot]) else {
         return Ok(());
     };
@@ -482,7 +471,7 @@ pub(crate) fn translate_training_deadline(
         return Ok(());
     };
     update_skill(state, inst, index, |skill| {
-        let Some(ts) = skill.get("completeUpgradeTime").and_then(Value::as_i64).filter(|&ts| ts > 0)
+        let Some(ts) = skill.field_i64("completeUpgradeTime").filter(|&ts| ts > 0)
         else {
             return false;
         };
@@ -492,12 +481,7 @@ pub(crate) fn translate_training_deadline(
     Ok(())
 }
 
-fn settle_skill(
-    state: &mut PlayerState,
-    inst: i64,
-    index: i64,
-    target_level: i64,
-) -> Result<bool, RuleError> {
+fn settle_skill(state: &mut PlayerState, inst: i64, index: i64, target_level: i64) -> RuleResult<bool> {
     update_skill(state, inst, index as usize, |skill| {
         skill.insert("specializeLevel".into(), Value::from(target_level));
         skill.insert("state".into(), Value::from(0));
@@ -513,7 +497,7 @@ fn finish_training(
     inst: i64,
     index: i64,
     target_level: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if settle_skill(state, inst, index, target_level)? {
         crate::mission::on_upgrade_specialization(state, package, target_level)?;
     }
@@ -541,10 +525,7 @@ fn effective_training_speed(state: &mut PlayerState, slot_id: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-pub(crate) fn refresh_training_speeds(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<usize, RuleError> {
+pub(crate) fn refresh_training_speeds(state: &mut PlayerState, now: i64) -> RuleResult<usize> {
     let Some(rooms) = training_rooms(state) else {
         return Ok(0);
     };
@@ -554,7 +535,7 @@ pub(crate) fn refresh_training_speeds(
             continue;
         }
         let speed = effective_training_speed(state, &slot_id).max(0.01);
-        let trainee = room.get("trainee").and_then(Value::as_object);
+        let trainee = room.field_object("trainee");
         let current = trainee
             .and_then(|trainee| trainee.get("speed"))
             .and_then(Value::as_f64)
@@ -578,7 +559,7 @@ pub(crate) fn refresh_training_speeds(
                 let remaining = (max_point - process).max(0.0);
                 let eta = now.saturating_add((remaining / speed).ceil() as i64);
                 if update_skill(state, inst, skill as usize, |entry| {
-                    if entry.get("completeUpgradeTime").and_then(Value::as_i64) == Some(eta) {
+                    if entry.field_i64("completeUpgradeTime") == Some(eta) {
                         return false;
                     }
                     entry.insert("completeUpgradeTime".into(), Value::from(eta));
@@ -592,10 +573,7 @@ pub(crate) fn refresh_training_speeds(
     Ok(changed)
 }
 
-pub(crate) fn reconcile_training_staffing(
-    state: &mut PlayerState,
-    package: &Package,
-) -> Result<(), RuleError> {
+pub(crate) fn reconcile_training_staffing(state: &mut PlayerState, package: &Package) -> RuleResult {
     if TRAINING_ASSIST.enabled(state) {
         let track_wisdom = training_wisdom_enabled(state);
         for (slot, room) in training_rooms(state).into_iter().flatten() {
@@ -616,7 +594,7 @@ pub(crate) fn reconcile_training_staffing(
 }
 
 /// 房间工位是换班的共同事实来源；换教官时保留学员已经开始的训练。
-fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> Result<(), RuleError> {
+fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> RuleResult {
     if state
         .get_str(&["building", "roomSlots", slot, "roomId"])
         .as_deref()
@@ -656,7 +634,7 @@ fn write_training_start(
     target_skill: i64,
     now: i64,
     training_seconds: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let speed = effective_training_speed(state, slot_id);
     state.set_i64(&seat_path(slot_id, "trainee", "charInstId"), char_inst_id)?;
     state.set_i64(&seat_path(slot_id, "trainee", "state"), SEAT_TRAINING)?;
@@ -682,7 +660,7 @@ pub fn upgrade_specialization(
     now: i64,
     request: &UpgradeRequest,
     instant: bool,
-) -> Result<SpecUpgradeOutcome, RuleError> {
+) -> RuleResult<SpecUpgradeOutcome> {
     let event_time = now;
     let mut out = SpecUpgradeOutcome::default();
     let mut target_skill = request.skill_index.filter(|value| *value >= 0);
@@ -747,15 +725,13 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
     };
-    let evolve_phase = troop_char
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let evolve_phase = troop_char.field_i64("evolvePhase")
         .unwrap_or(0);
     let Some(skill) = profile_skill(profile, target_skill).and_then(Value::as_object) else {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
     };
-    if skill.get("unlock").and_then(Value::as_i64).unwrap_or(0) != 1 {
+    if skill.field_i64("unlock").unwrap_or(0) != 1 {
         out.reject = Some(SpecReject::SkillLocked);
         return Ok(out);
     }
@@ -777,10 +753,8 @@ pub fn upgrade_specialization(
         return Ok(out);
     }
     // 配置切换（等待 → 即时）遗留：材料在发起时已扣，直接结算，不重复扣费。
-    let skill_state = skill.get("state").and_then(Value::as_i64).unwrap_or(0);
-    let complete_at = skill
-        .get("completeUpgradeTime")
-        .and_then(Value::as_i64)
+    let skill_state = skill.field_i64("state").unwrap_or(0);
+    let complete_at = skill.field_i64("completeUpgradeTime")
         .unwrap_or(-1);
     let Some((slot_id, room)) = derived.or_else(|| first_training_room(&rooms)) else {
         out.reject = Some(SpecReject::NoTrainee);
@@ -905,7 +879,7 @@ pub fn complete_upgrade_specialization(
     now: i64,
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
-) -> Result<SpecCompleteOutcome, RuleError> {
+) -> RuleResult<SpecCompleteOutcome> {
     // 领取失败须丢弃本次按需推进的训练进度。
     let mut prepared = state.fork();
     let out = complete_upgrade_specialization_prepared(
@@ -927,7 +901,7 @@ fn complete_upgrade_specialization_prepared(
     now: i64,
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
-) -> Result<SpecCompleteOutcome, RuleError> {
+) -> RuleResult<SpecCompleteOutcome> {
     let now = if TRAINING_ASSIST.enabled(state) {
         now.max(crate::accrue::building_clock(state).unwrap_or(now))
     } else {

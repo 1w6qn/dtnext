@@ -1,6 +1,4 @@
-use serde_json::Value;
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 const GACHA: &str = "trap_187_arcgacha";
 const GACHA_SKILL: &str = "sktok_arcgacha";
@@ -17,7 +15,7 @@ pub(super) struct BattleStats {
 }
 
 impl BattleStats {
-    pub fn read(report: &Value) -> Result<Self, RuleError> {
+    pub fn read(report: &Value) -> RuleResult<Self> {
         let stats = &report["battleData"]["stats"];
         let score = stats
             .pointer("/extraBattleInfo/gamecity_score")
@@ -55,7 +53,7 @@ impl BattleStats {
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
+    value[key].str_or_empty()
 }
 
 fn number(value: &Value) -> Option<i64> {
@@ -63,10 +61,7 @@ fn number(value: &Value) -> Option<i64> {
 }
 
 fn count(stats: &Value, name: &str, matches: impl Fn(&Value) -> bool) -> i64 {
-    stats[name]
-        .as_array()
-        .into_iter()
-        .flatten()
+    stats[name].array_items()
         .filter(|row| matches(&row["Key"]))
         .filter_map(|row| number(&row["Value"]))
         .filter(|value| *value > 0)

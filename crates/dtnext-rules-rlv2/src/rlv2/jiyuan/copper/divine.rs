@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 use crate::rlv2::battle_reward::grant_reward_item;
 
@@ -82,14 +81,12 @@ pub(in crate::rlv2) fn choice_available(
     }
     if choice == "choice_ro5_lokk56_10" {
         return Some(player["cursor"]["zone"].as_i64().is_some_and(|zone| {
-            current["module"]["sky"]["zones"][zone.to_string()]["ap"]
-                .as_i64()
-                .unwrap_or(0)
+            current["module"]["sky"]["zones"][zone.to_string()]["ap"].i64_or_zero()
                 > 0
         }));
     }
     if matches!(choice, "choice_ro5_spband_35" | "choice_ro5_spband1_29") {
-        return Some(player["property"]["hp"]["current"].as_i64().unwrap_or(0) > 5);
+        return Some(player["property"]["hp"]["current"].i64_or_zero() > 5);
     }
     if lk_payment(choice) || lk(choice, 10) {
         return Some(crate::rlv2::choice_costs_affordable(
@@ -98,7 +95,7 @@ pub(in crate::rlv2) fn choice_available(
             description,
         ));
     }
-    let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+    let gold = player["property"]["gold"].i64_or_zero();
     match choice {
         "choice_ro5_ent3_1" => return Some((10..20).contains(&gold)),
         "choice_ro5_ent3_14" => return Some((20..50).contains(&gold)),
@@ -385,7 +382,7 @@ fn coin_counts<'a>(
     coins: &BTreeMap<&str, Record<'_>>,
     bag: &Map<String, Value>,
     indexes: impl IntoIterator<Item = &'a String>,
-) -> Result<Coins, RuleError> {
+) -> RuleResult<Coins> {
     let mut counts = Coins::default();
     for index in indexes {
         let coin = bag[index]["id"]
@@ -447,7 +444,7 @@ pub(in crate::rlv2) fn project_options(
         .filter(|id| options.get(id).and_then(Value::as_i64) == Some(1))
         .collect();
     let pool = jiyuan_mechanics::relic_pool(state, detail, current, false);
-    let start = current["game"]["start"].as_i64().unwrap_or(0);
+    let start = current["game"]["start"].i64_or_zero();
     let random_seed = seed(start, THEME, &format!("chest|{}", player["cursor"]));
     for (id, relic) in active
         .into_iter()
@@ -460,10 +457,7 @@ pub(in crate::rlv2) fn project_options(
 fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
     use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
     let has_yan = |record: &Record<'_>| record.str("NationId") == Some("yan");
-    current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flat_map(|chars| chars.values())
+    current["troop"]["chars"].object_values()
         .filter_map(|char| char["charId"].as_str())
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -490,7 +484,7 @@ pub(in crate::rlv2) fn begin(
     choice: &str,
     next_scene: &str,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some((family, id)) = selector(choice) else {
         return Ok(None);
     };
@@ -589,7 +583,7 @@ fn grant(
     item: &str,
     count: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if item == "rogue_5_sky_ap" {
         super::super::super::portal::change_sky_ap(current, player, count)?;
     } else {
@@ -613,7 +607,7 @@ pub(super) fn confirm(
     current: &mut Value,
     event: &Value,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(index) = event["index"].as_str() else {
         return Ok(false);
     };
@@ -684,7 +678,7 @@ fn grant_ticket(
     now: i64,
     event: &str,
     professions: usize,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if professions == 0 {
         return Ok(());
     }
@@ -750,7 +744,7 @@ pub(in crate::rlv2) fn followup(
     now: i64,
     event: &str,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current) {
         return Err(RuleError::bad_request("需要招募至少四名炎国阵营干员"));
     }
@@ -793,7 +787,7 @@ pub(in crate::rlv2) fn followup(
         | "choice_ro5_spband1_29" => {
             let pool = match choice {
                 "choice_ro5_spband_34" | "choice_ro5_spband1_28" => {
-                    let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+                    let gold = player["property"]["gold"].i64_or_zero();
                     grant(state, pkg, detail, current, player, GOLD, -gold, now)?;
                     "pool_reroll_copper_high"
                 }
@@ -846,7 +840,7 @@ pub(in crate::rlv2) fn followup(
         }
         "choice_ro5_ticket_1" | "choice_ro5_spband_10" | "choice_ro5_spband1_9" => {
             let inventory = &mut current["inventory"];
-            let limit = inventory["stashRecruitLimit"].as_i64().unwrap_or(0);
+            let limit = inventory["stashRecruitLimit"].i64_or_zero();
             inventory["stashRecruitLimit"] = json!(limit.saturating_add(1).min(15));
             grant_ticket(state, pkg, detail, current, player, now, event, 1)?;
         }
@@ -855,7 +849,7 @@ pub(in crate::rlv2) fn followup(
         | "choice_ro5_spband1_12"
         | "choice_ro5_ticket_6" => {
             let inventory = &mut current["inventory"];
-            let cap = inventory["stashRecruitLimit"].as_i64().unwrap_or(0).clamp(0, 15) as usize;
+            let cap = inventory["stashRecruitLimit"].i64_or_zero().clamp(0, 15) as usize;
             let stash = inventory["stashRecruit"].as_array_mut().or_internal("界园暂存招募券状态缺失")?;
             let count = if choice == "choice_ro5_ticket_6" {
                 let count = stash.len();
@@ -869,9 +863,7 @@ pub(in crate::rlv2) fn followup(
                 .filter_map(|entry| entry.str("StashedTicketId"))
                 .filter(|id| !id.is_empty())
                 .collect();
-            if count > 0 && pool.is_empty() {
-                return Err(RuleError::internal("界园缺少可暂存的招募券配置"));
-            }
+            RuleError::internal_if(count > 0 && pool.is_empty(), "界园缺少可暂存的招募券配置")?;
             stash.extend((0..count).map(|_| json!(pool[rng_below(&mut rng, pool.len())])));
         }
         "choice_ro5_ticket_8" | "choice_ro5_spband_16" | "choice_ro5_spband1_15" => {
@@ -883,7 +875,7 @@ pub(in crate::rlv2) fn followup(
             grant(state, pkg, detail, current, player, TICKET, 1, now)?;
         }
         "choice_ro5_heaven3_6" | "choice_ro5_heaven3_7" => {
-            let cost = player["property"]["gold"].as_i64().unwrap_or(0).clamp(0, 5);
+            let cost = player["property"]["gold"].i64_or_zero().clamp(0, 5);
             grant(state, pkg, detail, current, player, GOLD, -cost, now)?;
             grant(
                 state,
@@ -898,10 +890,7 @@ pub(in crate::rlv2) fn followup(
         }
         "choice_ro5_sacrifice1_29" | "choice_ro5_spband_46" | "choice_ro5_spband1_34" => {
             let catalog = records(detail, "Items");
-            let slots: Vec<_> = current["inventory"]["relic"]
-                .as_object()
-                .into_iter()
-                .flat_map(|relics| relics.iter())
+            let slots: Vec<_> = current["inventory"]["relic"].object_entries()
                 .filter_map(|(slot, item)| {
                     let id = item["id"].as_str()?;
                     (catalog.get(id)?.i64("Type") == Some(9)

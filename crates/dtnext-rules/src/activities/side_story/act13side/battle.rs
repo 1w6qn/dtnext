@@ -1,10 +1,5 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::RuleError;
 
 const ORIGINAL_TOKEN: &str = "act13side_token_model";
 const RERUN_TOKEN: &str = "act13side_token_model_rep_1";
@@ -70,7 +65,7 @@ pub(crate) fn record_win(
     stars: i64,
     stats: &Value,
     squad: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let own_squad = dtnext_rules_core::squad::squad_char_stats(state, squad);
     super::on_win(state, package, now, stage_id, stars, |params| {
         daily_matches(params, stage_id, stars, stats, &own_squad)

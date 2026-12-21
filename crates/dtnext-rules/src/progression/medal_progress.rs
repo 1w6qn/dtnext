@@ -2,16 +2,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, Weak};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{activity, ext};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MEDAL_CONTAINER, MEDAL_TABLE};
 use dtnext_rules_rlv2::rlv2;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
-use crate::RuleError;
 pub use dtnext_rules_core::medal::{
     MedalRefresh, mark_pending_finished, record_manufacture, record_recycle,
     record_workshop_group, settle_collection_medals, workshop_group_progress,
@@ -102,9 +98,9 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
     items.iter().map(|item| MedalChar {
         id: item["charId"].as_str().map(str::to_owned),
         gain_time: item["gainTime"].as_i64(),
-        phase: item["evolvePhase"].as_i64().unwrap_or(0),
-        potential: item["potentialRank"].as_i64().unwrap_or(0),
-        skill_level: item["mainSkillLvl"].as_i64().unwrap_or(0),
+        phase: item["evolvePhase"].i64_or_zero(),
+        potential: item["potentialRank"].i64_or_zero(),
+        skill_level: item["mainSkillLvl"].i64_or_zero(),
         highest_spec: super::highest_specialization_value(&item["skills"]),
         favor_points: super::favor::whole_points(item["favorPoint"].as_f64().unwrap_or(0.0)),
     }).collect()
@@ -190,11 +186,7 @@ fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
     }
 }
 
-pub fn refresh_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<MedalRefresh, RuleError> {
+pub fn refresh_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<MedalRefresh> {
     refresh_medals_inner(state, pkg, now, MedalScope::All)
 }
 
@@ -269,7 +261,7 @@ pub(crate) fn refresh_sync_medals(
     pkg: &Package,
     now: i64,
     cached: &mut SyncMedals,
-) -> Result<MedalRefresh, RuleError> {
+) -> RuleResult<MedalRefresh> {
     let defs = medal_defs(pkg, now);
     refresh_with_defs(state, pkg, now, MedalScope::All, &defs, Some(cached))
 }
@@ -279,7 +271,7 @@ fn refresh_medals_inner(
     pkg: &Package,
     now: i64,
     scope: MedalScope<'_>,
-) -> Result<MedalRefresh, RuleError> {
+) -> RuleResult<MedalRefresh> {
     if let MedalScope::Activity(activity) = scope {
         if !activity.active(state, pkg, now) {
             return Ok(MedalRefresh::default());
@@ -295,7 +287,7 @@ fn refresh_with_defs(
     scope: MedalScope<'_>,
     defs: &Arc<MedalDefs>,
     cached: Option<&mut SyncMedals>,
-) -> Result<MedalRefresh, RuleError> {
+) -> RuleResult<MedalRefresh> {
     let mut out = MedalRefresh::default();
     // 只有全量刷新可以消费其他事件留下的 pending。
     let mut newly_finished: HashSet<String> = if scope.is_full() {
@@ -369,7 +361,7 @@ pub(crate) fn record_car_accessory(
     package: &Package,
     now: i64,
     accessory: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if activity_medals::car_accessory_edition(package, now).is_none() {
         return Ok(());
     }
@@ -409,7 +401,7 @@ pub fn settle_counter_medals(
     package: &Package,
     now: i64,
     template: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let medals = settle_event_counter_medals(state, package, now, template)?;
     crate::system_push::enqueue_medals(state, medals)
 }

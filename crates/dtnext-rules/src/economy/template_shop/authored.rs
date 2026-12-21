@@ -1,5 +1,5 @@
 // 仅为新建满档模拟有限库存兑换。补充活动币与成功购买须同时生效。
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -11,7 +11,7 @@ impl TemplateShopTables {
         state: &mut PlayerState,
         package: &Package,
         now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.settle_authored_events(state, package, now).map(drop)
     }
 
@@ -20,7 +20,7 @@ impl TemplateShopTables {
         state: &mut PlayerState,
         package: &Package,
         now: i64,
-    ) -> Result<Grants, RuleError> {
+    ) -> RuleResult<Grants> {
         let mut totals = Grants::new();
         for (shop_id, shop) in &self.shops {
             let Some(edition) = self.local_act9d0_shop(Some(package), shop_id, now) else {
@@ -38,7 +38,7 @@ impl TemplateShopTables {
             for _ in 0..=groups.len() {
                 let mut changed = false;
                 for (group_id, group) in groups {
-                    for (good_id, good) in group["shopGood"].as_object().into_iter().flatten() {
+                    for (good_id, good) in group["shopGood"].object_entries() {
                         if !local_act9d0_good_supported(package, edition, shop, group, good) {
                             continue;
                         }
@@ -64,11 +64,9 @@ impl TemplateShopTables {
                                 break;
                             };
                             let mut purchase = state.fork();
-                            let available = entry
-                                .get("coin")
-                                .and_then(Value::as_i64)
+                            let available = entry.field_i64("coin")
                                 .unwrap_or(0)
-                                .checked_add(state.get_i64(&["inventory", token]).unwrap_or(0))
+                                .checked_add(state.get_i64_or_zero(&["inventory", token]))
                                 .filter(|amount| *amount >= 0)
                                 .ok_or_else(|| {
                                     RuleError::internal("Invalid authored activity wallet")
@@ -121,10 +119,10 @@ fn remaining_exchange(
     group: &Value,
     good_id: &str,
     good: &Value,
-) -> Result<Option<(i64, i64)>, RuleError> {
+) -> RuleResult<Option<(i64, i64)>> {
     if good["goodType"] == "NORMAL" {
         // Nonpositive stock is unlimited; never consume it in a template.
-        let limit = good["availCount"].as_i64().unwrap_or(0);
+        let limit = good["availCount"].i64_or_zero();
         let bought = bought_count(entry, good_id);
         if !(1..=i64::from(i32::MAX)).contains(&limit) || bought < 0 || bought >= limit {
             return Ok(None);
@@ -141,10 +139,7 @@ fn remaining_exchange(
     if complete != 0 {
         return Ok(None);
     }
-    let Some(tier) = group["progressGoods"][id]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let Some(tier) = group["progressGoods"][id].array_items()
         .find(|tier| tier["order"].as_i64() == Some(current))
     else {
         return Ok(None);
@@ -158,7 +153,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires the installed e79 release"]
-    fn authored_event_exchanges_use_current_e79_native_stock() -> Result<(), RuleError> {
+    fn authored_event_exchanges_use_current_e79_native_stock() -> RuleResult {
         let release =
             std::path::PathBuf::from(std::env::var_os("DTNEXT_REGRESSION_RELEASE").unwrap());
         let package = Package::open(
@@ -176,7 +171,7 @@ mod tests {
         );
         let tables = TemplateShopTables::from_source(&config)?;
         let now = 1_797_664_200;
-        let fixture = || -> Result<PlayerState, RuleError> {
+        let fixture = || -> RuleResult<PlayerState> {
             use dtnext_state::{DungeonStageEntry, DungeonStageField};
             let mut state = PlayerState::default_minimal();
             let mut entry = DungeonStageEntry::new("main_01-10");

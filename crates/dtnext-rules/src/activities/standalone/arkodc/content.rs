@@ -1,8 +1,6 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{List, Package, Record};
-
+use dtnext_data::List;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
 
 const ARKVENT_TABLE: &str = "arkvent_table";
@@ -147,7 +145,7 @@ impl Condition {
             kind: record.str("ConditionType")?.to_owned(),
             keys: strings(record.list("VarSeqList")?).collect(),
             comparison: record.i64("Type")?,
-            value: record.i64("Value").unwrap_or_default(),
+            value: record.i64_or_zero("Value"),
         })
     }
 

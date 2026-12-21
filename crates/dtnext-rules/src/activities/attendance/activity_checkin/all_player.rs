@@ -1,16 +1,11 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::grant::grant_activity_rewards;
 use super::{
     TABLE, activity_state, activity_window, detail, flat_expiries,
     require_type, response_checkin, rewards_from_record, state_object,
     write_activity,
 };
-use crate::{RuleError, RuleOptionExt};
 
 pub const ACTIVITY_ID: &str = "act1checkin";
 const BUCKET: &str = "CHECKIN_ALL_PLAYER";
@@ -19,20 +14,19 @@ const AVAILABLE: i64 = 1;
 const DISABLED: i64 = 2;
 const NONE: i64 = -1;
 
-fn config<'a>(package: &'a Package, activity_id: &str, now: i64) -> Result<Record<'a>, RuleError> {
+fn config<'a>(package: &'a Package, activity_id: &str, now: i64) -> RuleResult<Record<'a>> {
     require_type(package, activity_id, BUCKET)?;
     activity_window(package, activity_id, now)?;
     detail(package, "AllPlayerCheckinData", activity_id)
         .ok_or_else(|| RuleError::bad_request(format!("活动 {activity_id} 没有全服签到配置")))
 }
 
-fn public_behaviors(config: Record<'_>) -> Result<BTreeMap<&str, Record<'_>>, RuleError> {
+fn public_behaviors(config: Record<'_>) -> RuleResult<BTreeMap<&str, Record<'_>>> {
     let rows = config.list("PubBhvs").or_internal("全服签到配置缺少 PubBhvs")?;
     let mut behaviors = BTreeMap::new();
     for index in 0..rows.len() {
         let row = rows.table(index).and_then(|row| row.table("Value")).or_internal("全服行为配置无效")?;
-        let id = row
-            .str("AllBehaviorId").filter(|id| !id.is_empty()).or_internal("全服行为缺少 AllBehaviorId")?;
+        let id = row.nonempty_str("AllBehaviorId").or_internal("全服行为缺少 AllBehaviorId")?;
         if behaviors.insert(id, row).is_some() {
             return Err(RuleError::internal(format!("全服行为重复: {id}")));
         }
@@ -40,11 +34,11 @@ fn public_behaviors(config: Record<'_>) -> Result<BTreeMap<&str, Record<'_>>, Ru
     Ok(behaviors)
 }
 
-fn threshold(row: Record<'_>) -> Result<i64, RuleError> {
+fn threshold(row: Record<'_>) -> RuleResult<i64> {
     row.i64("RequiringValue").filter(|value| *value > 0).or_internal("全服行为门槛无效")
 }
 
-fn status(statuses: &Map<String, Value>, id: &str) -> Result<i64, RuleError> {
+fn status(statuses: &Map<String, Value>, id: &str) -> RuleResult<i64> {
     statuses.get(id).map_or(Ok(NONE), |value| {
         value
             .as_i64()
@@ -53,7 +47,7 @@ fn status(statuses: &Map<String, Value>, id: &str) -> Result<i64, RuleError> {
     })
 }
 
-fn progress(records: &Map<String, Value>, id: &str) -> Result<i64, RuleError> {
+fn progress(records: &Map<String, Value>, id: &str) -> RuleResult<i64> {
     records.get(id).map_or(Ok(0), |value| {
         value
             .as_i64()
@@ -68,7 +62,7 @@ pub(super) fn sync(
     now: i64,
     activity_id: &str,
     totals: Option<&BTreeMap<String, i64>>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     let behaviors = public_behaviors(config(package, activity_id, now)?)?;
     let mut activity = activity_state(state, BUCKET, activity_id)?;
     let mut records = state_object(activity.get("allRecord").cloned(), "全服行为记录")?;
@@ -107,7 +101,7 @@ pub(super) fn claim(
     now: i64,
     activity_id: &str,
     all_behavior_id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     let config = config(package, activity_id, now)?;
     let behaviors = public_behaviors(config)?;
     let row = behaviors.get(all_behavior_id).copied().or_bad_request("未知全服签到行为")?;
@@ -141,7 +135,7 @@ pub fn record_stage_clear(
     now: i64,
     stage_id: &str,
     used_assist: bool,
-) -> Result<Option<&'static str>, RuleError> {
+) -> RuleResult<Option<&'static str>> {
     let (public_id, personal_id) = match stage_id {
         "act25side_st01" => ("act1checkin_all_1", "act1checkin_1"),
         "act25side_10" => ("act1checkin_all_2", "act1checkin_2"),

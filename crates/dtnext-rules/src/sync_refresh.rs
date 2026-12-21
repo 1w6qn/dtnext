@@ -1,18 +1,16 @@
 // 仅由时间触发的变化最多延迟 GATE_TTL_SECS 秒。
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::MedalRefresh;
-use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
-use serde_json::json;
+use dtnext_state::{ObjectStamp, PartitionStamp};
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use crate::rlv2::CheckedBlackstream;
 use crate::rlv2::CheckedSarkaz;
-
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_sync_medals, SyncMedals};
 use crate::mission;
-use crate::{recal_rune, tower, RecalRuneTables, RuleError};
+use crate::{recal_rune, tower, RecalRuneTables};
 
 const GATE_PATH: &[&str] = &["sync", "refreshGate"];
 
@@ -77,7 +75,7 @@ struct RosterMissions {
 impl SyncCache {
     pub fn refresh_recal_rune(
         &mut self, state: &mut PlayerState, tables: &Arc<RecalRuneTables>, now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if self.recal.as_ref().is_some_and(|c| c.matches(state, recal_rune::ROOT, tables, now)) {
             return Ok(());
         }
@@ -88,7 +86,7 @@ impl SyncCache {
 
     pub fn refresh_tower_push(
         &mut self, state: &mut PlayerState, package: &Arc<Package>, now: i64,
-    ) -> Result<Vec<serde_json::Value>, RuleError> {
+    ) -> RuleResult<Vec<serde_json::Value>> {
         if self.tower.as_ref().is_some_and(|c| c.matches(state, "tower", package, now)) {
             return Ok(Vec::new());
         }
@@ -104,7 +102,7 @@ impl SyncCache {
 
     fn refresh_missions(
         &mut self, state: &mut PlayerState, pkg: &Arc<Package>, now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let chars = state.object_stamp(&["troop", "chars"]);
         let equipment = state.partition_stamp("equipment");
         // 仅复用持有名单和模组任务已齐全的结论。周轮转、关卡门槛和任务前置仍逐次判断。
@@ -137,7 +135,7 @@ pub fn refresh_sync(
     pkg: &Arc<Package>,
     now: i64,
     cache: &mut SyncCache,
-) -> Result<SyncRefresh, RuleError> {
+) -> RuleResult<SyncRefresh> {
     crate::progression::favor::reconcile_import(state, pkg)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
     crate::checkin::refresh_daily(state, pkg, now)?;

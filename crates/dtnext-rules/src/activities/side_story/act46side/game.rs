@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
-use crate::{random::next_u64, RuleError, RuleOptionExt};
-
+use dtnext_rules_core::prelude::*;
+use crate::random::next_u64;
 use super::{Action, Activity, Stage, TurnOutcome};
 
 const HAND_SIZE: usize = 5;
@@ -98,7 +96,7 @@ enum Effect {
 }
 
 impl Effect {
-    fn from_id(id: &str) -> Result<Self, RuleError> {
+    fn from_id(id: &str) -> RuleResult<Self> {
         match id.strip_prefix("station_rebuild_buff_") {
             Some("1") => Ok(Self::DoubleYield),
             Some("2" | "9") => Ok(Self::ShuffleResources),
@@ -196,11 +194,9 @@ impl Game {
         stage: &Stage,
         uid: &str,
         now: i64,
-    ) -> Result<(Self, RunState), RuleError> {
+    ) -> RuleResult<(Self, RunState)> {
         let node_count = stage.node_icon_style_indices.len();
-        if node_count < 2 || stage.resource_ids.is_empty() {
-            return Err(RuleError::internal("重建场地缺少资源或路线配置"));
-        }
+        RuleError::internal_if(node_count < 2 || stage.resource_ids.is_empty(), "重建场地缺少资源或路线配置")?;
         let buff = stage
             .buff_ids
             .iter()
@@ -213,7 +209,7 @@ impl Game {
                     },
                 })
             })
-            .collect::<Result<Vec<_>, RuleError>>()?;
+            .collect::<RuleResult<Vec<_>>>()?;
         let initial_reduction = stage
             .buff_ids
             .iter()
@@ -287,7 +283,7 @@ impl Game {
         stage: &Stage,
         run: &mut RunState,
         action: Action<'_>,
-    ) -> Result<TurnOutcome, RuleError> {
+    ) -> RuleResult<TurnOutcome> {
         if self.node_list.len() != stage.node_icon_style_indices.len()
             || self.node_list.len() < 2
             || stage.resource_ids.is_empty()
@@ -312,19 +308,14 @@ impl Game {
         })
     }
 
-    fn card(&mut self, index: i32) -> Result<&mut i64, RuleError> {
+    fn card(&mut self, index: i32) -> RuleResult<&mut i64> {
         usize::try_from(index)
             .ok()
             .and_then(|index| self.card_list.get_mut(index))
             .filter(|point| (1..=5).contains(*point)).or_bad_request("修缮规划已使用或索引无效")
     }
 
-    fn advance(
-        &mut self,
-        stage: &Stage,
-        run: &mut RunState,
-        index: i32,
-    ) -> Result<bool, RuleError> {
+    fn advance(&mut self, stage: &Stage, run: &mut RunState, index: i32) -> RuleResult<bool> {
         let steps = std::mem::take(self.card(index)?) as usize;
         let mut progressed = false;
         let chest_yield = stage
@@ -357,7 +348,7 @@ impl Game {
         stage: &Stage,
         run: &mut RunState,
         index: i32,
-    ) -> Result<(bool, bool), RuleError> {
+    ) -> RuleResult<(bool, bool)> {
         let points = *self.card(index)?;
         let combo = matches!(run.mining, Mining::Combo) && points == self.last_card + 1;
         if !matches!(run.mining, Mining::AfterMove) && !combo {
@@ -433,7 +424,7 @@ impl Game {
         progressed
     }
 
-    fn end_round(&mut self, stage: &Stage, run: &mut RunState) -> Result<(), RuleError> {
+    fn end_round(&mut self, stage: &Stage, run: &mut RunState) -> RuleResult {
         self.turn += 1;
         self.card_list.clear();
         self.last_card = -1;
@@ -444,7 +435,7 @@ impl Game {
         Ok(())
     }
 
-    fn begin_turn(&mut self, stage: &Stage, run: &mut RunState) -> Result<(), RuleError> {
+    fn begin_turn(&mut self, stage: &Stage, run: &mut RunState) -> RuleResult {
         for buff in &mut self.buff {
             let effect = Effect::from_id(&buff.id)?;
             if matches!(effect, Effect::LapYield(_) | Effect::ExtraPlans) {
@@ -504,7 +495,7 @@ impl Game {
         Ok(())
     }
 
-    fn finish_lap(&mut self) -> Result<(), RuleError> {
+    fn finish_lap(&mut self) -> RuleResult {
         for buff in &mut self.buff {
             if let Effect::LapYield(amount) = Effect::from_id(&buff.id)? {
                 for node in &mut self.node_list[1..] {

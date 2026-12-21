@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
 
@@ -80,7 +79,7 @@ pub(in crate::rlv2) fn enqueue(
     current: &Value,
     scene: &Value,
     choice: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let trade = Trade::from_choice(choice).or_bad_request("当前不能选择该收藏品交换")?;
     if scene["type"].as_str() != Some("SCENE")
         || scene.pointer("/content/scene/id").and_then(Value::as_str) != Some(trade.origin())
@@ -108,7 +107,7 @@ pub(in crate::rlv2) fn resolve(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let current = candidate.get(&["rlv2", "current"]).unwrap_or_default();
     let event = &current["player"]["pending"][0];

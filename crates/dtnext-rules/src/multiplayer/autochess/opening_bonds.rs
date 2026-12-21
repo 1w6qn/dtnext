@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
 type UnitIds = BTreeMap<String, Vec<i16>>;
 
@@ -19,7 +17,7 @@ pub(super) struct Draft {
 }
 
 fn strings(v: &Value) -> impl Iterator<Item = &str> + Clone {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str)
+    v.array_items().filter_map(Value::as_str)
 }
 
 impl Draft {
@@ -71,7 +69,7 @@ impl Draft {
         mode: &Value,
         squad: &Value,
     ) -> [UnitIds; 2] {
-        let slots: Vec<_> = squad.as_object().into_iter().flatten().filter_map(|(id, slot)| {
+        let slots: Vec<_> = squad.object_entries().filter_map(|(id, slot)| {
             if season["charShopChessDatas"][id]["isHidden"] == true
                 || slot["charId"].as_str().is_none_or(str::is_empty)
             {
@@ -166,7 +164,7 @@ pub(super) fn owned_diy_bond<'a>(
         return None;
     }
     let char_id = slot["charId"].as_str().filter(|id| !id.is_empty())?;
-    let template = slot["tmplId"].as_str().unwrap_or("");
+    let template = slot["tmplId"].str_or_empty();
     let character = crate::autochess::chess_pool::definition(package, char_id, template)?;
     let factions = ["NationId", "GroupId", "TeamId"].map(|field| character.str(field));
     let active = season["bondInfoDict"].as_object()?;
@@ -214,10 +212,10 @@ fn slot_members<'a>(
         return strings(&season["charChessDataDict"][origin]["bondIds"]).collect();
     }
     let Some(char_id) = slot["charId"].as_str().filter(|id| !id.is_empty()) else { return Vec::new() };
-    let template = slot["tmplId"].as_str().unwrap_or("");
+    let template = slot["tmplId"].str_or_empty();
     let Some(char_row) = crate::autochess::chess_pool::definition(package, char_id, template) else { return Vec::new() };
     let groups = ["NationId", "GroupId", "TeamId"].map(|field| char_row.str(field));
-    shared["bondInfoDict"].as_object().into_iter().flatten()
+    shared["bondInfoDict"].object_entries()
         .filter(|(_, row)| row["isPower"] == true && strings(&row["powerIdList"]).any(|id| groups.contains(&Some(id))))
         .map(|(id, _)| id.as_str()).collect()
 }

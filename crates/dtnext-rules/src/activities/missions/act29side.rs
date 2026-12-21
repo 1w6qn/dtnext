@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act29side::{active_id, daily_completed, ORIGINAL, RERUN};
 
@@ -34,7 +35,7 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut out = Vec::new();
     for reward in &meta.rewards {
         if matches!(
@@ -57,7 +58,7 @@ pub(crate) fn refresh_act29side_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(id) = act29side_reward_edition(pkg, now) else {
         return Ok(());
     };
@@ -80,7 +81,7 @@ pub(crate) fn refresh_claim(
     now: i64,
     meta: &MissionDef,
     group: &GroupDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !unlocked(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
         return Ok(false);
     }
@@ -108,7 +109,7 @@ pub(crate) fn refresh_tuning_missions(
     pkg: &Package,
     now: i64,
     id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some((group, missions)) = activity_missions(pkg, id) {
         for meta in missions.iter().filter(|meta| meta.template == DAILY) {
             refresh_claim(state, pkg, now, meta, &group)?;
@@ -124,7 +125,7 @@ pub(crate) fn record_act29side_battle(
     stage: &str,
     rank: i64,
     extra_info: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if rank < 2 || !unlocked(state) {
         return Ok(());
     }
@@ -149,7 +150,7 @@ fn update(
     pkg: &Package,
     meta: &MissionDef,
     battle: Option<(&str, i64, &Value)>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {

@@ -1,9 +1,7 @@
 //! 同批次的启用条件必须在修改状态前统一读取。
 
 use anyhow::Result;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use Phase::{AfterAdvance, BeforeAdvance};
 use Projection::{KeepScales, RefreshAtSameTime, RefreshScales};
 
@@ -89,7 +87,7 @@ impl ActivationFlag {
         self.enabled_at(player).is_some()
     }
 
-    pub fn activate(&self, player: &mut PlayerState, ts: i64) -> Result<(), crate::RuleError> {
+    pub fn activate(&self, player: &mut PlayerState, ts: i64) -> RuleResult {
         crate::ext::ext_set_i64(player, self.0, ts)?;
         Ok(())
     }

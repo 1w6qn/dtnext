@@ -4,7 +4,7 @@ mod kitchen;
 
 use super::{Action, Context};
 use anyhow::{bail, ensure, Context as _, Result};
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 
 pub(super) use achievement::{add as add_achievement, record as record_achievement};
@@ -231,7 +231,7 @@ fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 }
 
 fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or_default()
+    value.i64_or_zero()
 }
 
 fn quantity(req: &Value, limit: i64) -> Result<i64> {
@@ -304,9 +304,9 @@ fn push_unique(value: &mut Value, item: &str) {
 }
 
 fn values(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
+    value.array_items()
 }
 
 fn members(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
-    value.as_object().into_iter().flatten()
+    value.object_entries()
 }

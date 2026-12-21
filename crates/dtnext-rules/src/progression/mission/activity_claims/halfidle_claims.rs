@@ -7,7 +7,7 @@ pub(super) fn confirm(
     pkg: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if !active(state, pkg, now) {
         return Ok(out);
@@ -32,7 +32,7 @@ pub(super) fn claim_one(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !active(state, pkg, now) {
         return Ok(());
     }
@@ -50,7 +50,7 @@ fn claim_refreshed(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !claimable_progress(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
     {

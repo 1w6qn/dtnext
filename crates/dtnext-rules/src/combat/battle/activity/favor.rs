@@ -1,8 +1,7 @@
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::drops::Rewards;
 use super::SharedStage;
-use super::{crystal_arrow, obsidian, volcano, Battle, RuleError, StandardBattleFinishOutcome};
+use super::{crystal_arrow, obsidian, volcano, Battle, StandardBattleFinishOutcome};
 use crate::act20side::{self, battle as cart};
 use crate::act32side;
 use crate::act46side::battle as snow_mountain;
@@ -16,7 +15,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         rewards: &Rewards<'_>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at) = (activities.package, activities.started_at);
         let stage = self.stage;
@@ -173,7 +172,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         ap_spent: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if outcome.complete_times_delta > 0 && !outcome.campaign {
             outcome.year5_settled |= year5::record_ap(
                 state,

@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{
     AutoChessData,
     effects::{
@@ -11,7 +9,6 @@ use super::{
     },
     equipment_stock::EquipmentStock,
 };
-use crate::{RuleError, RuleOptionExt};
 
 const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
 const EQUIPMENT_RESERVE_FULL: &str = "卫戍协议装备整备区已满";
@@ -204,7 +201,7 @@ impl IntrinsicBonds {
         chess_id: &str,
     ) -> impl Iterator<Item = &'a str> + use<'a> {
         let direct = season["charChessDataDict"][chess_id]["bondIds"]
-            .as_array().into_iter().flatten().filter_map(Value::as_str);
+            .array_items().filter_map(Value::as_str);
         let diy = if self.solo_diy.is_empty() {
             None
         } else {
@@ -369,7 +366,7 @@ impl Economy {
         context: &EffectContext<'_>,
         tier: i32,
         frozen_only: bool,
-    ) -> Result<Vec<ShopGood>, RuleError> {
+    ) -> RuleResult<Vec<ShopGood>> {
         let shop = Shop::for_effect(context)?;
         let mut candidates = shop.characters(tier, false)?;
         let mut stock = self.character_stock(&shop);
@@ -473,7 +470,7 @@ impl Economy {
         data: &AutoChessData,
         season: &Value,
         band_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.promotion_bonus = if data.is_legacy() {
             None
         } else {
@@ -505,7 +502,7 @@ impl Economy {
         squad: &Value,
         round: u8,
         round_income: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let round_key = round.to_string();
         if round_income < 0 || data.shared["turnInfoDataDict"][mode_id][&round_key].is_null() {
             return Err(RuleError::internal("无效的卫戍协议回合资金配置"));
@@ -625,7 +622,7 @@ impl Economy {
             .into()
     }
 
-    pub(super) fn increase_deployment(&mut self, season: &Value, count: u8) -> Result<(), RuleError> {
+    pub(super) fn increase_deployment(&mut self, season: &Value, count: u8) -> RuleResult {
         RuleError::reject_if(self.max_deployment(season) >= usize::from(count), "卫戍协议部署上限已达到")?;
         self.deployment_limit = count;
         Ok(())
@@ -645,7 +642,7 @@ impl Economy {
         context: &EffectContext<'_>,
         action: &str,
         args: &Value,
-    ) -> Result<Option<CharacterMerge>, RuleError> {
+    ) -> RuleResult<Option<CharacterMerge>> {
         let shop = Shop::for_effect(context)?;
         let legacy = context.data.is_legacy();
         let mut merge = None;
@@ -719,7 +716,7 @@ impl Economy {
         season: &Value,
         chess_id: &str,
         price: u8,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !self.try_receive_equipment(season, chess_id, price)? {
             return Err(RuleError::bad_request(EQUIPMENT_RESERVE_FULL));
         }
@@ -731,7 +728,7 @@ impl Economy {
         season: &Value,
         chess_id: &str,
         price: u8,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let mut next = self.clone();
         next.spend(i32::from(price))?;
         if !next.try_acquire_equipment(season, chess_id)? {
@@ -746,7 +743,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         preferred: &[ShopGood],
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.check_regular_shop()?;
         let shop = Shop::for_effect(context)?;
         let mut next = self.clone();
@@ -755,7 +752,7 @@ impl Economy {
         Ok(())
     }
 
-    fn restock_targeted(&mut self, shop: &Shop<'_>, preferred: &[ShopGood]) -> Result<(), RuleError> {
+    fn restock_targeted(&mut self, shop: &Shop<'_>, preferred: &[ShopGood]) -> RuleResult {
         RuleError::reject_if(preferred.is_empty(), "卫戍协议无可刷新的目标干员")?;
         self.restock(shop, false, preferred)?;
         // 冻结保留的同名商品和普通补位都不能单独满足定向刷新。
@@ -772,7 +769,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         bond: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.check_regular_shop()?;
         let shop = Shop::for_effect(context)?;
         let candidates: Vec<_> = shop.characters(self.shop_level, false)?
@@ -796,7 +793,7 @@ impl Economy {
 
     pub(super) fn special_equipment_offers(
         &mut self, season: &Value, level: i32, count: u8,
-    ) -> Result<BTreeMap<i32, ShopGood>, RuleError> {
+    ) -> RuleResult<BTreeMap<i32, ShopGood>> {
         let pool = equipment_candidates(season, level)?;
         Ok(sample_special_offers(pool, count, |remaining| {
             self.sample_equipment(season, remaining.iter().map(|good| good.chess_id.as_str()), false)
@@ -805,17 +802,14 @@ impl Economy {
 
     pub(super) fn sacrifice_character(
         &mut self, context: &EffectContext<'_>, inst_id: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.characters.remove(&inst_id).or_bad_request("卫戍协议干员实例不存在")?;
         self.positions.remove(&inst_id);
         self.fill_bench();
         self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])
     }
 
-    pub(super) fn refresh_equipment_for_skill(
-        &mut self,
-        context: &EffectContext<'_>,
-    ) -> Result<(), RuleError> {
+    pub(super) fn refresh_equipment_for_skill(&mut self, context: &EffectContext<'_>) -> RuleResult {
         self.check_regular_shop()?;
         let shop = Shop::for_effect(context)?;
         let slots: Vec<_> = self
@@ -842,7 +836,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         inst_id: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.check_regular_shop()?;
         let shop = Shop::for_effect(context)?;
         let unit = self
@@ -861,12 +855,7 @@ impl Economy {
         Ok(())
     }
 
-    fn promote_unit(
-        &mut self,
-        shop: &Shop<'_>,
-        inst_id: i32,
-        upgrade: &str,
-    ) -> Result<(), RuleError> {
+    fn promote_unit(&mut self, shop: &Shop<'_>, inst_id: i32, upgrade: &str) -> RuleResult {
         if !shop.data.is_legacy() {
             // 规程晋升会退回原干员的装备，普通变换仍沿用原装备。
             self.characters
@@ -878,7 +867,7 @@ impl Economy {
         Ok(())
     }
 
-    fn resolve_round_projections(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
+    fn resolve_round_projections(&mut self, shop: &Shop<'_>) -> RuleResult {
         let projections: Vec<_> = self
             .equipment
             .values()
@@ -911,7 +900,7 @@ impl Economy {
         context: &EffectContext<'_>,
         inst_id: i32,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let shop = Shop::for_effect(context)?;
         let mut next = self.clone();
         next.change_character_identity(&shop, inst_id, chess_id)?;
@@ -925,7 +914,7 @@ impl Economy {
         context: &EffectContext<'_>,
         inst_id: i32,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut next = self.clone();
         next.characters
             .remove(&inst_id).or_bad_request("卫戍协议移除目标不存在")?;
@@ -940,7 +929,7 @@ impl Economy {
         shop: &Shop<'_>,
         inst_id: i32,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !shop.squad.contains_key(shop.normal_id(chess_id)) {
             return Err(RuleError::bad_request("卫戍协议变换干员不在本局棋池"));
         }
@@ -967,7 +956,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         inst_id: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let shop = Shop::for_effect(context)?;
         let source = self
             .characters
@@ -1000,7 +989,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         chess_id: &str,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let shop = Shop::for_effect(context)?;
         if !shop.squad.contains_key(shop.normal_id(chess_id)) {
             return Err(RuleError::bad_request("卫戍协议奖励干员不在本局棋池"));
@@ -1019,7 +1008,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !self.try_grant_character(context, chess_id)? {
             return Err(RuleError::bad_request(CHARACTER_RESERVE_FULL));
         }
@@ -1030,7 +1019,7 @@ impl Economy {
         &self,
         context: &EffectContext<'_>,
         tier: i32,
-    ) -> Result<Vec<ShopGood>, RuleError> {
+    ) -> RuleResult<Vec<ShopGood>> {
         let shop = Shop::for_effect(context)?;
         let stock = self.character_stock(&shop);
         let mut pool = shop.characters(tier, false)?;
@@ -1042,7 +1031,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         pool: &[ShopGood],
-    ) -> Result<Option<String>, RuleError> {
+    ) -> RuleResult<Option<String>> {
         let shop = Shop::for_effect(context)?;
         let stock = self.character_stock(&shop);
         Ok(stock.draw(self, pool).map(|good| good.chess_id.clone()))
@@ -1052,7 +1041,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         tier: i32,
-    ) -> Result<Option<String>, RuleError> {
+    ) -> RuleResult<Option<String>> {
         let shop = Shop::for_effect(context)?;
         let mut candidates = shop.equipment(tier)?;
         candidates.retain(|good| {
@@ -1068,19 +1057,19 @@ impl Economy {
         &mut self,
         season: &Value,
         tier: i32,
-    ) -> Result<Option<String>, RuleError> {
+    ) -> RuleResult<Option<String>> {
         let choices = equipment_candidates(season, tier)?;
         Ok(self
             .sample_equipment(season, choices.iter().map(|good| good.chess_id.as_str()), false)
             .map(|index| choices[index].chess_id.clone()))
     }
 
-    pub(super) fn grant_coin(&mut self, count: i32) -> Result<(), RuleError> {
+    pub(super) fn grant_coin(&mut self, count: i32) -> RuleResult {
         self.coin = super::effects::add_coin(self.coin, count)?;
         Ok(())
     }
 
-    pub(super) fn grant_free_refreshes(&mut self, count: i32) -> Result<(), RuleError> {
+    pub(super) fn grant_free_refreshes(&mut self, count: i32) -> RuleResult {
         self.free_refresh_cnt = self
             .free_refresh_cnt
             .checked_add(count)
@@ -1088,7 +1077,7 @@ impl Economy {
         Ok(())
     }
 
-    pub(super) fn grant_preferential_refresh(&mut self, mode: &Value, bond: &str) -> Result<(), RuleError> {
+    pub(super) fn grant_preferential_refresh(&mut self, mode: &Value, bond: &str) -> RuleResult {
         self.grant_free_refreshes(1)?;
         if self.recruitment_bond_available(mode, bond) {
             self.preferential_refreshes.push_back(bond.to_owned());
@@ -1100,7 +1089,7 @@ impl Economy {
         &mut self,
         context: &EffectContext<'_>,
         inst_id: i32,
-    ) -> Result<Option<String>, RuleError> {
+    ) -> RuleResult<Option<String>> {
         let Some(unit) = self.characters.get(&inst_id) else {
             return Ok(None);
         };
@@ -1148,16 +1137,10 @@ impl Economy {
         Ok(Some(current.chess_id))
     }
 
-    pub(super) fn grant_bond_refresh(
-        &mut self,
-        bond_id: &str,
-        count: i32,
-    ) -> Result<(), RuleError> {
+    pub(super) fn grant_bond_refresh(&mut self, bond_id: &str, count: i32) -> RuleResult {
         let minimum = u8::try_from(count)
             .ok().filter(|count| *count > 0).or_internal("无效的卫戍协议阵营保底刷新数量")?;
-        if bond_id.is_empty() {
-            return Err(RuleError::internal("无效的卫戍协议阵营保底刷新"));
-        }
+        RuleError::internal_if(bond_id.is_empty(), "无效的卫戍协议阵营保底刷新")?;
         self.bond_refreshes.push_back(BondRefresh {
             bond_id: bond_id.to_owned(),
             minimum,
@@ -1203,7 +1186,7 @@ impl Economy {
         mode_id: &str,
         ids: impl IntoIterator<Item = impl AsRef<str>>,
         count: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mode = &season["modeDataDict"][mode_id];
         let mut updated = self.bonds.clone();
         for id in ids {
@@ -1240,14 +1223,14 @@ impl Economy {
         bonds
     }
 
-    pub(super) fn refresh_item_bonds(&mut self, context: &EffectContext<'_>) -> Result<(), RuleError> {
+    pub(super) fn refresh_item_bonds(&mut self, context: &EffectContext<'_>) -> RuleResult {
         if self.equipment_bonds_dirty {
             self.refresh_bonds(context.data, context.season, &context.season["modeDataDict"][context.mode_id])?;
         }
         Ok(())
     }
 
-    fn refresh_bonds(&mut self, data: &AutoChessData, season: &Value, mode: &Value) -> Result<(), RuleError> {
+    fn refresh_bonds(&mut self, data: &AutoChessData, season: &Value, mode: &Value) -> RuleResult {
         let catalogue = object(&season["bondInfoDict"])?;
         let memberships: BTreeMap<_, _> = self.characters.values()
             .map(|unit| (unit.inst_id, self.character_bond_ids(season, unit)))
@@ -1257,7 +1240,7 @@ impl Economy {
             if !self.board_bond_available(data, season, mode, id) {
                 continue;
             }
-            let template = record["activeConditionTemplate"].as_str().unwrap_or("");
+            let template = record["activeConditionTemplate"].str_or_empty();
             let scope = &record["activeCondition"];
             let golden = template == "count_threshold_upward_golden"
                 || scope.as_str() == Some("BOARD_ALL_CHESS")
@@ -1347,12 +1330,12 @@ impl Economy {
         Ok(())
     }
 
-    fn check_regular_shop(&self) -> Result<(), RuleError> {
+    fn check_regular_shop(&self) -> RuleResult {
         RuleError::reject_if(!self.special_goods.is_empty(), "请先完成临时调度")?;
         Ok(())
     }
 
-    pub(super) fn spend(&mut self, price: i32) -> Result<(), RuleError> {
+    pub(super) fn spend(&mut self, price: i32) -> RuleResult {
         self.coin = self
             .coin
             .checked_sub(price).filter(|coin| *coin >= 0).or_bad_request("卫戍协议资金不足")?;
@@ -1364,7 +1347,7 @@ impl Economy {
         Ok(())
     }
 
-    fn allocate_id(&mut self) -> Result<i32, RuleError> {
+    fn allocate_id(&mut self) -> RuleResult<i32> {
         let id = self.next_inst_id;
         self.next_inst_id = id
             .checked_add(1).or_internal("卫戍协议棋子实例号已用尽")?;
@@ -1393,12 +1376,7 @@ impl Economy {
         }).collect();
     }
 
-    fn restock(
-        &mut self,
-        shop: &Shop<'_>,
-        manual: bool,
-        preferred: &[ShopGood],
-    ) -> Result<(), RuleError> {
+    fn restock(&mut self, shop: &Shop<'_>, manual: bool, preferred: &[ShopGood]) -> RuleResult {
         let level = shop.level(self.shop_level)?;
         let char_count = number(level, "charChessCount")?;
         let item_count = number(level, "itemCount")?;
@@ -1516,9 +1494,7 @@ impl Economy {
         Ok(())
     }
 
-    fn buy(
-        &mut self, shop: &Shop<'_>, slot: i32, special: bool,
-    ) -> Result<Option<CharacterMerge>, RuleError> {
+    fn buy(&mut self, shop: &Shop<'_>, slot: i32, special: bool) -> RuleResult<Option<CharacterMerge>> {
         if !special {
             self.check_regular_shop()?;
         }
@@ -1569,7 +1545,7 @@ impl Economy {
 
     fn try_acquire_character(
         &mut self, shop: &Shop<'_>, chess_id: &str,
-    ) -> Result<Option<AcquiredCharacter>, RuleError> {
+    ) -> RuleResult<Option<AcquiredCharacter>> {
         let acquired = chess_id;
         let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
@@ -1627,7 +1603,7 @@ impl Economy {
         Ok(Some(AcquiredCharacter { inst_id, merge }))
     }
 
-    fn reward_promotion(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
+    fn reward_promotion(&mut self, shop: &Shop<'_>) -> RuleResult {
         self.open_promotion_shop(shop)?;
         let extra = self.promotion_bonus.as_mut().map_or(0, |bonus| {
             if bonus.before_award == 0 {
@@ -1645,7 +1621,7 @@ impl Economy {
         Ok(())
     }
 
-    fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
+    fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> RuleResult {
         let tier = (self.shop_level + 1).min(shop.max_level);
         let mut choices = shop.characters(tier, true)?;
         let stock = self.character_stock(shop);
@@ -1685,7 +1661,7 @@ impl Economy {
         }
     }
 
-    fn try_acquire_equipment(&mut self, season: &Value, chess_id: &str) -> Result<bool, RuleError> {
+    fn try_acquire_equipment(&mut self, season: &Value, chess_id: &str) -> RuleResult<bool> {
         // 已上架的商品可在其他席位用尽共享库存后买入。
         let rows = &season["trapChessDataDict"];
         let row = &rows[chess_id];
@@ -1735,7 +1711,7 @@ impl Economy {
         }
     }
 
-    fn reward_equipment_promotion(&mut self, season: &Value) -> Result<(), RuleError> {
+    fn reward_equipment_promotion(&mut self, season: &Value) -> RuleResult {
         let Some(bonus) = &mut self.equipment_promotion_bonus else {
             return Ok(());
         };
@@ -1845,7 +1821,7 @@ impl Economy {
             && !self.characters.values().any(|unit| unit.equip_inst_ids.contains(&id))
     }
 
-    fn destroy(&mut self, inst_id: i32, chess_type: i32) -> Result<(), RuleError> {
+    fn destroy(&mut self, inst_id: i32, chess_type: i32) -> RuleResult {
         match chess_type {
             0 => {
                 let unit = self
@@ -1866,12 +1842,7 @@ impl Economy {
         Ok(())
     }
 
-    fn use_equip(
-        &mut self,
-        data: &AutoChessData,
-        season: &Value,
-        args: &Value,
-    ) -> Result<(), RuleError> {
+    fn use_equip(&mut self, data: &AutoChessData, season: &Value, args: &Value) -> RuleResult {
         let char_id = argument(args, "charChessInstId")?;
         let equip_id = argument(args, "equipChessInstId")?;
         RuleError::reject_if(!self.equipment_on_bench(equip_id), "卫戍协议装备实例不可用")?;
@@ -1952,7 +1923,7 @@ impl Economy {
     pub(super) fn swap_local_owned_lineup(
         &mut self, context: &EffectContext<'_>,
         board: i32, reserve: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !self.has_local_lineup_board() || self.token_positions.iter().any(|p| p.inst_id == board) {
             return Err(RuleError::bad_request("lineup swap requires an ordinary field unit without active tokens"));
         }
@@ -2008,7 +1979,7 @@ impl Economy {
         shop: &Shop<'_>,
         args: &Value,
         native_local_layout: bool,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut positions = Vec::<Position>::deserialize(&args["positions"])
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
         let legacy_season = shop.data.is_legacy();
@@ -2109,7 +2080,7 @@ struct Shop<'a> {
 }
 
 impl<'a> Shop<'a> {
-    fn for_effect(context: &EffectContext<'a>) -> Result<Self, RuleError> {
+    fn for_effect(context: &EffectContext<'a>) -> RuleResult<Self> {
         Self::new(context.data, context.season, context.mode_id, context.squad)
     }
 
@@ -2118,7 +2089,7 @@ impl<'a> Shop<'a> {
         season: &'a Value,
         mode_id: &str,
         squad: &'a Value,
-    ) -> Result<Self, RuleError> {
+    ) -> RuleResult<Self> {
         let levels = object(&season["shopLevelDataDict"][mode_id])?;
         let max_level = levels
             .keys()
@@ -2134,7 +2105,7 @@ impl<'a> Shop<'a> {
         })
     }
 
-    fn level(&self, level: i32) -> Result<&Value, RuleError> {
+    fn level(&self, level: i32) -> RuleResult<&Value> {
         self.levels
             .get(&level.to_string()).or_bad_request("卫戍协议商店等级不可用")
     }
@@ -2145,7 +2116,7 @@ impl<'a> Shop<'a> {
             .unwrap_or(id)
     }
 
-    fn char_price(&self, id: &str) -> Result<&Value, RuleError> {
+    fn char_price(&self, id: &str) -> RuleResult<&Value> {
         let row = &self.season["charChessDataDict"][id];
         let normal = self.normal_id(id);
         let tier = number(&self.season["charShopChessDatas"][normal], "chessLevel")?.to_string();
@@ -2159,7 +2130,7 @@ impl<'a> Shop<'a> {
             }).or_internal("缺少卫戍协议干员商品价格")
     }
 
-    fn characters(&self, level: i32, exact: bool) -> Result<Vec<ShopGood>, RuleError> {
+    fn characters(&self, level: i32, exact: bool) -> RuleResult<Vec<ShopGood>> {
         let rows = object(&self.season["charShopChessDatas"])?;
         let mut pool = Vec::new();
         let mut slots: Vec<_> = self.squad.keys().collect();
@@ -2205,7 +2176,7 @@ impl<'a> Shop<'a> {
         !bonds.is_empty() && bonds.iter().all(|id| disabled.contains(id))
     }
 
-    fn equipment(&self, level: i32) -> Result<Vec<ShopGood>, RuleError> {
+    fn equipment(&self, level: i32) -> RuleResult<Vec<ShopGood>> {
         equipment_candidates(self.season, level)
     }
 }
@@ -2229,7 +2200,7 @@ pub(super) fn sample_special_offers(
     offers
 }
 
-fn equipment_candidates(season: &Value, level: i32) -> Result<Vec<ShopGood>, RuleError> {
+fn equipment_candidates(season: &Value, level: i32) -> RuleResult<Vec<ShopGood>> {
     let rows = object(&season["trapShopChessDatas"])?;
     let mut slots: Vec<_> = rows.keys().collect();
     slots.sort_unstable();
@@ -2247,7 +2218,7 @@ fn equipment_candidates(season: &Value, level: i32) -> Result<Vec<ShopGood>, Rul
     Ok(pool)
 }
 
-fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> Result<ShopGood, RuleError> {
+fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> RuleResult<ShopGood> {
     Ok(ShopGood {
         slot_id: 0,
         chess_id: id.to_string(),
@@ -2258,18 +2229,18 @@ fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> Result<ShopGood, 
     })
 }
 
-fn object(value: &Value) -> Result<&Map<String, Value>, RuleError> {
+fn object(value: &Value) -> RuleResult<&Map<String, Value>> {
     value.as_object().or_internal("缺少卫戍协议商店或棋池目录")
 }
 
-fn merge_material_count(row: &Value) -> Result<usize, RuleError> {
+fn merge_material_count(row: &Value) -> RuleResult<usize> {
     if text_opt(row, "upgradeChessId").is_none() {
         return Ok(0);
     }
     Ok((number(row, "upgradeNum")? - 1).max(0) as usize)
 }
 
-fn number(row: &Value, field: &str) -> Result<i32, RuleError> {
+fn number(row: &Value, field: &str) -> RuleResult<i32> {
     row[field]
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
@@ -2277,7 +2248,7 @@ fn number(row: &Value, field: &str) -> Result<i32, RuleError> {
         .ok_or_else(|| RuleError::internal(format!("无效的卫戍协议配置字段 {field}")))
 }
 
-fn limit(season: &Value, field: &str) -> Result<usize, RuleError> {
+fn limit(season: &Value, field: &str) -> RuleResult<usize> {
     number(&season["constData"], field).map(|n| n as usize)
 }
 
@@ -2285,14 +2256,14 @@ fn text_opt<'a>(row: &'a Value, field: &str) -> Option<&'a str> {
     row[field].as_str().filter(|value| !value.is_empty())
 }
 
-fn argument(args: &Value, field: &str) -> Result<i32, RuleError> {
+fn argument(args: &Value, field: &str) -> RuleResult<i32> {
     args[field]
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
         .ok_or_else(|| RuleError::bad_request(format!("无效的卫戍协议操作字段 {field}")))
 }
 
-fn flag(args: &Value, field: &str) -> Result<bool, RuleError> {
+fn flag(args: &Value, field: &str) -> RuleResult<bool> {
     args[field]
         .as_bool()
         .ok_or_else(|| RuleError::bad_request(format!("无效的卫戍协议操作字段 {field}")))

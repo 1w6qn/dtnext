@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use anyhow::{ensure, Context as _, Result};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{field, flag, list, num, raid, strings, world, Context};
 
 pub(super) const AP: i64 = 2;
@@ -223,10 +221,7 @@ fn stages(
     level: i64,
 ) -> Result<Vec<(&'static str, String)>> {
     let mut pools = BTreeMap::<&str, Vec<&str>>::new();
-    for row in ctx.save["main"]["map"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    for row in ctx.save["main"]["map"]["node"].object_entries()
         .map(|(_, row)| row)
     {
         let Some(kind @ ("BATTLE" | "COLLECT" | "HUNT")) = ctx.node_type(row) else {
@@ -367,12 +362,8 @@ fn boss_stage(goal: &str) -> Option<&'static str> {
 }
 
 fn restore_port(ctx: &Context<'_>, dungeon: &mut Value, center: &str) {
-    let world_map = ctx.save["main"]["game"]["mapId"]
-        .as_str()
-        .unwrap_or_default();
-    let port = ctx.data["mapData"][world_map]["monthModeNodeId"]
-        .as_str()
-        .unwrap_or_default();
+    let world_map = ctx.save["main"]["game"]["mapId"].str_or_empty();
+    let port = ctx.data["mapData"][world_map]["monthModeNodeId"].str_or_empty();
     let main_stage = &ctx.save["main"]["stage"]["node"][port];
     for key in ["port", "building"] {
         if main_stage[key].is_array() {
@@ -529,7 +520,7 @@ pub(super) fn move_hunt_targets(ctx: &mut Context<'_>, from: &str, statuses: &Va
     let Some(rares) = ctx.save["rift"]["enemy"]["rareAnimal"].as_object_mut() else {
         return;
     };
-    for (id, status) in statuses.as_object().into_iter().flatten() {
+    for (id, status) in statuses.object_entries() {
         let hp = num(&status["hpRatio"]);
         if hp <= 0 || !ctx.private["riftRare"][id].is_object() {
             continue;

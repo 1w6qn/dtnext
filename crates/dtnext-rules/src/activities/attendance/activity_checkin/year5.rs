@@ -8,11 +8,7 @@ use super::{
     require_type, write_activity, ITEM_ENUM, TABLE,
 };
 use crate::grant::grant_activity_rewards;
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
 
 pub(crate) const ID: &str = "act1mainss";
 pub(crate) const TYPE: &str = "YEAR_5_GENERAL";
@@ -48,7 +44,7 @@ fn eligible_stage(package: &Package, stage_id: &str) -> bool {
         .is_some_and(|stage| {
             let kind = package.enum_name(
                 "enum__Torappu_StageType",
-                stage.i64("StageType").unwrap_or(0),
+                stage.i64_or_zero("StageType"),
             );
             matches!(kind, Some("MAIN" | "DAILY"))
                 || (kind == Some("SUB")
@@ -89,7 +85,7 @@ pub(crate) fn open_chapter(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Option<&'static str>, RuleError> {
+) -> RuleResult<Option<&'static str>> {
     let path = ["dungeon", "stages", FIRST_STAGE];
     if state.contains(&path)
         || !chapter_ready(state, package, now)
@@ -109,20 +105,20 @@ pub(crate) fn favor_bonus(package: &Package, stage_id: &str, now: i64) -> &'stat
     }
 }
 
-fn activity(state: &mut PlayerState, id: &str) -> Result<Map<String, Value>, RuleError> {
+fn activity(state: &mut PlayerState, id: &str) -> RuleResult<Map<String, Value>> {
     let mut activity = activity_state(state, TYPE, id)?;
     activity.entry("unconfirmedPoints").or_insert(json!(0));
     activity.entry("nextRewardIndex").or_insert(json!(1));
     let shop_coin = state.get_i64(SHOP_COIN);
     let coin = shop_coin
-        .or_else(|| activity.get("coin").and_then(Value::as_i64))
+        .or_else(|| activity.field_i64("coin"))
         .unwrap_or(0);
     activity.insert("coin".into(), json!(coin));
     activity.insert("favorList".into(), json!(FAVOR));
     Ok(activity)
 }
 
-pub(crate) fn refresh(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub(crate) fn refresh(state: &mut PlayerState, id: &str) -> RuleResult {
     if id != ID {
         return Ok(());
     }
@@ -131,10 +127,7 @@ pub(crate) fn refresh(state: &mut PlayerState, id: &str) -> Result<(), RuleError
     write_activity(state, TYPE, id, activity)
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     if reward.id != COIN_ID {
         return Ok(false);
     }
@@ -150,7 +143,7 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-fn unconfirmed_points(activity: &Map<String, Value>) -> Result<i64, RuleError> {
+fn unconfirmed_points(activity: &Map<String, Value>) -> RuleResult<i64> {
     activity["unconfirmedPoints"]
         .as_i64()
         .filter(|points| (0..=i64::from(i32::MAX)).contains(points)).or_internal("战备物资理智进度无效")
@@ -163,7 +156,7 @@ pub(crate) fn record_ap(
     stage_id: &str,
     ap: i64,
     is_retro: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if ap <= 0 || !active(package, started_at) {
         return Ok(false);
     }
@@ -184,10 +177,7 @@ pub(crate) fn record_ap(
     Ok(true)
 }
 
-fn reward_cycle(
-    package: &Package,
-    config: dtnext_data::Record<'_>,
-) -> Result<Vec<RewardBundle>, RuleError> {
+fn reward_cycle(package: &Package, config: dtnext_data::Record<'_>) -> RuleResult<Vec<RewardBundle>> {
     let list = config
         .list("UnlimitedApRewards").filter(|list| !list.is_empty()).or_internal("战备物资奖励列表缺失")?;
     let mut rewards = vec![None; list.len()];
@@ -220,7 +210,7 @@ pub(super) fn claim(
     now: i64,
     id: &str,
     count: i64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, TYPE)?;
     RuleError::reject_if(id != ID, "未知战备物资活动")?;
     activity_window(package, id, now)?;

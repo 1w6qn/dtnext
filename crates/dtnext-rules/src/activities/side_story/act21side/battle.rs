@@ -1,13 +1,8 @@
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
-use crate::{RuleError, RuleOptionExt};
-
 use super::content::{self, TaskKind};
 use super::{
     DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at,
@@ -44,7 +39,7 @@ pub(super) fn seed_stage_entries(
     package: &Package,
     mode: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if mode != RETRO && edition_at(package, now, false).is_none() {
         return Ok(());
     }
@@ -69,7 +64,7 @@ pub(crate) fn escort_task(
     package: &Package,
     id: &str,
     now: i64,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let mode = if retro_stage(package, id, now) {
         Some(RETRO)
     } else {
@@ -96,7 +91,7 @@ pub(crate) fn on_public_stage_clear(
     package: &Package,
     stage: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage_belongs(stage) || stage == ENTRY_STAGE {
         if let Some(mode) = context(state, package, now) {
             super::economy::sync_activity(state, package, now)?;
@@ -117,7 +112,7 @@ pub(crate) fn complete_escort(
     task_id: &str,
     rank: i64,
     stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !meets_objective(id, rank, stats) {
         return Ok(());
     }
@@ -186,9 +181,7 @@ fn meets_objective(stage: &str, rank: i64, stats: &Value) -> bool {
     if rank < minimum {
         return false;
     }
-    let Some(rows) = stats
-        .get("enemyStats")
-        .and_then(Value::as_array)
+    let Some(rows) = stats.field_array("enemyStats")
         .filter(|rows| !rows.is_empty())
     else {
         return false;

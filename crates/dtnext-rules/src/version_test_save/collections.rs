@@ -1,21 +1,17 @@
 use std::collections::BTreeSet;
-
 use dtnext_data::record::rows as entries;
-use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
 use dtnext_rules_core::tables::{
     BUILDING_TABLE, DISPLAY_META_CLASS, DISPLAY_META_TABLE,
 };
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 use crate::grant::grant_reward;
-use crate::RuleError;
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
     entries(list).filter_map(|entry| {
-        let id = entry.str("Key").filter(|id| !id.is_empty())?;
+        let id = entry.nonempty_str("Key")?;
         Some((id, entry.table("Value")?))
     })
 }
@@ -25,7 +21,7 @@ fn complete_costumes(
     package: &Package,
     now: i64,
     owned: &BTreeSet<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut keys = package.keys(SKIN_TABLE, SKINS_CONTAINER).unwrap_or_default();
     keys.sort();
     for id in keys {
@@ -40,8 +36,8 @@ fn complete_costumes(
             || !skin
                 .str("CharId")
                 .is_some_and(|character| owned.contains(character))
-            || display.i64("GetTime").unwrap_or(0) > now
-            || state.get_i64(&["skin", "characterSkins", &id]).unwrap_or(0) > 0
+            || display.i64_or_zero("GetTime") > now
+            || state.get_i64_or_zero(&["skin", "characterSkins", &id]) > 0
         {
             continue;
         }
@@ -55,10 +51,7 @@ fn complete_costumes(
     Ok(())
 }
 
-fn complete_furniture(
-    state: &mut PlayerState,
-    package: &Package,
-) -> Result<(), RuleError> {
+fn complete_furniture(state: &mut PlayerState, package: &Package) -> RuleResult {
     let catalog = package
         .root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
         .and_then(|root| root.table("CustomData"))
@@ -66,7 +59,7 @@ fn complete_furniture(
     for (id, furniture) in dict_entries(catalog) {
         let minimum = furniture.i64("Quantity").unwrap_or(1).max(1);
         let path = ["building", "furniture", id, "count"];
-        let count = state.get_i64(&path).unwrap_or(0);
+        let count = state.get_i64_or_zero(&path);
         if count >= minimum {
             continue;
         }
@@ -80,7 +73,7 @@ fn complete_furniture(
     Ok(())
 }
 
-fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) else {
         return Ok(());
     };
@@ -98,7 +91,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
                 };
                 let path = [section, key, id, "unlock"];
                 if entry.i64(time_field).unwrap_or(0) <= now
-                    && state.get_i64(&path).unwrap_or(0) <= 0
+                    && state.get_i64_or_zero(&path) <= 0
                 {
                     state.set_i64(&path, now)?;
                 }
@@ -107,12 +100,12 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     }
     if let Some(data) = root.table("PlayerAvatarData") {
         for entry in entries(data.list("AvatarList")) {
-            let Some(id) = entry.str("AvatarId").filter(|id| !id.is_empty()) else {
+            let Some(id) = entry.nonempty_str("AvatarId") else {
                 continue;
             };
             // 助理头像通过助理获得，不使用头像收藏的持有记录。
             if entry.i64("AvatarType") != Some(1)
-                && entry.i64("AvatarStartTs").unwrap_or(0) <= now
+                && entry.i64_or_zero("AvatarStartTs") <= now
                 && !state.contains(&["avatar", "avatar_icon", id])
             {
                 grant_reward(
@@ -126,7 +119,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     }
     if let Some(data) = root.table("NameCardV2Data") {
         for (id, entry) in dict_entries(data.list("SkinData")) {
-            if entry.i64("SkinStartTime").unwrap_or(0) > now {
+            if entry.i64_or_zero("SkinStartTime") > now {
                 continue;
             }
             let path = ["nameCardStyle", "skin", "state", id, "unlock"];
@@ -165,7 +158,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
                 leaf.str("LeafId") == Some(*id)
                     && leaf.str("Name").is_some_and(|name| !name.trim().is_empty())
                     && leaf.str("Approach").is_some_and(|text| !text.trim().is_empty())
-                    && leaf.i64("StartTime").unwrap_or(0) <= now
+                    && leaf.i64_or_zero("StartTime") <= now
             })
             .filter(|(id, _)| !state.contains(&["gallery", "leafMap", id]))
             .map(|(id, _)| RewardBundle::new(id.to_owned(), 1, "MAGAZINE_LEAF"))
@@ -174,7 +167,7 @@ fn complete_display(state: &mut PlayerState, package: &Package, now: i64) -> Res
     }
     if let Some(data) = root.table("EmoticonData") {
         for (_, theme) in dict_entries(data.list("EmoticonThemeTypeDict")) {
-            if let Some(id) = theme.str("ItemId").filter(|id| !id.is_empty()) {
+            if let Some(id) = theme.nonempty_str("ItemId") {
                 grant_reward(
                     state,
                     Some(package),
@@ -192,7 +185,7 @@ fn settle_gallery_first_rewards(
     package: &Package,
     root: Record<'_>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use crate::progression::gallery::first_rewards;
 
     if root
@@ -214,7 +207,7 @@ fn settle_gallery_rewards(
     package: &Package,
     root: Record<'_>,
     now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     use crate::progression::gallery::collection_rewards;
 
     let Some(collect) = root.table("ArtGalleryCollectData") else {
@@ -222,7 +215,7 @@ fn settle_gallery_rewards(
     };
     let mut count = 0;
     let mut pending: BTreeSet<_> = dict_entries(collect.list("CollectionSets"))
-        .filter(|(_, set)| set.i64("StartTime").unwrap_or(0) <= now)
+        .filter(|(_, set)| set.i64_or_zero("StartTime") <= now)
         .flat_map(|(set_id, set)| {
             dict_entries(set.list("MissionList")).map(move |(mission_id, _)| (set_id, mission_id))
         })
@@ -256,12 +249,12 @@ fn settle_gallery_rewards(
 
 fn seed_operator_archives(
     state: &mut PlayerState, package: &Package, now: i64, owned: &BTreeSet<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use dtnext_rules_core::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_TABLE};
     for character in owned {
         let Some(handbook) = package.record(HANDBOOK_TABLE, "HandbookDict", character) else { continue };
         for group in entries(handbook.list("HandbookAvgList")) {
-            let Some(id) = group.str("StorySetId").filter(|id| !id.is_empty()) else { continue };
+            let Some(id) = group.nonempty_str("StorySetId") else { continue };
             if group.i64("StoryGetTime").is_some_and(|time| time > now) { continue; }
             if entries(group.list("UnlockParam")).any(|condition| {
                 !condition.i64("UnlockType").and_then(|kind| package.enum_name(DATA_UNLOCK_TYPE_ENUM, kind))
@@ -287,7 +280,7 @@ fn seed_operator_archives(
     Ok(())
 }
 
-fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+fn seed_enemy_handbook(state: &mut PlayerState, package: &Package) -> RuleResult {
     // 图鉴已知状态与击杀、逐关遭遇记录独立。
     for id in package.keys("enemy_handbook_table", "EnemyData").unwrap_or_default() {
         let path = ["dexNav", "enemy", "enemies", &id];
@@ -306,7 +299,7 @@ fn settle_team_collection_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     use crate::account::checkin::{HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, team_collection_reward};
 
     let mut ids = package.keys(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER).unwrap_or_default();
@@ -324,7 +317,7 @@ pub(crate) fn settle_earned_collection_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(usize, usize), RuleError> {
+) -> RuleResult<(usize, usize)> {
     let mut draft = state.fork();
     let gallery_count = if let Some(root) = package.root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS) {
         settle_gallery_rewards(&mut draft, package, root, now)?
@@ -338,9 +331,9 @@ pub(crate) fn settle_earned_collection_rewards(
 
 pub(super) fn seed_standard_entitlements(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let characters = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned = characters.as_object().into_iter().flat_map(|rows| rows.values())
+    let owned = characters.object_values()
         .filter_map(|character| character.get("charId")?.as_str()).collect();
     complete_costumes(state, package, now, &owned)?;
     seed_operator_archives(state, package, now, &owned)?;

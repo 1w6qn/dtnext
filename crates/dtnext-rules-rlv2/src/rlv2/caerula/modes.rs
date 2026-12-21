@@ -1,6 +1,5 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
-use dtnext_rules_core::reward::{RewardBundle};
 
 const THEME: &str = "rogue_2";
 const MONTH_TEAM: &str = "MONTH_TEAM";
@@ -13,8 +12,8 @@ fn topic_stored(pkg: &Package, now: i64) -> bool {
 }
 
 fn active_month(row: &Record<'_>, now: i64) -> bool {
-    let start = row.i64("StartTime").unwrap_or_default();
-    let end = row.i64("EndTime").unwrap_or_default();
+    let start = row.i64_or_zero("StartTime");
+    let end = row.i64_or_zero("EndTime");
     (start..end).contains(&now)
 }
 
@@ -33,7 +32,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
     let normal_ending = outer
         .pointer("/record/endingCnt/NORMAL")
         .and_then(Value::as_object)
-        .is_some_and(|counts| counts.values().any(|count| count.as_i64().unwrap_or(0) > 0));
+        .is_some_and(|counts| counts.values().any(|count| count.i64_or_zero() > 0));
     let normal_run = normal_ending
         || outer
             .pointer("/record/modeCnt/NORMAL")
@@ -91,7 +90,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
             let group = row.i64("ChallengeGroup");
             let done = common::challenge_completed(outer, id);
             let open = group != previous_group || previous_complete;
-            let existing = outer["challenge"]["grade"][id].as_i64().unwrap_or(0);
+            let existing = outer["challenge"]["grade"][id].i64_or_zero();
             outer["challenge"]["grade"][id] = json!(if done {
                 2
             } else {
@@ -111,7 +110,7 @@ pub(in crate::rlv2) fn check_entry(
     id: Option<&str>,
     grade: i64,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("水月与深蓝之树仍在重返陆地冷却中"));
@@ -138,7 +137,7 @@ pub(in crate::rlv2) fn check_entry(
         }
         CHALLENGE if grade == 0 => {
             if outer["collect"]["mode"][CHALLENGE]["state"].as_i64() != Some(1)
-                || outer["challenge"]["grade"][id].as_i64().unwrap_or(0) < 1
+                || outer["challenge"]["grade"][id].i64_or_zero() < 1
             {
                 return Err(RuleError::bad_request("该深入探索条目尚未开放"));
             }
@@ -223,7 +222,7 @@ pub(in crate::rlv2) fn opening_virtues(
     current: &mut Value,
     now: i64,
     pool: Option<&RunPoolConfig>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     match investigation(current) {
         Some(6) => current["buff"]["squadBuff"] = json!(["rogue_2_virtue_12"]),
         Some(7) => {
@@ -357,7 +356,7 @@ pub(in crate::rlv2) fn progress(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return;
     };
-    let id = current["game"]["predefined"].as_str().unwrap_or_default();
+    let id = current["game"]["predefined"].str_or_empty();
     let Some(params) = default_task(&detail, id).and_then(|task| task.list("CompletionParams"))
     else {
         return;
@@ -368,9 +367,7 @@ pub(in crate::rlv2) fn progress(
     {
         return;
     }
-    let before = player["innerMission"][0]["progress"][0]
-        .as_i64()
-        .unwrap_or_default();
+    let before = player["innerMission"][0]["progress"][0].i64_or_zero();
     let after = if event == "ZONE_ENTER" {
         before.max(amount)
     } else {
@@ -387,7 +384,7 @@ pub(in crate::rlv2) fn recruit(pkg: &Package, current: &Value, player: &mut Valu
     }
 }
 
-pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
     if matches!(investigation(&current), Some(11 | 12)) {
         let ids = super::super::jiyuan_mechanics::squad_members(squad);
@@ -416,7 +413,7 @@ pub(in crate::rlv2) fn finish_investigation(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return;
     };
-    let id = current["game"]["predefined"].as_str().unwrap_or_default();
+    let id = current["game"]["predefined"].str_or_empty();
     let Some(params) = default_task(&detail, id).and_then(|task| task.list("CompletionParams"))
     else {
         return;
@@ -424,10 +421,7 @@ pub(in crate::rlv2) fn finish_investigation(
     let Some(required) = params.str(3).and_then(|num| num.parse::<usize>().ok()) else {
         return;
     };
-    let actual = battle["investigationSquad"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let actual = battle["investigationSquad"].array_items()
         .filter_map(Value::as_str)
         .filter_map(|id| common::member_profession(pkg, &current["troop"]["chars"][id]))
         .filter(|role| Some(role.as_str()) == params.str(2))
@@ -442,7 +436,7 @@ pub(in crate::rlv2) fn record_month_floor(
     current: &Value,
     pkg: &Package,
     floor: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current["game"]["theme"].as_str() != Some(THEME)
         || current["game"]["mode"].as_str() != Some(MONTH_TEAM)
         || !(1..=7).contains(&floor)
@@ -458,7 +452,7 @@ pub(in crate::rlv2) fn record_month_floor(
     let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(());
     };
-    if let Some(chat) = row.str("ChatId").filter(|chat| !chat.is_empty()) {
+    if let Some(chat) = row.nonempty_str("ChatId") {
         let path = ["rlv2", "outer", THEME, "collect", "chat", chat];
         if floor > state.get_i64(&path).unwrap_or(0) {
             state.set_i64(&path, floor)?;
@@ -473,7 +467,7 @@ fn assign_rewards(
     now: i64,
     definition: &Record<'_>,
     key: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let rewards = definition
         .list(key)
         .map(|list| RewardBundle::from_list(pkg, list))
@@ -491,7 +485,7 @@ pub(crate) fn settle_challenge(
     now: i64,
     outer: &mut Value,
     brief: &Value,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(id) = brief["predefined"].as_str() else {
         return Ok(None);
     };
@@ -537,7 +531,7 @@ pub(crate) fn settle_month_team(
     current: &Value,
     points: i64,
     cap: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(id) = current["game"]["predefined"].as_str() else {
         return Ok(None);
     };
@@ -552,10 +546,7 @@ pub(crate) fn settle_month_team(
         .and_then(|id| id.strip_prefix("zone_"))
         .and_then(|id| id.parse::<i64>().ok())
         .unwrap_or(3);
-    let reached = current["map"]["zones"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let reached = current["map"]["zones"].object_entries()
         .filter_map(|(_, zone)| {
             zone["id"]
                 .as_str()?
@@ -566,8 +557,8 @@ pub(crate) fn settle_month_team(
         .max()
         .unwrap_or(0);
     if reached > 0 {
-        if let Some(chat) = row.str("ChatId").filter(|chat| !chat.is_empty()) {
-            let previous = outer["collect"]["chat"][chat].as_i64().unwrap_or_default();
+        if let Some(chat) = row.nonempty_str("ChatId") {
+            let previous = outer["collect"]["chat"][chat].i64_or_zero();
             outer["collect"]["chat"][chat] = json!(previous.max(reached));
         }
     }
@@ -580,7 +571,7 @@ pub(crate) fn settle_month_team(
         outer["monthTeam"]["reward"][id] = json!(1);
         if active_month(&row, now) && !topic_stored(pkg, now) {
             to = points
-                .saturating_add(row.i64("TokenRewardNum").unwrap_or_default())
+                .saturating_add(row.i64_or_zero("TokenRewardNum"))
                 .min(cap)
                 .max(points);
         }

@@ -3,7 +3,7 @@ mod hidden;
 mod sky;
 pub(super) mod sky_battle;
 
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, leave as leave_hidden};
@@ -22,7 +22,7 @@ fn leave_special(
     pkg: &Package,
     current: &mut Value,
     player: &mut Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let zone = player
         .pointer("/cursor/zone")
         .and_then(Value::as_i64)
@@ -36,14 +36,14 @@ fn leave_special(
     hidden::leave(state, pkg, current, player, zone)
 }
 
-pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<(), RuleError> {
+pub fn leave_special_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     let mut candidate = state.fork();
     leave_special_zone_inner(&mut candidate, pkg, now)?;
     *state = candidate;
     Ok(())
 }
 
-fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<(), RuleError> {
+fn leave_special_zone_inner(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
     let mut player = current.get("player").cloned().or_bad_request("当前没有进行中的集成战略对局")?;
     // 返回来源地图会消耗返回点，必须先保留当前节点尚未完成的选择。
@@ -101,7 +101,7 @@ pub fn grid_move_and_battle_start(
     stage_id: &str,
     squad: &Value,
     battle_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let hunt = super::blackstream_mechanics::hunt_waiting(state);
     let queued = state.get(&["rlv2", "current", "player", "pending"])
         .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
@@ -111,7 +111,7 @@ pub fn grid_move_and_battle_start(
         let node = cursor_node(&current).map(|cursor| cursor.index).or_internal("待战斗节点位置缺失")?;
         let same_node = route.as_array().is_some_and(|route|
             route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
-        if !same_node { return Err(RuleError::bad_request("待战斗事件不能移动至其它节点")); }
+        RuleError::reject_if(!same_node, "待战斗事件不能移动至其它节点")?;
         let mut candidate = state.fork();
         if hunt {
             super::blackstream_mechanics::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;

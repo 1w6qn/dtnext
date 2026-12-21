@@ -1,13 +1,10 @@
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use crate::activities::shared::currency::ShopCoin;
-
 use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE, ORIGINAL, RERUN};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
@@ -33,7 +30,7 @@ pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
     ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]).balance(state)
 }
 
-fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> Result<(), RuleError> {
+fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> RuleResult {
     let (shop, _) =
         shop_currency(edition).or_internal("狂欢夜集市期次无效")?;
     let wallet = ShopCoin::new(shop, ["activity", ACTIVITY_TYPE, edition, "coin"]);
@@ -43,14 +40,11 @@ fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> Result<
     wallet.sync_existing_activity(state, balance, true)
 }
 
-pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
     write_currency(state, edition, 0)
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let edition = match reward.id.as_str() {
         ORIGINAL_COIN => ORIGINAL,
         RERUN_COIN => RERUN,
@@ -103,7 +97,7 @@ impl Activity {
 pub(super) fn activities(
     package: &Package,
     now: i64,
-) -> impl Iterator<Item = Result<Activity, RuleError>> + '_ {
+) -> impl Iterator<Item = RuleResult<Activity>> + '_ {
     let list = root(package)
         .and_then(|root| root.table("Activity"))
         .and_then(|table| table.list("TypeAct38SideData"));
@@ -143,7 +137,7 @@ pub(super) struct Plates {
 }
 
 impl Plates {
-    pub fn load(package: &Package) -> Result<Self, RuleError> {
+    pub fn load(package: &Package) -> RuleResult<Self> {
         let invalid = || RuleError::internal("烟花样片配置缺失或无效");
         let rows = firework(package)
             .and_then(|firework| firework.list("PlateData"))

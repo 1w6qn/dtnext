@@ -2,12 +2,10 @@
 use dtnext_data::record::key_values;
 use super::progress::{self, EndingClear};
 use super::super::{RLV2_DETAILS, RLV2_TABLE, common};
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
-use dtnext_data::{Package, Record};
-use dtnext_state::{ObjectRow, PlayerState};
+use dtnext_state::ObjectRow;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THEME: &str = "rogue_6";
@@ -74,7 +72,7 @@ impl<'a> Archive<'a> {
     }
 
     fn start(&self, entry: Record<'a>) -> Option<i64> {
-        match entry.str("EnrollId").filter(|id| !id.is_empty()) {
+        match entry.nonempty_str("EnrollId") {
             Some(id) => enroll_time(self.detail, id),
             None => Some(i64::MIN),
         }
@@ -99,7 +97,7 @@ impl<'a> Archive<'a> {
         key_values(self.detail.list("DifficultyUpgradeRelicGroups")).flat_map(|(_, group)| {
             let members = group.records("RelicData");
             let base = group.records("RelicData")
-                .find(|row| row.i64("EquivalentGrade").unwrap_or(0) == 0)
+                .find(|row| row.i64_or_zero("EquivalentGrade") == 0)
                 .and_then(|row| row.str("RelicId"));
             members.filter_map(move |row| {
                 let id = row.str("RelicId")?;
@@ -113,14 +111,14 @@ impl<'a> Archive<'a> {
             && game["mode"].as_str() == Some("NORMAL")
             && self.detail.records("Difficulties").any(|row| {
                 row.i64("ModeDifficulty") == Some(super::super::mode_id("NORMAL"))
-                    && Some(row.i64("Grade").unwrap_or(0)) == game["modeGrade"].as_i64()
+                    && Some(row.i64_or_zero("Grade")) == game["modeGrade"].as_i64()
                     && row.bool("CanUnlockItem") == Some(true)
             })
     }
 
     pub(super) fn sync_outer(
         &self, state: &mut PlayerState, outer: &Value, endings: &BTreeMap<String, EndingClear>, now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let totals = Totals::read(state)?;
         let facts = Facts::from_saved(self, outer, &totals, endings, now);
         let previous = Relics::Saved(state.object_row(RELICS));
@@ -294,10 +292,7 @@ fn count(value: &Value, key: impl serde_json::value::Index) -> i64 {
 }
 
 fn sum_counts(value: &Value) -> i64 {
-    value
-        .as_object()
-        .into_iter()
-        .flat_map(|map| map.values())
+    value.object_values()
         .filter_map(Value::as_i64)
         .filter(|n| *n > 0)
         .fold(0, i64::saturating_add)
@@ -323,7 +318,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn read(state: &mut PlayerState) -> Result<Self, RuleError> {
+    fn read(state: &mut PlayerState) -> RuleResult<Self> {
         Ok(crate::ext::ext_read(state, TOTALS)?.unwrap_or_default())
     }
 
@@ -340,10 +335,7 @@ impl Totals {
             .saturating_add(count(record, "cntRecruitChar"));
         self.hope_gained = self.hope_gained.saturating_add(count(run, "hopeGained"));
         self.hp_lost = self.hp_lost.saturating_add(count(run, "battleHpLost"));
-        let seen = run["relicsSeen"]
-            .as_object()
-            .into_iter()
-            .flat_map(|map| map.values())
+        let seen = run["relicsSeen"].object_values()
             .filter(|value| value.as_i64().is_some_and(|n| n > 0))
             .count() as i64;
         self.relics_gained = self
@@ -392,7 +384,7 @@ impl Totals {
     }
 }
 
-pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(());
     };
@@ -411,7 +403,7 @@ pub(in crate::rlv2) fn unlock_snapshot(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<BTreeSet<String>, RuleError> {
+) -> RuleResult<BTreeSet<String>> {
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(BTreeSet::new());
     };
@@ -437,7 +429,7 @@ pub(in crate::rlv2) fn mark_attained(
     current: &Value,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(());
     };
@@ -475,7 +467,7 @@ pub(crate) fn settle(
     record: &Value,
     success: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(());
     };
@@ -514,7 +506,7 @@ pub(in crate::rlv2) fn record_floor_clear(
         return;
     }
     let mut positions = [0; 2];
-    for (_, ch) in current["troop"]["chars"].as_object().into_iter().flatten() {
+    for (_, ch) in current["troop"]["chars"].object_entries() {
         if ch["type"].as_str() == Some(super::super::mercenary::STATE) {
             continue;
         }
@@ -547,7 +539,7 @@ pub(in crate::rlv2) fn record_battle(
     stage: &str,
     victory: bool,
     hp_lost: Option<i64>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(loss) = hp_lost {
         super::super::run_counter_add(state, &["battleHpLost"], loss);
         record_max(state, "battleHpLostMax", loss)?;
@@ -557,10 +549,7 @@ pub(in crate::rlv2) fn record_battle(
     }
     if victory {
         let mut counts = BTreeMap::<String, i64>::new();
-        for inst in snapshot["relicSquad"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for inst in snapshot["relicSquad"].array_items()
             .filter_map(Value::as_str)
         {
             if let Some(role) = common::member_profession(pkg, &current["troop"]["chars"][inst]) {
@@ -578,7 +567,7 @@ pub(in crate::rlv2) fn record_battle(
     Ok(())
 }
 
-pub(in crate::rlv2) fn record_max(state: &mut PlayerState, key: &str, amount: i64) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_max(state: &mut PlayerState, key: &str, amount: i64) -> RuleResult {
     let path = ["rlv2", "run", key];
     if amount > crate::ext::ext_get_i64(state, &path).unwrap_or(0) {
         ext_set_i64(state, &path, amount)?;

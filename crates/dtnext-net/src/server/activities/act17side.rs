@@ -5,39 +5,22 @@ use dtnext_shard::player_ops::side_story::{
     Act17Side, Act17SideCommand as Command, Act17SideTechBranch,
 };
 
-crate::bindings::player_commands! {
-    deep_sea_place(req: request::DeepSeaDiscoverPlaceRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::Discover { place: req.place_id },
-    };
-    deep_sea_node(req: request::DeepSeaActivateNodeRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::Node { place: req.place_id, node: req.node_id },
-    };
-    deep_sea_story(req: request::DeepSeaCompleteStoryRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::Story { place: req.place_id, node: req.node_id, story: req.story_key },
-    };
-    deep_sea_treasure(req: request::DeepSeaOpenTreasureRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::Treasure {
-            place: req.place_id,
-            node: req.node_id,
-            treasure: req.treasure_id,
-        },
-    };
-    deep_sea_tech_tree_unlock(req: request::DeepSeaUnlockTechTreeRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::UnlockTech {
-            place: req.place_id,
-            node: req.node_id,
-            tech: req.tech_tree_id,
-        },
-    };
-    deep_sea_tech_tree_active(req: request::DeepSeaActiveTechTreeRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::ActivateTech { tech: req.tech_tree_id },
-    };
+crate::bindings::scoped_commands! {
+    Act17Side(req) { group_id: req.group_id, command } {
+        deep_sea_place: DeepSeaDiscoverPlaceRequest => Command::Discover { place: req.place_id };
+        deep_sea_node: DeepSeaActivateNodeRequest =>
+            Command::Node { place: req.place_id, node: req.node_id };
+        deep_sea_story: DeepSeaCompleteStoryRequest =>
+            Command::Story { place: req.place_id, node: req.node_id, story: req.story_key };
+        deep_sea_treasure: DeepSeaOpenTreasureRequest =>
+            Command::Treasure { place: req.place_id, node: req.node_id, treasure: req.treasure_id };
+        deep_sea_tech_tree_unlock: DeepSeaUnlockTechTreeRequest =>
+            Command::UnlockTech { place: req.place_id, node: req.node_id, tech: req.tech_tree_id };
+        deep_sea_tech_tree_active: DeepSeaActiveTechTreeRequest =>
+            Command::ActivateTech { tech: req.tech_tree_id };
+        deep_sea_event: DeepSeaReadEventRequest =>
+            Command::Event { place: req.place_id, node: req.node_id, event: req.event_id };
+    }
 }
 
 pub(crate) async fn deep_sea_choice(
@@ -53,13 +36,6 @@ pub(crate) async fn deep_sea_choice(
             command: Command::Choice { place: req.place_id, node: req.node_id, index },
         })
         .await
-}
-
-crate::bindings::player_commands! {
-    deep_sea_event(req: request::DeepSeaReadEventRequest) => Act17Side {
-        group_id: req.group_id,
-        command: Command::Event { place: req.place_id, node: req.node_id, event: req.event_id },
-    };
 }
 
 pub(crate) async fn deep_sea_branch(

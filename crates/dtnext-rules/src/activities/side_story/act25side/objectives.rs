@@ -1,5 +1,4 @@
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::Mission;
 
 pub(super) fn target(mission: &Mission) -> i64 {
@@ -11,9 +10,7 @@ pub(super) fn target(mission: &Mission) -> i64 {
 }
 
 fn event(stats: &Value, name: &str) -> i64 {
-    stats
-        .get("extraBattleInfo")
-        .and_then(Value::as_object)
+    stats.field_object("extraBattleInfo")
         .into_iter()
         .flatten()
         .filter(|(key, _)| key.rsplit(',').next() == Some(name))

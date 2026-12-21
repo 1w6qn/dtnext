@@ -1,15 +1,10 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use crate::activity_checkin::year5;
 use super::{fifth_anniv_archive, fifth_anniv_explore};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub use year5::chapter_ready as needs_refresh;
 use year5::EG6;
@@ -53,7 +48,7 @@ pub enum Outcome {
     GaveUp,
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if needs_refresh(state, package, now) {
         refresh_hidden_story(state, package, now, None)?;
         fifth_anniv_explore::refresh(state, package, now)?;
@@ -68,7 +63,7 @@ pub fn handle(
     now: i64,
     command: &Command,
     seed: u64,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let chapter_ready = needs_refresh(state, package, now);
     RuleError::reject_if(!chapter_ready && !late_claim(state, package, now, command), "慈悲灯塔尚未开放")?;
     match command {
@@ -105,7 +100,7 @@ pub(crate) fn on_battle_clear(
     stage_id: &str,
     rank: i64,
     squad: &Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let before = state.version();
     refresh_hidden_story(state, package, now, Some((stage_id, rank, squad)))?;
     if needs_refresh(state, package, now) {
@@ -127,7 +122,7 @@ fn refresh_hidden_story(
     package: &Package,
     now: i64,
     battle: Option<(&str, i64, &Value)>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(conditions) = package
         .record(STAGE_TABLE, STAGES_CONTAINER, EG6)
         .and_then(|row| row.list("S_extraCondition"))
@@ -145,13 +140,13 @@ fn refresh_hidden_story(
         }
         _ => Map::new(),
     };
-    let stored = progress.get("val").and_then(Value::as_array);
+    let stored = progress.field_array("val");
     let mut values = vec![Value::Null; conditions.len()];
     let mut ready = true;
     let mut own_chars = None;
     for offset in 0..conditions.len() {
         let row = conditions.table(offset).or_internal("慈悲遗愿的解锁配置无效")?;
-        let index = row.i64("Index").unwrap_or(0) as usize;
+        let index = row.i64_or_zero("Index") as usize;
         let slot = values
             .get_mut(index).filter(|slot| slot.is_null()).or_internal("慈悲遗愿的解锁条件编号无效")?;
         let prev = stored.and_then(|values| values.get(index));
@@ -202,7 +197,7 @@ fn refresh_hidden_story(
     progress.insert("val".into(), Value::Array(values));
     let stage_path = ["dungeon", "stages", EG6];
     let watched = stage_cleared(state, EG6);
-    let unlocked = progress.get("fts").and_then(Value::as_i64).unwrap_or(-1);
+    let unlocked = progress.field_i64("fts").unwrap_or(-1);
     if (ready || watched) && unlocked <= 0 {
         progress.insert("fts".into(), json!(now));
     } else {

@@ -1,7 +1,6 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::grant_reward_item;
 use super::super::*;
-use dtnext_rules_core::reward::{RewardBundle};
 
 const THEME: &str = "rogue_1";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -21,7 +20,7 @@ fn highest_clear(outer: &Value) -> Option<i64> {
     let clears_by_mode = grades
         .into_iter()
         .flat_map(|grades| grades.iter())
-        .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
+        .filter(|(_, count)| count.i64_or_zero() > 0)
         .filter_map(|(grade, _)| grade.parse::<i64>().ok());
     let endings = outer
         .pointer("/record/bandGrade")
@@ -65,7 +64,7 @@ pub(in crate::rlv2) fn check_entry(
     args: &CreateGameArgs,
     mode: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let outer = state.get(OUTER).unwrap_or_default();
     let topic = pkg.record(RLV2_TABLE, "Topics", THEME).or_internal("古堡主题内容缺失")?;
@@ -99,7 +98,7 @@ pub(in crate::rlv2) fn check_entry(
         "MONTH_TEAM" if grade == 0 && played_normal(state, &outer) => {
             let row = detail.dict_record("MonthSquad", id).or_bad_request("未知月度小队")?;
             if topic.i64("FullStoredTime").is_some_and(|time| now >= time)
-                || (now >= row.i64("StartTime").unwrap_or(0)
+                || (now >= row.i64_or_zero("StartTime")
                     && row.i64("EndTime").is_some_and(|end| now < end))
             {
                 Ok(())
@@ -130,7 +129,7 @@ pub(crate) fn record_normal_exploration(
     state: &mut PlayerState,
     current: &Value,
     outer: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     crate::ext::ext_set_i64(state, PLAYED, 1)?;
     crate::ext::ext_set_i64(
         state,
@@ -175,7 +174,7 @@ pub(crate) fn sync_modes(pkg: &Package, outer: &mut Value, now: i64) {
                 (0..rows.len()).filter_map(move |i| {
                     let entry = rows.table(i)?;
                     let row = entry.table("Value")?;
-                    let active = row.i64("StartTime").unwrap_or(0) <= now
+                    let active = row.i64_or_zero("StartTime") <= now
                         && row.i64("EndTime").is_some_and(|end| now < end);
                     (stored || active).then(|| entry.str("Key")).flatten()
                 })
@@ -213,7 +212,7 @@ fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
             let unlock = row.str("UnlockCondDesc").unwrap_or_default();
             (row.i64("Type") == Some(9)
                 && matches!(row.i64("Rarity"), Some(2 | 3))
-                && row.i64("SubType").unwrap_or(0) == 0
+                && row.i64_or_zero("SubType") == 0
                 && unlock.is_empty()
                 && !id.starts_with("rogue_1_relic_sp"))
             .then_some(id)
@@ -223,8 +222,8 @@ fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
 }
 
 fn mode_relics(detail: &Record<'_>, game: &Value, rng: &mut SeededRng) -> Vec<String> {
-    let mode = game["mode"].as_str().unwrap_or_default();
-    let id = game["predefined"].as_str().unwrap_or_default();
+    let mode = game["mode"].str_or_empty();
+    let id = game["predefined"].str_or_empty();
     let suffixes: &[&str] = match mode {
         "EASY" => &["a01"],
         "MONTH_TEAM" => match id {
@@ -261,7 +260,7 @@ fn mode_relics(detail: &Record<'_>, game: &Value, rng: &mut SeededRng) -> Vec<St
     if id == "rogue_1_challenge_06" {
         items.push(numbered_relic(rng, 1, 6));
     } else if mode == "NORMAL" {
-        let grade = game["modeGrade"].as_i64().unwrap_or(0);
+        let grade = game["modeGrade"].i64_or_zero();
         let negative = match grade {
             13.. => Some((7, 6)),
             4..=12 => Some((1, 6)),
@@ -276,12 +275,8 @@ fn mode_relics(detail: &Record<'_>, game: &Value, rng: &mut SeededRng) -> Vec<St
     items
 }
 
-fn predefined_team(
-    pkg: &Package,
-    detail: &Record<'_>,
-    game: &Value,
-) -> Result<Vec<Value>, RuleError> {
-    let id = game["predefined"].as_str().unwrap_or_default();
+fn predefined_team(pkg: &Package, detail: &Record<'_>, game: &Value) -> RuleResult<Vec<Value>> {
+    let id = game["predefined"].str_or_empty();
     let monthly = game["mode"] == "MONTH_TEAM";
     let members = if monthly {
         detail.dict_record("MonthSquad", id)
@@ -309,12 +304,7 @@ fn predefined_team(
         .collect()
 }
 
-fn fixed_character(
-    pkg: &Package,
-    id: &str,
-    index: usize,
-    monthly: bool,
-) -> Result<Value, RuleError> {
+fn fixed_character(pkg: &Package, id: &str, index: usize, monthly: bool) -> RuleResult<Value> {
     let mut character = mercenary::character(pkg, id, index as i64 + 1)
         .or_internal("古堡预设干员养成数据缺失")?;
     character["type"] = json!(if monthly { "MONTHLY" } else { "FREE" });
@@ -336,7 +326,7 @@ pub(in crate::rlv2) fn prepare(
     game: &mut Value,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let outer = state.get(OUTER).unwrap_or_default();
     let normal = matches!(game["mode"].as_str(), Some("NORMAL" | "EASY"));
     let support = normal
@@ -376,9 +366,7 @@ pub(in crate::rlv2) fn prepare(
         .enumerate()
         .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1})))
         .collect();
-    if bands.is_empty() {
-        return Err(RuleError::internal("古堡没有可用分队"));
-    }
+    RuleError::internal_if(bands.is_empty(), "古堡没有可用分队")?;
     events.push(("GAME_INIT_RELIC", "initRelic", json!({"items":bands})));
     if support {
         let choices = startbuff_choices(pkg, THEME, detail, now, pool_config);
@@ -429,7 +417,7 @@ pub(in crate::rlv2) fn finish_initial_event(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
     if player["state"] != "INIT" {
@@ -495,7 +483,7 @@ pub(in crate::rlv2) fn choose_support(
     choice: &str,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<SelectChoiceOutcome, RuleError> {
+) -> RuleResult<SelectChoiceOutcome> {
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
     let offered = pending.first().is_some_and(|head| {
@@ -528,8 +516,8 @@ pub(in crate::rlv2) fn choose_support(
         }
         "choice_startbuff_5" => {
             let population = &mut player["property"]["population"];
-            let max = population["max"].as_i64().unwrap_or(0);
-            let used = population["cost"].as_i64().unwrap_or(0);
+            let max = population["max"].i64_or_zero();
+            let used = population["cost"].i64_or_zero();
             RuleError::reject_if(max <= used, "希望不足")?;
             population["max"] = json!(max - 1);
             (draw()?, 1)
@@ -602,7 +590,7 @@ fn challenge_progress(
     };
     let (kind, progress) = match (task.str("CompletionClass")?, params.str(1)) {
         ("NODE_ENTER", _) => ("NODE_ENTER", sum(state, "visitedNodeTypes")),
-        ("ZONE_ENTER", _) => ("ZONE_ENTER", player["cursor"]["zone"].as_i64().unwrap_or(0)),
+        ("ZONE_ENTER", _) => ("ZONE_ENTER", player["cursor"]["zone"].i64_or_zero()),
         ("ITEM_COST", Some("GOLD")) => ("ITEM_COST", count(state, "goldSpent")),
         ("CHAR_RECRUIT", _) => ("CHAR_RECRUIT", sum(state, "recruitedProfessions")),
         ("ITEM_GET", Some("GOLD")) => ("ITEM_GET", count(state, "goldGained")),
@@ -620,7 +608,7 @@ fn assign_rewards(
     now: i64,
     definition: &Record<'_>,
     key: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let rewards = definition
         .list(key)
         .map(|rows| RewardBundle::from_list(pkg, rows))
@@ -688,7 +676,7 @@ pub(crate) fn settle_predefined(
     current: &Value,
     outer: &mut Value,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(id) = current["game"]["predefined"].as_str() else {
         return Ok(None);
     };
@@ -736,21 +724,21 @@ pub(crate) fn settle_predefined(
     let Some(row) = detail.dict_record("MonthSquad", id) else {
         return Ok(None);
     };
-    let reached = current["player"]["cursor"]["zone"].as_i64().unwrap_or(0);
+    let reached = current["player"]["cursor"]["zone"].i64_or_zero();
     let target = row
         .str("ZoneId")
         .and_then(|id| id.strip_prefix("zone_"))
         .and_then(|id| id.parse::<i64>().ok())
         .unwrap_or(3);
     if reached > 0 {
-        if let Some(chat) = row.str("ChatId").filter(|chat| !chat.is_empty()) {
-            let previous = outer["collect"]["chat"][chat].as_i64().unwrap_or(0);
+        if let Some(chat) = row.nonempty_str("ChatId") {
+            let previous = outer["collect"]["chat"][chat].i64_or_zero();
             outer["collect"]["chat"][chat] = json!(previous.max(reached));
         }
     }
     let before = outer["monthTeam"]["reward"][id].as_i64() == Some(1);
     let complete = !before && reached >= target;
-    let points = outer["bp"]["point"].as_i64().unwrap_or(0);
+    let points = outer["bp"]["point"].i64_or_zero();
     let mut to = points;
     let items = if complete {
         let items = assign_rewards(state, pkg, now, &row, "Items")?;
@@ -763,7 +751,7 @@ pub(crate) fn settle_predefined(
         if during_original_period {
             let cap = super::super::sample_cap(pkg, THEME, now).unwrap_or(i64::MAX);
             to = points
-                .saturating_add(row.i64("TokenRewardNum").unwrap_or(0))
+                .saturating_add(row.i64_or_zero("TokenRewardNum"))
                 .min(cap)
                 .max(points);
         }

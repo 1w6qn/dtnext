@@ -1,17 +1,14 @@
 // BreakFeeAdd 提高周上限，不计入当周合成玉收益。训练场景不产出合成玉。
 
 use dtnext_rules_core::str_list;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::backflow::campaign::{active_period, campaign_root, in_period, CAMPAIGN_TABLE};
-use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
-use serde_json::{json, Map, Value};
-
+use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
@@ -54,7 +51,7 @@ pub struct CampaignGain {
     pub diamond_shd: i64,
 }
 
-fn campaign<'a>(package: &'a Package, stage_id: &str) -> Result<Record<'a>, RuleError> {
+fn campaign<'a>(package: &'a Package, stage_id: &str) -> RuleResult<Record<'a>> {
     package
         .record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知剿灭委托：{stage_id}")))
@@ -64,14 +61,14 @@ fn gain_ladders(
     package: &Package,
     stage_id: &str,
     kind: CampaignStageKind,
-) -> Result<Vec<CampaignGain>, RuleError> {
+) -> RuleResult<Vec<CampaignGain>> {
     let data = campaign(package, stage_id)?;
     let gains = data.list("DropGains").or_bad_request("剿灭收益配置缺失")?;
     for index in 0..gains.len() {
         let Some(entry) = gains.table(index) else {
             continue;
         };
-        if entry.i64("Key").unwrap_or(0) != kind.as_i64() {
+        if entry.i64_or_zero("Key") != kind.as_i64() {
             continue;
         }
         let Some(list) = entry
@@ -81,17 +78,14 @@ fn gain_ladders(
             break;
         };
         let mut out = Vec::with_capacity(list.len());
-        for index in 0..list.len() {
-            let Some(entry) = list.table(index) else {
-                continue;
-            };
+        for entry in list.records() {
             out.push(CampaignGain {
-                kill_cnt: entry.i64("KillCnt").unwrap_or(0).max(0),
-                ap_return: entry.i64("ApFailReturn").unwrap_or(0).max(0),
-                favor: entry.i64("Favor").unwrap_or(0).max(0),
-                exp_gain: entry.i64("ExpGain").unwrap_or(0).max(0),
-                gold_gain: entry.i64("GoldGain").unwrap_or(0).max(0),
-                diamond_shd: entry.i64("DisplayDiamondShdNum").unwrap_or(0).max(0),
+                kill_cnt: entry.i64_or_zero("KillCnt").max(0),
+                ap_return: entry.i64_or_zero("ApFailReturn").max(0),
+                favor: entry.i64_or_zero("Favor").max(0),
+                exp_gain: entry.i64_or_zero("ExpGain").max(0),
+                gold_gain: entry.i64_or_zero("GoldGain").max(0),
+                diamond_shd: entry.i64_or_zero("DisplayDiamondShdNum").max(0),
             });
         }
         out.sort_by_key(|entry| entry.kill_cnt);
@@ -106,7 +100,7 @@ pub fn campaign_gain(
     stage_id: &str,
     kind: CampaignStageKind,
     kills: i64,
-) -> Result<CampaignGain, RuleError> {
+) -> RuleResult<CampaignGain> {
     let list = gain_ladders(package, stage_id, kind)?;
     Ok(list
         .into_iter()
@@ -116,7 +110,7 @@ pub fn campaign_gain(
 }
 
 /// 官方表定义的合法歼灭数上界，不信任客户端上报的 maxKills。
-pub fn campaign_max_kills(package: &Package, stage_id: &str) -> Result<i64, RuleError> {
+pub fn campaign_max_kills(package: &Package, stage_id: &str) -> RuleResult<i64> {
     let data = campaign(package, stage_id)?;
     let mut max_kills = 0;
     if let Some(list) = data.list("BreakLadders") {
@@ -172,23 +166,19 @@ fn initial_total_fee(package: &Package) -> i64 {
 }
 
 pub(crate) fn total_fee(root: &Value, package: &Package) -> i64 {
-    root.get("campaignTotalFee")
-        .and_then(Value::as_i64)
+    root.field_i64("campaignTotalFee")
         .filter(|value| *value > 0)
         .unwrap_or_else(|| initial_total_fee(package))
 }
 
 fn current_fee(root: &Value) -> i64 {
-    root.get("campaignCurrentFee")
-        .and_then(Value::as_i64)
+    root.field_i64("campaignCurrentFee")
         .unwrap_or(0)
         .max(0)
 }
 
 fn budget(root: &Value, package: &Package, now: i64) -> (i64, i64, i64) {
-    let last = root
-        .get("lastRefreshTs")
-        .and_then(Value::as_i64)
+    let last = root.field_i64("lastRefreshTs")
         .unwrap_or(0);
     let before = if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
         0
@@ -210,9 +200,7 @@ fn ensure_week(root: &mut Value, package: &Package, now: i64) {
     object_mut(root, "sweepMaxKills");
     root["campaignTotalFee"] = json!(total);
     root["campaignCurrentFee"] = json!(current);
-    let last = root
-        .get("lastRefreshTs")
-        .and_then(Value::as_i64)
+    let last = root.field_i64("lastRefreshTs")
         .unwrap_or(0);
     if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
         root["lastRefreshTs"] = json!(now);
@@ -283,7 +271,7 @@ fn refresh_return_training(
     state: &mut PlayerState,
     now: i64,
     window: Option<ReturnTrainingWindow>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(window) = window.filter(|_| !crate::backflow::owns_period(state)) else {
         return Ok(false);
     };
@@ -315,7 +303,7 @@ fn refresh_root(
     package: &Package,
     now: i64,
     return_window: Option<ReturnTrainingWindow>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     ensure_week(root, package, now);
     let data = campaign_root(package).or_bad_request("剿灭开放配置缺失")?;
     let permanent = active_period(data, "CampaignGroups", now);
@@ -334,11 +322,8 @@ fn refresh_root(
     if all_open.is_some() || return_window.is_some_and(|window| now < window.end) {
         // 公共／回流全开只包含已结束轮换的委托，当前委托和未来关卡保持原规则。
         if let Some(list) = data.list("CampaignRotateStageOpenTimes") {
-            for index in 0..list.len() {
-                let Some(entry) = list.table(index) else {
-                    continue;
-                };
-                let end = entry.i64("EndTs").unwrap_or(0);
+            for entry in list.records() {
+                let end = entry.i64_or_zero("EndTs");
                 if end > 0 && end < now {
                     if let Some(stage_id) = entry.str("StageId") {
                         training_stages.insert(stage_id.to_string());
@@ -386,7 +371,7 @@ fn refresh_root(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
     let mut root = root_value(state);
     let before = root.clone();
     let return_window = return_training_window(state, package, now);
@@ -403,7 +388,7 @@ fn seed_unlocked_campaigns(
     package: &Package,
     now: i64,
     root: &Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut stages = std::collections::BTreeMap::new();
     for (key, kind) in [
         ("permanent", CampaignStageKind::Permanent),
@@ -442,12 +427,7 @@ fn seed_unlocked_campaigns(
     Ok(changed)
 }
 
-fn commit_root(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    root: Value,
-) -> Result<(), RuleError> {
+fn commit_root(state: &mut PlayerState, package: &Package, now: i64, root: Value) -> RuleResult {
     seed_unlocked_campaigns(state, package, now, &root)?;
     let return_window = return_training_window(state, package, now);
     refresh_return_training(state, now, return_window)?;
@@ -461,8 +441,7 @@ fn rotation_active(package: &Package, now: i64, stage_id: &str) -> bool {
     else {
         return false;
     };
-    (0..list.len())
-        .filter_map(|index| list.table(index))
+    list.records()
         .any(|entry| entry.str("StageId") == Some(stage_id) && in_period(entry, now))
 }
 
@@ -470,8 +449,7 @@ fn contains_stage(root: &Value, key: &str, stage_id: &str) -> bool {
     root.get("open")
         .and_then(|open| open.get(key))
         .and_then(Value::as_array)
-        .map(|list| list.iter().any(|value| value.as_str() == Some(stage_id)))
-        .unwrap_or(false)
+        .is_some_and(|list| list.iter().any(|value| value.as_str() == Some(stage_id)))
 }
 
 fn stage_kind(
@@ -479,7 +457,7 @@ fn stage_kind(
     package: &Package,
     now: i64,
     stage_id: &str,
-) -> Result<CampaignStageKind, RuleError> {
+) -> RuleResult<CampaignStageKind> {
     campaign(package, stage_id)?;
     let kind = if contains_stage(root, "permanent", stage_id) {
         CampaignStageKind::Permanent
@@ -505,7 +483,7 @@ fn check_campaign_unlock(
     package: &Package,
     kind: CampaignStageKind,
     stage_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let constants = campaign_root(package)
         .and_then(|root| root.table("CampaignConstTable")).or_bad_request("剿灭解锁配置缺失")?;
     let fields: &[&str] = if kind == CampaignStageKind::Permanent {
@@ -534,7 +512,7 @@ pub fn validate_campaign_stage(
     package: &Package,
     now: i64,
     stage_id: &str,
-) -> Result<CampaignStageKind, RuleError> {
+) -> RuleResult<CampaignStageKind> {
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let kind = stage_kind(&root, package, now, stage_id)?;
@@ -558,14 +536,14 @@ fn mission_cfg(package: &Package, mission_id: &str, small_scale: bool) -> Option
         .str(usize::from(small_scale))?
         .parse::<i64>()
         .ok()?;
-    (target > 0).then_some((target, record.i64("BreakFeeAdd").unwrap_or(0).max(0)))
+    (target > 0).then_some((target, record.i64_or_zero("BreakFeeAdd").max(0)))
 }
 
 fn refresh_missions_for(root: &mut Value, package: &Package, stage_id: &str) {
     let Some(data) = package.record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id) else {
         return;
     };
-    let small_scale = data.i64("IsSmallScale").unwrap_or(0) != 0;
+    let small_scale = data.i64_or_zero("IsSmallScale") != 0;
     let max_kills = instance_max_kills(root, stage_id);
     let mut ids = package
         .keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER)
@@ -607,7 +585,7 @@ pub fn accrue_campaign_result(
     kind: CampaignStageKind,
     kills: i64,
     eligible_for_sweep: bool,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let kills = kills.clamp(0, campaign_max_kills(package, stage_id)?);
     let gain = campaign_gain(package, stage_id, kind, kills)?;
     let mut root = root_value(state);
@@ -619,9 +597,7 @@ pub fn accrue_campaign_result(
     if !instance.is_object() {
         *instance = json!({"maxKills":0,"rewardStatus":[]});
     }
-    let recorded = instance
-        .get("maxKills")
-        .and_then(Value::as_i64)
+    let recorded = instance.field_i64("maxKills")
         .unwrap_or(0);
     if kills > recorded {
         instance["maxKills"] = json!(kills);
@@ -648,7 +624,7 @@ pub fn break_reward(
     now: i64,
     stage_id: &str,
     index_list: &[i64],
-) -> Result<BreakRewardOutcome, RuleError> {
+) -> RuleResult<BreakRewardOutcome> {
     let ladders = ladders(package, stage_id)?;
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
@@ -682,7 +658,7 @@ pub fn break_reward(
     let mut fee = 0i64;
     let mut newly_claimed = false;
     for index in wanted {
-        if status[index].as_i64().unwrap_or(0) != 0 || max_kills < ladders[index].kill_cnt {
+        if status[index].i64_or_zero() != 0 || max_kills < ladders[index].kill_cnt {
             continue;
         }
         status[index] = json!(1);
@@ -713,7 +689,7 @@ pub fn ex_mission_reward(
     package: &Package,
     now: i64,
     mission_id: &str,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let Some((_, fee)) = mission_cfg(package, mission_id, false) else {
         return Ok(0);
     };
@@ -740,7 +716,7 @@ pub fn settle_earned_ex_missions(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut ids = package.keys(CAMPAIGN_TABLE, MISSIONS_CONTAINER).unwrap_or_default();
     if ids.is_empty() {
         return Ok(0);
@@ -790,9 +766,7 @@ fn reject_sweep(before: i64) -> SweepOutcome {
 }
 
 fn valid_agent_instance(state: &mut PlayerState, item_id: &str, inst: &str, now: i64) -> bool {
-    let count = state
-        .get_i64(&["consumable", item_id, inst, "count"])
-        .unwrap_or(0);
+    let count = state.get_i64_or_zero(&["consumable", item_id, inst, "count"]);
     let expires = state
         .get_i64(&["consumable", item_id, inst, "ts"])
         .unwrap_or(-1);
@@ -839,7 +813,7 @@ struct SweepPlan {
 fn sweep_plan(
     state: &mut PlayerState, package: &Package, now: i64, stage_id: &str, item_id: &str,
     inst_id: Option<i64>, root: &Value, remaining: i64,
-) -> Result<Result<SweepPlan, &'static str>, RuleError> {
+) -> RuleResult<Result<SweepPlan, &'static str>> {
     let Ok(kind) = stage_kind(root, package, now, stage_id) else {
         return Ok(Err("剿灭委托未开放，或轮换期已结束"));
     };
@@ -870,7 +844,7 @@ fn sweep_plan(
     let Some(stage) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
         return Ok(Err("内容包缺少此委托"));
     };
-    let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
+    let ap_cost = stage.i64_or_zero("ApCost").max(0);
     if dtnext_rules_core::item::current_ap(state, Some(package), now) < ap_cost {
         return Ok(Err("理智不足，需先达到本关开战消耗"));
     }
@@ -923,7 +897,7 @@ pub fn battle_sweep(
     stage_id: &str,
     item_id: &str,
     inst_id: Option<i64>,
-) -> Result<SweepOutcome, RuleError> {
+) -> RuleResult<SweepOutcome> {
     let mut root = root_value(state);
     refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let (before, _, remaining) = budget(&root, package, now);
@@ -932,9 +906,7 @@ pub fn battle_sweep(
     else {
         return Ok(reject_sweep(before));
     };
-    let owned = state
-        .get_i64(&["consumable", item_id, &inst, "count"])
-        .unwrap_or(0);
+    let owned = state.get_i64_or_zero(&["consumable", item_id, &inst, "count"]);
     state.set_i64(&["consumable", item_id, &inst, "count"], owned - 1)?;
     if ap_cost > 0 {
         dtnext_rules_core::item::grant_ap(state, Some(package), now, ap_return - ap_cost)?;
@@ -989,8 +961,8 @@ fn enum_type(package: &Package, value: i64) -> String {
 fn bundle_of(package: &Package, bundle: Record<'_>) -> RewardBundle {
     RewardBundle {
         id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64("Count").unwrap_or(0),
-        item_type: enum_type(package, bundle.i64("Type").unwrap_or(0)),
+        count: bundle.i64_or_zero("Count"),
+        item_type: enum_type(package, bundle.i64_or_zero("Type")),
     }
 }
 
@@ -1013,7 +985,7 @@ struct Ladder {
     rewards: Vec<RewardBundle>,
 }
 
-fn ladders(package: &Package, stage_id: &str) -> Result<Vec<Ladder>, RuleError> {
+fn ladders(package: &Package, stage_id: &str) -> RuleResult<Vec<Ladder>> {
     let record = package
         .record(CAMPAIGN_TABLE, CAMPAIGNS_CONTAINER, stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知剿灭委托：{stage_id}")))?;
@@ -1021,13 +993,10 @@ fn ladders(package: &Package, stage_id: &str) -> Result<Vec<Ladder>, RuleError> 
         return Ok(Vec::new());
     };
     let mut out = Vec::with_capacity(list.len());
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         out.push(Ladder {
-            kill_cnt: entry.i64("KillCnt").unwrap_or(0),
-            fee_add: entry.i64("BreakFeeAdd").unwrap_or(0),
+            kill_cnt: entry.i64_or_zero("KillCnt"),
+            fee_add: entry.i64_or_zero("BreakFeeAdd"),
             rewards: bundles_of(package, entry.list("Rewards")),
         });
     }

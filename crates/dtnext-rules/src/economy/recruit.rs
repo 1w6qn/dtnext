@@ -1,19 +1,14 @@
 // 招募开始时固定结果，结束后才公开 selectTags.pick。HIRE 撤员后仍可使用已积累的人脉。
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{GACHA_TABLE, GACHA_CLASS};
 use dtnext_rules_core::item::Resource;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::char_grant::{grant_public_recruit, CharGetOutcome};
-use crate::{RuleError, RuleOptionExt};
 
 mod slot_rules;
 
@@ -103,7 +98,7 @@ fn profession_tag(mask: i64) -> Option<i64> {
     })
 }
 
-fn load(package: &Package) -> Result<RecruitData, RuleError> {
+fn load(package: &Package) -> RuleResult<RecruitData> {
     let mut tag_ids = BTreeSet::new();
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
     let mut rarity_table = BTreeMap::new();
@@ -111,10 +106,7 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
     let mut recruitable = BTreeMap::new();
     let root = package.root_record(GACHA_TABLE, GACHA_CLASS).or_bad_request("内容包缺少公开招募配置")?;
     if let Some(tags) = root.list(GACHA_TAGS) {
-        for index in 0..tags.len() {
-            let Some(tag) = tags.table(index) else {
-                continue;
-            };
+        for tag in tags.records() {
             let Some(id) = tag.i64("TagId") else {
                 continue;
             };
@@ -130,26 +122,20 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         }
     }
     if let Some(entries) = root.list(GACHA_RARITY_TABLE) {
-        for index in 0..entries.len() {
-            let Some(entry) = entries.table(index) else {
-                continue;
-            };
+        for entry in entries.records() {
             let Some(minutes) = entry.i64("Key") else {
                 continue;
             };
             let Some(value) = entry.table("Value") else {
                 continue;
             };
-            let start = value.i64("RarityStart").unwrap_or(0);
-            let end = value.i64("RarityEnd").unwrap_or(0);
+            let start = value.i64_or_zero("RarityStart");
+            let end = value.i64_or_zero("RarityEnd");
             rarity_table.insert(minutes, (start, end));
         }
     }
     if let Some(entries) = root.list(GACHA_SPECIAL_TABLE) {
-        for index in 0..entries.len() {
-            let Some(entry) = entries.table(index) else {
-                continue;
-            };
+        for entry in entries.records() {
             let Some(tag) = entry.i64("Key") else {
                 continue;
             };
@@ -189,7 +175,7 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         if record.bool("IsNotObtainable") == Some(true) {
             continue;
         }
-        let rarity = record.i64("Rarity").unwrap_or(0);
+        let rarity = record.i64_or_zero("Rarity");
         let name = record.str("Name");
         let appellation = record.str("Appellation");
         let matched = name
@@ -303,7 +289,7 @@ impl Rng {
     }
 }
 
-fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError> {
+fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> RuleResult<Vec<i64>> {
     let weights: [(i64, f64); 6] = [
         (5, 0.210417),
         (4, 0.523127),
@@ -339,11 +325,7 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError
     Ok(picked)
 }
 
-fn rarity_range(
-    data: &RecruitData,
-    minutes: i64,
-    selected: &[i64],
-) -> Result<(i64, i64), RuleError> {
+fn rarity_range(data: &RecruitData, minutes: i64, selected: &[i64]) -> RuleResult<(i64, i64)> {
     let range = data
         .rarity_table
         .get(&minutes).copied().or_bad_request("内容包缺少该招募时长的稀有度配置")?;
@@ -374,7 +356,7 @@ fn generate_valid_tags(
     rng: &mut Rng,
     duration: i64,
     tag_list: &[i64],
-) -> Result<(String, Vec<i64>), RuleError> {
+) -> RuleResult<(String, Vec<i64>)> {
     let minutes = duration / 60;
     // 不到九小时保留原有特殊标签掉落行为；普通标签不再预先随机舍弃。
     let selected: Vec<i64> = if minutes == 540
@@ -435,12 +417,7 @@ fn read_slot_i64(state: &mut PlayerState, slot_id: i64, field: &str) -> Option<i
     state.get_i64(&["recruit", "normal", "slots", key.as_str(), field.as_str()])
 }
 
-fn write_slot_i64(
-    state: &mut PlayerState,
-    slot_id: i64,
-    field: &str,
-    value: i64,
-) -> Result<bool, RuleError> {
+fn write_slot_i64(state: &mut PlayerState, slot_id: i64, field: &str, value: i64) -> RuleResult<bool> {
     let (key, field) = slot_field(slot_id, field);
     Ok(state.set_i64(
         &["recruit", "normal", "slots", key.as_str(), field.as_str()],
@@ -453,7 +430,7 @@ fn write_slot_value(
     slot_id: i64,
     field: &str,
     value: Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let (key, field) = slot_field(slot_id, field);
     Ok(state.set_value(
         &["recruit", "normal", "slots", key.as_str(), field.as_str()],
@@ -482,7 +459,7 @@ fn read_select_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
         .iter()
-        .filter_map(|item| item.get("tagId").and_then(Value::as_i64))
+        .filter_map(|item| item.field_i64("tagId"))
         .collect()
 }
 
@@ -496,11 +473,11 @@ struct SavedSelection {
     periodic_mission_pending: bool,
 }
 
-fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Result<Option<SavedSelection>, RuleError> {
+fn planned_selection(state: &mut PlayerState, slot_id: i64) -> RuleResult<Option<SavedSelection>> {
     crate::ext::ext_read(state, &["recruit", "normalSelections", &slot_id.to_string()])
 }
 
-fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
+fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> RuleResult<bool> {
     let Some(selection) = planned_selection(state, slot_id)? else {
         return Ok(false);
     };
@@ -511,16 +488,12 @@ fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, 
     write_slot_value(state, slot_id, "selectTags", json!(tags))
 }
 
-fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
+fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> RuleResult<bool> {
     let changed = write_slot_i64(state, slot_id, "state", 3)?;
     Ok(publish_selected_tags(state, slot_id)? | changed)
 }
 
-fn write_empty_slot(
-    state: &mut PlayerState,
-    slot_id: i64,
-    tags: &[i64],
-) -> Result<bool, RuleError> {
+fn write_empty_slot(state: &mut PlayerState, slot_id: i64, tags: &[i64]) -> RuleResult<bool> {
     let mut changed = false;
     changed |= crate::ext::ext_remove(state, &["recruit", "normalSelections", &slot_id.to_string()])?;
     changed |= write_slot_i64(state, slot_id, "state", 1)?;
@@ -538,7 +511,7 @@ pub fn sync_normal_gacha(
     package: Option<&Package>,
     now: i64,
     seed: u64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut changed = false;
     if let Some(package) = package {
         let rules = slot_rules::rules(package);
@@ -581,7 +554,7 @@ pub fn cancel_normal_gacha(
     now: i64,
     slot_id: i64,
     seed: u64,
-) -> Result<Vec<i64>, RuleError> {
+) -> RuleResult<Vec<i64>> {
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
     if read_slot_i64(state, slot_id, "state") == Some(3) {
@@ -597,11 +570,11 @@ pub fn cancel_normal_gacha(
 }
 
 fn completed_hire_slot_level(slot: &Value) -> i64 {
-    if slot.get("roomId").and_then(Value::as_str) != Some("HIRE") {
+    if slot.field_str("roomId") != Some("HIRE") {
         return 0;
     }
-    let level = slot["level"].as_i64().unwrap_or(0);
-    let slot_state = slot["state"].as_i64().unwrap_or(0);
+    let level = slot["level"].i64_or_zero();
+    let slot_state = slot["state"].i64_or_zero();
     crate::construction::completed_slot_level(slot_state, level)
 }
 
@@ -620,7 +593,7 @@ pub fn buy_recruit_slot(
     package: &Package,
     slot_id: i64,
     seed: u64,
-) -> Result<Vec<i64>, RuleError> {
+) -> RuleResult<Vec<i64>> {
     if slot_exists(state, slot_id) {
         check_slot_state(state, slot_id, &[0, 1])?;
         // 已购买的空闲槽幂等返回；不重新检查解锁条件，也不生成或套用新标签。
@@ -647,7 +620,7 @@ fn draw_empty_slot(
     package: &Package,
     slot_id: i64,
     seed: u64,
-) -> Result<Vec<i64>, RuleError> {
+) -> RuleResult<Vec<i64>> {
     let tags = refresh_tags(&load(package)?, &mut Rng::new(seed))?;
     write_empty_slot(state, slot_id, &tags)?;
     Ok(tags)
@@ -658,7 +631,7 @@ fn check_recruit_slot_unlock(
     package: &Package,
     gate: &slot_rules::Gate,
     slot_id: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     match gate {
         slot_rules::Gate::StagePassed { id } => {
             if !stage_cleared(state, id) {
@@ -680,11 +653,7 @@ fn check_recruit_slot_unlock(
     Ok(())
 }
 
-fn check_slot_state(
-    state: &mut PlayerState,
-    slot_id: i64,
-    allowed: &[i64],
-) -> Result<(), RuleError> {
+fn check_slot_state(state: &mut PlayerState, slot_id: i64, allowed: &[i64]) -> RuleResult {
     // Existing slots remain operable even when the resource version changes.
     // Only adding an empty slot requires a current verified policy.
     if slot_id < 0 || !slot_exists(state, slot_id) {
@@ -696,38 +665,31 @@ fn check_slot_state(
     Ok(())
 }
 
-fn check_recruit_balance(
-    state: &mut PlayerState,
-    field: &str,
-    count: i64,
-    name: &str,
-) -> Result<(), RuleError> {
-    if state.get_i64(&["status", field]).unwrap_or(0) < count {
+fn check_recruit_balance(state: &mut PlayerState, field: &str, count: i64, name: &str) -> RuleResult {
+    if state.get_i64_or_zero(&["status", field]) < count {
         return Err(RuleError::bad_request(format!("物品不足：{name}")));
     }
     Ok(())
 }
 
 // CalcCommonRecruitBuildCost 累加时长和标签数的价格。FBO 会省略为零的价格字段。
-fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> Result<i64, RuleError> {
+fn normal_recruit_price(package: &Package, duration: i64, tag_count: usize) -> RuleResult<i64> {
     let pool = package
         .root_record(GACHA_TABLE, GACHA_CLASS)
         .and_then(|root| root.table("RecruitPool")).or_bad_request("内容包缺少公开招募配置")?;
     let constants = pool.table("RecruitConstants").or_bad_request("内容包缺少公开招募常量")?;
-    let max_minutes = constants.i64("MaxRecruitTime").unwrap_or(0);
+    let max_minutes = constants.i64_or_zero("MaxRecruitTime");
     if duration < MIN_RECRUIT_SECONDS || duration % 60 != 0 || duration / 60 > max_minutes {
         return Err(RuleError::bad_request("公开招募时长不在允许范围内"));
     }
     let times = pool.list("RecruitTimeTable").or_bad_request("内容包缺少公开招募时间档位")?;
-    let time_price = (0..times.len())
-        .filter_map(|index| times.table(index))
+    let time_price = times.records()
         .find(|entry| entry.i64("TimeLength") == Some(duration / 60))
-        .map(|entry| entry.i64("RecruitPrice").unwrap_or(0)).or_bad_request("公开招募时长不在允许档位内")?;
+        .map(|entry| entry.i64_or_zero("RecruitPrice")).or_bad_request("公开招募时长不在允许档位内")?;
     let prices = constants.list("TagPriceList").or_bad_request("内容包缺少公开招募标签价格")?;
-    let tag_price = (0..prices.len())
-        .filter_map(|index| prices.table(index))
-        .find(|entry| entry.i64("Key").unwrap_or(0) == tag_count as i64)
-        .map(|entry| entry.i64("Value").unwrap_or(0)).or_bad_request("内容包缺少该标签数的招募价格")?;
+    let tag_price = prices.records()
+        .find(|entry| entry.i64_or_zero("Key") == tag_count as i64)
+        .map(|entry| entry.i64_or_zero("Value")).or_bad_request("内容包缺少该标签数的招募价格")?;
     RuleError::reject_if(time_price < 0 || tag_price < 0, "公开招募价格配置无效")?;
     time_price.checked_add(tag_price).or_bad_request("公开招募价格溢出")
 }
@@ -740,7 +702,7 @@ pub fn normal_gacha(
     tag_list: &[i64],
     duration: i64,
     seed: u64,
-) -> Result<Vec<i64>, RuleError> {
+) -> RuleResult<Vec<i64>> {
     check_slot_state(state, slot_id, &[1])?;
     if tag_list.len() > MAX_SELECTED_TAGS
         || tag_list.iter().copied().collect::<BTreeSet<_>>().len() != tag_list.len()
@@ -788,7 +750,7 @@ pub fn boost_normal_gacha(
     package: Option<&Package>,
     now: i64,
     slot_id: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
     RuleError::reject_if(finish_at < 0 || now < 0, "招募槽位为空或招募未开始")?;
@@ -820,7 +782,7 @@ pub fn finish_normal_gacha(
     now: i64,
     slot_id: i64,
     seed: u64,
-) -> Result<FinishOutcome, RuleError> {
+) -> RuleResult<FinishOutcome> {
     check_slot_state(state, slot_id, &[2, 3])?;
     if !slot_exists(state, slot_id) {
         return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
@@ -829,11 +791,7 @@ pub fn finish_normal_gacha(
     let duration = read_slot_i64(state, slot_id, "durationInSec").unwrap_or(-1);
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
     RuleError::reject_if(start_ts < 0 || duration < 0 || finish_at < 0, "招募槽位为空或招募未开始")?;
-    if finish_at > now {
-        return Err(RuleError::bad_request(
-            "招募尚未完成（请等待或用加急许可加速）",
-        ));
-    }
+    RuleError::reject_if(finish_at > now, "招募尚未完成（请等待或用加急许可加速）")?;
     let planned = planned_selection(state, slot_id)?;
     let periodic_pending = planned.as_ref().is_some_and(|saved| saved.periodic_mission_pending);
     let data = load(package)?;
@@ -875,7 +833,7 @@ pub fn refresh_normal_tags_at(
     slot_id: i64,
     now: i64,
     seed: u64,
-) -> Result<RefreshOutcome, RuleError> {
+) -> RuleResult<RefreshOutcome> {
     check_slot_state(state, slot_id, &[1])?;
     let clock = crate::accrue::building_clock(state);
     let elapsed_at = now.max(clock.unwrap_or(now));
@@ -897,7 +855,7 @@ fn refresh_normal_tags_impl(
     slot_id: i64,
     now: i64,
     seed: u64,
-) -> Result<RefreshOutcome, RuleError> {
+) -> RuleResult<RefreshOutcome> {
     let unchanged = RefreshOutcome { stock: None, recruit_only: None };
     let Some(mut rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
         return Ok(unchanged);
@@ -925,7 +883,7 @@ fn refresh_normal_tags_impl(
         return Ok(unchanged);
     };
     let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
-    let current = state.get_i64(&stock_path).unwrap_or(0);
+    let current = state.get_i64_or_zero(&stock_path);
     if current <= 0 {
         return Ok(unchanged);
     }

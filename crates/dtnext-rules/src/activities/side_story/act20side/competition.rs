@@ -1,12 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_rules_core::prelude::*;
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
-use crate::{RuleError, RuleOptionExt};
-
 use super::{
     content, installed, is_competition_stage, require_retro_workshop, require_workshop, stage_open,
     validate_car, Act20SideScope, EXT, PERMANENT, TYPE,
@@ -29,7 +25,7 @@ pub(super) fn start(
     stage: &str,
     car: &Value,
     nonce: u128,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if !is_competition_stage(package, stage) || stage_open(package, stage, now) != Some(true) {
         return Err(RuleError::bad_request("自走车赛道尚未开放"));
     }
@@ -87,7 +83,7 @@ pub(super) fn finish(
     scope: &Act20SideScope,
     data: &str,
     battle_data: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = match scope {
         Act20SideScope::Activity(id) if matches!(id.as_str(), super::ORIGINAL | super::RERUN) => id,
         Act20SideScope::Retro(id) if id == PERMANENT => id,

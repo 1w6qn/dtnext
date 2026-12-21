@@ -1,9 +1,7 @@
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::event_kind as kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use dtnext_state::PlayerState;
 
 const JOURNEY_LIMIT: usize = 180;
 pub const JOURNEY: &[&str] = &["rlv2", "journey"];
@@ -115,7 +113,7 @@ impl Observation {
 
         Self {
             game, at: point(&cursor),
-            trace: trace.as_array().into_iter().flatten().filter_map(point).collect(),
+            trace: trace.array_items().filter_map(point).collect(),
             relics: state.object_rows(&["rlv2", "current", "inventory", "relic"])
                 .into_iter().flatten().filter_map(|(key, row)| {
                     let id = row.get_str("id").filter(|s| token(s))?;
@@ -135,7 +133,7 @@ impl Observation {
     }
 
     pub fn record(self, state: &mut PlayerState, package: &str, now: i64, action: Action,
-                  selected: Option<&str>) -> Result<(), crate::RuleError> {
+                  selected: Option<&str>) -> RuleResult {
         let after = Self::capture(state);
         let ended = !after.game["theme"].is_string();
         let game = if ended { &self.game } else { &after.game };
@@ -236,10 +234,7 @@ pub fn project(current: &Value) -> Value {
     let cursor = &player["cursor"];
     let current_zone = cursor["zone"].as_i64().filter(|id| *id > 0);
     let current_pos = position(&cursor["position"]);
-    let visited: std::collections::BTreeSet<_> = player["trace"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let visited: std::collections::BTreeSet<_> = player["trace"].array_items()
         .filter_map(|row| Some((row["zone"].as_i64()?, position(&row["position"])?)))
         .collect();
     let mut zones = Vec::new();
@@ -266,13 +261,10 @@ pub fn project(current: &Value) -> Value {
                     };
                     let here = current_zone == Some(key) && current_pos == Some((x, y));
                     let seen = here || visited.contains(&(key, (x, y)));
-                    let fog = node["visibility"].as_i64().unwrap_or(0);
+                    let fog = node["visibility"].i64_or_zero();
                     let raw_kind = node["type"].as_i64().unwrap_or(kind::UNKNOWN);
                     let hidden = fog != 0 || raw_kind == kind::UNKNOWN;
-                    let edges = node["next"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
+                    let edges = node["next"].array_items()
                         .filter_map(|edge| {
                             let (x, y) = position(edge)?;
                             Some(json!({"x":x,"y":y,"key":edge["key"].as_bool().unwrap_or(false)}))

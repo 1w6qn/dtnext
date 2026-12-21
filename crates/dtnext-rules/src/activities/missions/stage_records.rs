@@ -1,11 +1,75 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 
-pub(super) fn refresh_group(
+use crate::{act32side, act36side, act54side, act55side};
+
+pub fn refresh_act32side_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if act32side::rewarding(pkg, now) && act32side::unlocked(state) {
+        cumulative_group(state, pkg, act32side::ID, None)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn refresh_act36side_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if act36side::rewarding(pkg, now) && act36side::entered(state) {
+        cumulative_group(state, pkg, act36side::ID, None)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn record_clear(
+    state: &mut PlayerState,
+    pkg: &Package,
+    started_at: i64,
+    stage: &str,
+    rank: i64,
+) -> RuleResult {
+    if !matches!(rank, 2 | 3) {
+        return Ok(());
+    }
+    let id = if act32side::stage_belongs(stage) && act32side::playing(pkg, started_at) && act32side::unlocked(state) {
+        act32side::ID
+    } else if act36side::is_stage(stage) && act36side::playing(pkg, started_at) && act36side::entered(state) {
+        act36side::ID
+    } else {
+        return Ok(());
+    };
+    cumulative_group(state, pkg, id, Some(stage))
+}
+
+fn cumulative_group(state: &mut PlayerState, pkg: &Package, id: &str, cleared: Option<&str>) -> RuleResult {
+    refresh_group(state, pkg, id, |state, pkg, meta| update_cumulative(state, pkg, meta, cleared))
+}
+
+pub(crate) fn refresh_act54side_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if act54side::rewarding(pkg, now) && act54side::entered(state) {
+        refresh_group(state, pkg, act54side::ID, refresh_capped)?;
+    }
+    Ok(())
+}
+
+pub fn refresh_act55side_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
+    if act55side::rewarding(pkg, now) && act55side::entered(state) {
+        refresh_group(state, pkg, act55side::ID, refresh_capped)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn advance_act55side_missions(
+    state: &mut PlayerState, pkg: &Package, now: i64, stage: &str,
+) -> RuleResult {
+    if stage == act55side::MAIN_ENTRY || act55side::stage_open(pkg, stage, now) {
+        refresh_act55side_missions(state, pkg, now)?;
+    }
+    Ok(())
+}
+
+fn refresh_group(
     state: &mut PlayerState,
     pkg: &Package,
     id: &str,
-    update: impl Fn(&mut PlayerState, &Package, &MissionDef) -> Result<bool, RuleError>,
-) -> Result<(), RuleError> {
+    update: impl Fn(&mut PlayerState, &Package, &MissionDef) -> RuleResult<bool>,
+) -> RuleResult {
     let Some((group, missions)) = activity_missions(pkg, id) else {
         return Ok(());
     };
@@ -31,7 +95,7 @@ pub(crate) fn update_cumulative(
     pkg: &Package,
     meta: &MissionDef,
     cleared: Option<&str>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !active(state, pkg, meta) {
         return Ok(false);
     }
@@ -56,7 +120,7 @@ pub(crate) fn refresh_capped(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !active(state, pkg, meta) {
         return Ok(false);
     }

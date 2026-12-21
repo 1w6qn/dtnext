@@ -8,7 +8,7 @@ pub(super) fn confirm_wolumonde_missions(
     now: i64,
     activity_id: &str,
     claim_request: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if edition_at(pkg, now, true) != Some(activity_id) || !unlocked(state) {
         return Ok(out);
@@ -34,7 +34,7 @@ pub(super) fn claim(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !unlocked(state) || !activity_reward_window_open(state, pkg, now, meta, group) {
         return Ok(());
     }

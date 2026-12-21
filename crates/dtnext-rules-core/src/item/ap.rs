@@ -1,8 +1,7 @@
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::ext::{ext_get_i64, ext_set_i64, ONBOARDING_PHASE, ONBOARDING_STARTED};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::Package;
-use dtnext_state::{PlayerState, WalletCurrency};
+use crate::prelude::*;
+use dtnext_state::WalletCurrency;
 
 const REGEN_FIELD: &str = "PlayerApRegenSpeed";
 // 旧账号没有记录周期时，沿用接入内容包配置前的恢复速度。
@@ -103,9 +102,9 @@ impl Reading {
         let known = recorded_period.is_some()
             || (next != period && ext_get_i64(state, ONBOARDING_PHASE) == Some(ONBOARDING_STARTED));
         let raw = Clock {
-            balance: state.get_i64(AP).unwrap_or(0),
-            cap: state.get_i64(MAX).unwrap_or(0),
-            at: state.get_i64(AT).unwrap_or(0),
+            balance: state.get_i64_or_zero(AP),
+            cap: state.get_i64_or_zero(MAX),
+            at: state.get_i64_or_zero(AT),
             period,
         };
         Self {
@@ -115,7 +114,7 @@ impl Reading {
         }
     }
 
-    fn write(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    fn write(&self, state: &mut PlayerState) -> RuleResult {
         let clock = self.effective;
         let balance_changed = clock.balance != self.raw.balance;
         let time_changed = clock.at != self.raw.at;
@@ -141,9 +140,7 @@ pub fn current_ap(state: &mut PlayerState, package: Option<&Package>, now: i64) 
     Reading::read(state, package, now).effective.balance
 }
 
-pub fn refresh_ap_clock(
-    state: &mut PlayerState, package: Option<&Package>, now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_ap_clock(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
     if clock.at <= 0 && clock.cap > 0 && now > 0 {
@@ -157,7 +154,7 @@ pub fn refresh_ap_clock(
 
 pub fn debit_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
     if amount < 0 || clock.balance < amount {
@@ -178,7 +175,7 @@ pub fn debit_ap(
 
 pub fn refund_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
     clock.balance = clock.balance.checked_add(amount).or_bad_request("理智返还溢出")?;
@@ -190,7 +187,7 @@ pub fn refund_ap(
 
 pub fn grant_ap(
     state: &mut PlayerState, package: Option<&Package>, now: i64, amount: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let mut reading = Reading::read(state, package, now);
     let clock = &mut reading.effective;
     clock.balance = clock.balance.checked_add(amount).or_bad_request("理智数量溢出")?;

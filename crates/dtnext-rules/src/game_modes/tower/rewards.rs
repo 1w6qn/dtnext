@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
 use super::*;
 
@@ -9,7 +9,7 @@ pub(super) fn ensure_period(
     package: Option<&Package>,
     root: &mut Value,
     now: i64,
-) -> Result<Option<Arc<SeasonInfo>>, RuleError> {
+) -> RuleResult<Option<Arc<SeasonInfo>>> {
     let season = current_season(package, now);
     let mut start = period_start(now);
     let mut end = period_end(start);
@@ -60,7 +60,7 @@ pub fn refresh_period(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let version = state.version();
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
@@ -69,7 +69,7 @@ pub fn refresh_period(
     Ok(state.version() != version)
 }
 
-fn clear_run(state: &mut PlayerState, root: &mut Value) -> Result<(), RuleError> {
+fn clear_run(state: &mut PlayerState, root: &mut Value) -> RuleResult {
     for key in [PENDING_BATTLE, CURRENT_REWARD, ASSIST_USED, RUN_FAILURES] {
         ext_remove(state, &["tower", key])?;
     }
@@ -99,7 +99,7 @@ fn reset_cycle_records(
     root: &mut Value,
     season: &SeasonInfo,
     changing_season: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut records = Map::new();
     if let Some(towers) = root["outer"]["towers"].as_object_mut() {
         for (id, record) in towers {
@@ -186,7 +186,7 @@ pub fn settle_game(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<TowerSettleOutcome, RuleError> {
+) -> RuleResult<TowerSettleOutcome> {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     let mut outcome = TowerSettleOutcome {
@@ -239,7 +239,7 @@ fn update_records(
     hard: bool,
     cleared: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (best_field, no_assist_field, _) = mode_fields(hard);
     let record = &mut root["outer"]["towers"][tower];
     record[best_field] = json!(at_i64(record, best_field).max(cleared));
@@ -306,7 +306,7 @@ pub(crate) fn seed_template_milestones(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let pkg = Some(package);
     let Some(season) = current_season(pkg, now) else { return Ok(()) };
     if !tower_unlocked(state, package, &detail_const(pkg)) {
@@ -349,7 +349,7 @@ pub fn layer_reward(
     tower: Option<&str>,
     layers: Option<&Value>,
     now: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     let status = &root["current"]["status"];
@@ -411,17 +411,14 @@ fn claim_layer_rewards(
     root: &mut Value,
     tower: &str,
     layers: impl IntoIterator<Item = i64>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let package = package.or_internal("保全派驻奖励缺少内容包")?;
     let Some(rows) = tower_record(Some(package), tower).and_then(|record| record.list("TaskInfo"))
     else {
         return Ok(Vec::new());
     };
     let existing = &root["outer"]["towers"][tower]["reward"];
-    let mut claimed: Vec<i64> = existing
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut claimed: Vec<i64> = existing.array_items()
         .filter_map(Value::as_i64)
         .collect();
     let mut granted: Vec<GrantedItem> = Vec::new();
@@ -451,7 +448,7 @@ pub(super) fn grant_rewards(
     package: Option<&Package>,
     now: i64,
     items: &[GrantedItem],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for item in items {
         grant(state, package, now, &item.id, &item.ty, item.count)?;
     }
@@ -466,7 +463,7 @@ pub fn sweep_game(
     item_id: Option<&str>,
     inst_ids: &[i64],
     now: i64,
-) -> Result<Option<TowerSweepOutcome>, RuleError> {
+) -> RuleResult<Option<TowerSweepOutcome>> {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     let tower = tower.map(str::trim).filter(|id| !id.is_empty())
@@ -545,9 +542,7 @@ fn sweep_costs(
     }
     for (&inst, &count) in &costs {
         let inst = inst.to_string();
-        let held = state
-            .get_i64(&["consumable", SWEEP_ITEM, &inst, "count"])
-            .unwrap_or(0);
+        let held = state.get_i64_or_zero(&["consumable", SWEEP_ITEM, &inst, "count"]);
         let expires = state
             .get_i64(&["consumable", SWEEP_ITEM, &inst, "ts"])
             .unwrap_or(-1);
@@ -563,14 +558,14 @@ pub fn season_mission_award(
     package: Option<&Package>,
     mission_ids: &[String],
     now: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut root = read_tower(state);
     let Some(info) = ensure_period(state, package, &mut root, now)? else {
         store_tower(state, root)?;
         return Ok(Vec::new());
     };
     let mut granted = Vec::new();
-    let mut claim = |(id, def): &(String, MissionDef)| -> Result<(), RuleError> {
+    let mut claim = |(id, def): &(String, MissionDef)| -> RuleResult {
         let entry = &mut root["season"]["missions"][id];
         if at_bool(entry, "hasRecv") || at_i64(entry, "value") < at_i64(entry, "target") {
             return Ok(());
@@ -712,10 +707,7 @@ fn complete_run_missions(
     tower: &str,
     god_card: &str,
 ) {
-    let profiles: Vec<_> = root["current"]["cards"]
-        .as_object()
-        .into_iter()
-        .flat_map(Map::values)
+    let profiles: Vec<_> = root["current"]["cards"].object_values()
         .map(|card| {
             (
                 super::roster::card_profession(package, card).unwrap_or_default(),

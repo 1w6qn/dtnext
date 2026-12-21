@@ -29,33 +29,20 @@ pub(crate) async fn daily_mission_random(
         .await
 }
 
-crate::bindings::player_commands! {
-    daily_mission_accept(req: request::Act13SideDailyMissionAcceptRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::Accept { pool_idx: req.pool_idx },
-    };
-    daily_mission_cancel(req: request::Act13SideDailyMissionCancelRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::Cancel { board_idx: req.board_idx },
-    };
-    daily_mission_commit(req: request::Act13SideDailyMissionCommitRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::CommitDaily { board_idx: req.board_idx },
-    };
-    daily_mission_replace(req: request::Act13SideDailyMissionReplaceRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::Replace { board_idxs: req.board_idxs, pool_idx: req.pool_idx },
-    };
-    long_mission_commit(req: request::Act13SideLongTermMissionCommitRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::CommitLong { mission_id: req.mission_id },
-    };
-    long_mission_commit_batch(req: request::Act13SideLongTermMissionAllCommitRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::CommitGroup { group_id: req.group_id },
-    };
-    clear_flag(req: request::Act13SideClearFlagRequest) => Act13Side {
-        activity_id: req.activity_id,
-        action: Act13SideAction::ClearFlag { flag: req.flag },
-    };
+crate::bindings::scoped_commands! {
+    Act13Side(req) { activity_id: req.activity_id, action } {
+        daily_mission_accept: Act13SideDailyMissionAcceptRequest =>
+            Act13SideAction::Accept { pool_idx: req.pool_idx };
+        daily_mission_cancel: Act13SideDailyMissionCancelRequest =>
+            Act13SideAction::Cancel { board_idx: req.board_idx };
+        daily_mission_commit: Act13SideDailyMissionCommitRequest =>
+            Act13SideAction::CommitDaily { board_idx: req.board_idx };
+        daily_mission_replace: Act13SideDailyMissionReplaceRequest =>
+            Act13SideAction::Replace { board_idxs: req.board_idxs, pool_idx: req.pool_idx };
+        long_mission_commit: Act13SideLongTermMissionCommitRequest =>
+            Act13SideAction::CommitLong { mission_id: req.mission_id };
+        long_mission_commit_batch: Act13SideLongTermMissionAllCommitRequest =>
+            Act13SideAction::CommitGroup { group_id: req.group_id };
+        clear_flag: Act13SideClearFlagRequest => Act13SideAction::ClearFlag { flag: req.flag };
+    }
 }

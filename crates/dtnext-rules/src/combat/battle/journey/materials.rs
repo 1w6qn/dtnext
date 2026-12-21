@@ -1,8 +1,8 @@
 // 先预留全部直接费用，以免合成和升级重复使用同一份材料。
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::Resource;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use dtnext_rules_core::character;
 use crate::{char_ops, CharCostItem, WorkshopFormula};
@@ -14,15 +14,15 @@ fn drop_index(package: &Package) -> Sources {
     let mut map = BTreeMap::<String,BTreeSet<(i64,String)>>::new();
     for (key,row) in package.indexed_records(STAGE_TABLE,STAGES_CONTAINER) {
         let Ok(id) = std::str::from_utf8(key) else { continue };
-        let ap = row.i64("ApCost").unwrap_or(0);
+        let ap = row.i64_or_zero("ApCost");
         if row.bool("IsStoryOnly") == Some(true) || ap <= 0 {continue}
         let zone = row.str("ZoneId").unwrap_or("");
-        let kind = package.enum_name("enum__Torappu_StageType",row.i64("StageType").unwrap_or(0));
+        let kind = package.enum_name("enum__Torappu_StageType",row.i64_or_zero("StageType"));
         if !(zone.starts_with("main_") || matches!(kind,Some("MAIN"|"DAILY"))) {continue}
         let Some(info) = row.table("StageDropInfo") else {continue};
         for entry in info.records("DisplayDetailRewards") {
             if !matches!(entry.i64("DropType"),Some(2|3|4)) {continue}
-            if let Some(item) = entry.str("Id").filter(|s| !s.is_empty()) {
+            if let Some(item) = entry.nonempty_str("Id") {
                 map.entry(item.into()).or_default().insert((ap,id.into()));
             }
         }
@@ -164,9 +164,9 @@ pub fn target(
             v.as_object()?.values().filter(|v| v["roomId"] == "TRAINING")
                 .filter_map(|v| v["level"].as_i64()).max()
         }).unwrap_or_default();
-        for (i,skill) in profile.get("skills").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        for (i,skill) in profile.field_array("skills").into_iter().flatten().enumerate() {
             let Some(id) = skill["skillId"].as_str() else {continue};
-            let current_spec = skill["specializeLevel"].as_i64().unwrap_or(0).clamp(0,3);
+            let current_spec = skill["specializeLevel"].i64_or_zero().clamp(0,3);
             let mut sum = prior.clone();
             for to in (current_spec+1)..=3 {
                 let Some(spec) = crate::spec_cond(package,active,i as i64,to) else {break};

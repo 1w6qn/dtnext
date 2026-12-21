@@ -1,17 +1,16 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
     character::{CHARACTER_TABLE, CHARS_CONTAINER},
     mission::{load_mission, mission_node, target_of, MissionTarget, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED},
     special_operator::{self as catalog, NODE_TYPE, TABLE},
 };
-use dtnext_state::PlayerState;
 
-use crate::{mission, mission_progress, special_operator, RuleError};
+use crate::{mission, mission_progress, special_operator};
 
 const TRAINING: &str = "SPECIAL_OPERATOR";
 const WEEKLY: &str = "SPECIAL_OPERATOR_WEEKLY";
 
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut draft = state.fork();
     seed_paradox_progress(&mut draft, package, now)?;
     mission_progress::sync_special_training(&mut draft, package)?;
@@ -57,7 +56,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
             let mut advanced = false;
             for i in 0..definitions.len() {
                 let Some(node) = definitions.table(i).and_then(|entry| entry.table("Value")) else { continue };
-                let Some(id) = node.str("NodeId").filter(|id| !id.is_empty()) else { continue };
+                let Some(id) = node.nonempty_str("NodeId") else { continue };
                 let Some(kind) = node.i64("NodeType").and_then(|n| package.enum_name(NODE_TYPE, n)) else { continue };
                 if !matches!(kind, "EVOLVE" | "UNIEQUIP" | "SKILL" | "TALENT" | "MASTER") {
                     continue;
@@ -70,7 +69,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
                 {
                     continue;
                 }
-                if node.str("UnlockTaskId").filter(|mission| !mission.is_empty()).is_some_and(|id| {
+                if node.nonempty_str("UnlockTaskId").is_some_and(|id| {
                     !mission_progress::special_training_completed(&mut draft, package, &operator, id)
                 }) {
                     continue;
@@ -99,7 +98,7 @@ fn initialize_weekly(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Option<PlayerState>, RuleError> {
+) -> RuleResult<Option<PlayerState>> {
     let mut jobs = Vec::new();
     let ids = state.object_keys(&["mission", "missions", WEEKLY]).unwrap_or_default();
     for id in ids {
@@ -176,7 +175,7 @@ fn prior_level(costs: &[i64], cap: i64, total: i64) -> Option<(i64, i64)> {
     None
 }
 
-fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> Result<i64, RuleError> {
+fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<i64> {
     let phase = ["mission", "missions", WEEKLY, id, "state"];
     if state.get_i64(&phase) != Some(MISSION_STATE_ACTIVE) { return Ok(0); }
     let mut claim = state.fork();
@@ -191,7 +190,7 @@ fn claim_weekly(state: &mut PlayerState, package: &Package, now: i64, id: &str) 
 }
 
 // 手册另存一份进度，须与关卡首通记录同步，避免游玩时重复发奖。
-fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
+fn seed_paradox_progress(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     use dtnext_rules_core::{
         stage::{paradox_meta, COMPLETE_STATE},
         tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE},
@@ -296,7 +295,7 @@ mod paradox_tests {
 
     #[test]
     #[ignore = "requires the real CN 2.8.01 content package"]
-    fn authored_paradox_completes_eligible_handbooks_without_faking_battles() -> Result<(), RuleError> {
+    fn authored_paradox_completes_eligible_handbooks_without_faking_battles() -> RuleResult {
         let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").unwrap())?;
         let now = 1_797_664_200;
         let mut full = PlayerState::default_minimal();
@@ -317,8 +316,8 @@ mod paradox_tests {
                 full.get(&["troop","chars",&id])
             });
             if meta.unlock_ts > now || !owned.is_some_and(|profile| {
-                profile["evolvePhase"].as_i64().unwrap_or(0) >= meta.unlock_phase &&
-                    profile["level"].as_i64().unwrap_or(0) >= meta.unlock_level
+                profile["evolvePhase"].i64_or_zero() >= meta.unlock_phase &&
+                    profile["level"].i64_or_zero() >= meta.unlock_level
             }) {
                 if locked.is_none() { locked = Some((character, stage.to_owned())); }
                 continue;

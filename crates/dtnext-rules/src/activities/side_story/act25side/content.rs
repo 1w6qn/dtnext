@@ -1,13 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
 use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 pub(crate) use dtnext_rules_core::activity::stage_cleared as stage_clear;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::StandardBattleStage;
 
 pub use dtnext_rules_core::activity::act25side::{ORIGINAL, RERUN, edition_at};
@@ -60,11 +56,7 @@ pub(crate) fn player_stage_open(
     !is_fog_stage(stage) || state.contains(&["dungeon", "stages", stage])
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     crate::activities::shared::sidestory::seed_open_entries(
         state,
         package,
@@ -94,12 +86,7 @@ pub fn is_fog_stage(stage: &str) -> bool {
     fog_index(stage).is_some()
 }
 
-pub fn unlock_fog(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn unlock_fog(state: &mut PlayerState, package: &Package, stage: &str, now: i64) -> RuleResult {
     let index = fog_index(stage).or_bad_request("未知的秘密区块关卡")?;
     let edition = edition_at(package, now, false)
         .filter(|_| {

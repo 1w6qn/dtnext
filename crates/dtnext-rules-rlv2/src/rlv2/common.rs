@@ -1,8 +1,4 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 pub(super) fn member_form_id(member: &Value) -> Option<&str> {
     member["currentTmpl"]
@@ -57,7 +53,7 @@ pub(super) fn mode_grades<'a>(
 ) -> impl Iterator<Item = (i64, Record<'a>)> {
     let mode = mode_id(mode);
     detail.records("Difficulties").filter_map(move |row| {
-        (row.i64("ModeDifficulty") == Some(mode)).then(|| (row.i64("Grade").unwrap_or(0), row))
+        (row.i64("ModeDifficulty") == Some(mode)).then(|| (row.i64_or_zero("Grade"), row))
     })
 }
 
@@ -68,10 +64,7 @@ pub(super) fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: 
 }
 
 pub(super) fn band_grades(outer: &Value) -> impl Iterator<Item = (&str, i64)> {
-    outer["record"]["bandGrade"]
-        .as_object()
-        .into_iter()
-        .flat_map(|bands| bands.values())
+    outer["record"]["bandGrade"].object_values()
         .filter_map(Value::as_object)
         .flat_map(|grades| grades.iter())
         .filter_map(|(ending, grade)| Some((ending.as_str(), grade.as_i64()?)))
@@ -81,10 +74,7 @@ pub(super) fn best_grade_with_history(outer: &Value, ending_prefix: &str) -> Opt
     let bands = band_grades(outer)
         .filter(|(ending, _)| ending.starts_with(ending_prefix))
         .map(|(_, grade)| grade);
-    let history = outer["record"]["history"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let history = outer["record"]["history"].array_items()
         .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
         .filter_map(|row| row["modeGrade"].as_i64());
     bands.chain(history).max()
@@ -97,7 +87,7 @@ pub(super) fn increment(value: &mut Value, delta: i64) {
 pub(super) fn record_won_stages(state: &mut PlayerState, outer: &mut Value) {
     if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
         for (stage, count) in stages {
-            increment(&mut outer["record"]["stageCnt"][stage], count.as_i64().unwrap_or(0));
+            increment(&mut outer["record"]["stageCnt"][stage], count.i64_or_zero());
         }
     }
 }
@@ -111,37 +101,37 @@ fn no_run() -> RuleError {
     RuleError::bad_request("当前没有进行中的集成战略对局")
 }
 
-pub(super) fn require_theme(state: &mut PlayerState) -> Result<String, RuleError> {
+pub(super) fn require_theme(state: &mut PlayerState) -> RuleResult<String> {
     current_theme(state).ok_or_else(no_run)
 }
 
-pub(super) fn theme_detail<'a>(pkg: &'a Package, theme: &str) -> Result<Record<'a>, RuleError> {
+pub(super) fn theme_detail<'a>(pkg: &'a Package, theme: &str) -> RuleResult<Record<'a>> {
     pkg.record(super::RLV2_TABLE, super::RLV2_DETAILS, theme)
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))
 }
 
-pub(super) fn require_current(state: &mut PlayerState) -> Result<Value, RuleError> {
+pub(super) fn require_current(state: &mut PlayerState) -> RuleResult<Value> {
     state.get(&["rlv2", "current"]).ok_or_else(no_run)
 }
 
-pub(super) fn require_player(state: &mut PlayerState) -> Result<Value, RuleError> {
+pub(super) fn require_player(state: &mut PlayerState) -> RuleResult<Value> {
     state.get(&["rlv2", "current", "player"]).ok_or_else(no_run)
 }
 
-pub(super) fn player_from_current(current: &Value) -> Result<Value, RuleError> {
+pub(super) fn player_from_current(current: &Value) -> RuleResult<Value> {
     current.get("player").cloned().ok_or_else(no_run)
 }
 
 // 无对局的存档仍可含默认 player。仅在入口要求非空闲时校验，保留各阶段自己的状态错误。
-pub(super) fn ensure_active(player: &Value) -> Result<(), RuleError> {
-    match player.get("state").and_then(Value::as_str) {
+pub(super) fn ensure_active(player: &Value) -> RuleResult {
+    match player.field_str("state") {
         None | Some("") | Some("NONE") => Err(no_run()),
         Some(_) => Ok(()),
     }
 }
 
 pub(super) fn pending_slice(player: &Value) -> &[Value] {
-    player.get("pending").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    player.field_array("pending").map_or(&[], Vec::as_slice)
 }
 
 pub(super) fn pending_events(player: &Value) -> Vec<Value> {
@@ -156,7 +146,7 @@ pub(super) fn pending_event(event_type: &str, step: i64, content: Value) -> Valu
     })
 }
 
-pub(super) fn next_event_index(state: &mut PlayerState) -> Result<i64, RuleError> {
+pub(super) fn next_event_index(state: &mut PlayerState) -> RuleResult<i64> {
     let current = match crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]) {
         Some(value) => value,
         None => event_seq_from_pending(state).unwrap_or(0),
@@ -170,14 +160,14 @@ fn event_seq_from_pending(state: &mut PlayerState) -> Option<i64> {
     let max = pending
         .as_array()?
         .iter()
-        .filter_map(|event| event.get("index").and_then(Value::as_str))
+        .filter_map(|event| event.field_str("index"))
         .filter_map(|index| index.strip_prefix("e_"))
         .filter_map(|digits| digits.parse::<i64>().ok())
         .max()?;
     Some(max + 1)
 }
 
-pub(super) fn set_event_seq(state: &mut PlayerState, value: i64) -> Result<(), RuleError> {
+pub(super) fn set_event_seq(state: &mut PlayerState, value: i64) -> RuleResult {
     crate::ext::ext_set_i64(state, &["rlv2", "eventSeq"], value)?;
     Ok(())
 }

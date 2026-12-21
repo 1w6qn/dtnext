@@ -1,7 +1,8 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act5d0::{accessible, edition_at};
 
-pub fn refresh_act5d0(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh_act5d0(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(id) = edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -31,7 +32,7 @@ pub(crate) fn record_act5d0_battle(
     stage_id: &str,
     rank: i64,
     stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(rank, 2 | 3) || !crate::act5d0::stage_belongs(stage_id) {
         return Ok(());
     }

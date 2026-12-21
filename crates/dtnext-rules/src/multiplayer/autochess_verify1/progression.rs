@@ -1,17 +1,12 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
     write_mission_node, ActivityClaim, MissionOutcome, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::reward::merge_items;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
 use super::{Catalog, Constants, EXT, ID, PATH, RUN, TRAINING};
 use crate::grant::grant_rewards_with_chars;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const FUNNY: &str = "mode_funny";
 const NORMAL: &str = "mode_normal";
@@ -160,11 +155,7 @@ const BAND_UNLOCKS: &[(&str, BandUnlock)] = &[
     ("band_gnosis", BandUnlock::Acquired("karlan", 7)),
 ];
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    catalog: &Catalog,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, catalog: &Catalog, now: i64) -> RuleResult {
     let mut activity = match state.get(PATH) {
         Some(activity @ Value::Object(_)) => activity,
         None | Some(Value::Null) => json!({}),
@@ -240,7 +231,7 @@ pub(super) fn refresh(
     Ok(())
 }
 
-pub(super) fn check_mode(state: &mut PlayerState, mode: &str) -> Result<(), RuleError> {
+pub(super) fn check_mode(state: &mut PlayerState, mode: &str) -> RuleResult {
     if state
         .get(&[PATH[0], PATH[1], PATH[2], "mode", mode, "unlock"])
         .as_ref()
@@ -252,7 +243,7 @@ pub(super) fn check_mode(state: &mut PlayerState, mode: &str) -> Result<(), Rule
     Ok(())
 }
 
-pub(super) fn check_band(state: &mut PlayerState, band: &str) -> Result<(), RuleError> {
+pub(super) fn check_band(state: &mut PlayerState, band: &str) -> RuleResult {
     if state.get_i64(&[PATH[0], PATH[1], PATH[2], "band", band, "state"]) != Some(1) {
         return Err(RuleError::bad_request("卫戍协议开局策略未解锁"));
     }
@@ -265,7 +256,7 @@ pub(super) fn settle(
     package: &Package,
     now: i64,
     outcome: &Outcome<'_>,
-) -> Result<ProgressDelta, RuleError> {
+) -> RuleResult<ProgressDelta> {
     advance_missions(state, catalog, outcome)?;
 
     let mut progress = ProgressDelta {
@@ -314,7 +305,7 @@ fn advance_unlocks(
     state: &mut PlayerState,
     catalog: &Catalog,
     result: &Outcome<'_>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if result.cleared {
         let complete = [
             PATH[0],
@@ -324,7 +315,7 @@ fn advance_unlocks(
             result.mode,
             "completeCnt",
         ];
-        let count = state.get_i64(&complete).unwrap_or(0).saturating_add(1);
+        let count = state.get_i64_or_zero(&complete).saturating_add(1);
         state.set_i64(&complete, count)?;
         for mode in &catalog.activity.mode_data_list {
             if mode.preposed_mode.as_deref() == Some(result.mode) {
@@ -341,7 +332,7 @@ fn advance_unlocks(
         let current = state.get(&path).unwrap_or(Value::Null);
         let target = unlock.target();
         let value = unlock.progress(result).clamp(0, target);
-        if current["state"] != 1 && value > current["progress"]["value"].as_i64().unwrap_or(0) {
+        if current["state"] != 1 && value > current["progress"]["value"].i64_or_zero() {
             let unlocked_now = value >= target;
             state.set_value(
                 &path,
@@ -362,15 +353,13 @@ fn advance_daily(
     state: &mut PlayerState,
     constants: &Constants,
     earned: i64,
-) -> Result<(i64, i64), RuleError> {
+) -> RuleResult<(i64, i64)> {
     let mut mission = state.get(&DAILY).or_internal("卫戍协议缺少每日任务进度")?;
     if earned <= 0 || mission["state"] == 1 {
         return Ok((0, 0));
     }
     let target = constants.daily_mission_param;
-    let previous = mission["process"]
-        .as_i64()
-        .unwrap_or_default()
+    let previous = mission["process"].i64_or_zero()
         .clamp(0, target);
     let count = previous.saturating_add(earned).min(target);
     let reached = count >= target;
@@ -385,12 +374,12 @@ fn advance_daily(
     Ok((count - previous, bonus))
 }
 
-fn add_points(state: &mut PlayerState, catalog: &Catalog, earned: i64) -> Result<i64, RuleError> {
+fn add_points(state: &mut PlayerState, catalog: &Catalog, earned: i64) -> RuleResult<i64> {
     let cap = catalog
         .activity
         .mile_stone_list
         .iter().map(|row| row.token_num).max().or_internal("卫戍协议缺少功勋兑换处配置")?;
-    let previous = state.get_i64(&MILESTONE_POINT).unwrap_or(0).max(0);
+    let previous = state.get_i64_or_zero(&MILESTONE_POINT).max(0);
     let current = previous
         .saturating_add(earned.max(0))
         .min(cap)
@@ -406,7 +395,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     if reward.id != TOKEN {
         return Ok(None);
     }
@@ -430,21 +419,12 @@ fn mission_path(id: &str) -> [&str; 4] {
     ["mission", "missions", MISSION_TYPE, id]
 }
 
-fn write_mission(
-    state: &mut PlayerState,
-    id: &str,
-    target: i64,
-    value: i64,
-) -> Result<(), RuleError> {
+fn write_mission(state: &mut PlayerState, id: &str, target: i64, value: i64) -> RuleResult {
     write_mission_node(state, MISSION_TYPE, id, MISSION_STATE_ACTIVE, target, value)?;
     Ok(())
 }
 
-fn advance_missions(
-    state: &mut PlayerState,
-    catalog: &Catalog,
-    result: &Outcome<'_>,
-) -> Result<(), RuleError> {
+fn advance_missions(state: &mut PlayerState, catalog: &Catalog, result: &Outcome<'_>) -> RuleResult {
     for row in &catalog.missions {
         if !row.param.modes.split(';').any(|mode| mode == result.mode) {
             continue;
@@ -454,7 +434,7 @@ fn advance_missions(
         if current["state"] == MISSION_STATE_CLAIMED {
             continue;
         }
-        let old = current["progress"][0]["value"].as_i64().unwrap_or_default();
+        let old = current["progress"][0]["value"].i64_or_zero();
         let value = match row.template {
             MissionTemplate::ActAutoChessForceDamage => old.max(result.damage),
             MissionTemplate::ActAutoChessForceKill => old.saturating_add(result.defeated),
@@ -471,7 +451,7 @@ pub(crate) fn confirm_missions(
     package: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let catalog = Catalog::get()?;
     let mut out = MissionOutcome::default();
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
@@ -489,7 +469,7 @@ pub(crate) fn confirm_missions(
         }
         let mut node = state.get(&mission_path(id)).unwrap_or(Value::Null);
         if node["state"] != MISSION_STATE_ACTIVE
-            || node["progress"][0]["value"].as_i64().unwrap_or(0) < row.param.target
+            || node["progress"][0]["value"].i64_or_zero() < row.param.target
         {
             continue;
         }
@@ -524,12 +504,12 @@ pub fn claim_milestones(
     package: &Package,
     now: i64,
     milestone_id: Option<&str>,
-) -> Result<MilestoneClaim, RuleError> {
+) -> RuleResult<MilestoneClaim> {
     let catalog = Catalog::get()?;
     if !catalog.rewarding(package, now) || !state.contains(PATH) {
         return Err(RuleError::bad_request("卫戍协议功勋兑换处未开放"));
     }
-    let point = state.get_i64(&MILESTONE_POINT).unwrap_or_default();
+    let point = state.get_i64_or_zero(&MILESTONE_POINT);
     let mut got = state
         .get(&MILESTONE_GOT)
         .and_then(|value| value.as_array().cloned())
@@ -547,11 +527,7 @@ pub fn claim_milestones(
             rewards.push(row.item.clone());
         }
     }
-    if !eligible {
-        return Err(RuleError::bad_request(
-            "卫戍协议功勋奖励档位不存在或认证不足",
-        ));
-    }
+    RuleError::reject_if(!eligible, "卫戍协议功勋奖励档位不存在或认证不足")?;
     if claimed.is_empty() {
         return Ok(MilestoneClaim::default());
     }

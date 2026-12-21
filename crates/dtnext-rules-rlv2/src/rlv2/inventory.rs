@@ -1,8 +1,4 @@
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
-use crate::RuleError;
-
+use dtnext_rules_core::prelude::*;
 use super::content::roguelike_item_type;
 use super::{
     caerula_archive, caerula_combat, caerula_progress, collection, run_counter_add, RLV2_DETAILS,
@@ -16,7 +12,7 @@ pub(super) fn has_relic(current: &Value, id: &str) -> bool {
         .is_some_and(|items| {
             items
                 .values()
-                .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
+                .any(|item| item.field_str("id") == Some(id))
         })
 }
 
@@ -32,20 +28,20 @@ pub(super) fn apply_resource_gain(property: &mut Value, item_id: &str, amount: i
         obj.insert(key.to_string(), json!(cur + amount));
     };
     if item_id.ends_with("_hpmax") {
-        if let Some(hp) = obj.get("hp").and_then(Value::as_object).cloned() {
+        if let Some(hp) = obj.field_object("hp").cloned() {
             let mut hp = hp;
             add_i64(&mut hp, "max", amount);
             obj.insert("hp".into(), Value::Object(hp));
         }
     } else if item_id.ends_with("_hp") {
-        if let Some(hp) = obj.get("hp").and_then(Value::as_object).cloned() {
+        if let Some(hp) = obj.field_object("hp").cloned() {
             let mut hp = hp;
             add_i64(&mut hp, "current", amount);
             add_i64(&mut hp, "max", amount);
             obj.insert("hp".into(), Value::Object(hp));
         }
     } else if item_id.ends_with("_population") {
-        if let Some(pop) = obj.get("population").and_then(Value::as_object).cloned() {
+        if let Some(pop) = obj.field_object("population").cloned() {
             let mut pop = pop;
             add_i64(&mut pop, "max", amount);
             obj.insert("population".into(), Value::Object(pop));
@@ -115,8 +111,8 @@ pub(super) fn clamp_hp_current(player: &mut Value) {
     else {
         return;
     };
-    let max = hp.get("max").and_then(Value::as_i64).unwrap_or(0);
-    let cur = hp.get("current").and_then(Value::as_i64).unwrap_or(0);
+    let max = hp.field_i64("max").unwrap_or(0);
+    let cur = hp.field_i64("current").unwrap_or(0);
     if cur > max {
         let mut hp = hp;
         hp.insert("current".into(), json!(max));
@@ -138,9 +134,7 @@ pub(super) fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64)
         return;
     }
     let mut inv = inventory_obj(current);
-    let mut relics = inv
-        .get("relic")
-        .and_then(Value::as_object)
+    let mut relics = inv.field_object("relic")
         .cloned()
         .unwrap_or_default();
     let index = next_slot_index(relics.keys(), "r_", 0);
@@ -167,7 +161,7 @@ pub(super) fn gain_exploration_relic(
     theme: &str,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
         if theme == "rogue_3" {
@@ -201,9 +195,7 @@ pub(super) fn consumable_add(current: &mut Value, item_id: &str, count: i64) {
         return;
     }
     let mut inv = inventory_obj(current);
-    let mut consumable = inv
-        .get("consumable")
-        .and_then(Value::as_object)
+    let mut consumable = inv.field_object("consumable")
         .cloned()
         .unwrap_or_default();
     let before = consumable.get(item_id).and_then(Value::as_i64).unwrap_or(0);
@@ -235,9 +227,7 @@ pub(super) fn add_explore_tool(current: &mut Value, item_id: &str, count: i64, n
         return;
     }
     let mut inv = inventory_obj(current);
-    let mut tools = inv
-        .get("exploreTool")
-        .and_then(Value::as_object)
+    let mut tools = inv.field_object("exploreTool")
         .cloned()
         .unwrap_or_default();
     let index = next_slot_index(tools.keys(), "e_", 0);

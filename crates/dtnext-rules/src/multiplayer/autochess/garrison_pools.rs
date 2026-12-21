@@ -1,6 +1,4 @@
-use serde_json::Value;
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 // V3_1 describes the rare outcome only qualitatively. Use local 1-in-10 odds.
 pub(super) const RARE_ODDS: usize = 10;
@@ -20,7 +18,7 @@ const MIMIC_MATERIAL: &[&str] = &["trap_1069_acarm069"];
 pub(super) fn equipment_cards<'a>(
     season: &'a Value,
     pool_id: &str,
-) -> Result<(Vec<&'a str>, Vec<&'a str>), RuleError> {
+) -> RuleResult<(Vec<&'a str>, Vec<&'a str>)> {
     let (common, rare): (&[&str], &[&str]) = match pool_id {
         "pool_equip_kathe_0" => (STANDARD_HAMMER, SPECIAL_HAMMERS),
         "pool_equip_rockr" => (SPECIAL_HAMMERS, ULTIMATE_HAMMER),
@@ -38,7 +36,7 @@ pub(super) fn equipment_cards<'a>(
     ))
 }
 
-pub(super) fn character_members(pool_id: &str) -> Result<&'static [&'static str], RuleError> {
+pub(super) fn character_members(pool_id: &str) -> RuleResult<&'static [&'static str]> {
     match pool_id {
         "pool_chess_glady" => Ok(&[
             "char_143_ghost",
@@ -52,10 +50,8 @@ pub(super) fn character_members(pool_id: &str) -> Result<&'static [&'static str]
     }
 }
 
-fn equipment_by_trap<'a>(season: &'a Value, trap_ids: &[&str]) -> Result<Vec<&'a str>, RuleError> {
-    let Some(rows) = season["trapChessDataDict"].as_object() else {
-        return Err(RuleError::internal("缺少卫戍协议装备表"));
-    };
+fn equipment_by_trap<'a>(season: &'a Value, trap_ids: &[&str]) -> RuleResult<Vec<&'a str>> {
+    let rows = season["trapChessDataDict"].as_object().or_internal("缺少卫戍协议装备表")?;
     trap_ids
         .iter()
         .map(|trap| {

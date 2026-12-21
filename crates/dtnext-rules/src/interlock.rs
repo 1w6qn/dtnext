@@ -1,20 +1,16 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::stages::scan_unlock_chain;
 use crate::battle::{
     self, BattleStartOptions, StandardBattleFinishOutcome, StandardBattleStartOutcome,
 };
 use crate::multiplayer::interlock as rules;
-use crate::RuleError;
 
 pub use rules::{
     claim, needs_refresh, refresh_squad, set_defend, set_squad, stage_belongs, StageKeyDrop, Start,
     TrialDrops, ID, MAIN_ENTRY,
 };
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     rules::refresh(state, package, now, |state, anchor, rank| {
         scan_unlock_chain(state, package, anchor, rank, now)?;
         Ok(())
@@ -27,7 +23,7 @@ pub fn start(
     now: i64,
     activity_id: &str,
     request: Start<'_>,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let Some(prepared) = rules::prepare_start(state, package, now, activity_id, &request)? else {
         return Ok(StandardBattleStartOutcome::rejected());
     };
@@ -59,7 +55,7 @@ pub fn finish(
     data: &str,
     stats: Option<&Value>,
     final_trial: bool,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+) -> RuleResult<StandardBattleFinishOutcome> {
     if data.is_empty() || !rules::can_finish(state, package, now, activity_id, final_trial) {
         return Ok(StandardBattleFinishOutcome::rejected());
     }

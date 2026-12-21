@@ -2,12 +2,8 @@
 //! 基建时钟启用后，中枢全员恢复按持有者求和，不能重复计入 global 的最大单份值。
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::skill_text::{character_name, room_has_name, term_member_names};
-use crate::RuleError;
 pub use crate::building_skills::{
     active_buffs, buff_group_key, ActiveBuff,
 };
@@ -48,19 +44,11 @@ pub const MAX_AP: i64 = 8_640_000;
 pub const BUILDING_AP_FIX: ActivationFlag = ActivationFlag(&["building", "preciseApReadSince"]);
 const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] = &["building", "manufactureSelfCostEliminationFixAt"];
 
-pub fn manufacture_self_cost_elimination_fix_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, MANUFACTURE_SELF_COST_ELIMINATION_FIX).is_some()
-}
-
-pub fn enable_manufacture_self_cost_elimination_fix(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<(), RuleError> {
-    if !manufacture_self_cost_elimination_fix_enabled(state) {
-        crate::ext::ext_set_i64(state, MANUFACTURE_SELF_COST_ELIMINATION_FIX, now)?;
-    }
-    Ok(())
-}
+activation_switch!(
+    MANUFACTURE_SELF_COST_ELIMINATION_FIX,
+    manufacture_self_cost_elimination_fix_enabled,
+    enable_manufacture_self_cost_elimination_fix,
+);
 
 /// 时间结算可能写入小数心情，读取时按时钟版本保留精度。
 pub fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
@@ -128,7 +116,7 @@ pub const MOOD_AP_PER_POINT: i64 = 360_000;
 const MANPOWER_DISPLAY_FACTOR: &str = "ManpowerDisplayFactor";
 
 /// 旧表缺字段时沿用既有 AP 单位，未转换存档前不能采用不一致的新单位。
-pub fn validate_raw_mood_scale(package: &Package) -> Result<(), RuleError> {
+pub fn validate_raw_mood_scale(package: &Package) -> RuleResult {
     use dtnext_data::Kind;
     use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 
@@ -319,7 +307,7 @@ fn project_mood(
     package: &Package,
     now: i64,
     project_room_outputs: bool,
-) -> Result<Option<MoodProjection>, RuleError> {
+) -> RuleResult<Option<MoodProjection>> {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(None);
     };
@@ -359,9 +347,7 @@ fn project_mood(
         let level = state
             .get_i64(&["troop", "chars", key.as_str(), "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
         let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
         // 涣散干员在宿舍仍可提供恢复。
         let dispersed = ap <= 0.0 && room_type != "DORMITORY";
@@ -577,7 +563,7 @@ fn project_mood(
         return Ok(None);
     }
     let control = control_projection.as_ref().map(|(_, projection)| projection);
-    let refresh_outputs = |state: &mut PlayerState| -> Result<(), RuleError> {
+    let refresh_outputs = |state: &mut PlayerState| -> RuleResult {
         if project_room_outputs {
             // 速度技能可能依赖刚重算的订单上限。
             crate::trading::apply_trade_limit_projection(
@@ -1074,11 +1060,7 @@ pub fn points_to_scale(points: f64) -> i64 {
     (points * 100.0).round() as i64
 }
 
-fn write_i64_if_changed(
-    state: &mut PlayerState,
-    path: &[&str],
-    value: i64,
-) -> Result<(), RuleError> {
+fn write_i64_if_changed(state: &mut PlayerState, path: &[&str], value: i64) -> RuleResult {
     if state.get_i64(path) == Some(value) {
         return Ok(());
     }
@@ -1093,7 +1075,7 @@ pub fn recompute_char_scales_at(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<MoodOutcome, RuleError> {
+) -> RuleResult<MoodOutcome> {
     recompute_char_scales_inner(state, package, now, true)
 }
 
@@ -1102,7 +1084,7 @@ pub fn refresh_trade_solution_mood(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<MoodOutcome, RuleError> {
+) -> RuleResult<MoodOutcome> {
     recompute_char_scales_inner(state, Some(package), now, false)
 }
 
@@ -1111,7 +1093,7 @@ fn recompute_char_scales_inner(
     package: Option<&Package>,
     now: i64,
     project_room_outputs: bool,
-) -> Result<MoodOutcome, RuleError> {
+) -> RuleResult<MoodOutcome> {
     let Some(package) = package else {
         return Ok(MoodOutcome::default());
     };

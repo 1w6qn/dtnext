@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -48,7 +47,7 @@ pub fn v2_battle_start_live(
     squad: &Value,
     assist: &Value,
     battle_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let info = tables.v2_info().or_bad_request("危机合约 V2 赛季目录缺失")?;
     let permanent = map_stage_type(info, map_id).or_bad_request("危机合约 V2 地图不属于当前赛季")?
         == "PERMANENT";
@@ -93,7 +92,7 @@ pub fn v2_battle_start_live(
     Ok(())
 }
 
-fn report(data: &str, battle_id: &str, login_time: i64) -> Result<Value, RuleError> {
+fn report(data: &str, battle_id: &str, login_time: i64) -> RuleResult<Value> {
     let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("危机合约 V2 战斗数据解密失败"))?;
     RuleError::reject_if(report["battleId"].as_str() != Some(battle_id), "危机合约 V2 战斗号不匹配")?;
@@ -108,7 +107,7 @@ pub fn v2_battle_finish(
     now: i64,
     data: &str,
     battle_data: Option<&Value>,
-) -> Result<CrisisV2Finish, RuleError> {
+) -> RuleResult<CrisisV2Finish> {
     RuleError::reject_if(data.is_empty(), "危机合约 V2 战斗数据缺失")?;
     let active = crate::ext::ext_read::<Pending>(state, &["crisis", "v2Pending"])?;
     if let Some(last) = ext_get(state, &["crisis", "v2LastFinish"]) {
@@ -154,7 +153,7 @@ fn settle(
     pending: &Pending,
     report: &Value,
     stats: Option<&Value>,
-) -> Result<CrisisV2Finish, RuleError> {
+) -> RuleResult<CrisisV2Finish> {
     let info = tables.v2_info().or_internal("危机合约 V2 赛季目录缺失")?;
     let map_id = &pending.map_id;
     let detail = child(&info["mapDetailDataMap"], map_id).or_bad_request("危机合约 V2 地图详情缺失")?;
@@ -171,10 +170,7 @@ fn settle(
     let record = stage_record(season, map_id, permanent);
     let scored = graph::score(detail, &pending.rune_slots);
     let old_count = completed_count(record, detail);
-    let old_comments = record["comment"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let old_comments = record["comment"].array_items()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -290,10 +286,7 @@ fn completed_count(record: &Value, detail: &Value) -> i64 {
     ["rune", "exRunes"]
         .into_iter()
         .flat_map(|key| {
-            record[key]
-                .as_object()
-                .into_iter()
-                .flat_map(|entries| entries.iter())
+            record[key].object_entries()
         })
         .filter(|(slot, entry)| {
             entry.as_i64() == Some(RUNE_FINISHED)
@@ -310,20 +303,14 @@ fn mark_ready(entries: &mut Value, id: &str) {
 
 fn apply_treasures(record: &mut Value, detail: &Value, packs: &BTreeSet<String>) {
     let progress = ensure_obj_child(record, "reward");
-    for (id, target) in detail["rewardNodeDataMap"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    for (id, target) in detail["rewardNodeDataMap"].object_entries()
     {
         let current = &progress[id];
         let need = json_i64(target, "requestBagCnt");
         if need <= 0 || json_i64(current, "state") >= CRISIS_V2_STATE_READY {
             continue;
         }
-        let count = target["requestBagIdList"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let count = target["requestBagIdList"].array_items()
             .filter_map(Value::as_str)
             .filter(|id| packs.contains(*id))
             .count() as i64;

@@ -1,11 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::{RuleError, WorkshopFormula, ext, formula_unlock};
+use crate::{WorkshopFormula, ext, formula_unlock};
 
 const FORMULAS_SEEN: &[&str] = &["building", "pushWorkshopFormulas"];
 const POOLS_SEEN: &[&str] = &["building", "pushRecyclePools"];
@@ -15,7 +11,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     formulas: &HashMap<String, WorkshopFormula>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut messages = Vec::new();
     refresh_music(state, package, now, &mut messages)?;
     refresh_formulas(state, package, formulas, &mut messages)?;
@@ -31,7 +27,7 @@ fn refresh_music(
     package: &Package,
     now: i64,
     messages: &mut Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(music) = package
         .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)
         .and_then(|root| root.table("MusicData"))
@@ -119,7 +115,7 @@ fn refresh_formulas(
     package: &Package,
     formulas: &HashMap<String, WorkshopFormula>,
     messages: &mut Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if formulas.is_empty() {
         return Ok(());
     }
@@ -172,7 +168,7 @@ fn refresh_pools(
     state: &mut PlayerState,
     pools: BTreeMap<String, String>,
     messages: &mut Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let baseline = ext::ext_get(state, POOLS_SEEN);
     // 只有同一槽位连续两次观察到非空奖池才能判定切池。
     let mut updates = BTreeSet::new();

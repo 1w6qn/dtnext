@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
@@ -7,7 +6,7 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         .and_then(|player| player.get("state"))
         .and_then(Value::as_str)
         == Some("INIT")
-        && ticket.get("needAssist").and_then(Value::as_bool) == Some(true)
+        && ticket.field_bool("needAssist") == Some(true)
         && (!matches!(current.pointer("/game/theme").and_then(Value::as_str), Some("rogue_1" | "rogue_6"))
             || ticket["index"]
                 .as_str()
@@ -20,7 +19,7 @@ pub fn get_ticket_assist_list(
     ticket_index: &str,
     profession: &str,
     profiles: &[Value],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let theme = common::require_theme(state)?;
     let Some(ticket_id) = state
         .get(&[
@@ -53,7 +52,7 @@ pub fn get_ticket_assist_list(
     else {
         return Ok(());
     };
-    if ticket.get("state").and_then(Value::as_i64) != Some(1)
+    if ticket.field_i64("state") != Some(1)
         || !ticket_allows_assist(&current, &ticket)
     {
         return Ok(());
@@ -78,7 +77,7 @@ pub fn get_ticket_assist_list(
     let mut limited_direct_options = Vec::new();
     let revision = crate::rlv2::recruit_effects::hope_pricing_revision(state);
     for orig in profiles {
-        let Some(uid) = orig.get("uid").and_then(Value::as_str) else {
+        let Some(uid) = orig.field_str("uid") else {
             continue;
         };
         let list = if orig["isStarFriend"].as_bool() == Some(true) {
@@ -216,15 +215,13 @@ fn build_assist_recruit_candidate(
     source: &Value,
     max_levels: &[Vec<i64>],
 ) -> Option<Value> {
-    let char_id = source.get("charId").and_then(Value::as_str)?;
+    let char_id = source.field_str("charId")?;
     let character = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
     let rarity = character.i64("Rarity").unwrap_or(-1);
-    let source_evolve = source
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let source_evolve = source.field_i64("evolvePhase")
         .unwrap_or(0);
     let mut evolve_phase = source_evolve;
-    let mut level = source.get("level").and_then(Value::as_i64).unwrap_or(1);
+    let mut level = source.field_i64("level").unwrap_or(1);
     if source_evolve == 2 {
         evolve_phase = 1;
         level = max_levels
@@ -272,7 +269,7 @@ pub fn recruit_assist_char(
     profession: &str,
     assist_uid: &str,
     assist_char_id: &str,
-) -> Result<RecruitOutcome, RuleError> {
+) -> RuleResult<RecruitOutcome> {
     let mut candidate = state.fork();
     let outcome = recruit_assist_char_inner(
         &mut candidate,
@@ -298,20 +295,20 @@ fn recruit_assist_char_inner(
     profession: &str,
     assist_uid: &str,
     assist_char_id: &str,
-) -> Result<RecruitOutcome, RuleError> {
+) -> RuleResult<RecruitOutcome> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
-    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
+    let Some(mut recruit) = inventory.field_object("recruit").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
     let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
         return Ok(RecruitOutcome::empty());
     };
-    if ticket.get("state").and_then(Value::as_i64) == Some(2) {
+    if ticket.field_i64("state") == Some(2) {
         let result = ticket.get("result").cloned().unwrap_or(Value::Null);
         return Ok(if result.is_null() {
             RecruitOutcome::empty()
@@ -322,13 +319,13 @@ fn recruit_assist_char_inner(
             }
         });
     }
-    if ticket.get("state").and_then(Value::as_i64) != Some(1) {
+    if ticket.field_i64("state") != Some(1) {
         return Ok(RecruitOutcome::empty());
     }
     if !ticket_allows_assist(&current, &ticket) {
         return Ok(RecruitOutcome::empty());
     }
-    let ticket_id = ticket.get("id").and_then(Value::as_str).unwrap_or_default();
+    let ticket_id = ticket.field_str("id").unwrap_or_default();
     let Some(info) = recruit_ticket_info(&detail, ticket_id) else {
         return Ok(RecruitOutcome::empty());
     };
@@ -408,7 +405,7 @@ fn recruit_assist_char_inner(
         crate::rlv2::blackstream_relics::bind_recruit(
             pkg,
             &mut current,
-            ticket["id"].as_str().unwrap_or_default(),
+            ticket["id"].str_or_empty(),
             upgrade,
             &mut result,
             &troop_index.to_string(),

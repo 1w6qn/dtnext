@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 #[derive(Default, Deserialize)]
 #[serde(transparent)]
@@ -36,7 +34,7 @@ pub enum PoolKind {
 }
 
 impl PoolConfig {
-    pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
+    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
         let config: Self = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("集成战略池配置 JSON：{err}")))?;
         for (theme, run) in &config.0 {
@@ -59,7 +57,7 @@ impl PoolConfig {
 }
 
 impl RunPoolConfig {
-    pub fn from_snapshot(theme: &str, snapshot: &serde_json::Value) -> Result<Self, RuleError> {
+    pub fn from_snapshot(theme: &str, snapshot: &serde_json::Value) -> RuleResult<Self> {
         let config = Self::deserialize(snapshot)
             .map_err(|err| RuleError::internal(format!("集成战略池配置快照：{err}")))?;
         config.validate(theme)?;
@@ -78,7 +76,7 @@ impl RunPoolConfig {
         self.0.is_empty()
     }
 
-    pub(crate) fn validate(&self, theme: &str) -> Result<(), RuleError> {
+    pub(crate) fn validate(&self, theme: &str) -> RuleResult {
         for (pool, entries) in &self.0 {
             if entries.is_empty() {
                 return Err(RuleError::internal(format!(

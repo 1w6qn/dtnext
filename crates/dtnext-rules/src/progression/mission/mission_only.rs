@@ -6,10 +6,7 @@ pub use dtnext_rules_core::mission::mission_only::{
 pub(crate) use dtnext_rules_core::mission::mission_only::record_battle;
 pub(super) use dtnext_rules_core::mission::mission_only::objective_complete;
 
-pub(super) fn task_rewards(
-    pkg: &Package,
-    meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
+pub(super) fn task_rewards(pkg: &Package, meta: &MissionDef) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = meta.rewards.clone();
     for reward in &mut rewards {
         // 早期限时任务的奖励 Type 为 NONE，实际入账类型由奖励 ID 指向的内容表决定。
@@ -34,7 +31,7 @@ pub(super) fn confirm(
     pkg: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     if let ActivityClaim::Group(group_id) = claim {
         return if group_id == ID {
             confirm_group(state, pkg, now)
@@ -52,9 +49,9 @@ pub(super) fn confirm_group(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
-    if !reward_open(pkg, now) || state.get_i64(GROUP_PATH).unwrap_or(0) != 0 {
+    if !reward_open(pkg, now) || state.get_i64_or_zero(GROUP_PATH) != 0 {
         return Ok(out);
     }
     let Some(group) = activity_group(pkg, ID) else {

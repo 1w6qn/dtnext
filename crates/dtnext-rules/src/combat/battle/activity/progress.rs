@@ -1,12 +1,10 @@
 use dtnext_rules_core::report::battle_stats_payload;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::Value;
-
 use super::super::FAIL_STATE;
 use super::SharedStage;
 use super::{
-    crystal_arrow, obsidian, volcano, Battle, BattleStage, ObsidianEdition, RuleError,
+    crystal_arrow, obsidian, volcano, Battle, BattleStage, ObsidianEdition,
     StandardBattleFinishOutcome,
 };
 use crate::activities::missions::StageMissionActivity;
@@ -22,7 +20,7 @@ impl Battle<'_> {
         &self,
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -99,9 +97,7 @@ impl Battle<'_> {
             charged
         } else if deferred || self.stage.zone_id == year5::ZONE_ID || self.activities.mainss() || trial {
             self.activities
-                .pending
-                .get("apFailReturn")
-                .and_then(Value::as_i64)
+                .pending.field_i64("apFailReturn")
                 .unwrap_or(base)
         } else {
             base
@@ -112,14 +108,12 @@ impl Battle<'_> {
         &self,
         state: &mut PlayerState,
         outcome: &StandardBattleFinishOutcome,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let Some(activity_id) = self.dossoles_id else {
             return Ok(());
         };
         let pending = self.activities.pending;
-        let charms: Vec<_> = pending
-            .get("act12Charms")
-            .and_then(Value::as_array)
+        let charms: Vec<_> = pending.field_array("act12Charms")
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
@@ -145,7 +139,7 @@ impl Battle<'_> {
         &self,
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if let Some(entry) = self.activities.obsidian_entry {
             outcome.item_return = obsidian::refund_tickets(state, &entry, entry.ticket_fail_return)?;
         }
@@ -153,7 +147,7 @@ impl Battle<'_> {
         self.settle_dossoles_medals(state)
     }
 
-    pub(super) fn settle_dossoles_medals(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub(super) fn settle_dossoles_medals(&self, state: &mut PlayerState) -> RuleResult {
         if self.dossoles_id.is_some() {
             settle_activity_medals(state, self.activities.package, self.activities.now, ActivityScope::Dossoles)?;
         }
@@ -165,7 +159,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         state_before: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -238,7 +232,7 @@ impl Battle<'_> {
             }
         }
         if activities.kind == BattleStage::Act36Side {
-            crate::activities::missions::record_act36side_clear(
+            crate::activities::missions::stage_records::record_clear(
                 state,
                 package,
                 started_at,
@@ -275,7 +269,7 @@ impl Battle<'_> {
         &self,
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -294,7 +288,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         state_before: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -348,9 +342,7 @@ impl Battle<'_> {
             && stage.stage_id.starts_with("act13side_")
             && crate::act13side::playing(package, now)
             && activities
-                .pending
-                .get("entry")
-                .and_then(Value::as_str)
+                .pending.field_str("entry")
                 .is_none_or(|entry| entry == "quest");
         if self.act13side_victory {
             crate::act13side::battle::record_win(

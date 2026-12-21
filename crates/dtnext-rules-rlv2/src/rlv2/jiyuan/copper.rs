@@ -1,8 +1,6 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
-
 use super::super::*;
 
 mod divine;
@@ -21,7 +19,7 @@ pub(in crate::rlv2) fn transition_pushes(
     pkg: &Package, before: &Value, after: &Value, out: &mut Vec<Value>,
 ) {
     use super::super::push::message;
-    let old_ids = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str)
+    let old_ids = |v: &Value| v.array_items().filter_map(Value::as_str)
         .map(str::to_owned).collect::<BTreeSet<_>>();
     let a = old_ids(&before["module"]["wrath"]["wraths"]);
     let b = old_ids(&after["module"]["wrath"]["wraths"]);
@@ -47,7 +45,7 @@ pub(in crate::rlv2) fn transition_pushes(
     let old = draw(before);
     let Some(next) = draw(after).filter(|n| Some(*n) != old) else { return };
     let result = &next["content"]["drawCopper"];
-    let extra = result["hitReason"].as_object().into_iter().flatten()
+    let extra = result["hitReason"].object_entries()
         .filter(|(_, v)| v.as_i64() == Some(1)).count();
     let exchange = result["exchangeInfo"].as_array().map_or(0, Vec::len);
     for (path, count) in [("rlv2DrawCopperExtra", extra), ("rlv2DrawCopperExchange", exchange)] {
@@ -101,7 +99,7 @@ pub(in crate::rlv2) fn projection() -> Value {
     json!({"bag": {}, "redrawCost": 0, "redrawFreeze": false, "redrawFreezeCnt": 0})
 }
 
-fn archive(state: &mut PlayerState, kind: &str, id: &str) -> Result<(), RuleError> {
+fn archive(state: &mut PlayerState, kind: &str, id: &str) -> RuleResult {
     let path = &["rlv2", "outer", THEME, "collect", kind, id];
     if state
         .get(path)
@@ -115,11 +113,11 @@ fn archive(state: &mut PlayerState, kind: &str, id: &str) -> Result<(), RuleErro
     Ok(())
 }
 
-fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> Result<(), RuleError> {
+fn record_coin(state: &mut PlayerState, coin: &Record<'_>) -> RuleResult {
     if let Some(group) = coin.str("GroupId") {
         archive(state, "copper", group)?;
     }
-    if let Some(gild) = coin.str("GildTypeId").filter(|id| !id.is_empty()) {
+    if let Some(gild) = coin.nonempty_str("GildTypeId") {
         archive(state, "copper", gild)?;
     }
     Ok(())
@@ -138,7 +136,7 @@ fn initial_bag(
     current: &mut Value,
     coins: &BTreeMap<&str, Record<'_>>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current
         .pointer("/module/copper/bag")
         .and_then(Value::as_object)
@@ -148,7 +146,7 @@ fn initial_bag(
     }
     current["module"]["copper"] = projection();
     let grade = grade(current);
-    let challenge = current["game"]["predefined"].as_str().unwrap_or_default();
+    let challenge = current["game"]["predefined"].str_or_empty();
     let mut ids = challenge_coins(challenge).unwrap_or_else(|| {
         let mut base = vec![BLANK.to_owned()];
         base.extend((6..=10).map(|i| format!("rogue_5_copper_B_{i:02}_a")));
@@ -247,7 +245,7 @@ fn reroll_coin(pkg: &Package, current: &Value) -> Option<(String, i64)> {
     let bag = current.pointer("/module/copper/bag")?.as_object()?;
     let mut normal = None;
     bag.iter().find_map(|(slot, item)| {
-        if !drawn(item) || item["countDown"].as_i64().unwrap_or(0) <= 0 {
+        if !drawn(item) || item["countDown"].i64_or_zero() <= 0 {
             return None;
         }
         let coin = coins.get(item["id"].as_str()?)?;
@@ -270,17 +268,15 @@ fn reroll_coin(pkg: &Package, current: &Value) -> Option<(String, i64)> {
 }
 
 fn rerollable(node: &Value, target_type: i64) -> bool {
-    let kind = node["type"].as_i64().unwrap_or(0);
+    let kind = node["type"].i64_or_zero();
     matches!(kind, 1 | 2 | 16 | 32 | 1024 | 2048)
         && kind != target_type
-        && node["fts"].as_i64().unwrap_or(0) == 0
+        && node["fts"].i64_or_zero() == 0
         && node["zone_end"].as_bool() != Some(true)
 }
 
 fn project_node_refresh(pkg: &Package, current: &mut Value) {
-    let zone = current["player"]["cursor"]["zone"]
-        .as_i64()
-        .unwrap_or_default()
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero()
         .to_string();
     if current["map"]["zones"][&zone]["type"].as_str() == Some("SP") {
         return;
@@ -328,7 +324,7 @@ pub(in crate::rlv2) fn reroll_node(
     state: &mut PlayerState,
     pkg: &Package,
     node: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut candidate = state.fork();
     let Some(mut current) = candidate.get(&["rlv2", "current"]) else {
         return Ok(false);
@@ -339,7 +335,7 @@ pub(in crate::rlv2) fn reroll_node(
     {
         return Ok(false);
     }
-    let floor = player["cursor"]["zone"].as_i64().unwrap_or_default();
+    let floor = player["cursor"]["zone"].i64_or_zero();
     let zone = floor.to_string();
     let Some((slot, kind)) = reroll_coin(pkg, &current) else {
         return Ok(false);
@@ -355,8 +351,8 @@ pub(in crate::rlv2) fn reroll_node(
         return Ok(false);
     };
     let from = &player["cursor"]["position"];
-    let x = target["pos"]["x"].as_i64().unwrap_or_default();
-    let y = target["pos"]["y"].as_i64().unwrap_or_default();
+    let x = target["pos"]["x"].i64_or_zero();
+    let y = target["pos"]["y"].i64_or_zero();
     let entry = nodes
         .values()
         .filter_map(|node| node["pos"]["x"].as_i64())
@@ -368,7 +364,7 @@ pub(in crate::rlv2) fn reroll_node(
         return Ok(false);
     }
     let coin = &current["module"]["copper"]["bag"][&slot];
-    let mut rng = SeededRng::new(seed(coin["ts"].as_i64().unwrap_or_default(), THEME,
+    let mut rng = SeededRng::new(seed(coin["ts"].i64_or_zero(), THEME,
         &format!("refresh|{zone}|{node}|{slot}|{}", coin["countDown"])));
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let (kind, stage) = if kind == 0 {
@@ -465,12 +461,12 @@ fn redraw_cost(grade: i64, used: i64) -> i64 {
     1 + i64::from(grade >= 12)
 }
 
-fn draw_count(module: &Record<'_>, current: &Value) -> Result<usize, RuleError> {
+fn draw_count(module: &Record<'_>, current: &Value) -> RuleResult<usize> {
     let consts = module.table("ModuleConsts").or_internal("通宝常量缺失")?;
     let inventory = &current["inventory"]["consumable"];
     let count = 3
-        + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
-        + inventory["rogue_5_copper_draw_num"].as_i64().unwrap_or(0);
+        + inventory["rogue_5_draw_number"].i64_or_zero()
+        + inventory["rogue_5_copper_draw_num"].i64_or_zero();
     Ok(count
         .max(consts.i64("CopperDrawMinNum").unwrap_or(1))
         .min(consts.i64("CopperDrawMaxNum").unwrap_or(6))
@@ -484,7 +480,7 @@ fn drawable(item: &Value) -> bool {
 }
 
 fn advance_layer(item: &mut Value, buff: &RelicBuff) {
-    let old = item["layer"].as_i64().unwrap_or_default();
+    let old = item["layer"].i64_or_zero();
     let delta = buff.num("delta").unwrap_or(1.) as i64;
     let min = buff.num("min").unwrap_or_default() as i64;
     let max = buff.num("max").unwrap_or_default() as i64;
@@ -494,7 +490,7 @@ fn advance_layer(item: &mut Value, buff: &RelicBuff) {
 pub(in crate::rlv2) fn finish_node(pkg: &Package, current: &mut Value, player: &mut Value, battle: bool) {
     let Some(module) = document(pkg, "Copper") else { return };
     let coins = records(&module, "CopperData");
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or_default().to_string();
+    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let key = if current["map"]["zones"][zone]["type"] == "SP" { "node_sky" } else { "node" };
     let Some(bag) = current["module"]["copper"]["bag"].as_object_mut() else { return };
     for item in bag.values_mut() {
@@ -531,7 +527,7 @@ fn exchange_coin(
         .or_else(|| random_coin(pkg, coins, pool, old, rng))
     else { return };
     result.exchange_info.push(json!({"cost": old, "gain": next}));
-    *item = coin_instance(pkg, &coins[next], next, item["ts"].as_i64().unwrap_or(0));
+    *item = coin_instance(pkg, &coins[next], next, item["ts"].i64_or_zero());
 }
 
 fn draw(
@@ -542,7 +538,7 @@ fn draw(
     frozen: &BTreeSet<&str>,
     sky: bool,
     random_seed: u64,
-) -> Result<CopperDraw, RuleError> {
+) -> RuleResult<CopperDraw> {
     let count = draw_count(module, current)?;
     let extra_prob = held_buffs(pkg, current).into_iter()
         .filter(|buff| buff.key == "copper_pop_out_prob_base")
@@ -596,7 +592,7 @@ fn draw(
         if result.hit_reason.contains_key(&index) {
             continue;
         }
-        let id = bag[&index]["id"].as_str().unwrap_or_default();
+        let id = bag[&index]["id"].str_or_empty();
         let extra = coins
             .get(id)
             .into_iter()
@@ -713,7 +709,7 @@ fn random_coin<'a>(
     candidates.get(rng_below(rng, candidates.len())).copied()
 }
 
-fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> Result<Value, RuleError> {
+fn draw_event(state: &mut PlayerState, result: &CopperDraw) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
     Ok(pending_event(
         "DRAW_COPPER",
@@ -728,7 +724,7 @@ pub(in crate::rlv2) fn enter_floor(
     current: &mut Value,
     now: i64,
     floor: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     initial_bag(state, pkg, current, &coins, now)?;
@@ -752,7 +748,7 @@ pub(in crate::rlv2) fn draw_for_transition(
     current: &mut Value,
     now: i64,
     transition: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     initial_bag(state, pkg, current, &coins, now)?;
@@ -781,7 +777,7 @@ fn gain_floor_wrath(
     current: &mut Value,
     floor: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let grade = grade(current);
     let wrath_count = current
         .pointer("/module/wrath/wraths")
@@ -803,10 +799,7 @@ fn gain_floor_wrath(
     let hidden = module
         .table("ModuleConsts")
         .and_then(|row| row.str("HiddenWrathType"));
-    let active: BTreeSet<_> = current["module"]["wrath"]["wraths"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let active: BTreeSet<_> = current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|item| item.as_str().and_then(|id| rows.get(id))?.str("Group"))
         .collect();
     let level = if grade >= 12 {
@@ -845,7 +838,7 @@ pub(in crate::rlv2) fn gain_wrath(
     pkg: &Package,
     current: &mut Value,
     id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(module) = document(pkg, "Wrath") else {
         return Ok(());
     };
@@ -882,15 +875,12 @@ pub(in crate::rlv2) fn pacify(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(module) = document(pkg, "Wrath") else {
         return Ok(());
     };
     let rows = records(&module, "WrathData");
-    let group = current["module"]["wrath"]["wraths"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let group = current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|v| rows.get(v.as_str()?))
         .find(|row| row.bool("IsPacified") != Some(true))
         .and_then(|row| row.str("Group"));
@@ -909,7 +899,7 @@ pub(in crate::rlv2) fn offer_coin(
     player: &mut Value,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(module) = document(pkg, "Copper") else {
         return Ok(());
     };
@@ -988,10 +978,8 @@ pub(in crate::rlv2) fn gild_event(
     all: bool,
     origin: &Value,
     next_scene: &str,
-) -> Result<Value, RuleError> {
-    if next_scene.is_empty() {
-        return Err(RuleError::internal("筹谋续幕缺失"));
-    }
+) -> RuleResult<Value> {
+    RuleError::internal_if(next_scene.is_empty(), "筹谋续幕缺失")?;
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let id = if all && description.contains("随机品相") {
         None
@@ -1030,7 +1018,7 @@ fn prepare_redraw(
     current: &mut Value,
     freeze_indexes: &[String],
     now: i64,
-) -> Result<CopperDraw, RuleError> {
+) -> RuleResult<CopperDraw> {
     RuleError::reject_if(current["player"]["state"] != "WAIT_MOVE", "当前不能重投通宝")?;
     initial_bag(state, pkg, current, coins, now)?;
     let frozen: BTreeSet<_> = freeze_indexes.iter().map(String::as_str).collect();
@@ -1053,16 +1041,14 @@ fn prepare_redraw(
     let used = crate::ext::ext_get_i64(state, REDRAWS).unwrap_or(0).max(0);
     let grade = grade(current);
     let cost = redraw_cost(grade, used);
-    if current["inventory"]["consumable"][TICKET]
-        .as_i64()
-        .unwrap_or(0)
+    if current["inventory"]["consumable"][TICKET].i64_or_zero()
         < cost
-        || current["player"]["property"]["gold"].as_i64().unwrap_or(0) < gold_cost
+        || current["player"]["property"]["gold"].i64_or_zero() < gold_cost
     {
         return Err(RuleError::bad_request("票券或源石锭不足"));
     }
     let seq = next_event_index(state)?;
-    let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or_default().to_string();
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero().to_string();
     let sky = current["map"]["zones"][zone]["type"] == "SP";
     let result = draw(
         pkg,
@@ -1104,7 +1090,7 @@ fn settle_draw(
     current: &mut Value,
     event: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let draw = &event["content"]["drawCopper"];
     apply_draw_rewards(state, pkg, coins, current, draw, now)?;
     super::super::jiyuan_combat::confirm_divine_draw(state, pkg, current, draw, now)?;
@@ -1117,7 +1103,7 @@ pub fn copper_command(
     pkg: &crate::Context<'_>,
     now: i64,
     command: &CopperCommand,
-) -> Result<CopperDraw, RuleError> {
+) -> RuleResult<CopperDraw> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有界园探索")?;
     let mut candidate = state.fork();
     let mut current = candidate.get(&["rlv2", "current"]).or_internal("界园状态缺失")?;
@@ -1182,16 +1168,14 @@ pub fn copper_command(
         }
         CopperCommand::Gild { choice, leave } => {
             let event = remove_event(&mut current, "GILD_COPPER")?;
-            let index = event["index"].as_str().unwrap_or_default();
+            let index = event["index"].str_or_empty();
             let path = &["rlv2", "run", "copperGild", index];
             let mut action = crate::ext::ext_get(&mut candidate, path).or_internal("筹谋场景记录缺失")?;
             crate::ext::ext_remove(&mut candidate, path)?;
             if *leave {
                 // 取消选钱只返回原幕，真正离开节点时才处理层尾和最后一烛。
                 let origin = action["origin"].take();
-                if origin["type"] != "SCENE" {
-                    return Err(RuleError::internal("筹谋原场景缺失"));
-                }
+                RuleError::internal_if(origin["type"] != "SCENE", "筹谋原场景缺失")?;
                 current["player"]["pending"]
                     .as_array_mut()
                     .expect("validated pending")
@@ -1201,8 +1185,8 @@ pub fn copper_command(
                 return Ok(result);
             } else {
                 let gild = &event["content"]["gildCopper"];
-                let cost = gild["cost"].as_i64().unwrap_or(0).max(0);
-                if current["player"]["property"]["gold"].as_i64().unwrap_or(0) < cost {
+                let cost = gild["cost"].i64_or_zero().max(0);
+                if current["player"]["property"]["gold"].i64_or_zero() < cost {
                     return Err(RuleError::bad_request("源石锭不足"));
                 }
                 let id = gild["type"].as_str();
@@ -1297,7 +1281,7 @@ pub fn copper_command(
     Ok(result)
 }
 
-fn remove_event(current: &mut Value, kind: &str) -> Result<Value, RuleError> {
+fn remove_event(current: &mut Value, kind: &str) -> RuleResult<Value> {
     let pending = current["player"]["pending"].as_array_mut().or_internal("界园事件队列缺失")?;
     if pending.first().and_then(|event| event["type"].as_str()) != Some(kind) {
         return Err(RuleError::bad_request("当前没有对应的通宝事件"));
@@ -1312,17 +1296,17 @@ fn coin_lost(
     current: &mut Value,
     item: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { return Ok(()) };
     let buffs = coin_buffs(pkg, coin).into_iter()
         .filter(|buff| buff.text("trig_type").as_deref() == Some("COST"));
-    apply_reward_buffs(state, pkg, current, buffs, item["layer"].as_i64().unwrap_or_default(), now)
+    apply_reward_buffs(state, pkg, current, buffs, item["layer"].i64_or_zero(), now)
 }
 
 fn immediate_cost(player: &Value, id: &str, count: i64) -> i64 {
     let property = &player["property"];
     let available = match id {
-        GOLD => property["gold"].as_i64().unwrap_or_default(),
+        GOLD => property["gold"].i64_or_zero(),
         "rogue_5_hp" => property["hp"]["current"].as_i64().unwrap_or(1).saturating_sub(1),
         _ => count,
     };
@@ -1335,7 +1319,7 @@ fn coin_gained(
     coin: &Record<'_>,
     current: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     record_coin(state, coin)?;
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
@@ -1385,7 +1369,7 @@ fn apply_draw_rewards(
     current: &mut Value,
     draw: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let buffs = drawn_buffs(pkg, coins, current, draw);
     apply_reward_buffs(state, pkg, current, buffs.into_iter(), 0, now)
 }
@@ -1403,10 +1387,7 @@ fn drawn_buffs(
 ) -> Vec<RelicBuff> {
     let sky = current["player"]["cursor"]["zone"].as_i64()
         .is_some_and(|zone| super::super::portal::is_sky_zone(current, zone));
-    draw["copper"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    draw["copper"].array_items()
         .filter_map(Value::as_str)
         .filter(|index| draw["hitReason"][index].as_i64() != Some(2))
         .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
@@ -1463,12 +1444,12 @@ fn apply_reward_buffs(
     buffs: impl Iterator<Item = RelicBuff>,
     layer: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let mut player = current["player"].take();
     for buff in buffs {
         let count = buff.num("count").unwrap_or(1.) as i64;
-        let gold = player["property"]["gold"].as_i64().unwrap_or_default().max(0);
+        let gold = player["property"]["gold"].i64_or_zero().max(0);
         let (id, count) = match buff.key.as_str() {
             "immediate_reward" | "copper_change_reward" => (buff.text("id"), count),
             "immediate_cost" => {
@@ -1579,8 +1560,8 @@ pub(in crate::rlv2) fn grant_nonbattle_rewards(
     detail: &Record<'_>,
     current: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
-    let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or_default();
+) -> RuleResult {
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero();
     let key = if super::super::portal::is_sky_zone(current, zone) { "node_sky" } else { "node" };
     let mut player = current["player"].take();
     for buff in active_buffs(pkg, current) {

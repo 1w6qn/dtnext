@@ -1,11 +1,7 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use crate::prelude::*;
 use crate::activity::stage_state;
 use crate::reward::{item_type_name, RewardBundle};
 use crate::tables::{DATA_UNLOCK_TYPE_ENUM, HANDBOOK_STAGE_CONTAINER, HANDBOOK_TABLE};
-use crate::RuleError;
 
 mod unlock;
 pub use unlock::UnlockIndex;
@@ -74,7 +70,7 @@ pub fn unlock_activity_stages<'a>(
     state: &mut PlayerState,
     stage_ids: impl IntoIterator<Item = &'a str>,
     mut stage_open: impl FnMut(&mut PlayerState, &str) -> bool,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     for id in stage_ids {
         if state
@@ -114,7 +110,7 @@ pub fn prerequisites<'a>(
         (0..list.len()).filter_map(move |position| {
             let entry = list.table(position)?;
             let stage = entry.str("StageId").filter(|id| !id.trim().is_empty())?;
-            let need = required_state(package, entry.i64("CompleteState").unwrap_or(0))?;
+            let need = required_state(package, entry.i64_or_zero("CompleteState"))?;
             Some((stage, need))
         })
     })
@@ -125,15 +121,12 @@ pub fn has_milestone_access(state: &mut PlayerState, package: &Package, group: &
         .record(STAGE_TABLE, MILESTONE_CONTAINER, group)
         .and_then(|row| row.list("MilestoneDataList"))
         .and_then(|list| {
-            (0..list.len())
-                .filter_map(|index| list.table(index))
+            list.records()
                 .find(|row| row.str("UnlockStageId") == Some(stage))
         })
         .and_then(|row| row.i64("NodePoint"));
     required.is_none_or(|points| {
-        state
-            .get_i64(&["dungeon", "sixStar", "groups", group, "point"])
-            .unwrap_or(0)
+        state.get_i64_or_zero(&["dungeon", "sixStar", "groups", group, "point"])
             >= points
     })
 }
@@ -153,14 +146,11 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
         }
         let mut rewards = Vec::new();
         if let Some(list) = record.list("RewardItem") {
-            for index in 0..list.len() {
-                let Some(entry) = list.table(index) else {
-                    continue;
-                };
+            for entry in list.records() {
                 let bundle = RewardBundle::new(
                     entry.str("Id").unwrap_or(""),
-                    entry.i64("Count").unwrap_or(0),
-                    item_type_name(package, entry.i64("Type").unwrap_or(0)),
+                    entry.i64_or_zero("Count"),
+                    item_type_name(package, entry.i64_or_zero("Type")),
                 );
                 if !bundle.id.is_empty() && bundle.count > 0 {
                     rewards.push(bundle);
@@ -170,12 +160,9 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
         // 开战只校验 AWAKE，FAVOR 等条件留给密录解锁。
         let (mut unlock_phase, mut unlock_level) = (0, 0);
         if let Some(params) = record.list("UnlockParam") {
-            for index in 0..params.len() {
-                let Some(param) = params.table(index) else {
-                    continue;
-                };
+            for param in params.records() {
                 let unlock_type = package
-                    .enum_name(DATA_UNLOCK_TYPE_ENUM, param.i64("UnlockType").unwrap_or(0))
+                    .enum_name(DATA_UNLOCK_TYPE_ENUM, param.i64_or_zero("UnlockType"))
                     .unwrap_or("NONE");
                 if unlock_type != "AWAKE" {
                     continue;
@@ -198,7 +185,7 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
             rewards,
             unlock_phase,
             unlock_level,
-            unlock_ts: record.i64("StageGetTime").unwrap_or(0),
+            unlock_ts: record.i64_or_zero("StageGetTime"),
         });
     }
     None
@@ -262,10 +249,10 @@ pub fn stage_from_record(
 ) -> StandardBattleStage {
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
-    let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
+    let ap_cost = record.i64_or_zero("ApCost").max(0);
     let ap_fail_return = record.i64("ApFailReturn").unwrap_or(ap_cost).max(0);
-    let exp_gain = record.i64("ExpGain").unwrap_or(0).max(0);
-    let gold_gain = record.i64("GoldGain").unwrap_or(0).max(0);
+    let exp_gain = record.i64_or_zero("ExpGain").max(0);
+    let gold_gain = record.i64_or_zero("GoldGain").max(0);
     let pass_favor = record.i64("PassFavor").unwrap_or(ap_cost).max(0);
     let complete_favor = record.i64("CompleteFavor").unwrap_or(ap_cost).max(0);
     let practice_ticket_cost = record.i64("PracticeTicketCost").unwrap_or(1).max(0);
@@ -274,16 +261,13 @@ pub fn stage_from_record(
     let mut drop_entries = Vec::new();
     if let Some(drop_info) = drop_info {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
-            for index in 0..list.len() {
-                let Some(entry) = list.table(index) else {
-                    continue;
-                };
-                let drop_type = entry.i64("DropType").unwrap_or(0);
+            for entry in list.records() {
+                let drop_type = entry.i64_or_zero("DropType");
                 let item_id = entry.str("Id").unwrap_or("").to_string();
                 if item_id.is_empty() {
                     continue;
                 }
-                let item_type = item_type_name(package, entry.i64("Type").unwrap_or(0));
+                let item_type = item_type_name(package, entry.i64_or_zero("Type"));
                 if FIRST_CLEAR_DROP_TYPES.contains(&drop_type) {
                     first_rewards.push(RewardBundle::new(item_id, 1, item_type));
                     continue;
@@ -292,7 +276,7 @@ pub fn stage_from_record(
                     drop_entries.push(StageDropEntry {
                         drop_type,
                         // FlatBuffers 省略默认枚举值 0 ⇒ 字段缺失即 ALWAYS。
-                        occ_percent: entry.i64("OccPercent").unwrap_or(0),
+                        occ_percent: entry.i64_or_zero("OccPercent"),
                         item_id,
                         item_type,
                     });
@@ -320,11 +304,7 @@ pub fn stage_from_record(
     }
 }
 
-pub fn write_dex_enemy(
-    state: &mut PlayerState,
-    stage_id: &str,
-    enemies: Vec<Value>,
-) -> Result<(), RuleError> {
+pub fn write_dex_enemy(state: &mut PlayerState, stage_id: &str, enemies: Vec<Value>) -> RuleResult {
     let mut dex = match state.get(&["dexNav"]) {
         Some(value) if value.is_object() => value,
         _ => json!({}),

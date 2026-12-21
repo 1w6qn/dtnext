@@ -63,12 +63,7 @@ struct Progress {
     char_exp: i64,
 }
 
-fn update(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    progress: Progress,
-) -> Result<(), RuleError> {
+fn update(state: &mut PlayerState, pkg: &Package, now: i64, progress: Progress) -> RuleResult {
     let Some((group, missions)) = activity_missions(pkg, ID) else {
         return Ok(());
     };
@@ -107,7 +102,7 @@ fn update(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     if reward_open(pkg, now) {
         update(state, pkg, now, Progress::default())?;
     } else {
@@ -116,12 +111,7 @@ pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), R
     Ok(())
 }
 
-fn record(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    progress: Progress,
-) -> Result<(), RuleError> {
+fn record(state: &mut PlayerState, pkg: &Package, now: i64, progress: Progress) -> RuleResult {
     if window(pkg).is_some_and(|window| (window.start..=window.end).contains(&now)) {
         update(state, pkg, now, progress)?;
     }
@@ -134,7 +124,7 @@ pub fn record_battle(
     now: i64,
     ap: i64,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if ap > 0 || kills > 0 {
         record(
             state,
@@ -150,12 +140,7 @@ pub fn record_battle(
     Ok(())
 }
 
-pub fn record_gold(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    gold: i64,
-) -> Result<(), RuleError> {
+pub fn record_gold(state: &mut PlayerState, pkg: &Package, now: i64, gold: i64) -> RuleResult {
     if gold > 0 {
         crate::backflow::advance(state, pkg, now, crate::backflow::Progress::Gold, gold)?;
         record(
@@ -171,12 +156,7 @@ pub fn record_gold(
     Ok(())
 }
 
-pub fn record_char_exp(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    char_exp: i64,
-) -> Result<(), RuleError> {
+pub fn record_char_exp(state: &mut PlayerState, pkg: &Package, now: i64, char_exp: i64) -> RuleResult {
     if char_exp > 0 {
         record(
             state,

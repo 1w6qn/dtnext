@@ -1,12 +1,8 @@
 // 密录的 FAVOR 使用显示信赖值，须经 FavorFrames 换算为存档中的 favorPoint。
 
-use dtnext_data::{List, Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError};
 
 pub const CHAR_META_TABLE: &str = "char_meta_table";
 pub const CHAR_META_CLASS: &str = "clz_Torappu_CharMetaTable";
@@ -57,12 +53,8 @@ fn find_char(state: &mut PlayerState, char_id: &str) -> Option<CharState> {
             continue;
         }
         return Some(CharState {
-            evolve_phase: state
-                .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-                .unwrap_or(0),
-            level: state
-                .get_i64(&["troop", "chars", key.as_str(), "level"])
-                .unwrap_or(0),
+            evolve_phase: state.get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]),
+            level: state.get_i64_or_zero(&["troop", "chars", key.as_str(), "level"]),
             favor_point: super::favor::whole_points(
                 state.get_f64(&["troop", "chars", key.as_str(), "favorPoint"]).unwrap_or(0.0),
             ),
@@ -99,16 +91,13 @@ fn mission_rewards(package: &Package, mission: &Record) -> Vec<RewardBundle> {
     let Some(list) = mission.list("Rewards") else {
         return out;
     };
-    for index in 0..list.len() {
-        let Some(bundle) = list.table(index) else {
-            continue;
-        };
+    for bundle in list.records() {
         let id = bundle.str("Id").unwrap_or("").to_string();
-        let count = bundle.i64("Count").unwrap_or(0);
+        let count = bundle.i64_or_zero("Count");
         if id.is_empty() || count <= 0 {
             continue;
         }
-        let ty = bundle.i64("Type").unwrap_or(0);
+        let ty = bundle.i64_or_zero("Type");
         let item_type = package
             .enum_name(ITEM_TYPE_ENUM, ty)
             .unwrap_or("MATERIAL")
@@ -124,21 +113,19 @@ pub fn get_sp_char_mission_reward(
     now: i64,
     char_id: &str,
     mission_id: &str,
-) -> Result<SpCharMissionOutcome, RuleError> {
+) -> RuleResult<SpCharMissionOutcome> {
     let Some(mission) = sp_char_mission(package, char_id, mission_id) else {
         return Err(RuleError::bad_request(format!(
             "异格干员任务不存在: {char_id}/{mission_id}"
         )));
     };
-    let claimed = state
-        .get_i64(&["troop", "charMission", char_id, mission_id])
-        .unwrap_or(0);
+    let claimed = state.get_i64_or_zero(&["troop", "charMission", char_id, mission_id]);
     if claimed == 2 {
         return Err(RuleError::bad_request(format!(
             "任务奖励已领取: {mission_id}"
         )));
     }
-    let cond_type = mission.i64("CondType").unwrap_or(0);
+    let cond_type = mission.i64_or_zero("CondType");
     let cond_name = package
         .enum_name(MISSION_COND_ENUM, cond_type)
         .unwrap_or("NONE");
@@ -169,15 +156,12 @@ fn check_unlock_params(
     set: &Record,
     character: &CharState,
     story_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(params) = set.list("UnlockParam") else {
         return Ok(());
     };
-    for index in 0..params.len() {
-        let Some(param) = params.table(index) else {
-            continue;
-        };
-        let raw_type = param.i64("UnlockType").unwrap_or(0);
+    for param in params.records() {
+        let raw_type = param.i64_or_zero("UnlockType");
         let unlock_type = package
             .enum_name(UNLOCK_TYPE_ENUM, raw_type)
             .unwrap_or("NONE");
@@ -233,10 +217,7 @@ fn handbook_avg_group<'a>(
         let Some(groups) = info.list("HandbookAvgList") else {
             return None;
         };
-        for group_index in 0..groups.len() {
-            let Some(group) = groups.table(group_index) else {
-                continue;
-            };
+        for group in groups.records() {
             if group.str("StorySetId") == Some(story_id) {
                 return Some(group);
             }
@@ -249,10 +230,7 @@ fn handbook_avg_group<'a>(
 fn story_unlock_medal(package: &Package, char_id: &str, story_id: &str) -> Option<String> {
     let root = package.root_record(MEDAL_TABLE, MEDAL_CLASS)?;
     let list = root.list("MedalList")?;
-    for index in 0..list.len() {
-        let Some(medal) = list.table(index) else {
-            continue;
-        };
+    for medal in list.records() {
         if medal.str("Template") != Some(CHAR_STORY_UNLOCK_TEMPLATE) {
             continue;
         }
@@ -274,7 +252,7 @@ pub fn addon_story_unlock(
     now: i64,
     char_id: &str,
     story_id: &str,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let Some(group) = handbook_avg_group(package, char_id, story_id) else {
         return Err(RuleError::bad_request(format!(
             "干员 {char_id} 不存在密录 {story_id}"

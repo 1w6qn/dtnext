@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
 
@@ -27,7 +28,7 @@ fn count(state: &mut PlayerState, key: &str, delta: i64) {
     }
 }
 
-fn max(state: &mut PlayerState, key: &str, sample: i64) -> Result<(), RuleError> {
+fn max(state: &mut PlayerState, key: &str, sample: i64) -> RuleResult {
     let path = &["rlv2", "run", "caerulaArchive", key];
     if sample > crate::ext::ext_get_i64(state, path).unwrap_or(0) {
         crate::ext::ext_set_i64(state, path, sample)?;
@@ -36,8 +37,7 @@ fn max(state: &mut PlayerState, key: &str, sample: i64) -> Result<(), RuleError>
 }
 
 fn released(detail: &Record<'_>, row: &Record<'_>, now: i64) -> bool {
-    row.str("EnrollId")
-        .filter(|id| !id.is_empty())
+    row.nonempty_str("EnrollId")
         .is_none_or(|id| enroll_time(detail, id).is_some_and(|start| now >= start))
 }
 
@@ -61,7 +61,7 @@ fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
     let band = |id: &str| {
         outer["record"]["bandCnt"][id]
             .as_object()
-            .is_some_and(|endings| endings.values().any(|v| v.as_i64().unwrap_or(0) > 0))
+            .is_some_and(|endings| endings.values().any(|v| v.i64_or_zero() > 0))
     };
     let unlocked = |id: &str| buff_unlocked(outer.pointer("/buff/unlocked"), id);
     let yes = |ok: bool| Some((i64::from(ok), 1));
@@ -145,7 +145,7 @@ fn qualify(id: &str, facts: &Totals, outer: &Value) -> Option<(i64, i64)> {
         "fight_108" => ("SPECIAL", 1),
         "fight_114" => ("clearGold", 40),
         "fight_119" => ("shopGold", 100),
-        "fight_121" => return yes(outer["bank"]["record"].as_i64().unwrap_or(0) >= 325),
+        "fight_121" => return yes(outer["bank"]["record"].i64_or_zero() >= 325),
         "fight_124" => ("clearDeployments", 80),
         "fight_128" => ("clearDeployments", 120),
         "fight_132" => ("enemy_2027_syudg2", 1),
@@ -214,7 +214,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, detail: &Record<'_>, out
             continue;
         };
         if !released(detail, &row, now)
-            || outer["collect"]["relic"][id]["state"].as_i64().unwrap_or(0) > 0
+            || outer["collect"]["relic"][id]["state"].i64_or_zero() > 0
         {
             continue;
         }
@@ -258,7 +258,7 @@ pub(in crate::rlv2) fn pool(
     let Some(rows) = relics(detail) else {
         return pool;
     };
-    let now = current["game"]["start"].as_i64().unwrap_or_default();
+    let now = current["game"]["start"].i64_or_zero();
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
     let facts = totals(state);
@@ -266,9 +266,7 @@ pub(in crate::rlv2) fn pool(
         .filter(|(id, row)| {
             released(detail, row, now)
                 && (challenge
-                    || outer["collect"]["relic"][*id]["state"]
-                        .as_i64()
-                        .unwrap_or(0)
+                    || outer["collect"]["relic"][*id]["state"].i64_or_zero()
                         > 0
                     || qualify(id, &facts, &outer)
                         .is_none_or(|(progress, target)| progress >= target))
@@ -312,7 +310,7 @@ pub(in crate::rlv2) fn settle(
     brief: &Value,
     success: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut facts = totals(state);
     let mut run = run(state);
     for (metric, counter) in [
@@ -326,7 +324,7 @@ pub(in crate::rlv2) fn settle(
     let property = &current["player"]["property"];
     let [five, six] = roster_rarity(pkg, &current["troop"]["chars"]);
     for (key, value) in [
-        ("maxCapacity", property["capacity"].as_i64().unwrap_or(0)),
+        ("maxCapacity", property["capacity"].i64_or_zero()),
         ("maxFiveStars", five),
         ("maxSixStars", six),
     ] {
@@ -337,11 +335,11 @@ pub(in crate::rlv2) fn settle(
         let deployments = run.get("deployments").copied().unwrap_or(0);
         run.insert("clearDeployments".into(), deployments);
         let end = &brief["endProperty"];
-        let capacity = end["populationMax"].as_i64().unwrap_or(0);
+        let capacity = end["populationMax"].i64_or_zero();
         let hope = property["population"]["max"].as_i64().unwrap_or(capacity)
-            - property["population"]["cost"].as_i64().unwrap_or(0);
+            - property["population"]["cost"].i64_or_zero();
         for (key, value) in [
-            ("clearGold", end["gold"].as_i64().unwrap_or(0)),
+            ("clearGold", end["gold"].i64_or_zero()),
             ("clearHope", hope),
             ("clearHopeMax", capacity),
             (
@@ -381,7 +379,7 @@ fn character<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
 
 fn roster_rarity(pkg: &Package, chars: &Value) -> [i64; 2] {
     let mut result = [0; 2];
-    for (_, ch) in chars.as_object().into_iter().flatten() {
+    for (_, ch) in chars.object_entries() {
         match ch["charId"]
             .as_str()
             .and_then(|id| character(pkg, id))
@@ -399,17 +397,17 @@ pub(in crate::rlv2) fn record_roster(
     state: &mut PlayerState,
     pkg: &Package,
     chars: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let [five, six] = roster_rarity(pkg, chars);
     max(state, "maxFiveStars", five)?;
     max(state, "maxSixStars", six)
 }
 
-pub(in crate::rlv2) fn record_capacity(state: &mut PlayerState, property: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_capacity(state: &mut PlayerState, property: &Value) -> RuleResult {
     max(
         state,
         "maxCapacity",
-        property["capacity"].as_i64().unwrap_or(0),
+        property["capacity"].i64_or_zero(),
     )
 }
 
@@ -419,7 +417,7 @@ pub(in crate::rlv2) fn floor(
     current: &Value,
     player: &Value,
     zone: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !(1..=6).contains(&zone) {
         return Ok(());
     }
@@ -431,7 +429,7 @@ pub(in crate::rlv2) fn floor(
         count(state, "zone3ZeroGold", 1);
     }
     let mut positions = [0; 2];
-    for (_, ch) in current["troop"]["chars"].as_object().into_iter().flatten() {
+    for (_, ch) in current["troop"]["chars"].object_entries() {
         match ch["charId"]
             .as_str()
             .and_then(|id| character(pkg, id))
@@ -448,7 +446,7 @@ pub(in crate::rlv2) fn floor(
     Ok(())
 }
 
-pub(in crate::rlv2) fn node(state: &mut PlayerState, kind: i64, scene: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn node(state: &mut PlayerState, kind: i64, scene: &Value) -> RuleResult {
     if kind != 0 && kind & 7 == 0 {
         count(state, "nonbattle", 1);
     }
@@ -473,7 +471,7 @@ pub(in crate::rlv2) fn printer_roll(
     choice: &str,
     event: &str,
     now: i64,
-) -> Result<Option<&'static str>, RuleError> {
+) -> RuleResult<Option<&'static str>> {
     if !matches!(choice, "choice_ro2_ent1_1" | "choice_ro2_ent1_9") {
         return Ok(None);
     }
@@ -520,7 +518,7 @@ pub(in crate::rlv2) fn battle(
     stage: &str,
     victory: bool,
     loss: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
@@ -563,10 +561,7 @@ pub(in crate::rlv2) fn battle(
             count(state, stage, 1);
         }
         let mut roles = BTreeMap::<String, i64>::new();
-        for id in snapshot["caerulaArchiveSquad"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for id in snapshot["caerulaArchiveSquad"].array_items()
             .filter_map(Value::as_str)
         {
             if let Some(role) = dtnext_rules_core::character::char_profession(pkg, id) {
@@ -583,10 +578,7 @@ pub(in crate::rlv2) fn battle(
 }
 
 pub(in crate::rlv2) fn drifter_escapes(report: &Value) -> i64 {
-    report["battleData"]["stats"]["enemyStats"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    report["battleData"]["stats"]["enemyStats"].array_items()
         .filter(|entry| {
             entry["Key"]["enemyId"].as_str() == Some(DRIFTER)
                 && (entry["Key"]["counterType"].as_i64() == Some(2)

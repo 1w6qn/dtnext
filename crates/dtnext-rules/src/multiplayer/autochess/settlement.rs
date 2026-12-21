@@ -1,13 +1,9 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{
     super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, medals, AutoChessData},
     enum_is, int, text, Phase, Run,
 };
-use crate::{RuleError, RuleOptionExt};
 
 const ROOT: &str = "autochessPerm";
 const COOPERATIVE_ORIGIN: &str = "cooperativeWireOrigin";
@@ -87,7 +83,7 @@ pub(super) fn cooperative_receipt(
 }
 
 pub(super) fn native_cooperative_response(mut response: Value, proven: bool) -> Value {
-    if !proven || response.get("result").and_then(Value::as_i64) != Some(0) {
+    if !proven || response.field_i64("result") != Some(0) {
         return response;
     }
     let Some(finished) = response.pointer("/gameSettleData/gameFinished").and_then(Value::as_bool)
@@ -157,11 +153,7 @@ pub(super) struct Terms {
 }
 
 impl Terms {
-    pub(super) fn from_content(
-        data: &AutoChessData,
-        season: &Value,
-        mode: &Value,
-    ) -> Result<Self, RuleError> {
+    pub(super) fn from_content(data: &AutoChessData, season: &Value, mode: &Value) -> RuleResult<Self> {
         if data.is_legacy() {
             return Ok(Self { factor_percent: 0, cap: 0, shop_id: String::new() });
         }
@@ -172,9 +164,7 @@ impl Terms {
             .as_i64()
             .filter(|cap| (0..=i64::from(i32::MAX)).contains(cap)).or_internal("无效的卫戍协议认证上限")?;
         let shop_id = text(&season["seasonShop"], "shopId");
-        if shop_id.is_empty() {
-            return Err(RuleError::internal("缺少卫戍协议序列商店"));
-        }
+        RuleError::internal_if(shop_id.is_empty(), "缺少卫戍协议序列商店")?;
         // 序列 I 的难度倍率精确到百分位，从 FBO 浮点数还原后计算。
         Ok(Self {
             factor_percent: (factor * 100.0).round() as i64,
@@ -189,7 +179,7 @@ pub(super) fn settle(
     package: &Package,
     data: &AutoChessData,
     run: &Run,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if data.is_legacy() {
         return settle_legacy(state, package, data, run, true, false, false);
     }
@@ -203,7 +193,7 @@ pub(super) fn settle_cooperative(
     run: &Run,
     eligible: bool,
     violation: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if data.is_legacy() {
         return settle_legacy(state, package, data, run, eligible, violation, true);
     }
@@ -219,7 +209,7 @@ fn settle_legacy(
     eligible: bool,
     violation: bool,
     cooperative: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
     let season = run.season(data)?;
     let eligible = eligible && data.reward_version(run.end_ts)
@@ -251,7 +241,7 @@ fn settle_legacy(
     )?;
     if violation {
         let ban = super::season::state_path(&run.activity_id, &["match", "bannedUntilTs"]);
-        let until = state.get_i64(&ban).unwrap_or(0).max(run.phase_end_ts.unwrap_or(run.end_ts).saturating_add(120));
+        let until = state.get_i64_or_zero(&ban).max(run.phase_end_ts.unwrap_or(run.end_ts).saturating_add(120));
         state.set_value(&ban, json!(until))?;
     }
     Ok(settlement_response(run, violation, progress.trophy, json!({
@@ -264,7 +254,7 @@ fn settle_legacy(
 
 /// Keep badge progression local to the selected strategy. Imported malformed
 /// values are not silently repaired or allowed to fail the rest of settlement.
-fn count_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
+fn count_band_pass(state: &mut PlayerState, run: &Run) -> RuleResult {
     let path = [ROOT, "seasons", &run.activity_id, "band", &run.band_id, "passCnt"];
     let count = match state.get(&path[..5]) {
         Some(row) => {
@@ -298,7 +288,7 @@ fn settle_with(
     eligible: bool,
     violation: bool,
     trophy_gain: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     RuleError::reject_if(run.phase != Phase::Finished, "卫戍协议模拟尚未结束")?;
     let Terms {
         factor_percent,
@@ -492,7 +482,7 @@ fn round_score(round: u8) -> u16 {
     }
 }
 
-fn counter(state: &mut PlayerState, path: &[&str]) -> Result<i64, RuleError> {
+fn counter(state: &mut PlayerState, path: &[&str]) -> RuleResult<i64> {
     match state.get(path) {
         None | Some(Value::Null) => Ok(0),
         Some(value) => value

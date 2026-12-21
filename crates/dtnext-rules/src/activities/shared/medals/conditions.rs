@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use super::*;
 
@@ -264,7 +265,7 @@ impl Editions<'_> {
                 };
                 let mut progress = 0i64;
                 for card in cards.values() {
-                    let Some(rings) = card.get("taskRing").and_then(Value::as_object) else {
+                    let Some(rings) = card.field_object("taskRing") else {
                         continue;
                     };
                     if rings.is_empty() {
@@ -272,7 +273,7 @@ impl Editions<'_> {
                     }
                     let finished = rings
                         .values()
-                        .all(|ring| ring.get("state").and_then(Value::as_i64).unwrap_or(0) >= 3);
+                        .all(|ring| ring.field_i64("state").unwrap_or(0) >= 3);
                     if finished {
                         progress += 1;
                     }

@@ -1,17 +1,11 @@
 //! 狂弹要塞、泰拉投资大师课与黑色博士坠落的战斗结算。
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{dict, entry, fun_data, grant, stage_state};
-use crate::{RuleError, RuleOptionExt};
 
 const RANK_SIZE: usize = 20;
 
-fn stage_rewards(package: &Package, stage: &str) -> Result<Vec<RewardBundle>, RuleError> {
+fn stage_rewards(package: &Package, stage: &str) -> RuleResult<Vec<RewardBundle>> {
     let record = dict(fun_data(package)?, "Stages", stage).or_internal("愚人节关卡定义缺失")?;
     Ok(record
         .list("StageDropInfo")
@@ -28,7 +22,7 @@ pub(super) fn finish(
     report: &Value,
     complete: i64,
     previous: i64,
-) -> Result<(Value, i64), RuleError> {
+) -> RuleResult<(Value, i64)> {
     match family {
         "act3fun" => Ok((
             act3(state, package, now, stage, report, complete, previous)?,
@@ -63,7 +57,7 @@ fn act3(
     report: &Value,
     complete: i64,
     previous: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let path = ["aprilFool", "act3fun", "stages", stage, "scores"];
     let mut scores: Vec<_> = state
         .get(&path)
@@ -143,19 +137,13 @@ fn count(value: &Value) -> Option<i64> {
         .filter(|n| (0..=i32::MAX as i64).contains(n))
 }
 
-fn bet_data(
-    package: &Package,
-) -> Result<(dtnext_data::Record<'_>, dtnext_data::Record<'_>), RuleError> {
+fn bet_data(package: &Package) -> RuleResult<(dtnext_data::Record<'_>, dtnext_data::Record<'_>)> {
     let data = fun_data(package)?.table("Act5FunData").or_internal("缺少 Act5FunData")?;
     let constants = data.table("ConstData").or_internal("缺少竞猜常量")?;
     Ok((data, constants))
 }
 
-pub(super) fn bet_unlocked(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-) -> Result<bool, RuleError> {
+pub(super) fn bet_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult<bool> {
     let (_, constants) = bet_data(package)?;
     let story = constants.str("StoryStageId").or_internal("缺少投资教学关")?;
     Ok(id == story
@@ -170,7 +158,7 @@ fn act5(
     report: &Value,
     complete: i64,
     previous: i64,
-) -> Result<(Value, i64), RuleError> {
+) -> RuleResult<(Value, i64)> {
     let (data, constants) = bet_data(package)?;
     let passed = complete >= 2;
     let max_fund = constants.i64("MaxFund").filter(|v| *v > 0).or_internal("缺少竞猜金额上限")?;
@@ -231,9 +219,7 @@ fn act5(
         max_streak = max_streak.max(streak);
         previous_round = Some(*round);
     }
-    let high = state
-        .get_i64(&["aprilFool", "act5fun", "highScore"])
-        .unwrap_or(0);
+    let high = state.get_i64_or_zero(&["aprilFool", "act5fun", "highScore"]);
     let is_high = passed && is_bet && score > high;
     if is_high {
         state.set_i64(&["aprilFool", "act5fun", "highScore"], score)?;

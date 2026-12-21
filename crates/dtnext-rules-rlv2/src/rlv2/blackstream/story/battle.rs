@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {
@@ -21,15 +20,9 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> ExplorerBa
     let died = constants.str("ShadvrDieEventId").unwrap_or("killed");
     let exited = constants.str("ShadvrAliveEventId").unwrap_or("exit");
     let info = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = info
-        .as_object()
-        .into_iter()
-        .flatten()
+    let keyed = info.object_entries()
         .map(|(k, v)| (k.as_str(), v));
-    let pairs = info
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pairs = info.array_items()
         .filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
     for (key, value) in keyed.chain(pairs) {
         if !value.as_i64().is_some_and(|count| count > 0) {
@@ -94,7 +87,7 @@ pub(in crate::rlv2) fn after_battle(
     victory: bool,
     facts: &ExplorerBattleFacts,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if (!island && stage != ASH_PIT)
         || (facts.first_death.is_none() && !facts.second_death && !facts.excavated)
     {

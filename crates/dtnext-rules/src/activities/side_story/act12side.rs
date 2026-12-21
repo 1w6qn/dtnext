@@ -7,18 +7,11 @@ mod mission;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_TABLE};
-use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use crate::activities::shared::sidestory::stage_cleared;
-use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
-
 use content::{CHARM_LIST, CHARMS, IDS, MAIN_ENTRY, ORIGINAL, RERUN, TYPE};
 
 pub(crate) use battle::{
@@ -108,7 +101,7 @@ fn archive_open(state: &mut PlayerState, package: &Package, now: i64) -> bool {
 }
 
 fn owned(state: &mut PlayerState, id: &str) -> i64 {
-    state.get_i64(&["charm", "charms", id]).unwrap_or(0).max(0)
+    state.get_i64_or_zero(&["charm", "charms", id]).max(0)
 }
 
 fn read_list(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
@@ -126,14 +119,14 @@ fn read_list(state: &mut PlayerState, path: &[&str]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn charm_ids(package: &Package) -> Result<Vec<String>, RuleError> {
+fn charm_ids(package: &Package) -> RuleResult<Vec<String>> {
     let mut ids = package
         .keys(CHARMS, CHARM_LIST).filter(|ids| !ids.is_empty()).or_internal("多索雷斯假日缺少标志物表")?;
     ids.sort_unstable();
     Ok(ids)
 }
 
-fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult {
     let window = content::window(package, id).or_internal("多索雷斯假日缺少活动窗口")?;
     let coin_path = ["activity", TYPE, id, "coin"];
     let shop_path = ["tshop", window.shop, "coin"];
@@ -154,7 +147,7 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<()
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !stage_cleared(state, MAIN_ENTRY) {
         return Ok(());
     }
@@ -188,7 +181,7 @@ pub(crate) fn grant_tutorial_charm(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let charm = content::constants(package, id)
         .and_then(|row| row.str("AutoGetCharmId")).or_internal("多索雷斯假日缺少教学关标志物")?;
     if owned(state, charm) == 0 {
@@ -207,7 +200,7 @@ pub(crate) fn grant_charm(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let before = owned(state, &reward.id);
     let after = before.saturating_add(reward.count).min(i64::from(i32::MAX));
     state.set_i64(&["charm", "charms", &reward.id], after)?;
@@ -238,13 +231,13 @@ fn grant_coins(
     package: &Package,
     id: &str,
     amount: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     if amount == 0 {
         return Ok(Vec::new());
     }
     let window = content::window(package, id).or_internal("多索雷斯假日缺少商店配置")?;
     let path = ["tshop", window.shop, "coin"];
-    let before = state.get_i64(&path).unwrap_or_default();
+    let before = state.get_i64_or_zero(&path);
     let balance = before
         .checked_add(amount)
         .filter(|&value| value <= i64::from(i32::MAX)).or_bad_request("代金券超过可持有数量")?;
@@ -257,11 +250,7 @@ fn grant_coins(
     }])
 }
 
-fn first_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-) -> Result<Outcome, RuleError> {
+fn first_reward(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult<Outcome> {
     let path = ["activity", TYPE, id, "charm", "firstGotReward"];
     let mut settles = BTreeMap::new();
     let mut coins = 0;
@@ -283,12 +272,7 @@ fn first_reward(
     Ok(Outcome::FirstReward { settles, coin_got })
 }
 
-fn recycle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-) -> Result<Outcome, RuleError> {
+fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Outcome> {
     let threshold = content::constants(package, id)
         .and_then(|row| row.i64("RecycleRewardThreshold"))
         .filter(|&threshold| threshold > 0).or_internal("多索雷斯假日回收阈值无效")?;
@@ -314,16 +298,12 @@ fn recycle(
         }
     }
     let path = ["activity", TYPE, id, "charm", "recycleStack"];
-    let stack = state
-        .get_i64(&path)
-        .unwrap_or_default()
+    let stack = state.get_i64_or_zero(&path)
         .max(0)
         .saturating_add(coins);
     let gift_count = stack / threshold;
     RuleError::reject_if(coins > i64::from(i32::MAX), "本次回收数量超限")?;
-    if gift_count > 0 && gifts.is_empty() {
-        return Err(RuleError::internal("多索雷斯假日缺少回收礼物"));
-    }
+    RuleError::internal_if(gift_count > 0 && gifts.is_empty(), "多索雷斯假日缺少回收礼物")?;
     let mut items = BTreeMap::<&str, i64>::new();
     if coins > 0 {
         let received_path = &[EXT, id, "recycleGifts"];
@@ -379,7 +359,7 @@ fn set_squad(
     package: &Package,
     now: i64,
     squad: Vec<String>,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let active = reward_id(package, now).is_some_and(|id| repo_unlocked(state, package, id));
     RuleError::reject_if(!active && !archive_open(state, package, now), "多索雷斯防卫精品尚未开放")?;
     refresh(state, package, now)?;
@@ -390,8 +370,7 @@ fn set_squad(
             .and_then(|row| row.table("RuneData"))
             .and_then(|row| row.list("Runes"))
             .is_some_and(|runes| {
-                (0..runes.len())
-                    .filter_map(|index| runes.table(index))
+                runes.records()
                     .filter_map(|rune| rune.str("Key"))
                     .any(|key| !key.trim().is_empty())
             })
@@ -402,16 +381,12 @@ fn set_squad(
     Ok(Outcome::Squad)
 }
 
-fn validate_squad(
-    state: &mut PlayerState,
-    package: &Package,
-    squad: &[String],
-) -> Result<(), RuleError> {
+fn validate_squad(state: &mut PlayerState, package: &Package, squad: &[String]) -> RuleResult {
     RuleError::reject_if(squad.len() > 5, "最多配置五个标志物")?;
     let mut used = BTreeSet::new();
     for id in squad {
         let class = content::charm(package, id)
-            .filter(|row| row.i64("Rarity").unwrap_or_default() > 0)
+            .filter(|row| row.i64_or_zero("Rarity") > 0)
             .and_then(|row| row.str("CharmType"))
             .filter(|class| !class.is_empty() && owned(state, id) > 0)
             .or_bad_request("标志物不可用或未持有")?;
@@ -426,10 +401,8 @@ fn claim_milestone(
     now: i64,
     id: &str,
     requested: Option<&str>,
-) -> Result<Outcome, RuleError> {
-    let progress = state
-        .get_i64(&["activity", TYPE, id, "milestone", "point"])
-        .unwrap_or(0);
+) -> RuleResult<Outcome> {
+    let progress = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
     let mut already = read_list(state, &path);
     let mut claimed = Vec::new();
@@ -482,7 +455,7 @@ pub fn apply(
     package: &Package,
     now: i64,
     action: Action,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let action = match action {
         Action::SetSquad { squad } => return set_squad(state, package, now, squad),
         Action::UnlockFog { stage_id } => return unlock_fog(state, package, now, &stage_id),
@@ -517,7 +490,7 @@ fn unlock_fog(
     package: &Package,
     now: i64,
     stage_id: &str,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let (_, row) = battle::fog_config(package, stage_id).or_bad_request("未知的多索雷斯假日隐藏关卡")?;
     let stage = dtnext_rules_core::stage::resolve_stage(package, stage_id)
         .filter(|stage| stage_available(state, package, now, stage))

@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_TABLE};
 use super::*;
 
@@ -66,7 +67,7 @@ fn update_deepsea_missions(
     now: i64,
     activity_id: &str,
     mut advance: impl FnMut(&MissionDef) -> i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let Some(group_id) = deepsea_mission_group(activity_id) else {
         return Ok(0);
     };
@@ -126,7 +127,7 @@ pub(crate) fn refresh_deepsea_missions(
     pkg: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     update_deepsea_missions(state, pkg, now, activity_id, |_| 0)
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn on_deepsea_coin_gain(
     activity_id: &str,
     item_id: &str,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if activity_id != DEEPSEA_ORIGINAL || count <= 0 || item_id != DEEPSEA_COMPASS {
         return Ok(0);
     }
@@ -195,10 +196,7 @@ fn deepsea_battle_progress(meta: &MissionDef, ctx: &DeepSeaBattleMissionCtx<'_>)
         ("CompleteStageAct", "0") => i64::from(stage_matches(1)),
         ("CompleteStageAct", "1") => i64::from(stage_matches(1) && reaches(3)),
         ("StageWithCondition", "0") if stage_matches(1) => ctx
-            .enemy_stats
-            .as_array()
-            .into_iter()
-            .flatten()
+            .enemy_stats.array_items()
             .filter(|row| {
                 let key = &row["Key"];
                 key["enemyId"].as_str() == Some(param(2))
@@ -228,7 +226,7 @@ pub(crate) fn on_deepsea_battle_finish(
     pkg: &Package,
     now: i64,
     ctx: &DeepSeaBattleMissionCtx<'_>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if ctx.is_practice || ctx.complete_state < 2 {
         return Ok(0);
     }

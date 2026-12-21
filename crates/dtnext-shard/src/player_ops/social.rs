@@ -1,5 +1,5 @@
 use crate::persist;
-
+use dtnext_contract::response;
 use std::sync::Arc;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 
@@ -57,8 +57,15 @@ player_operation! { |uid, now|
     MessageBoardSnapshot {} [Skip] => message_board_snapshot();
     VisitBuilding { friend_id: String } [Ordinary] => visit_building(&friend_id);
     SetAssistCharList { assist_char_list: Vec<serde_json::Value> } [Ordinary] =>
-        commit_user_request_checked(persist::OP_SET_ASSIST_CHAR_LIST_V2, |player, _|
-            player.set_assist_char_list_response(&assist_char_list));
+        commit_user_request_checked(persist::OP_SET_ASSIST_CHAR_LIST_V2, |player, _| {
+            let outcome = dtnext_rules::set_assist_char_list(
+                &mut player.player,
+                player.package.as_deref(),
+                &assist_char_list,
+            )?;
+            operation_info!("player::account", count = outcome.count, "setAssistCharList");
+            Ok(player.delta_reply(response::set_assist_char_list_body))
+        });
     SetCardShowMedal { boards: Vec<dtnext_rules::MedalBoardChoice> } [Ordinary] =>
         commit_user_request_checked(persist::OP_SET_CARD_SHOW_MEDALS, |player, package|
             player.set_card_show_medal_response(&boards, package));

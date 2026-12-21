@@ -70,8 +70,7 @@ fn lucky_furniture(package: &Package, sample: u64) -> Option<RewardBundle> {
         .root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
         .table("CustomData")?
         .list("Themes")?;
-    let theme = (0..themes.len())
-        .filter_map(|index| themes.table(index))
+    let theme = themes.records()
         .find(|theme| theme.str("Key") == Some("furni_set_teaCanteen"))?;
     let pool = theme.table("Value")?.list("Furnitures")?;
     let index = sample.checked_rem(pool.len() as u64)? as usize;

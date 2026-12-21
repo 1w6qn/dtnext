@@ -6,18 +6,11 @@ mod drops;
 mod hunt;
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::item::{current_ap, grant_ap};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::{RuleError, RuleOptionExt};
-
 use content::{Activity, IDS, RERUN, TYPE};
 
 pub use battle::{check_battle_start, prepare_battle, BattleRewards};
@@ -43,7 +36,7 @@ pub(crate) fn favor(id: &str) -> &'static [&'static str] {
     }
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for id in IDS {
         if content::window(package, id)
             .is_some_and(|window| (window.start..=window.reward_end).contains(&now))
@@ -76,12 +69,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
     stage_rank(state, MAIN_ENTRY) >= 2
 }
 
-fn initialize(
-    state: &mut PlayerState,
-    id: &str,
-    activity: &Activity<'_>,
-    now: i64,
-) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, id: &str, activity: &Activity<'_>, now: i64) -> RuleResult {
     for (field, value) in [
         (
             "meal",
@@ -139,7 +127,7 @@ fn unlocked_activity<'a>(
     id: &str,
     now: i64,
     rewards_only: bool,
-) -> Result<Activity<'a>, RuleError> {
+) -> RuleResult<Activity<'a>> {
     let activity = content::load(package, id)?;
     let end = if rewards_only {
         activity.window.reward_end
@@ -167,17 +155,15 @@ pub fn eat(
     id: &str,
     now: i64,
     meal_id: &str,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let activity = unlocked_activity(state, package, id, now, false)?;
     let meal = activity
         .meals
         .get(meal_id).or_bad_request("未知的套餐")?;
-    let chance = state
-        .get_i64(&["activity", TYPE, id, "meal", "chance"])
-        .unwrap_or_default();
+    let chance = state.get_i64_or_zero(&["activity", TYPE, id, "meal", "chance"]);
     let digested = meal_digested(state, id);
     RuleError::reject_if(chance <= 0 || !digested, "当前无法再次用餐")?;
-    let gold = state.get_i64(&["status", "gold"]).unwrap_or_default();
+    let gold = state.get_i64_or_zero(&["status", "gold"]);
     if gold < meal.cost {
         return Ok(1);
     }
@@ -207,16 +193,14 @@ pub fn set_tools(
     id: &str,
     now: i64,
     tools: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity = unlocked_activity(state, package, id, now, false)?;
     let selected: BTreeSet<_> = tools.iter().map(String::as_str).collect();
     if selected.len() != tools.len()
         || selected.len() > activity.tool_limit
         || selected.iter().any(|&tool| {
             !activity.tools.contains_key(tool)
-                || state
-                    .get_i64(&["activity", TYPE, id, "tool", tool])
-                    .unwrap_or_default()
+                || state.get_i64_or_zero(&["activity", TYPE, id, "tool", tool])
                     == 0
         })
     {
@@ -224,7 +208,7 @@ pub fn set_tools(
     }
     for tool in activity.tools.keys() {
         let path = ["activity", TYPE, id, "tool", tool];
-        if state.get_i64(&path).unwrap_or_default() != 0 {
+        if state.get_i64_or_zero(&path) != 0 {
             state.set_i64(&path, if selected.contains(tool) { 2 } else { 1 })?;
         }
     }
@@ -239,13 +223,13 @@ pub fn alchemy(
     gacha_box: &str,
     items: &BTreeMap<String, i32>,
     seed: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let activity = unlocked_activity(state, package, id, now, true)?;
     let pool = activity
         .boxes
         .get(gacha_box).or_bad_request("未知的炼金术")?;
     let price_path = ["activity", TYPE, id, "alchemy", "price"];
-    let carried = state.get_i64(&price_path).unwrap_or_default().max(0);
+    let carried = state.get_i64_or_zero(&price_path).max(0);
     let mut total = carried;
     let mut costs = Vec::with_capacity(items.len());
     for (item, &count) in items {
@@ -253,9 +237,7 @@ pub fn alchemy(
         let price = activity
             .melding_prices
             .get(item.as_str()).filter(|_| count > 0).or_bad_request("无效的炼金素材或数量")?;
-        let held = state
-            .get_i64(&["activity", TYPE, id, "alchemy", "item", item])
-            .unwrap_or_default();
+        let held = state.get_i64_or_zero(&["activity", TYPE, id, "alchemy", "item", item]);
         RuleError::reject_if(held < count, "炼金素材不足")?;
         total = total.saturating_add(count.saturating_mul(*price));
         costs.push((item, held - count));
@@ -269,8 +251,7 @@ pub fn alchemy(
         .iter()
         .map(|good| {
             let count = state
-                .get_i64(&["activity", TYPE, id, "alchemy", "gacha", gacha_box, good.id])
-                .unwrap_or_default()
+                .get_i64_or_zero(&["activity", TYPE, id, "alchemy", "gacha", gacha_box, good.id])
                 .max(0);
             (good, count)
         })
@@ -339,13 +320,13 @@ pub fn collect_hunt_rewards(
     package: &Package,
     id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let activity = unlocked_activity(state, package, id, now, true)?;
     let (Some(reward), false) = (activity.hunt_reward, activity.hunt_entries.is_empty()) else {
         return Ok(Vec::new());
     };
     let claimed = ["activity", TYPE, id, "hunt", "collectRewards"];
-    if state.get_i64(&claimed).unwrap_or_default() != 0 {
+    if state.get_i64_or_zero(&claimed) != 0 {
         return Ok(Vec::new());
     }
     if !activity.hunt_entries.keys().all(|key| {
@@ -363,7 +344,7 @@ pub(crate) fn grant_activity_item(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let id = if let Some(index) = reward.id.strip_prefix("act50side_melding_") {
         if !is_melding_index(index) {
             return Ok(false);
@@ -384,7 +365,7 @@ pub(crate) fn grant_activity_item(
         let activity = content::load(package, COLLAB_SEQUEL)?;
         if let Some((&enemy, _)) = activity.hunt_entries.iter().find(|(_, item)| **item == reward.id) {
             let path = ["activity", TYPE, COLLAB_SEQUEL, "hunt", "infoBook", enemy];
-            if state.get_i64(&path).unwrap_or(0) == 0 {
+            if state.get_i64_or_zero(&path) == 0 {
                 state.set_i64(&path, 1)?;
                 crate::system_push::enqueue(state, "act24sideUnlockHuntInfoBook",
                     json!({"activityId":COLLAB_SEQUEL}))?;
@@ -406,7 +387,7 @@ pub(crate) fn grant_activity_item(
     let held = ["activity", TYPE, id, "alchemy", "item", reward.id.as_str()];
     let gained = ["dnExt", EXT, id, "gained", reward.id.as_str()];
     for path in [held.as_slice(), gained.as_slice()] {
-        let current = state.get_i64(path).unwrap_or_default();
+        let current = state.get_i64_or_zero(path);
         state.set_i64(path, current.saturating_add(reward.count))?;
     }
     Ok(true)
@@ -421,7 +402,7 @@ fn convert_repeat(
     package: &Package,
     id: &str,
     reward: &RewardBundle,
-) -> Result<RewardBundle, RuleError> {
+) -> RuleResult<RewardBundle> {
     if id != RERUN || reward.item_type != "FURN" {
         return Ok(reward.clone());
     }
@@ -431,8 +412,7 @@ fn convert_repeat(
     else {
         return Ok(reward.clone());
     };
-    let Some((cap, mut token)) = (0..entries.len())
-        .filter_map(|i| entries.table(i))
+    let Some((cap, mut token)) = entries.records()
         .find_map(|row| {
             let item = row.table("Item")?;
             if item.str("Id") != Some(reward.id.as_str()) {
@@ -450,9 +430,7 @@ fn convert_repeat(
     let owned = match state.get_i64(&path) {
         Some(owned) => owned,
         None => {
-            let owned = state
-                .get_i64(&["building", "furniture", &reward.id, "count"])
-                .unwrap_or_default();
+            let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"]);
             state.set_i64(&path, owned.min(cap))?;
             owned
         }

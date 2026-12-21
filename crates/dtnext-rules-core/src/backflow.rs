@@ -1,13 +1,9 @@
 pub mod campaign;
 pub mod open_server;
 
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use crate::prelude::*;
 use crate::tables::SHOP_CLIENT_TABLE;
-use serde_json::{Value, json};
-
 use crate::{
-    RuleError,
     ext::{ext_get_i64, ext_set_i64},
     reset::{game_day_key, latest_game_day_start},
 };
@@ -36,7 +32,7 @@ pub fn table(pkg: &Package) -> Option<Record<'_>> {
 }
 
 pub fn value_i64(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
+    value.i64_or_zero()
 }
 
 pub fn is_true(value: &Value) -> bool {
@@ -63,7 +59,7 @@ fn needs_mission_status_upgrade(state: &mut PlayerState) -> bool {
         && owned_current(state).is_some()
 }
 
-pub fn upgrade_mission_status_encoding(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn upgrade_mission_status_encoding(state: &mut PlayerState) -> RuleResult {
     if !needs_mission_status_upgrade(state) {
         return Ok(());
     }
@@ -154,7 +150,7 @@ pub fn build_missions(
         .filter_map(|i| {
             let id = groups.str(i)?;
             let group = lookup(data, "MissionDataMap", id)?;
-            if group.i64("Type").unwrap_or(0) != i64::from(!daily) { return None; }
+            if group.i64_or_zero("Type") != i64::from(!daily) { return None; }
             let rows: Vec<_> = group.list("MissionList")?.records()
                 .filter_map(|mission| {
                     let (_, target) = mission_spec(id, mission)?;
@@ -167,12 +163,7 @@ pub fn build_missions(
 }
 
 /// 新一期回归数据和寻访保底已初始化后，再登记托管期并执行首日刷新。
-pub fn start_period(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    start: i64,
-) -> Result<(), RuleError> {
+pub fn start_period(state: &mut PlayerState, pkg: &Package, now: i64, start: i64) -> RuleResult {
     ext_set_i64(state, OWNED, start)?;
     ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
     ext_set_i64(state, LOGIN_DAY, game_day_key(now) - 1)?;
@@ -180,12 +171,7 @@ pub fn start_period(
     refresh(state, pkg, now)
 }
 
-fn refresh_open(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    current: &mut Value,
-) -> Result<(), RuleError> {
+fn refresh_open(state: &mut PlayerState, pkg: &Package, now: i64, current: &mut Value) -> RuleResult {
     let day = game_day_key(now);
     let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
     if previous > day {
@@ -253,11 +239,7 @@ fn open_remaining(
     (remaining, remaining > 0 && !paused(now))
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     upgrade_mission_status_encoding(state)?;
     let Some(mut current) = owned_current(state) else {
         return Ok(());
@@ -306,7 +288,7 @@ pub fn refresh(
 
 pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
     let hidden = ext_get_i64(state, SEEN).unwrap_or(0);
-    let last = hidden.max(state.get_i64(&["status", "lastOnlineTs"]).unwrap_or(0));
+    let last = hidden.max(state.get_i64_or_zero(&["status", "lastOnlineTs"]));
     needs_mission_status_upgrade(state)
         || (last > 0 && now >= last && now - hidden >= 3600)
         || owned_current(state).is_some_and(|cur| {
@@ -328,7 +310,7 @@ pub fn advance(
     now: i64,
     kind: Progress,
     amount: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if amount <= 0 || state.get(OPEN).is_none_or(|open| !is_true(&open)) {
         return Ok(());
     }

@@ -1,14 +1,9 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{
     content::{Activity, LongMission, LongRequirement},
     give_rewards, EXT, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, RERUN,
 };
 use dtnext_rules_core::mission::{ACTIVITY_MISSION_TYPE, state_of, progress_entries, write_mission_node};
-use crate::{RuleError, RuleOptionExt};
 
 fn daily_commits(state: &mut PlayerState, activity: &Activity) -> i64 {
     state
@@ -30,7 +25,7 @@ pub(super) fn record_daily_commit(
     state: &mut PlayerState,
     activity: &Activity,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let count = daily_commits(state, activity).saturating_add(1);
     state.set_i64(&["dnExt", EXT, &activity.id, "dailyCommits"], count)?;
     refresh(state, activity, now, None)
@@ -41,7 +36,7 @@ pub(super) fn refresh(
     activity: &Activity,
     now: i64,
     win: Option<(&str, i64)>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let daily = daily_commits(state, activity);
     for (id, mission) in &activity.long_missions {
         if !activity
@@ -106,7 +101,7 @@ pub(super) fn commit(
     activity: &Activity,
     now: i64,
     id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mission = activity
         .long_missions
         .get(id).or_bad_request("未知的长期事务")?;
@@ -122,7 +117,7 @@ pub(super) fn commit_group(
     activity: &Activity,
     now: i64,
     group_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let ids = activity
         .long_groups
         .get(group_id).or_bad_request("未知的长期事务组")?;
@@ -156,7 +151,7 @@ fn claim(
     now: i64,
     id: &str,
     mission: &LongMission,
-) -> Result<(Vec<Value>, [i64; 2]), RuleError> {
+) -> RuleResult<(Vec<Value>, [i64; 2])> {
     let rewards = mission
         .rewards
         .iter()
@@ -189,8 +184,7 @@ fn rerun_reward(
     let entries = package
         .record("replicate_table", "Replications", RERUN)?
         .list("ReplicateList")?;
-    (0..entries.len())
-        .filter_map(|index| entries.table(index))
+    entries.records()
         .find_map(|row| {
             let item = row.table("Item")?;
             if item.str("Id") != Some(item_id) {
@@ -201,7 +195,7 @@ fn rerun_reward(
         })
 }
 
-fn after_claim(state: &mut PlayerState, activity: &Activity, now: i64) -> Result<(), RuleError> {
+fn after_claim(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleResult {
     refresh(state, activity, now, None)?;
     if activity
         .long_missions
@@ -227,6 +221,6 @@ fn write_act13side_mission(
     status: i64,
     target: i64,
     value: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     write_mission_node(state, ACTIVITY_MISSION_TYPE, id, status, target, value.clamp(0, target))
 }

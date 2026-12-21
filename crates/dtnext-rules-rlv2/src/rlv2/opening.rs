@@ -1,11 +1,6 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
-use crate::{RuleError, RuleOptionExt};
-
 use super::content::{band_ref_rows, relic_buffs, vec_strings};
 use super::random::{pick_pool_n, pool_index};
 use super::{
@@ -37,7 +32,7 @@ pub(super) fn find_init_row<'a>(
         if row.i64("ModeId") != Some(want_id) {
             continue;
         }
-        let row_grade = row.i64("ModeGrade").unwrap_or(0);
+        let row_grade = row.i64_or_zero("ModeGrade");
         let row_predefined = row.str("PredefinedId").unwrap_or("");
         let matched = if want_id == 2 || want_id == 1 {
             row_grade == mode_grade
@@ -52,13 +47,13 @@ pub(super) fn find_init_row<'a>(
 }
 
 pub(super) fn init_property(init: &Record<'_>, previous: Option<&Value>) -> Value {
-    let hp = init.i64("InitialHp").unwrap_or(0);
+    let hp = init.i64_or_zero("InitialHp");
     let max_hp = init.i64("InitialMaxHp").unwrap_or(hp);
-    let gold = init.i64("InitialGold").unwrap_or(0);
+    let gold = init.i64_or_zero("InitialGold");
     // InitialPopulation 在 MONTH_TEAM/CHALLENGE 行可为 null；回退到普通难度默认 6（推断）。
     let population = init.i64("InitialPopulation").unwrap_or(6);
     let capacity = init.i64("InitialSquadCapacity").unwrap_or(6);
-    let shield = init.i64("InitialShield").unwrap_or(0);
+    let shield = init.i64_or_zero("InitialShield");
     let level = previous
         .and_then(|p| p.get("level"))
         .and_then(Value::as_i64)
@@ -90,7 +85,7 @@ pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64)
         if row.i64("ModeDifficulty") != Some(want) {
             continue;
         }
-        if row.i64("Grade").unwrap_or(0) != mode_grade {
+        if row.i64_or_zero("Grade") != mode_grade {
             continue;
         }
         return row.i64("EquivalentGrade").unwrap_or(mode_grade);
@@ -100,7 +95,7 @@ pub(super) fn equivalent_grade(detail: &Record<'_>, mode: &str, mode_grade: i64)
 
 /// 归航信标的支援资格从历史关卡编号推断。
 pub(super) fn has_reached_zone3(record: &Value) -> bool {
-    let Some(stage_cnt) = record.get("stageCnt").and_then(Value::as_object) else {
+    let Some(stage_cnt) = record.field_object("stageCnt") else {
         return false;
     };
     stage_cnt.keys().any(|key| {
@@ -133,7 +128,7 @@ pub fn ensure_outer_theme(
     theme: &str,
     detail: &Record<'_>,
     init: &Record<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let existing = state.get(&["rlv2", "outer", theme]);
     let mut outer = existing
         .as_ref()
@@ -141,9 +136,7 @@ pub fn ensure_outer_theme(
         .cloned()
         .unwrap_or_default();
 
-    let mut collect = outer
-        .get("collect")
-        .and_then(Value::as_object)
+    let mut collect = outer.field_object("collect")
         .cloned()
         .unwrap_or_default();
     for key in [
@@ -164,9 +157,7 @@ pub fn ensure_outer_theme(
             collect.insert(key.to_string(), json!({}));
         }
     }
-    let mut band = collect
-        .get("band")
-        .and_then(Value::as_object)
+    let mut band = collect.field_object("band")
         .cloned()
         .unwrap_or_default();
     let band_refs = band_ref_rows(detail);
@@ -257,7 +248,7 @@ pub(super) fn finish_mapped_opening(
     mut current: Value,
     mut player: Value,
     event: Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let pushes = if event["type"] == "GAME_INIT_TEAM" {
         let path = ["rlv2", "run", "mappedCharacter"];
@@ -288,13 +279,13 @@ pub(super) fn grant_mode_relics(
     current: &mut Value,
     player: &mut Value,
     event: &Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, theme)
         .ok_or_else(|| RuleError::internal(format!("缺少集成战略主题内容 {theme}")))?;
     let items = event["content"]["initModeRelic"]["items"].as_array().or_internal("开局藏品列表缺失")?;
     let mut pushes = Vec::new();
-    let mut grant = |id: &str, count: i64| -> Result<(), RuleError> {
+    let mut grant = |id: &str, count: i64| -> RuleResult {
         pushes.extend(super::battle_reward::grant_reward_item(
             state, pkg, theme, &detail, player, current, &json!({"id":id,"count":count}), now,
         )?);
@@ -441,10 +432,7 @@ pub(super) fn challenge_explore_tool_items(detail: &Record<'_>, mode: &str) -> O
     let rows = detail.list("ExploreTools")?;
     let mut items = Map::new();
     let mut slot = 0usize;
-    for index in 0..rows.len() {
-        let Some(entry) = rows.table(index) else {
-            continue;
-        };
+    for entry in rows.records() {
         let Some(id) = entry.str("Key") else {
             continue;
         };
@@ -473,10 +461,7 @@ pub(super) fn pick_band_grant(
     };
     let prefix = format!("{relic_id}_");
     let mut variants: Vec<String> = Vec::new();
-    for i in 0..relics.len() {
-        let Some(entry) = relics.table(i) else {
-            continue;
-        };
+    for entry in relics.records() {
         let Some(key) = entry.str("Key") else {
             continue;
         };
@@ -628,7 +613,7 @@ fn dice_predefine_count(
         if row.i64("ModeId") != Some(want) {
             continue;
         }
-        if row.i64("ModeGrade").unwrap_or(0) != mode_grade {
+        if row.i64_or_zero("ModeGrade") != mode_grade {
             continue;
         }
         if row.str("PredefinedId").unwrap_or("") != predefined {
@@ -672,10 +657,7 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
         return 0;
     };
     let mut total = 0;
-    for i in 0..developments.len() {
-        let Some(row) = developments.table(i) else {
-            continue;
-        };
+    for row in developments.records() {
         let Some(node_id) = row.str("Key") else {
             continue;
         };
@@ -688,14 +670,11 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
         let Some(display) = value.list("BuffDisplayInfo") else {
             continue;
         };
-        for j in 0..display.len() {
-            let Some(item) = display.table(j) else {
-                continue;
-            };
+        for item in display.records() {
             if item.str("DisplayType") != Some("display_dice_point") {
                 continue;
             }
-            total += item.i64("DisplayNum").unwrap_or(0);
+            total += item.i64_or_zero("DisplayNum");
         }
     }
     total
@@ -719,10 +698,7 @@ pub(super) fn startbuff_choices(
 ) -> Value {
     let mut candidates: Vec<String> = Vec::new();
     if let Some(choices) = detail.list("Choices") {
-        for i in 0..choices.len() {
-            let Some(entry) = choices.table(i) else {
-                continue;
-            };
+        for entry in choices.records() {
             let Some(key) = entry.str("Key") else {
                 continue;
             };

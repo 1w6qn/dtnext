@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use crate::ext::{ext_get, ext_remove, ext_set};
 
@@ -53,7 +53,7 @@ pub(in crate::rlv2) fn enqueue(
     current: &Value,
     origin: &Value,
     choice: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let scene = match choice_number(choice) {
         Some((family, 1)) => format!("scene_{family}_enter"),
@@ -100,7 +100,7 @@ pub(in crate::rlv2) fn resolve(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let node = exchange_node(current).or_bad_request("当前不在失与得")?;
     let mut player = current["player"].clone();
     let pending = player["pending"]

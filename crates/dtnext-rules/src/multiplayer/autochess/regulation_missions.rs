@@ -1,23 +1,16 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
+use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     activity_missions, complete_rewardless_activity_group, ActivityClaim, MissionOutcome,
     MISSION_STATE_CLAIMED,
 };
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
 
 use super::data::{ACTIVITY_ID, is_regulation_version};
 use super::legacy::{MissionFacts, claimable_node, mission_path, update_missions};
 use super::season::state_path;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     update_missions(state, package, ACTIVITY_ID, now, None)
 }
 
@@ -29,7 +22,7 @@ pub(super) fn settle(
     pass_round: u8,
     cleared: bool,
     active_bonds: &[(&str, i64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     update_missions(
         state,
         package,
@@ -61,7 +54,7 @@ fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
     if !is_regulation_version(id)
         || package.enum_name(
             dtnext_data::enums::AUTOCHESS_PERIOD,
-            version.i64("PeriodType").unwrap_or(0),
+            version.i64_or_zero("PeriodType"),
         ) != Some("SEASON")
     {
         return None;
@@ -72,7 +65,7 @@ fn open_season(package: &Package, now: i64) -> Option<Record<'_>> {
         .dict_record("Value", id)
 }
 
-fn add_count(previous: i64, amount: i64) -> Result<i64, RuleError> {
+fn add_count(previous: i64, amount: i64) -> RuleResult<i64> {
     previous
         .checked_add(amount)
         .filter(|&n| previous >= 0 && amount > 0 && n <= i64::from(i32::MAX))
@@ -98,7 +91,7 @@ pub(crate) fn confirm(
     package: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let Some(season) = open_season(package, now) else {
         return Ok(out);
@@ -148,7 +141,7 @@ pub(crate) fn seed_template_base_points(
     package: &Package,
     now: i64,
     native_points: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(season) = open_season(package, now) else { return Ok(()) };
     let path = state_path(ACTIVITY_ID, &["missionPoint"]);
     let Some(mut points) = state.get(&path) else { return Ok(()) };
@@ -178,7 +171,7 @@ fn grant_tiers(
     season: Record<'_>,
     points: &mut Value,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let invalid = || RuleError::internal("卫戍协议节点奖励配置无效");
     let total = points["point"].as_i64().ok_or_else(invalid)?;
     let received = points["recv"].as_array_mut().or_internal("卫戍协议节点领取记录无效")?;

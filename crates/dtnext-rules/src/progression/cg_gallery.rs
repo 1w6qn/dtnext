@@ -1,11 +1,7 @@
 // CG 收藏通过独立接口读取，不能进入玩家全量或增量。
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
 
 pub use dtnext_rules_core::stage::STAGE_TABLE as CG_TABLE;
 pub const CG_CONTAINER: &str = "CgGalleryCgs";
@@ -27,7 +23,7 @@ pub fn add_cg_collection(
     state: &mut PlayerState,
     package: &Package,
     cg_id: &str,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let cg_id = cg_id.trim();
     RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
     RuleError::reject_if(package.record(CG_TABLE, CG_CONTAINER, cg_id).is_none(), "未知 CG")?;
@@ -39,10 +35,7 @@ pub fn add_cg_collection(
     Ok(list)
 }
 
-pub fn remove_cg_collection(
-    state: &mut PlayerState,
-    cg_id: &str,
-) -> Result<Vec<String>, RuleError> {
+pub fn remove_cg_collection(state: &mut PlayerState, cg_id: &str) -> RuleResult<Vec<String>> {
     let cg_id = cg_id.trim();
     RuleError::reject_if(cg_id.is_empty(), "缺少 CG id")?;
     let mut list = cg_collection(state);

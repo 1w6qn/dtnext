@@ -2,13 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
-
-use dtnext_data::{Package, Record};
-use dtnext_state::{ObjectStamp, PlayerState};
-use serde_json::{json, Map, Value};
-
-use dtnext_rules_core::reward::{merge_item, RewardBundle};
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
+use dtnext_state::ObjectStamp;
+use dtnext_rules_core::reward::merge_item;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER,
 };
@@ -55,7 +51,7 @@ pub(crate) struct MissionRules {
     pub external_progress: fn(&Package, &MissionDef) -> bool,
     pub grant: fn(
         &mut PlayerState, &Package, i64, &[RewardBundle], &mut MissionOutcome, &str,
-    ) -> Result<(), RuleError>,
+    ) -> RuleResult,
 }
 
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
@@ -80,7 +76,7 @@ fn complete_rewardless_group(
     state: &mut PlayerState,
     pkg: &Package,
     group_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(group) = load_group(pkg, group_id) else {
         return Ok(false);
     };
@@ -133,7 +129,7 @@ fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
 }
 
 /// 导入旧档可能已有全部领取状态，却缺少无奖励组完成标记。只补标记，不补发奖励。
-fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     let mut touched = 0;
     for group in &group_refresh_index(pkg).rewardless {
         let path = ["mission", "missionGroups", &group.id];
@@ -147,15 +143,11 @@ fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> Result<usi
     Ok(touched)
 }
 
-fn refresh_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    meta: &MissionDef,
-) -> Result<bool, RuleError> {
+fn refresh_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<bool> {
     ProgressUpdate::reconcile(state, pkg, meta, evaluate_value)
 }
 
-fn seed_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Result<usize, RuleError> {
+fn seed_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<usize> {
     let active = conditions_met(state, pkg, meta);
     let status = if active { MISSION_STATE_ACTIVE } else { MISSION_STATE_LOCKED };
     let created = set_node(state, meta, status, target_of(meta), 0)?;
@@ -165,7 +157,7 @@ fn seed_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Re
     Ok(usize::from(created))
 }
 
-fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<usize, RuleError> {
+fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> RuleResult<usize> {
     // 已完成组的任务可能已在历史清理/导入时移除；完成标记阻止重新生成可领奖节点。
     if state.get_i64(&["mission", "missionGroups", group]) == Some(1) {
         return Ok(0);
@@ -199,7 +191,7 @@ fn seed_following_guide_groups(
     state: &mut PlayerState,
     pkg: &Package,
     completed_group: &str,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = 0;
     let index = group_refresh_index(pkg);
     let Some(groups) = index.guide_following.get(completed_group) else { return Ok(0) };
@@ -221,7 +213,7 @@ fn seed_following_guide_groups(
     Ok(touched)
 }
 
-pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     let mut touched = 0;
     let existing: HashSet<_> = state
         .object_keys(&["mission", "missions", "SUB"])
@@ -257,10 +249,10 @@ fn reset_rewards_ladder(
     pkg: &Package,
     is_weekly: bool,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let period = RewardPeriod::current(pkg, now, is_weekly);
     let mut changed = false;
-    if state.get_i64(&period.balance()).unwrap_or(0) != 0 {
+    if state.get_i64_or_zero(&period.balance()) != 0 {
         state.set_i64(&period.balance(), 0)?;
         changed = true;
     }
@@ -299,7 +291,7 @@ fn reseed_group_bucket(
     pkg: &Package,
     bucket: &str,
     mission_ids: &[String],
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let index = mission_index(pkg);
     let mut rebuilt = Map::new();
     let mut groups = std::collections::BTreeSet::new();
@@ -321,7 +313,7 @@ fn reseed_group_bucket(
     Ok(usize::from(changed))
 }
 
-fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+fn reseed_daily(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let group = daily_mission_group(pkg, now);
     if group.is_empty() {
         // 数据缺当期周期：不动存档，避免把日常任务整桶清空。
@@ -337,7 +329,7 @@ fn weekly_open(pkg: &Package, meta: &MissionDef, now: i64) -> bool {
         || group_refresh_index(pkg).weekly.get(&meta.mission_group).is_some_and(|group| group.is_open(now))
 }
 
-fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+fn reseed_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let index = mission_index(pkg);
     if index.weekly.is_empty() {
         return Ok(0);
@@ -383,7 +375,7 @@ pub fn mission_period_due(state: &mut PlayerState, pkg: &Package, now: i64) -> b
         || !weekly_changes(state, pkg, now).is_empty()
 }
 
-fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let mut touched = 0;
     for (id, open) in weekly_changes(state, pkg, now) {
         let path = state_path(WEEKLY_MISSION_TYPE, &id);
@@ -399,11 +391,7 @@ fn update_weekly_windows(state: &mut PlayerState, pkg: &Package, now: i64) -> Re
 }
 
 // 业务操作前只刷新周期，不能改变在线时间或战斗会话密钥。
-pub fn refresh_mission_period(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<usize, RuleError> {
+pub fn refresh_mission_period(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let Some(reset) = begin_period_reset(state, now)? else {
         return update_weekly_windows(state, pkg, now);
     };
@@ -433,11 +421,11 @@ pub fn refresh_mission_period(
 // 官服 lastRefreshTs 可早于 lastOnlineTs 和 pushFlags.status，后两者只在新会话更新。
 fn reset_periodic(
     state: &mut PlayerState, pkg: &Package, now: i64, owned_so: &HashSet<String>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = refresh_mission_period(state, pkg, now)?;
     touched += seed_special_operator_weekly(state, pkg, now, false, owned_so)?;
     touched += seed_special_operator(state, pkg, owned_so)?;
-    let last_online = state.get_i64(&LAST_ONLINE_PATH).unwrap_or(0);
+    let last_online = state.get_i64_or_zero(&LAST_ONLINE_PATH);
     if last_online <= 0 || now.saturating_sub(last_online) >= SESSION_GAP_SECONDS {
         state.set_i64(&LAST_ONLINE_PATH, now)?;
         state.set_i64(&PUSH_FLAGS_STATUS_PATH, now)?;
@@ -446,7 +434,7 @@ fn reset_periodic(
     Ok(touched)
 }
 
-fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+fn repair_progress(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);
     };
@@ -521,7 +509,7 @@ fn refresh_active(
     index: &MissionIndex,
     mut checked: Option<&mut CheckedMissions>,
     rules: &MissionRules,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);
     };
@@ -545,7 +533,7 @@ fn refresh_active(
 }
 
 // 只为无历史的新号补唯一且生效的 MAIN 根组，多根时无法推断入口。
-fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     if state.object_len(&["mission", "missions", "MAIN"]).unwrap_or(0) > 0 {
         return Ok(0);
     }
@@ -580,7 +568,7 @@ pub(crate) fn refresh_progress(
     state: &mut PlayerState, pkg: &Package, now: i64, owned: &HashSet<String>,
     checked: &mut Option<Arc<CheckedMissions>>,
     rules: &MissionRules,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = reset_periodic(state, pkg, now, owned)?;
     let index = mission_index(pkg);
     if let Some(last) = checked.as_ref().filter(|last| last.matches(state, &index)) {
@@ -619,7 +607,7 @@ fn unlock_ready_missions(
     state: &mut PlayerState,
     pkg: &Package,
     rules: &MissionRules,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = 0;
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);

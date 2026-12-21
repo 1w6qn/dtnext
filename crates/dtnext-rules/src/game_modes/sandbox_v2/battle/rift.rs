@@ -1,10 +1,8 @@
 mod generation;
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{bail, ensure, Context as _, Result};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{append_once, economy, field, flag, list, num, raid, strings, world, Action, Context};
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
@@ -14,10 +12,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
                 return Ok(json!({}));
             }
             if ctx.save["riftInfo"]["reservation"].is_null() {
-                let next_fixed = ctx.data["fixedRiftData"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
+                let next_fixed = ctx.data["fixedRiftData"].object_entries()
                     .map(|(id, _)| id.as_str())
                     .find(|id| {
                         !strings(&ctx.save["riftInfo"]["fixFinish"]).any(|done| done == *id)
@@ -47,10 +42,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
 }
 
 fn ordered_keys(value: &Value) -> Vec<&str> {
-    let mut keys: Vec<_> = value
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut keys: Vec<_> = value.object_entries()
         .map(|(id, _)| id.as_str())
         .collect();
     keys.sort_unstable();
@@ -246,7 +238,7 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<()> {
             _ => 1,
         }
     };
-    let sub = match reservation["subTarget"].as_str().unwrap_or_default() {
+    let sub = match reservation["subTarget"].str_or_empty() {
         "sandbox_1_subquest_03" => 50,
         "sandbox_1_subquest_05" => 4,
         "sandbox_1_subquest_07" => 30,
@@ -285,10 +277,7 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<()> {
 }
 
 fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
-    dungeon["map"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    dungeon["map"]["node"].object_entries()
         .filter(|(_, node)| num(&node["state"]) > 0)
         .map(|(id, _)| id.clone())
         .collect()
@@ -296,7 +285,7 @@ fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
 
 pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>) {
     let reservation = &ctx.save["riftInfo"]["reservation"];
-    let team = reservation["team"].as_str().unwrap_or_default();
+    let team = reservation["team"].str_or_empty();
     let level = num(&ctx.save["riftInfo"]["teamLv"]).clamp(1, 6);
     let pressure = difficulty_level(ctx);
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
@@ -354,10 +343,7 @@ pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>)
     let weather = num(&map_node["weatherLv"]);
     if let Some(zone) = map_node["zone"].as_str().filter(|_| weather > 0) {
         let climate = num(&ctx.save["rift"]["map"]["zone"][zone]["weather"]);
-        if let Some(id) = ctx.data["weatherData"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        if let Some(id) = ctx.data["weatherData"].object_entries()
             .find_map(|(id, row)| {
                 (num(&row["weatherType"]) == climate && num(&row["weatherLevel"]) == weather)
                     .then_some(id)
@@ -378,9 +364,7 @@ pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>)
 }
 
 fn difficulty_level(ctx: &Context<'_>) -> i64 {
-    let id = ctx.save["riftInfo"]["reservation"]["difficulty"]
-        .as_str()
-        .unwrap_or_default();
+    let id = ctx.save["riftInfo"]["reservation"]["difficulty"].str_or_empty();
     num(&ctx.data["riftDifficultyData"][id]["difficultyLevel"]).clamp(0, 7)
 }
 
@@ -430,8 +414,8 @@ pub(super) fn battle_progress(
     base_lost: bool,
 ) {
     let reservation = ctx.save["riftInfo"]["reservation"].clone();
-    let goal = reservation["mainTarget"].as_str().unwrap_or_default();
-    let sub = reservation["subTarget"].as_str().unwrap_or_default();
+    let goal = reservation["mainTarget"].str_or_empty();
+    let sub = reservation["subTarget"].str_or_empty();
     if base_lost {
         let game = &mut ctx.save["riftInfo"]["gameInfo"];
         game["mainFail"] = json!(true);
@@ -447,9 +431,7 @@ pub(super) fn battle_progress(
         }
     }
     let progress = if goal.starts_with("boss_hunt_") {
-        let key = ctx.data["riftMainTargetData"][goal]["questIconId"]
-            .as_str()
-            .unwrap_or_default();
+        let key = ctx.data["riftMainTargetData"][goal]["questIconId"].str_or_empty();
         let done = |suffix: &str| {
             bosses.iter().any(|id| id.ends_with(suffix))
                 || list(&ctx.save["rift"]["stage"]["node"][node]["cave"])
@@ -610,12 +592,8 @@ fn settle(ctx: &mut Context<'_>) -> Result<()> {
         economy::refresh_upgrade_progress(ctx)?;
     }
     world::record_rift(ctx, score);
-    let map = ctx.save["rift"]["game"]["mapId"]
-        .as_str()
-        .unwrap_or_default();
-    let center = ctx.data["mapData"][map]["centerNodeId"]
-        .as_str()
-        .unwrap_or_default();
+    let map = ctx.save["rift"]["game"]["mapId"].str_or_empty();
+    let center = ctx.data["mapData"][map]["centerNodeId"].str_or_empty();
     let hp = ctx.save["rift"]["stage"]["node"][center]["port"]
         .get(0)
         .and_then(|v| v["hpRatio"].as_i64())
@@ -638,18 +616,10 @@ fn close(ctx: &mut Context<'_>) -> Result<()> {
         return Ok(());
     }
     settle(ctx)?;
-    let main_map = ctx.save["main"]["game"]["mapId"]
-        .as_str()
-        .unwrap_or_default();
-    let main_port = ctx.data["mapData"][main_map]["monthModeNodeId"]
-        .as_str()
-        .unwrap_or_default();
-    let rift_map = ctx.save["rift"]["game"]["mapId"]
-        .as_str()
-        .unwrap_or_default();
-    let rift_port = ctx.data["mapData"][rift_map]["centerNodeId"]
-        .as_str()
-        .unwrap_or_default();
+    let main_map = ctx.save["main"]["game"]["mapId"].str_or_empty();
+    let main_port = ctx.data["mapData"][main_map]["monthModeNodeId"].str_or_empty();
+    let rift_map = ctx.save["rift"]["game"]["mapId"].str_or_empty();
+    let rift_port = ctx.data["mapData"][rift_map]["centerNodeId"].str_or_empty();
     if !main_port.is_empty() && !rift_port.is_empty() {
         for key in ["building", "port"] {
             let state = ctx.save["rift"]["stage"]["node"][rift_port][key].clone();

@@ -1,16 +1,11 @@
 use std::collections::{hash_map::Entry, HashMap};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use super::content::{Stage, ACTIVITY_TYPE};
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
 
 const RULES_FILE: &str = "activity-consumable-expiries";
 const DEFAULT_RULES: &[u8] =
@@ -102,7 +97,7 @@ fn instance_expiry(
     source: &str,
     reward: &RewardBundle,
     now: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let rules = package.cached_projection(|| match ActivityExpiries::compile(package) {
         Ok(rules) => rules,
         Err(error) => {
@@ -113,9 +108,7 @@ fn instance_expiry(
     let expiry = rules.expiry(source, reward).ok_or_else(|| {
         RuleError::internal(format!("活动结算道具缺少已核验的来源期限：{}", reward.id))
     })?;
-    if expiry >= 0 && expiry <= now {
-        return Err(RuleError::internal("活动结算道具期限已过"));
-    }
+    RuleError::internal_if(expiry >= 0 && expiry <= now, "活动结算道具期限已过")?;
     Ok(expiry)
 }
 
@@ -124,7 +117,7 @@ pub(super) fn grant(
     package: &Package,
     now: i64,
     stage: &Stage,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut items = Vec::new();
     for reward in &stage.rewards {
         let native_type = package

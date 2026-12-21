@@ -7,19 +7,13 @@ mod long_term;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::reset::game_day_key;
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
-
 use self::content::Activity;
 use self::daily::{BoardMission, Desk};
 
@@ -139,12 +133,7 @@ pub(crate) fn stage_available(
     }
 }
 
-fn prepare(
-    state: &mut PlayerState,
-    package: &Package,
-    activity: &Activity,
-    now: i64,
-) -> Result<(), RuleError> {
+fn prepare(state: &mut PlayerState, package: &Package, activity: &Activity, now: i64) -> RuleResult {
     let id = activity.id.as_str();
     let shop = format!("shop_{id}");
     let shop_coin = ["tshop", &shop, "coin"];
@@ -173,7 +162,7 @@ fn prepare(
             .unwrap_or_else(|| game_day_key(activity.start) - 1);
         if day > previous {
             let path = ["activity", TYPE, id, "agenda"];
-            let current = state.get_i64(&path).unwrap_or_default();
+            let current = state.get_i64_or_zero(&path);
             let earned = (day - previous).saturating_mul(activity.agenda_recover);
             let next = current.saturating_add(earned).min(activity.agenda_max);
             state.set_i64(&path, next)?;
@@ -187,7 +176,7 @@ fn prepare(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(id) = activity_id(package, now, true) else {
         return Ok(());
     };
@@ -204,7 +193,7 @@ pub fn apply(
     now: i64,
     activity_id: &str,
     action: Action,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (start, end, reward_end) = content::open_window(package, activity_id)
         .or_bad_request("未知的长夜临光活动")?;
     RuleError::reject_if(!(start..=reward_end).contains(&now), "长夜临光不在开放期")?;
@@ -280,7 +269,7 @@ pub(crate) fn on_win(
     stage_id: &str,
     stars: i64,
     daily_match: impl Fn(&[String]) -> bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(id) = playing_id(package, now) else {
         return Ok(());
     };
@@ -309,7 +298,7 @@ fn give_rewards(
     activity: &Activity,
     org_id: &str,
     rewards: &[RewardBundle],
-) -> Result<(Vec<Value>, [i64; 2]), RuleError> {
+) -> RuleResult<(Vec<Value>, [i64; 2])> {
     let org = activity
         .orgs
         .get(org_id).or_internal("长夜临光阵营配置缺失")?;
@@ -346,15 +335,10 @@ fn give_rewards(
 }
 
 pub(crate) fn agenda_spent(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&["dnExt", EXT, id, "agendaSpent"])
-        .unwrap_or_default()
+    state.get_i64_or_zero(&["dnExt", EXT, id, "agendaSpent"])
 }
 
-pub(crate) fn grant_activity_item(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_activity_item(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let id = match reward.id.as_str() {
         "act13side_token_model" => ORIGINAL,
         "act13side_token_model_rep_1" => RERUN,

@@ -1,16 +1,11 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as rank;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
 use crate::fifth_anniv::{ArchiveClaim, Outcome};
 use crate::grant::{grant_rewards, grant_rewards_with_chars};
-use crate::{RuleError, RuleOptionExt};
 
 const TOPIC: &str = "mission_archive_main_14";
 const ARCHIVE_PATH: &[&str] = &["mainline", "charVoiceRecord", TOPIC];
@@ -49,7 +44,7 @@ fn archive_state(
     package: &Package,
     now: i64,
     topic: Record<'_>,
-) -> Result<Option<Map<String, Value>>, RuleError> {
+) -> RuleResult<Option<Map<String, Value>>> {
     let cleared = rank(state, ENTRY_STAGE) >= 2;
     let mut archive = match state.get(ARCHIVE_PATH) {
         Some(Value::Object(archive)) => archive,
@@ -57,8 +52,8 @@ fn archive_state(
         None => return Ok(None),
         _ => return Err(RuleError::internal("尘封密室存档无效")),
     };
-    let entered = archive.get("confirmEnterReward").and_then(Value::as_bool) == Some(true);
-    let opened = cleared || entered || archive.get("isOpen").and_then(Value::as_bool) == Some(true);
+    let entered = archive.field_bool("confirmEnterReward") == Some(true);
+    let opened = cleared || entered || archive.field_bool("isOpen") == Some(true);
     archive.insert("isOpen".to_owned(), json!(opened));
     archive.insert("confirmEnterReward".to_owned(), json!(entered));
     let nodes = archive
@@ -85,7 +80,7 @@ fn archive_state(
     Ok(Some(archive))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if let Some(topic) = topic(package) {
         if let Some(archive) = archive_state(state, package, now, topic)? {
             state.set_value(ARCHIVE_PATH, Value::Object(archive))?;
@@ -94,7 +89,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn clip_character(node: Record<'_>) -> Result<&str, RuleError> {
+fn clip_character(node: Record<'_>) -> RuleResult<&str> {
     node.list("Clips")
         .and_then(|clips| clips.table(0))
         .and_then(|clip| clip.str("CharId")).filter(|id| !id.is_empty()).or_internal("尘封密室干员配置缺失")
@@ -106,16 +101,16 @@ pub fn handle(
     now: i64,
     topic_id: &str,
     claim: &ArchiveClaim,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     RuleError::reject_if(topic_id.is_empty(), "缺少尘封密室 topicId")?;
     RuleError::reject_if(topic_id != TOPIC, "未知的尘封密室主题")?;
     let topic = topic(package).or_bad_request("尘封密室未开放")?;
     let mut draft = state.fork();
     let mut archive = archive_state(&mut draft, package, now, topic)?
-        .filter(|archive| archive.get("isOpen").and_then(Value::as_bool) == Some(true))
+        .filter(|archive| archive.field_bool("isOpen") == Some(true))
         .or_bad_request("尘封密室尚未解锁")?;
     let definitions = topic.list("Nodes").or_internal("尘封密室节点配置缺失")?;
-    let entered = archive.get("confirmEnterReward").and_then(Value::as_bool) == Some(true);
+    let entered = archive.field_bool("confirmEnterReward") == Some(true);
     let outcome = match claim {
         ArchiveClaim::Entry if entered => Outcome::ArchiveEntered(Vec::new()),
         ArchiveClaim::Entry => {
@@ -127,8 +122,7 @@ pub fn handle(
         }
         ArchiveClaim::Node(node_id) => {
             RuleError::reject_if(node_id.is_empty(), "缺少尘封密室 nodeId")?;
-            let node = (0..definitions.len())
-                .filter_map(|index| definitions.table(index))
+            let node = definitions.records()
                 .find(|node| node.str("NodeId") == Some(node_id.as_str()))
                 .or_bad_request("未知的尘封密室节点")?;
             let status = archive

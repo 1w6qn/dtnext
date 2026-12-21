@@ -1,18 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use super::{
     CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
     json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
 };
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
 const COIN_ID: &str = "CRISIS_SHOP_COIN_V2";
@@ -89,19 +84,11 @@ fn direct_reward_type(ty: &str) -> bool {
         )
 }
 
-fn decode_reward(
-    value: &Value,
-    package: Option<&Package>,
-    out: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
-    let id = value
-        .get("id")
-        .and_then(Value::as_str)
+fn decode_reward(value: &Value, package: Option<&Package>, out: &mut Vec<RewardBundle>) -> RuleResult {
+    let id = value.field_str("id")
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(invalid_reward)?;
-    let count = value
-        .get("count")
-        .and_then(Value::as_i64)
+    let count = value.field_i64("count")
         .filter(|count| *count > 0)
         .ok_or_else(invalid_reward)?;
     let ty = match value.get("type") {
@@ -123,7 +110,7 @@ fn append_reward(
     package: Option<&Package>,
     depth: usize,
     out: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if depth > 8 || out.len() >= 4096 {
         return Err(invalid_reward());
     }
@@ -158,9 +145,7 @@ fn append_reward(
         }
         return Ok(());
     }
-    if reward.item_type == "CHAR" {
-        return Err(RuleError::internal("危机合约 V2 暂不支持干员奖励"));
-    }
+    RuleError::internal_if(reward.item_type == "CHAR", "危机合约 V2 暂不支持干员奖励")?;
     if !direct_reward_type(&reward.item_type)
         || ((reward.item_type == COIN_TYPE) != (reward.id == COIN_ID))
     {
@@ -175,13 +160,11 @@ fn node_rewards(
     node: &Value,
     package: Option<&Package>,
     limited_open: bool,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::new();
     match kind {
         MissionKind::Challenge => {
-            let list = node
-                .get("rewardList")
-                .and_then(Value::as_array)
+            let list = node.field_array("rewardList")
                 .ok_or_else(invalid_reward)?;
             for entry in list {
                 if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
@@ -195,9 +178,7 @@ fn node_rewards(
             }
         }
         MissionKind::RunePack => {
-            let list = node
-                .get("slotPackRewards")
-                .and_then(Value::as_array)
+            let list = node.field_array("slotPackRewards")
                 .ok_or_else(invalid_reward)?;
             for entry in list {
                 if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
@@ -216,7 +197,7 @@ fn node_rewards(
 }
 
 // 当前赛季仅模组数据整合块按永久礼包发放。未见同物品的官服实例，不能推广到其他礼包。
-fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> Result<i64, RuleError> {
+fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> RuleResult<i64> {
     let package = package.ok_or_else(invalid_reward)?;
     let item_type = package
         .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
@@ -243,10 +224,7 @@ fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> Result
 }
 
 /// 校验合并后的数量与加法，避免通用发奖管道的 saturating_add 静默截断奖励。
-fn check_reward_capacity(
-    state: &mut PlayerState,
-    rewards: &[RewardBundle],
-) -> Result<(), RuleError> {
+fn check_reward_capacity(state: &mut PlayerState, rewards: &[RewardBundle]) -> RuleResult {
     let mut totals: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut balances: BTreeMap<Vec<String>, i64> = BTreeMap::new();
     for reward in rewards {
@@ -278,10 +256,8 @@ fn check_reward_capacity(
     }
     for (path, count) in balances {
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
-        let current = state.get_i64(&path).unwrap_or(0);
-        if current.checked_add(count).is_none() {
-            return Err(RuleError::internal("危机合约 V2 奖励库存溢出"));
-        }
+        let current = state.get_i64_or_zero(&path);
+        RuleError::internal_if(current.checked_add(count).is_none(), "危机合约 V2 奖励库存溢出")?;
     }
     Ok(())
 }
@@ -293,7 +269,7 @@ pub fn v2_confirm_missions(
     now: i64,
     map_id: Option<&str>,
     missions: &Value,
-) -> Result<CrisisEmptyOutcome, RuleError> {
+) -> RuleResult<CrisisEmptyOutcome> {
     v2_check_entry(state)?;
     let mut outcome = CrisisEmptyOutcome::default();
     let map_id = map_id.unwrap_or("").trim();
@@ -370,7 +346,7 @@ pub fn v2_confirm_missions(
             continue;
         };
         let ready = if kind == MissionKind::Treasure {
-            entry.get("state").and_then(Value::as_i64) == Some(CRISIS_V2_STATE_READY)
+            entry.field_i64("state") == Some(CRISIS_V2_STATE_READY)
         } else {
             entry.as_i64() == Some(CRISIS_V2_STATE_READY)
         };

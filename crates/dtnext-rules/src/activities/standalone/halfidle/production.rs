@@ -1,11 +1,8 @@
 use std::collections::BTreeMap;
-
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-
 use super::{rows, strings, Content, Progress, EXT};
 use crate::ext::{ext_get, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 const SECONDS_PER_HOUR: i64 = 3600;
 
@@ -33,7 +30,7 @@ pub(super) fn accrue(
     content: &Content<'_>,
     production: &mut Production,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let tick = content
         .constants
         .i64("ProduceCd").filter(|tick| *tick > 0).or_internal("次生预案生产周期缺失")?;

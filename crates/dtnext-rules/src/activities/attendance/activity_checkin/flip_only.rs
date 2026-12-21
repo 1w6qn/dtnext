@@ -1,19 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::{item_type_name, pack_rewards};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-
 use crate::grant::grant_activity_rewards;
 use super::{
     activity_window, checkin_window, game_day_key, json_reward,
     require_dyn_act_config, require_type, response_field,
 };
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{random::next_u64, RuleError, RuleOptionExt};
+use crate::random::next_u64;
 
 const FAMILY: &str = "FLIP_ONLY";
 const GRILL: &str = "furni_act36d0_grill_01";
@@ -60,7 +55,7 @@ struct Card {
     prize_id: String,
 }
 
-fn prizes(id: &str, config: &Value) -> Result<&'static [(&'static str, i64)], RuleError> {
+fn prizes(id: &str, config: &Value) -> RuleResult<&'static [(&'static str, i64)]> {
     let grid = config["gridAmount"].as_u64().filter(|size| *size > 0);
     let ignored: Option<BTreeSet<_>> = config["ignorePos"]
         .as_array()
@@ -68,9 +63,7 @@ fn prizes(id: &str, config: &Value) -> Result<&'static [(&'static str, i64)], Ru
     let Some((grid, ignored)) = grid.zip(ignored) else {
         return Err(RuleError::internal("翻牌活动缺少牌位配置"));
     };
-    if ignored.iter().any(|pos| !(1..=grid).contains(pos)) {
-        return Err(RuleError::internal("翻牌活动的隐藏牌位无效"));
-    }
+    RuleError::internal_if(ignored.iter().any(|pos| !(1..=grid).contains(pos)), "翻牌活动的隐藏牌位无效")?;
     match id {
         "act1flip" if grid - ignored.len() as u64 == ACT1_PRIZES.len() as u64 => Ok(&ACT1_PRIZES),
         _ => Err(RuleError::internal(format!(
@@ -83,13 +76,7 @@ fn miss_day_path(id: &str) -> [&str; 3] {
     ["flipOnly", id, "missDay"]
 }
 
-fn board(
-    state: &mut PlayerState,
-    id: &str,
-    now: i64,
-    active: bool,
-    size: usize,
-) -> Result<Board, RuleError> {
+fn board(state: &mut PlayerState, id: &str, now: i64, active: bool, size: usize) -> RuleResult<Board> {
     let mut board: Board = state
         .get(&["activity", FAMILY, id])
         .map(serde_json::from_value)
@@ -134,7 +121,7 @@ fn board(
     Ok(board)
 }
 
-fn write_board(state: &mut PlayerState, id: &str, board: Board) -> Result<(), RuleError> {
+fn write_board(state: &mut PlayerState, id: &str, board: Board) -> RuleResult {
     let value = serde_json::to_value(board)?;
     state.set_value(&["activity", FAMILY, id], value)?;
     Ok(())
@@ -146,7 +133,7 @@ pub(super) fn refresh(
     id: &str,
     now: i64,
     active: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let config = require_dyn_act_config(package, id)?;
     let pool = prizes(id, &config)?;
     let board = board(state, id, now, active, pool.len())?;
@@ -160,7 +147,7 @@ pub(super) fn raffle(
     id: &str,
     position: Option<i64>,
     mut seed: u64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, FAMILY)?;
     let (_, end) = checkin_window(package, id, now)?;
     RuleError::reject_if(now > end, "当前不在可翻牌时间内")?;
@@ -258,7 +245,7 @@ pub(super) fn grand(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, FAMILY)?;
     activity_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
@@ -275,9 +262,7 @@ pub(super) fn grand(
     let reward = json_reward(package, &config["grandRewards"])?;
     let rewards = if reward.item_type == "ITEM_PACK" {
         let contents = pack_rewards(package, &reward.id, reward.count);
-        if contents.is_empty() {
-            return Err(RuleError::internal("翻牌大奖礼包配置无效"));
-        }
+        RuleError::internal_if(contents.is_empty(), "翻牌大奖礼包配置无效")?;
         contents
             .into_iter()
             .map(|item| RewardBundle::new(&item.id, item.count, &item.ty))

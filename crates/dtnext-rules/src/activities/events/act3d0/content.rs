@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 
 pub(super) use crate::activities::shared::tables::dictionary as dict;
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use crate::RuleError;
-
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use super::{ORIGINAL, RERUN, TYPE};
 
 pub(super) struct Schedule {
@@ -37,7 +35,7 @@ pub(super) fn milestones(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
 }
 
 pub(super) fn milestone_item<'a>(row: Record<'a>, faction: &str) -> Option<Record<'a>> {
-    match row.i64("MileStoneType").unwrap_or(0) {
+    match row.i64_or_zero("MileStoneType") {
         0 => row.table("NormalItem"),
         1 => dict(row, "SpecialItemDict").find_map(|(key, item)| (key == faction).then_some(item)),
         _ => None,
@@ -74,14 +72,14 @@ pub(super) fn box_config<'a>(
     detail: Record<'a>,
     row: Record<'a>,
     faction: &str,
-) -> Result<BoxConfig<'a>, RuleError> {
+) -> RuleResult<BoxConfig<'a>> {
     let invalid = || RuleError::internal("火蓝之心扭蛋池内容不完整");
     let pool_id = row.str("GachaBoxId").ok_or_else(invalid)?;
     let price = row
         .i64("TokenNumOnce")
         .filter(|&count| count > 0)
         .ok_or_else(invalid)?;
-    let infinite = match row.i64("BoxType").unwrap_or(0) {
+    let infinite = match row.i64_or_zero("BoxType") {
         0 => false,
         1 => true,
         _ => return Err(invalid()),
@@ -98,7 +96,7 @@ pub(super) fn box_config<'a>(
     let goods = pool.records()
         .map(|good| {
             let id = good.str("GoodId").ok_or_else(invalid)?;
-            let reward = match good.i64("GoodType").unwrap_or(0) {
+            let reward = match good.i64_or_zero("GoodType") {
                 0 => GoodReward::Item(
                     good.table("ItemInfo")
                         .and_then(|item| reward(package, item))
@@ -121,7 +119,7 @@ pub(super) fn box_config<'a>(
                 1
             } else {
                 // 客户端目录保留零库存奖品，FBO 省略为零的标量。
-                good.i64("TotalCount").unwrap_or(0)
+                good.i64_or_zero("TotalCount")
             };
             if count < 0 {
                 return Err(invalid());
@@ -134,11 +132,11 @@ pub(super) fn box_config<'a>(
                 reward,
             })
         })
-        .collect::<Result<_, RuleError>>()?;
+        .collect::<RuleResult<_>>()?;
     Ok(BoxConfig {
         price,
-        key: row.str("KeyGoodId").filter(|key| !key.is_empty()),
-        next: row.str("NextGachaBoxInfoId").filter(|id| !id.is_empty()),
+        key: row.nonempty_str("KeyGoodId"),
+        next: row.nonempty_str("NextGachaBoxInfoId"),
         infinite,
         goods,
     })
@@ -171,7 +169,7 @@ pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> 
 }
 
 pub(super) fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {
-    let id = row.str("Id").filter(|id| !id.is_empty())?;
+    let id = row.nonempty_str("Id")?;
     let count = row.i64("Count").filter(|&count| count > 0)?;
     let kind = package.enum_name(ITEM_TYPE_ENUM, row.i64("Type")?)?;
     Some(RewardBundle::new(id, count, kind))

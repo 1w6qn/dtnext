@@ -1,12 +1,6 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::STAGE_TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::RuleError;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-
 use super::content::{ORIGINAL, TYPE, charm, constants, random_stage_charms};
 use super::{
     EXT, active_id, archive_open, archived, grant_tutorial_charm, initialize, random_seed,
@@ -116,7 +110,7 @@ pub(crate) fn on_battle_start(
     now: i64,
     stage: &str,
     practice: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(id) = active_id(package, now).filter(|_| !practice) {
         if constants(package, id).and_then(|row| row.str("CharmRepoUnlockStageId")) == Some(stage) {
             initialize(state, package, id)?;
@@ -131,7 +125,7 @@ pub(crate) fn on_battle(
     package: &Package,
     now: i64,
     battle: &super::mission::Battle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = battle.activity_id;
     initialize(state, package, id)?;
     if battle.complete_state >= 2 && super::repo_unlocked(state, package, id) {
@@ -139,9 +133,7 @@ pub(crate) fn on_battle(
     }
     if constants(package, id).and_then(|row| row.str("FogStageId")) == Some(battle.stage_id) {
         let path = ["activity", TYPE, id, "campaignCnt"];
-        let best = state
-            .get_i64(&path)
-            .unwrap_or_default()
+        let best = state.get_i64_or_zero(&path)
             .max(battle.kills.clamp(0, 400));
         state.set_i64(&path, best)?;
     }
@@ -239,7 +231,7 @@ pub(crate) fn record_replay_charms(
     state: &mut PlayerState,
     stage: &str,
     pending: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage.starts_with("act12side_") {
         let charms = pending.get("act12Charms").filter(|value| value.is_array());
         if let Some(charms) = charms {

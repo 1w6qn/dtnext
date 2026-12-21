@@ -1,16 +1,13 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::{RuleError, char_grant, home, user_profile};
+use crate::{char_grant, home, user_profile};
 pub use crate::onboarding_phase::{mark_new, pending, started};
 
 const AMIYA: &str = "char_002_amiya";
 
 // 旧档可能已完成引导却缺少展示数据，仅补默认值。
-pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub(crate) fn recover_appearance(state: &mut PlayerState, package: &Package) -> RuleResult {
     if !started(state) {
         return Ok(());
     }
@@ -45,13 +42,13 @@ fn starter_roster(state: &mut PlayerState) -> bool {
     }
 }
 
-pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !pending(state) {
         return Ok(());
     }
     // A client that already played through a different entry must not be reset.
     let stages = state.get(&["dungeon", "stages"]).unwrap_or_default();
-    let progressed = stages.as_object().into_iter().flatten().any(|(_, stage)| {
+    let progressed = stages.object_entries().any(|(_, stage)| {
         ["state", "startTimes", "completeTimes"]
             .iter()
             .any(|key| stage[*key].as_i64().is_some_and(|value| value > 0))

@@ -1,14 +1,9 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::story_collection::legacy::{
     currency_activity, init, point_total, PARTITION,
 };
 use dtnext_rules_core::activity::story_collection::{legacy_detail as detail, LEGACY_IDS};
 use dtnext_rules_core::activity::window::ActivityPeriod;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::StandardBattleStage;
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 
@@ -22,7 +17,7 @@ fn available<'a>(
     package: &'a Package,
     now: i64,
     id: &str,
-) -> Result<Record<'a>, RuleError> {
+) -> RuleResult<Record<'a>> {
     let detail = detail(package, id).or_bad_request("未知的旧故事集活动")?;
     if !super::reward_open(package, id, now) || !super::entered(state) {
         return Err(RuleError::bad_request("旧故事集尚未解锁或领奖期已结束"));
@@ -30,7 +25,7 @@ fn available<'a>(
     Ok(detail)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if super::entered(state) {
         for id in LEGACY_IDS {
             if super::reward_open(package, id, now) && detail(package, id).is_some() {
@@ -44,7 +39,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn check_threshold(state: &mut PlayerState, id: &str, row: &Record<'_>) -> Result<(), RuleError> {
+fn check_threshold(state: &mut PlayerState, id: &str, row: &Record<'_>) -> RuleResult {
     let threshold = row
         .i64("TokenNum").filter(|threshold| *threshold > 0).or_internal("旧故事集里程碑缺少累计点数")?;
     RuleError::reject_if(point_total(state, id) < threshold, "旧故事集累计点数不足")?;
@@ -57,7 +52,7 @@ pub fn claim_reward(
     now: i64,
     id: &str,
     reward_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let activity = available(state, package, now, id)?;
     let row = activity.records("MileStoneItemList")
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集奖励")?;
@@ -108,7 +103,7 @@ pub fn unlock_story(
     now: i64,
     id: &str,
     reward_id: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let activity = available(state, package, now, id)?;
     let row = activity.records("MileStoneStoryList")
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的旧故事集剧情奖励")?;
@@ -138,13 +133,13 @@ pub fn finish_story(
     now: i64,
     id: &str,
     story_key: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity = available(state, package, now, id)?;
     let story_txt = activity.records("StoryInfoList")
         .find(|story| story.str("StoryKey") == Some(story_key))
         .and_then(|story| story.str("StoryId")).or_bad_request("未知的旧故事集剧情")?;
     let saved = ["activity", PARTITION, id, "story", story_key];
-    let status = state.get_i64(&saved).unwrap_or(0);
+    let status = state.get_i64_or_zero(&saved);
     RuleError::reject_if(status < NEW_STORY, "旧故事集剧情尚未解锁")?;
     if status == NEW_STORY {
         let log_id = story_log_id(package, id, story_txt).or_internal("旧故事集剧情缺少回顾条目")?;

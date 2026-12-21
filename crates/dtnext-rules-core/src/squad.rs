@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
-
-use crate::{RuleError, RuleOptionExt};
-use dtnext_state::{PlayerState, STANDARD_SQUAD_SLOTS};
-use serde_json::{json, Map, Value};
+use crate::prelude::*;
+use dtnext_state::STANDARD_SQUAD_SLOTS;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SquadSlot {
@@ -13,7 +11,7 @@ pub struct SquadSlot {
     pub tmpl: Option<Value>,
 }
 
-pub fn slot_skill_index(item: &Map<String, Value>) -> Result<i64, RuleError> {
+pub fn slot_skill_index(item: &Map<String, Value>) -> RuleResult<i64> {
     // 原生请求省略 skillIndex 时使用第一技能。
     match item.get("skillIndex") {
         None => Ok(0),
@@ -21,7 +19,7 @@ pub fn slot_skill_index(item: &Map<String, Value>) -> Result<i64, RuleError> {
     }
 }
 
-pub fn slot_string<'a>(item: &'a Map<String, Value>, field: &str) -> Result<Option<&'a str>, RuleError> {
+pub fn slot_string<'a>(item: &'a Map<String, Value>, field: &str) -> RuleResult<Option<&'a str>> {
     match item.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok((!text.is_empty()).then_some(text.as_str())),
@@ -33,7 +31,7 @@ pub fn slot_string<'a>(item: &'a Map<String, Value>, field: &str) -> Result<Opti
 
 /// RequestSquadSlot.Patch / PlayerSquadTmpl 仅含 skillIndex 与 currentEquip。
 /// 不把任意 JSON 写进强类型模板字典，否则后续同步会导致客户端反序列化失败。
-fn slot_templates(item: &Map<String, Value>) -> Result<Option<Value>, RuleError> {
+fn slot_templates(item: &Map<String, Value>) -> RuleResult<Option<Value>> {
     let templates = match item.get("tmpl") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Object(map)) => map,
@@ -54,10 +52,8 @@ fn slot_templates(item: &Map<String, Value>) -> Result<Option<Value>, RuleError>
 }
 
 /// null 空槽有位置语义。
-pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
-    let Some(items) = slots.as_array() else {
-        return Err(RuleError::bad_request("slots 必须是数组"));
-    };
+pub fn parse_slots(slots: &Value) -> RuleResult<Vec<Option<SquadSlot>>> {
+    let items = slots.as_array().or_bad_request("slots 必须是数组")?;
     if items.len() > STANDARD_SQUAD_SLOTS {
         return Err(RuleError::bad_request(format!("编队最多包含 {STANDARD_SQUAD_SLOTS} 个槽位")));
     }
@@ -72,9 +68,9 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
     Ok(out)
 }
 
-pub fn parse_squad_slot(item: &Value) -> Result<SquadSlot, RuleError> {
+pub fn parse_squad_slot(item: &Value) -> RuleResult<SquadSlot> {
     let item = item.as_object().or_bad_request("编队槽位必须是对象")?;
-    let char_inst_id = item.get("charInstId").and_then(Value::as_i64)
+    let char_inst_id = item.field_i64("charInstId")
         .or_bad_request("编队槽位缺少 charInstId")?;
     let skill_index = slot_skill_index(item)?;
     let current_equip = slot_string(item, "currentEquip")?.map(str::to_owned);
@@ -119,12 +115,12 @@ pub fn slot_json(slot: &SquadSlot) -> Value {
 
 /// 旧档可能有重复槽位，同一实例只累计一次信赖。
 pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
-    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+    let Some(slots) = squad.field_array("slots") else {
         return Vec::new();
     };
     slots
         .iter()
-        .filter_map(|slot| slot.get("charInstId").and_then(Value::as_i64))
+        .filter_map(|slot| slot.field_i64("charInstId"))
         .filter(|id| *id > 0)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -132,26 +128,24 @@ pub fn squad_inst_ids(squad: &Value) -> Vec<i64> {
 }
 
 pub fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
-    let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
+    let Some(slots) = squad.field_array("slots") else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for slot in slots {
-        let Some(inst) = slot.get("charInstId").and_then(Value::as_i64) else {
+        let Some(inst) = slot.field_i64("charInstId") else {
             continue;
         };
         let key = inst.to_string();
         let Some(entry) = state.get(&["troop", "chars", key.as_str()]) else {
             continue;
         };
-        let Some(char_id) = entry.get("charId").and_then(Value::as_str) else {
+        let Some(char_id) = entry.field_str("charId") else {
             continue;
         };
-        let phase = entry
-            .get("evolvePhase")
-            .and_then(Value::as_i64)
+        let phase = entry.field_i64("evolvePhase")
             .unwrap_or(0);
-        let level = entry.get("level").and_then(Value::as_i64).unwrap_or(0);
+        let level = entry.field_i64("level").unwrap_or(0);
         out.push((char_id.to_string(), phase, level));
     }
     out

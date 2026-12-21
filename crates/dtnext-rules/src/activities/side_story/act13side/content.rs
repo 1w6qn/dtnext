@@ -1,11 +1,7 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
 use super::{ORIGINAL, RERUN, TYPE};
-use crate::{RuleError, RuleOptionExt};
 
 const DETAIL: &str = "TypeAct13SideData";
 
@@ -82,7 +78,7 @@ pub(super) fn open_window(package: &Package, id: &str) -> Option<(i64, i64, i64)
     crate::activities::shared::window::validated_times(row)
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let (start, end, _) =
         open_window(package, id).or_bad_request("未知的长夜临光活动")?;
     let root = package
@@ -103,10 +99,10 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
         .map(|row| {
             Ok((
                 string(row, "StageId")?,
-                row.i64("UnlockRank").unwrap_or_default(),
+                row.i64_or_zero("UnlockRank"),
             ))
         })
-        .collect::<Result<_, RuleError>>()?;
+        .collect::<RuleResult<_>>()?;
 
     let mut orgs = BTreeMap::new();
     let mut long_groups = BTreeMap::new();
@@ -126,11 +122,11 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let principal_descriptions = records(detail, "PrincipalDataMap")?
         .into_iter()
         .map(|(key, row)| Ok((key.to_owned(), strings(row, "PrincipalDescList")?.len())))
-        .collect::<Result<_, RuleError>>()?;
+        .collect::<RuleResult<_>>()?;
     let daily = rows(detail, "DailyMissionDataList")?
         .into_iter()
         .map(|row| Ok((string(row, "Id")?, daily(package, row)?)))
-        .collect::<Result<_, RuleError>>()?;
+        .collect::<RuleResult<_>>()?;
     let material_groups = records(detail, "DailyRewardGroupDataMap")?
         .into_iter()
         .map(|(key, row)| (key.to_owned(), rewards(package, row, "Rewards")))
@@ -159,12 +155,12 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     })
 }
 
-fn org(package: &Package, row: Record<'_>, start: i64) -> Result<Org, RuleError> {
+fn org(package: &Package, row: Record<'_>, start: i64) -> RuleResult<Org> {
     let ranks = rows(row, "PrestigeList")?
         .into_iter()
         .map(|entry| Rank {
-            rank: entry.i64("Rank").unwrap_or_default(),
-            threshold: entry.i64("Threshold").unwrap_or_default(),
+            rank: entry.i64_or_zero("Rank"),
+            threshold: entry.i64_or_zero("Threshold"),
             reward: entry
                 .table("Reward")
                 .map(|reward| RewardBundle::from_record(package, reward)),
@@ -177,7 +173,7 @@ fn org(package: &Package, row: Record<'_>, start: i64) -> Result<Org, RuleError>
             let reward = RewardBundle::from_record(package, table(entry, "Value")?);
             Ok((count, reward))
         })
-        .collect::<Result<_, RuleError>>()?;
+        .collect::<RuleResult<_>>()?;
     // 两个初始阵营的 OpenTime 为无符号最大值，内容包读取后为 -1。
     let open_time = row.i64("OpenTime").filter(|&ts| ts > 0).unwrap_or(start);
     Ok(Org {
@@ -189,7 +185,7 @@ fn org(package: &Package, row: Record<'_>, start: i64) -> Result<Org, RuleError>
     })
 }
 
-fn daily(package: &Package, row: Record<'_>) -> Result<Daily, RuleError> {
+fn daily(package: &Package, row: Record<'_>) -> RuleResult<Daily> {
     Ok(Daily {
         stage_id: string(row, "JumpStageId")?,
         params: strings(row, "Param")?,
@@ -206,7 +202,7 @@ fn long_missions(
     id: &str,
     sections: &BTreeMap<String, Vec<String>>,
     section_orgs: &BTreeMap<String, &str>,
-) -> Result<BTreeMap<String, LongMission>, RuleError> {
+) -> RuleResult<BTreeMap<String, LongMission>> {
     let group = package
         .record(TABLE, "MissionGroup", id)
         .ok_or_else(|| missing("MissionGroup"))?;
@@ -243,7 +239,7 @@ fn long_missions(
     Ok(missions)
 }
 
-fn long_requirement(row: Record<'_>) -> Result<LongRequirement, RuleError> {
+fn long_requirement(row: Record<'_>) -> RuleResult<LongRequirement> {
     let template = string(row, "Template")?;
     let params = strings(row, "Param")?;
     let number = |param: &String| {
@@ -279,31 +275,29 @@ fn long_requirement(row: Record<'_>) -> Result<LongRequirement, RuleError> {
     }
 }
 
-fn table<'a>(row: Record<'a>, field: &str) -> Result<Record<'a>, RuleError> {
+fn table<'a>(row: Record<'a>, field: &str) -> RuleResult<Record<'a>> {
     row.table(field).ok_or_else(|| missing(field))
 }
 
-fn rows<'a>(row: Record<'a>, field: &str) -> Result<Vec<Record<'a>>, RuleError> {
+fn rows<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<Record<'a>>> {
     let list = row.list(field).ok_or_else(|| missing(field))?;
     (0..list.len())
         .map(|index| list.table(index).ok_or_else(|| missing(field)))
         .collect()
 }
 
-fn records<'a>(row: Record<'a>, field: &str) -> Result<Vec<(&'a str, Record<'a>)>, RuleError> {
+fn records<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<(&'a str, Record<'a>)>> {
     rows(row, field)?
         .into_iter()
         .map(|entry| {
-            let key = entry
-                .str("Key")
-                .filter(|key| !key.is_empty())
+            let key = entry.nonempty_str("Key")
                 .ok_or_else(|| missing(field))?;
             Ok((key, table(entry, "Value")?))
         })
         .collect()
 }
 
-fn strings(row: Record<'_>, field: &str) -> Result<Vec<String>, RuleError> {
+fn strings(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
     let Some(list) = row.list(field) else {
         return Ok(Vec::new());
     };
@@ -322,13 +316,13 @@ fn rewards(package: &Package, row: Record<'_>, field: &str) -> Vec<RewardBundle>
         .unwrap_or_default()
 }
 
-fn positive(row: Record<'_>, field: &str) -> Result<i64, RuleError> {
+fn positive(row: Record<'_>, field: &str) -> RuleResult<i64> {
     row.i64(field)
         .filter(|&value| value > 0)
         .ok_or_else(|| missing(field))
 }
 
-fn string(row: Record<'_>, field: &str) -> Result<String, RuleError> {
+fn string(row: Record<'_>, field: &str) -> RuleResult<String> {
     row.str(field)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)

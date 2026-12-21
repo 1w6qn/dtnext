@@ -1,15 +1,11 @@
 use std::collections::BTreeSet;
-
 use dtnext_data::record::rows;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-
 use dtnext_rules_core::stage::{StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_read, ext_remove, ext_set};
@@ -18,7 +14,6 @@ use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 const TYPE: &str = "ACT_DP";
@@ -130,7 +125,7 @@ pub(crate) fn stage_belongs(package: &Package, stage_id: &str) -> bool {
 
 fn in_window(row: Option<Record<'_>>, now: i64) -> bool {
     row.is_none_or(|row| {
-        now >= row.i64("StartTs").unwrap_or(0)
+        now >= row.i64_or_zero("StartTs")
             && row.i64("EndTs").is_none_or(|end| end <= 0 || now <= end)
     })
 }
@@ -158,7 +153,7 @@ fn open_stage(
     .then_some(stage)
 }
 
-fn initialize(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, id: &str) -> RuleResult {
     if !state.contains(&["activity", TYPE, id]) {
         state.set_value(
             &["activity", TYPE, id],
@@ -173,7 +168,7 @@ fn unlock_stages(
     package: &Package,
     activity: &Activity<'_>,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     if (activity.start..=activity.end).contains(&now) {
         for stage in activity.stage_ids() {
@@ -188,11 +183,7 @@ fn unlock_stages(
     Ok(unlocked)
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<Vec<String>, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     if stage_rank(state, MAIN_ENTRY) >= 2 {
         for activity in activities(package).filter(|a| (a.start..=a.reward_end).contains(&now)) {
@@ -210,7 +201,7 @@ fn formation_size(
     stage_id: &str,
     squad: &Value,
     assist: Option<&str>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if package
         .record(STAGE_TABLE, "Stages", stage_id)
         .is_some_and(|row| row.bool("IsPredefined") == Some(true))
@@ -239,17 +230,12 @@ fn formation_size(
     }
     let size = chars.len();
     let minimum = config.i64("FormationLeastNum").unwrap_or(1);
-    let maximum = config.i64("FormationMostNum").unwrap_or(0);
+    let maximum = config.i64_or_zero("FormationMostNum");
     RuleError::reject_if(!(minimum..=maximum).contains(&(size as i64)), "逐影编队人数不符")?;
     Ok(size)
 }
 
-pub fn start(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    request: Start<'_>,
-) -> Result<(), RuleError> {
+pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Start<'_>) -> RuleResult {
     let stage_id = request.stage_id;
     let id = stage_activity_id(stage_id);
     let activity = activities(package)
@@ -259,7 +245,7 @@ pub fn start(
         .entry("StageAdditionDataMap", stage_id)
         .filter(|_| open_stage(state, package, &activity, stage_id, now).is_some())
         .or_bad_request("逐影关卡未解锁或尚未开放")?;
-    let assist = request.assist_friend.get("charId").and_then(Value::as_str);
+    let assist = request.assist_friend.field_str("charId");
     let formation_size = formation_size(state, package, config, stage_id, request.squad, assist)?;
     let battle = Battle {
         id: request.battle_id.to_owned(),
@@ -313,9 +299,7 @@ fn opened_clouds(request: &FinishRequest<'_>) -> (i64, Option<i64>) {
         .iter()
         .all(|trap| (3..=4).contains(&trap.open_type) && trap.open_time >= 0)
         && request
-            .one_click_activation
-            .get("isActivation")
-            .and_then(Value::as_i64)
+            .one_click_activation.field_i64("isActivation")
             != Some(1);
     (opened, last_open.filter(|_| all_opened_in_battle))
 }
@@ -344,7 +328,7 @@ fn settle_points(
     stage_id: &str,
     rank: i64,
     previous: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let Some(drop) = activity.entry("StageDropDataMap", stage_id) else {
         return Ok(0);
     };
@@ -360,7 +344,7 @@ fn settle_points(
         }
     }
     let path = ["activity", TYPE, activity.id, "milestone", "point"];
-    let current = state.get_i64(&path).unwrap_or(0).max(0);
+    let current = state.get_i64_or_zero(&path).max(0);
     let cap = activity
         .milestones()
         .filter_map(|row| row.i64("TokenNum"))
@@ -379,7 +363,7 @@ fn settle_stickers(
     battle: &Battle,
     rank: i64,
     all_opened_at: Option<i64>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut awarded = Vec::new();
     for sticker in rows(activity.detail.list("StickerList")) {
         let (Some(id), Some(params)) = (sticker.str("StickerId"), sticker.list("Param")) else {
@@ -398,7 +382,7 @@ fn settle_stickers(
         let path = ["activity", TYPE, activity.id, "stickers", id];
         if rank < need
             || threshold <= 0
-            || state.get_i64(&path).unwrap_or(0) > 0
+            || state.get_i64_or_zero(&path) > 0
             || !stages.clone().any(|stage| stage == battle.stage_id)
         {
             continue;
@@ -431,7 +415,7 @@ pub fn finish(
     package: &Package,
     now: i64,
     request: FinishRequest<'_>,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     if request.battle_data.get("isCheat").is_some_and(|flag| {
         !matches!(flag, Value::Null | Value::Bool(false))
             && flag.as_i64() != Some(0)
@@ -522,13 +506,11 @@ pub fn claim(
     now: i64,
     id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let activity = activities(package)
         .find(|a| a.id == id && (a.start..=a.reward_end).contains(&now))
         .filter(|_| stage_rank(state, MAIN_ENTRY) >= 2).or_bad_request("逐影之礼未开放")?;
-    let point = state
-        .get_i64(&["activity", TYPE, id, "milestone", "point"])
-        .unwrap_or(0);
+    let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let mut available: Vec<_> = activity
         .milestones()
         .filter_map(|row| {
@@ -539,7 +521,7 @@ pub fn claim(
                 && needed <= point
                 && now >= avail_time
                 && milestone_id.is_none_or(|id| id == key))
-            .then(|| (row.i64("OrderId").unwrap_or(0), key, row.table("Reward")))
+            .then(|| (row.i64_or_zero("OrderId"), key, row.table("Reward")))
         })
         .collect();
     RuleError::reject_if(milestone_id.is_some() && available.is_empty(), "逐影之礼奖励尚未达成")?;
@@ -557,9 +539,7 @@ pub fn claim(
         }
         let reward = reward.or_internal("逐影之礼缺少奖励配置")?;
         let bundle = RewardBundle::from_record(package, reward);
-        if bundle.id.is_empty() || bundle.count <= 0 {
-            return Err(RuleError::internal("逐影之礼奖励配置无效"));
-        }
+        RuleError::internal_if(bundle.id.is_empty() || bundle.count <= 0, "逐影之礼奖励配置无效")?;
         bundles.push(bundle);
         got.push(json!(key));
         milestones.push(key.to_owned());

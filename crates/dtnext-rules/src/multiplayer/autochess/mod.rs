@@ -25,11 +25,7 @@ pub use data::AutoChessData;
 pub use legacy::{claim_milestones, LegacyMilestoneClaim};
 pub(crate) use legacy::confirm_missions as confirm_legacy_missions;
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 pub fn execute(
     state: &mut PlayerState,
@@ -40,7 +36,7 @@ pub fn execute(
     action: &str,
     args: &Value,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let version = if data.is_legacy() && matches!(action, "syncInfo" | "report") {
         data.reward_version(now)
     } else {
@@ -83,7 +79,7 @@ fn report(
     activity: &str,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let target = args["uid"].as_str().filter(|uid| !uid.is_empty()).or_bad_request("缺少卫戍协议举报对象")?;
     let receipt = state.get(&["dnExt", "autochess", "settlements", activity])
         .filter(|receipt| receipt["roomId"].is_string()).or_bad_request("没有可举报的联合模拟")?;
@@ -108,7 +104,7 @@ fn report(
     if reports.get(scene).and_then(|row| row.get(target)).is_some() {
         return Ok(json!({}));
     }
-    let count = reports.as_object().into_iter().flatten().filter_map(|(_, row)| row.as_object())
+    let count = reports.object_entries().filter_map(|(_, row)| row.as_object())
         .flat_map(|row| row.values()).filter(|entry| entry["day"] == day).count();
     let limit = data.shared["constData"]["reportMaxNum"].as_u64().or_internal("缺少卫戍协议举报限制")?;
     RuleError::reject_if(count as u64 >= limit, "达到卫戍协议当日举报上限")?;

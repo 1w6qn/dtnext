@@ -3,86 +3,77 @@ mod commands;
 pub use commands::*;
 
 use crate::{anyhow_to_shard, persist, ShardError, ShardReply, ShardResult, ShardWorker};
-use crate::execution::{Operation, Periods};
+use dtnext_rules::grant::RewardBundle;
 use tokio::sync::oneshot;
 
-impl Operation for BuildingCommand {
-    type Output = ShardReply;
-    const PERIODS: Periods = Periods::Ordinary;
-
-    fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
-        match self {
-            Self::Sync { accept_gzip } => worker.building_sync(uid, now, accept_gzip),
-            Self::SettleManufacture { room_slot_ids, supplement } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_SETTLE_MANUFACTURE, |player, resources| {
-                    player.settle_manufacture_response(
-                        now, &room_slot_ids, supplement,
-                        resources.manufact_input_capacity, &resources.manufact_formulas,
-                    ).map_err(ShardError::from)
-                })
-            }
-            Self::ChangeManufactureSolution { room_slot_id, target_formula_id, solution_count } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
-                    player.change_manufacture_solution_response(
-                        &resources.manufact_formulas, &room_slot_id, &target_formula_id,
-                        solution_count, resources.manufact_input_capacity, now,
-                    ).map_err(ShardError::from)
-                })
-            }
-            Self::AccelerateSolution { slot_id, cost } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_ACCELERATE_SOLUTION, |player, resources| {
-                    let unit = resources.package.as_deref()
-                        .map(dtnext_rules::manufact_reduce_time_unit)
-                        .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-                    player.accelerate_solution_response(now, &slot_id, cost, &resources.manufact_formulas, unit)
-                })
-            }
-            Self::SettleRecycleRoom { room_slot_ids } => {
-                worker.commit_recycle_request(uid, now, persist::OP_SETTLE_RECYCLE_ROOM, |player, package| {
-                    player.settle_recycle_room_response(package, now, &room_slot_ids)
-                })
-            }
-            Self::BoostRecycleRoom { room_slot_id, costs } => {
-                worker.commit_recycle_request(uid, now, persist::OP_BOOST_RECYCLE_ROOM, |player, package| {
-                    player.boost_recycle_room_response(package, now, &room_slot_id, &costs)
-                })
-            }
-            Self::SettleSale { room_slot_ids } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_SETTLE_SALE, |player, resources| {
-                    player.settle_sale_response(now, &room_slot_ids, &resources.trading)
-                })
-            }
-            Self::DeliveryOrder { slot_id, order_id } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_DELIVERY_ORDER, |player, resources| {
-                    player.delivery_order_response(now, &slot_id, order_id, &resources.trading)
-                })
-            }
-            Self::DeliveryBatchOrder { slot_list } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_DELIVERY_BATCH_ORDER, |player, resources| {
-                    player.delivery_batch_order_response(now, &slot_list, &resources.trading)
-                })
-            }
-            Self::AccelerateOrder { slot_id, order_id, cost } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_ACCELERATE_ORDER, |player, resources| {
-                    player.accelerate_order_response(now, &slot_id, order_id, cost, &resources.trading)
-                })
-            }
-            Self::ChangeStrategy { slot_id, strategy } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_STRATEGY, |player, resources| {
-                    player.change_strategy_response(now, &slot_id, &strategy, &resources.trading)
-                })
-            }
-            Self::ChangeSaleSolution { slot_id, strategy, stock_limit } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_CHANGE_SALE_SOLUTION, |player, resources| {
-                    player.change_sale_solution_response(now, &slot_id, strategy.as_deref(), stock_limit, &resources.trading)
-                })
-            }
-            Self::DeleteOrder { slot_id, order_id } => {
-                worker.commit_timed_building_request(uid, now, persist::OP_DELETE_ORDER, |player, resources| {
-                    player.delete_order_response(now, &slot_id, order_id, &resources.trading)
-                })
-            }
-        }
+player_commands! {
+    BuildingCommand [Ordinary] |worker, uid, now| {
+        Sync { accept_gzip: bool } => building_sync(accept_gzip);
+        SettleManufacture { room_slot_ids: Vec<String>, supplement: i64 } =>
+            commit_timed_building_request(persist::OP_SETTLE_MANUFACTURE, |player, resources| {
+                player.settle_manufacture_response(
+                    now, &room_slot_ids, supplement,
+                    resources.manufact_input_capacity, &resources.manufact_formulas,
+                ).map_err(ShardError::from)
+            });
+        ChangeManufactureSolution {
+            room_slot_id: String,
+            target_formula_id: String,
+            solution_count: i64,
+        } =>
+            commit_timed_building_request(persist::OP_CHANGE_MANUFACTURE_SOLUTION, |player, resources| {
+                player.change_manufacture_solution_response(
+                    &resources.manufact_formulas, &room_slot_id, &target_formula_id,
+                    solution_count, resources.manufact_input_capacity, now,
+                ).map_err(ShardError::from)
+            });
+        AccelerateSolution { slot_id: String, cost: Option<i64> } =>
+            commit_timed_building_request(persist::OP_ACCELERATE_SOLUTION, |player, resources| {
+                let unit = resources.package.as_deref()
+                    .map(dtnext_rules::manufact_reduce_time_unit)
+                    .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
+                player.accelerate_solution_response(now, &slot_id, cost, &resources.manufact_formulas, unit)
+            });
+        SettleRecycleRoom { room_slot_ids: Vec<String> } =>
+            commit_recycle_request(persist::OP_SETTLE_RECYCLE_ROOM, |player, package| {
+                player.settle_recycle_room_response(package, now, &room_slot_ids)
+            });
+        BoostRecycleRoom { room_slot_id: String, costs: Vec<RewardBundle> } =>
+            commit_recycle_request(persist::OP_BOOST_RECYCLE_ROOM, |player, package| {
+                player.boost_recycle_room_response(package, now, &room_slot_id, &costs)
+            });
+        SettleSale { room_slot_ids: Vec<String> } =>
+            commit_timed_building_request(persist::OP_SETTLE_SALE, |player, resources| {
+                player.settle_sale_response(now, &room_slot_ids, &resources.trading)
+            });
+        DeliveryOrder { slot_id: String, order_id: Option<i64> } =>
+            commit_timed_building_request(persist::OP_DELIVERY_ORDER, |player, resources| {
+                player.delivery_order_response(now, &slot_id, order_id, &resources.trading)
+            });
+        DeliveryBatchOrder { slot_list: Vec<String> } =>
+            commit_timed_building_request(persist::OP_DELIVERY_BATCH_ORDER, |player, resources| {
+                player.delivery_batch_order_response(now, &slot_list, &resources.trading)
+            });
+        AccelerateOrder { slot_id: String, order_id: Option<i64>, cost: Option<i64> } =>
+            commit_timed_building_request(persist::OP_ACCELERATE_ORDER, |player, resources| {
+                player.accelerate_order_response(now, &slot_id, order_id, cost, &resources.trading)
+            });
+        ChangeStrategy { slot_id: String, strategy: String } =>
+            commit_timed_building_request(persist::OP_CHANGE_STRATEGY, |player, resources| {
+                player.change_strategy_response(now, &slot_id, &strategy, &resources.trading)
+            });
+        ChangeSaleSolution {
+            slot_id: String,
+            strategy: Option<String>,
+            stock_limit: Option<i64>,
+        } =>
+            commit_timed_building_request(persist::OP_CHANGE_SALE_SOLUTION, |player, resources| {
+                player.change_sale_solution_response(now, &slot_id, strategy.as_deref(), stock_limit, &resources.trading)
+            });
+        DeleteOrder { slot_id: String, order_id: i64 } =>
+            commit_timed_building_request(persist::OP_DELETE_ORDER, |player, resources| {
+                player.delete_order_response(now, &slot_id, order_id, &resources.trading)
+            });
     }
 
     fn deliver(
@@ -202,16 +193,10 @@ player_operation! { |uid, now|
             player.complete_upgrade_specialization_response(now, char_inst_id, target_skill, package));
 }
 
-pub struct BuildingVisitSnapshot {}
-
-impl Operation for BuildingVisitSnapshot {
-    type Output = ShardReply;
-    const PERIODS: Periods = Periods::Skip;
-
-    fn run(self, worker: &mut ShardWorker, uid: &str, _now: i64) -> ShardResult {
+player_operation! {
+    BuildingVisitSnapshot {} [Skip] |worker, uid, _now| {
         let player = worker.existing_social_player(uid)?;
         let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, uid);
-        let bytes = serde_json::to_vec(&snapshot)?;
-        Ok(ShardReply::plain(bytes))
+        ShardReply::json(&snapshot)
     }
 }

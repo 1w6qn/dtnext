@@ -1,10 +1,7 @@
 use std::collections::{HashMap, HashSet};
-
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use anyhow::Result;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 mod clock;
 pub use clock::*;
@@ -204,10 +201,10 @@ fn accrue_training_with_package(
         let Some(room) = rooms.get(&slot_id) else {
             continue;
         };
-        let Some(trainee) = room.get("trainee").and_then(Value::as_object) else {
+        let Some(trainee) = room.field_object("trainee") else {
             continue;
         };
-        if trainee.get("state").and_then(Value::as_i64) != Some(1) {
+        if trainee.field_i64("state") != Some(1) {
             crate::specialization::clear_stale_completed_training(player, &slot_id, room, ts)?;
             continue;
         }
@@ -235,17 +232,13 @@ fn accrue_training_with_package(
                 .and_then(|value| value.as_f64())
                 .unwrap_or(0.0);
         // 导入档缺少私有上限时，按技能的绝对完成时间判定。
-        let trainee_inst = trainee
-            .get("charInstId")
-            .and_then(Value::as_i64)
+        let trainee_inst = trainee.field_i64("charInstId")
             .unwrap_or(-1);
-        let target_skill = trainee
-            .get("targetSkill")
-            .and_then(Value::as_i64)
+        let target_skill = trainee.field_i64("targetSkill")
             .unwrap_or(-1);
         let complete_at = if trainee_inst > 0 && target_skill >= 0 {
             crate::specialization::read_skill(player, trainee_inst, target_skill)
-                .and_then(|skill| skill.get("completeUpgradeTime").and_then(Value::as_i64))
+                .and_then(|skill| skill.field_i64("completeUpgradeTime"))
                 .unwrap_or(-1)
         } else {
             -1
@@ -315,7 +308,7 @@ fn accrue_training_with_package(
     Ok(out)
 }
 
-pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
+pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> RuleResult<bool> {
     let elapsed_clock = building_clock(state).is_some();
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(false);
@@ -366,7 +359,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             if has_seat {
                 changed |= crate::ext::ext_remove(state, &seat_path)?;
             }
-            if state.get_i64(&sec_path).unwrap_or(0) != 0 {
+            if state.get_i64_or_zero(&sec_path) != 0 {
                 state.set_i64(&sec_path, 0)?;
                 changed = true;
             }
@@ -385,7 +378,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             continue;
         }
         let elapsed = ts.saturating_sub(last).max(0);
-        let previous_sec = state.get_i64(&sec_path).unwrap_or(0).max(0);
+        let previous_sec = state.get_i64_or_zero(&sec_path).max(0);
         let same_slot = state.get_str(&slot_path).as_deref() == Some(slot.as_str());
         let same_seat = !elapsed_clock
             || crate::ext::ext_get_i64(state, &seat_path).is_none_or(|previous| previous == *seat);
@@ -413,11 +406,7 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
     Ok(changed)
 }
 
-pub fn refresh_staffing(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-) -> Result<(), crate::RuleError> {
+pub fn refresh_staffing(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
     let now = if let Some(cursor) = building_clock(state) {
         let now = now.max(cursor);
         accrue_warmup(state, now)?;

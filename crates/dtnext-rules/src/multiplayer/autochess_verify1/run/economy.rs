@@ -1,6 +1,4 @@
-use crate::RuleOptionExt;
 use std::collections::BTreeSet;
-
 use super::*;
 use crate::autochess::chess_pool::definition;
 use dtnext_rules_core::character::record_profession;
@@ -16,7 +14,7 @@ impl Run {
         now: i64,
         action: &str,
         args: &Value,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         if action == "chooseTalent" {
             let id = text(args, "effectId");
             if self.phase != CHOOSE_TALENT || !self.choices.iter().any(|choice| choice == id) {
@@ -135,7 +133,7 @@ impl Run {
         id
     }
 
-    fn spend(&mut self, amount: i64) -> Result<(), RuleError> {
+    fn spend(&mut self, amount: i64) -> RuleResult {
         let coin = number(&self.store, "coin");
         RuleError::reject_if(amount < 0 || coin < amount, "卫戍补给资金不足")?;
         self.store["coin"] = json!(coin - amount);
@@ -156,7 +154,7 @@ impl Run {
         catalog: &Catalog,
         package: &Package,
         response: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if self.band_id == "band_kirara" {
             let counter = &self.buff["gainCoinCounter"]["band_kirara"];
             let process = number(counter, "process");
@@ -225,10 +223,7 @@ impl Run {
     }
 
     fn hand_count(&self) -> i64 {
-        let deployed = self.table["gameInfo"]["chessInstMap"]
-            .as_object()
-            .into_iter()
-            .flat_map(|rows| rows.values())
+        let deployed = self.table["gameInfo"]["chessInstMap"].object_values()
             .filter(|cell| cell["isToken"] == false)
             .map(|cell| number(cell, "instId"))
             .collect::<BTreeSet<_>>();
@@ -283,11 +278,9 @@ impl Run {
         package: &Package,
         id: &str,
         message: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let row = &catalog.activity.char_chess_data_dict[id];
-        if row.is_null() {
-            return Err(RuleError::internal("卫戍补给干员不存在"));
-        }
+        RuleError::internal_if(row.is_null(), "卫戍补给干员不存在")?;
         let mut required = number(row, "upgradeNum");
         let grade = number(&catalog.activity.char_shop_chess_datas[id], "chessLevel");
         if self.band_id == "band_doberm"
@@ -309,10 +302,7 @@ impl Run {
             return Err(RuleError::bad_request("卫戍调配干员已满"));
         }
         if upgrade {
-            let on_board: BTreeSet<_> = self.table["gameInfo"]["chessInstMap"]
-                .as_object()
-                .into_iter()
-                .flat_map(|map| map.values())
+            let on_board: BTreeSet<_> = self.table["gameInfo"]["chessInstMap"].object_values()
                 .map(|entry| number(entry, "instId"))
                 .collect();
             copies.sort_by_key(|id| (!on_board.contains(id), *id));
@@ -382,7 +372,7 @@ impl Run {
                 *self.acquired.entry(tag).or_default() += 1;
             }
         }
-        let purchased = self.buff["chessPurchase"][id].as_i64().unwrap_or(0);
+        let purchased = self.buff["chessPurchase"][id].i64_or_zero();
         self.buff["chessPurchase"][id] = json!(purchased + 1);
         Ok(())
     }
@@ -394,16 +384,14 @@ impl Run {
         lv: i64,
         tag: Option<&str>,
         message: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if self.chars().len() as i64 >= catalog.activity.const_data.max_chess_cnt
             || self.hand_count() >= catalog.activity.const_data.max_deck_cnt
         {
             return Ok(());
         }
         let eligible = self.char_candidates(catalog, 1, lv);
-        if eligible.is_empty() {
-            return Err(RuleError::internal("卫戍补给没有奖励候选"));
-        }
+        RuleError::internal_if(eligible.is_empty(), "卫戍补给没有奖励候选")?;
         let mut rng = self.rng(self.next_instance as u64 + self.refreshes + 0x2000);
         let matching = if let Some(tag) = tag {
             eligible
@@ -455,11 +443,9 @@ impl Run {
         id: &str,
         message: &mut Value,
         allow_overflow: bool,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let row = &catalog.activity.trap_chess_data_dict[id];
-        if row.is_null() {
-            return Err(RuleError::internal("卫戍补给道具不存在"));
-        }
+        RuleError::internal_if(row.is_null(), "卫戍补给道具不存在")?;
         let upgrade = text(row, "upgradeChessId");
         let limit = catalog.activity.const_data.max_deck_cnt;
         let count = self.hand_count();
@@ -530,7 +516,7 @@ impl Run {
         package: &Package,
         won: bool,
         message: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let level = number(&self.store, "lv");
         if self.band_id == "band_acast" && level >= 3 {
             self.reward_item(catalog, level, "MAGIC", message)?;
@@ -551,10 +537,7 @@ impl Run {
             return 0;
         }
         let effect = &catalog.activity.effect_buff_info_data_dict["aceffect_band_4"];
-        let Some(rule) = effect
-            .as_array()
-            .into_iter()
-            .flatten()
+        let Some(rule) = effect.array_items()
             .find(|rule| rule["key"] == "acbuff_record_killenemy")
         else {
             return 0;
@@ -577,7 +560,7 @@ impl Run {
         level: i64,
         kind: &str,
         message: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let candidates = item_candidates(catalog, level, Some(kind));
         if !candidates.is_empty() {
             let id = candidates[self
@@ -588,7 +571,7 @@ impl Run {
         Ok(())
     }
 
-    fn sell(&mut self, catalog: &Catalog, inst: i64) -> Result<(), RuleError> {
+    fn sell(&mut self, catalog: &Catalog, inst: i64) -> RuleResult {
         let chars = self.table["chars"].as_array_mut().expect("character table");
         if let Some(index) = chars.iter().position(|row| row["instId"] == inst) {
             let row = chars.remove(index);
@@ -609,7 +592,7 @@ impl Run {
         Ok(())
     }
 
-    fn wear(&mut self, catalog: &Catalog, args: &Value) -> Result<(), RuleError> {
+    fn wear(&mut self, catalog: &Catalog, args: &Value) -> RuleResult {
         let character = arg(args, "charInst")?;
         let item_id = arg(args, "equipInst")?;
         let unload = arg(args, "unloadInst")?;
@@ -655,7 +638,7 @@ impl Run {
         package: &Package,
         args: &Value,
         message: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.update_board(args.get("gameInfo"))?;
         let inst = arg(args, "instId")?;
         let items = self.table["trap"].as_array().expect("equipment table");
@@ -681,10 +664,7 @@ impl Run {
         }
         let mut activated = false;
         let effect = text(row, "effectId");
-        for rule in catalog.activity.effect_buff_info_data_dict[effect]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for rule in catalog.activity.effect_buff_info_data_dict[effect].array_items()
         {
             let bb_number = |key: &str| bb(rule, key)["value"].as_f64().unwrap_or(0.0) as i64;
             let bb_string = |key: &str| text(bb(rule, key), "valueStr");
@@ -787,7 +767,7 @@ impl Run {
         Ok(())
     }
 
-    fn target(&self, targets: &[Value]) -> Result<&Value, RuleError> {
+    fn target(&self, targets: &[Value]) -> RuleResult<&Value> {
         let [target] = targets else {
             return Err(RuleError::bad_request("请选择一名卫戍法术目标"));
         };
@@ -801,7 +781,7 @@ impl Run {
             .retain(|_, row| row["instId"] != inst);
     }
 
-    pub(super) fn update_board(&mut self, info: Option<&Value>) -> Result<(), RuleError> {
+    pub(super) fn update_board(&mut self, info: Option<&Value>) -> RuleResult {
         let Some(info) = info.filter(|info| !info.is_null()) else {
             return Ok(());
         };
@@ -824,7 +804,7 @@ impl Run {
     }
 }
 
-fn arg(args: &Value, key: &str) -> Result<i64, RuleError> {
+fn arg(args: &Value, key: &str) -> RuleResult<i64> {
     args[key].as_i64().or_bad_request("卫戍补给参数无效")
 }
 
@@ -837,10 +817,7 @@ fn notify(message: &mut Value, key: &str, event: Value) {
 }
 
 fn bb<'a>(row: &'a Value, key: &str) -> &'a Value {
-    row["blackboard"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    row["blackboard"].array_items()
         .find(|entry| entry["key"] == key)
         .unwrap_or(&Value::Null)
 }

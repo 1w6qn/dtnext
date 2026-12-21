@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::mainss;
 
@@ -35,7 +36,7 @@ pub(crate) fn refresh_mainss_permanent_missions(
     pkg: &Package,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !mainss::permanent_missions_open(state, pkg, id, now) {
         return Ok(());
     }
@@ -63,7 +64,7 @@ pub(crate) fn prepare_permanent_claim(
     activity_id: &str,
     now: i64,
     changed: &mut bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let open = mainss::permanent_missions_open(state, pkg, activity_id, now);
     let redemption = mainss::rewarding(pkg, activity_id, now) && mainss::entered(state);
     if (!open && !redemption)
@@ -86,7 +87,7 @@ pub fn refresh_mainss_missions(
     pkg: &Package,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     update_missions(state, pkg, id, now, None)
 }
 
@@ -96,7 +97,7 @@ pub(crate) fn advance_mainss_missions(
     id: &str,
     stage_id: &str,
     started_at: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     update_missions(state, pkg, id, started_at, Some(stage_id))
 }
 
@@ -106,7 +107,7 @@ fn update_missions(
     id: &str,
     counted_at: i64,
     stage_id: Option<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !mainss::playing(pkg, id, counted_at) || !mainss::entered(state) {
         return Ok(());
     }
@@ -131,7 +132,7 @@ pub(crate) fn update_mission(
     pkg: &Package,
     meta: &MissionDef,
     counted_at: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if meta.template != "CompleteAnyStage"
         || param_at(meta, 0) != "0"
         || (meta.count_end_ts >= 0 && counted_at > meta.count_end_ts)

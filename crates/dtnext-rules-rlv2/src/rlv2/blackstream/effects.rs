@@ -3,10 +3,8 @@
 use dtnext_rules_core::tables::RLV2_TABLE;
 use crate::rlv2::push;
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 
 const BATTLE_NORMAL: i64 = 1;
 const BATTLE_ELITE: i64 = 2;
@@ -123,11 +121,9 @@ pub(crate) fn generate_practopia(
         .iter()
         .filter_map(|(&id, &(x, y))| {
             let node = &nodes[id];
-            if node.get("type").and_then(Value::as_i64) != Some(eye_kind)
-                || node.get("zone_end").and_then(Value::as_bool) == Some(true)
-                || node
-                    .get("stage")
-                    .and_then(Value::as_str)
+            if node.field_i64("type") != Some(eye_kind)
+                || node.field_bool("zone_end") == Some(true)
+                || node.field_str("stage")
                     .is_none_or(str::is_empty)
             {
                 return None;

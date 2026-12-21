@@ -1,9 +1,5 @@
 use std::collections::BTreeMap;
-
-use dtnext_state::PlayerState;
-use serde_json::json;
-
-use crate::{RuleError, RuleOptionExt};
+use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GrantSource {
@@ -59,7 +55,7 @@ fn instance_ids(
     state: &mut PlayerState,
     item: &str,
     source: GrantSource,
-) -> Result<BTreeMap<i32, String>, RuleError> {
+) -> RuleResult<BTreeMap<i32, String>> {
     let path = ["consumable", item];
     let mut ids = BTreeMap::new();
     let Some(keys) = state.object_keys(&path) else {
@@ -86,11 +82,7 @@ fn instance_count(count: i64) -> Option<i32> {
     i32::try_from(count).ok().filter(|count| *count >= 0)
 }
 
-fn shop_instance_values(
-    state: &mut PlayerState,
-    item: &str,
-    key: &str,
-) -> Result<(i32, i64), RuleError> {
+fn shop_instance_values(state: &mut PlayerState, item: &str, key: &str) -> RuleResult<(i32, i64)> {
     let count = state
         .get_i64(&["consumable", item, key, "count"])
         .and_then(instance_count).or_bad_request("商店消耗品实例数量缺失或无效")?;
@@ -99,10 +91,7 @@ fn shop_instance_values(
     Ok((count, ts))
 }
 
-pub fn shop_payment_instances(
-    state: &mut PlayerState,
-    item: &str,
-) -> Result<Vec<Instance>, RuleError> {
+pub fn shop_payment_instances(state: &mut PlayerState, item: &str) -> RuleResult<Vec<Instance>> {
     instance_ids(state, item, GrantSource::Shop)?
         .into_iter()
         .map(|(id, key)| {
@@ -117,7 +106,7 @@ fn next_instance_id(
     item: &str,
     source: GrantSource,
     mut maximum: i32,
-) -> Result<i32, RuleError> {
+) -> RuleResult<i32> {
     for origin in GrantSource::ALL {
         if let Some(value) = crate::ext::ext_get(state, origin.cursor()) {
             let cursor = value
@@ -167,7 +156,7 @@ fn permanent_instances<'a>(
         })
 }
 
-pub fn debit_permanent(state: &mut PlayerState, item: &str, amount: i64) -> Result<(), RuleError> {
+pub fn debit_permanent(state: &mut PlayerState, item: &str, amount: i64) -> RuleResult {
     let mut remaining = amount;
     let mut next = state.fork();
     let mut instances: Vec<_> = permanent_instances(&mut next, item).collect();
@@ -191,7 +180,7 @@ pub fn grant(
     amount: i64,
     expiry: i64,
     source: GrantSource,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let amount = i32::try_from(amount).ok().filter(|amount| *amount > 0).or_internal("消耗品奖励数量无效")?;
     let ids = instance_ids(state, item, source)?;
     let matching = if source == GrantSource::Shop {
@@ -239,10 +228,8 @@ pub fn check_expiry(
     item_id: &str,
     inst_id: Option<&str>,
     now: i64,
-) -> Result<(), RuleError> {
-    let expiry = state
-        .get_i64(&["consumable", item_id, inst_id.unwrap_or(""), "ts"])
-        .unwrap_or(0);
+) -> RuleResult {
+    let expiry = state.get_i64_or_zero(&["consumable", item_id, inst_id.unwrap_or(""), "ts"]);
     RuleError::reject_if(expiry > 0 && expiry < now, "物品已过期")?;
     Ok(())
 }

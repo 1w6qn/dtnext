@@ -1,9 +1,7 @@
 //! 狂欢夜集市使用既有目录。首开返场商品与其他获取渠道共享持有状态。
 
 use dtnext_rules_core::character::char_object;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::act38side::{shop_currency, ORIGINAL, RERUN};
 
 pub(crate) const ERATO_PROGRESS: &str = "char_erato_progress";
@@ -33,8 +31,8 @@ fn owned_order(state: &mut PlayerState) -> i64 {
         return 1;
     };
     let potential = char_object(state, inst)
-        .filter(|char| char.get("charId").and_then(Value::as_str) == Some(ERATO))
-        .and_then(|char| char.get("potentialRank").and_then(Value::as_i64))
+        .filter(|char| char.field_str("charId") == Some(ERATO))
+        .and_then(|char| char.field_i64("potentialRank"))
         .unwrap_or(0);
     let tokens = state.inventory_count(ERATO_TOKEN);
     2 + potential.saturating_add(tokens).clamp(0, LAST_ORDER - 1)
@@ -47,12 +45,10 @@ fn recorded_order(state: &mut PlayerState, path: &[&str], id: &str) -> i64 {
     let Some(entry) = progress.get(id) else {
         return 1;
     };
-    if entry.get("count").and_then(Value::as_i64).unwrap_or(0) > 0 {
+    if entry.field_i64("count").unwrap_or(0) > 0 {
         return LAST_ORDER + 1;
     }
-    entry
-        .get("order")
-        .and_then(Value::as_i64)
+    entry.field_i64("order")
         .unwrap_or(1)
         .clamp(1, LAST_ORDER + 1)
 }
@@ -82,7 +78,7 @@ fn project_order(
     path: &[&str],
     id: &str,
     projection: &Value,
-) -> Result<bool, crate::RuleError> {
+) -> RuleResult<bool> {
     let mut progress = match state.get(path) {
         None => Map::new(),
         Some(Value::Object(progress)) => progress,
@@ -95,7 +91,7 @@ fn project_order(
     Ok(state.set_value(path, Value::Object(progress))?)
 }
 
-pub fn refresh_firework_exchange(state: &mut PlayerState) -> Result<bool, crate::RuleError> {
+pub fn refresh_firework_exchange(state: &mut PlayerState) -> RuleResult<bool> {
     let order = erato_order(state);
     if order == 1 {
         return Ok(false);

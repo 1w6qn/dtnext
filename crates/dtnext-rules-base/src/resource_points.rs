@@ -2,11 +2,7 @@
 
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::room_speed::room_slots_of;
@@ -14,16 +10,7 @@ use crate::room_speed::room_slots_of;
 pub const LOCAL_DORM_POINTS: ActivationFlag = ActivationFlag(&["building", "localDormPointsSince"]);
 const FACILITY_LEVEL_SCOPE: &[&str] = &["building", "facilityLevelScopeSince"];
 
-pub fn facility_level_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, FACILITY_LEVEL_SCOPE).is_some()
-}
-
-pub fn enable_facility_level_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !facility_level_scope_enabled(state) {
-        crate::ext::ext_set_i64(state, FACILITY_LEVEL_SCOPE, now)?;
-    }
-    Ok(())
-}
+activation_switch!(FACILITY_LEVEL_SCOPE, facility_level_scope_enabled, enable_facility_level_scope);
 
 #[derive(Debug, Clone, Copy)]
 struct DormRoom {
@@ -90,9 +77,7 @@ pub fn extra_recruit_slots_from_state(state: &mut PlayerState) -> i64 {
             == Some("HIRE")
         {
             best = best.max(
-                state
-                    .get_i64(&["building", "roomSlots", slot_id.as_str(), "level"])
-                    .unwrap_or(0)
+                state.get_i64_or_zero(&["building", "roomSlots", slot_id.as_str(), "level"])
                     .max(0),
             );
         }
@@ -265,7 +250,7 @@ pub fn resource_pool_from_active(
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
-) -> Result<HashMap<String, i64>, RuleError> {
+) -> RuleResult<HashMap<String, i64>> {
     let mut pool = HashMap::new();
     let mut rules = Vec::new();
     for_each_producer(state, slots, active, package, |_, _, buffs, points| {
@@ -378,9 +363,7 @@ pub(crate) fn production_pool_with_frozen_crew(
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         let inst = key.parse::<i64>().ok()?;
         roster.push(inst);
         for &room in &rooms {
@@ -978,7 +961,7 @@ struct ResourceConversion {
     target: String,
 }
 
-fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) -> Result<(), RuleError> {
+fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) -> RuleResult {
     let mut outgoing = BTreeMap::<String, Vec<&ResourceConversion>>::new();
     let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
     let mut indegree = BTreeMap::<String, usize>::new();
@@ -1034,9 +1017,7 @@ fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) ->
         }
     }
 
-    if visited != indegree.len() {
-        return Err(RuleError::internal("基建资源点转化关系存在循环"));
-    }
+    RuleError::internal_if(visited != indegree.len(), "基建资源点转化关系存在循环")?;
     *pool = converted;
     Ok(())
 }
@@ -1055,7 +1036,7 @@ fn active_from_state(
                 continue;
             };
             let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-            let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+            let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
             let dispersed = highest_per_slot
                 && room != "DORMITORY"
                 && read_building_ap(state, &key).unwrap_or(MAX_AP as f64) <= 0.0;
@@ -1071,7 +1052,7 @@ fn active_from_state(
 pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
-) -> Result<HashMap<String, i64>, RuleError> {
+) -> RuleResult<HashMap<String, i64>> {
     let slots = room_slots_of(state);
     let active = active_from_state(state, package, &slots);
     resource_pool_from_active(state, &slots, &active, Some(package))
@@ -1083,7 +1064,7 @@ pub fn write_from_active(
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
     for_each_producer(state, slots, active, package, |slot, room, _, points| {
         if !points.is_empty() {
@@ -1124,7 +1105,7 @@ pub fn write_from_active(
             .unwrap_or_default();
         for tag in &current {
             let have = state
-                .get_i64(&[
+                .get_i64_or_zero(&[
                     "building",
                     "rooms",
                     room_type.as_str(),
@@ -1132,8 +1113,7 @@ pub fn write_from_active(
                     "buff",
                     "point",
                     tag.as_str(),
-                ])
-                .unwrap_or(0);
+                ]);
             let want = desired.get(tag).copied().unwrap_or(0);
             if have != want {
                 state.set_i64(

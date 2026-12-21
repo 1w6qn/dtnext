@@ -1,11 +1,9 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
 use crate::activities::shared::sidestory::battle as side_battle;
@@ -13,7 +11,6 @@ use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use dtnext_rules_core::stage::StandardBattleStage;
 use crate::template_trap::{trap_count, valid_template_squad};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
 pub const TRAP_DOMAIN: &str = "template_trap_46side";
@@ -41,11 +38,7 @@ pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
         })
 }
 
-pub(crate) fn carry_archive_unlock(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn carry_archive_unlock(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let path = ["retro", "block", RETRO, "open"];
     if archive(package, now).is_none() || !entry_unlocked(state) || retro::block_open(state, RETRO) {
         return Ok(());
@@ -106,11 +99,7 @@ pub(crate) fn player_stage_open(
     )
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_open_entries(
         state,
         package,
@@ -200,7 +189,7 @@ pub(crate) fn refresh_traps(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Vec<TrapUnlock>, RuleError> {
+) -> RuleResult<Vec<TrapUnlock>> {
     let Some(config) = trap_config(state, package, now) else {
         return Ok(Vec::new());
     };
@@ -228,22 +217,20 @@ pub(crate) fn refresh_traps(
         if !cleared(state, stage) {
             continue;
         }
-        let Some(rewards) = (0..missions.len())
-            .filter_map(|index| missions.table(index))
+        let Some(rewards) = missions.records()
             .find(|row| row.str("Key") == Some(mission))
             .and_then(|row| row.table("Value"))
             .and_then(|row| row.list("Rewards"))
         else {
             continue;
         };
-        for reward in (0..rewards.len()).filter_map(|index| rewards.table(index)) {
+        for reward in rewards.records() {
             let Some((id, count)) = reward.str("Id").zip(reward.i64("Count")) else {
                 continue;
             };
             if count <= 0
                 || trap_count(&next, id) > 0
-                || !(0..traps.len())
-                    .filter_map(|index| traps.table(index))
+                || !traps.records()
                     .any(|row| row.str("Key") == Some(id))
             {
                 continue;
@@ -263,8 +250,7 @@ pub(crate) fn refresh_traps(
         .and_then(Value::as_str)
         .is_some_and(|id| trap_count(&next, id) > 0)
     {
-        if let Some(id) = (0..traps.len())
-            .filter_map(|index| traps.table(index))
+        if let Some(id) = traps.records()
             .filter_map(|row| row.str("Key"))
             .find(|id| trap_count(&next, id) > 0)
         {
@@ -282,7 +268,7 @@ pub(crate) fn record_trap_clear(
     package: &Package,
     started_at: i64,
     stage: &str,
-) -> Result<Vec<TrapUnlock>, RuleError> {
+) -> RuleResult<Vec<TrapUnlock>> {
     if TRAP_UNLOCKS
         .iter()
         .any(|(_, unlock_stage)| stage == *unlock_stage)

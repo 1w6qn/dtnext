@@ -1,14 +1,9 @@
 use dtnext_data::record::{key_values, strings};
 use std::sync::OnceLock;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::reward::RewardBundle;
 use serde::Deserialize;
-
-
 use super::Version;
-
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StageKind {
@@ -156,7 +151,7 @@ pub(super) fn seasons(package: &Package, refresh_at: Option<i64>) -> impl Iterat
                 start,
                 end,
                 reward_end,
-                medal_group: basic.str("MedalGroupId").filter(|id| !id.is_empty()),
+                medal_group: basic.nonempty_str("MedalGroupId"),
                 stages,
                 data: SeasonData::V2 { battle, constants },
             })
@@ -217,7 +212,7 @@ impl<'a> Season<'a> {
         let basic = entry(battle, "DefenseBasicDict", stage)?;
         let detail = entry(battle, "DefenseDetailDict", stage)?;
         let stage = basic.str("StageId")?;
-        let (group, ordered_stages) = match basic.str("GroupId").filter(|id| !id.is_empty()) {
+        let (group, ordered_stages) = match basic.nonempty_str("GroupId") {
             Some(id) => {
                 let group = entry(battle, "DefenseGroupDict", id)?;
                 (id, strings(group.list("OrderedStageList")).collect())
@@ -253,7 +248,7 @@ impl<'a> Season<'a> {
         match self.data {
             SeasonData::Original(data) => data.defense.len(),
             SeasonData::V2 { constants, .. } => {
-                usize::try_from(constants.i64("DefenseEquipBuffLimit").unwrap_or(0)).unwrap_or(0)
+                usize::try_from(constants.i64_or_zero("DefenseEquipBuffLimit")).unwrap_or(0)
             }
         }
     }
@@ -279,8 +274,8 @@ impl<'a> Season<'a> {
         let Some(row) = entry(battle, "StageRewardDict", stage) else {
             return (0, 0);
         };
-        let normal = row.i64("NormalRewardCnt").unwrap_or(0).max(0);
-        let complete = row.i64("CompleteRewardCnt").unwrap_or(0).max(0);
+        let normal = row.i64_or_zero("NormalRewardCnt").max(0);
+        let complete = row.i64_or_zero("CompleteRewardCnt").max(0);
         let limited = row
             .table("LimitReward")
             .filter(|limit| {
@@ -319,7 +314,7 @@ impl<'a> Season<'a> {
                 Some(Milestone {
                     id: row.str("MilestoneId")?,
                     points: row.i64("TokenNum")?,
-                    order: row.i64("OrderId").unwrap_or(0),
+                    order: row.i64_or_zero("OrderId"),
                     available: row.i64("AvailTime").unwrap_or(self.start),
                     reward: RewardBundle::from_record(package, row.table("Reward")?),
                 })

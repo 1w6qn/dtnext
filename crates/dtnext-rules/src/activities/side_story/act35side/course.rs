@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
 use super::content::{Activity, Challenge, Round};
 use super::processing::{self, Processing};
 use super::shop::Shop;
-use crate::{random::next_u64, RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
+use crate::random::next_u64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -45,7 +44,7 @@ struct Mission {
 }
 
 impl Course {
-    pub fn start(activity: &Activity, id: &str, rng: &mut u64) -> Result<Self, RuleError> {
+    pub fn start(activity: &Activity, id: &str, rng: &mut u64) -> RuleResult<Self> {
         let card = match id {
             "challenge_1" => BTreeMap::from([("card_fire_1".to_owned(), 1)]),
             "challenge_8" => activity
@@ -76,7 +75,7 @@ impl Course {
         self.state == phase as i64
     }
 
-    pub fn require(&self, phase: Phase) -> Result<(), RuleError> {
+    pub fn require(&self, phase: Phase) -> RuleResult {
         if self.in_phase(phase) {
             Ok(())
         } else {
@@ -89,7 +88,7 @@ impl Course {
         activity: &Activity,
         challenge: &Challenge,
         cards: &[String],
-    ) -> Result<(Processing, bool), RuleError> {
+    ) -> RuleResult<(Processing, bool)> {
         self.require(Phase::Process)?;
         let round = round_data(activity, challenge, self.round)?;
         let output = processing::process(
@@ -124,7 +123,7 @@ impl Course {
         activity: &Activity,
         challenge: &Challenge,
         rng: &mut u64,
-    ) -> Result<Vec<String>, RuleError> {
+    ) -> RuleResult<Vec<String>> {
         self.require(Phase::Next)?;
         let next = self
             .round
@@ -164,11 +163,7 @@ impl Course {
         Ok(removed)
     }
 
-    pub fn passed_rounds(
-        &self,
-        activity: &Activity,
-        challenge: &Challenge,
-    ) -> Result<i64, RuleError> {
+    pub fn passed_rounds(&self, activity: &Activity, challenge: &Challenge) -> RuleResult<i64> {
         let round = round_data(activity, challenge, self.round)?;
         let processed = self.in_phase(Phase::Next) || self.in_phase(Phase::Settle);
         Ok(if processed && self.score >= round.target {
@@ -199,11 +194,7 @@ impl Course {
     }
 }
 
-fn round_data<'a>(
-    activity: &'a Activity,
-    challenge: &Challenge,
-    number: i64,
-) -> Result<&'a Round, RuleError> {
+fn round_data<'a>(activity: &'a Activity, challenge: &Challenge, number: i64) -> RuleResult<&'a Round> {
     usize::try_from(number)
         .ok()
         .and_then(|number| number.checked_sub(1))

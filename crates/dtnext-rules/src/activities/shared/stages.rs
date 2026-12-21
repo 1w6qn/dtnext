@@ -1,11 +1,9 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::stage::{
     self, StandardBattleStage, STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_state::PlayerState;
-
 use super::sidestory::SideStory;
 use crate::act20side;
 use crate::act27side::event as volcano;
@@ -290,8 +288,8 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
         return false;
     };
-    let start = record.i64("StartTs").unwrap_or(0);
-    let end = record.i64("EndTs").unwrap_or(0);
+    let start = record.i64_or_zero("StartTs");
+    let end = record.i64_or_zero("EndTs");
     if start <= 0 || now >= start {
         return false;
     }

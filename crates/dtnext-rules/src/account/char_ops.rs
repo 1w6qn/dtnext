@@ -1,4 +1,4 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, SKINS_CONTAINER,
     SKIN_TABLE,
@@ -9,10 +9,6 @@ use dtnext_rules_core::character::{
     set_char_value, set_profile_value, GAME_DATA_CLASS, GAME_DATA_TABLE,
 };
 use dtnext_rules_core::tables::{FULL_POTENTIAL_CONTAINER, ITEM_CLASS, ITEM_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
-use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::{character::CharCostItem, reward::ITEM_TYPE_ENUM};
 pub use dtnext_rules_core::item::FULL_POTENTIAL_TYPE as FULL_POTENTIAL_VOUCHER;
@@ -97,7 +93,7 @@ pub fn set_default_skill(
     state: &mut PlayerState,
     char_inst_id: i64,
     default_skill_index: i64,
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -105,8 +101,7 @@ pub fn set_default_skill(
         return Ok(CharOutcome::empty(char_inst_id));
     };
     if default_skill_index != -1
-        && profile.get("skills")
-            .and_then(Value::as_array)
+        && profile.field_array("skills")
             .and_then(|skills| skills.get(default_skill_index as usize))
             .and_then(|skill| skill.get("unlock"))
             .and_then(Value::as_i64) != Some(1)
@@ -134,10 +129,8 @@ pub fn upgrade_skill(
     now: i64,
     char_inst_id: i64,
     target_level: i64,
-) -> Result<CharOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取技能升级配置"));
-    };
+) -> RuleResult<CharOutcome> {
+    let package = package.or_internal("内容包缺失，无法读取技能升级配置")?;
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -178,10 +171,8 @@ pub fn change_char_skin(
     package: Option<&Package>,
     char_inst_id: i64,
     skin_id: &str,
-) -> Result<CharOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验皮肤表"));
-    };
+) -> RuleResult<CharOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验皮肤表")?;
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -194,14 +185,14 @@ pub fn change_char_skin(
     let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let skin_template = skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(&char_id);
+    let skin_template = skin.nonempty_str("TmplId").unwrap_or(&char_id);
     if skin.str("CharId") != Some(char_id.as_str()) || skin_template != target_id {
         return Ok(CharOutcome::empty(char_inst_id));
     }
     let built_in = built_in_skin_allowed(
         package, &char_id, target_id, char_i64(&char, "evolvePhase").unwrap_or(0), skin_id,
     );
-    let owned = state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) > 0;
+    let owned = state.get_i64_or_zero(&["skin", "characterSkins", skin_id]) > 0;
     if !built_in && !owned {
         return Ok(CharOutcome::empty(char_inst_id));
     }
@@ -244,7 +235,7 @@ pub fn change_char_template(
     package: Option<&Package>,
     char_inst_id: i64,
     template_id: &str,
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -252,7 +243,7 @@ pub fn change_char_template(
         return Ok(CharOutcome::empty(char_inst_id));
     };
     let target = if template_id.is_empty() { char_id.as_str() } else { template_id };
-    let current = char.get("currentTmpl").and_then(Value::as_str)
+    let current = char.field_str("currentTmpl")
         .filter(|id| !id.is_empty()).unwrap_or(&char_id);
     if target != current {
         let training = state.get(&["building", "rooms", "TRAINING"]);
@@ -265,9 +256,7 @@ pub fn change_char_template(
         });
         RuleError::reject_if(pending, "专精训练中或待领取时不能切换职业")?;
     }
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验异格模板表"));
-    };
+    let package = package.or_internal("内容包缺失，无法校验异格模板表")?;
     let Some(patch) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id) else {
         if target == char_id {
             let changed = set_char_value(state, char_inst_id, "currentTmpl", Value::Null)?;
@@ -296,9 +285,7 @@ pub fn change_char_template(
     };
     for id in [char_id.as_str(), target] {
         if let Some(existing) = tmpls.get(id) {
-            if !existing.is_object() {
-                return Err(RuleError::internal("干员职业模板节点损坏"));
-            }
+            RuleError::internal_if(!existing.is_object(), "干员职业模板节点损坏")?;
         } else {
             let Some(mut entry) = initial_template_profile(package, &char, &char_id, id) else {
                 return Err(RuleError::internal(format!("缺少职业初始化数据: {id}")));
@@ -336,10 +323,8 @@ pub fn change_skin_sp_state(
     package: Option<&Package>,
     skin_id: &str,
     is_special: bool,
-) -> Result<CharOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验皮肤表"));
-    };
+) -> RuleResult<CharOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验皮肤表")?;
     let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
         return Ok(CharOutcome::empty(-1));
     };
@@ -349,11 +334,11 @@ pub fn change_skin_sp_state(
     {
         return Ok(CharOutcome::empty(-1));
     }
-    if state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) <= 0 {
-        let Some(char_id) = skin.str("CharId").filter(|id| !id.is_empty()) else {
+    if state.get_i64_or_zero(&["skin", "characterSkins", skin_id]) <= 0 {
+        let Some(char_id) = skin.nonempty_str("CharId") else {
             return Ok(CharOutcome::empty(-1));
         };
-        let target = skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id);
+        let target = skin.nonempty_str("TmplId").unwrap_or(char_id);
         let owned_builtin = state.object_keys(&["troop", "chars"]).unwrap_or_default().iter().any(|inst| {
             let Some(character) = inst.parse().ok().and_then(|inst| char_object(state, inst)) else {
                 return false;
@@ -408,10 +393,8 @@ pub fn boost_potential(
     char_inst_id: i64,
     item_id: &str,
     target_rank: i64,
-) -> Result<CharOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取潜能配置"));
-    };
+) -> RuleResult<CharOutcome> {
+    let package = package.or_internal("内容包缺失，无法读取潜能配置")?;
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
@@ -513,7 +496,7 @@ pub fn boost_potential(
     Ok(CharOutcome::done(char_inst_id))
 }
 
-fn validate_voice_language(package: &Package, voice_lan: &str) -> Result<(), RuleError> {
+fn validate_voice_language(package: &Package, voice_lan: &str) -> RuleResult {
     if voice_lan == "NONE" || package.enum_value(dtnext_data::enums::VOICE_LANG, voice_lan).is_none() {
         return Err(RuleError::bad_request(format!("非法语种：{voice_lan}")));
     }
@@ -525,7 +508,7 @@ pub fn set_char_voice_lan(
     package: Option<&Package>,
     char_list: &[i64],
     voice_lan: &str,
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法校验干员语音")?;
     validate_voice_language(package, voice_lan)?;
     for char_inst_id in char_list {
@@ -551,7 +534,7 @@ pub fn batch_set_char_voice_lan(
     state: &mut PlayerState,
     package: Option<&Package>,
     voice_lan: &str,
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     let package = package.or_internal("内容包缺失，无法校验干员语音")?;
     validate_voice_language(package, voice_lan)?;
     let mut changed = false;
@@ -592,7 +575,7 @@ pub fn batch_set_char_voice_lan(
 pub fn change_mark_star(
     state: &mut PlayerState,
     marks: &Map<String, Value>,
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     if marks.values().any(|value| !matches!(value.as_i64(), Some(0 | 1))) {
         return Err(RuleError::bad_request("星标值必须为整数 0 或 1"));
     }
@@ -621,7 +604,7 @@ pub fn change_mark_star(
 pub fn validate_char_instances(
     state: &mut PlayerState,
     char_inst_ids: &[i64],
-) -> Result<CharOutcome, RuleError> {
+) -> RuleResult<CharOutcome> {
     for char_inst_id in char_inst_ids {
         if !state.contains(&["troop", "chars", char_key(*char_inst_id).as_str()]) {
             tracing::warn!(

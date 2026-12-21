@@ -1,6 +1,4 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::Value;
+use crate::prelude::*;
 
 pub use crate::tables::SPECIAL_OPERATOR_TABLE as TABLE;
 pub const NODE_TYPE: &str = "enum__Torappu_SpecialOperatorDetailNodeType";
@@ -22,9 +20,9 @@ pub fn detail<'a>(pkg: &'a Package, char_id: &str) -> Option<Record<'a>> {
 }
 
 pub fn reaches(character: &Value, row: &Record<'_>) -> bool {
-    let phase = character["evolvePhase"].as_i64().unwrap_or(0);
+    let phase = character["evolvePhase"].i64_or_zero();
     let level = character["level"].as_i64().unwrap_or(1);
-    let min_phase = row.i64("UnlockEvolvePhase").unwrap_or(0);
+    let min_phase = row.i64_or_zero("UnlockEvolvePhase");
     let min_level = row.i64("UnlockLevel").unwrap_or(1);
     phase >= min_phase && level >= min_level
 }
@@ -53,7 +51,7 @@ pub fn front_satisfied(
     let mut next = *node;
     // 纯条件节点由阶段实时推出，不要求玩家先点击；限制步数以拒绝坏表环。
     for _ in 0..128 {
-        let Some(id) = next.str("FrontNodeId").filter(|id| !id.is_empty()) else {
+        let Some(id) = next.nonempty_str("FrontNodeId") else {
             return true;
         };
         let Some(previous) = detail.dict_record("NodeUnlockData", id) else {

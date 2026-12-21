@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::{
     PlayerEdit, RuleError, ShopInputs, ShopListKind, ShopPurchase, ShopTables, credit_shop,
     purchase_shop_good,
@@ -15,10 +13,7 @@ pub(super) struct Completion {
 }
 
 pub(super) fn starting_red_currency(shop: &ShopTables, now: i64, baseline: i64) -> i64 {
-    let cost = shop.table(ShopListKind::Extra)["goodList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let cost = shop.table(ShopListKind::Extra)["goodList"].array_items()
         .filter(|row| ordinary_operator_offer(row, now))
         .filter_map(|row| {
             let count = row["availCount"]
@@ -46,7 +41,7 @@ fn purchase(
     kind: ShopListKind,
     id: &str,
     count: i64,
-) -> Result<crate::BuyOutcome, RuleError> {
+) -> RuleResult<crate::BuyOutcome> {
     purchase_shop_good(
         PlayerEdit::new(state),
         ShopInputs {
@@ -66,11 +61,7 @@ fn purchase(
     )
 }
 
-fn require_char_receipts(
-    outcome: crate::BuyOutcome,
-    operator: &str,
-    count: i64,
-) -> Result<(), RuleError> {
+fn require_char_receipts(outcome: crate::BuyOutcome, operator: &str, count: i64) -> RuleResult {
     if outcome.reward_items.len() == count as usize
         && outcome.reward_items.iter().all(|item| {
             item["id"] == operator
@@ -95,7 +86,7 @@ pub(super) fn seed(
     package: &Package,
     shop: &ShopTables,
     now: i64,
-) -> Result<Completion, RuleError> {
+) -> RuleResult<Completion> {
     let mut draft = state.fork();
     let mut out = Completion::default();
     let today = game_day_key(now);
@@ -200,10 +191,7 @@ pub(super) fn seed(
     }
 
     for kind in [ShopListKind::Extra, ShopListKind::High] {
-        for row in shop.table(kind)["goodList"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for row in shop.table(kind)["goodList"].array_items()
         {
             if !ordinary_operator_offer(row, now) {
                 continue;
@@ -261,7 +249,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a real CN 2.8.01 release and its shop config"]
-    fn mature_template_settles_e79_credit_and_operator_exchanges() -> Result<(), RuleError> {
+    fn mature_template_settles_e79_credit_and_operator_exchanges() -> RuleResult {
         let release =
             std::path::PathBuf::from(std::env::var_os("DTNEXT_REGRESSION_RELEASE").unwrap());
         let package_dir = std::fs::read_dir(release.join("pkg"))

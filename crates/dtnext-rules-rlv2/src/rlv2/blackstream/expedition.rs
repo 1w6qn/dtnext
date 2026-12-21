@@ -1,6 +1,5 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
-
 use super::super::blackstream_story::{self as story, BEACON, PACT};
 
 const THEME: &str = "rogue_6";
@@ -14,7 +13,7 @@ pub fn expedition_choice(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["game"]["theme"].as_str() == Some("rogue_2") {
         return super::super::caerula_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
@@ -45,9 +44,7 @@ pub fn expedition_choice(
     let expedition = pending
         .first()
         .and_then(|event| event.pointer("/content/expedition")).or_bad_request("没有待处理的先行一步")?;
-    let choice_id = expedition
-        .get("_choiceId")
-        .and_then(Value::as_str)
+    let choice_id = expedition.field_str("_choiceId")
         .unwrap_or_default();
     let order = match choice_id {
         "choice_ro6_scout_1" => NORMAL,
@@ -60,9 +57,7 @@ pub fn expedition_choice(
         if troop["chars"]
             .get(inst)
             .is_none_or(|ch| ch["type"].as_str() == Some(super::super::mercenary::STATE))
-            || troop
-                .get("expedition")
-                .and_then(Value::as_array)
+            || troop.field_array("expedition")
                 .is_some_and(|rows| !rows.is_empty())
         {
             return Err(RuleError::bad_request("该干员无法派遣或已有干员在外探索"));
@@ -108,7 +103,7 @@ fn sarkaz_dispatch(
     current: &mut Value,
     choice: Option<&str>,
     leave: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut pending = current["player"]["pending"].as_array().cloned()
         .or_bad_request("没有待处理的先行一步")?;
     let origin = pending.first()
@@ -143,7 +138,7 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
         return Ok(());
     }
@@ -171,13 +166,13 @@ pub(in crate::rlv2) fn prepare_sarkaz_return(
     Ok(())
 }
 
-fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let mut current = super::super::sarkaz_mechanics::current(state)?;
     if current["troop"]["hasExpeditionReturn"].as_bool() != Some(true) {
         return Ok(());
     }
     let returned = current["troop"]["expeditionReturn"].take();
-    for operator in returned["char"].as_array().into_iter().flatten() {
+    for operator in returned["char"].array_items() {
         let Some(inst) = operator["instId"].as_str() else { continue; };
         let Some(entry) = current["troop"]["chars"].get_mut(inst) else { continue; };
         if let Some(owned) = super::super::recruit::upgrade_source(state, pkg, entry).filter(|owned| {
@@ -187,9 +182,9 @@ fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Re
             run_counter_add(state, &["upgradeChar"], 1);
         }
     }
-    for reward in returned["rewards"].as_array().into_iter().flatten() {
+    for reward in returned["rewards"].array_items() {
         let Some(id) = reward["id"].as_str() else { continue; };
-        let count = reward["count"].as_i64().unwrap_or(0);
+        let count = reward["count"].i64_or_zero();
         if id == super::super::sarkaz_mechanics::IDEA {
             for _ in 0..count {
                 super::super::sarkaz_mechanics::add_fragment(state, pkg, &mut current, id, now)?;
@@ -214,7 +209,7 @@ pub(in crate::rlv2) fn on_new_floor(
     current: &mut Value,
     player: &mut Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(inst) = current
         .pointer("/troop/expedition/0")
         .and_then(Value::as_str)
@@ -279,7 +274,7 @@ pub(in crate::rlv2) fn on_new_floor(
     Ok(pushes)
 }
 
-pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<(), RuleError> {
+pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     if current_theme(state).as_deref() == Some(SARKAZ) {
         let mut candidate = state.fork();
         confirm_sarkaz_return(&mut candidate, pkg, now)?;

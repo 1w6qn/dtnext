@@ -14,7 +14,7 @@ pub(super) fn confirm_mission(
     edition: &Edition,
     meta: &MissionDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(target) = target(meta) else {
         return Ok(());
     };
@@ -51,7 +51,7 @@ pub(super) fn confirm(
     now: i64,
     activity_id: &str,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let editions = editions(pkg);
     let Some(edition) = editions.iter().find(|edition| edition.id == activity_id) else {
@@ -69,7 +69,7 @@ pub fn claim_milestone(
     now: i64,
     activity_id: &str,
     index: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let editions = editions(pkg);
     let Some(edition) = editions.iter().find(|edition| edition.id == activity_id) else {
         return Ok(Vec::new());
@@ -87,7 +87,7 @@ pub(super) fn claim_automatic_milestones(
     now: i64,
     credited: &[GrantedItem],
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !credited
         .iter()
         .any(|item| matches!(item.ty.as_str(), POINT_TYPE | "ACTIVITY_ITEM"))
@@ -114,15 +114,13 @@ fn take_milestone(
     edition: &Edition,
     index: i64,
     row: &Milestone,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let activity_id = edition.id.as_str();
     let index = index.to_string();
     let history = ["activity", FAMILY, activity_id, "history", &index];
     if !edition.rewards_open(state, now)
         || state.contains(&history)
-        || state
-            .get_i64(&["activity", FAMILY, activity_id, "point", &row.point_id])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&["activity", FAMILY, activity_id, "point", &row.point_id])
             < row.threshold
     {
         return Ok(Vec::new());

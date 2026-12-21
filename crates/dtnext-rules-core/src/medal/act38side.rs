@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use serde_json::Value;
-
+use crate::prelude::*;
 use super::{edition_params as params_for_edition, stat_number};
 use crate::activity::act38side::{ORIGINAL, RERUN};
 
@@ -37,15 +35,12 @@ pub fn edition_params(pkg: &Package, edition: &str, id: &str, params: &mut [Stri
 }
 
 pub fn balloon_kills(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
-    enemy_stats
-        .as_array()
-        .into_iter()
-        .flatten()
+    enemy_stats.array_items()
         .filter_map(|row| {
             let key = row.get("Key")?;
             let enemy_id = key.get("enemyId")?.as_str()?;
             (enemy_ids.iter().any(|id| id == enemy_id)
-                && key.get("counterType").and_then(Value::as_str) == Some("HP_ZERO")
+                && key.field_str("counterType") == Some("HP_ZERO")
                 && stat_number(key.get("isInvalidKilled")) == 0)
                 .then(|| stat_number(row.get("Value")).max(0))
         })

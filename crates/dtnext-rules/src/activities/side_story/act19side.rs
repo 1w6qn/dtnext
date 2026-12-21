@@ -5,17 +5,12 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act19side";
 pub(crate) const RERUN: &str = "act19sre";
@@ -41,7 +36,7 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
         let Some(basic) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id) else {
             return false;
         };
-        let start = basic.i64("StartTime").unwrap_or_default();
+        let start = basic.i64_or_zero("StartTime");
         let start = if *id == ORIGINAL && start == 1_656_993_600 {
             ORIGINAL_OPEN
         } else {
@@ -85,11 +80,7 @@ pub(crate) fn player_stage_open(
             && hidden::unlocked(state, stage))
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for id in ["act19side_st01", "act19side_ex01", "act19side_s01", "act19side_s02"] {
         if state.contains(&["dungeon", "stages", id]) {
             continue;
@@ -113,7 +104,7 @@ pub(crate) fn seed_stage_entries(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !entered(state) {
         return Ok(());
     }
@@ -150,10 +141,7 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &st
     })
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let id = match reward.id.as_str() {
         ORIGINAL_COIN => ORIGINAL,
         RERUN_COIN => RERUN,
@@ -166,12 +154,7 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-fn write_coin(
-    state: &mut PlayerState,
-    activity: &str,
-    shop: &str,
-    count: i64,
-) -> Result<(), RuleError> {
+fn write_coin(state: &mut PlayerState, activity: &str, shop: &str, count: i64) -> RuleResult {
     ShopCoin::new(shop, ["activity", TYPE, activity, "coin"]).write_mirrors(state, count)?;
     for (key, default) in [("info", json!([])), ("progressInfo", json!({}))] {
         let path = ["tshop", shop, key];

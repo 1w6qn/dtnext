@@ -1,5 +1,6 @@
 // 邮件元信息的创建时间字段为 createTime，邮件本体为 createAt。
 
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEMS_CONTAINER, ITEM_TABLE};
 use serde::{Deserialize, Serialize};
@@ -371,7 +372,7 @@ fn ticket_expiry(package: &dtnext_data::Package, id: &str, kind: &str) -> Option
         if row.bool("IsTen").unwrap_or(false) != ten {
             return None;
         }
-        let pool = row.str("GachaPoolId").filter(|pool| !pool.is_empty())?;
+        let pool = row.nonempty_str("GachaPoolId")?;
         package.record(GACHA_TABLE, "GachaPoolClient", pool)?;
     }
     row.i64("EndTime").filter(|expiry| *expiry > 0)
@@ -383,8 +384,7 @@ fn attachment_expiry(
     id: &str,
     kind: &str,
     count: i64,
-) -> Result<Option<i64>, crate::RuleError> {
-    use crate::{RuleError, RuleOptionExt};
+) -> RuleResult<Option<i64>> {
     if id.trim().is_empty() || count <= 0 || matches!(kind.trim(), "" | "NONE") {
         return Err(RuleError::internal("邮件附件的物品定义或数量无效"));
     }
@@ -393,9 +393,7 @@ fn attachment_expiry(
         .and_then(|row| row.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
     if ticket_source(kind).is_some() || catalog_type.and_then(ticket_source).is_some() {
-        if catalog_type != Some(kind) {
-            return Err(RuleError::internal("邮件附件的寻访券类型与内容包不符"));
-        }
+        RuleError::internal_if(catalog_type != Some(kind), "邮件附件的寻访券类型与内容包不符")?;
         let expiry = ticket_expiry(package, id, kind).or_internal("邮件附件的寻访券缺少有效配置或期限")?;
         return Ok(Some(expiry));
     }
@@ -412,10 +410,7 @@ fn attachment_expiry(
 
 impl MailItem {
     /// 一封信只能整封发放；任一券先到期，则整封不再可领，原信及附件仍可查阅。
-    pub fn claim_deadline(
-        &self,
-        package: Option<&dtnext_data::Package>,
-    ) -> Result<Option<i64>, crate::RuleError> {
+    pub fn claim_deadline(&self, package: Option<&dtnext_data::Package>) -> RuleResult<Option<i64>> {
         let mut deadline = (self.expire_at > 0).then_some(self.expire_at);
         if let Some(package) = package {
             for item in &self.items {
@@ -433,7 +428,7 @@ pub fn grant_claim_rewards(
     package: &dtnext_data::Package,
     now: i64,
     rewards: &[dtnext_rules_core::reward::RewardBundle],
-) -> Result<dtnext_rules_core::reward::GrantOutcome, crate::RuleError> {
+) -> RuleResult<dtnext_rules_core::reward::GrantOutcome> {
     use dtnext_rules_core::item::consumable::{self, GrantSource};
     use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
     use crate::{GrantedItem, RuleError};

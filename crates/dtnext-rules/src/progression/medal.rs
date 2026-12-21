@@ -1,16 +1,10 @@
 // 客户端可能将布局二次序列化，写回前须还原对象，否则 C# 模型无法读取。
 
 use std::collections::HashSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use crate::grant::grant_rewards;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CONTAINER};
 pub use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
@@ -25,10 +19,10 @@ pub struct MedalRewardOutcome {
 }
 
 fn item_bundle(package: &Package, bundle: dtnext_data::Record<'_>) -> RewardBundle {
-    let ty = bundle.i64("Type").unwrap_or(0);
+    let ty = bundle.i64_or_zero("Type");
     RewardBundle {
         id: bundle.str("Id").unwrap_or("").to_string(),
-        count: bundle.i64("Count").unwrap_or(0),
+        count: bundle.i64_or_zero("Count"),
         item_type: package
             .enum_name(ITEM_TYPE_ENUM, ty)
             .unwrap_or("MATERIAL")
@@ -37,7 +31,7 @@ fn item_bundle(package: &Package, bundle: dtnext_data::Record<'_>) -> RewardBund
 }
 
 fn medal_completed(entry: &Map<String, Value>) -> bool {
-    let fts = entry.get("fts").and_then(Value::as_i64).unwrap_or(-1);
+    let fts = entry.field_i64("fts").unwrap_or(-1);
     if fts > 0 {
         return true;
     }
@@ -63,7 +57,7 @@ pub fn reward_medal_v2(
     now: i64,
     medal_id: &str,
     group: &str,
-) -> Result<MedalRewardOutcome, RuleError> {
+) -> RuleResult<MedalRewardOutcome> {
     let mut staged = state.fork();
     let outcome = reward_medal_inner(&mut staged, package, now, medal_id, group)?;
     if outcome.finished {
@@ -78,11 +72,11 @@ fn reward_medal_inner(
     now: i64,
     medal_id: &str,
     group: &str,
-) -> Result<MedalRewardOutcome, RuleError> {
+) -> RuleResult<MedalRewardOutcome> {
     let Some(Value::Object(entry)) = state.get(&["medal", "medals", medal_id]) else {
         return Ok(MedalRewardOutcome::default());
     };
-    if entry.get("rts").and_then(Value::as_i64).unwrap_or(-1) != -1 {
+    if entry.field_i64("rts").unwrap_or(-1) != -1 {
         return Ok(MedalRewardOutcome::default());
     }
     if !medal_completed(&entry) {
@@ -95,10 +89,7 @@ fn reward_medal_inner(
         return Ok(MedalRewardOutcome::default());
     };
     let mut rewards: Vec<RewardBundle> = Vec::new();
-    for index in 0..groups.len() {
-        let Some(group_record) = groups.table(index) else {
-            continue;
-        };
+    for group_record in groups.records() {
         if group_record.str("GroupId") != Some(group) {
             continue;
         }
@@ -130,7 +121,7 @@ fn grant_medal_rewards(
     package: &Package,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut items = Vec::new();
     for reward in rewards {
         if reward.item_type == "VOUCHER_PICK" {
@@ -161,7 +152,7 @@ fn grant_permanent_voucher(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let item = reward.id.as_str();
     let item_type = package
         .record(ITEM_TABLE, ITEMS_CONTAINER, item)
@@ -206,7 +197,7 @@ fn shaped_layout(value: &Value) -> Option<Value> {
         let Some(entry) = item.as_object() else {
             return false;
         };
-        let Some(id) = entry.get("id").and_then(Value::as_str) else {
+        let Some(id) = entry.field_str("id") else {
             return false;
         };
         if id.is_empty() || !ids.insert(id) {
@@ -236,7 +227,7 @@ pub fn set_custom_data_v2(
     state: &mut PlayerState,
     index: Option<&str>,
     data: &Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let index = index.unwrap_or(DEFAULT_CUSTOM_INDEX);
     if index.is_empty()
         || index.len() > 3

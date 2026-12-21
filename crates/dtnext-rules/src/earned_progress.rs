@@ -1,9 +1,7 @@
 // 仅结算存档已证明的免费奖励。不能据此补建作战、购买或过期活动进度。
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use serde::Serialize;
-use dtnext_state::PlayerState;
-
 use crate::{progression::medal::{MEDAL_CONTAINER, MEDAL_TABLE}, RuleError};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -32,9 +30,7 @@ impl Counts {
     }
 }
 
-fn claim_unambiguous_medals(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<usize, RuleError> {
+fn claim_unambiguous_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     let ids = state.object_keys(&["medal", "medals"]).unwrap_or_default();
     let mut settled = 0;
     for id in ids {
@@ -51,9 +47,7 @@ fn claim_unambiguous_medals(
     Ok(settled)
 }
 
-pub fn prepare(
-    player: &PlayerState, package: &Package, now: i64,
-) -> Result<(PlayerState, Counts), RuleError> {
+pub fn prepare(player: &PlayerState, package: &Package, now: i64) -> RuleResult<(PlayerState, Counts)> {
     let mut draft = player.fork();
     let mut total = Counts::default();
     // 领取一种奖励可能解锁另一种，须在同一事务内完成连锁结算。
@@ -78,7 +72,7 @@ pub fn prepare(
     Err(RuleError::internal("已达成进度未收敛，未应用任何变更"))
 }
 
-fn settle_step(draft: &mut PlayerState, package: &Package, now: i64) -> Result<Counts, RuleError> {
+fn settle_step(draft: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Counts> {
     let introductions = crate::version_test_save::feature_guides::settle(draft, package, now)?;
     let (story_group_rewards, story_trial_rewards) =
         crate::story_review::settle_open_archive_rewards(draft, package, now)?;

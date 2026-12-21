@@ -1,15 +1,10 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages, battle as side_battle};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use dtnext_rules_core::random::seeded_stage_drop;
-use crate::RuleError;
-
 use super::content::{active_id, FAVOR, ORIGINAL, RERUN, TYPE};
 
 pub(crate) const RETRO: &str = "permanent_sidestory_23_Zwillingsturme_im_Herbst";
@@ -27,14 +22,11 @@ fn original_item(id: &str) -> (&str, &str) {
         .map_or((ORIGINAL, id), |id| (RERUN, id))
 }
 
-pub(crate) fn grant_activity_item(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_activity_item(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (activity, id) = original_item(&reward.id);
     if FRAGMENTS.contains(&id) {
         let path = ["activity", TYPE, activity, "fragmentBag", &reward.id];
-        let count = state.get_i64(&path).unwrap_or(0);
+        let count = state.get_i64_or_zero(&path);
         state.set_i64(&path, count.saturating_add(reward.count))?;
     } else if id == COIN {
         let shop = format!("shop_{activity}");
@@ -76,11 +68,7 @@ pub(crate) fn player_stage_open(
                 || retro::block_open(state, RETRO)))
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     crate::activities::shared::sidestory::seed_open_entries(
         state,
         package,
@@ -182,16 +170,14 @@ fn roll_fragments(
         .record(ACTIVITY_TABLE, "StageRewardsData", edition)
         .and_then(|row| row.list("StageRewardsDict"))
         .and_then(|rows| {
-            (0..rows.len())
-                .filter_map(|i| rows.table(i))
+            rows.records()
                 .find(|entry| entry.str("Key") == Some(stage_id))
         })
         .and_then(|row| row.list("Value"))
     else {
         return;
     };
-    let mut ids: Vec<_> = (0..entries.len())
-        .filter_map(|i| entries.table(i))
+    let mut ids: Vec<_> = entries.records()
         .filter(|entry| entry.i64("DropType") == Some(9))
         .filter_map(|entry| entry.str("Id"))
         .filter(|id| {

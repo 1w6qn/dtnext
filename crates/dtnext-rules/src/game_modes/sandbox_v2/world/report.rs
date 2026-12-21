@@ -1,6 +1,6 @@
 use super::{number, Context};
 use anyhow::Result;
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
 
 pub(super) fn add_score(ctx: &mut Context<'_>, key: &str, score: i64) {
     if score > 0 && ctx.ordinary_mode() {
@@ -23,10 +23,7 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let food = number(&week["food"]);
     let building = building_points(ctx);
     let base = number(&ctx.save["base"]["baseLv"]);
-    let score_factor = ctx.data["baseUpdate"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let score_factor = ctx.data["baseUpdate"].array_items()
         .find(|entry| number(&entry["baseLevel"]) == base)
         .map(|entry| &entry["scoreFactor"]);
     let ratio = score_factor.and_then(Value::as_str).unwrap_or("1");
@@ -52,17 +49,11 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     if ctx.ordinary_mode() {
         let threshold = number(&ctx.data["gameConst"]["techProgressScore"]).max(1);
         let bank = number(&ctx.save["tech"]["token"]);
-        let spent = ctx.save["tech"]["unlock"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let spent = ctx.save["tech"]["unlock"].array_items()
             .filter_map(Value::as_str)
             .map(|id| tech_cost(&ctx.data["developmentData"][id]))
             .sum::<i64>();
-        let total_cost = ctx.data["developmentData"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        let total_cost = ctx.data["developmentData"].object_entries()
             .map(|(_, row)| tech_cost(row))
             .sum::<i64>();
         let room = total_cost.saturating_sub(bank).saturating_sub(spent).max(0);
@@ -101,10 +92,7 @@ fn day_points(day: i64) -> i64 {
 }
 
 fn building_points(ctx: &Context<'_>) -> Map<String, Value> {
-    ctx.data["buildingNodeScoreData"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    ctx.data["buildingNodeScoreData"].object_entries()
         .map(|(id, row)| {
             let buildings = ctx.save["main"]["stage"]["node"][id]["building"].as_array();
             let score = buildings

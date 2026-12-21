@@ -1,13 +1,8 @@
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::activities::shared::window::ActivityPeriod;
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-
+use dtnext_rules_core::prelude::*;
 use crate::template_trap::{trap_count, valid_template_squad};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) mod battle;
 
@@ -52,7 +47,7 @@ pub(crate) fn grant_currency(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if reward.id != COIN {
         return Ok(false);
     }
@@ -64,15 +59,11 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-pub(crate) fn sync_currency(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn sync_currency(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     credit_currency(state, 0, playing(package, now))
 }
 
-fn credit_currency(state: &mut PlayerState, gain: i64, active: bool) -> Result<(), RuleError> {
+fn credit_currency(state: &mut PlayerState, gain: i64, active: bool) -> RuleResult {
     let count = state
         .get_i64(SHOP_COIN)
         .or_else(|| state.get_i64(ACTIVITY_COIN))
@@ -102,7 +93,7 @@ fn credit_currency(state: &mut PlayerState, gain: i64, active: bool) -> Result<(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if rewarding(package, now) && unlocked(state) {
         sync_currency(state, package, now)?;
         battle::seed_stage_entries(state, package, now)?;
@@ -129,7 +120,7 @@ pub(crate) fn refresh_traps(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Vec<TrapUnlock>, RuleError> {
+) -> RuleResult<Vec<TrapUnlock>> {
     if !playing(package, now) || !unlocked(state) || trap_config(package).is_none() {
         return Ok(Vec::new());
     }
@@ -143,28 +134,25 @@ pub(crate) fn refresh_traps(
     let mut next = current
         .clone()
         .unwrap_or_else(|| json!({"traps": {}, "squad": []}));
-    let mut is_first = !next
-        .get("traps")
-        .and_then(Value::as_object)
+    let mut is_first = !next.field_object("traps")
         .is_some_and(|traps| {
             traps
                 .values()
-                .any(|trap| trap.get("count").and_then(Value::as_i64).unwrap_or(0) > 0)
+                .any(|trap| trap.field_i64("count").unwrap_or(0) > 0)
         });
     let mut unlocked_traps = Vec::new();
     for (mission, stage) in TRAP_UNLOCK_STAGES {
         if !cleared(state, stage) {
             continue;
         }
-        let Some(rewards) = (0..missions.len())
-            .filter_map(|idx| missions.table(idx))
+        let Some(rewards) = missions.records()
             .find(|row| row.str("Key") == Some(mission))
             .and_then(|row| row.table("Value"))
             .and_then(|row| row.list("Rewards"))
         else {
             continue;
         };
-        for reward in (0..rewards.len()).filter_map(|idx| rewards.table(idx)) {
+        for reward in rewards.records() {
             let Some((id, count)) = reward.str("Id").zip(reward.i64("Count")) else {
                 continue;
             };

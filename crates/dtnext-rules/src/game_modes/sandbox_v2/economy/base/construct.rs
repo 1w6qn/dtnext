@@ -3,7 +3,7 @@ use super::super::{
     spend_items, string, values, Context,
 };
 use anyhow::{bail, ensure, Context as _, Result};
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 const FULL_HP: i64 = 10_000;
@@ -71,7 +71,7 @@ fn record_achievements(ctx: &mut Context<'_>, stage: &Value, kind: &str) {
         let mut farms = 0;
         let mut spectacular = 0;
         for building in buildings() {
-            let id = building["key"].as_str().unwrap_or_default();
+            let id = building["key"].str_or_empty();
             let row = &ctx.data["itemTrapData"][id];
             farms += i64::from(row["trapId"].as_str() == Some("trap_456_xbfarmm"));
             spectacular += i64::from(
@@ -210,7 +210,7 @@ fn enforce_limit(ctx: &Context<'_>, stage: &Value, id: &str) -> Result<()> {
     if let Some(limit) = ctx.save["base"]["trapLimit"][trap].as_i64() {
         let count = values(&stage["building"])
             .filter(|building| {
-                let id = building["key"].as_str().unwrap_or_default();
+                let id = building["key"].str_or_empty();
                 ctx.data["itemTrapData"][id]["trapId"].as_str() == Some(trap)
             })
             .count();
@@ -230,7 +230,7 @@ fn repair_cost(ctx: &Context<'_>, building: &Value, full: i64) -> i64 {
 
 fn full_repair_cost(ctx: &Context<'_>, building: &Value, home: bool) -> i64 {
     let config = &ctx.data["basicConst"];
-    let id = building["key"].as_str().unwrap_or_default();
+    let id = building["key"].str_or_empty();
     let base = &ctx.data["gameConst"];
     if base["baseTrapId"].as_str() == Some(id) || base["portableTrapId"].as_str() == Some(id) {
         let level = number(&ctx.save["base"]["baseLv"]);

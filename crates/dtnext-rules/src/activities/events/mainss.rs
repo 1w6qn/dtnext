@@ -1,14 +1,10 @@
 //! EP15 至 EP17 的限时与常驻关卡共用同一份通关存档。
 
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE, STAGES_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::RETRO_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 const TYPE: &str = "TYPE_MAINSS";
 pub(crate) const ENTRY: &str = "main_03-08";
@@ -297,7 +293,7 @@ pub(crate) fn record_special_story(
     package: &Package,
     stage: &str,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let first = ["dungeon", "cowLevel", stage, "fts"];
     if !is_special_story(package, stage) || state.get_i64(&first).is_some_and(|ts| ts > 0) {
         return Ok(false);
@@ -309,13 +305,7 @@ pub(crate) fn record_special_story(
     Ok(state.set_i64(&first, now)?)
 }
 
-fn sync_wallet(
-    state: &mut PlayerState,
-    id: &str,
-    shop: &str,
-    token: &str,
-    gain: i64,
-) -> Result<(), RuleError> {
+fn sync_wallet(state: &mut PlayerState, id: &str, shop: &str, token: &str, gain: i64) -> RuleResult {
     let shop_coin = ["tshop", shop, "coin"];
     let activity_coin = ["activity", TYPE, id, "coin"];
     let inventory = state.inventory_count(token).max(0);
@@ -354,7 +344,7 @@ fn refresh_activity(
     package: &Package,
     chapter: &Chapter,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(shop) = shop(package, chapter) {
         sync_wallet(state, chapter.id, shop, chapter.token, 0)?;
     }
@@ -372,7 +362,7 @@ pub(crate) fn sync_shop(
     package: &Package,
     now: i64,
     shop_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(chapter) = CHAPTERS
         .iter()
         .find(|chapter| shop(package, chapter) == Some(shop_id))
@@ -390,7 +380,7 @@ pub(crate) fn grant_currency(
     state: &mut PlayerState,
     package: Option<&Package>,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(package) = package else {
         return Ok(false);
     };
@@ -404,7 +394,7 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let unlocked = entered(state);
     let entries = package.cached_projection(|| EntryStages::load(package));
     for chapter in &CHAPTERS {
@@ -465,7 +455,7 @@ pub(crate) fn on_clear(
     stage: &str,
     started_at: i64,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let before = state.version();
     if let Some(id) = activity_for_stage(package, stage) {
         crate::activities::missions::advance_mainss_missions(state, package, id, stage, started_at)?;
@@ -494,14 +484,12 @@ fn timely_stage(package: &Package, group: &str, stage: &str, token: &str) -> boo
     else {
         return false;
     };
-    (0..rows.len())
-        .filter_map(|index| rows.table(index))
+    rows.records()
         .find(|row| row.str("Key") == Some(stage))
         .and_then(|row| row.table("Value"))
         .and_then(|row| row.list("DisplayDetailRewards"))
         .is_some_and(|list| {
-            (0..list.len())
-                .filter_map(|index| list.table(index))
+            list.records()
                 .any(|item| item.str("Id") == Some(token))
         })
 }
@@ -563,7 +551,7 @@ pub(crate) fn favored(
     let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id) else {
         return &[];
     };
-    let kind = package.enum_name("enum__Torappu_StageType", row.i64("StageType").unwrap_or(0));
+    let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
     if !matches!(kind, Some("MAIN" | "DAILY")) {
         return &[];
     }

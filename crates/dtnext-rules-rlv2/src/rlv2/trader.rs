@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 /// 内容包 BankRewards 的字段兼容读取（schema 为 PascalCase，旧包可能 camelCase）。
@@ -13,23 +13,21 @@ fn bank_reward_field_i64(row: &Record<'_>, pascal: &str, camel: &str) -> Option<
 const RLV2_BANK_REWARD_TYPE_ENUM: &str = "enum__Torappu_RoguelikeTopicBankRewardType";
 const PHANTOM_BANK_BROKEN: &[&str] = &["rlv2", "run", "bankBroken"];
 
-pub(super) fn bank_capacity(detail: &Record<'_>) -> Result<i64, RuleError> {
+pub(super) fn bank_capacity(detail: &Record<'_>) -> RuleResult<i64> {
     detail.table("GameConst")
         .and_then(|row| row.i64("BankMaxGold"))
         .filter(|&capacity| capacity > 0).or_internal("集成战略 GameConst.BankMaxGold 缺失或无效")
 }
 
-pub(super) fn credit_bank_bonus(
-    outer: &mut Value, detail: &Record<'_>, bonus: i64,
-) -> Result<(), RuleError> {
+pub(super) fn credit_bank_bonus(outer: &mut Value, detail: &Record<'_>, bonus: i64) -> RuleResult {
     if bonus == 0 {
         return Ok(());
     }
     let cap = bank_capacity(detail)?;
     let bank = &mut outer["bank"];
-    let current = bank["current"].as_i64().unwrap_or(0);
+    let current = bank["current"].i64_or_zero();
     let after = current.saturating_add(bonus).min(cap).max(current);
-    let record = bank["record"].as_i64().unwrap_or(0);
+    let record = bank["record"].i64_or_zero();
     bank["current"] = json!(after);
     bank["record"] = json!(record.max(after));
     Ok(())
@@ -42,7 +40,7 @@ pub(super) fn open_phantom_bank(
     shop: &mut Value,
     now: i64,
     event_index: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(current["game"]["mode"].as_str(), Some("NORMAL" | "HARD" | "EASY")) {
         return Ok(());
     }
@@ -86,7 +84,7 @@ fn item_id_by_name<'a>(detail: &Record<'a>, name: &str) -> Option<&'a str> {
     None
 }
 
-fn unlock_bank_relic(state: &mut PlayerState, theme: &str, id: &str) -> Result<(), RuleError> {
+fn unlock_bank_relic(state: &mut PlayerState, theme: &str, id: &str) -> RuleResult {
     let path = ["rlv2", "outer", theme, "collect", "relic", id];
     if state.get(&path).and_then(|entry| entry["state"].as_i64()).unwrap_or(0) < 1 {
         state.set_value(&path, json!({"state": 1, "progress": null}))?;
@@ -101,7 +99,7 @@ fn load_bank(state: &mut PlayerState, theme: &str) -> Value {
         .unwrap_or_else(|| json!({"show": false, "current": 0, "record": 0, "reward": {}, "totalPut": 0}))
 }
 
-fn bank_shop(theme: &str, current: &Value, permission: &str) -> Result<Option<(Value, Value)>, RuleError> {
+fn bank_shop(theme: &str, current: &Value, permission: &str) -> RuleResult<Option<(Value, Value)>> {
     let mode = current["game"]["mode"].as_str();
     if mode == Some("MONTH_TEAM")
         || (matches!(theme, "rogue_1" | "rogue_2" | "rogue_3") && mode == Some("CHALLENGE"))
@@ -125,29 +123,27 @@ fn bank_shop(theme: &str, current: &Value, permission: &str) -> Result<Option<(V
     Ok(Some((player, shop)))
 }
 
-pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let current = common::require_current(state)?;
     let Some((mut player, mut shop)) = bank_shop(&theme, &current, "canPut")? else {
         return Ok(false);
     };
-    let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+    let gold = player["property"]["gold"].i64_or_zero();
     if gold < 1 {
         return Ok(false);
     }
 
     let mut bank = load_bank(state, &theme);
     let bank_max = bank_capacity(&detail)?;
-    let deposited = bank.get("current").and_then(Value::as_i64).unwrap_or(0);
+    let deposited = bank.field_i64("current").unwrap_or(0);
     if deposited >= bank_max {
         return Ok(false);
     }
     let next_current = deposited + 1;
-    let total_put = bank.get("totalPut").and_then(Value::as_i64).unwrap_or(0) + 1;
-    let record = bank
-        .get("record")
-        .and_then(Value::as_i64)
+    let total_put = bank.field_i64("totalPut").unwrap_or(0) + 1;
+    let record = bank.field_i64("record")
         .unwrap_or(0)
         .max(next_current);
     bank["show"] = json!(true);
@@ -217,12 +213,12 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         super::caerula_commission::gold_spent(&mut player, 1);
     }
     if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
-        let put = status.get("bankPut").and_then(Value::as_i64).unwrap_or(0);
+        let put = status.field_i64("bankPut").unwrap_or(0);
         status.insert("bankPut".into(), json!(put + 1));
     }
     let mut broken = false;
     if phantom {
-        let event_index = player["pending"][0]["index"].as_str().unwrap_or_default();
+        let event_index = player["pending"][0]["index"].str_or_empty();
         let mut rng = SeededRng::new(seed(now, &theme, &format!("bank-put|{event_index}|{total_put}")));
         broken = rng_chance(&mut rng, 0.05);
         if broken {
@@ -234,7 +230,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     let limit = bank_view["withdrawLimit"].as_i64()
         .or_else(|| detail.table("GameConst").and_then(|row| row.i64("BankDrawLimit")))
         .unwrap_or(0);
-    let withdrawn = bank_view["withdraw"].as_i64().unwrap_or(0);
+    let withdrawn = bank_view["withdraw"].i64_or_zero();
     bank_view["canWithdraw"] = json!(can_withdraw && (theme == "rogue_2" || limit <= 0 || withdrawn < limit));
     shop["canBattle"] = json!(can_battle);
     replace_shop_content(&mut player["pending"][0], shop);
@@ -278,11 +274,7 @@ fn bank_withdraw_fee(theme: &str, draw_number: i64, bank_draw_limit: i64) -> i64
 }
 
 /// `/rlv2/bankWithdraw`：fee_add 每次换 1 锭并扣除递增余额；exchange 按 count 一换一。
-pub fn bank_withdraw(
-    state: &mut PlayerState,
-    pkg: &Package,
-    count: Option<i64>,
-) -> Result<bool, RuleError> {
+pub fn bank_withdraw(state: &mut PlayerState, pkg: &Package, count: Option<i64>) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
@@ -290,7 +282,7 @@ pub fn bank_withdraw(
         return Ok(false);
     };
     let mut bank = load_bank(state, &theme);
-    let current_bank = bank["current"].as_i64().unwrap_or(0);
+    let current_bank = bank["current"].i64_or_zero();
     let requested = count.unwrap_or(1);
     if requested <= 0 || current_bank <= 0 {
         return Ok(false);
@@ -420,7 +412,7 @@ pub fn bank_withdraw(
 }
 
 /// 驮兽离队奖励在进层时已入包，确认只清除展示标记。
-pub fn confirm_trader_return(state: &mut PlayerState) -> Result<bool, RuleError> {
+pub fn confirm_trader_return(state: &mut PlayerState) -> RuleResult<bool> {
     if common::require_theme(state)? != super::sarkaz_mechanics::THEME {
         return Ok(false);
     }

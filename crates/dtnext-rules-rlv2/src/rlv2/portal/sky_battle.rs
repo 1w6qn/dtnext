@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::*;
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -30,15 +31,9 @@ struct NodeBattle {
 
 pub(in crate::rlv2) fn counts(report: &Value) -> Option<[i32; 2]> {
     let extra = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = extra
-        .as_object()
-        .into_iter()
-        .flatten()
+    let keyed = extra.object_entries()
         .map(|(key, count)| (key.as_str(), count));
-    let pairs = extra
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pairs = extra.array_items()
         .filter_map(|row| Some((row["Key"].as_str()?, &row["Value"])));
     let mut killed_by_enemy = BTreeMap::new();
     let mut total = 0;
@@ -123,7 +118,7 @@ fn rows(actions: BTreeMap<[i32; 4], i32>) -> Vec<[i32; 5]> {
         .collect()
 }
 
-fn encode(snapshot: &SkyBattleSnapshot) -> Result<String, RuleError> {
+fn encode(snapshot: &SkyBattleSnapshot) -> RuleResult<String> {
     let encode_error = |error: &dyn std::fmt::Display| {
         RuleError::internal(format!("岁兽残识战斗快照编码失败：{error}"))
     };
@@ -145,11 +140,7 @@ fn encode(snapshot: &SkyBattleSnapshot) -> Result<String, RuleError> {
     Ok(BASE64_STANDARD.encode(bytes))
 }
 
-fn node_battle(
-    state: &mut PlayerState,
-    path: &[&str],
-    stage: &str,
-) -> Result<Option<NodeBattle>, RuleError> {
+fn node_battle(state: &mut PlayerState, path: &[&str], stage: &str) -> RuleResult<Option<NodeBattle>> {
     Ok(crate::ext::ext_read::<NodeBattle>(state, path)?.filter(|battle| battle.stage == stage))
 }
 
@@ -160,7 +151,7 @@ pub(in crate::rlv2) fn prepare(
     stage: &str,
     now: i64,
     battle: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["rlv2", "run", "sky", "battles", zone, node];
     let node_battle = match node_battle(state, &path, stage)? {
         Some(battle) => battle,
@@ -191,7 +182,7 @@ pub(in crate::rlv2) fn settle(
     attempt: Option<&SkyBattleSnapshot>,
     counts: Option<[i32; 2]>,
     victory: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = zone.to_string();
     let path = ["rlv2", "run", "sky", "battles", &zone, node];
     let Some(mut previous) = node_battle(state, &path, stage)? else {

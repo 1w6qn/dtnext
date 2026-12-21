@@ -1,10 +1,5 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::catalog::{rarity_shop, Group, Offer, Token, PRICES_200};
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ORIGINAL: &str = "shop_act13side";
 const RERUN: &str = "shop_act13sre";
@@ -115,7 +110,7 @@ pub(super) fn convert_rewards(
     shop_id: &str,
     original_shop: Option<&Value>,
     rewards: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if shop_id != RERUN {
         return Ok(());
     }
@@ -133,13 +128,11 @@ pub(super) fn convert_rewards(
         let Some((row, item)) = super::matching_replication_items(entries, &reward.id).next() else {
             continue;
         };
-        let cap = item.i64("Count").unwrap_or(0);
+        let cap = item.i64_or_zero("Count");
         if cap <= 0 {
             continue;
         }
-        let owned = state
-            .get_i64(&["building", "furniture", &reward.id, "count"])
-            .unwrap_or(0);
+        let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"]);
         let purchased = original_purchases(state, original_shop, &reward.id);
         let to_convert = dtnext_rules_core::reward::duplicate_count(reward.count, owned.max(purchased), cap);
         if to_convert == 0 {
@@ -178,7 +171,7 @@ fn original_purchases(state: &mut PlayerState, shop: Option<&Value>, item_id: &s
         .flat_map(|goods| goods.iter())
         .filter(|(_, good)| good["item"]["id"].as_str() == Some(item_id))
         .fold(0i64, |sum, (id, good)| {
-            let quantity = good["item"]["count"].as_i64().unwrap_or(0).max(0);
+            let quantity = good["item"]["count"].i64_or_zero().max(0);
             sum.saturating_add(
                 super::bought_count(entry, id)
                     .max(0)

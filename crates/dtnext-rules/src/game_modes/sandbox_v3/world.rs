@@ -1,5 +1,5 @@
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
 use super::*;
 
 mod effects;
@@ -23,7 +23,7 @@ pub(super) fn initial(data: &Value) -> Result<Value> {
         "collect": {"pending": {"achievement": {}}, "complete": {"achievement": [], "quest": [], "music": []}},
     });
     for (id, node) in rows(&data["mainMapData"]["nodes"])? {
-        if node["frontNodeId"].as_str().unwrap_or_default().is_empty() {
+        if node["frontNodeId"].str_or_empty().is_empty() {
             unlock_node(&mut save, id, string(node, "zoneId")?);
         }
     }
@@ -434,7 +434,7 @@ fn next_day(ctx: &mut Context<'_>) -> Result<()> {
         .context("天气记录损坏")?
         .push(weather);
     let gap_items = ctx.save["current"]["effect"]["gapGainItem"].clone();
-    for (id, amount) in gap_items.as_object().into_iter().flatten() {
+    for (id, amount) in gap_items.object_entries() {
         run_item(ctx, id, number(amount))?;
     }
     economy::init_shop(ctx)?;

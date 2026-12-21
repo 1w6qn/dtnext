@@ -1,16 +1,11 @@
 use std::collections::BTreeMap;
-
 use dtnext_rules_core::character::GAME_DATA_CLASS as GAME_CONST_CLASS;
 use dtnext_rules_core::character::GAME_DATA_TABLE;
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS as BUILDING_CLASS;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use crate::reset::game_day_key;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 const DAILY_PATH: &[&str] = &["socialCredit"];
 const MAX_EVENT_ID_BYTES: usize = 256;
@@ -26,24 +21,22 @@ pub struct SocialCreditConstants {
     pub credit_ceiling: i64,
 }
 
-pub fn load_constants(package: &Package) -> Result<SocialCreditConstants, RuleError> {
+pub fn load_constants(package: &Package) -> RuleResult<SocialCreditConstants> {
     let game = package
         .root_record(GAME_DATA_TABLE, GAME_CONST_CLASS).or_bad_request("缺少官方助战信用常量")?;
     let building = package
         .root_record(BUILDING_TABLE, BUILDING_CLASS).or_bad_request("缺少官方宿舍信用常量")?;
-    let comfort_limit = building.i64("ComfortLimit").unwrap_or(0);
+    let comfort_limit = building.i64_or_zero("ComfortLimit");
     RuleError::reject_if(comfort_limit <= 0, "宿舍氛围上限必须大于零")?;
-    let credit_guaranteed = building.i64("CreditGuaranteed").unwrap_or(0).max(0);
-    let credit_ceiling = building.i64("CreditCeiling").unwrap_or(0).max(0);
+    let credit_guaranteed = building.i64_or_zero("CreditGuaranteed").max(0);
+    let credit_ceiling = building.i64_or_zero("CreditCeiling").max(0);
     RuleError::reject_if(credit_ceiling < credit_guaranteed, "宿舍信用上限不能低于保底")?;
     let mut assist_be_used_social_pt = BTreeMap::new();
     if let Some(entries) = game.list("AssistBeUsedSocialPt") {
         for index in 0..entries.len() {
-            let Some(entry) = entries.table(index) else {
-                return Err(RuleError::bad_request("无效的被使用助战信用常量"));
-            };
-            let count = entry.i64("Key").unwrap_or(0);
-            let amount = entry.i64("Value").unwrap_or(0);
+            let entry = entries.table(index).or_bad_request("无效的被使用助战信用常量")?;
+            let count = entry.i64_or_zero("Key");
+            let amount = entry.i64_or_zero("Value");
             if count <= 0 || amount < 0 || assist_be_used_social_pt.insert(count, amount).is_some()
             {
                 return Err(RuleError::bad_request("无效的被使用助战信用档位"));
@@ -51,8 +44,8 @@ pub fn load_constants(package: &Package) -> Result<SocialCreditConstants, RuleEr
         }
     }
     Ok(SocialCreditConstants {
-        use_assist_social_pt: game.i64("UseAssistSocialPt").unwrap_or(0).max(0),
-        use_assist_max_count: game.i64("UseAssistSocialPtMaxCount").unwrap_or(0).max(0),
+        use_assist_social_pt: game.i64_or_zero("UseAssistSocialPt").max(0),
+        use_assist_max_count: game.i64_or_zero("UseAssistSocialPtMaxCount").max(0),
         assist_be_used_social_pt,
         comfort_limit,
         credit_guaranteed,
@@ -158,7 +151,7 @@ pub fn refresh_daily(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<DailyCreditOutcome, RuleError> {
+) -> RuleResult<DailyCreditOutcome> {
     let day = game_day_key(now);
     let mut out = DailyCreditOutcome {
         day,
@@ -226,7 +219,7 @@ pub fn record_assist_use(
     package: &Package,
     now: i64,
     event_id: &str,
-) -> Result<AssistCreditOutcome, RuleError> {
+) -> RuleResult<AssistCreditOutcome> {
     record_assist_event(state, package, now, event_id, false)
 }
 
@@ -235,7 +228,7 @@ pub fn record_assist_be_used(
     package: &Package,
     now: i64,
     event_id: &str,
-) -> Result<AssistCreditOutcome, RuleError> {
+) -> RuleResult<AssistCreditOutcome> {
     record_assist_event(state, package, now, event_id, true)
 }
 
@@ -246,7 +239,7 @@ pub fn record_delivered_assist(
     now: i64,
     event_ts: i64,
     event_id: &str,
-) -> Result<AssistCreditOutcome, RuleError> {
+) -> RuleResult<AssistCreditOutcome> {
     validate_event_id(event_id)?;
     let day = game_day_key(now);
     let event_day = game_day_key(event_ts);
@@ -267,21 +260,19 @@ pub fn record_delivered_assist(
     let Some(Value::Object(mut today)) = ext_get(state, DAILY_PATH) else {
         return Ok(out);
     };
-    if today.get("day").and_then(Value::as_i64) != Some(day)
-        || today.get("rewardDay").and_then(Value::as_i64) != Some(yesterday)
+    if today.field_i64("day") != Some(day)
+        || today.field_i64("rewardDay") != Some(yesterday)
     {
         return Ok(out);
     }
-    let Some(mut previous) = today.get("previous").and_then(Value::as_object).cloned() else {
+    let Some(mut previous) = today.field_object("previous").cloned() else {
         return Ok(out);
     };
-    if previous.get("day").and_then(Value::as_i64) != Some(event_day) {
+    if previous.field_i64("day") != Some(event_day) {
         return Ok(out);
     }
     let count = integer(&previous, "beUsedCount").min(constants.be_used_max_count());
-    let mut events = previous
-        .get("beUsedEventIds")
-        .and_then(Value::as_array)
+    let mut events = previous.field_array("beUsedEventIds")
         .cloned()
         .unwrap_or_default();
     out.count = count;
@@ -323,7 +314,7 @@ pub fn record_delivered_assist(
     Ok(out)
 }
 
-fn validate_event_id(event_id: &str) -> Result<(), RuleError> {
+fn validate_event_id(event_id: &str) -> RuleResult {
     if event_id.is_empty() || event_id.len() > MAX_EVENT_ID_BYTES {
         return Err(RuleError::bad_request(
             "助战信用事实缺少稳定事件标识或标识过长",
@@ -338,7 +329,7 @@ fn record_assist_event(
     now: i64,
     event_id: &str,
     be_used: bool,
-) -> Result<AssistCreditOutcome, RuleError> {
+) -> RuleResult<AssistCreditOutcome> {
     validate_event_id(event_id)?;
     let constants = load_constants(package)?;
     let daily = refresh_daily(state, package, now)?;
@@ -350,7 +341,7 @@ fn record_assist_event(
     let Some(Value::Object(mut today)) = ext_get(state, DAILY_PATH) else {
         return Ok(out);
     };
-    if today.get("day").and_then(Value::as_i64) != Some(game_day_key(now)) {
+    if today.field_i64("day") != Some(game_day_key(now)) {
         return Ok(out);
     }
     let (count_key, events_key, limit) = if be_used {

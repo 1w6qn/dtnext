@@ -1,7 +1,4 @@
-use dtnext_state::PlayerState;
-use serde_json::json;
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 pub(crate) fn valid_birthday(month: i64, day: i64) -> bool {
     // 原生日期选择器使用样本闰年，2 月 29 日是合法生日。
@@ -14,7 +11,7 @@ pub(crate) fn valid_birthday(month: i64, day: i64) -> bool {
     (1..=days).contains(&day)
 }
 
-pub fn bind_birthday(state: &mut PlayerState, month: i64, day: i64) -> Result<bool, RuleError> {
+pub fn bind_birthday(state: &mut PlayerState, month: i64, day: i64) -> RuleResult<bool> {
     RuleError::reject_if(!valid_birthday(month, day), "无效的生日日期")?;
 
     let old_month = state.get_i64(&["status", "birthday", "month"]);

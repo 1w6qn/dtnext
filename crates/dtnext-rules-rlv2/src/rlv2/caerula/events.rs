@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 
@@ -105,10 +105,7 @@ pub(in crate::rlv2) fn choice_available(detail: &Record<'_>, current: &Value, ch
         "choice_ro2_liar2_1" => Some(has_relic(current, "rogue_2_relic_grace_60")),
         "choice_ro2_liar2_2" => Some(has_relic(current, "rogue_2_relic_grace_81")),
         EXCHANGE_CHOICE => Some(
-            current["inventory"]["relic"]
-                .as_object()
-                .into_iter()
-                .flat_map(|items| items.values())
+            current["inventory"]["relic"].object_values()
                 .filter_map(|item| item["id"].as_str())
                 .any(|id| exchange_rarity(detail, id).is_some()),
         ),
@@ -128,7 +125,7 @@ pub(in crate::rlv2) fn begin_exchange(
     state: &mut PlayerState,
     origin: &Value,
     player: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
     let index = format!("e_{seq}");
     ext_set(
@@ -150,7 +147,7 @@ pub(in crate::rlv2) fn resolve_exchange(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     let mut player = current["player"].clone();
@@ -168,9 +165,7 @@ pub(in crate::rlv2) fn resolve_exchange(
     } else {
         let inst = choice.unwrap_or_default();
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("水月主题配置缺失")?;
-        let offered = current["inventory"]["relic"][inst]["id"]
-            .as_str()
-            .unwrap_or_default();
+        let offered = current["inventory"]["relic"][inst]["id"].str_or_empty();
         let rarity = exchange_rarity(&detail, offered).or_bad_request("该收藏品不可交换")?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
         let all = super::super::caerula_archive::pool(&mut candidate, &detail, &current, "relic");
@@ -225,7 +220,7 @@ pub(in crate::rlv2) fn dispatch(
     mut current: Value,
     choice: Option<&str>,
     leave: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut candidate = state.fork();
     let mut player = current["player"].clone();
     let zone = player["cursor"]["zone"].as_i64().or_bad_request("缺少紧急运输所在的区域")?;
@@ -307,7 +302,7 @@ pub(in crate::rlv2) fn confirm_return(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut candidate = state.fork();
     let mut current = candidate.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["troop"]["hasExpeditionReturn"] != true {
@@ -339,7 +334,7 @@ pub(in crate::rlv2) fn confirm_return(
             buffs.retain(|buff| buff.as_str().is_none_or(|id| !mutation(id)));
         }
     }
-    for reward in returns["rewards"].as_array().into_iter().flatten() {
+    for reward in returns["rewards"].array_items() {
         grant_reward_item(
             &mut candidate,
             pkg,
@@ -371,13 +366,10 @@ pub(in crate::rlv2) fn confirm_return(
     Ok(())
 }
 
-pub(in crate::rlv2) fn validate_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn validate_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     if let Some(dispatched) = state.get(&["rlv2", "current", "troop", "expedition"]) {
         let selected = jiyuan_mechanics::squad_members(squad);
-        if dispatched
-            .as_array()
-            .into_iter()
-            .flatten()
+        if dispatched.array_items()
             .filter_map(Value::as_str)
             .any(|id| selected.contains(id))
         {

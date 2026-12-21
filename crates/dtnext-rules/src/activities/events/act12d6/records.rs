@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::{ENDED, RuleError, Run, Value, inc, json, number};
 
 const STABLE_STATS: &[(&str, &str)] = &[
@@ -14,14 +14,14 @@ const STABLE_STATS: &[(&str, &str)] = &[
     ("StableChoiceCount", "choice_count"),
 ];
 
-fn played_mode<'r, 'a>(run: &'r Run<'a>) -> Result<(&'r str, &'a Value), RuleError> {
+fn played_mode<'r, 'a>(run: &'r Run<'a>) -> RuleResult<(&'r str, &'a Value)> {
     let id = run.current["status"]["mode"]
         .as_str()
         .filter(|id| run.content["modes"][*id].is_object()).or_internal("灰蕈迷境结算缺少有效难度")?;
     Ok((id, &run.content["modes"][id]))
 }
 
-pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) -> Result<(), RuleError> {
+pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) -> RuleResult {
     let (_, mode) = played_mode(run)?;
     let score = score(run, mode)?;
     run.set_phase(ENDED);
@@ -40,7 +40,7 @@ pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) -> Result<(), RuleErr
     Ok(())
 }
 
-pub(super) fn settle(run: &mut Run<'_>) -> Result<(), RuleError> {
+pub(super) fn settle(run: &mut Run<'_>) -> RuleResult {
     let (mode_id, mode) = played_mode(run)?;
     let mode_id = mode_id.to_owned();
     let end_time = number(&run.current["status"]["endTime"]);
@@ -51,7 +51,7 @@ pub(super) fn settle(run: &mut Run<'_>) -> Result<(), RuleError> {
         ("unlockRelic", "relic", end_time),
         ("unlockMode", "mode", end_time.clamp(0, i64::from(i32::MAX))),
     ] {
-        for id in record[field].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        for id in record[field].array_items().filter_map(Value::as_str) {
             let entry = &mut run.stable[section][id];
             entry["uts"] = json!(timestamp);
             entry["cnt"] = json!(number(&entry["cnt"]));
@@ -70,7 +70,7 @@ pub(super) fn settle(run: &mut Run<'_>) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn score(run: &Run<'_>, mode: &Value) -> Result<i64, RuleError> {
+fn score(run: &Run<'_>, mode: &Value) -> RuleResult<i64> {
     let record = &run.current["record"];
     let constants = &run.content["constTable"];
     let passed_zone = number(&record["passedZone"]).max(0) as usize;
@@ -111,7 +111,7 @@ fn cleared_ending<'a>(run: &'a Run<'_>) -> Option<&'a str> {
         .filter(|ending| run.content["endings"][*ending].is_object())
 }
 
-fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> Result<Value, RuleError> {
+fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> RuleResult<Value> {
     let allowed = mode["canUnlockItem"].as_i64().or_internal("灰蕈迷境难度缺少解锁规则")? > 0;
     let mut stats = run.stable["stats"]
         .as_object()
@@ -122,10 +122,7 @@ fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> Result<Value, RuleError> 
     let mut relics = Vec::new();
     let mut modes = Vec::new();
     if allowed && !run.meta.full_unlock {
-        for (id, item) in run.content["itemTable"]["items"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        for (id, item) in run.content["itemTable"]["items"].object_entries()
         {
             if item["type"] == "RELIC"
                 && number(&run.stable["relic"][id]["uts"]) <= 0
@@ -136,7 +133,7 @@ fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> Result<Value, RuleError> 
         }
         if cleared_ending(run).is_some() {
             let played_mode = &run.current["status"]["mode"];
-            for (id, mode) in run.content["modes"].as_object().into_iter().flatten() {
+            for (id, mode) in run.content["modes"].object_entries() {
                 if mode["unlockMode"] == *played_mode && number(&run.stable["mode"][id]["uts"]) <= 0
                 {
                     modes.push(id.as_str());
@@ -164,11 +161,8 @@ fn unlocks_relic(run: &Run<'_>, stats: &Value, item: &Value) -> bool {
         return required > 0 && number(count) >= required;
     }
 
-    let params: Vec<_> = item["unlockCondParams"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|param| param.as_str().unwrap_or_default())
+    let params: Vec<_> = item["unlockCondParams"].array_items()
+        .map(|param| param.str_or_empty())
         .collect();
     let counters = &run.meta.counters;
     let status = &run.current["status"];

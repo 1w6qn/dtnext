@@ -4,10 +4,7 @@ const RECRUIT_EFFECT_STATE: &[&str] = &["rlv2", "run", "recruitEffects"];
 
 pub(super) fn unavailable_once_relics(state: &mut PlayerState, ticket_index: &str) -> Vec<String> {
     let effects = crate::ext::ext_get(state, RECRUIT_EFFECT_STATE).unwrap_or_else(|| json!({}));
-    let mut slots = effects["onceSpent"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut slots = effects["onceSpent"].array_items()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -17,10 +14,7 @@ pub(super) fn unavailable_once_relics(state: &mut PlayerState, ticket_index: &st
                 continue;
             }
             slots.extend(
-                reserved_slots
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                reserved_slots.array_items()
                     .filter_map(Value::as_str)
                     .map(str::to_owned),
             );
@@ -34,9 +28,7 @@ pub(super) fn unavailable_once_relics(state: &mut PlayerState, ticket_index: &st
 pub(super) fn reserved_limited_direct_tickets(state: &mut PlayerState, ticket_index: &str) -> i64 {
     crate::ext::ext_get(state, RECRUIT_EFFECT_STATE)
         .and_then(|effects| {
-            effects
-                .get("limitedDirect")
-                .and_then(Value::as_object)
+            effects.field_object("limitedDirect")
                 .map(|tickets| {
                     tickets
                         .iter()
@@ -58,7 +50,7 @@ pub(super) fn save_ticket_recruit_effects(
     once_slots_by_option: &BTreeMap<String, Vec<String>>,
     limited_direct_options: &[String],
     replace_prefix: Option<&str>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if replace_prefix.is_none()
         && once_slots_by_option.is_empty()
         && limited_direct_options.is_empty()
@@ -166,7 +158,7 @@ pub(super) fn finish_ticket_recruit_effects(
     ticket_index: &str,
     option_id: Option<&str>,
     recruited: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(mut effects) = crate::ext::ext_get(state, RECRUIT_EFFECT_STATE) else {
         return Ok(());
     };

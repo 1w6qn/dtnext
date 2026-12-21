@@ -12,14 +12,9 @@ use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
 use roster::{Recruit, Troop};
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -68,7 +63,7 @@ impl<'a> Content<'a> {
             .find_map(|(key, row)| (key == id).then_some(row))
     }
 
-    fn milestone_id(&self) -> Result<&'a str, RuleError> {
+    fn milestone_id(&self) -> RuleResult<&'a str> {
         self.constants
             .str("MilestoneId").or_internal("次生预案缺少建设促进计划点数配置")
     }
@@ -185,7 +180,7 @@ fn entered(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
 }
 
-fn load(state: &mut PlayerState) -> Result<Progress, RuleError> {
+fn load(state: &mut PlayerState) -> RuleResult<Progress> {
     state
         .get(&SAVE)
         .filter(|value| !value.is_null())
@@ -195,7 +190,7 @@ fn load(state: &mut PlayerState) -> Result<Progress, RuleError> {
         .map_err(RuleError::from)
 }
 
-fn save(state: &mut PlayerState, progress: &Progress) -> Result<(), RuleError> {
+fn save(state: &mut PlayerState, progress: &Progress) -> RuleResult {
     // 客户端对字典合并 delta，显式删除已撤下的未任命助战实例。
     for key in state
         .object_keys(&["activity", TYPE, ID, "troop", "char"])
@@ -214,7 +209,7 @@ fn initialize(
     package: &Package,
     content: &Content<'_>,
     progress: &mut Progress,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if progress.production.refresh_ts <= 0 {
         progress.production.refresh_ts = content.start;
         progress.production.harvest_ts = content.start;
@@ -226,11 +221,7 @@ fn initialize(
     roster::init(progress, content, state, package)
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<Vec<String>, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let Some(content) = Content::load(package).filter(|content| content.rewarding(now)) else {
         return Ok(Vec::new());
     };
@@ -253,16 +244,14 @@ pub fn apply(
     action: &Action,
     seed: u64,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let content = Content::load(package)
         .filter(|content| is_activity(activity_id) && content.rewarding(now) && entered(state))
         .or_bad_request("次生预案未开放")?;
     let mut progress = load(state)?;
     initialize(state, package, &content, &mut progress)?;
     RuleError::reject_if(progress.global_ban, "次生预案玩法已受限")?;
-    if !content.playing(now) && matches!(action, Action::Start { .. }) {
-        return Err(RuleError::bad_request("支点建设已结束"));
-    }
+    RuleError::reject_if(!content.playing(now) && matches!(action, Action::Start { .. }), "支点建设已结束")?;
     // 新产线从本次操作时刻生效，旧产线先完成其已运行时间的结算。
     if matches!(
         action,
@@ -379,7 +368,7 @@ fn credit(
     progress: &mut Progress,
     content: &Content<'_>,
     gained: &BTreeMap<String, i64>,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let point_id = content.milestone_id()?;
     let points = gained.get(point_id).copied().unwrap_or(0);
     progress.milestone.point = progress
@@ -414,7 +403,7 @@ fn notify_items(
     state: &mut PlayerState,
     inventory: &BTreeMap<String, i64>,
     gained: &BTreeMap<String, i64>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for (id, count) in gained {
         if *count <= 0 || inventory.get(id).copied().unwrap_or_default() > 0 {
             continue;
@@ -434,7 +423,7 @@ pub(crate) const ELITE_PACK: &str = "act1vhalfidle_itempack_asc";
 pub(crate) fn elite_pack_contents(
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let invalid = || RuleError::internal("次生预案精英进阶信物的内容包定义无效");
     if reward.id != ELITE_PACK || reward.item_type != "ITEM_PACK" {
         return Err(invalid());
@@ -465,7 +454,7 @@ pub(crate) fn grant_activity_item(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !reward.id.starts_with("act1vhalfidle_") {
         return Ok(false);
     }
@@ -491,7 +480,7 @@ pub fn claim(
     package: &Package,
     now: i64,
     milestone: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let content = Content::load(package)
         .filter(|content| content.rewarding(now) && entered(state)).or_bad_request("建设促进计划未开放")?;
     let mut progress = load(state)?;

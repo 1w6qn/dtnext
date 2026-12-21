@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 fn pool<'a>(detail: &Record<'a>, zone: &str) -> Option<dtnext_data::List<'a>> {
@@ -23,7 +24,7 @@ pub(in crate::rlv2) fn forced_shop(
         .min()
 }
 
-pub(in crate::rlv2) fn mark_shop_used(state: &mut PlayerState, zone: &str) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn mark_shop_used(state: &mut PlayerState, zone: &str) -> RuleResult {
     crate::ext::ext_set_i64(state, &["rlv2", "run", "sarkaz", "shopRefresh", zone], 1)?;
     Ok(())
 }
@@ -41,7 +42,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, pkg: &Package, current: 
         for node in nodes.values_mut() {
             let shop = node["type"].as_i64() == Some(EV_BATTLE_SHOP);
             if let Some(refresh) = node.get_mut("refresh").and_then(Value::as_object_mut) {
-                let used = refresh["usedCount"].as_i64().unwrap_or(0);
+                let used = refresh["usedCount"].i64_or_zero();
                 refresh.insert("count".into(), json!((base + count).max(0)));
                 let price = free_shop
                     .filter(|_| !shop)

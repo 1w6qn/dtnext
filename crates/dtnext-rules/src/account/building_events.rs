@@ -1,9 +1,6 @@
 use dtnext_rules_core::tables::{CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 pub fn apply(
     state: &mut PlayerState,
@@ -12,7 +9,7 @@ pub fn apply(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     match action {
         "buildingVisitors" => Ok(Some(crate::meeting_board::building_visitors(state, now))),
         "startShare" => {
@@ -22,11 +19,11 @@ pub fn apply(
         }
         "shareReward" => {
             crate::social_credit::refresh_daily(state, package, now)?;
-            let share = args.get("share").and_then(Value::as_i64).or_bad_request("缺少情报分享会话")?;
+            let share = args.field_i64("share").or_bad_request("缺少情报分享会话")?;
             let claimed = crate::meeting_board::claim_info_share_reward(state, package, now, share)?;
             Ok(Some(json!({"claimed":claimed})))
         }
-        "receive" if args.get("kind").and_then(Value::as_str) == Some("visit") => {
+        "receive" if args.field_str("kind") == Some("visit") => {
             receive_visit(state, package, uid, now, args)?;
             Ok(Some(Value::Null))
         }
@@ -40,16 +37,16 @@ fn receive_visit(
     uid: &str,
     now: i64,
     event: &Value,
-) -> Result<(), RuleError> {
-    let id = event.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())
+) -> RuleResult {
+    let id = event.field_str("id").filter(|id| !id.is_empty())
         .or_bad_request("缺少访问事件标识")?;
     if ext_get(state, &["socialReceipts", id]).is_some() {
         return Ok(());
     }
     let payload = event.get("payload").unwrap_or(&Value::Null);
-    let visitor = payload.get("uid").and_then(Value::as_str)
+    let visitor = payload.field_str("uid")
         .filter(|visitor| !visitor.is_empty() && *visitor != uid).or_bad_request("访问者无效")?;
-    let ts = event.get("ts").and_then(Value::as_i64)
+    let ts = event.field_i64("ts")
         .filter(|ts| *ts > 0 && *ts <= now).or_bad_request("访问时间无效")?;
     if let Some(card) = payload.get("boardCard") {
         if crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
@@ -64,13 +61,13 @@ fn receive_visit(
     if let Some(slot) = state.object_keys(&["building", "rooms", "MEETING"])
         .and_then(|slots| slots.into_iter().next())
     {
-        let share = state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]).unwrap_or(0);
+        let share = state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
         let duration = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS)
             .and_then(|root| root.i64("CommunicationDuration"))
             .filter(|value| *value > 0).unwrap_or(86_400);
         // 原始访问时刻决定会话归属；迟到投递不计入后续新分享。
         if share > 0 && ts < share && ts >= share.saturating_sub(duration)
-            && payload.get("share").and_then(Value::as_i64) == Some(share)
+            && payload.field_i64("share") == Some(share)
         {
             if ext_get_i64(state, &["socialRelations", "shareVisitors", "share"]) != Some(share) {
                 ext_set(state, &["socialRelations", "shareVisitors"], json!({"share":share,"visitors":{}}))?;

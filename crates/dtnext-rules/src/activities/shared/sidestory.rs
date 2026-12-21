@@ -10,10 +10,8 @@ pub(in crate::activities) use stages::{
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::battle::BattleStage;
 use dtnext_rules_core::activity::wallet::ActivityWallet;
-use crate::{act54side, act55side, arkodc, RuleError};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
+use crate::{act54side, act55side, arkodc};
 
 pub(in crate::activities) fn player_stage_open(
     state: &mut PlayerState,
@@ -93,7 +91,7 @@ impl SideStory {
         package.is_some_and(|package| (self.rewarding)(package, now)) && (self.entered)(state)
     }
 
-    pub fn grant(state: &mut PlayerState, reward: &RewardBundle) -> Result<bool, RuleError> {
+    pub fn grant(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
         let Some(entry) = STORIES.iter().find(|entry| entry.wallet.token == reward.id) else {
             return Ok(false);
         };
@@ -113,7 +111,7 @@ pub(in crate::activities) fn lucky_furniture(
         .list("Themes")?;
     // Retain table order, including repeated furniture entries, for replay stability.
     let mut pool = Vec::new();
-    for theme in (0..themes.len()).filter_map(|index| themes.table(index)) {
+    for theme in themes.records() {
         if !theme.str("Key").is_some_and(|id| theme_ids.contains(&id)) {
             continue;
         }

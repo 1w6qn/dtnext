@@ -15,7 +15,7 @@ const STORY_LINES: [&str; 7] = [
 
 fn open_map(save: &mut Value, data: &Value) -> Result<()> {
     for (id, node) in rows(&data["mainMapData"]["nodes"])? {
-        let before = node["frontNodeId"].as_str().unwrap_or_default();
+        let before = node["frontNodeId"].str_or_empty();
         let zone = string(node, "zoneId")?;
         let chapter = match id.rsplit('_').next() {
             Some("06") => Some("mainline1"),
@@ -123,10 +123,7 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         {
             continue;
         }
-        let dialogs: Vec<_> = npc["dialogIds"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        let dialogs: Vec<_> = npc["dialogIds"].object_entries()
             .filter_map(|(id, _)| id.parse::<i64>().ok())
             .collect();
         if save["npc"]["normal"][node].is_null() {
@@ -141,7 +138,7 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         )?;
     }
     pending.sort_by_key(|entry| {
-        let row = &data["questData"][entry["id"].as_str().unwrap_or_default()];
+        let row = &data["questData"][entry["id"].str_or_empty()];
         (row["questRouteParam"].is_string(), number(&row["sortId"]))
     });
     save["quest"]["pending"] = Value::Array(pending);
@@ -209,10 +206,7 @@ fn unlock_difficulty(ctx: &mut Context<'_>) -> Result<()> {
             3 => 4,
             _ => 5,
         };
-        let region = ctx.data["mainMapData"]["zones"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        let region = ctx.data["mainMapData"]["zones"].object_entries()
             .any(|(id, data)| {
                 number(&data["sortId"]) == zone_rank && ctx.save["map"]["zone"][id].is_object()
             });
@@ -365,7 +359,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
     if action == Action::HomeSave {
         let pending = list(&ctx.save["quest"]["pending"]);
         for entry in pending {
-            let id = entry["id"].as_str().unwrap_or_default();
+            let id = entry["id"].str_or_empty();
             let npc = quest_npc(id);
             let dialog_id = quest_dialog(id);
             if flag(&ctx.private["homeNpc"][&npc]["isFinished"])
@@ -397,10 +391,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
     let electric = number(&ctx.private["electricPower"]);
     let base_npc =
         count(&ctx.save["npc"]["base"]["trap"]) + count(&ctx.save["npc"]["base"]["enemy"]);
-    let band_count = ctx.save["band"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let band_count = ctx.save["band"].object_entries()
         .filter(|(_, band)| number(&band["level"]) > 0)
         .count() as i64;
     for (id, value, target) in [
@@ -442,10 +433,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
     }
     if action == Action::HomeSave {
         let buildings = |save: &Value| {
-            save["base"]["building"]
-                .as_object()
-                .into_iter()
-                .flatten()
+            save["base"]["building"].object_entries()
                 .flat_map(|(id, entries)| {
                     list(entries)
                         .iter()

@@ -3,9 +3,7 @@
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::stage::{UnlockIndex, DUNGEON};
 use dtnext_state::{DungeonStageEntry, DungeonStageField};
-
 use super::*;
-use crate::RuleError;
 
 // 先收集再写入，避免一次通关递归解锁下一层。额外免理智次数由活动单独维护。
 pub(crate) fn scan_unlock_chain(
@@ -14,7 +12,7 @@ pub(crate) fn scan_unlock_chain(
     anchor_stage: &str,
     anchor_state: i64,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let index = UnlockIndex::load(package);
     let mut unlocked = Vec::new();
     if anchor_state >= 2 && matches!(anchor_stage, year5::LIMITED_ENTRY | year5::PERMANENT_ENTRY) {

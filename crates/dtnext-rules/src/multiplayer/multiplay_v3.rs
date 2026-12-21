@@ -7,17 +7,11 @@ mod progression;
 mod season;
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use self::content::Season;
 use super::{multiplay_battle::string, multiplay_squad};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub(crate) const FAMILY: &str = content::ACTIVITY_TYPE;
 const EXT: &str = "multiplayV3";
@@ -49,7 +43,7 @@ pub enum Action {
     InviteSwitch,
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     season::refresh(state, package, now)?;
     if season::check_entry(state).is_ok() {
         for id in content::rewarding_seasons(package, now) {
@@ -80,7 +74,7 @@ pub(crate) fn settle_medals(
     now: i64,
     activity_id: &str,
     group: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let group = group.or_else(|| {
         pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
             .str("MedalGroupId")
@@ -93,7 +87,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     let Some(id) = reward
         .id
         .strip_suffix("_token_cap")
@@ -127,7 +121,7 @@ pub fn execute(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let activity_id = string(args, "activityId")?;
     let season = content::load(package, activity_id)?;
     let until = match action {
@@ -197,7 +191,7 @@ pub fn execute(
 
 pub(crate) fn deliver_like(
     state: &mut PlayerState, package: &Package, uid: &str, now: i64, sent_at: i64, like: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = string(like, "activityId")?;
     let season = content::load(package, id)?;
     if string(like, "partnerUid")? != uid || string(like, "sourceUid")? == uid
@@ -217,7 +211,7 @@ pub(crate) fn deliver_like(
     notify_unlocks(state, &season, now, Some(before), coin)
 }
 
-fn list<'a>(args: &'a Value, name: &str) -> Result<&'a [Value], RuleError> {
+fn list<'a>(args: &'a Value, name: &str) -> RuleResult<&'a [Value]> {
     args.get(name)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
@@ -229,16 +223,11 @@ fn number(value: &Value, name: &str) -> i64 {
 }
 
 fn stage_value(state: &mut PlayerState, id: &str, stage: &str, field: &str) -> i64 {
-    state
-        .get_i64(&["activity", FAMILY, id, "stage", stage, field])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["activity", FAMILY, id, "stage", stage, field])
 }
 
 fn mode_stars(state: &mut PlayerState, season: &Season, mode: &str) -> i64 {
-    season.data["MapTypeDataDict"][mode]["StageIdInModeList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    season.data["MapTypeDataDict"][mode]["StageIdInModeList"].array_items()
         .filter_map(Value::as_str)
         .map(|stage| stage_value(state, &season.id, stage, "star").clamp(0, 3))
         .sum()
@@ -258,8 +247,7 @@ fn mode_unlocked(state: &mut PlayerState, season: &Season, mode: &str, now: i64)
 
 fn mentor_open(state: &mut PlayerState, season: &Season) -> bool {
     let cond = &season.data["MatchPosDataDict"]["COACH"]["UnlockCond"];
-    cond.is_object() && season.data["MapDataDict"]
-        .as_object().into_iter().flatten()
+    cond.is_object() && season.data["MapDataDict"].object_entries()
         .filter(|(stage, row)| {
             row["ModeId"].as_str().is_some_and(|mode| {
                 season.data["MapTypeDataDict"][mode]["Difficulty"] == cond["Diff"]
@@ -271,20 +259,18 @@ fn mentor_open(state: &mut PlayerState, season: &Season) -> bool {
 
 fn reverse_open(state: &mut PlayerState, season: &Season) -> bool {
     let cond = &season.data["ConstData"]["InverseUnlockCond"];
-    cond.is_object() && season.data["MapTypeDataDict"]
-        .as_object().into_iter().flatten()
+    cond.is_object() && season.data["MapTypeDataDict"].object_entries()
         .filter(|(_, mode)| mode["Difficulty"] == cond["Diff"])
         .map(|(id, _)| mode_stars(state, season, id))
         .sum::<i64>() >= number(cond, "RequireStarCnt")
 }
 
 fn buff_coin(state: &mut PlayerState, season: &Season) -> i64 {
-    state.get_i64(&["activity", FAMILY, &season.id, "troop", "buff", "coin"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["activity", FAMILY, &season.id, "troop", "buff", "coin"])
 }
 
 fn unlock_status(state: &mut PlayerState, season: &Season, now: i64) -> Value {
-    let modes: Vec<_> = season.data["MapTypeDataDict"].as_object().into_iter().flatten()
+    let modes: Vec<_> = season.data["MapTypeDataDict"].object_entries()
         .filter(|(id, row)| row["Difficulty"] != "TRAINING" && mode_unlocked(state, season, id, now))
         .map(|(id, _)| id)
         .collect();
@@ -293,7 +279,7 @@ fn unlock_status(state: &mut PlayerState, season: &Season, now: i64) -> Value {
 
 fn notify_unlocks(
     state: &mut PlayerState, season: &Season, now: i64, before: Option<Value>, coin: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = [EXT, &season.id, "observedUnlocks"];
     let current = unlock_status(state, season, now);
     let cached = crate::ext::ext_get(state, &path);
@@ -301,7 +287,7 @@ fn notify_unlocks(
     let earned_key = buff_coin(state, season) > coin;
     if active {
         if let Some(old) = cached.as_ref().or(before.as_ref()) {
-            let modes: Vec<_> = current["modeList"].as_array().into_iter().flatten()
+            let modes: Vec<_> = current["modeList"].array_items()
                 .filter(|id| !old["modeList"].as_array().is_some_and(|values| values.contains(id)))
                 .collect();
             let mentor = current["mentor"] == true && old["mentor"] != true;
@@ -332,14 +318,12 @@ fn admission(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = season.id.as_str();
     let global_ban = state
         .get(&["activity", FAMILY, id, "globalBan"])
         .and_then(|value| value.as_bool());
-    let banned_until = state
-        .get_i64(&["activity", FAMILY, id, "match", "bannedUntilTs"])
-        .unwrap_or(0);
+    let banned_until = state.get_i64_or_zero(&["activity", FAMILY, id, "match", "bannedUntilTs"]);
     if global_ban == Some(true) || banned_until > now {
         return Ok(json!({"result":2,"team":null}));
     }
@@ -372,10 +356,7 @@ fn admission(
             {
                 continue;
             }
-            let available: Vec<_> = mode["StageIdInModeList"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let available: Vec<_> = mode["StageIdInModeList"].array_items()
                 .filter_map(Value::as_str)
                 .filter(|stage| season.stage_open(stage, now))
                 .collect();
@@ -450,10 +431,7 @@ fn admission(
     profile["modeDifficulty"] = json!(mode_difficulty);
     profile["stageSelection"] = json!(stage_selection);
     profile["stageReverseUnlocked"] = json!(reverse_unlocked);
-    let temporary_max = season.data["IdentityDataList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let temporary_max = season.data["IdentityDataList"].array_items()
         .find(|identity| identity["Type"] == "TEMPORARY")
         .map_or(0, |identity| number(identity, "MaxNum"));
     profile["tempCharMax"] = json!(temporary_max);
@@ -465,7 +443,7 @@ fn admission(
 }
 
 fn temporary_operators(package: &Package, season: &Season) -> Value {
-    let candidates: BTreeMap<_, _> = season.data["TempCharDataList"].as_array().into_iter().flatten().enumerate()
+    let candidates: BTreeMap<_, _> = season.data["TempCharDataList"].array_items().enumerate()
         .filter_map(|(index, config)| {
             let id = config["CharId"].as_str()?;
             let character = package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)?;
@@ -485,10 +463,7 @@ fn roster_eligible(squad: &Value, characters: &Value, required: usize) -> bool {
         return count >= required;
     }
     let owned: BTreeSet<_> =
-        characters
-            .as_object()
-            .into_iter()
-            .flat_map(|chars| chars.values())
+        characters.object_values()
             .filter_map(|character| character["charId"].as_str())
             .collect();
     owned.len() >= required

@@ -8,18 +8,12 @@ pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
-
 use content::{Activity, Challenge, Milestone, ACTIVITY_TYPE};
 use course::{Course, Phase};
 use shop::ShopCounters;
@@ -101,7 +95,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     battle: Option<(&str, i64)>,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     if battle.is_some_and(|(stage, _)| !stage.starts_with("act35side_")) {
         return Ok(None);
     }
@@ -118,7 +112,7 @@ pub fn refresh(
     if let Some((stage, kills)) = battle {
         if stage == activity.campaign_stage && now <= activity.end_ts && kills > 0 {
             let path = ["activity", ACTIVITY_TYPE, id, "campaignCnt"];
-            let best = state.get_i64(&path).unwrap_or(0);
+            let best = state.get_i64_or_zero(&path);
             state.set_value(
                 &path,
                 json!(best.max(kills.min(activity.campaign_enemy_count))),
@@ -144,7 +138,7 @@ pub fn apply(
     uid: &str,
     activity_id: &str,
     action: Action<'_>,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let activity = content::load(package, activity_id)?;
     let deadline = if matches!(action, Action::Settle) {
         activity.reward_end_ts
@@ -285,7 +279,7 @@ pub fn apply(
     Ok(outcome)
 }
 
-fn initialize(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, activity: &Activity) -> RuleResult {
     let base = ["activity", ACTIVITY_TYPE, &activity.id];
     for (field, initial) in [
         ("carving", Value::Null),
@@ -309,7 +303,7 @@ fn refresh_courses(
     activity: &Activity,
     now: i64,
     notify_entry: bool,
-) -> Result<(bool, Vec<String>), RuleError> {
+) -> RuleResult<(bool, Vec<String>)> {
     let previous = state.get(&["activity", ACTIVITY_TYPE, &activity.id, "unlock"]);
     let baseline = previous.as_ref().and_then(Value::as_object);
     let was_unlocked = baseline.is_some_and(|map| !map.is_empty());
@@ -326,11 +320,7 @@ fn refresh_courses(
     Ok((was_unlocked, unlocked))
 }
 
-fn unlock_courses(
-    state: &mut PlayerState,
-    activity: &Activity,
-    now: i64,
-) -> Result<Vec<String>, RuleError> {
+fn unlock_courses(state: &mut PlayerState, activity: &Activity, now: i64) -> RuleResult<Vec<String>> {
     if now > activity.end_ts || !entry_unlocked(state, activity) {
         return Ok(Vec::new());
     }
@@ -357,24 +347,23 @@ fn entry_unlocked(state: &mut PlayerState, activity: &Activity) -> bool {
 
 fn record(state: &mut PlayerState, activity_id: &str, challenge_id: &str) -> i64 {
     state
-        .get_i64(&[
+        .get_i64_or_zero(&[
             "activity",
             ACTIVITY_TYPE,
             activity_id,
             "record",
             challenge_id,
         ])
-        .unwrap_or(0)
         .max(0)
 }
 
-fn challenge<'a>(activity: &'a Activity, id: &str) -> Result<&'a Challenge, RuleError> {
+fn challenge<'a>(activity: &'a Activity, id: &str) -> RuleResult<&'a Challenge> {
     activity
         .challenges
         .get(id).or_bad_request("未知的铭刻课程")
 }
 
-fn read_course(state: &mut PlayerState, activity_id: &str) -> Result<Option<Course>, RuleError> {
+fn read_course(state: &mut PlayerState, activity_id: &str) -> RuleResult<Option<Course>> {
     state
         .get(&["activity", ACTIVITY_TYPE, activity_id, "carving"])
         .filter(|value| !value.is_null())
@@ -388,7 +377,7 @@ fn settle(
     now: i64,
     activity: &Activity,
     course: Course,
-) -> Result<Settlement, RuleError> {
+) -> RuleResult<Settlement> {
     let activity_id = &activity.id;
     let challenge = challenge(activity, &course.id)?;
     let old_round = record(state, activity_id, &course.id);
@@ -405,7 +394,7 @@ fn settle(
         0
     };
     let path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"];
-    let point_before = state.get_i64(&path).unwrap_or(0);
+    let point_before = state.get_i64_or_zero(&path);
     let point_after = point_before
         .checked_add(point_stage)
         .and_then(|value| value.checked_add(point_round))
@@ -453,7 +442,7 @@ struct ExperienceBand {
     points: i64,
 }
 
-fn decode_round_experience(bytes: &[u8]) -> Result<RoundExperience, RuleError> {
+fn decode_round_experience(bytes: &[u8]) -> RuleResult<RoundExperience> {
     let data: RoundExperience = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("invalid carving-round-experience: {err}")))?;
     let points_valid = |points: i64| points >= 0 && i32::try_from(points).is_ok();
@@ -471,7 +460,7 @@ fn decode_round_experience(bytes: &[u8]) -> Result<RoundExperience, RuleError> {
     Ok(data)
 }
 
-fn round_experience(package: &Package, old: i64, new: i64) -> Result<i64, RuleError> {
+fn round_experience(package: &Package, old: i64, new: i64) -> RuleResult<i64> {
     const BASELINE: &[u8] = include_bytes!("../../../../../data/rule-data/carving-round-experience.json");
     let rules = package.cached_projection(|| {
         decode_round_experience(package.rule_data("carving-round-experience").unwrap_or(BASELINE))
@@ -520,7 +509,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let activity = content::load(package, activity_id)?;
     if !(activity.start_ts..=activity.reward_end_ts).contains(&now)
         || !entry_unlocked(state, &activity)
@@ -535,9 +524,7 @@ pub fn claim(
     }
     let got_path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"];
     let mut got = milestone_got(state, activity_id)?;
-    let points = state
-        .get_i64(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"])
-        .unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"]);
     if milestone_id.is_some_and(|id| {
         !activity
             .milestones
@@ -574,7 +561,7 @@ pub fn claim(
     })
 }
 
-fn milestone_got(state: &mut PlayerState, activity_id: &str) -> Result<Vec<String>, RuleError> {
+fn milestone_got(state: &mut PlayerState, activity_id: &str) -> RuleResult<Vec<String>> {
     state
         .get(&["activity", ACTIVITY_TYPE, activity_id, "milestone", "got"])
         .filter(|value| !value.is_null())
@@ -596,7 +583,7 @@ fn repeat_reward(milestone: &Milestone, original_got: &[String]) -> Option<Rewar
     Some(RewardBundle::new("REP_COIN", count, "REP_COIN"))
 }
 
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RuleError> {
+fn decode<T: DeserializeOwned>(value: Value) -> RuleResult<T> {
     serde_json::from_value(value)
         .map_err(|error| RuleError::internal(format!("宝石铭刻存档结构无效: {error}")))
 }

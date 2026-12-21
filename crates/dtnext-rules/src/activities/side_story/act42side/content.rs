@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 
 pub use dtnext_rules_core::activity::act42side::{ORIGINAL, RERUN, TYPE};
 pub(crate) use dtnext_rules_core::activity::act42side::{edition_at, schedule, Schedule};
@@ -30,7 +28,7 @@ pub(super) struct Task {
     pub rewards: Vec<RewardBundle>,
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let schedule = schedule(package, id)
         .filter(|_| [ORIGINAL, RERUN].contains(&id)).or_bad_request("未知的制铳师之夜活动")?;
     crate::activities::shared::tables::detail_entries(package, "TypeAct42SideData")
@@ -48,9 +46,7 @@ fn read(package: &Package, schedule: Schedule, row: Record<'_>) -> Option<Activi
             Some((
                 entry.str("Key")?.to_owned(),
                 Task {
-                    previous: task
-                        .str("PreposedTaskId")
-                        .filter(|id| !id.is_empty())
+                    previous: task.nonempty_str("PreposedTaskId")
                         .map(str::to_owned),
                     stage: task.str("StageId")?.to_owned(),
                     rewards: tables(task.list("Rewards")?)
@@ -100,7 +96,7 @@ fn read(package: &Package, schedule: Schedule, row: Record<'_>) -> Option<Activi
         .map(|entry| {
             let entry = entry?;
             Some((
-                usize::try_from(entry.i64("CompletedCnt").unwrap_or(0)).ok()?,
+                usize::try_from(entry.i64_or_zero("CompletedCnt")).ok()?,
                 read_reward(package, entry.table("Reward")?)?,
             ))
         })

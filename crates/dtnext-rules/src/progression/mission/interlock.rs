@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 use crate::multiplayer::interlock::{missions_open, refresh_mission_nodes, ID};
 
@@ -7,7 +6,7 @@ pub(super) fn claim(
     package: &Package,
     now: i64,
     request: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if !missions_open(state, package, now) || matches!(request, ActivityClaim::Group(_)) {
         return Ok(out);

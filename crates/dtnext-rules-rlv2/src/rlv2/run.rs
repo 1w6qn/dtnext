@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::exploration::{clear_run_context, set_vision_value, vision_max, vision_value};
 use super::*;
 
@@ -11,7 +11,7 @@ pub fn create_game(
     args: &CreateGameArgs,
     map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let pushes = create_game_inner(&mut candidate, pkg, now, args, map_config, pool_config)?;
     *state = candidate;
@@ -25,7 +25,7 @@ fn create_game_inner(
     args: &CreateGameArgs,
     map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let theme = args.theme.as_str();
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
@@ -308,8 +308,7 @@ fn legacy_opening_pending(
         has_reached_zone3(&record)
     };
     let legacy: Vec<String> = (!special).then_some(&record).and_then(|record| record
-        .get("legacy")
-        .and_then(Value::as_array))
+        .field_array("legacy"))
         .map(|rows| {
             rows.iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -460,7 +459,7 @@ pub fn choose_initial_relic(
     pkg: &crate::Context<'_>,
     now: i64,
     select: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::choose_band(state, pkg, now, select);
@@ -470,7 +469,7 @@ pub fn choose_initial_relic(
     let pending = common::pending_events(&player);
     let Some(event_index) = pending
         .iter()
-        .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RELIC"))
+        .position(|e| e.field_str("type") == Some("GAME_INIT_RELIC"))
     else {
         return Ok(Vec::new());
     };
@@ -481,24 +480,20 @@ pub fn choose_initial_relic(
     let Some((key, relic)) = super::opening::resolve_initial_relic(&pending[event_index], select) else {
         return Ok(Vec::new());
     };
-    let relic_id = relic
-        .get("id")
-        .and_then(Value::as_str)
+    let relic_id = relic.field_str("id")
         .unwrap_or_default()
         .to_string();
     if relic_id.is_empty() {
         return Ok(Vec::new());
     }
-    let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
+    let count = relic.field_i64("count").unwrap_or(1);
     // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
     let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, key, pool_config.as_ref());
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])
         .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
-    let mut relic_map = inventory
-        .get("relic")
-        .and_then(Value::as_object)
+    let mut relic_map = inventory.field_object("relic")
         .cloned()
         .unwrap_or_default();
     let index = next_slot_index(relic_map.keys(), "r_", 0);
@@ -524,9 +519,7 @@ pub fn choose_initial_relic(
             match buff.key.as_str() {
                 "set_dice" => {
                     if let Some(id) = buff.text("id") {
-                        let mut dice = module
-                            .get("dice")
-                            .and_then(Value::as_object)
+                        let mut dice = module.field_object("dice")
                             .cloned()
                             .unwrap_or_default();
                         dice.insert("id".into(), json!(id));
@@ -540,9 +533,7 @@ pub fn choose_initial_relic(
                 }
                 "level_limitation_up" => {
                     let up = buff.num("up").unwrap_or(0.0) as i64;
-                    let cur = property
-                        .get("maxLevel")
-                        .and_then(Value::as_i64)
+                    let cur = property.field_i64("maxLevel")
                         .unwrap_or(10);
                     if let Some(obj) = property.as_object_mut() {
                         obj.insert("maxLevel".into(), json!(cur + up));
@@ -580,7 +571,7 @@ pub fn choose_initial_relic(
                         set_vision_value(&mut module, value, max);
                     } else if theme == "rogue_2" && id == "rogue_2_hpmax" {
                         for key in ["max", "current"] {
-                            let before = property["hp"][key].as_i64().unwrap_or(0);
+                            let before = property["hp"][key].i64_or_zero();
                             property["hp"][key] = json!(before.saturating_add(amount as i64));
                         }
                     } else if theme == "rogue_2" && id == super::caerula_combat::SURVIVOR_CONTRACT {
@@ -648,7 +639,7 @@ pub fn choose_initial_explore_tool(
     state: &mut PlayerState,
     now: i64,
     select: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
     };
@@ -657,7 +648,7 @@ pub fn choose_initial_explore_tool(
     };
     let mut pending = common::pending_events(&player);
     let Some(position) = pending.iter().position(|event| {
-        event.get("type").and_then(Value::as_str) == Some("GAME_INIT_EXPLORE_TOOL")
+        event.field_str("type") == Some("GAME_INIT_EXPLORE_TOOL")
     }) else {
         return Ok(false);
     };
@@ -669,7 +660,7 @@ pub fn choose_initial_explore_tool(
         .and_then(|items| items.get(select))
         .and_then(|item| {
             let id = item.get("id")?.as_str()?.to_string();
-            let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+            let count = item.field_i64("count").unwrap_or(1);
             Some((id, count))
         })
     else {
@@ -678,7 +669,7 @@ pub fn choose_initial_explore_tool(
     pending.remove(position);
     player["pending"] = Value::Array(pending);
     if current["game"]["theme"].as_str() != Some("rogue_3")
-        || player["cursor"]["zone"].as_i64().unwrap_or(0) > 0
+        || player["cursor"]["zone"].i64_or_zero() > 0
     {
         player["state"] = json!("WAIT_MOVE");
     }
@@ -695,11 +686,7 @@ pub fn choose_initial_explore_tool(
     Ok(true)
 }
 
-pub fn give_up_game(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<GiveUpOutcome, RuleError> {
+pub fn give_up_game(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<GiveUpOutcome> {
     let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
     };
@@ -709,7 +696,7 @@ pub fn give_up_game(
         .as_ref()
         .and_then(Value::as_array)
         .is_some_and(|events| {
-            events.iter().any(|event| event.get("type").and_then(Value::as_str) == Some("GAME_SETTLE"))
+            events.iter().any(|event| event.field_str("type") == Some("GAME_SETTLE"))
         })
     {
         return Ok(GiveUpOutcome::AlreadySettling);
@@ -740,11 +727,7 @@ pub fn give_up_game(
 }
 
 /// 置顶保存在全局 rlv2.pinned，取消时须写 JSON null。
-pub fn set_pinned(
-    state: &mut PlayerState,
-    pkg: &Package,
-    id: Option<&str>,
-) -> Result<bool, RuleError> {
+pub fn set_pinned(state: &mut PlayerState, pkg: &Package, id: Option<&str>) -> RuleResult<bool> {
     let target = match id {
         None | Some("") => Value::Null,
         Some(theme) => {

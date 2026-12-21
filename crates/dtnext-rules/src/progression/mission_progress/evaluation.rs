@@ -1,7 +1,6 @@
 use dtnext_rules_core::character::assist_rarity_limit;
 use dtnext_rules_core::mission::{counter_or_stage_progress, diy_comfort_value};
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-
 use super::*;
 
 fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
@@ -38,12 +37,8 @@ fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     };
     let mut matched = 0;
     for inst in insts {
-        let level = state
-            .get_i64(&["troop", "chars", inst.as_str(), "level"])
-            .unwrap_or(0);
-        let phase = state
-            .get_i64(&["troop", "chars", inst.as_str(), "evolvePhase"])
-            .unwrap_or(0);
+        let level = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "level"]);
+        let phase = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "evolvePhase"]);
         // 精英化后等级归 1；更高阶段已跨过低阶段的等级门槛。
         if (phase, level) < (need_phase, need_level) {
             continue;
@@ -81,9 +76,7 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     };
     let mut matched = 0;
     for inst in insts {
-        let phase = state
-            .get_i64(&["troop", "chars", inst.as_str(), "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", inst.as_str(), "evolvePhase"]);
         if phase < 2 {
             continue;
         }
@@ -101,7 +94,7 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
             continue;
         };
         for (equip_id, entry) in map {
-            if entry.get("locked").and_then(Value::as_i64) != Some(0) {
+            if entry.field_i64("locked") != Some(0) {
                 continue;
             }
             let Some(def) = pkg.record(UNIEQUIP_TABLE, "EquipDict", equip_id) else {
@@ -140,12 +133,8 @@ fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
         if room_id != *room_type {
             continue;
         }
-        let level = state
-            .get_i64(&["building", "roomSlots", slot.as_str(), "level"])
-            .unwrap_or(0);
-        let slot_state = state
-            .get_i64(&["building", "roomSlots", slot.as_str(), "state"])
-            .unwrap_or(0);
+        let level = state.get_i64_or_zero(&["building", "roomSlots", slot.as_str(), "level"]);
+        let slot_state = state.get_i64_or_zero(&["building", "roomSlots", slot.as_str(), "state"]);
         if level >= need_level && slot_state == 2 {
             matched += 1;
         }
@@ -182,9 +171,7 @@ pub(crate) fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &Miss
         "DiyComfort" => diy_comfort_value(state, meta),
         "CharIntimacy" => char_intimacy_value(state, pkg, meta),
         "HasEquipment" => has_equipment_value(state, pkg, meta),
-        "UpgradePlayer" if meta.param.len() >= 2 => state
-            .get_i64(&["status", "level"])
-            .unwrap_or(0)
+        "UpgradePlayer" if meta.param.len() >= 2 => state.get_i64_or_zero(&["status", "level"])
             .max(0)
             .min(int_or(&meta.param[1], 1).max(1)),
         "GainTeamChar" => completed_power_count(state, pkg),
@@ -234,7 +221,7 @@ fn mastery_attained(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     }
     let reached = |skills: &Value| {
         skills.as_array().is_some_and(|entries| entries.iter().any(|skill| {
-            skill.get("specializeLevel").and_then(Value::as_i64).is_some_and(|rank| rank >= need)
+            skill.field_i64("specializeLevel").is_some_and(|rank| rank >= need)
         }))
     };
     let Some(mut chars) = state.object_rows(&["troop", "chars"]) else { return 0 };

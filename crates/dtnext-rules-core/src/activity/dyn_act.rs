@@ -1,17 +1,14 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use dtnext_data::Package;
-use serde_json::{Map, Value};
-
+use crate::prelude::*;
 use crate::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
-use crate::{RuleError, RuleOptionExt};
 
 const MAX_DECODED_BYTES: usize = 1024 * 1024;
 const MAX_BASE64_BYTES: usize = MAX_DECODED_BYTES.div_ceil(3) * 4;
 const MAX_DEPTH: usize = 16;
 const MAX_ENTRIES: usize = 16_384;
 
-pub fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value, RuleError> {
+pub fn require_dyn_act_config(package: &Package, activity_id: &str) -> RuleResult<Value> {
     let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS).or_internal("内容包缺少 ActivityTable")?;
     let entry = root
         .list("DynActs")

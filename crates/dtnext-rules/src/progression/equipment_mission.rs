@@ -1,16 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_profession, CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS_CONTAINER, CHAR_PATCH_TABLE,
     PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
-use crate::RuleError;
 use super::str_list;
 
 const MISSION_CONTAINER: &str = "MissionList";
@@ -81,9 +76,7 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
             if owner_char_id.is_empty() {
                 continue;
             }
-            let equip_template_id = equip
-                .str("TmplId")
-                .filter(|id| !id.is_empty())
+            let equip_template_id = equip.nonempty_str("TmplId")
                 .unwrap_or(&owner_char_id)
                 .to_string();
             let index = defs.len();
@@ -189,7 +182,7 @@ fn stat_values(value: Option<&Value>, convert: fn(Option<&Value>) -> i64) -> Vec
 impl StatView {
     fn parse(stats: &Value, inst_by_char: &HashMap<String, i64>) -> Self {
         let mut view = StatView::default();
-        if let Some(advanced) = stats.get("charAdvancedStats").and_then(Value::as_object) {
+        if let Some(advanced) = stats.field_object("charAdvancedStats") {
             for (char_id, entry) in advanced {
                 if let Some(entry) = entry.as_object() {
                     if let Some(damage) = entry.get("outputDamageTotal") {
@@ -211,7 +204,7 @@ impl StatView {
                 }
             }
         }
-        if let Some(rows) = stats.get("charStats").and_then(Value::as_array) {
+        if let Some(rows) = stats.field_array("charStats") {
             view.has_char_stats = !rows.is_empty();
             for row in rows {
                 let key = row.get("Key");
@@ -244,7 +237,7 @@ impl StatView {
                 *count = count.saturating_add(value);
             }
         }
-        if let Some(rows) = stats.get("skillTrigStats").and_then(Value::as_array) {
+        if let Some(rows) = stats.field_array("skillTrigStats") {
             view.has_skill_stats = !rows.is_empty();
             for row in rows {
                 let key = row.get("Key");
@@ -268,7 +261,7 @@ impl StatView {
                 *count = count.saturating_add(value);
             }
         }
-        if let Some(info) = stats.get("extraBattleInfo").and_then(Value::as_object) {
+        if let Some(info) = stats.field_object("extraBattleInfo") {
             view.has_extra = !info.is_empty();
             for (name, value) in info {
                 if let Some(id) = name.strip_prefix("OUTPUT_DAMAGE_TOTAL,") {
@@ -282,7 +275,7 @@ impl StatView {
                 }
             }
         }
-        if let Some(rows) = stats.get("charList").and_then(Value::as_object) {
+        if let Some(rows) = stats.field_object("charList") {
             for (char_id, inst) in inst_by_char {
                 let Some(row) = rows.get(&inst.to_string()).and_then(Value::as_array) else {
                     continue;
@@ -472,11 +465,11 @@ impl BattleCtx {
                 ctx.has_unresolved_member = true;
             }
         }
-        let Some(slots) = input.squad.get("slots").and_then(Value::as_array) else {
+        let Some(slots) = input.squad.field_array("slots") else {
             return ctx;
         };
         for slot in slots {
-            let Some(inst) = slot.get("charInstId").and_then(Value::as_i64) else {
+            let Some(inst) = slot.field_i64("charInstId") else {
                 continue;
             };
             if inst <= 0 {
@@ -492,9 +485,7 @@ impl BattleCtx {
                 continue;
             };
             // 编队 currentTmpl 记录开战时的职业，不能从结算时角色页的选择反推。
-            let selected = slot
-                .get("currentTmpl")
-                .and_then(Value::as_str)
+            let selected = slot.field_str("currentTmpl")
                 .filter(|id| !id.is_empty())
                 .unwrap_or(&char_id);
             if selected != char_id {
@@ -522,9 +513,7 @@ impl BattleCtx {
 
     fn deployed(&self, stats: &StatView, char_id: &str) -> bool {
         stats
-            .deploy_count(char_id)
-            .map(|count| count > 0)
-            .unwrap_or(false)
+            .deploy_count(char_id).is_some_and(|count| count > 0)
     }
 
     fn other_members(&self, char_id: &str) -> usize {
@@ -959,15 +948,12 @@ fn saved_mission(
 ) -> Option<(i64, i64, Map<String, Value>)> {
     let value = state.get(&["equipment", "missions", mission_id])?;
     let object = value.as_object()?.clone();
-    let current = object.get("value").and_then(Value::as_i64).unwrap_or(0);
-    let target = object.get("target").and_then(Value::as_i64).unwrap_or(0);
+    let current = object.field_i64("value").unwrap_or(0);
+    let target = object.field_i64("target").unwrap_or(0);
     Some((current, target, object))
 }
 
-pub fn apply_advances(
-    state: &mut PlayerState,
-    advances: &[EquipMissionAdvance],
-) -> Result<(), RuleError> {
+pub fn apply_advances(state: &mut PlayerState, advances: &[EquipMissionAdvance]) -> RuleResult {
     for advance in advances {
         let existing = saved_mission(state, &advance.mission_id);
         let (current, target, mut object) = match existing {
@@ -994,7 +980,7 @@ pub fn apply_advances(
 }
 
 /// 为客户端可见的未解锁模组任务补齐初始进度，否则客户端找不到任务条目时不会设置本地描述文本。
-pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> Result<usize, RuleError> {
+pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> RuleResult<usize> {
     let Some(rows) = state.object_rows(&["troop", "chars"]) else {
         return Ok(0);
     };
@@ -1033,12 +1019,8 @@ pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> Result
         if target <= 0 {
             continue;
         }
-        let current = state
-            .get_i64(&["equipment", "missions", def.id.as_str(), "value"])
-            .unwrap_or(0);
-        let saved_target = state
-            .get_i64(&["equipment", "missions", def.id.as_str(), "target"])
-            .unwrap_or(0);
+        let current = state.get_i64_or_zero(&["equipment", "missions", def.id.as_str(), "value"]);
+        let saved_target = state.get_i64_or_zero(&["equipment", "missions", def.id.as_str(), "target"]);
         if state.contains(&["equipment", "missions", def.id.as_str()]) && saved_target >= target {
             continue;
         }
@@ -1103,7 +1085,7 @@ pub fn record_battle_progress(
     state: &mut PlayerState,
     package: &Package,
     input: &EquipBattleInput<'_>,
-) -> Result<Vec<EquipMissionAdvance>, RuleError> {
+) -> RuleResult<Vec<EquipMissionAdvance>> {
     if input.complete_state < 2 {
         return Ok(Vec::new());
     }

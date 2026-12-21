@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = super::super::sarkaz_mechanics::THEME;
@@ -60,7 +61,7 @@ fn change(
     pkg: &Package,
     current: &mut Value,
     next: Option<(&str, i64)>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let previous = current_id(current).map(str::to_owned);
     let mut pushes = Vec::new();
     if let Some(id) = previous
@@ -94,7 +95,7 @@ pub(in crate::rlv2) fn clear(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     change(state, pkg, current, None)
 }
 
@@ -106,7 +107,7 @@ pub(in crate::rlv2) fn on_node_leave(
     zone: i64,
     node_index: &str,
     roll_natural: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let trace_length = current["player"]["trace"].as_array().map_or(0, Vec::len);
     let departure = json!([zone, node_index, trace_length]);
     if crate::ext::ext_get(state, LAST_DEPARTURE).as_ref() == Some(&departure) {
@@ -115,9 +116,7 @@ pub(in crate::rlv2) fn on_node_leave(
     crate::ext::ext_set(state, LAST_DEPARTURE, departure)?;
     let terminal = current["map"]["zones"][zone.to_string()]["id"] == super::super::sarkaz_rescue::TERMINAL_ZONE;
     if current_id(current).is_some() {
-        let remaining = current["module"]["disaster"]["disperseStep"]
-            .as_i64()
-            .unwrap_or(0);
+        let remaining = current["module"]["disaster"]["disperseStep"].i64_or_zero();
         if remaining <= 1 {
             let mut pushes = clear(state, pkg, current)?;
             if terminal {
@@ -143,7 +142,7 @@ pub(in crate::rlv2) fn enter_paradox(
     current: &mut Value,
     now: i64,
     zone: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if current_id(current).is_some() {
         return Ok(Vec::new());
     }
@@ -156,7 +155,7 @@ pub(in crate::rlv2) fn enter_king(
     current: &mut Value,
     now: i64,
     zone: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if current_id(current).is_some() {
         return Ok(Vec::new());
     }
@@ -168,7 +167,7 @@ pub(in crate::rlv2) fn start_prosperity(
     pkg: &Package,
     current: &mut Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or(1);
     roll(state, pkg, current, now, zone, "window", Some(PROSPERITY))
 }
@@ -188,7 +187,7 @@ fn roll(
     zone: i64,
     node_index: &str,
     forced: Option<&str>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let floor = super::super::sarkaz_story::stage_pool_floor(current, zone);
     let position = usize::try_from(floor.saturating_sub(1)).unwrap_or(0);
     let grade = current["game"]["equivalentGrade"]

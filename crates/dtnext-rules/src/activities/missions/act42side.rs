@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act42side::content::{self, ORIGINAL, RERUN};
 use crate::act42side::economy::{ORIGINAL_COIN, RERUN_COIN};
@@ -14,7 +15,7 @@ pub(crate) fn refresh_gunsmith_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(edition) = content::edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -35,7 +36,7 @@ pub(crate) fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -57,7 +58,7 @@ pub(crate) fn record_gunsmith_battle(
     edition: &str,
     stage: &str,
     rank: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !crate::act42side::stage_belongs(stage) || !matches!(rank, 2 | 3) || !unlocked(state) {
         return Ok(());
     }
@@ -99,10 +100,8 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    if meta.rewards.is_empty() {
-        return Err(RuleError::internal("哄睡指标缺少奖励定义"));
-    }
+) -> RuleResult<Vec<RewardBundle>> {
+    RuleError::internal_if(meta.rewards.is_empty(), "哄睡指标缺少奖励定义")?;
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
         // 历史任务表沿用旧物品类型编号，按活动代币、干员或家具实际归属发放。

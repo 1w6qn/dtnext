@@ -1,7 +1,6 @@
 use super::{RewardBundle, ITEM_TYPE_ENUM};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
+use crate::prelude::*;
+use dtnext_data::List;
 
 pub fn has_furniture_conversion(package: &Package, activity_id: &str, item_id: &str) -> bool {
     furniture_conversion(package, activity_id, item_id).is_some()
@@ -59,11 +58,9 @@ pub fn split_furniture(
     state: &mut PlayerState,
     reward: &RewardBundle,
     limit: i64,
-    vouchers: impl FnOnce(i64) -> Result<i64, RuleError>,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let owned = state
-        .get_i64(&["building", "furniture", &reward.id, "count"])
-        .unwrap_or(0)
+    vouchers: impl FnOnce(i64) -> RuleResult<i64>,
+) -> RuleResult<Vec<RewardBundle>> {
+    let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
         .max(0);
     let duplicates = duplicate_count(reward.count, owned, limit);
     let furniture = reward.count - duplicates;
@@ -83,7 +80,7 @@ pub fn replicate_furniture(
     package: &Package,
     activity_id: &str,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let (entry, item) = furniture_conversion(package, activity_id, &reward.id)
         .or_internal("缺少复刻家具转换定义")?;
     let valid = 1..=i64::from(i32::MAX);

@@ -1,9 +1,6 @@
 //! 通用存档设置回放；实际活动邀请由各组队服务处理。
 
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
     match state.get(&["invite"]) {
@@ -12,7 +9,7 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
     }
 }
 
-fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> Result<(), RuleError> {
+fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> RuleResult {
     state.set_value(&["invite"], Value::Object(map.clone()))?;
     Ok(())
 }
@@ -32,7 +29,7 @@ pub fn switch_invite_accept(
     invite_type: &str,
     invite_id: &str,
     operate: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if invite_type.is_empty() || invite_id.is_empty() {
         return Ok(false);
     }
@@ -40,7 +37,7 @@ pub fn switch_invite_accept(
     let by_type = object_mut(&mut map, invite_type);
     let entry = object_mut(by_type, invite_id);
     let close = operate == 0;
-    let changed = entry.get("closeAccept").and_then(Value::as_bool) != Some(close);
+    let changed = entry.field_bool("closeAccept") != Some(close);
     entry.insert("closeAccept".to_string(), Value::Bool(close));
     write_partition(state, &map)?;
     Ok(changed)

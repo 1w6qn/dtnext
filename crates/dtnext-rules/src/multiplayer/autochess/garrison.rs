@@ -1,14 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::super::{AutoChessData, economy::{BondStatus, Character, Economy}};
 use super::effect_shop::{character_tier, reward_tier};
 use super::{
     add_activated_bond_layer, no_stack, Buff, EffectContext, EffectState, MAX_BOND_LAYERS,
 };
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn preparation_bonds(
     season: &Value,
@@ -16,7 +13,7 @@ pub(super) fn preparation_bonds(
     bonds: &mut BTreeMap<String, BondStatus>,
     event: &str,
     effects: &EffectState,
-) -> Result<i32, RuleError> {
+) -> RuleResult<i32> {
     let mut next_round_coin = 0_i32;
     let board: Vec<_> = economy
         .characters
@@ -196,7 +193,7 @@ pub(super) fn start_round(
     context: &EffectContext<'_>,
     economy: &mut Economy,
     effects: &mut EffectState,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = context.season;
     let units: Vec<_> = economy
         .characters
@@ -204,10 +201,7 @@ pub(super) fn start_round(
         .filter(|unit| economy.is_deployed(unit.inst_id))
         .cloned()
         .collect();
-    let mut pool: Vec<_> = season["trapShopChessDatas"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut pool: Vec<_> = season["trapShopChessDatas"].object_entries()
         .filter(|(_, row)| {
             row["itemLevel"]
                 .as_i64()
@@ -280,11 +274,7 @@ pub(super) fn start_round(
     Ok(())
 }
 
-fn start_condition(
-    economy: &Economy,
-    unit: &Character,
-    effect: &Buff<'_>,
-) -> Result<bool, RuleError> {
+fn start_condition(economy: &Economy, unit: &Character, effect: &Buff<'_>) -> RuleResult<bool> {
     match effect.text("conditionkey")? {
         "character_target_inboard" => Ok(true),
         "character_same_row" => {
@@ -303,11 +293,7 @@ fn start_condition(
     }
 }
 
-fn promote_equipped(
-    season: &Value,
-    economy: &mut Economy,
-    unit: &Character,
-) -> Result<(), RuleError> {
+fn promote_equipped(season: &Value, economy: &mut Economy, unit: &Character) -> RuleResult {
     for id in &unit.equip_inst_ids {
         let Some(item) = economy.equipment.get(id) else {
             continue;
@@ -337,11 +323,8 @@ pub(super) fn record_survivor_bonds(
     economy: &Economy,
     bonds: &mut BTreeMap<String, BondStatus>,
     characters: &Value,
-) -> Result<(), RuleError> {
-    let survivors: BTreeSet<_> = characters
-        .as_array()
-        .into_iter()
-        .flatten()
+) -> RuleResult {
+    let survivors: BTreeSet<_> = characters.array_items()
         .filter_map(|row| {
             let id = i32::try_from(row["instanceId"].as_i64()?).ok()?;
             let unit = economy.characters.get(&id)?;
@@ -369,10 +352,7 @@ pub(super) fn record_survivor_bonds(
     Ok(())
 }
 
-pub(super) fn end_sale_prices(
-    season: &Value,
-    economy: &Economy,
-) -> Result<Vec<(i32, i32)>, RuleError> {
+pub(super) fn end_sale_prices(season: &Value, economy: &Economy) -> RuleResult<Vec<(i32, i32)>> {
     let mut prices = Vec::new();
     for unit in economy
         .characters
@@ -404,7 +384,7 @@ pub(super) fn on_sale(
     unit: &Character,
     economy: &mut Economy,
     effects: &mut EffectState,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for effect in garrison_effects(context.season, unit, "SERVER_CHESS_SOLD") {
         match effect.key {
             "SERVER_ONCE_GOLD" => effects.credit_next_round(effect.number("count")?)?,
@@ -430,7 +410,7 @@ pub(super) fn on_sale(
     Ok(())
 }
 
-pub(super) fn purchase_discount(season: &Value, chess_id: &str) -> Result<i32, RuleError> {
+pub(super) fn purchase_discount(season: &Value, chess_id: &str) -> RuleResult<i32> {
     let mut discount = 0_i32;
     for (_, row) in garrison_rows(season, chess_id, "SERVER_PRICE") {
         if row["effectType"] == "SERVER_CHESS_PRICE" {
@@ -450,7 +430,7 @@ pub(super) fn on_gain(
     unit: &Character,
     economy: &mut Economy,
     effects: &mut EffectState,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut executions = 1;
     if let Some(bond) = economy.bonds.get("investShip")
         .filter(|bond| bond.is_active && !context.data.is_legacy())
@@ -485,7 +465,7 @@ fn execute_gain(
     unit: &Character,
     economy: &mut Economy,
     effects: &mut EffectState,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for (id, row) in garrison_rows(season, &unit.chess_id, "SERVER_GAIN") {
         let Some(key) = row["effectType"].as_str() else {
             continue;
@@ -580,14 +560,14 @@ fn trait_progress(effects: &mut EffectState, id: &str) -> i32 {
     old
 }
 
-fn pool_count(effect: &Buff<'_>) -> Result<u8, RuleError> {
+fn pool_count(effect: &Buff<'_>) -> RuleResult<u8> {
     u8::try_from(effect.number("count")?)
         .ok()
         .filter(|count| *count > 0)
         .ok_or_else(|| effect.invalid_parameter("count"))
 }
 
-fn grant_free_refreshes(economy: &mut Economy, count: i32) -> Result<(), RuleError> {
+fn grant_free_refreshes(economy: &mut Economy, count: i32) -> RuleResult {
     let count = count.min(i32::from(i8::MAX).saturating_sub(economy.free_refresh_cnt));
     economy.grant_free_refreshes(count)
 }
@@ -599,7 +579,7 @@ fn grant_named_layers(
     economy: &mut Economy,
     effect: &Buff<'_>,
     layers: i32,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     economy.grant_bond_layers(data, season, mode_id, effect.text("bond")?.split(','), layers)
 }
 
@@ -608,7 +588,7 @@ pub(super) fn after_refresh(
     economy: &Economy,
     bonds: &mut BTreeMap<String, BondStatus>,
     refreshes: u32,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for unit in economy
         .characters
         .values()
@@ -629,7 +609,7 @@ pub(super) fn convert_temporary_bonds(
     season: &Value,
     economy: &Economy,
     bonds: &mut BTreeMap<String, BondStatus>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for unit in economy
         .characters
         .values()
@@ -697,10 +677,7 @@ fn garrison_rows<'a>(
     chess_id: &str,
     event: &'a str,
 ) -> impl Iterator<Item = (&'a str, &'a Value)> {
-    season["charChessDataDict"][chess_id]["garrisonIds"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    season["charChessDataDict"][chess_id]["garrisonIds"].array_items()
         .filter_map(move |key| {
             let key = key.as_str()?;
             let row = &season["garrisonDataDict"][key];

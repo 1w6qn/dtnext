@@ -1,12 +1,10 @@
 //! 代理槽仍只保留一条。被替换的原文随同一隐藏分区落盘；旧档不倒推资源身份。
 use super::{BATTLE_REPLAYS, LAST_BATTLE, PENDING_BATTLE};
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 use crate::ext::{EXT, ext_get, ext_remove, ext_set};
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use dtnext_data::{Package, resources::sha256};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use dtnext_data::resources::sha256;
 use std::{
     collections::BTreeSet,
     io::{Cursor, Read},
@@ -186,11 +184,7 @@ pub fn decode(encoded: &str, expected: Option<&str>) -> Result<Journal> {
     })
 }
 
-pub(super) fn validate_save(
-    state: &mut PlayerState,
-    stage: &str,
-    replay: &str,
-) -> Result<(), RuleError> {
+pub(super) fn validate_save(state: &mut PlayerState, stage: &str, replay: &str) -> RuleResult {
     let mut ext = Vec::new();
     state.append_partition_json(EXT, &mut ext);
     if ext.len().saturating_add(replay.len()) > SAVE_LIMIT
@@ -226,7 +220,7 @@ fn digest(stage: &str, encoded: &str, source: &Value) -> String {
     )
 }
 
-pub(crate) fn retire(state: &mut PlayerState, stage: &str) -> Result<(), RuleError> {
+pub(crate) fn retire(state: &mut PlayerState, stage: &str) -> RuleResult {
     let source = ext_get(state, &["battle", SOURCE, stage]).unwrap_or_default();
     let encoded = state
         .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage])
@@ -248,7 +242,7 @@ pub(super) fn record(
     stage: &str,
     battle_id: &str,
     encoded: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let token = [PENDING_BATTLE, LAST_BATTLE]
         .into_iter()
         .filter_map(|key| ext_get(state, &["battle", key]))
@@ -355,7 +349,7 @@ pub fn recordings<'a>(
         if let Some(rows) = battle[HISTORY][stage].as_object() {
             for (key, value) in rows {
                 add(
-                    value["encoded"].as_str().unwrap_or_default(),
+                    value["encoded"].str_or_empty(),
                     &value["source"],
                     false,
                     Some(key),

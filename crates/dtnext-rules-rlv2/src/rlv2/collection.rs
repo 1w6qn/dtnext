@@ -1,11 +1,6 @@
 use std::collections::BTreeSet;
-
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set_i64};
-use crate::RuleError;
-
 use super::BattleOutcome;
 
 const RUN_PROGRESS: &[&str] = &["rlv2", "run", "collection"];
@@ -15,7 +10,7 @@ fn record(
     pkg: &crate::Context<'_>,
     now: i64,
     updates: &[(&str, &str, i64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if updates.is_empty() {
         return Ok(());
     }
@@ -34,7 +29,7 @@ pub(super) fn recruit(
     pkg: &crate::Context<'_>,
     now: i64,
     char_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     record(
         state,
         pkg,
@@ -51,7 +46,7 @@ pub(super) fn freeze_copper(
     pkg: &crate::Context<'_>,
     now: i64,
     count: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     record(state, pkg, now, &[("Rlv2FreezeCopper", "", count)])
 }
 
@@ -60,7 +55,7 @@ pub(super) fn gain_item(
     pkg: &crate::Context<'_>,
     now: i64,
     kind: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if super::current_theme(state).as_deref() == Some("rogue_4") {
         match kind {
             "RELIC" => super::run_counter_add(state, &["gainedRelics"], 1),
@@ -76,14 +71,14 @@ pub(super) fn visit_node(
     pkg: &crate::Context<'_>,
     now: i64,
     kind: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", kind) {
         record(state, pkg, now, &[("Rlv2PassNodeType", name, 1)])?;
     }
     Ok(())
 }
 
-pub(super) fn pass_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<(), RuleError> {
+pub(super) fn pass_zone(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult {
     if super::current_theme(state).as_deref() == Some("rogue_4") {
         if let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) {
             let id = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]);
@@ -103,11 +98,11 @@ pub(super) fn battle_finished(
     outcome: &BattleOutcome,
     victory: bool,
     perfect: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
-    let chars: BTreeSet<_> = snapshot["squadChars"].as_array().into_iter().flatten()
+    let chars: BTreeSet<_> = snapshot["squadChars"].array_items()
         .filter_map(|member| member["charId"].as_str())
         .collect();
     if victory && super::current_theme(state).as_deref() == Some("rogue_4")
@@ -166,12 +161,12 @@ pub(crate) fn settle(
     mode: &str,
     brief: &Value,
     success: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(Value::Object(editions)) = ext_get(state, RUN_PROGRESS) {
         for (activity, templates) in editions {
-            for (template, counters) in templates.as_object().into_iter().flatten() {
-                for (key, count) in counters.as_object().into_iter().flatten() {
-                    let count = count.as_i64().unwrap_or_default();
+            for (template, counters) in templates.object_entries() {
+                for (key, count) in counters.object_entries() {
+                    let count = count.i64_or_zero();
                     (pkg.services.advance_collection)(state, pkg, now, &activity, template, count, &|params| {
                         condition(template, params, theme, key)
                     })?;
@@ -192,7 +187,7 @@ pub(crate) fn settle(
     Ok(())
 }
 
-pub(crate) fn clear(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn clear(state: &mut PlayerState) -> RuleResult {
     ext_remove(state, RUN_PROGRESS)?;
     Ok(())
 }

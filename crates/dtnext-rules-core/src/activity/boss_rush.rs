@@ -1,11 +1,8 @@
 use dtnext_data::record::{rows, strings};
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-
+use crate::prelude::*;
 use super::is_boss_rush;
 use crate::reward::{item_type_name, RewardBundle};
 use crate::tables::{ACTIVITY_CLASS as ROOT, ACTIVITY_TABLE as TABLE};
-use crate::RuleError;
 
 pub const TYPE: &str = "BOSS_RUSH";
 
@@ -87,7 +84,7 @@ impl<'a> Season<'a> {
             .and_then(|list| list.find_by_str("Key", stage))
             .and_then(|row| row.list("Value"));
         rows(drops)
-            .filter_map(|row| Some((row.i64("Key").unwrap_or(0), row.table("Value")?)))
+            .filter_map(|row| Some((row.i64_or_zero("Key"), row.table("Value")?)))
     }
 
     pub fn relics(&self) -> impl Iterator<Item = Record<'a>> {
@@ -99,7 +96,7 @@ impl<'a> Season<'a> {
             .and_then(|data| data.list("LevelInfos"));
         rows(list).filter_map(|row| {
             let level = row.i64("Key")?;
-            let cost = row.table("Value")?.i64("NeedItemCount").unwrap_or(0);
+            let cost = row.table("Value")?.i64_or_zero("NeedItemCount");
             (level > 0 && cost >= 0).then_some((level, cost))
         })
     }
@@ -109,9 +106,9 @@ impl<'a> Season<'a> {
             .find_map(|(key, cost)| (key == level).then_some(cost))
     }
 
-    pub fn unlock_relic(&self, state: &mut PlayerState, relic: &str) -> Result<(), RuleError> {
+    pub fn unlock_relic(&self, state: &mut PlayerState, relic: &str) -> RuleResult {
         let path = ["activity", TYPE, self.id, "relic", "level", relic];
-        if state.get_i64(&path).unwrap_or(0) <= 0 && self.upgrade_cost(relic, 1).is_some() {
+        if state.get_i64_or_zero(&path) <= 0 && self.upgrade_cost(relic, 1).is_some() {
             state.set_i64(&path, 1)?;
         }
         Ok(())
@@ -128,7 +125,7 @@ impl<'a> Season<'a> {
         rows(self.detail.list("MileStoneList")).filter_map(|row| {
             Some((
                 row.str("MileStoneId")?,
-                row.i64("NeedPointCnt").unwrap_or(0),
+                row.i64_or_zero("NeedPointCnt"),
                 row.table("RewardItem")?,
             ))
         })
@@ -146,12 +143,12 @@ impl<'a> Season<'a> {
         state: &mut PlayerState,
         item_id: &str,
         points: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if self.constants().and_then(|row| row.str("MilestonePointId")) != Some(item_id) {
             return Ok(());
         }
         let path = ["activity", TYPE, self.id, "milestone", "point"];
-        let previous = state.get_i64(&path).unwrap_or(0).max(0);
+        let previous = state.get_i64_or_zero(&path).max(0);
         let added = points.max(0).min(self.point_cap().saturating_sub(previous).max(0));
         if added > 0 {
             state.set_i64(&path, previous + added)?;
@@ -178,7 +175,7 @@ pub fn wave_rewards(package: &Package, drop: Record<'_>, first: bool) -> Vec<Rew
         .filter_map(|row| {
             let id = row.str("Id")?;
             let count = row.i64("DropCount")?;
-            let item_type = item_type_name(package, row.i64("Type").unwrap_or(0));
+            let item_type = item_type_name(package, row.i64_or_zero("Type"));
             (count > 0).then(|| RewardBundle::new(id, count, item_type))
         })
         .collect()

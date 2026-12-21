@@ -1,11 +1,7 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::story_collection;
 use dtnext_rules_core::mission::collection;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
 use crate::activities::shared::sidestory::SideStory;
-use crate::{GrantedItem, RuleError};
 
 /// 批量入口需要返回积分结算后的实际明细，空明细也表示活动已处理。
 pub(super) fn try_grant_batch(
@@ -13,7 +9,7 @@ pub(super) fn try_grant_batch(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0)
     else {
         return Ok(None);
@@ -31,7 +27,7 @@ fn grant_multiplay_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     if let Some(items) = crate::multiplay_verify2::grant_points(state, package, now, reward)? {
         return Ok(Some(items));
     }
@@ -44,7 +40,7 @@ pub(super) fn try_grant(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
     if matches!(ty, "ACTIVITY_ITEM" | "ACT1VHALFIDLE_ITEM") && id.starts_with("act1vhalfidle_") {

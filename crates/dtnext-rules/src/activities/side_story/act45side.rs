@@ -1,13 +1,10 @@
-use dtnext_data::{List, Package, Record};
-use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ID: &str = "act45side";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -35,7 +32,7 @@ fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {
     let mut rows = (0..list.len())
         .map(|index| list.table(index)?.table("Value"))
         .collect::<Option<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.i64("SortId").unwrap_or_default());
+    rows.sort_by_key(|row| row.i64_or_zero("SortId"));
     Some(rows)
 }
 
@@ -69,7 +66,7 @@ pub(crate) fn favor_bonus(package: &Package, now: i64, char_id: &str) -> bool {
     })
 }
 
-fn write_currency(state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
+fn write_currency(state: &mut PlayerState, balance: i64) -> RuleResult {
     if !state.contains(&["tshop", SHOP_ID]) {
         state.set_value(&["tshop", SHOP_ID, "info"], json!([]))?;
         state.set_value(&["tshop", SHOP_ID, "progressInfo"], json!({}))?;
@@ -79,7 +76,7 @@ fn write_currency(state: &mut PlayerState, balance: i64) -> Result<(), RuleError
     Ok(())
 }
 
-fn balance(state: &mut PlayerState) -> Result<i64, RuleError> {
+fn balance(state: &mut PlayerState) -> RuleResult<i64> {
     match (state.get_i64(&COIN_PATH), state.get_i64(&SHOP_COIN_PATH)) {
         (Some(activity), Some(shop)) if activity != shop => {
             Err(RuleError::internal("无忧梦呓活动与商店余额不一致"))
@@ -88,10 +85,7 @@ fn balance(state: &mut PlayerState) -> Result<i64, RuleError> {
     }
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     if reward.id != COIN {
         return Ok(false);
     }
@@ -100,18 +94,13 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_static_entries(
         state, package, now, ["act45side_st01", "act45side_ex01"], stage_open,
     )
 }
 
-fn advance_entry(
-    state: &mut PlayerState,
-    kind: &str,
-    id: &str,
-    unlocked: bool,
-) -> Result<bool, RuleError> {
+fn advance_entry(state: &mut PlayerState, kind: &str, id: &str, unlocked: bool) -> RuleResult<bool> {
     let path = ["activity", TYPE, ID, kind, id];
     let previous = state.get_i64(&path);
     let new = if unlocked { UNLOCK } else { LOCKED }.max(previous.unwrap_or(LOCKED));
@@ -121,11 +110,7 @@ fn advance_entry(
     Ok(previous.unwrap_or(LOCKED) < UNLOCK && new == UNLOCK)
 }
 
-fn refresh_hall(
-    state: &mut PlayerState,
-    data: Record<'_>,
-    now: i64,
-) -> Result<Vec<Value>, RuleError> {
+fn refresh_hall(state: &mut PlayerState, data: Record<'_>, now: i64) -> RuleResult<Vec<Value>> {
     let invalid = || RuleError::internal("无忧梦呓演出大厅内容缺失");
     let entry_stage = data
         .table("ConstData")
@@ -169,11 +154,7 @@ fn refresh_hall(
     Ok(push)
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<Vec<Value>, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<Value>> {
     if !active(package, now, true) || !entered(state) {
         return Ok(Vec::new());
     }
@@ -197,11 +178,7 @@ pub fn refresh(
     refresh_hall(state, data, now)
 }
 
-pub fn refresh_for_sync(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_for_sync(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let initialized = state.contains(&PLATFORM_PATH);
     let messages = refresh(state, package, now)?;
     if initialized {
@@ -216,7 +193,7 @@ pub fn apply(
     now: i64,
     id: &str,
     action: Action,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     if id != ID || !active(package, now, false) || !entered(state) {
         return Err(RuleError::bad_request("无忧梦呓演出大厅当前未开放"));
     }

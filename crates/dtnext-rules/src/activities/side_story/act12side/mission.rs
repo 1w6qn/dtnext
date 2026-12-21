@@ -1,13 +1,7 @@
 use std::collections::HashSet;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{activity_missions, MissionDef};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
 use super::content;
-use crate::RuleError;
 use dtnext_rules_core::mission::{advance_auto_activity_mission, complete_rewardless_activity_group};
 
 const ORIGINAL_POINTS: &str = "act12side_point_cmemomedal";
@@ -136,17 +130,14 @@ fn battle_progress(
     }
 }
 
-fn add_points(state: &mut PlayerState, activity_id: &str, count: i64) -> Result<(), RuleError> {
+fn add_points(state: &mut PlayerState, activity_id: &str, count: i64) -> RuleResult {
     let path = ["activity", content::TYPE, activity_id, "milestone", "point"];
-    let current = state.get_i64(&path).unwrap_or(0).max(0);
+    let current = state.get_i64_or_zero(&path).max(0);
     state.set_i64(&path, current.saturating_add(count))?;
     Ok(())
 }
 
-pub(crate) fn grant_activity_item(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_activity_item(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let activity_id = match reward.id.as_str() {
         ORIGINAL_POINTS => content::ORIGINAL,
         RERUN_POINTS => content::RERUN,
@@ -161,7 +152,7 @@ pub(crate) fn record_battle(
     state: &mut PlayerState,
     package: &Package,
     battle: &Battle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let point_id = match battle.activity_id {
         content::ORIGINAL => ORIGINAL_POINTS,
         content::RERUN => RERUN_POINTS,

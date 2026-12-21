@@ -2,17 +2,11 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-
 use crate::activities::shared::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
 use crate::reset::latest_game_day_start;
-use crate::RuleError;
 
 pub mod content;
 mod economy;
@@ -145,7 +139,7 @@ pub struct Response {
     pub additional_items: Vec<GrantedItem>,
 }
 
-fn load<T: for<'a> Deserialize<'a> + Default>(value: Option<Value>) -> Result<T, RuleError> {
+fn load<T: for<'a> Deserialize<'a> + Default>(value: Option<Value>) -> RuleResult<T> {
     match value.filter(|value| !value.is_null()) {
         Some(value) => serde_json::from_value(value)
             .map_err(|error| RuleError::internal(format!("孤星存档无效：{error}"))),
@@ -185,13 +179,11 @@ fn sync(
     edition: &str,
     data: &Investigation,
     now: i64,
-) -> Result<(Progress, Private, Vec<Value>), RuleError> {
+) -> RuleResult<(Progress, Private, Vec<Value>)> {
     let mut progress: Progress = load(state.get(&saved_path(edition)))?;
     if !state.contains(&["activity", KIND, edition, "actCoin"]) {
         progress.act_coin = progress
-            .extra
-            .get("coin")
-            .and_then(Value::as_i64)
+            .extra.field_i64("coin")
             .unwrap_or(0);
     }
     let mut private: Private = load(ext_get(state, &["act25side", edition]))?;
@@ -239,7 +231,7 @@ fn save(
     data: &Investigation,
     mut progress: Progress,
     private: Private,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     harvest::project(&mut progress.incremenal_game, &private.farm, data);
     let visible = json!(progress);
     if state.get(&saved_path(edition)).as_ref() != Some(&visible) {
@@ -253,7 +245,7 @@ fn save(
     economy::sync_currency(state, edition)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     content::seed_stage_entries(state, package, now)?;
     crate::activities::missions::refresh_lone_trail(state, package, now)?;
     let Some(edition) = content::edition_at(package, now, true) else {
@@ -270,7 +262,7 @@ pub fn execute(
     now: i64,
     edition: &str,
     command: Command,
-) -> Result<Response, RuleError> {
+) -> RuleResult<Response> {
     if content::edition_at(package, now, true) != Some(edition) || !cleared(state, ENTRY) {
         return Err(RuleError::bad_request("专项调查尚未开放"));
     }
@@ -309,10 +301,8 @@ pub fn execute(
             if now > data.end || progress.investigative_token < data.cost {
                 return Err(RuleError::bad_request("授权调查许可不足或作战已结束"));
             }
-            let Some(area) = progress.areas.get_mut(&id) else {
-                return Err(RuleError::bad_request("调查区域尚未开放"));
-            };
-            let Some(mission) = data
+            let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
+            let mission = data
                 .areas
                 .get(&id)
                 .and_then(|area_data| {
@@ -323,9 +313,7 @@ pub fn execute(
                     })
                 })
                 .filter(|_| area.mission_id.as_deref().is_none_or(str::is_empty))
-            else {
-                return Err(RuleError::bad_request("没有可接取的调查委托"));
-            };
+                .or_bad_request("没有可接取的调查委托")?;
             area.mission_id = Some(mission.id.clone());
             area.missions.insert(
                 mission.id.clone(),
@@ -340,10 +328,8 @@ pub fn execute(
             progress.investigative_token -= data.cost;
         }
         Command::FinishInvestigation(id) => {
-            let Some(area) = progress.areas.get_mut(&id) else {
-                return Err(RuleError::bad_request("调查区域尚未开放"));
-            };
-            let Some(mission) = data
+            let area = progress.areas.get_mut(&id).or_bad_request("调查区域尚未开放")?;
+            let mission = data
                 .areas
                 .get(&id)
                 .and_then(|area_data| {
@@ -357,10 +343,7 @@ pub fn execute(
                     area.missions
                         .get(&mission.id)
                         .is_some_and(|entry| entry.state == FINISHED)
-                })
-            else {
-                return Err(RuleError::bad_request("调查委托尚未完成或已领奖"));
-            };
+                }).or_bad_request("调查委托尚未完成或已领奖")?;
             let rewards: Vec<_> = mission
                 .rewards
                 .iter()
@@ -391,7 +374,7 @@ pub(crate) fn prepare_battle(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !content::stage_belongs(stage) {
         return Ok(());
     }
@@ -426,7 +409,7 @@ pub(crate) fn on_stage_clear(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if !content::stage_belongs(stage) {
         return Ok(Vec::new());
     }
@@ -447,7 +430,7 @@ pub(crate) fn settle_battle(
     stage: &str,
     rank: i64,
     stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(active) = ext_get(state, &PENDING) else {
         return Ok(());
     };

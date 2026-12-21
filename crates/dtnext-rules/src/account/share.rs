@@ -1,25 +1,19 @@
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::RewardDecodeError;
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
 
 pub fn confirm_share_mission(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     mission_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     RuleError::reject_if(mission_id.is_empty(), "分享任务 ID 不能为空")?;
     let row = package
         .record("mission_table", "CrossAppShareMissions", mission_id).or_bad_request("未知分享任务")?;
-    if row.str("ShareMissionId") != Some(mission_id) {
-        return Err(RuleError::internal("分享任务配置主键不一致"));
-    }
-    let start = row.i64("StartTime").unwrap_or(0);
-    let end = row.i64("EndTime").unwrap_or(0);
+    RuleError::internal_if(row.str("ShareMissionId") != Some(mission_id), "分享任务配置主键不一致")?;
+    let start = row.i64_or_zero("StartTime");
+    let end = row.i64_or_zero("EndTime");
     RuleError::reject_if(now < start || (end >= 0 && now > end), "分享任务不在开放时间内")?;
     // 现有内容包没有条件模板。未知条件不能被当作无条件发奖。
     if row.str("CondTemplate").is_some_and(|name| !name.is_empty())
@@ -27,10 +21,8 @@ pub fn confirm_share_mission(
     {
         return Err(RuleError::internal("分享任务包含未支持的条件"));
     }
-    let limit = row.i64("LimitCount").unwrap_or(0);
-    if limit < 0 {
-        return Err(RuleError::internal("分享任务次数上限无效"));
-    }
+    let limit = row.i64_or_zero("LimitCount");
+    RuleError::internal_if(limit < 0, "分享任务次数上限无效")?;
 
     let count_path = ["share", "shareMissions", mission_id, "counter"];
     let count = match state.get(&count_path) {
@@ -50,7 +42,7 @@ pub fn confirm_share_mission(
     Ok(items)
 }
 
-fn reward_bundles(package: &Package, mission: Record<'_>) -> Result<Vec<RewardBundle>, RuleError> {
+fn reward_bundles(package: &Package, mission: Record<'_>) -> RuleResult<Vec<RewardBundle>> {
     let Some(list) = mission.list("RewardsList") else {
         return Ok(Vec::new());
     };

@@ -1,10 +1,11 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 pub(crate) fn refresh_act13d5_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     update_act13d5_missions(state, pkg, now, None)
 }
 
@@ -13,7 +14,7 @@ pub(crate) fn update_act13d5_missions(
     pkg: &Package,
     now: i64,
     battle: Option<&BattleMissionCtx>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let Some(edition) = crate::act13d5::edition_at(pkg, now, battle.is_none()) else {
         return Ok(0);
     };
@@ -44,7 +45,7 @@ pub(crate) fn update_act13d5_mission(
     pkg: &Package,
     meta: &MissionDef,
     battle: Option<&BattleMissionCtx>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {

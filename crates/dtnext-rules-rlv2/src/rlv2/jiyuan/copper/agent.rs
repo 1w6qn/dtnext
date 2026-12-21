@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 const BAND: &str = "rogue_5_band_24";
@@ -13,7 +12,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     node: &str,
     event: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !has_relic(current, BAND) {
         return Ok(());
     }
@@ -152,7 +151,7 @@ pub(super) fn draw_choice(choice: &str) -> bool {
     matches!(choice, "choice_ro5_spband_48" | "choice_ro5_spband1_36")
 }
 
-pub(super) fn record_draw(state: &mut PlayerState, choice: &str) -> Result<(), RuleError> {
+pub(super) fn record_draw(state: &mut PlayerState, choice: &str) -> RuleResult {
     if draw_choice(choice) {
         if crate::ext::ext_get_i64(state, USED_DRAW).is_some() {
             return Err(RuleError::bad_request("本局已进行过代理人的投钱检定"));
@@ -170,7 +169,7 @@ pub(super) fn reroll_coins(
     pool: &str,
     rng: &mut SeededRng,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let module = document(pkg, "Copper").or_internal("通宝内容缺失")?;
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"].as_object_mut().or_internal("界园钱盒缺失")?;
@@ -181,7 +180,7 @@ pub(super) fn reroll_coins(
             pkg,
             &coins,
             pool,
-            coin["id"].as_str().unwrap_or_default(),
+            coin["id"].str_or_empty(),
             rng,
         )
         .or_internal("代理人事件缺少通宝候选")?;
@@ -210,7 +209,7 @@ pub(in crate::rlv2) fn jump(
     position: usize,
     event: &str,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let (family, draw, pool): (&str, usize, &[u8]) = match choice {
         "choice_ro5_toband1_1" => (
             "spband",
@@ -226,9 +225,7 @@ pub(in crate::rlv2) fn jump(
         ),
         _ => return Ok(false),
     };
-    let origin = player["pending"][position]["content"]["scene"]["id"]
-        .as_str()
-        .unwrap_or_default();
+    let origin = player["pending"][position]["content"]["scene"]["id"].str_or_empty();
     if entry_choice(pkg, current, origin).as_deref() != Some(choice) {
         return Err(RuleError::bad_request("当前没有代理人的额外选项"));
     }

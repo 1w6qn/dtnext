@@ -5,9 +5,7 @@ mod racing;
 mod world;
 
 use anyhow::{Context as _, Result};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use dtnext_rules_core::prelude::*;
 
 pub use content::Content;
 
@@ -83,7 +81,7 @@ pub(crate) struct Context<'a> {
 fn flag(value: &Value) -> bool {
     value
         .as_bool()
-        .unwrap_or_else(|| value.as_i64().unwrap_or_default() != 0)
+        .unwrap_or_else(|| value.i64_or_zero() != 0)
 }
 
 impl Context<'_> {

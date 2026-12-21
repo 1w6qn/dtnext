@@ -7,12 +7,8 @@ use crate::building_skills::active_buffs_with_slot_selection;
 use crate::manufacture::ManufactFormula;
 use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
 use crate::trading::TradingConstants;
-use crate::RuleError;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
+use dtnext_rules_core::prelude::*;
 use std::collections::HashMap;
-
 use super::{building_clock, CLOCK};
 const LABOR_PROGRESS: &[&str] = &["building", "laborProgress"];
 const LABOR_SPEED_SCALE: f64 = 10_000.0;
@@ -324,9 +320,7 @@ pub fn next_skill_boundary(
                 let level = state
                     .get_i64(&["troop", "chars", &key, "level"])
                     .unwrap_or(1);
-                let phase = state
-                    .get_i64(&["troop", "chars", &key, "evolvePhase"])
-                    .unwrap_or(0);
+                let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
                 let buffs = active_buffs_with_slot_selection(
                     package,
                     &char_id,
@@ -398,9 +392,7 @@ pub fn next_skill_boundary(
             {
                 continue;
             }
-            let warm = state
-                .get_i64(&[path[0], path[1], path[2], "warmupSec"])
-                .unwrap_or(0);
+            let warm = state.get_i64_or_zero(&[path[0], path[1], path[2], "warmupSec"]);
             let last = state
                 .get_i64(&[path[0], path[1], path[2], "warmupTs"])
                 .unwrap_or(cursor);
@@ -441,7 +433,7 @@ fn next_order_completion(
             .unwrap_or_else(|| constants.order_limit(level))
             .max(1);
         let pending = &room["next"];
-        let max = pending["maxPoint"].as_i64().unwrap_or(0);
+        let max = pending["maxPoint"].i64_or_zero();
         if stock.len() as i64 >= limit || max <= 0 {
             continue;
         }
@@ -463,7 +455,7 @@ fn next_order_completion(
     next
 }
 
-pub(crate) fn project_labor_speed(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn project_labor_speed(state: &mut PlayerState) -> RuleResult {
     if !state.contains(&["building", "status", "labor"]) {
         return Ok(());
     }
@@ -493,11 +485,7 @@ pub(crate) fn project_labor_speed(state: &mut PlayerState) -> Result<(), RuleErr
     Ok(())
 }
 
-fn advance_labor(
-    state: &mut PlayerState,
-    constants: &BuildingConstants,
-    now: i64,
-) -> Result<(), RuleError> {
+fn advance_labor(state: &mut PlayerState, constants: &BuildingConstants, now: i64) -> RuleResult {
     let base = ["building", "status", "labor"];
     let Some(labor) = state.get(&base).filter(Value::is_object) else {
         return Ok(());
@@ -530,7 +518,7 @@ fn advance_labor(
         work
     };
     let whole = (work / period).floor();
-    let value = labor["value"].as_i64().unwrap_or(0);
+    let value = labor["value"].i64_or_zero();
     let limit = labor["maxValue"].as_i64().unwrap_or(value);
     state.set_i64(
         &[base[0], base[1], base[2], "value"],

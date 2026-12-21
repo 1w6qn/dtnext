@@ -1,4 +1,5 @@
-use dtnext_data::{List, Package, Record};
+use crate::prelude::*;
+use dtnext_data::List;
 
 mod replication;
 pub use replication::{
@@ -58,8 +59,8 @@ impl RewardBundle {
     pub fn from_record(package: &Package, bundle: Record<'_>) -> Self {
         Self {
             id: bundle.str("Id").unwrap_or("").to_string(),
-            count: bundle.i64("Count").unwrap_or(0),
-            item_type: item_type_name(package, bundle.i64("Type").unwrap_or(0)),
+            count: bundle.i64_or_zero("Count"),
+            item_type: item_type_name(package, bundle.i64_or_zero("Type")),
         }
     }
 

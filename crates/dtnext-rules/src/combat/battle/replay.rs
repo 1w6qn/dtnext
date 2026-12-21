@@ -19,7 +19,7 @@ pub fn save_battle_replay(
     state: &mut PlayerState,
     battle_id: &str,
     replay: &str,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     RuleError::reject_if(replay.trim().is_empty(), "无法保存空战斗录像")?;
     let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
         return Ok(None);
@@ -53,7 +53,7 @@ pub fn save_battle_replay(
     archive::record(state, &stage_id, battle_id, replay)?;
     write_replay(state, &stage_id, replay)?;
     if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
-        .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
+        .filter(|pending| pending.field_str("battleId") == Some(battle_id))
     {
         crate::act12side::record_replay_charms(state, &stage_id, &pending)?;
         crate::act24side::record_replay(state, &stage_id, &pending)?;
@@ -78,10 +78,7 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
 }
 
 // 客户端看到回放标志会索取旧 BattleLog，悬空标志会阻止保存面板弹出。
-pub(super) fn clear_missing_replay_flag(
-    state: &mut PlayerState,
-    stage_id: &str,
-) -> Result<(), RuleError> {
+pub(super) fn clear_missing_replay_flag(state: &mut PlayerState, stage_id: &str) -> RuleResult {
     if state.dungeon_stage(stage_id, DungeonStageField::HasBattleReplay) == Some(1)
         && load_battle_replay(state, stage_id).is_empty()
     {
@@ -90,13 +87,13 @@ pub(super) fn clear_missing_replay_flag(
     Ok(())
 }
 
-pub(crate) fn retire_replay(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleError> {
+pub(crate) fn retire_replay(state: &mut PlayerState, stage_id: &str) -> RuleResult {
     archive::retire(state, stage_id)?;
     crate::ext::ext_remove(state, &["battle", BATTLE_REPLAYS, stage_id])?;
     Ok(())
 }
 
-fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {
+fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> RuleResult {
     state.set_value(
         &[EXT, "battle", BATTLE_REPLAYS, stage_id],
         Value::String(replay.to_string()),

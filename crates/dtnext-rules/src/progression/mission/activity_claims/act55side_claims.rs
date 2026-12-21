@@ -6,7 +6,7 @@ pub(super) fn confirm(
     pkg: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if !rewarding(pkg, now) || !entered(state) {
         return Ok(out);

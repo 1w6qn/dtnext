@@ -1,9 +1,7 @@
 //! Difficulties 的附加条件累计生效，BossValue 只读所选档。
 
 use super::super::{RLV2_DETAILS, RLV2_TABLE, add_property_i64};
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use dtnext_rules_core::prelude::*;
 
 const THEME: &str = "rogue_6";
 const DOG: &str = "enemy_2137_shsdgo";
@@ -75,11 +73,11 @@ impl DifficultyEffects {
         let want_mode = super::super::mode_id(mode);
         let rows =
             || difficulty_rows(detail).filter(|row| row.i64("ModeDifficulty") == Some(want_mode));
-        let Some(selected) = rows().find(|row| row.i64("Grade").unwrap_or(0) == grade) else {
+        let Some(selected) = rows().find(|row| row.i64_or_zero("Grade") == grade) else {
             return Self::default();
         };
         let mut effects = Self {
-            floor_scale_pct: selected.i64("BossValue").unwrap_or(0).max(0),
+            floor_scale_pct: selected.i64_or_zero("BossValue").max(0),
             ..Self::default()
         };
         // r450683：低档减益只在各自档位生效；实践者战斗环境按常规 0 档。
@@ -101,7 +99,7 @@ impl DifficultyEffects {
             .flat_map(difficulty_rows)
             .find(|row| {
                 row.i64("ModeDifficulty") == Some(want_mode)
-                    && row.i64("Grade").unwrap_or(0) == grade
+                    && row.i64_or_zero("Grade") == grade
             })
             .and_then(|row| match row.str("LeftWeatherDesc")? {
                 "无" => Some(0),
@@ -236,7 +234,7 @@ pub(in crate::rlv2) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: 
         if entries().any(|row| row.str("RelicId") == Some(id)) {
             return entries()
                 .filter_map(|row| {
-                    Some((row.i64("EquivalentGrade").unwrap_or(0), row.str("RelicId")?))
+                    Some((row.i64_or_zero("EquivalentGrade"), row.str("RelicId")?))
                 })
                 .filter(|(minimum, _)| *minimum <= grade)
                 .max_by_key(|(minimum, _)| *minimum)
@@ -250,7 +248,7 @@ pub(in crate::rlv2) fn count_region_entry(
     state: &mut PlayerState,
     floor: i64,
     recalled: bool,
-) -> Result<(), crate::RuleError> {
+) -> RuleResult {
     let count = if floor == 1 && !recalled {
         1
     } else {
@@ -269,25 +267,16 @@ pub(in crate::rlv2) fn dog_exit_count(report: &Value) -> i64 {
             .and_then(|key| key.split_once(','))
             == Some((DOG, DOG_EXIT_EVENT))
     };
-    let keyed = event
-        .as_object()
-        .into_iter()
-        .flatten()
+    let keyed = event.object_entries()
         .filter(|(key, _)| matches(key))
         .filter_map(|(_, value)| value.as_i64());
-    let pairs = event
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pairs = event.array_items()
         .filter(|row| row["Key"].as_str().is_some_and(matches))
         .filter_map(|row| row["Value"].as_i64());
     if let Some(count) = keyed.chain(pairs).max() {
         return count.max(0);
     }
-    report["battleData"]["stats"]["enemyStats"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    report["battleData"]["stats"]["enemyStats"].array_items()
         .filter(|entry| {
             let key = &entry["Key"];
             key["enemyId"].as_str() == Some(DOG)
@@ -307,9 +296,7 @@ pub(in crate::rlv2) fn apply_battle_ap_penalty(pkg: &Package, current: &mut Valu
         .max(0);
     if cost != 0 {
         if let Some(ap) = current.pointer_mut("/module/gridZone/stepRemain") {
-            let remain = ap
-                .as_i64()
-                .unwrap_or(0)
+            let remain = ap.i64_or_zero()
                 .saturating_sub(cost.saturating_mul(dog_exits));
             *ap = json!(remain.max(0));
         }
@@ -430,10 +417,7 @@ pub(in crate::rlv2) fn battle_runes(
             &[("hp_ratio", 0.01)],
         ));
     }
-    for id in current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|slots| slots.values())
+    for id in current["inventory"]["relic"].object_values()
         .filter_map(|slot| slot["id"].as_str())
         .filter_map(|id| relic_variant(pkg, current, id))
     {

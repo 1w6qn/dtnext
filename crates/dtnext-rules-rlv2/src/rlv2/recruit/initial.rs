@@ -22,10 +22,7 @@ fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     };
     let prefix = format!("{theme}_recruit_ticket_");
     let mut out = Vec::new();
-    for i in 0..tickets.len() {
-        let Some(entry) = tickets.table(i) else {
-            continue;
-        };
+    for entry in tickets.records() {
         let Some(key) = entry.str("Key") else {
             continue;
         };
@@ -276,7 +273,7 @@ fn blackstream_initial_tickets(
     group: &str,
     monthly: bool,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let fixed = match group {
         "recruit_group_1" => Some(["pioneer", "sniper", "special"]),
         "recruit_group_2" => Some(["tank", "caster", "sniper"]),
@@ -364,7 +361,7 @@ pub fn choose_initial_recruit_set(
     pkg: &Package,
     now: i64,
     select: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut candidate = state.fork();
     if choose_initial_recruit_set_inner(&mut candidate, pkg, now, select)? {
         *state = candidate;
@@ -377,15 +374,12 @@ fn choose_initial_recruit_set_inner(
     pkg: &Package,
     now: i64,
     select: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(game_mode) = state
+    let game_mode = state
         .get(&["rlv2", "current", "game", "mode"])
-        .and_then(|v| v.as_str().map(str::to_string))
-    else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+        .and_then(|v| v.as_str().map(str::to_string)).or_bad_request("当前没有进行中的集成战略对局")?;
     let mut player = common::require_player(state)?;
     let pending = common::pending_slice(&player);
     let is_blackstream = theme == "rogue_6";
@@ -410,7 +404,7 @@ fn choose_initial_recruit_set_inner(
     }
     let Some(recruit_index) = pending
         .iter()
-        .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RECRUIT"))
+        .position(|e| e.field_str("type") == Some("GAME_INIT_RECRUIT"))
     else {
         return Ok(false);
     };
@@ -418,9 +412,7 @@ fn choose_initial_recruit_set_inner(
         .get("content")
         .and_then(|c| c.get("initRecruit"))
         .and_then(|c| c.get("tickets"))
-        .and_then(Value::as_array)
-        .map(|t| t.is_empty())
-        .unwrap_or(false);
+        .and_then(Value::as_array).is_some_and(|t| t.is_empty());
     if !tickets_empty {
         return Ok(false);
     }
@@ -460,16 +452,12 @@ fn choose_initial_recruit_set_inner(
         select,
         pool_config.as_ref(),
     ));
-    if picked.is_empty() {
-        return Err(RuleError::internal("开局招募组合没有可用招募券"));
-    }
+    RuleError::internal_if(picked.is_empty(), "开局招募组合没有可用招募券")?;
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])
         .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
-    let mut recruit_map = inventory
-        .get("recruit")
-        .and_then(Value::as_object)
+    let mut recruit_map = inventory.field_object("recruit")
         .cloned()
         .unwrap_or_default();
     let mut tickets = Vec::new();
@@ -534,7 +522,7 @@ pub(in crate::rlv2) fn initial_tickets_processed(pending: &[Value], current: &Va
         })
 }
 
-pub(in crate::rlv2) fn require_initial_tickets(pending: &[Value], current: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn require_initial_tickets(pending: &[Value], current: &Value) -> RuleResult {
     if initial_tickets_processed(pending, current) {
         Ok(())
     } else {

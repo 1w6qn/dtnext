@@ -1,15 +1,11 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
-use dtnext_state::PlayerState;
-
 use crate::{
     story_review::{self, REVIEWS_CONTAINER, STORIES_CONTAINER, STORY_REVIEW_TABLE, STORY_TABLE},
     RuleError,
 };
 
-pub(super) fn seed(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     seed_home_tutorial(state, package, now)?;
     super::feature_guides::seed(state, package, now)?;
     let mut groups = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default();
@@ -53,24 +49,24 @@ pub(super) fn seed(
 // 主线回顾可直接阅读，微型活动可能仅供展示，仍须核对实际关卡前置。
 fn settle_mainline_archives(
     state: &mut PlayerState, package: &Package, now: i64, groups: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for group in groups {
         let Some(row) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group) else { continue; };
-        if package.enum_name("enum__Torappu_StoryReviewEntryType", row.i64("EntryType").unwrap_or_default()) != Some("MAINLINE") {
+        if package.enum_name("enum__Torappu_StoryReviewEntryType", row.i64_or_zero("EntryType")) != Some("MAINLINE") {
             continue;
         }
         let Some(stories) = row.list("InfoUnlockDatas") else { continue; };
         for story in stories.records() {
             let Some(id) = story.str("StoryId") else { continue; };
             if story.i64("StoryCanEnter") != Some(1) { continue; }
-            let needed = story.i64("StageCount").unwrap_or(0);
+            let needed = story.i64_or_zero("StageCount");
             let eligible = if needed > 0 {
                 story.list("RequiredStages").is_some_and(|stages| {
                     let count = stages.records().filter(|stage| {
                         let Some(id) = stage.str("StageId") else { return false; };
                         let clear = stage_state(state, id);
-                        clear >= 2 && clear >= stage.i64("MinState").unwrap_or(0)
-                            && clear <= stage.i64("MaxState").unwrap_or(0)
+                        clear >= 2 && clear >= stage.i64_or_zero("MinState")
+                            && clear <= stage.i64_or_zero("MaxState")
                     }).count();
                     usize::try_from(needed).is_ok_and(|needed| count >= needed)
                 })
@@ -87,7 +83,7 @@ fn settle_mainline_archives(
     Ok(())
 }
 
-fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut chain = Vec::new();
     let mut target = 0;
     for id in package.keys(STORY_TABLE, STORIES_CONTAINER).unwrap_or_default() {
@@ -113,11 +109,11 @@ fn seed_home_tutorial(state: &mut PlayerState, package: &Package, now: i64) -> R
     }
     chain.sort_unstable();
     loop {
-        let prior=state.get_i64(&["status","progress"]).unwrap_or(0);
+        let prior=state.get_i64_or_zero(&["status","progress"]);
         for (_, id) in &chain {
             story_review::finish_story(state, Some(package), now, id)?;
         }
-        let progress=state.get_i64(&["status","progress"]).unwrap_or(0);
+        let progress=state.get_i64_or_zero(&["status","progress"]);
         if progress>=target { return Ok(()); }
         if progress<=prior {
             return Err(RuleError::internal(format!(

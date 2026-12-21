@@ -154,7 +154,7 @@ pub(crate) fn long_order_rate_bound(
         let speed = state
             .get_f64(&["building", "rooms", "TRADING", slot, "buff", "speed"])
             .unwrap_or_default();
-        let imported_limit = state.get_i64(&["building", "rooms", "TRADING", slot, "buff", "limit"]).unwrap_or(0);
+        let imported_limit = state.get_i64_or_zero(&["building", "rooms", "TRADING", slot, "buff", "limit"]);
         if speed <= -1.0 || imported_limit > limit {
             return None;
         }
@@ -171,9 +171,7 @@ pub(crate) fn long_order_rate_bound(
         let lv = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         let skills =
             |room| active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true);
         if fixed.contains(&inst) {

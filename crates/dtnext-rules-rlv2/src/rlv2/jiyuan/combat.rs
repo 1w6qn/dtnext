@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_5";
@@ -6,10 +6,7 @@ const GOLD: &str = "rogue_5_gold";
 const EXP: &str = "rogue_5_exp";
 
 fn held_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|items| items.values())
+    current["inventory"]["relic"].object_values()
         .filter(|item| item["used"].as_bool() != Some(true))
         .filter_map(|item| item["id"].as_str())
         .filter_map(|id| relic_buffs(pkg, THEME, id))
@@ -24,7 +21,7 @@ pub(in crate::rlv2) fn level_rewards(
     player: &mut Value,
     previous_level: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let level = player["property"]["level"].as_i64().unwrap_or(previous_level);
     if level <= previous_level {
         return Ok(());
@@ -219,7 +216,7 @@ pub(in crate::rlv2) fn battle_recovery(
             _ => {}
         }
     }
-    let old_hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    let old_hp = player["property"]["hp"]["current"].i64_or_zero();
     let max_hp = player["property"]["hp"]["max"].as_i64().unwrap_or(old_hp);
     let hp = (old_hp + hp).clamp(i64::from(old_hp > 0), max_hp.max(old_hp)) - old_hp;
     add_hp(player, "current", hp);
@@ -274,7 +271,7 @@ pub(in crate::rlv2) fn advance_battle_layers(
     pkg: &Package,
     sky_victory: bool,
     gained_candles: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !sky_victory && gained_candles <= 0 {
         return Ok(());
     }
@@ -307,7 +304,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
     current: &mut Value,
     draw: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(slots) = draw["copper"].as_array() else {
         return Ok(());
     };
@@ -324,9 +321,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
                 0
             }
     });
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Err(RuleError::internal("界园主题缺失"));
-    };
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园主题缺失")?;
     let buffs = held_buffs(pkg, current);
     let mut player = current["player"].take();
     for buff in buffs
@@ -368,7 +363,7 @@ pub(in crate::rlv2) fn confirm_divine_draw(
             .filter(|row| row.level > level && row.level <= target)
             .map(|row| row.exp)
             .sum::<i64>();
-        let count = cost - player["property"]["exp"].as_i64().unwrap_or(0);
+        let count = cost - player["property"]["exp"].i64_or_zero();
         if count > 0 {
             grant_reward_item(
                 state,
@@ -421,10 +416,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         .unwrap_or(0);
     let sky = stage.starts_with("ro5_sv_");
     let main_zone = if sky {
-        current["player"]["trace"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        current["player"]["trace"].array_items()
             .filter_map(|node| node["zone"].as_i64())
             .filter(|zone| (1..=8).contains(zone))
             .max()
@@ -630,10 +622,7 @@ const CANDLE_BUFF: &str = "rogue_5_character_in_candle_holder_common_buff";
 
 fn wrath_runes(current: &Value) -> Vec<Value> {
     let mut runes = Vec::new();
-    for id in current["module"]["wrath"]["wraths"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    for id in current["module"]["wrath"]["wraths"].array_items()
         .filter_map(|id| id.as_str()?.strip_prefix("rogue_5_wrath_"))
     {
         let Some((group, variant)) = id.split_once('_') else {
@@ -846,9 +835,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
     }
     gold -= facts.gourd_escapes * 10;
     if gold < 0 {
-        let loss = player["property"]["gold"]
-            .as_i64()
-            .unwrap_or(0)
+        let loss = player["property"]["gold"].i64_or_zero()
             .max(0)
             .min(-gold);
         add_property_i64(player, "gold", -loss);
@@ -864,7 +851,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
         })
         .map(|buff| buff.num("count").unwrap_or(0.0) as i64)
         .sum::<i64>();
-    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    let hp = player["property"]["hp"]["current"].i64_or_zero();
     let loss = hp.saturating_sub(1).max(0)
         .min(facts.sculptures_alive.saturating_mul(cost).max(0));
     if loss > 0 {
@@ -904,12 +891,12 @@ pub(in crate::rlv2) fn duel_rewards(
     group: i64,
     won: bool,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(current) = state.get(&["rlv2", "current"]) else {
         return Ok(Vec::new());
     };
-    let stage = snapshot["stage"].as_str().unwrap_or_default();
-    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+    let stage = snapshot["stage"].str_or_empty();
+    let battle_id = snapshot["battleId"].str_or_empty();
     let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
     let key = format!("duel|{battle_id}");
     let roll = seed(now, THEME, &key);

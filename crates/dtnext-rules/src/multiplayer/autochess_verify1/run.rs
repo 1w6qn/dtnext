@@ -1,15 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-
 use base64::{engine::general_purpose::STANDARD, Engine};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{number, pool, progression, text, Catalog, ShopLevel, EXT, PATH, RUN, TRAINING};
-use crate::{RuleError, RuleOptionExt};
 
 mod economy;
 mod tactics;
@@ -127,7 +122,7 @@ impl Run {
         })
     }
 
-    fn read(state: &mut PlayerState) -> Result<Option<Self>, RuleError> {
+    fn read(state: &mut PlayerState) -> RuleResult<Option<Self>> {
         state
             .get(RUN)
             .map(|run| {
@@ -137,7 +132,7 @@ impl Run {
             .transpose()
     }
 
-    fn write(&self, state: &mut PlayerState, content: &Catalog) -> Result<(), RuleError> {
+    fn write(&self, state: &mut PlayerState, content: &Catalog) -> RuleResult {
         let stored = serde_json::to_value(self)?;
         state.set_value(RUN, stored)?;
         state.set_value(GAME, self.view(content))?;
@@ -160,7 +155,7 @@ pub(super) fn start(
     now: i64,
     mode: &str,
     seed: i32,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if let Some(run) = Run::read(state)? {
         if run.mode == mode && run.phase == SELECT_TEAM {
             return Ok(json!({}));
@@ -168,9 +163,7 @@ pub(super) fn start(
         return Err(RuleError::bad_request("已有进行中的卫戍模拟"));
     }
     progression::check_mode(state, mode)?;
-    let protect = state
-        .get_i64(&[PATH[0], PATH[1], PATH[2], "protectTs"])
-        .unwrap_or(0);
+    let protect = state.get_i64_or_zero(&[PATH[0], PATH[1], PATH[2], "protectTs"]);
     RuleError::reject_if(protect > now, "卫戍模拟仍在重载")?;
 
     let mut rng = StdRng::seed_from_u64(seed as u32 as u64);
@@ -188,9 +181,7 @@ pub(super) fn start(
             }
         }
     }
-    if total_weight == 0 {
-        return Err(RuleError::internal("卫戍协议缺少可用地图"));
-    }
+    RuleError::internal_if(total_weight == 0, "卫戍协议缺少可用地图")?;
     let roll = rng.gen_range(0..total_weight);
     let stage_id = stage_choices
         .into_iter()
@@ -199,10 +190,7 @@ pub(super) fn start(
     let mut forces = BTreeMap::new();
     let mut eligible = Vec::new();
     for (id, force) in &content.activity.force_data_list_dict {
-        if let Some(hp) = force["modeHpDatas"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        if let Some(hp) = force["modeHpDatas"].array_items()
             .find(|row| row["modeId"] == mode)
             .and_then(|row| row["hp"].as_i64())
             .filter(|hp| *hp > 0)
@@ -210,9 +198,7 @@ pub(super) fn start(
             eligible.push((id, hp));
         }
     }
-    if eligible.len() < 2 {
-        return Err(RuleError::internal("卫戍协议缺少可用进攻方"));
-    }
+    RuleError::internal_if(eligible.len() < 2, "卫戍协议缺少可用进攻方")?;
     let mut force_order = Vec::new();
     for _ in 0..2 {
         let index = rng.gen_range(0..eligible.len());
@@ -280,7 +266,7 @@ pub(super) fn choose_band(
     content: &Catalog,
     now: i64,
     band_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut run =
         Run::read(state)?.or_bad_request("没有进行中的卫戍模拟")?;
     if run.band_id == band_id {
@@ -304,7 +290,7 @@ pub(super) fn choose_band(
 }
 
 impl Run {
-    fn begin_round(&mut self, content: &Catalog, now: i64) -> Result<(), RuleError> {
+    fn begin_round(&mut self, content: &Catalog, now: i64) -> RuleResult {
         let force_id = self.force();
         let waves = content.activity.force_level_detailed_data_dict[force_id]
             .as_array().or_internal("卫戍协议敌方波次不存在")?;
@@ -375,7 +361,7 @@ impl Run {
         Ok(())
     }
 
-    fn shop_level<'a>(&self, content: &'a Catalog) -> Result<&'a ShopLevel, RuleError> {
+    fn shop_level<'a>(&self, content: &'a Catalog) -> RuleResult<&'a ShopLevel> {
         content.shop_level(&self.mode, number(&self.store, "lv")).or_internal("卫戍补给等级配置无效")
     }
 
@@ -447,7 +433,7 @@ pub(super) fn command(
     action: &str,
     args: &Value,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut run =
         Run::read(state)?.or_bad_request("没有进行中的卫戍模拟")?;
     let login_time = dtnext_rules_core::report::login_time_of(state);
@@ -466,9 +452,7 @@ pub(super) fn command(
                 .as_ref().or_bad_request("卫戍战斗尚未开始")?;
             let report = decrypt(text(args, "data"), pending, login_time, now)?;
             if !valid_signature(&args["battleData"]["isCheat"], &pending.id)
-                || report
-                    .get("stageId")
-                    .and_then(Value::as_str)
+                || report.field_str("stageId")
                     .is_some_and(|id| id != run.stage_id)
             {
                 return Err(RuleError::bad_request("卫戍战斗战报不匹配"));
@@ -490,12 +474,7 @@ pub(super) fn command(
     Ok(result)
 }
 
-fn decrypt(
-    data: &str,
-    pending: &PendingBattle,
-    login_time: i64,
-    now: i64,
-) -> Result<Value, RuleError> {
+fn decrypt(data: &str, pending: &PendingBattle, login_time: i64, now: i64) -> RuleResult<Value> {
     RuleError::reject_if(now < pending.start_ts || data.is_empty(), "卫戍战报时间无效")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .or_else(|error| {
@@ -523,12 +502,7 @@ fn report_digest(report: &Value) -> u64 {
 }
 
 impl Run {
-    fn start_round_battle(
-        &mut self,
-        content: &Catalog,
-        now: i64,
-        args: &Value,
-    ) -> Result<Value, RuleError> {
+    fn start_round_battle(&mut self, content: &Catalog, now: i64, args: &Value) -> RuleResult<Value> {
         let battle_id = self
             .pending
             .as_ref().or_bad_request("卫戍战斗尚未开始")?
@@ -573,7 +547,7 @@ impl Run {
         login_time: i64,
         now: i64,
         args: &Value,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let data = super::required_text(args, "data")?;
         let pending = self
             .pending
@@ -705,7 +679,7 @@ pub(super) fn settle(
     content: &Catalog,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let quit = args["quiteBattle"].as_i64().or_bad_request("缺少卫戍结算类型")?;
     RuleError::reject_if(!(0..=1).contains(&quit), "无效的卫戍结算类型")?;
     let Some(run) = Run::read(state)? else {
@@ -759,10 +733,7 @@ pub(super) fn settle(
     for row in run.dispatched() {
         chars.push(row["chessId"].clone());
         equips.extend(
-            row["equip"]
-                .as_object()
-                .into_iter()
-                .flat_map(|rows| rows.values())
+            row["equip"].object_values()
                 .map(|equip| equip["chessId"].clone()),
         );
     }

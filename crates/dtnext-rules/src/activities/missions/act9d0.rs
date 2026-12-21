@@ -1,16 +1,12 @@
+use dtnext_rules_core::prelude::*;
 use std::sync::OnceLock;
-
 use super::*;
 use crate::act9d0 as event;
 
 type MissionGroup = (GroupDef, Vec<MissionDef>);
 struct EditionMissions(HashMap<String, OnceLock<Option<MissionGroup>>>);
 
-pub fn refresh_act9d0_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<usize, RuleError> {
+pub fn refresh_act9d0_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let mut touched = 0;
     for id in event::active_ids(pkg, now, true).filter(|id| !event::custom_edition(id)) {
         touched += update_group(state, pkg, id, event::playing(pkg, id, now), None)?;
@@ -25,7 +21,7 @@ pub fn record_act9d0_battle(
     ctx: &BattleMissionCtx,
     _extra_info: &Value,
     _enemy_stats: &Value,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if ctx.is_practice || !matches!(ctx.complete_state, 2 | 3) {
         return Ok(0);
     }
@@ -43,7 +39,7 @@ fn update_group(
     id: &str,
     playing: bool,
     battle: Option<&BattleMissionCtx>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if !event::entered(state, pkg, id) {
         return Ok(0);
     }
@@ -73,7 +69,7 @@ pub(crate) fn update_mission(
     meta: &MissionDef,
     playing: bool,
     battle: Option<&BattleMissionCtx>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let row = state.object_row(&state_path(&meta.ty, &meta.id));
     if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
         return Ok(false);
@@ -142,7 +138,7 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
         let mut reward = reward.clone();

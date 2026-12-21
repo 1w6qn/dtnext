@@ -21,7 +21,7 @@ fn six_array(value: Option<&Value>) -> [i64; 6] {
     let mut out = [0i64; 6];
     if let Some(list) = value.and_then(Value::as_array) {
         for (idx, item) in list.iter().take(6).enumerate() {
-            out[idx] = item.as_i64().unwrap_or(0);
+            out[idx] = item.i64_or_zero();
         }
     }
     out
@@ -51,7 +51,7 @@ fn read_crisis_v2(state: &mut PlayerState) -> Value {
     ensure_crisis_v2_root(state.get(&["crisisV2"]).unwrap_or_else(|| json!({})))
 }
 
-fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
+fn store_crisis_v2(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
     Ok(state.set_value(&["crisisV2"], root)?)
 }
 
@@ -227,10 +227,7 @@ impl Schedule {
     }
 
     fn next_refresh(&self, info: &Value, now: i64) -> i64 {
-        let stage_times = info["mapStageDataMap"]
-            .as_object()
-            .into_iter()
-            .flat_map(|stages| stages.values())
+        let stage_times = info["mapStageDataMap"].object_values()
             .flat_map(|stage| {
                 [
                     json_i64(stage, "startTime"),
@@ -290,7 +287,7 @@ fn refresh_runes(season: &mut Value, details: &Value, map_id: &str, schedule: &S
                             >= CRISIS_V2_STATE_READY
                     })
             });
-        let current = season["permanent"]["exRunes"][slot].as_i64().unwrap_or(0);
+        let current = season["permanent"]["exRunes"][slot].i64_or_zero();
         let unlock = if complete && schedule.shift_time(json_i64(entry, "startTs")) <= now {
             RUNE_UNLOCKED
         } else {
@@ -311,8 +308,7 @@ pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> 
     if state.get_str(&["crisisV2","current"]).as_deref() != Some(season) { return Vec::new() }
     let actual = state.get(&["crisisV2","seasons",season,"permanent","exRunes"]).unwrap_or_default();
     let mut groups = std::collections::BTreeMap::<&str,Vec<String>>::new();
-    for (slot,row) in info["mapDetailDataMap"][permanent]["dailyRuneUnlcokDataMap"]
-        .as_object().into_iter().flatten() {
+    for (slot,row) in info["mapDetailDataMap"][permanent]["dailyRuneUnlcokDataMap"].object_entries() {
         let temporary = json_str(row,"mapAttachOn");
         if !temporary.is_empty() && json_i64(&actual,slot) >= RUNE_UNLOCKED {
             groups.entry(temporary).or_default().push(slot.clone());
@@ -321,7 +317,7 @@ pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> 
     groups.into_iter().map(|(t,slots)| (season.to_owned(),permanent.to_owned(),t.to_owned(),slots)).collect()
 }
 
-pub fn v2_check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn v2_check_entry(state: &mut PlayerState) -> RuleResult {
     RuleError::reject_if(!unlocked(state), "危机合约 V2 需要先通关主线 2-10")?;
     Ok(())
 }
@@ -345,18 +341,14 @@ pub fn v2_needs_refresh(state: &mut PlayerState, tables: &CrisisTables, now: i64
         || (!current.is_empty() && !state.contains(&["crisisV2", "seasons", current]))
 }
 
-pub fn v2_refresh(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn v2_refresh(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
     let (current, nst) = projection(state, tables, now);
     let mut root = read_crisis_v2(state);
     root["current"] = json!(current);
     root["nst"] = json!(nst);
     if let Some(info) = tables.v2_info().filter(|_| !current.is_empty()) {
         let season = ensure_v2_season(&mut root, current);
-        for (map_id, stage) in info["mapStageDataMap"].as_object().into_iter().flatten() {
+        for (map_id, stage) in info["mapStageDataMap"].object_entries() {
             if json_str(stage, "stageType") == "TEMPORARY" {
                 stage_record(season, map_id, false);
             }
@@ -375,11 +367,7 @@ pub fn v2_refresh(
     Ok(())
 }
 
-pub fn v2_get_info(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-) -> Result<Value, RuleError> {
+pub fn v2_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult<Value> {
     v2_refresh(state, tables, now)?;
     let Some(info) = tables.v2_info() else {
         return Ok(json!({}));

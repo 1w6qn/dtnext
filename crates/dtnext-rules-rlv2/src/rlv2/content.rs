@@ -1,5 +1,4 @@
-use dtnext_data::{Package, Record};
-
+use dtnext_rules_core::prelude::*;
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
 // 内容包顺序决定随机抽取时的下标。
@@ -44,7 +43,7 @@ pub(super) fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
     detail.records("BandRef").filter_map(|entry| {
         let value = entry.table("Value")?;
         let band = BandRefRow {
-            band_level: value.i64("BandLevel").unwrap_or(0),
+            band_level: value.i64_or_zero("BandLevel"),
             normal_band_id: value.str("NormalBandId").unwrap_or_default().to_owned(),
         };
         Some((value.str("ItemId")?.to_owned(), band))
@@ -91,6 +90,6 @@ pub(super) fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<
 const RLV2_ITEM_TYPE_ENUM: &str = "enum__Torappu_RoguelikeGameItemType";
 
 pub(super) fn roguelike_item_type(pkg: &Package, detail: &Record<'_>, item_id: &str) -> Option<String> {
-    let kind = detail.dict_record("Items", item_id)?.i64("Type").unwrap_or(0);
+    let kind = detail.dict_record("Items", item_id)?.i64_or_zero("Type");
     pkg.enum_name(RLV2_ITEM_TYPE_ENUM, kind).map(str::to_owned)
 }

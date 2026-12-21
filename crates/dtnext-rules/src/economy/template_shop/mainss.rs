@@ -1,11 +1,6 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE, ITEM_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use crate::grant::grant_activity_rewards;
-use crate::{GrantedItem, RuleError};
 
 pub(super) const EP15_SHOP: &str = "shop_act2mainss";
 const EP15: &str = "act2mainss";
@@ -145,7 +140,7 @@ impl ShopRewards {
         package: &Package,
         now: i64,
         reward: &RewardBundle,
-    ) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+    ) -> RuleResult<Option<Vec<GrantedItem>>> {
         let rewards = match (reward.item_type.as_str(), reward.id.as_str()) {
             ("HOME_THEME", "tm_mainline_1") if self.activity == EP15 && reward.count == 1 => {
                 let themes = package
@@ -196,9 +191,7 @@ impl ShopRewards {
             .is_some_and(|supply| {
                 supply.bool("HasTs") == Some(true) && supply.i64("Ap").is_some_and(|ap| ap > 0)
             });
-        if !valid_ap_sample {
-            return Err(RuleError::internal("主题曲商店应急理智小样配置无效"));
-        }
+        RuleError::internal_if(!valid_ap_sample, "主题曲商店应急理智小样配置无效")?;
         let expiries = json!({(AP_SAMPLE): self.ap_expiry});
         grant_activity_rewards(
             state,

@@ -1,16 +1,11 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use super::{number, required_text, text, Catalog, FAMILY, ID};
 use crate::autochess::chess_pool::{
     cultivate_effect, definition, ordinal, profile, roster, skill_at_level, template_matches,
     Roster,
 };
-use crate::{RuleError, RuleOptionExt};
 
 const PATH: &[&str] = &["activity", FAMILY, ID, "chessPool"];
 const OWN: i64 = 0;
@@ -87,7 +82,7 @@ fn populate_player_card(
     slot: &mut Value,
     operator: &Value,
     previous: Option<&Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (id, template) =
         character(catalog, slot).or_internal("卫戍协议棋子缺少干员定义")?;
     let current = profile(operator, template).or_internal("卫戍协议棋子缺少干员配置")?;
@@ -129,7 +124,7 @@ fn normal_card(
     chess_id: &str,
     row: &Value,
     previous: Option<&Value>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if let Some(operator) = owned
         .get(text(row, "charId"))
         .filter(|operator| profile(operator, text(row, "tmplId")).is_some())
@@ -159,7 +154,7 @@ fn diy_card(
     id: &str,
     origin: &str,
     previous: Option<&Value>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let rarity = &catalog.activity.diy_chess_slot_data_dict[chess_id]["charRarity"];
     let required_rarity = ordinal(rarity, "TIER_")
         .map(|value| if rarity.is_string() { value - 1 } else { value })
@@ -197,7 +192,7 @@ fn saved_cards(state: &mut PlayerState) -> Cards {
     }
 }
 
-fn save_cards(state: &mut PlayerState, previous: &Cards, current: Cards) -> Result<(), RuleError> {
+fn save_cards(state: &mut PlayerState, previous: &Cards, current: Cards) -> RuleResult {
     for id in previous.keys().filter(|id| !current.contains_key(*id)) {
         state.remove_value_with_delta(&["activity", FAMILY, ID, "chessPool", id])?;
     }
@@ -210,7 +205,7 @@ fn reconciled(
     catalog: &Catalog,
     owned: &Roster,
     previous: &Cards,
-) -> Result<Cards, RuleError> {
+) -> RuleResult<Cards> {
     let mut cards = Cards::new();
     for (chess_id, row) in &catalog.activity.char_shop_chess_datas {
         let old = previous.get(chess_id);
@@ -243,7 +238,7 @@ pub(super) fn refresh(
     state: &mut PlayerState,
     package: &Package,
     catalog: &Catalog,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let previous = saved_cards(state);
     let owned = roster(state)?;
     let cards = reconciled(package, catalog, &owned, &previous)?;
@@ -269,7 +264,7 @@ fn deploy(
     owned: &Roster,
     slot: &mut Value,
     request: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let index = request["skillIndex"].as_i64().or_bad_request("卫戍协议技能无效")?;
     let equip = text(request, "currentEquip");
     if matches!(kind(slot), Some(BACKUP | ASSIST)) || !text(slot, "diyOrigChessId").is_empty() {
@@ -298,7 +293,7 @@ pub(super) fn execute(
     catalog: &Catalog,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let previous = saved_cards(state);
     let owned = roster(state)?;
     let mut cards = reconciled(package, catalog, &owned, &previous)?;
@@ -392,7 +387,7 @@ pub(super) fn assist_candidate(
     catalog: &Catalog,
     uid: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let rows = &catalog.activity.char_shop_chess_datas;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");

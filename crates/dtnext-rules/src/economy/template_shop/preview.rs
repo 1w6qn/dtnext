@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 pub(super) struct Quote {
@@ -40,7 +41,7 @@ impl TemplateShopTables {
         if !valid_id(id) || !shop_open(id,shop,Some(package),now) {return None;}
         let mut goods = Vec::new();
         for (group_id, group) in shop["shopGroup"].as_object()? {
-            for (good_id, good) in group["shopGood"].as_object().into_iter().flatten() {
+            for (good_id, good) in group["shopGood"].object_entries() {
                 goods.push((group["sortId"].as_i64(),group_id,good["sortId"].as_i64(),good_id,good));
             }
         }

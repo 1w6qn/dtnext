@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
@@ -34,18 +35,12 @@ const BOOKS: [(&str, &str); 2] = [
 ];
 
 fn held(current: &Value, id: &str) -> bool {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|items| items.values())
+    current["inventory"]["relic"].object_values()
         .any(|item| item["id"].as_str() == Some(id) && item["used"].as_bool() != Some(true))
 }
 
 fn subprofessions<'a>(pkg: &'a Package, current: &Value) -> Vec<(&'a str, i64)> {
-    current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
+    current["troop"]["chars"].object_values()
         .filter_map(|character| {
             let id = common::member_form_id(character)?;
             let data = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
@@ -82,7 +77,7 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
     }) {
         return Some(book);
     }
-    let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+    let gold = player["property"]["gold"].i64_or_zero();
     for (amount, id) in [
         (150, "rogue_4_relic_legacy_146"),
         (80, "rogue_4_relic_legacy_174"),
@@ -91,7 +86,7 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
             return Some(id);
         }
     }
-    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    let hp = player["property"]["hp"]["current"].i64_or_zero();
     if hp == 1 {
         if let Some(id) = KING.into_iter().find(|id| !held(current, id)) {
             return Some(id);
@@ -107,10 +102,7 @@ fn specific_reward(pkg: &Package, current: &Value, player: &Value) -> Option<&'s
 }
 
 fn available_ideas(current: &Value) -> usize {
-    current["module"]["fragment"]["fragments"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
+    current["module"]["fragment"]["fragments"].object_values()
         .filter(|item| {
             item["id"].as_str() == Some(super::super::sarkaz_mechanics::IDEA) && item["used"].as_bool() != Some(true)
         })
@@ -126,7 +118,7 @@ fn random_reward(
     current: &Value,
     rng: &mut SeededRng,
     offered: &std::collections::BTreeSet<String>,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let start = rng_below(rng, 3);
     for n in 0..3 {
         let rarity = 2 + ((start + n) % 3) as i64;
@@ -151,7 +143,7 @@ pub(in crate::rlv2) fn configure(
     scene: &mut Value,
     now: i64,
     event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(
         scene["id"].as_str(),
         Some("scene_ro4_chest_enter" | "scene_ro4_chest2_enter")

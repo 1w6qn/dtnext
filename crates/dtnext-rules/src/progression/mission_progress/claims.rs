@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 pub(crate) enum ClaimReward {
@@ -60,7 +59,7 @@ pub(crate) fn confirm_standard(
     out: &mut MissionOutcome,
     period_claim: PeriodClaim,
     rules: &MissionRules,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (target, value) = first_progress(state, &meta).or_internal("已完成任务缺少领取进度")?;
     write_node(state, &meta, MISSION_STATE_CLAIMED, target, value)?;
     out.changed = true;
@@ -69,9 +68,7 @@ pub(crate) fn confirm_standard(
         "DAILY" | "WEEKLY" => {
             let is_weekly = meta.ty == "WEEKLY";
             let period = RewardPeriod::current(pkg, now, is_weekly);
-            let mut points = state
-                .get_i64(&period.balance())
-                .unwrap_or(0)
+            let mut points = state.get_i64_or_zero(&period.balance())
                 .saturating_add(meta.periodical_point);
             state.set_i64(&period.balance(), points)?;
             // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
@@ -121,11 +118,9 @@ pub(crate) fn confirm_group(
     now: i64,
     group_id: &str,
     rules: &MissionRules,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
-    if state
-        .get_i64(&["mission", "missionGroups", group_id])
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&["mission", "missionGroups", group_id])
         != 0
     {
         return Ok(out);
@@ -157,13 +152,13 @@ fn claim_period_tier(
     period: &RewardPeriod,
     reward: &PeriodRewardDef,
     current_points: Option<i64>,
-) -> Result<TierClaim, RuleError> {
+) -> RuleResult<TierClaim> {
     let claimed = ["mission", "missionRewards", "rewards", period.bucket, &reward.id];
-    if state.get_i64(&claimed).unwrap_or(0) != 0 {
+    if state.get_i64_or_zero(&claimed) != 0 {
         return Ok(TierClaim::AlreadyClaimed);
     }
     let balance = period.balance();
-    let points = current_points.unwrap_or_else(|| state.get_i64(&balance).unwrap_or(0));
+    let points = current_points.unwrap_or_else(|| state.get_i64_or_zero(&balance));
     if points < reward.cost {
         return Ok(TierClaim::Insufficient);
     }
@@ -179,7 +174,7 @@ pub(crate) fn exchange_rewards(
     now: i64,
     reward_id: &str,
     rules: &MissionRules,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let Some((period, reward_def)) = RewardPeriod::for_reward(pkg, now, reward_id) else {
         return Ok(out);

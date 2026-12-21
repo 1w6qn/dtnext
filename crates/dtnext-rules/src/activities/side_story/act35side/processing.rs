@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::Serialize;
-
 use super::content::{Activity, Recipe};
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 const AUTOMATIC_FIRE: [&str; 3] = ["card_fire_1", "card_fire_2", "card_fire_3"];
 const SAND: &str = "material_sand";
@@ -45,17 +43,11 @@ pub(super) fn process(
     materials: &BTreeMap<String, i64>,
     cards: &[String],
     base_score: i64,
-) -> Result<Processing, RuleError> {
+) -> RuleResult<Processing> {
     let occupied = i64::try_from(cards.len())
         .map_err(|_| RuleError::bad_request("宝石铭刻提交的工艺数量超过操作台容量"))?;
-    if slots < 0 || slots > activity.max_slots {
-        return Err(RuleError::internal("宝石铭刻操作台数量无效"));
-    }
-    if occupied > slots {
-        return Err(RuleError::bad_request(
-            "宝石铭刻提交的工艺数量超过操作台容量",
-        ));
-    }
+    RuleError::internal_if(slots < 0 || slots > activity.max_slots, "宝石铭刻操作台数量无效")?;
+    RuleError::reject_if(occupied > slots, "宝石铭刻提交的工艺数量超过操作台容量")?;
     let mut seen = BTreeSet::new();
     for card in cards {
         if !seen.insert(card.as_str()) {
@@ -136,7 +128,7 @@ struct Workbench {
 }
 
 impl Workbench {
-    fn new(materials: &BTreeMap<String, i64>, activity: &Activity) -> Result<Self, RuleError> {
+    fn new(materials: &BTreeMap<String, i64>, activity: &Activity) -> RuleResult<Self> {
         let mut raw = BTreeMap::new();
         for (id, &count) in materials {
             if !activity.ratings.contains_key(id) || count < 0 {
@@ -166,7 +158,7 @@ impl Workbench {
         );
     }
 
-    fn apply(&mut self, id: &str, level: i64, recipe: &Recipe) -> Result<bool, RuleError> {
+    fn apply(&mut self, id: &str, level: i64, recipe: &Recipe) -> RuleResult<bool> {
         let (available, cost) = recipe
             .inputs
             .iter()
@@ -235,11 +227,7 @@ impl Workbench {
     }
 }
 
-fn score(
-    activity: &Activity,
-    base: i64,
-    products: &BTreeMap<String, i64>,
-) -> Result<i64, RuleError> {
+fn score(activity: &Activity, base: i64, products: &BTreeMap<String, i64>) -> RuleResult<i64> {
     let mut sum = client_int(base.into())?;
     for (id, &count) in products {
         let rating = activity
@@ -276,13 +264,13 @@ fn set(materials: &mut BTreeMap<String, i64>, id: &str, count: i64) {
     }
 }
 
-fn add(materials: &mut BTreeMap<String, i64>, id: &str, amount: i128) -> Result<(), RuleError> {
+fn add(materials: &mut BTreeMap<String, i64>, id: &str, amount: i128) -> RuleResult {
     let total = client_int(i128::from(count(materials, id)) + amount)?;
     set(materials, id, total);
     Ok(())
 }
 
-fn client_int(value: i128) -> Result<i64, RuleError> {
+fn client_int(value: i128) -> RuleResult<i64> {
     i32::try_from(value)
         .ok().filter(|&value| value >= 0).map(i64::from).or_internal("宝石铭刻数值超出客户端范围")
 }

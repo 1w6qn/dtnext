@@ -1,15 +1,11 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
+use dtnext_rules_core::prelude::*;
 use super::{configuration, write, ACTIVITY_ID};
-use crate::RuleError;
 
 pub fn grant_npc_duel_pixel(
     state: &mut PlayerState,
     package: &Package,
     npc_battle_id: i64,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let Some(pixel) = npc_duel_pixel(package, npc_battle_id) else {
         return Ok(None);
     };

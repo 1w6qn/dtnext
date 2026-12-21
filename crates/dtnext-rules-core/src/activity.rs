@@ -18,9 +18,7 @@ pub mod act44side;
 pub mod act46side;
 
 pub fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
+    state.get_i64_or_zero(&["dungeon", "stages", stage, "state"])
 }
 
 pub fn stage_cleared(state: &mut PlayerState, stage: &str) -> bool {

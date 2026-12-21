@@ -1,13 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
-
 use super::{ORIGINAL, RERUN, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";
 pub(crate) const RERUN_COIN: &str = "act21side_token_permesso_rep_1";
@@ -21,11 +16,7 @@ const FAVOR_CHARACTERS: [&str; 4] = [
     "char_4014_lunacu",
 ];
 
-pub(super) fn sync_activity(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn sync_activity(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let reward_edition = edition_at(package, now, true);
     let play_edition = edition_at(package, now, false);
     for (edition, shop) in [(ORIGINAL, ORIGINAL_SHOP), (RERUN, RERUN_SHOP)] {
@@ -46,10 +37,7 @@ pub(super) fn sync_activity(
     Ok(())
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (edition, shop) = match reward.id.as_str() {
         ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
         RERUN_COIN => (RERUN, RERUN_SHOP),
@@ -117,7 +105,7 @@ pub(crate) fn replicate_furniture(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let entries = dtnext_rules_core::reward::replication_entries(package, RERUN)
         .or_internal("缺少叙拉古人复刻家具转换表")?;
     let (entry, item) = dtnext_rules_core::reward::matching_replication_items(entries, &reward.id)

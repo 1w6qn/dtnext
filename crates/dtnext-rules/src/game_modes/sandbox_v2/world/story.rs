@@ -1,6 +1,6 @@
 use super::{battle, economy, events, flag, number, Context};
 use anyhow::Result;
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 const MARKET: &str = "n918E";
 const HOME: &str = "nB32E";
@@ -62,10 +62,7 @@ pub(in super::super) fn blocks_battle(ctx: &Context<'_>, dungeon: &str, node: &s
         return false;
     }
     if node == FIRST_GATE && !finished(ctx, "quest_gate1_event") && !gate_open(ctx, FIRST_GATE) {
-        return !ctx.save["main"]["enemy"]["enemyRush"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        return !ctx.save["main"]["enemy"]["enemyRush"].object_entries()
             .any(|(_, raid)| {
                 raid["src"]["id"] == "quest_gate1_event" && raid["path"][0] == FIRST_GATE
             });
@@ -279,10 +276,7 @@ fn open_salt_path(ctx: &mut Context<'_>, push: &mut Vec<Value>) -> Result<()> {
 }
 
 fn arm_first_gate(ctx: &mut Context<'_>) -> Result<()> {
-    let assault = ctx.save["main"]["enemy"]["enemyRush"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let assault = ctx.save["main"]["enemy"]["enemyRush"].object_entries()
         .any(|(_, raid)| raid["src"]["id"] == "quest_gate1_event");
     if active(ctx, "mainline1_5")
         && !finished(ctx, "quest_gate1_event")
@@ -344,10 +338,7 @@ fn finish_crab_island(ctx: &mut Context<'_>) -> Result<()> {
 }
 
 fn set_oasis_debuff(ctx: &mut Context<'_>, enable: bool) {
-    let nodes: Vec<String> = ctx.save["main"]["map"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let nodes: Vec<String> = ctx.save["main"]["map"]["node"].object_entries()
         .filter(|(_, node)| node["zone"] == "z_1_3")
         .map(|(id, _)| id.clone())
         .collect();

@@ -1,9 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER as CHARACTERS, SKIN_TABLE, SKINS_CONTAINER as SKINS,
     CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
-use serde_json::{Map, Value};
 
 pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) else {
@@ -24,9 +23,7 @@ pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
         let Some(character) = value.as_object_mut() else {
             continue;
         };
-        let Some(char_id) = character
-            .get("charId")
-            .and_then(Value::as_str)
+        let Some(char_id) = character.field_str("charId")
             .filter(|id| !id.is_empty())
             .map(str::to_string)
         else {
@@ -38,9 +35,7 @@ pub(super) fn repair(root: &mut Map<String, Value>, package: Option<&Package>) {
     }
     let roster = std::mem::take(chars);
     if let Some(next) = highest.checked_add(1) {
-        if troop
-            .get("curCharInstId")
-            .and_then(Value::as_i64)
+        if troop.field_i64("curCharInstId")
             .unwrap_or(0)
             < next
         {
@@ -92,9 +87,7 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
             .get(&inst.to_string())
             .and_then(Value::as_object)
             .filter(|character| {
-                character
-                    .get("charId")
-                    .and_then(Value::as_str)
+                character.field_str("charId")
                     .is_some_and(|id| !id.is_empty())
             });
         let Some(character) = character else {
@@ -106,12 +99,10 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         let Some(package) = package else {
             continue;
         };
-        let Some(base) = character.get("charId").and_then(Value::as_str) else {
+        let Some(base) = character.field_str("charId") else {
             continue;
         };
-        let requested = entry
-            .get("currentTmpl")
-            .and_then(Value::as_str)
+        let requested = entry.field_str("currentTmpl")
             .filter(|id| !id.is_empty());
         // 槽位模板覆盖另有 PlayerSquadTmpl 语义；此处只校正明确的基础职业槽位。
         if requested.is_some_and(|id| id != base) || entry.get("tmpl").is_some_and(Value::is_object)
@@ -124,7 +115,7 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
         if target != base || package.record(CHARACTER_TABLE, CHARACTERS, base).is_none() {
             continue;
         }
-        let Some(skills) = profile.get("skills").and_then(Value::as_array) else {
+        let Some(skills) = profile.field_array("skills") else {
             continue;
         };
         repair_skill_index(entry, "skillIndex", skills);
@@ -132,22 +123,16 @@ fn repair_slots(slots: &mut [Value], roster: &Map<String, Value>, package: Optio
 }
 
 fn repair_character(character: &mut Map<String, Value>, base: &str, package: Option<&Package>) {
-    let target = character
-        .get("currentTmpl")
-        .and_then(Value::as_str)
+    let target = character.field_str("currentTmpl")
         .filter(|id| !id.is_empty())
         .unwrap_or(base)
         .to_string();
-    let templated = character
-        .get("tmpl")
-        .and_then(Value::as_object)
+    let templated = character.field_object("tmpl")
         .is_some_and(|map| map.contains_key(&target));
     if target != base && !templated {
         return;
     }
-    let phase = character
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let phase = character.field_i64("evolvePhase")
         .unwrap_or(0);
     let profile = if templated {
         character
@@ -174,7 +159,7 @@ fn repair_character(character: &mut Map<String, Value>, base: &str, package: Opt
     if !known {
         return;
     }
-    if let Some(skills) = profile.get("skills").and_then(Value::as_array).cloned() {
+    if let Some(skills) = profile.field_array("skills").cloned() {
         repair_skill_index(profile, "defaultSkillIndex", &skills);
     }
     let key = if templated { "skinId" } else { "skin" };
@@ -197,9 +182,7 @@ fn is_unlocked(skill: &Value) -> bool {
     skill
         .get("unlock")
         .is_some_and(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
-        && skill
-            .get("skillId")
-            .and_then(Value::as_str)
+        && skill.field_str("skillId")
             .is_some_and(|id| !id.is_empty())
 }
 
@@ -236,9 +219,7 @@ fn skin_matches(package: &Package, skin_id: &str, base: &str, target: &str) -> b
         .record(SKIN_TABLE, SKINS, skin_id)
         .is_some_and(|skin| {
             skin.str("CharId") == Some(base)
-                && skin
-                    .str("TmplId")
-                    .filter(|id| !id.is_empty())
+                && skin.nonempty_str("TmplId")
                     .unwrap_or(base)
                     == target
         })
@@ -270,12 +251,12 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
     let Some(status) = root.get_mut("status").and_then(Value::as_object_mut) else {
         return;
     };
-    let current = status.get("secretary").and_then(Value::as_str);
-    let current_skin = status.get("secretarySkinId").and_then(Value::as_str);
+    let current = status.field_str("secretary");
+    let current_skin = status.field_str("secretarySkinId");
     // 内容包可能落后于导入存档。真实拥有但本包尚不认识的职业，不据此改换秘书。
     if current.is_some_and(|current| {
         roster.values().any(|character| {
-            let Some(base) = character.get("charId").and_then(Value::as_str) else {
+            let Some(base) = character.field_str("charId") else {
                 return false;
             };
             let owns = current == base
@@ -311,13 +292,11 @@ fn repair_secretary(root: &mut Map<String, Value>, roster: &Map<String, Value>, 
             .values()
             .filter_map(Value::as_object)
             .any(|character| {
-                let Some(base) = character.get("charId").and_then(Value::as_str) else {
+                let Some(base) = character.field_str("charId") else {
                     return false;
                 };
                 let owns = secretary == base
-                    || character
-                        .get("tmpl")
-                        .and_then(Value::as_object)
+                    || character.field_object("tmpl")
                         .and_then(|templates| templates.get(secretary))
                         .is_some_and(Value::is_object);
                 owns && skin_matches(package, skin, base, secretary)

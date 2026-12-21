@@ -1,10 +1,8 @@
 use crate::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::reward::GrantedItem;
 use crate::tables::{FULL_POTENTIAL_CONTAINER, ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_data::Package;
-use dtnext_state::{PlayerState, WalletCurrency};
-use serde_json::Value;
-use crate::{RuleError, RuleOptionExt};
+use crate::prelude::*;
+use dtnext_state::WalletCurrency;
 pub use crate::reward::ITEM_TYPE_ENUM;
 
 mod ap;
@@ -81,11 +79,11 @@ fn insufficient(name: &str) -> RuleError {
     RuleError::bad_request(format!("物品不足：{name}"))
 }
 
-pub fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String), RuleError> {
+pub fn item_meta(pkg: &Package, item_id: &str) -> RuleResult<(String, String)> {
     let rec = pkg
         .record(ITEM_TABLE, ITEMS_CONTAINER, item_id)
         .ok_or_else(|| RuleError::bad_request(format!("物品不存在：{item_id}")))?;
-    let ty = rec.i64("ItemType").unwrap_or(0);
+    let ty = rec.i64_or_zero("ItemType");
     let name = rec.str("Name").unwrap_or(item_id).to_string();
     let ty = pkg
         .enum_name(ITEM_TYPE_ENUM, ty)
@@ -131,11 +129,11 @@ impl<'a> Resource<'a> {
         match self {
             Self::Wallet(currency) => state.wallet_balance(currency),
             Self::Inventory(id) => state.inventory_count(id),
-            Self::Consumable(id, inst) => state.get_i64(&["consumable", id, inst, "count"]).unwrap_or(0),
+            Self::Consumable(id, inst) => state.get_i64_or_zero(&["consumable", id, inst, "count"]),
         }
     }
 
-    fn set(self, state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
+    fn set(self, state: &mut PlayerState, count: i64) -> RuleResult {
         match self {
             Self::Wallet(currency) => state.wallet_set(currency, count)?,
             Self::Inventory(id) => state.inventory_set(id, count)?,
@@ -144,14 +142,14 @@ impl<'a> Resource<'a> {
         Ok(())
     }
 
-    pub fn credit(self, state: &mut PlayerState, count: i64) -> Result<i64, RuleError> {
+    pub fn credit(self, state: &mut PlayerState, count: i64) -> RuleResult<i64> {
         RuleError::reject_if(count < 0, "到账数量不能为负")?;
         let next = self.balance(state).checked_add(count).or_bad_request("物品数量溢出")?;
         self.set(state, next)?;
         Ok(next)
     }
 
-    pub fn check(self, state: &mut PlayerState, name: &str, count: i64) -> Result<i64, RuleError> {
+    pub fn check(self, state: &mut PlayerState, name: &str, count: i64) -> RuleResult<i64> {
         RuleError::reject_if(count <= 0, "数量必须为正整数")?;
         let balance = self.balance(state);
         if balance < count {
@@ -167,7 +165,7 @@ impl<'a> Resource<'a> {
         event: Option<(&Package, i64)>,
         name: &str,
         count: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let remaining = self.check(state, name, count)?;
         self.set(state, remaining)?;
         if let (Self::Wallet(WalletCurrency::Gold), Some((package, now))) = (self, event) {
@@ -203,7 +201,7 @@ pub fn pay_materials<'a>(
     state: &mut PlayerState,
     event: Option<(&Package, i64)>,
     costs: impl Iterator<Item = (&'a str, bool, i64)>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let costs = costs.map(|(id, gold, count)| (Resource::material(id, gold), count));
     let totals = Resource::totals(costs).or_bad_request("材料消耗溢出")?;
     for (&resource, &count) in &totals {
@@ -215,12 +213,7 @@ pub fn pay_materials<'a>(
     Ok(())
 }
 
-pub fn debit_gold(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    amount: i64,
-) -> Result<(), RuleError> {
+pub fn debit_gold(state: &mut PlayerState, package: &Package, now: i64, amount: i64) -> RuleResult {
     if amount <= 0 {
         return Ok(());
     }
@@ -230,7 +223,7 @@ pub fn debit_gold(
 
 pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
     let rec = pkg.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
-    let ty = rec.i64("ItemType").unwrap_or(0);
+    let ty = rec.i64_or_zero("ItemType");
     pkg.enum_name(ITEM_TYPE_ENUM, ty).map(|s| s.to_string())
 }
 
@@ -270,8 +263,7 @@ pub fn full_potential_target(
             continue;
         };
         let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
-            row.get("charId")
-                .and_then(Value::as_str)
+            row.field_str("charId")
                 .map(str::to_string)
         }) else {
             continue;
@@ -302,11 +294,7 @@ fn is_inventory_type(item_type: &str) -> bool {
     )
 }
 
-pub fn pack_content(
-    pkg: &Package,
-    item_id: &str,
-    uses: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+pub fn pack_content(pkg: &Package, item_id: &str, uses: i64) -> RuleResult<Vec<GrantedItem>> {
     let invalid = || RuleError::bad_request(format!("该物品无法使用（礼包配置缺失或无效）：{item_id}"));
     RuleError::reject_if(uses <= 0, "数量必须为正整数")?;
     let list = pkg
@@ -330,7 +318,7 @@ pub fn pack_content(
                 "该礼包包含尚不支持的奖励类型：{ty}"
             )));
         }
-        let id = bundle.str("Id").filter(|id| !id.is_empty()).ok_or_else(invalid)?;
+        let id = bundle.nonempty_str("Id").ok_or_else(invalid)?;
         let count = bundle
             .i64("Count")
             .filter(|count| *count > 0)
@@ -355,7 +343,7 @@ pub fn grant(
     item_id: &str,
     item_type: &str,
     qty: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     match item_type {
         "AP_GAMEPLAY" => {
             grant_ap(state, package, now, qty)?;

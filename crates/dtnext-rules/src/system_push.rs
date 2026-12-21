@@ -1,17 +1,14 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::medal::push::{enqueue, enqueue_medals, enqueue_messages};
 use dtnext_rules_core::medal::push::PENDING;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::{ext, RuleError};
+use crate::ext;
 
 pub(crate) fn settle_activity_medals(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, activity_id)?;
     enqueue_medals(state, medals)
 }
@@ -20,7 +17,7 @@ pub(crate) fn settle_activity_medals(
 pub struct RequestNotices(usize);
 
 impl RequestNotices {
-    pub(crate) fn take_all(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+    pub(crate) fn take_all(state: &mut PlayerState) -> RuleResult<Vec<Value>> {
         Self(0).take(state)
     }
 
@@ -28,7 +25,7 @@ impl RequestNotices {
         Self(state.array_len(&[ext::EXT, PENDING[0], PENDING[1]]).unwrap_or(0))
     }
 
-    pub fn take(self, state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+    pub fn take(self, state: &mut PlayerState) -> RuleResult<Vec<Value>> {
         let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
             return Ok(Vec::new());
         };
@@ -48,7 +45,7 @@ impl RequestNotices {
     pub(crate) fn finish_scene(
         self, state: &mut PlayerState, activity: &str, scene: &str,
         background: bool, response: &mut Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if background {
             let Some(mut queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
                 return Ok(());
@@ -77,7 +74,7 @@ fn mark_scene(messages: &mut [Value], activity: &str, scene: &str) {
 
 pub fn enqueue_scene_rewards(
     state: &mut PlayerState, activity: &str, scene: &str, mut messages: Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     mark_scene(&mut messages, activity, scene);
     enqueue_messages(state, messages)
 }
@@ -93,7 +90,7 @@ fn wire_messages(mut messages: Vec<Value>) -> Vec<Value> {
 
 pub(crate) fn attach_scene(
     state: &mut PlayerState, activity: &str, scene: &str, response: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(queue) = ext::ext_read::<Vec<Value>>(state, PENDING)? else {
         return Ok(());
     };

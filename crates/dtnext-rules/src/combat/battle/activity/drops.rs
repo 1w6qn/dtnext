@@ -1,10 +1,7 @@
-use dtnext_data::Record;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::super::{drop_patterns, roll_stage_drops};
 use super::SharedStage;
-use super::{crystal_arrow, obsidian, volcano, Battle, BattleStage, RuleError, StandardBattleFinishOutcome};
+use super::{crystal_arrow, obsidian, volcano, Battle, BattleStage, StandardBattleFinishOutcome};
 use crate::act20side::battle as cart;
 use crate::act46side::battle as snow_mountain;
 use crate::activity_checkin::year5;
@@ -58,7 +55,7 @@ impl<'a> Battle<'a> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         rewards: &mut Rewards<'_>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -94,7 +91,7 @@ impl<'a> Battle<'a> {
         total_won_ap: i64,
         runs: i64,
         drop_patterns: Option<&drop_patterns::DropPatterns>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -172,7 +169,7 @@ impl<'a> Battle<'a> {
         battle_id: &str,
         rewards: &mut Rewards<'_>,
         drop_patterns: Option<&drop_patterns::DropPatterns>,
-    ) -> Result<Drops, RuleError> {
+    ) -> RuleResult<Drops> {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;

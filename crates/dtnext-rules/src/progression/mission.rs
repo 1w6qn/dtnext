@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER as CHARACTER_CONTAINER};
 use dtnext_rules_core::mission::{
@@ -11,11 +10,8 @@ use dtnext_rules_core::mission::{
     write_mission_node, write_node, ACTIVITY_CLASS, ACTIVITY_MISSION_TYPE, ACTIVITY_TABLE,
     SPECIAL_OPERATOR_MISSION_TYPE,
 };
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
+use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::str_list;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use super::mission_progress::{
     self as common, evaluate_value, power_ids_of, special_operator_mission, MissionRules,
 };
@@ -26,7 +22,6 @@ pub use super::mission_progress::{
 pub(crate) use super::mission_progress::{
     owned_special_operators, special_training_completed, CheckedMissions,
 };
-use crate::{GrantedItem, RuleError};
 pub use dtnext_rules_core::mission::{
     daily_mission_group, daily_reward_group, is_unlocked, load_group, load_mission,
     load_period_reward, weekly_reward_group, BattleMissionCtx, GroupDef, MissionDef,
@@ -42,7 +37,7 @@ pub use dtnext_rules_core::mission::{
 
 use crate::activities::missions::stage_clear::StageMissionActivity;
 use crate::activities::missions::{
-    act19side, act20side, act21side, act24side, act25side, act27side, act29side, act32side,
+    act19side, act20side, act21side, act24side, act25side, act27side, act29side,
     act3d0_daily, act42side, act44side, act45side, act53side, act9d0, activity_reward_window_open,
     default_activity, mainss, refresh_act24side_missions, stage_clear, update_act13d5_mission,
     update_act13d5_missions,
@@ -86,7 +81,7 @@ const RULES: MissionRules = MissionRules {
     grant: grant_mission_rewards,
 };
 
-pub fn refresh_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+pub fn refresh_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     let owned = owned_special_operators(state, pkg);
     refresh_with_operators(state, pkg, now, &owned, &mut None)
 }
@@ -97,7 +92,7 @@ pub(crate) fn refresh_with_operators(
     now: i64,
     owned: &HashSet<String>,
     checked: &mut Option<Arc<CheckedMissions>>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = common::refresh_progress(state, pkg, now, owned, checked, &RULES)?;
     touched += guide_v3::refresh(state, pkg, now)?;
     Ok(touched)
@@ -108,7 +103,7 @@ pub(crate) fn on_newcomer_voucher_exchange(
     pkg: &Package,
     now: i64,
     store: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if guide_v3::VOUCHER_STORES.contains(&store) {
         guide_v3::refresh(state, pkg, now)?;
     }
@@ -120,7 +115,7 @@ pub(crate) fn on_newcomer_unlock(
     pkg: &Package,
     stage_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage_id == crate::open_server::v3::UNLOCK_STAGE {
         crate::open_server::v3::refresh_daily(state, pkg, now)?;
         guide_v3::refresh(state, pkg, now)?;
@@ -128,7 +123,7 @@ pub(crate) fn on_newcomer_unlock(
     Ok(())
 }
 
-fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> Result<(), RuleError> {
+fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> RuleResult {
     state.set_i64(
         &["mission", "missions", bucket, id, "state"],
         MISSION_STATE_CLAIMED,

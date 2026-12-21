@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
 use super::*;
 
 /// 启动时读入的主题及层号覆盖；新对局只保存当前主题的配置。
@@ -56,7 +54,7 @@ enum NodeKind {
 }
 
 impl MapConfig {
-    pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
+    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
         let config: Self = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("集成战略地图配置 JSON：{err}")))?;
         for (theme, run) in &config.0 {
@@ -71,14 +69,14 @@ impl MapConfig {
 }
 
 impl RunMapConfig {
-    pub fn from_snapshot(theme: &str, snapshot: &serde_json::Value) -> Result<Self, RuleError> {
+    pub fn from_snapshot(theme: &str, snapshot: &serde_json::Value) -> RuleResult<Self> {
         let config = Self::deserialize(snapshot)
             .map_err(|err| RuleError::internal(format!("集成战略地图配置快照：{err}")))?;
         config.validate(theme)?;
         Ok(config)
     }
 
-    pub(crate) fn validate(&self, theme: &str) -> Result<(), RuleError> {
+    pub(crate) fn validate(&self, theme: &str) -> RuleResult {
         let max = max_zone(theme)
             .ok_or_else(|| RuleError::internal(format!("地图配置包含未知集成战略主题：{theme}")))?;
         for (&zone, rules) in &self.0 {

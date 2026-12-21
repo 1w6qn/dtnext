@@ -142,7 +142,7 @@ pub fn freeze_baselines<'a>(
     state: &mut PlayerState,
     defs: &'a MedalDefs,
     consumption: &activity_consumption::Targets,
-) -> Result<HashMap<&'a str, i64>, RuleError> {
+) -> RuleResult<HashMap<&'a str, i64>> {
     let mut out = HashMap::with_capacity(defs.baseline_keys.len());
     if let Some(row) = state.object_row(&[crate::ext::EXT, "medal", "baseline"]) {
         for key in &defs.baseline_keys {
@@ -186,11 +186,7 @@ pub fn record_recycle(state: &mut PlayerState, times: i64) {
     bump_counter(state, "BuildingRecycleProductCount", times);
 }
 
-pub fn record_workshop_group(
-    state: &mut PlayerState,
-    group: &str,
-    formula_id: &str,
-) -> Result<(), RuleError> {
+pub fn record_workshop_group(state: &mut PlayerState, group: &str, formula_id: &str) -> RuleResult {
     if group.is_empty() || formula_id.is_empty() {
         return Ok(());
     }

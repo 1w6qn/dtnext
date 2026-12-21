@@ -1,8 +1,5 @@
 use super::{Activity, Battle, Finish, TYPE, rows};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::Record;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use dtnext_rules_core::prelude::*;
 
 const MISSION_DONE: i64 = 1;
 
@@ -27,11 +24,7 @@ fn missions(stage: Record<'_>) -> impl Iterator<Item = (&str, i64, i64)> {
     })
 }
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    activity: Activity<'_>,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> RuleResult {
     for (id, stage) in activity.entries("ChallengeInfoData") {
         if now < stage.i64("StartTs").unwrap_or(i64::MAX) {
             continue;
@@ -102,7 +95,7 @@ pub(super) fn settle(
     battle: &Battle,
     report: &Value,
     outcome: &mut Finish,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     let stage_id = battle.stage_id.as_str();
     let stage = open_stage(activity, stage_id, battle.started_at)
         .or_internal("开战关卡已从创伤干预配置移除")?;

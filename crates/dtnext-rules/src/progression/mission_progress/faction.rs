@@ -115,11 +115,7 @@ fn newly_completed_powers(state: &mut PlayerState, pkg: &Package, new_char_id: &
 }
 
 // GainTeamChar 的目标在 Param[1]，存档 target 仍为 1，只更新 value。
-pub fn on_gain_team_char(
-    state: &mut PlayerState,
-    pkg: &Package,
-    char_id: &str,
-) -> Result<usize, RuleError> {
+pub fn on_gain_team_char(state: &mut PlayerState, pkg: &Package, char_id: &str) -> RuleResult<usize> {
     let gained = newly_completed_powers(state, pkg, char_id);
     add_progress(state, pkg, MissionTemplate::GainTeamChar, gained)
 }

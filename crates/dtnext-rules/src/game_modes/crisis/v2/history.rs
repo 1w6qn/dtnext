@@ -29,10 +29,7 @@ pub(in crate::game_modes::crisis) fn load(info: &Value) -> Option<(String, Seaso
             ))
         })
         .collect();
-    let comments = detail["commentDataMap"]
-        .as_object()
-        .into_iter()
-        .flat_map(|entries| entries.values())
+    let comments = detail["commentDataMap"].object_values()
         .map(|comment| {
             json!({
                 "commentId": comment["id"], "desc": comment["desc"], "sortId": comment["sortId"],

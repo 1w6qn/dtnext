@@ -1,18 +1,14 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::report::report_fields;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_CLASS, ACTIVITY_TABLE};
 use dtnext_rules_core::reward::merge_items;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{
     quest_start, stage_record_at, ApMode, BattleStartOptions, StandardBattleFinishOutcome,
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
 use crate::ext::{ext_get, ext_get_i64, ext_read, ext_remove, ext_set};
-use crate::{GrantedItem, RuleError};
 
 mod limits;
 pub(super) use limits::{batch_policy, BatchPolicy};
@@ -144,8 +140,7 @@ fn active_activity_zone(package: &Package, zone: &str, now: i64) -> bool {
     else {
         return false;
     };
-    let activity_id = (0..map.len())
-        .filter_map(|index| map.table(index))
+    let activity_id = map.records()
         .find(|entry| entry.str("Key") == Some(zone))
         .and_then(|entry| entry.str("Value"));
     activity_id.is_some_and(|id| activity_open(package, id, now))
@@ -156,7 +151,7 @@ pub(super) fn eligible_stage(package: &Package, stage_id: &str, now: i64) -> boo
         return false;
     };
     let zone = row.str("ZoneId").unwrap_or("");
-    let kind = package.enum_name("enum__Torappu_StageType", row.i64("StageType").unwrap_or(0));
+    let kind = package.enum_name("enum__Torappu_StageType", row.i64_or_zero("StageType"));
     row.bool("CanMultipleBattle") == Some(true)
         && row.i64("ApCost").is_some_and(|cost| cost > 0)
         && match kind {
@@ -183,7 +178,7 @@ pub fn start(
     squad: &Value,
     battle_id: &str,
     mode: AutoDeploy,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let count = match mode {
         AutoDeploy::Continuous(count) | AutoDeploy::Multiple(count) => count,
     };
@@ -251,7 +246,7 @@ pub fn start(
 
 /// 新会话或其他战斗替换凭证时，已结算场次的通知仍属于玩家。
 /// 正常续战已把旧凭证标为 settled，由 advance 携带通知进入下一轮。
-pub(super) fn outstanding_notices(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+pub(super) fn outstanding_notices(state: &mut PlayerState) -> RuleResult<Vec<Value>> {
     if ext_get_i64(state, &["battle", PENDING_BATTLE, "settled"]) != Some(0) {
         return Ok(Vec::new());
     }
@@ -263,7 +258,7 @@ pub(super) fn outstanding_notices(state: &mut PlayerState) -> Result<Vec<Value>,
     Ok(notices)
 }
 
-pub fn take_previous_session_notices(state: &mut PlayerState) -> Result<Vec<Value>, RuleError> {
+pub fn take_previous_session_notices(state: &mut PlayerState) -> RuleResult<Vec<Value>> {
     let login = dtnext_rules_core::report::login_time_of(state);
     if ext_get_i64(state, &["battle", PENDING_BATTLE, "loginTime"]).is_some_and(|ts| ts != login) {
         return outstanding_notices(state);
@@ -271,7 +266,7 @@ pub fn take_previous_session_notices(state: &mut PlayerState) -> Result<Vec<Valu
     Ok(Vec::new())
 }
 
-fn save(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
+fn save(state: &mut PlayerState, run: &Run) -> RuleResult {
     let value = serde_json::to_value(run)?;
     ext_set(state, RUN_PATH, value)?;
     Ok(())
@@ -283,11 +278,7 @@ pub(super) fn flag(report: &Value, key: &str) -> bool {
         .is_some_and(|flag| flag.as_bool() == Some(true) || flag.as_i64() == Some(1))
 }
 
-pub fn submission(
-    state: &mut PlayerState,
-    data: &str,
-    continuing: bool,
-) -> Result<Submission, RuleError> {
+pub fn submission(state: &mut PlayerState, data: &str, continuing: bool) -> RuleResult<Submission> {
     let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
     let Some(raw) = pending.get("continuous") else {
         return Ok(if continuing {
@@ -305,7 +296,7 @@ pub fn submission(
     {
         return Err(RuleError::internal("连续代理场次或理智凭证无效"));
     }
-    let login_time = pending["loginTime"].as_i64().unwrap_or(0);
+    let login_time = pending["loginTime"].i64_or_zero();
     let report = dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (id, complete_state, _) = report_fields(&report);
@@ -363,12 +354,12 @@ pub fn advance(
     outcome: &mut StandardBattleFinishOutcome,
     next_battle_id: &str,
     notices: &mut Vec<Value>,
-) -> Result<Continued, RuleError> {
+) -> RuleResult<Continued> {
     round.run.rewards.record(outcome);
     round.run.notices.append(notices);
     round.run.reply_delta = None;
-    let current_id = round.pending["battleId"].as_str().unwrap_or("").to_owned();
-    let stage_id = round.pending["stageId"].as_str().unwrap_or("");
+    let current_id = round.pending["battleId"].str_or_empty().to_owned();
+    let stage_id = round.pending["stageId"].str_or_empty();
     if round.continue_after
         && !outcome.auto_replay_cancelled
         && eligible_stage(package, stage_id, now)
@@ -433,7 +424,7 @@ pub fn advance(
 }
 
 /// 缓存已提交回包的客户端增量，网络重试无需再次扣费、结算或构造下一场。
-pub fn remember_delta(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn remember_delta(state: &mut PlayerState) -> RuleResult {
     if let Some(delta) = state.fork().take_delta_json() {
         ext_set(
             state,

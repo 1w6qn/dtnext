@@ -1,7 +1,4 @@
-use crate::RuleOptionExt;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use crate::{
     RuleError,
     ext::{ext_get_i64, ext_set_i64},
@@ -18,7 +15,7 @@ pub(super) fn execute(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = season.id.as_str();
     let path = ["invite", "ACTIVITY", id];
     let mut entry = state
@@ -86,7 +83,7 @@ pub(super) fn execute(
     })
 }
 
-fn operation(args: &Value) -> Result<bool, RuleError> {
+fn operation(args: &Value) -> RuleResult<bool> {
     match args["operate"].as_i64() {
         Some(0) => Ok(false),
         Some(1) => Ok(true),

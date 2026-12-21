@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> {
     if theme != "rogue_4" {
@@ -17,7 +17,7 @@ pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> 
     Some(zone)
 }
 
-fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> Result<Vec<&'a str>, RuleError> {
+fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> RuleResult<Vec<&'a str>> {
     let items = detail.list("Items").or_internal("missing Sarkaz item table")?;
     // 抽取依赖内容包原序，排除已持有收藏品时也要保留该顺序。
     let candidates = dtnext_data::record::key_values(Some(items)).filter_map(|(id, item)| {
@@ -29,9 +29,7 @@ fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> Result<Vec
         }
         (!id.is_empty()).then_some(id)
     }).collect::<Vec<_>>();
-    if candidates.is_empty() {
-        return Err(RuleError::internal("missing Sarkaz secret relic pool"));
-    }
+    RuleError::internal_if(candidates.is_empty(), "missing Sarkaz secret relic pool")?;
     Ok(candidates)
 }
 
@@ -44,7 +42,7 @@ pub(in crate::rlv2) fn enter_hidden(
     target: &str,
     choice: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut relics = hidden_relic_candidates(pkg, detail)?;
     let zone_data = detail.dict_record("Zones", target).or_bad_request("隐藏区域不在内容包中")?;
     RuleError::reject_if(!zone_data.bool("IsHiddenZone").unwrap_or(false), "目标区域不是隐藏区域")?;
@@ -155,7 +153,7 @@ pub(in crate::rlv2) fn leave(
     current: &mut Value,
     player: &mut Value,
     zone: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(map_id) = current["map"]["zones"][zone.to_string()]["id"].as_str() else {
         return Ok(false);
     };
@@ -166,10 +164,8 @@ pub(in crate::rlv2) fn leave(
     {
         return Ok(false);
     }
-    let Some(origin) = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()])
-    else {
-        return Err(RuleError::bad_request("隐藏区域缺少来源位置"));
-    };
+    let origin = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()])
+        .or_bad_request("隐藏区域缺少来源位置")?;
     player["cursor"] =
         json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
     if caerula_hideout {
@@ -189,7 +185,7 @@ pub(in crate::rlv2) fn enter_caerula(
     current: &mut Value,
     player: &mut Value,
     seed: u64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let source = player["cursor"]["zone"].as_i64().filter(|zone| (1..=6).contains(zone))
         .or_bad_request("当前无法进入绀碧摇篮")?;
     let position = player["cursor"]["position"].as_object().or_bad_request("当前来源位置无效")?;

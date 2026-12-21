@@ -1,11 +1,6 @@
-use crate::RuleOptionExt;
 use super::*;
 
-pub(super) fn selection(
-    detail: &Value,
-    record: &Value,
-    slots: &[String],
-) -> Result<Vec<String>, RuleError> {
+pub(super) fn selection(detail: &Value, record: &Value, slots: &[String]) -> RuleResult<Vec<String>> {
     let nodes = detail["nodeDataMap"].as_object().or_internal("危机合约 V2 指标目录缺失")?;
     let mut requested = BTreeSet::new();
     let mut selected = BTreeSet::new();
@@ -62,9 +57,7 @@ fn node_ready(record: &Value, id: &str) -> bool {
 }
 
 fn strings(list: &Value) -> impl Iterator<Item = &str> {
-    list.as_array()
-        .into_iter()
-        .flatten()
+    list.array_items()
         .filter_map(Value::as_str)
 }
 
@@ -95,7 +88,7 @@ pub(super) fn score(detail: &Value, selected: &[String]) -> Score {
     }
 
     let mut packs: BTreeMap<&str, BTreeMap<&str, (i64, bool)>> = BTreeMap::new();
-    for (slot, node) in nodes.as_object().into_iter().flatten() {
+    for (slot, node) in nodes.object_entries() {
         let pack = json_str(node, "slotPackId");
         if pack.is_empty() || json_str(node, "nodeType") != "NORMAL" {
             continue;
@@ -132,10 +125,7 @@ pub(super) fn challenges<'a>(
     score: &'a [i64; 6],
     selected: &'a [String],
 ) -> impl Iterator<Item = &'a str> {
-    detail["challengeNodeDataMap"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    detail["challengeNodeDataMap"].object_entries()
         .filter_map(move |(id, node)| {
             let mut params = strings(&node["missionParamList"]);
             let fields = params.next()?.split(';');

@@ -1,19 +1,14 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
+use dtnext_rules_core::reward::merge_items;
 use dtnext_rules_core::mission::{
     ActivityClaim, MissionOutcome, complete_rewardless_activity_group,
     activity_missions, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MissionDef,
 };
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{Value, json};
-
 use super::{AutoChessData, season::state_path};
 use crate::grant::grant_rewards_with_chars;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const SHARED: &str = "autochessSeason";
 const BUCKET: &str = "ACTIVITY";
@@ -114,19 +109,14 @@ fn band_unlock(id: &str) -> Option<BandUnlock> {
     })
 }
 
-fn defaults(state: &mut PlayerState, path: &[&str], value: Value) -> Result<(), RuleError> {
+fn defaults(state: &mut PlayerState, path: &[&str], value: Value) -> RuleResult {
     if !state.contains(path) {
         state.set_value(path, value)?;
     }
     Ok(())
 }
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    season: &Value,
-    activity: &str,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, season: &Value, activity: &str, now: i64) -> RuleResult {
     defaults(state, &["invite", "ACTIVITY", activity], json!({
         "closeAccept":false, "newInvite":false, "inviteList":[],
     }))?;
@@ -167,17 +157,15 @@ pub(super) fn refresh(
     refresh_bands(state, season, activity, now)
 }
 
-fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Result<(), RuleError> {
+fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> RuleResult {
     let rows = season["modeDataDict"].as_object().or_internal("卫戍协议缺少历史模式配置")?;
     let training_id = season["constData"]["trainingModeId"]
         .as_str().or_internal("卫戍协议缺少历史教程配置")?;
-    let training_cleared = state
-        .get_i64(&[SHARED, "trainingModeFin", training_id])
-        .unwrap_or(0)
+    let training_cleared = state.get_i64_or_zero(&[SHARED, "trainingModeFin", training_id])
         > 0;
     if training_cleared {
         let path = state_path(activity, &["mode", training_id, "completeCnt"]);
-        if state.get_i64(&path).unwrap_or(0) == 0 {
+        if state.get_i64_or_zero(&path) == 0 {
             state.set_i64(&path, 1)?;
         }
     }
@@ -197,9 +185,7 @@ fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Res
                 modes
                     .split(';')
                     .map(|mode| {
-                        saved[mode]["completeCnt"]
-                            .as_i64()
-                            .unwrap_or(0)
+                        saved[mode]["completeCnt"].i64_or_zero()
                             .clamp(0, required)
                     })
                     .sum::<i64>()
@@ -220,12 +206,7 @@ fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Res
     Ok(())
 }
 
-fn refresh_bands(
-    state: &mut PlayerState,
-    season: &Value,
-    activity: &str,
-    now: i64,
-) -> Result<(), RuleError> {
+fn refresh_bands(state: &mut PlayerState, season: &Value, activity: &str, now: i64) -> RuleResult {
     let rows = season["bandDataListDict"].as_object().or_internal("卫戍协议缺少历史策略配置")?;
     for (id, row) in rows {
         if row["updateTime"].as_i64().is_some_and(|start| now < start) {
@@ -249,7 +230,7 @@ fn refresh_bands(
         let pass_count = current
             .and_then(|row| row["passCnt"].as_i64())
             .unwrap_or(0)
-            .max(state.get_i64(&[SHARED, "band", id]).unwrap_or(0));
+            .max(state.get_i64_or_zero(&[SHARED, "band", id]));
         let mut value = current
             .cloned()
             .filter(Value::is_object)
@@ -269,10 +250,10 @@ pub(super) fn settle(
     activity: &str,
     now: i64,
     facts: &LegacyOutcome<'_>,
-) -> Result<LegacyProgress, RuleError> {
+) -> RuleResult<LegacyProgress> {
     refresh(state, season, activity, now)?;
     let trophy_path = state_path(activity, &["trophyNum"]);
-    let trophy = state.get_i64(&trophy_path).unwrap_or(0);
+    let trophy = state.get_i64_or_zero(&trophy_path);
     let mut result = LegacyProgress {
         trophy,
         ..LegacyProgress::default()
@@ -324,7 +305,7 @@ fn update_bands(
     activity: &str,
     difficulty: &str,
     facts: &LegacyOutcome<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if facts.cleared && !facts.band_id.is_empty() {
         let path = state_path(activity, &["band", facts.band_id, "passCnt"]);
         if state.contains(&path) {
@@ -347,9 +328,7 @@ fn update_bands(
                 continue;
             }
             let target = unlock.target();
-            let previous = band["progress"]["value"]
-                .as_i64()
-                .unwrap_or(0)
+            let previous = band["progress"]["value"].i64_or_zero()
                 .clamp(0, target);
             let value = unlock
                 .advance(previous, difficulty, facts)
@@ -370,16 +349,15 @@ fn score(
     activity: &str,
     now: i64,
     facts: &LegacyOutcome<'_>,
-) -> Result<(i64, i64), RuleError> {
+) -> RuleResult<(i64, i64)> {
     if facts.pass_round == 0 {
         return Ok((0, 0));
     }
     let round = i64::from(facts.pass_round.min(14));
     let reward = season["baseRewardDataList"]
-        .as_array()
-        .into_iter().flatten().find(|row| row["round"] == round).or_internal("卫戍协议缺少历史回合奖励")?;
-    let mode_type = mode["modeType"].as_str().unwrap_or_default();
-    let difficulty = mode["modeDifficulty"].as_str().unwrap_or_default();
+        .array_items().find(|row| row["round"] == round).or_internal("卫戍协议缺少历史回合奖励")?;
+    let mode_type = mode["modeType"].str_or_empty();
+    let difficulty = mode["modeDifficulty"].str_or_empty();
     let mode_factor = if activity == "act1autochess"
         && mode_type == "SINGLE"
         && now < ACT1_SINGLE_FACTOR_UPDATE
@@ -394,7 +372,7 @@ fn score(
     } else {
         percent(&season["bandDataListDict"][facts.band_id]["bandRewardModulus"])?
     };
-    let scale = |value: &Value| -> Result<i64, RuleError> {
+    let scale = |value: &Value| -> RuleResult<i64> {
         let base = value
             .as_i64()
             .filter(|base| (0..=i64::from(i32::MAX)).contains(base))
@@ -407,7 +385,7 @@ fn score(
     ))
 }
 
-fn percent(value: &Value) -> Result<i64, RuleError> {
+fn percent(value: &Value) -> RuleResult<i64> {
     value
         .as_f64()
         .filter(|factor| (0.0..=10.0).contains(factor))
@@ -420,7 +398,7 @@ fn advance_daily(
     activity: &str,
     now: i64,
     amount: i64,
-) -> Result<(i64, i64), RuleError> {
+) -> RuleResult<(i64, i64)> {
     if amount == 0
         || state.get_i64(&["dnExt", SHARED, activity, "dailyDay"])
             != Some(crate::reset::latest_game_day_start(now))
@@ -434,7 +412,7 @@ fn advance_daily(
     }
     let target = season["constData"]["dailyMissionParam"]
         .as_i64().filter(|target| *target > 0).or_internal("卫戍协议缺少历史每日防卫目标")?;
-    let previous = mission["process"].as_i64().unwrap_or(0).clamp(0, target);
+    let previous = mission["process"].i64_or_zero().clamp(0, target);
     let process = previous.saturating_add(amount).min(target);
     let claimed = process >= target;
     mission["process"] = json!(process);
@@ -462,10 +440,8 @@ fn trophy_score(difficulty: &str, round: u8, hidden_boss: bool) -> i64 {
     }
 }
 
-fn add_counter(state: &mut PlayerState, path: &[&str], amount: i64) -> Result<i64, RuleError> {
-    let previous = state
-        .get_i64(path)
-        .unwrap_or(0)
+fn add_counter(state: &mut PlayerState, path: &[&str], amount: i64) -> RuleResult<i64> {
+    let previous = state.get_i64_or_zero(path)
         .clamp(0, i64::from(i32::MAX));
     let value = previous.saturating_add(amount).min(i64::from(i32::MAX));
     if value != previous {
@@ -488,7 +464,7 @@ pub fn claim_milestones(
     activity: &str,
     now: i64,
     milestone_id: Option<&str>,
-) -> Result<LegacyMilestoneClaim, RuleError> {
+) -> RuleResult<LegacyMilestoneClaim> {
     let (active, version) = data
         .reward_version(now)
         .filter(|_| data.is_legacy())
@@ -496,9 +472,7 @@ pub fn claim_milestones(
     super::season::check_entry(state, active)?;
     let season = data.season(active, version).or_internal("卫戍协议缺少历史赛季配置")?;
     let rows = season["milestoneList"].as_array().or_internal("卫戍协议缺少历史功勋奖励")?;
-    let point = state
-        .get_i64(&state_path(activity, &["milestone", "point"]))
-        .unwrap_or(0);
+    let point = state.get_i64_or_zero(&state_path(activity, &["milestone", "point"]));
     let got_path = state_path(activity, &["milestone", "got"]);
     let mut got = state
         .get(&got_path)
@@ -529,11 +503,7 @@ pub fn claim_milestones(
         got.push(json!(id));
         outcome.milestones.push(id.to_owned());
     }
-    if !matched {
-        return Err(RuleError::bad_request(
-            "卫戍协议功勋奖励档位未开放或认证不足",
-        ));
-    }
+    RuleError::reject_if(!matched, "卫戍协议功勋奖励档位未开放或认证不足")?;
     if !outcome.milestones.is_empty() {
         let mut next = state.fork();
         outcome.items = grant_rewards_with_chars(&mut next, package, now, &rewards)?.reward_items;
@@ -549,7 +519,7 @@ pub(super) fn refresh_missions(
     package: &Package,
     activity: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     update_missions(state, package, activity, now, None)
 }
 
@@ -568,7 +538,7 @@ pub(super) fn update_missions(
     activity: &str,
     now: i64,
     facts: Option<MissionFacts<'_>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let load = || activity_missions(package, activity).map(|(_, rows)| rows).unwrap_or_default();
     let cached;
     let missions = if activity == super::data::ACTIVITY_ID {
@@ -586,7 +556,7 @@ pub(super) fn update_missions(
         if saved["state"] == MISSION_STATE_CLAIMED {
             continue;
         }
-        let previous = saved["progress"][0]["value"].as_i64().unwrap_or(0);
+        let previous = saved["progress"][0]["value"].i64_or_zero();
         let updated = facts.as_ref()
             .filter(|facts| {
                 (mission.count_end_ts < 0 || now <= mission.count_end_ts)
@@ -682,7 +652,7 @@ pub(crate) fn confirm_missions(
     activity: &str,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let rewarding = package
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
@@ -746,7 +716,7 @@ fn record_medal_facts(
     activity: &str,
     now: i64,
     facts: &LegacyOutcome<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut bands = BTreeSet::new();
     let mut bonds = BTreeSet::new();
     for (name, values, add) in [
@@ -784,7 +754,7 @@ fn record_medal_facts(
                         season["bandDataListDict"][*id]["victorCount"]
                             .as_i64()
                             .is_some_and(|target| {
-                                target > 0 && row["passCnt"].as_i64().unwrap_or(0) >= target
+                                target > 0 && row["passCnt"].i64_or_zero() >= target
                             })
                     })
                     .count(),

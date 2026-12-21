@@ -22,45 +22,29 @@ pub(crate) async fn get_info(
     update_and_deliver(&ctx, now, Action::GetInfo, args).await
 }
 
+crate::bindings::json_commands! {
+    operation MultiplayV3;
+    set_squads(ActMultiV3SetSquadRequest) => Action::SetSquads,
+        { "activityId": activity_id, "modeType": mode_type, "prefer": prefer, "backup": backup };
+    set_buff(ActMultiV3SetSquadEffectRequest) => Action::SetBuff,
+        { "activityId": activity_id, "modeType": mode_type, "buffId": buff_id };
+    unlock_buff(ActMultiV3UnlockSquadEffectRequest) => Action::UnlockBuff,
+        { "activityId": activity_id, "buffId": buff_id };
+    change_title(ActMultiV3ChangeTitleRequest) => Action::ChangeTitle,
+        { "activityId": activity_id, "select": select };
+    change_photo(ActMultiV3ChangePhotoRequest) => Action::ChangePhoto, {
+        "activityId": activity_id,
+        "weekRewardId": week_reward_id,
+        "templateId": template_id,
+        "photoInstId": photo_inst_id,
+    };
+    commit_album(ActMultiV3CommitAlbumRequest) => Action::CommitAlbum,
+        { "activityId": activity_id, "weekRewardId": week_reward_id };
+    guide_battle_start(ActMultiV3GuideBattleStartRequest) => Action::GuideBattleStart,
+        { "activityId": activity_id, "stageId": stage_id };
+}
+
 crate::bindings::player_commands! {
-    set_squads(request: request::ActMultiV3SetSquadRequest) => MultiplayV3 {
-        action: Action::SetSquads,
-        args: json!({
-            "activityId": request.activity_id,
-            "modeType": request.mode_type,
-            "prefer": request.prefer,
-            "backup": request.backup,
-        }),
-    };
-    set_buff(request: request::ActMultiV3SetSquadEffectRequest) => MultiplayV3 {
-        action: Action::SetBuff,
-        args: json!({"activityId": request.activity_id, "modeType": request.mode_type, "buffId": request.buff_id}),
-    };
-    unlock_buff(request: request::ActMultiV3UnlockSquadEffectRequest) => MultiplayV3 {
-        action: Action::UnlockBuff,
-        args: json!({"activityId": request.activity_id, "buffId": request.buff_id}),
-    };
-    change_title(request: request::ActMultiV3ChangeTitleRequest) => MultiplayV3 {
-        action: Action::ChangeTitle,
-        args: json!({"activityId": request.activity_id, "select": request.select}),
-    };
-    change_photo(request: request::ActMultiV3ChangePhotoRequest) => MultiplayV3 {
-        action: Action::ChangePhoto,
-        args: json!({
-            "activityId": request.activity_id,
-            "weekRewardId": request.week_reward_id,
-            "templateId": request.template_id,
-            "photoInstId": request.photo_inst_id,
-        }),
-    };
-    commit_album(request: request::ActMultiV3CommitAlbumRequest) => MultiplayV3 {
-        action: Action::CommitAlbum,
-        args: json!({"activityId": request.activity_id, "weekRewardId": request.week_reward_id}),
-    };
-    guide_battle_start(request: request::ActMultiV3GuideBattleStartRequest) => MultiplayV3 {
-        action: Action::GuideBattleStart,
-        args: json!({"activityId": request.activity_id, "stageId": request.stage_id}),
-    };
     guide_battle_finish(request: request::ActMultiV3GuideBattleFinishRequest) => MultiplayV3 {
         action: Action::GuideBattleFinish,
         args: json!({

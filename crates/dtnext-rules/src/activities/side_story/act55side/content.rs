@@ -1,9 +1,6 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_data::List;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
 pub(super) use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
@@ -29,7 +26,7 @@ pub(super) struct Paper {
     pub advanced_rewards: Vec<RewardBundle>,
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let basic = basic_info(package, id).or_bad_request("未知的战时新闻委员会活动")?;
     let detail = editions(package)
         .find_map(|(key, value)| (key == id).then_some(value))
@@ -37,7 +34,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
 }
 
-pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, RuleError> {
+pub(super) fn active(package: &Package, now: i64) -> RuleResult<Option<Activity>> {
     editions(package)
         .filter_map(|(id, detail)| {
             let basic = basic_info(package, id)?;
@@ -138,8 +135,8 @@ fn read_activity(
         .map(|index| {
             let row = influence.table(index)?;
             Some((
-                row.i64("Score").unwrap_or_default(),
-                row.i64("Level").unwrap_or_default(),
+                row.i64_or_zero("Score"),
+                row.i64_or_zero("Level"),
             ))
         })
         .collect::<Option<_>>()?;

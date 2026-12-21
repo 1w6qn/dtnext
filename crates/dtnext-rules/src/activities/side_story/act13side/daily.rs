@@ -1,13 +1,8 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{content::Activity, give_rewards, long_term, stage_available, stage_cleared, EXT, TYPE};
-use crate::{RuleError, RuleOptionExt};
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -55,7 +50,7 @@ pub(super) struct Progress {
 }
 
 impl Desk {
-    pub fn read(state: &mut PlayerState, id: &str) -> Result<Self, RuleError> {
+    pub fn read(state: &mut PlayerState, id: &str) -> RuleResult<Self> {
         state
             .get(&["activity", TYPE, id, "mission"])
             .map(serde_json::from_value)
@@ -64,12 +59,12 @@ impl Desk {
             .map_err(|error| RuleError::internal(format!("长夜临光每日事务存档无效：{error}")))
     }
 
-    fn write(&self, state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    fn write(&self, state: &mut PlayerState, id: &str) -> RuleResult {
         state.set_value(&["activity", TYPE, id, "mission"], json!(self))?;
         Ok(())
     }
 
-    pub fn write_board(&self, state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    pub fn write_board(&self, state: &mut PlayerState, id: &str) -> RuleResult {
         state.set_value(
             &["activity", TYPE, id, "mission", "board"],
             json!(self.board),
@@ -95,7 +90,7 @@ pub(super) fn search(
     org_id: Option<String>,
     reward_id: Option<String>,
     reward_type: Option<String>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = activity.id.as_str();
     let org_id = org_id.filter(|id| !id.is_empty());
     if org_id.as_ref().is_some_and(|id| {
@@ -138,7 +133,7 @@ pub(super) fn refresh_pool(
     activity: &Activity,
     now: i64,
     day: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = activity.id.as_str();
     let path = ["dnExt", EXT, id, "poolDay"];
     if state.get_i64(&path).is_some_and(|last| day <= last) {
@@ -267,11 +262,11 @@ fn build_pool(
         .collect()
 }
 
-fn index(value: i64, len: usize) -> Result<usize, RuleError> {
+fn index(value: i64, len: usize) -> RuleResult<usize> {
     usize::try_from(value).ok().filter(|&idx| idx < len).or_bad_request("每日事务下标无效")
 }
 
-fn cost(activity: &Activity, mission: &DailyMission) -> Result<i64, RuleError> {
+fn cost(activity: &Activity, mission: &DailyMission) -> RuleResult<i64> {
     activity
         .daily
         .get(&mission.mission_id).map(|def| def.agenda).or_internal("每日事务配置缺失")
@@ -282,7 +277,7 @@ pub(super) fn accept(
     activity: &Activity,
     pool_idx: i64,
     board_idxs: &[i64],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = activity.id.as_str();
     let mut desk = Desk::read(state, id)?;
     let pool_idx = index(pool_idx, desk.pool.len())?;
@@ -299,7 +294,7 @@ pub(super) fn accept(
     })?;
     let agenda_path = ["activity", TYPE, id, "agenda"];
     let agenda =
-        (state.get_i64(&agenda_path).unwrap_or_default() + refund).min(activity.agenda_max);
+        (state.get_i64_or_zero(&agenda_path) + refund).min(activity.agenda_max);
     RuleError::reject_if(agenda < cost_to_accept, "议程提案不足")?;
     for &idx in removed.iter().rev() {
         desk.board.remove(idx);
@@ -315,18 +310,14 @@ pub(super) fn accept(
     desk.write(state, id)
 }
 
-pub(super) fn cancel(
-    state: &mut PlayerState,
-    activity: &Activity,
-    board_idx: i64,
-) -> Result<(), RuleError> {
+pub(super) fn cancel(state: &mut PlayerState, activity: &Activity, board_idx: i64) -> RuleResult {
     let id = activity.id.as_str();
     let mut desk = Desk::read(state, id)?;
     let board_idx = index(board_idx, desk.board.len())?;
     let refund = cost(activity, &desk.board[board_idx].mission)?;
     desk.board.remove(board_idx);
     let path = ["activity", TYPE, id, "agenda"];
-    let agenda = state.get_i64(&path).unwrap_or_default();
+    let agenda = state.get_i64_or_zero(&path);
     state.set_i64(&path, (agenda + refund).min(activity.agenda_max))?;
     desk.write_board(state, id)
 }
@@ -337,7 +328,7 @@ pub(super) fn commit(
     activity: &Activity,
     now: i64,
     board_idx: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = activity.id.as_str();
     let mut desk = Desk::read(state, id)?;
     let idx = index(board_idx, desk.board.len())?;
@@ -368,9 +359,7 @@ pub(super) fn commit(
     desk.board.remove(idx);
     desk.write(state, id)?;
     let path = ["dnExt", EXT, id, "agendaSpent"];
-    let spent = state
-        .get_i64(&path)
-        .unwrap_or_default()
+    let spent = state.get_i64_or_zero(&path)
         .saturating_add(daily.agenda);
     state.set_i64(&path, spent)?;
     long_term::record_daily_commit(state, activity, now)?;

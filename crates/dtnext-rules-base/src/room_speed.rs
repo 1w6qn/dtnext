@@ -2,16 +2,11 @@
 //! 条件技能无法求值时保留整间房的原值，以免用部分结果覆盖导入数据。
 use crate::building_timeline::ActivationFlag;
 use std::collections::{HashMap, HashSet};
-
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-use serde_json::Value;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::skill_text::{
     character_name, first_signed_number, keyword_after, keyword_texts, number_after, room_has_name,
     term_member_names,
@@ -22,7 +17,6 @@ use crate::building_skills::{
 use crate::mood::{
     parse_percent_values, read_building_ap, MAX_AP,
 };
-use crate::RuleError;
 
 mod ceiling;
 mod mixed_manufacture;
@@ -40,57 +34,22 @@ const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];
 const MANUFACTURE_TRADE_GOLD_SCOPE: &[&str] = &["building", "manufactureTradeGoldScopeSince"];
 const MANUFACTURE_FORMULA_SPEED_SCOPE: &[&str] = &["building", "manufactureFormulaSpeedScopeSince"];
 
-pub fn multi_resource_speed_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, MULTI_RESOURCE_SPEED).is_some()
-}
+activation_switch!(MULTI_RESOURCE_SPEED, multi_resource_speed_enabled, enable_multi_resource_speed);
 
-pub fn enable_multi_resource_speed(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !multi_resource_speed_enabled(state) {
-        crate::ext::ext_set_i64(state, MULTI_RESOURCE_SPEED, now)?;
-    }
-    Ok(())
-}
+activation_switch!(
+    MANUFACTURE_TRADE_GOLD_SCOPE,
+    manufacture_trade_gold_scope_enabled,
+    enable_manufacture_trade_gold_scope,
+);
 
-pub fn manufacture_trade_gold_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, MANUFACTURE_TRADE_GOLD_SCOPE).is_some()
-}
+activation_switch!(
+    MANUFACTURE_FORMULA_SPEED_SCOPE,
+    manufacture_formula_speed_scope_enabled,
+    enable_manufacture_formula_speed_scope,
+);
 
-pub fn enable_manufacture_trade_gold_scope(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<(), RuleError> {
-    if !manufacture_trade_gold_scope_enabled(state) {
-        crate::ext::ext_set_i64(state, MANUFACTURE_TRADE_GOLD_SCOPE, now)?;
-    }
-    Ok(())
-}
-
-pub fn manufacture_formula_speed_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, MANUFACTURE_FORMULA_SPEED_SCOPE).is_some()
-}
-
-pub fn enable_manufacture_formula_speed_scope(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<(), RuleError> {
-    if !manufacture_formula_speed_scope_enabled(state) {
-        crate::ext::ext_set_i64(state, MANUFACTURE_FORMULA_SPEED_SCOPE, now)?;
-    }
-    Ok(())
-}
-
-/// Content-package line providers share across trade stations from payload version 28;
-/// the source station does not consume its own generated lines.
-pub fn trade_gold_line_global_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, TRADE_GOLD_LINE_GLOBAL).is_some()
-}
-
-pub fn enable_trade_gold_line_global(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !trade_gold_line_global_enabled(state) {
-        crate::ext::ext_set_i64(state, TRADE_GOLD_LINE_GLOBAL, now)?;
-    }
-    Ok(())
-}
+// 自版本 28 起，贸易站共享产线加成，提供方不消费自身产线。
+activation_switch!(TRADE_GOLD_LINE_GLOBAL, trade_gold_line_global_enabled, enable_trade_gold_line_global);
 
 /// 官服制造站 slot_25 的 0.78 含贵金属加成 0.30。
 const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
@@ -1564,7 +1523,7 @@ pub fn manufacture_capacity_bonus_bound(
             continue;
         };
         let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-        let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         for room in &rooms {
             let buffs = active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
             sources.extend(buffs.iter().filter(|b| b.description.contains("bd_tachanka")).cloned());
@@ -2246,7 +2205,7 @@ pub(crate) fn write_from_active(
     package: Option<&Package>,
     char_ids: &HashMap<i64, String>,
     control: Option<&crate::mood::ControlProjection>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     // 首次建立基建游标前仍按原规则投影。
     let elapsed = crate::accrue::building_clock(state).is_some();
     let hire_tired_work = crate::accrue::HIRE_TIRED_WORK.enabled(state);
@@ -2420,9 +2379,7 @@ pub(crate) fn write_from_active(
                 None
             };
             let trade_order_limit = if room == "TRADING" {
-                state
-                    .get_i64(&["building", "rooms", "TRADING", &slot, "buff", "limit"])
-                    .unwrap_or(0)
+                state.get_i64_or_zero(&["building", "rooms", "TRADING", &slot, "buff", "limit"])
             } else {
                 0
             };
@@ -2441,18 +2398,14 @@ pub(crate) fn write_from_active(
             } else {
                 1
             };
-            let labor_capacity = state
-                .get_i64(&["building", "status", "labor", "maxValue"])
-                .unwrap_or(0);
+            let labor_capacity = state.get_i64_or_zero(&["building", "status", "labor", "maxValue"]);
             let warmup_secs: HashMap<i64, i64> = members
                 .iter()
                 .map(|inst| {
                     let key = inst.to_string();
                     (
                         *inst,
-                        state
-                            .get_i64(&["building", "chars", &key, "warmupSec"])
-                            .unwrap_or(0),
+                        state.get_i64_or_zero(&["building", "chars", &key, "warmupSec"]),
                     )
                 })
                 .collect();

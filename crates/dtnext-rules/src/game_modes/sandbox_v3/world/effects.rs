@@ -141,7 +141,7 @@ pub(super) fn apply_tech(ctx: &mut Context<'_>) -> Result<()> {
     let rare_food =
         i64::from(has_tech(ctx, "tech_resource_13")) + i64::from(has_tech(ctx, "tech_resource_15"));
     for (id, good) in rows(&ctx.data["shopGoodData"])? {
-        let name = good["itemId"].as_str().unwrap_or_default();
+        let name = good["itemId"].str_or_empty();
         let name = name
             .strip_prefix(ctx.topic)
             .and_then(|name| name.strip_prefix('_'))

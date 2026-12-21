@@ -1,6 +1,5 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
-use dtnext_rules_core::reward::{RewardBundle};
 
 const THEME: &str = "rogue_6";
 const JIYUAN: &str = "rogue_5";
@@ -66,19 +65,13 @@ fn draw_task(
     Some(json!({"type":class,"mission":mission}))
 }
 
-fn initial_missions(
-    detail: &Record<'_>,
-    update: &str,
-    rng: &mut SeededRng,
-) -> Result<Value, RuleError> {
+fn initial_missions(detail: &Record<'_>, update: &str, rng: &mut SeededRng) -> RuleResult<Value> {
     let mut list = Vec::new();
     let mut excluded = Vec::new();
     for class in [3, 2, 1, 1] {
         let slot = draw_task(detail, class, &excluded, rng).or_internal("集成战略委托池不足")?;
         excluded.push(
-            slot["mission"]["id"]
-                .as_str()
-                .unwrap_or_default()
+            slot["mission"]["id"].str_or_empty()
                 .to_owned(),
         );
         list.push(slot);
@@ -92,7 +85,7 @@ fn current_period(
     now: i64,
     theme: &str,
     mission: &Value,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(update) = update_id(pkg, detail, theme, now) else {
         return Ok(None);
     };
@@ -107,17 +100,13 @@ fn current_period(
     initial_missions(detail, update, &mut rng).map(Some)
 }
 
-pub(super) fn initialise_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn initialise_missions(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     initialise_theme_missions(state, pkg, THEME, now)
 }
 
 pub(super) fn initialise_theme_missions(
     state: &mut PlayerState, pkg: &Package, theme: &str, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(detail) = detail(pkg, theme) else {
         return Ok(());
     };
@@ -138,7 +127,7 @@ pub fn refresh_month_mission(
     now: i64,
     theme: &str,
     index: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !matches!(theme, THEME | JIYUAN | RL04) || current_theme(state).is_some() {
         return Ok(false);
     }
@@ -157,7 +146,7 @@ pub fn refresh_month_mission(
         state.set_value(&path, mission)?;
         return Ok(true);
     }
-    let refresh = mission["refresh"].as_i64().unwrap_or(0);
+    let refresh = mission["refresh"].i64_or_zero();
     let Some(rows) = mission["list"].as_array_mut() else {
         return Ok(false);
     };
@@ -196,7 +185,7 @@ pub fn refresh_month_mission(
 }
 
 fn mission_complete(task: &Value, theme: &str) -> bool {
-    let status = task["state"].as_i64().unwrap_or(0);
+    let status = task["state"].i64_or_zero();
     status == 2 || (theme == RL04 && status == 1
         && task["value"].as_i64().zip(task["target"].as_i64()).is_some_and(|(value, target)| value >= target))
 }
@@ -219,10 +208,10 @@ fn task_progress(
     };
     let template = row.str("Template")?;
     if theme == RL04 {
-        let count = |key| record[key].as_i64().unwrap_or(0);
+        let count = |key| record[key].i64_or_zero();
         match template {
             "PassNodeType" => return Some(parameter.split(',')
-                .map(|kind| record["cntArrivedNodeType"][kind].as_i64().unwrap_or(0)).sum()),
+                .map(|kind| record["cntArrivedNodeType"][kind].i64_or_zero()).sum()),
             "PassNode" => return Some(count("cntArrivedNode")),
             "BuyItemInStore" => return Some(count("cntShopBuy")),
             _ => {}
@@ -273,7 +262,7 @@ pub(crate) fn settle_missions(
     record: &Value,
     won: bool,
     available: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let Some(detail) = detail(pkg, theme) else {
         return Ok(0);
     };
@@ -300,15 +289,13 @@ pub(crate) fn settle_missions(
                 continue;
             };
             let target = task["target"].as_i64().unwrap_or(i64::MAX);
-            let value = task["value"]
-                .as_i64()
-                .unwrap_or(0)
+            let value = task["value"].i64_or_zero()
                 .saturating_add(progress)
                 .min(target);
             task["value"] = json!(value);
             if value >= target {
                 task["state"] = json!(if theme == RL04 { 1 } else { 2 });
-                earned = earned.saturating_add(row.i64("TokenRewardNum").unwrap_or(0));
+                earned = earned.saturating_add(row.i64_or_zero("TokenRewardNum"));
             }
         }
     }
@@ -379,7 +366,7 @@ pub(crate) fn settle_practitioner(
     outer: &mut Value,
     points: i64,
     cap: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(detail) = detail(pkg, theme) else {
         return Ok(None);
     };
@@ -401,13 +388,11 @@ pub(crate) fn settle_practitioner(
     }
     let team = &mut outer["monthTeam"];
     let before = team["reward"][id].as_i64() == Some(1);
-    let progress = team["mission"][id][0]
-        .as_i64()
-        .unwrap_or(0)
+    let progress = team["mission"][id][0].i64_or_zero()
         .saturating_add(delta)
         .min(target);
     let progress = if theme == RL04 {
-        progress.max(team["mission"][id][0].as_i64().unwrap_or(0))
+        progress.max(team["mission"][id][0].i64_or_zero())
     } else {
         progress
     };
@@ -428,7 +413,7 @@ pub(crate) fn settle_practitioner(
         if update_id(pkg, &detail, theme, now).is_some() && row.i64("EndTime").is_some_and(|end| now < end)
         {
             to = points
-                .saturating_add(row.i64("TokenRewardNum").unwrap_or(0))
+                .saturating_add(row.i64_or_zero("TokenRewardNum"))
                 .min(cap)
                 .max(points);
         }

@@ -1,5 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 
 pub(crate) use super::content::RERUN;
@@ -7,7 +6,6 @@ use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
 pub(crate) const RERUN_SHOP: &str = "shop_act42sre";
@@ -32,17 +30,14 @@ fn shop(edition: &str) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> RuleResult {
     if let Some(shop) = shop(edition) {
         credit_currency(state, edition, shop, 0)?;
     }
     Ok(())
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (edition, shop) = match reward.id.as_str() {
         ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
         RERUN_COIN => (RERUN, RERUN_SHOP),
@@ -52,17 +47,10 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-fn credit_currency(
-    state: &mut PlayerState,
-    edition: &str,
-    shop: &str,
-    count: i64,
-) -> Result<(), RuleError> {
+fn credit_currency(state: &mut PlayerState, edition: &str, shop: &str, count: i64) -> RuleResult {
     let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
     let balance = wallet.balance(state);
-    if balance < 0 {
-        return Err(RuleError::internal("甜梦会堂余额无效"));
-    }
+    RuleError::internal_if(balance < 0, "甜梦会堂余额无效")?;
     let balance = balance
         .checked_add(count).filter(|&balance| balance >= 0).or_internal("甜梦会堂余额无效")?;
     wallet.sync_existing_activity(state, balance, false)

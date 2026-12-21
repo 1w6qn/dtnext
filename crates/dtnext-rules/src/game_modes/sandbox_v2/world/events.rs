@@ -6,7 +6,7 @@ use super::{
 use crate::sandbox_v2::battle;
 use crate::sandbox_v2::economy;
 use anyhow::{anyhow, ensure, Context as _, Result};
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
@@ -29,10 +29,7 @@ pub(super) fn spawn(
     let scene = data["eventData"][event_id]["enterSceneId"]
         .as_str()
         .context("unknown sandbox event")?;
-    let next_inst = game["event"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let next_inst = game["event"]["node"].object_entries()
         .flat_map(|(_, items)| list(items))
         .map(|row| number(&row["instId"]))
         .max()
@@ -291,7 +288,7 @@ pub(super) fn start_mission(ctx: &mut Context<'_>, req: &Value) -> Result<Value>
                 .package
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .context("missing expedition operator content")?;
-            let profession = char_data.i64("Profession").unwrap_or_default();
+            let profession = char_data.i64_or_zero("Profession");
             ensure!(
                 professions & profession != 0,
                 "expedition operator profession does not qualify"
@@ -477,10 +474,7 @@ pub(super) fn spawn_npc(
         .context("sandbox NPC dialogue is missing")?;
     let dialog: serde_json::Map<_, _> = dialog.keys().map(|id| (id.clone(), json!({}))).collect();
     let map = &mut ctx.save["main"]["npc"]["node"];
-    let next = map
-        .as_object()
-        .into_iter()
-        .flatten()
+    let next = map.object_entries()
         .flat_map(|(_, npcs)| list(npcs))
         .map(|npc| number(&npc["instId"]))
         .max()
@@ -606,9 +600,7 @@ pub(in super::super) fn battle_story(
         {
             continue;
         }
-        let source = list(node)[index]["src"]["id"]
-            .as_str()
-            .unwrap_or_default()
+        let source = list(node)[index]["src"]["id"].str_or_empty()
             .to_owned();
         if !story::can_finish_dialog(ctx, &source, node_id, interaction) {
             continue;
@@ -625,7 +617,7 @@ pub(in super::super) fn battle_story(
         };
         complete_quest(ctx, quest);
         if quest == "mainline1_1" && ctx.topic == "sandbox_1" {
-            for (node, npcs) in MAIN_LAYOUT["openingNpc"].as_object().into_iter().flatten() {
+            for (node, npcs) in MAIN_LAYOUT["openingNpc"].object_entries() {
                 ctx.save["main"]["npc"]["node"][node] = npcs.clone();
             }
             array_mut(&mut ctx.save["quest"]["pending"])
@@ -683,10 +675,7 @@ pub(super) fn complete_quest(ctx: &mut Context<'_>, id: &str) {
     let Some(line) = ctx.data["questData"][id]["questLine"].as_str() else {
         return;
     };
-    let all_done = ctx.data["questData"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let all_done = ctx.data["questData"].object_entries()
         .filter(|(_, quest)| quest["questLine"].as_str() == Some(line))
         .all(|(id, _)| {
             quest_rows
@@ -769,10 +758,7 @@ fn choice_random_item(choice: &str) -> Option<(&'static str, bool)> {
 
 fn random_item(ctx: &Context<'_>, kind: &str, better: bool, seed: &str) -> Option<String> {
     let pool: Vec<_> = ctx
-        .items
-        .as_object()
-        .into_iter()
-        .flatten()
+        .items.object_entries()
         .filter(|(id, row)| {
             id.strip_prefix(ctx.topic)
                 .is_some_and(|suffix| suffix.starts_with('_'))

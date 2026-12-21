@@ -1,23 +1,19 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::tables::verified_basic;
 use crate::grant::grant_activity_rewards;
 use super::{
     activity_state, detail, detail_entries, game_day_key, granted_json, reward_from_record, write_activity,
 };
-use crate::{random::next_f64, RewardBundle, RuleError, RuleOptionExt};
+use crate::random::next_f64;
 
 const KIND: &str = "FLOAT_PARADE";
 
-fn schedule<'a>(content: Record<'a>, id: &str, day: i64) -> Result<Record<'a>, RuleError> {
+fn schedule<'a>(content: Record<'a>, id: &str, day: i64) -> RuleResult<Record<'a>> {
     usize::try_from(day)
         .ok()
         .and_then(|index| content.list("DailyDataDic")?.table(index))
-        .filter(|row| row.i64("DayIndex").unwrap_or(0) == day)
+        .filter(|row| row.i64_or_zero("DayIndex") == day)
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少第 {} 日的日程", day + 1)))
 }
 
@@ -35,11 +31,7 @@ fn day_path<'a>(id: &'a str, day: &'a str) -> [&'a str; 5] {
     ["dnExt", "floatParade", id, "signedDays", day]
 }
 
-fn advance_day(
-    state: &mut PlayerState,
-    id: &str,
-    day: i64,
-) -> Result<Map<String, Value>, RuleError> {
+fn advance_day(state: &mut PlayerState, id: &str, day: i64) -> RuleResult<Map<String, Value>> {
     let mut activity = activity_state(state, KIND, id)?;
     let signed = signed_day(&activity);
     let available = activity
@@ -83,7 +75,7 @@ pub fn has_active(package: &Package, now: i64) -> bool {
     active(package, now).next().is_some()
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for (id, day, content) in active(package, now) {
         schedule(content, id, day)?;
         advance_day(state, id, day)?;
@@ -97,7 +89,7 @@ fn draw_reward<'a>(
     group: &str,
     tactic: Record<'_>,
     mut seed: u64,
-) -> Result<(&'a str, RewardBundle), RuleError> {
+) -> RuleResult<(&'a str, RewardBundle)> {
     let pool = content.list("RewardPools")
         .and_then(|rows| rows.find_by_str("Key", group))
         .and_then(|entry| entry.list("Value"))
@@ -143,7 +135,7 @@ fn sponsorship(
     content: Record<'_>,
     daily: Record<'_>,
     group: &str,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let group = content.dict_record("GroupInfos", group).or_internal("洽谈会缺少行业配置")?;
     if group.i64("ExtRewardDay") != Some(day + 1) {
         return Ok(Vec::new());
@@ -165,15 +157,14 @@ pub(super) fn raffle(
     now: i64,
     strategy: i64,
     seed: u64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     let basic = verified_basic(package, id, KIND).or_bad_request("未知产业合作洽谈会")?;
     let day = today(basic, now).or_bad_request("产业合作洽谈会当前未开放")?;
     let content = detail(package, "FloatParadeData", id)
         .ok_or_else(|| RuleError::internal(format!("洽谈会 {id} 缺少活动配置")))?;
     let daily = schedule(content, id, day)?;
     let tactics = content.list("TacticList").or_internal("洽谈会缺少谈判策略配置")?;
-    let tactic = (0..tactics.len())
-        .filter_map(|index| tactics.table(index))
+    let tactic = tactics.records()
         .find(|row| row.i64("Id") == Some(strategy)).or_bad_request("未知谈判策略")?;
     let mut activity = advance_day(state, id, day)?;
     let day_key = day.to_string();

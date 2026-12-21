@@ -1,7 +1,8 @@
 // 只比较玩家物品总量，避免暴露订单标识或把限时物品实例变化算成收支。
-use dtnext_state::{PlayerState, WalletCurrency};
+use dtnext_rules_core::prelude::*;
+use dtnext_state::WalletCurrency;
 use super::{BuyOutcome, ShopPurchase};
-use crate::{journey_receipts::{record, Receipt}, RuleError};
+use crate::{journey_receipts::{record, Receipt}};
 
 fn label(currency: WalletCurrency) -> &'static str {
     use WalletCurrency::*;
@@ -62,7 +63,7 @@ pub fn net_debits(
 
 pub(super) fn record_exchange(
     before: PlayerState, state: &mut PlayerState, now: i64, request: &ShopPurchase, result: &BuyOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (subject,action) = match request {
         ShopPurchase::Store {good_id,count,..} => (good_id.clone(),format!("商店兑换 {count} 份")),
         ShopPurchase::FurniGood {good_id,buy_count,..} => (good_id.clone(),format!("购买家具 {buy_count} 份")),

@@ -1,6 +1,5 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
-use dtnext_rules_core::reward::{RewardBundle};
 
 pub(in crate::rlv2) const THEME: &str = "rogue_5";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -9,7 +8,7 @@ fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<
     let rows = detail.list("Difficulties")?;
     rows.records().find(|row| {
         row.i64("ModeDifficulty") == Some(mode_id(mode))
-            && row.i64("Grade").unwrap_or(0) == grade
+            && row.i64_or_zero("Grade") == grade
     })
 }
 
@@ -21,15 +20,15 @@ fn highest_clear(outer: &Value) -> Option<i64> {
             })
         })
     });
-    let history = outer["record"]["history"].as_array().into_iter().flatten()
+    let history = outer["record"]["history"].array_items()
         .filter(|row| row["result"].as_i64() == Some(1) && row["mode"].as_str() == Some("NORMAL"))
         .filter_map(|row| row["modeGrade"].as_i64());
     medals.chain(history).filter(|grade| *grade >= 0).max()
 }
 
 fn played_normal(outer: &Value) -> bool {
-    outer["buff"]["score"].as_i64().unwrap_or(0) > 0
-        || outer["record"]["history"].as_array().into_iter().flatten()
+    outer["buff"]["score"].i64_or_zero() > 0
+        || outer["record"]["history"].array_items()
             .any(|row| row["mode"].as_str() == Some("NORMAL"))
 }
 
@@ -38,7 +37,7 @@ fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<
 }
 
 fn challenge_status(detail: &Record<'_>, outer: &Value, id: &str, challenge: &Record<'_>) -> i64 {
-    let saved = outer["challenge"]["grade"][id].as_i64().unwrap_or(0);
+    let saved = outer["challenge"]["grade"][id].i64_or_zero();
     if saved > 0 {
         return saved;
     }
@@ -56,7 +55,7 @@ pub(in crate::rlv2) fn check_entry(
     args: &CreateGameArgs,
     mode: &str,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let row = difficulty(detail, mode, args.mode_grade)
         .filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now))
@@ -65,10 +64,10 @@ pub(in crate::rlv2) fn check_entry(
         return Err(RuleError::bad_request("岁的界园志异仍在打扫园林冷却中"));
     }
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    let grade = row.i64("Grade").unwrap_or(0);
+    let grade = row.i64_or_zero("Grade");
     let predefined = args.predefined_id.as_deref().unwrap_or_default();
     let saved = |mode: &str, grade: i64| {
-        outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64().unwrap_or(0)
+        outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].i64_or_zero()
     };
     match mode {
         "NORMAL" if predefined.is_empty() => {
@@ -134,18 +133,18 @@ pub(in crate::rlv2) fn monthly_tickets(
 
 pub(in crate::rlv2) fn record_month_floor(
     state: &mut PlayerState, pkg: &Package, current: &Value, floor: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current["game"]["mode"].as_str() != Some("MONTH_TEAM") {
         return Ok(());
     }
-    let id = current["game"]["predefined"].as_str().unwrap_or_default();
+    let id = current["game"]["predefined"].str_or_empty();
     let Some(chat) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .and_then(|detail| detail.dict_record("MonthSquad", id))
         .and_then(|row| row.str("ChatId"))
     else { return Ok(()) };
     let segments = [1, 3, 5].into_iter().filter(|&threshold| floor >= threshold).count() as i64;
     let path = ["rlv2", "outer", THEME, "collect", "chat", chat];
-    if state.get_i64(&path).unwrap_or(0) < segments {
+    if state.get_i64_or_zero(&path) < segments {
         state.set_value(&path, json!(segments))?;
     }
     Ok(())
@@ -170,7 +169,7 @@ pub(in crate::rlv2) fn challenge_missions(state: &mut PlayerState, pkg: &Package
     Some(Value::Array(missions))
 }
 
-pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     let Some(missions) = challenge_missions(state, pkg) else {
         return Ok(());
     };
@@ -212,8 +211,8 @@ pub(crate) fn settle_challenge(
     current: &Value,
     outer: &mut Value,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
-    let id = current["game"]["predefined"].as_str().unwrap_or_default();
+) -> RuleResult<Option<Value>> {
+    let id = current["game"]["predefined"].str_or_empty();
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(None);
     };
@@ -255,7 +254,7 @@ pub(crate) fn settle_normal(
     brief: &Value,
     success: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let detail = common::theme_detail(pkg, THEME)?;
     if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
         for (stage, count) in stages {
@@ -263,9 +262,9 @@ pub(crate) fn settle_normal(
             *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(count.as_i64().unwrap_or(0)));
         }
     }
-    let band = brief["band"].as_str().unwrap_or_default();
-    let ending = brief["ending"].as_str().unwrap_or_default();
-    let grade = brief["modeGrade"].as_i64().unwrap_or(0);
+    let band = brief["band"].str_or_empty();
+    let ending = brief["ending"].str_or_empty();
+    let grade = brief["modeGrade"].i64_or_zero();
     if success && !ending.is_empty() && !band.is_empty() {
         let root = band_ref_rows(&detail).into_iter().find(|(id, _)| id == band)
             .map(|(_, row)| row.normal_band_id).filter(|id| !id.is_empty())
@@ -311,7 +310,7 @@ pub(crate) fn settle_normal(
     Ok(())
 }
 
-pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else { return Ok(()) };
     let Some(mut outer) = state.get(OUTER).filter(Value::is_object) else { return Ok(()) };
     if !played_normal(&outer) {
@@ -332,7 +331,7 @@ fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let cleared = highest_clear(outer);
     if let Some(difficulties) = detail.list("Difficulties") {
         for row in difficulties.records().filter(|row| common::enrollment_open(detail, row.str("EnrollId"), now)) {
-            let grade = row.i64("Grade").unwrap_or(0);
+            let grade = row.i64_or_zero("Grade");
             match row.i64("ModeDifficulty") {
                 Some(2) => {
                     let slot = &mut outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"];

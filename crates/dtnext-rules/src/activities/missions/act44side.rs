@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act44side::MAIN_ENTRY;
 
@@ -12,11 +13,7 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
 }
 
-pub fn refresh_informant(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_informant(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(edition) = crate::act44side::edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -35,7 +32,7 @@ pub(crate) fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -55,7 +52,7 @@ pub(crate) fn record_informant_battle(
     started_at: i64,
     stage_id: &str,
     rank: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if rank < 2 || !crate::act44side::stage_belongs(stage_id) || !entry_unlocked(state) {
         return Ok(());
     }
@@ -90,7 +87,7 @@ pub(crate) fn rerun_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
         if reward.item_type == "FURN" {

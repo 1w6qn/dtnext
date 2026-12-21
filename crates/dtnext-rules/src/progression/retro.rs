@@ -1,12 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::activity::retro::{archive_open, block_open, flag};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{ITEM_CLASS, ITEM_TABLE, RETRO_ACT_LIST};
 use dtnext_rules_core::item::{full_potential_target, item_type_name, FULL_POTENTIAL_TYPE};
-use dtnext_state::PlayerState;
-
-use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::RETRO_TABLE;
 pub use dtnext_rules_core::tables::RETRO_ROOT_CLASS;
@@ -33,7 +30,7 @@ pub fn unlock_retro_block(
     package: &Package,
     now: i64,
     retro_id: &str,
-) -> Result<RetroUnlockOutcome, RuleError> {
+) -> RuleResult<RetroUnlockOutcome> {
     if !archive_open(package, retro_id, now)
         || crate::mainss::is_permanent_block(package, retro_id)
         || !state.contains(&["retro", "block", retro_id])
@@ -52,14 +49,14 @@ pub fn unlock_retro_block(
     {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
-            coin: state.get_i64(&["retro", "coin"]).unwrap_or(0),
+            coin: state.get_i64_or_zero(&["retro", "coin"]),
         });
     }
     if retro_id == crate::act46side::battle::RETRO {
         crate::act46side::refresh(state, package, now, None)?;
     }
     let open = block_open(state, retro_id);
-    let coin = state.get_i64(&["retro", "coin"]).unwrap_or(0);
+    let coin = state.get_i64_or_zero(&["retro", "coin"]);
     if open {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
@@ -122,11 +119,11 @@ fn stage_stars(state: &mut PlayerState, package: &Package, stage_id: &str) -> i6
         return 0;
     };
     if stage.bool("IsStoryOnly").unwrap_or(false)
-        || stage.i64("AppearanceStyle").unwrap_or(0) == 3
+        || stage.i64_or_zero("AppearanceStyle") == 3
     {
         return 0;
     }
-    match stage.i64("Difficulty").unwrap_or(0) {
+    match stage.i64_or_zero("Difficulty") {
         1 => progress.min(3),
         2 => 1,
         _ => 0,
@@ -145,11 +142,11 @@ fn trail_reward(
         if item.str("TrailRewardId") != Some(reward_id) {
             continue;
         }
-        let star = item.i64("StarCount").unwrap_or(0).max(0);
+        let star = item.i64_or_zero("StarCount").max(0);
         let reward = item.table("RewardItem")?;
         let id = reward.str("Id")?.to_string();
         let count = reward.i64("Count").unwrap_or(1).max(1);
-        let ty_num = reward.i64("Type").unwrap_or(0);
+        let ty_num = reward.i64_or_zero("Type");
         let ty = item_type_name(package, &id)
             .or_else(|| {
                 package
@@ -182,12 +179,9 @@ fn unique_item_cap(package: &Package, item_id: &str) -> Option<i64> {
     let list = package
         .root_record(ITEM_TABLE, ITEM_CLASS)?
         .list("UniqueInfo")?;
-    for index in 0..list.len() {
-        let Some(record) = list.table(index) else {
-            continue;
-        };
+    for record in list.records() {
         if record.str("Key") == Some(item_id) {
-            return Some(record.i64("Value").unwrap_or(0).max(0));
+            return Some(record.i64_or_zero("Value").max(0));
         }
     }
     None
@@ -241,16 +235,12 @@ fn trail_reward_bundles(
                 if ty != "FURN" {
                     return Vec::new();
                 }
-                let target = item
-                    .i64("Count")
-                    .unwrap_or(0)
+                let target = item.i64_or_zero("Count")
                     .max(0)
                     .saturating_mul(reward.count)
                     .min(9999);
                 let target = unique_item_cap(package, id).map_or(target, |cap| target.min(cap));
-                let owned = state
-                    .get_i64(&["building", "furniture", id, "count"])
-                    .unwrap_or(0)
+                let owned = state.get_i64_or_zero(&["building", "furniture", id, "count"])
                     .max(0);
                 let count = target.saturating_sub(owned);
                 if count > 0 {
@@ -261,9 +251,7 @@ fn trail_reward_bundles(
         }
         "FURN" => {
             if let Some(cap) = unique_item_cap(package, &reward.id) {
-                let owned = state
-                    .get_i64(&["building", "furniture", &reward.id, "count"])
-                    .unwrap_or(0)
+                let owned = state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
                     .max(0);
                 reward.count = reward.count.min(cap.saturating_sub(owned));
             }
@@ -291,7 +279,7 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
             .and_then(|row| row.list("UniqueItem")).is_some_and(|items| {
                 !items.is_empty() && (0..items.len()).all(|index| {
                     let Some(item) = items.table(index) else { return false; };
-                    let Some(id) = item.str("Id").filter(|id| !id.is_empty()) else { return false; };
+                    let Some(id) = item.nonempty_str("Id") else { return false; };
                     if item.i64("Type").and_then(|ty| package.enum_name(ITEM_TYPE_ENUM, ty))
                         != Some("FURN") { return false; }
                     let Some(count) = item.i64("Count").filter(|count| *count > 0) else {
@@ -309,7 +297,7 @@ pub(crate) fn restore_already_owned(state: &mut PlayerState, package: &Package, 
 
 pub fn claim_earned_retro_trails(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut settled = 0;
     let mut archives = package.keys(RETRO_TABLE, RETRO_TRAIL_LIST).unwrap_or_default();
     archives.sort_unstable();
@@ -340,7 +328,7 @@ pub(crate) fn grant_restore_reward(
     package: &Package,
     now: i64,
     reward: RewardBundle,
-) -> Result<RestoreRewardOutcome, RuleError> {
+) -> RuleResult<RestoreRewardOutcome> {
     let ranks = (reward.item_type == FULL_POTENTIAL_TYPE && reward.count > 0)
         .then(|| full_potential_target(state, Some(package), &reward.id, None))
         .flatten()
@@ -384,7 +372,7 @@ pub fn retro_trail_reward(
     now: i64,
     retro_id: &str,
     reward_id: &str,
-) -> Result<RetroTrailRewardOutcome, RuleError> {
+) -> RuleResult<RetroTrailRewardOutcome> {
     let Some(act) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
         return Ok(RetroTrailRewardOutcome::default());
     };

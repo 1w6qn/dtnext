@@ -1,4 +1,3 @@
-use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::mission::{
@@ -23,15 +22,11 @@ pub(crate) mod act24side;
 pub(crate) mod act25side;
 pub(crate) mod act27side;
 pub(crate) mod act29side;
-pub(crate) mod act32side;
-mod act36side;
 pub(crate) mod act3d0_daily;
 pub(crate) mod act42side;
 pub(crate) mod act44side;
 pub(crate) mod act45side;
 pub(crate) mod act53side;
-mod act54side;
-mod act55side;
 mod act5d0;
 pub(crate) mod act9d0;
 mod deepsea;
@@ -40,6 +35,8 @@ pub(crate) mod halfidle;
 pub(crate) mod mainss;
 pub(crate) mod stage_clear;
 pub(crate) mod stage_records;
+pub use stage_records::{refresh_act32side_missions, refresh_act55side_missions};
+pub(crate) use stage_records::{advance_act55side_missions, refresh_act36side_missions, refresh_act54side_missions};
 
 pub use act11d0::refresh_wolumonde;
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
@@ -57,18 +54,12 @@ pub(crate) use act29side::{
     act29side_reward_edition, record_act29side_battle, refresh_act29side_missions, refresh_tuning_missions,
     saved_tuning_completions,
 };
-pub(crate) use act32side::record_act32side_battle;
-pub use act32side::refresh_act32side_missions;
-pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
 pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
 pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
 pub(crate) use act53side::refresh as refresh_arkodc_missions;
-pub(crate) use act54side::refresh_act54side_missions;
-pub(crate) use act55side::advance_act55side_missions;
-pub use act55side::refresh_act55side_missions;
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
 pub use act9d0::{record_act9d0_battle, refresh_act9d0_missions};

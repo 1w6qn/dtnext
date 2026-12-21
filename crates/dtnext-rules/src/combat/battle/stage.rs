@@ -11,17 +11,14 @@ pub(super) fn stage_start_cond(package: &Package, stage_id: &str) -> Option<Stag
     let record = package.record(STAGE_TABLE, STAGE_START_CONDS_CONTAINER, stage_id)?;
     let mut require_chars = Vec::new();
     if let Some(list) = record.list("RequireChars") {
-        for index in 0..list.len() {
-            let Some(entry) = list.table(index) else {
-                continue;
-            };
+        for entry in list.records() {
             let Some(char_id) = entry.str("CharId") else {
                 continue;
             };
             if char_id.trim().is_empty() {
                 continue;
             }
-            let phase = entry.i64("EvolvePhase").unwrap_or(0).max(0);
+            let phase = entry.i64_or_zero("EvolvePhase").max(0);
             require_chars.push((char_id.to_string(), phase));
         }
     }
@@ -44,11 +41,10 @@ pub(super) fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> b
     let Some(list) = record.list("TimeRanges") else {
         return false;
     };
-    (0..list.len())
-        .filter_map(|index| list.table(index))
+    list.records()
         .any(|entry| {
-            let start = entry.i64("StartTs").unwrap_or(0);
-            let end = entry.i64("EndTs").unwrap_or(0);
+            let start = entry.i64_or_zero("StartTs");
+            let end = entry.i64_or_zero("EndTs");
             start > 0 && end > 0 && now >= start && now <= end
         })
 }
@@ -93,14 +89,12 @@ pub(super) fn owns_paradox_char(state: &mut PlayerState, meta: &ParadoxMeta) -> 
         return false;
     };
     for instance in chars.values() {
-        if instance.get("charId").and_then(Value::as_str) != Some(meta.char_id.as_str()) {
+        if instance.field_str("charId") != Some(meta.char_id.as_str()) {
             continue;
         }
-        let phase = instance
-            .get("evolvePhase")
-            .and_then(Value::as_i64)
+        let phase = instance.field_i64("evolvePhase")
             .unwrap_or(0);
-        let level = instance.get("level").and_then(Value::as_i64).unwrap_or(0);
+        let level = instance.field_i64("level").unwrap_or(0);
         return phase >= meta.unlock_phase && level >= meta.unlock_level;
     }
     false

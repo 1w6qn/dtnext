@@ -2,13 +2,9 @@ mod content;
 mod missions;
 mod squad;
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::{RuleError, RuleOptionExt};
 use content::{catalog, Stage, FAMILY};
 
 pub use content::{BattleCounters, Floor, ID};
@@ -46,7 +42,7 @@ pub fn execute(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_activity(args)?;
     let opened = catalog().battle_open(now) && catalog().entry_unlocked(state);
     match action {
@@ -108,14 +104,14 @@ pub fn execute(
 /// 客户端的 frozen 是绝对时间戳，已过期时回零。
 pub fn forbidden_status(
     state: &mut PlayerState, now: i64, has_content: bool, args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_activity(args)?;
     let opened = has_content && catalog().battle_open(now) && catalog().entry_unlocked(state);
     let frozen = matching_frozen_until(state, now);
     Ok(json!({"frozen": frozen, "multiplayerClose": !opened}))
 }
 
-fn require_activity(args: &Value) -> Result<(), RuleError> {
+fn require_activity(args: &Value) -> RuleResult {
     RuleError::reject_if(args["activityId"] != ID, "未知多维合作活动")?;
     Ok(())
 }
@@ -125,7 +121,7 @@ fn matching_frozen_until(state: &mut PlayerState, now: i64) -> i64 {
 }
 
 /// 客户端可能在活动结束或进程重启后补传；只认本账号持久化的当前/最近一场。
-pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> Result<Value, RuleError> {
+pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> RuleResult<Value> {
     require_activity(args)?;
     let scene = field(args, "sceneId")?;
     let known = [ACTIVE, RECENT].into_iter().any(|key| {
@@ -139,7 +135,7 @@ pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> R
     Ok(json!({}))
 }
 
-fn field<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
+fn field<'a>(args: &'a Value, name: &str) -> RuleResult<&'a str> {
     args[name]
         .as_str()
         .filter(|value| !value.is_empty())
@@ -151,7 +147,7 @@ fn record_scene(
     package: &Package,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let scene = field(args, "sceneId")?;
     let stage_id = field(args, "stageId")?;
     let partner = field(args, "partnerUid")?;
@@ -228,7 +224,7 @@ pub fn reward_window_open(now: i64) -> bool {
 pub fn battle_window_open(now: i64) -> bool {
     catalog().battle_open(now)
 }
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let catalog = catalog();
     if !catalog.rewards_open(now) || !catalog.entry_unlocked(state) {
         return Ok(());
@@ -250,7 +246,7 @@ fn stage_unlocked(state: &mut PlayerState, stage: &Stage) -> bool {
     })
 }
 
-fn refresh_stages(state: &mut PlayerState) -> Result<(), RuleError> {
+fn refresh_stages(state: &mut PlayerState) -> RuleResult {
     for stage in &catalog().stages {
         let path = ["activity", FAMILY, ID, "stages", stage.id.as_str()];
         if state.get(&path).is_none_or(|value| value.is_null()) && stage_unlocked(state, stage) {
@@ -275,7 +271,7 @@ fn record_battle(
     package: &Package,
     started_at: i64,
     outcome: BattleOutcome<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let catalog = catalog();
     let stage = catalog
         .stage(outcome.stage_id)
@@ -284,7 +280,7 @@ fn record_battle(
         .or_bad_request("罗德岛防御协议关卡未解锁或已关闭")?;
     let progress = |field| ["activity", FAMILY, ID, "stages", stage.id.as_str(), field];
     let rank = state.get_i64(&progress("state")).unwrap_or(UNLOCKED);
-    let complete_times = state.get_i64(&progress("completeTimes")).unwrap_or(0);
+    let complete_times = state.get_i64_or_zero(&progress("completeTimes"));
     state.set_value(&progress("stageId"), json!(stage.id))?;
     let new_rank = if outcome.won { COMPLETE } else { PLAYED };
     state.set_i64(&progress("state"), rank.max(new_rank))?;

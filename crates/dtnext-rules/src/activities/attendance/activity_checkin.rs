@@ -13,43 +13,38 @@ pub(crate) mod year5;
 pub use action::CheckinAction;
 
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_ENUM;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT_CLASS, ACTIVITY_ENUM};
-use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
+use dtnext_rules_core::reward::RewardDecodeError;
 use crate::activities::shared::tables::{detail_entries, first_detail as detail};
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const MAX_CHECKIN_INDEX: i64 = 366;
 
 /// 各平台播放量达标后，由运营记录的奖励解锁时刻。
 pub type SwitchReleases = BTreeMap<String, BTreeMap<String, i64>>;
 
-fn require_string<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
+fn require_string<'a>(value: Option<&'a str>, field: &str) -> RuleResult<&'a str> {
     value
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("{field} 必须是非空字符串")))
 }
 
-fn checkin_index(index: Option<i64>) -> Result<i64, RuleError> {
+fn checkin_index(index: Option<i64>) -> RuleResult<i64> {
     let index = index.or_bad_request("index 必须是整数")?;
     RuleError::reject_if(!(0..MAX_CHECKIN_INDEX).contains(&index), "index 超出签到配置范围")?;
     Ok(index)
 }
 
 fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Record<'a>> {
-    record.records(field).find(|row| row.i64("Key").unwrap_or(0) == key)
+    record.records(field).find(|row| row.i64_or_zero("Key") == key)
 }
 
-fn activity_type<'a>(package: &'a Package, activity_id: &str) -> Result<&'a str, RuleError> {
+fn activity_type<'a>(package: &'a Package, activity_id: &str) -> RuleResult<&'a str> {
     let basic = package
         .record(TABLE, "BasicInfo", activity_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
@@ -60,7 +55,7 @@ fn activity_type<'a>(package: &'a Package, activity_id: &str) -> Result<&'a str,
         .ok_or_else(|| RuleError::bad_request(format!("活动类型无效：{activity_id}")))
 }
 
-fn require_type(package: &Package, activity_id: &str, expected: &str) -> Result<(), RuleError> {
+fn require_type(package: &Package, activity_id: &str, expected: &str) -> RuleResult {
     let actual = activity_type(package, activity_id)?;
     if actual != expected {
         return Err(RuleError::bad_request(format!(
@@ -78,11 +73,7 @@ fn reward_window(row: Record<'_>) -> Option<std::ops::RangeInclusive<i64>> {
     Some(start..=end)
 }
 
-fn activity_window(
-    package: &Package,
-    activity_id: &str,
-    now: i64,
-) -> Result<(i64, Option<i64>), RuleError> {
+fn activity_window(package: &Package, activity_id: &str, now: i64) -> RuleResult<(i64, Option<i64>)> {
     let basic = package
         .record(TABLE, "BasicInfo", activity_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知活动: {activity_id}")))?;
@@ -96,7 +87,7 @@ fn activity_window(
     Ok((*window.start(), basic.i64("EndTime")))
 }
 
-fn checkin_window(package: &Package, id: &str, now: i64) -> Result<(i64, i64), RuleError> {
+fn checkin_window(package: &Package, id: &str, now: i64) -> RuleResult<(i64, i64)> {
     let (start, end) = activity_window(package, id, now)?;
     let end = end.filter(|end| *end >= start)
         .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少有效结束时间")))?;
@@ -112,22 +103,17 @@ fn active_switches(package: &Package, now: i64) -> impl Iterator<Item = (&str, R
     })
 }
 
-fn reward_list(
-    package: &Package,
-    list: dtnext_data::List<'_>,
-) -> Result<Vec<RewardBundle>, RuleError> {
+fn reward_list(package: &Package, list: dtnext_data::List<'_>) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::with_capacity(list.len());
     for index in 0..list.len() {
         let item = list.table(index).or_internal("活动奖励列表包含无效条目")?;
         rewards.push(reward_from_record(package, item)?);
     }
-    if rewards.is_empty() {
-        return Err(RuleError::internal("活动奖励配置为空"));
-    }
+    RuleError::internal_if(rewards.is_empty(), "活动奖励配置为空")?;
     Ok(rewards)
 }
 
-fn reward_from_record(package: &Package, item: Record<'_>) -> Result<RewardBundle, RuleError> {
+fn reward_from_record(package: &Package, item: Record<'_>) -> RuleResult<RewardBundle> {
     RewardBundle::try_from_record(package, item, |id| !id.trim().is_empty()).map_err(|error| {
         let id = item.str("Id").unwrap_or_default();
         match error {
@@ -143,7 +129,7 @@ fn rewards_from_record(
     package: &Package,
     record: Record<'_>,
     field: &str,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let list = record
         .list(field)
         .ok_or_else(|| RuleError::internal(format!("活动配置缺少 {field}")))?;
@@ -174,7 +160,7 @@ fn response_checkin(items: &[GrantedItem]) -> Map<String, Value> {
     fields
 }
 
-fn state_object(value: Option<Value>, label: &str) -> Result<Map<String, Value>, RuleError> {
+fn state_object(value: Option<Value>, label: &str) -> RuleResult<Map<String, Value>> {
     match value {
         None => Ok(Map::new()),
         Some(Value::Object(object)) => Ok(object),
@@ -182,21 +168,19 @@ fn state_object(value: Option<Value>, label: &str) -> Result<Map<String, Value>,
     }
 }
 
-fn required_field<'a>(value: &'a Value, field: &str) -> Result<&'a Value, RuleError> {
+fn required_field<'a>(value: &'a Value, field: &str) -> RuleResult<&'a Value> {
     value
         .get(field)
         .ok_or_else(|| RuleError::internal(format!("动态活动缺少 {field}")))
 }
 
-fn json_rewards(package: &Package, value: &Value) -> Result<Vec<RewardBundle>, RuleError> {
+fn json_rewards(package: &Package, value: &Value) -> RuleResult<Vec<RewardBundle>> {
     let rows = value.as_array().or_internal("动态活动奖励不是列表")?;
-    if rows.is_empty() {
-        return Err(RuleError::internal("动态活动奖励列表为空"));
-    }
+    RuleError::internal_if(rows.is_empty(), "动态活动奖励列表为空")?;
     rows.iter().map(|item| json_reward(package, item)).collect()
 }
 
-fn json_reward(package: &Package, item: &Value) -> Result<RewardBundle, RuleError> {
+fn json_reward(package: &Package, item: &Value) -> RuleResult<RewardBundle> {
     let id = item["id"].as_str().filter(|id| !id.is_empty()).or_internal("动态活动奖励缺少物品 ID")?;
     let count = item["count"]
         .as_i64()
@@ -219,7 +203,7 @@ fn write_activity(
     family: &str,
     activity_id: &str,
     activity: Map<String, Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     state.set_value(&["activity", family, activity_id], Value::Object(activity))?;
     Ok(())
 }
@@ -228,7 +212,7 @@ fn activity_state(
     state: &mut PlayerState,
     family: &str,
     activity_id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     state_object(state.get(&["activity", family, activity_id]), family)
 }
 
@@ -237,13 +221,13 @@ fn advance_history(
     now: i64,
     max: usize,
     end: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut history = match activity.remove("history") {
         None => Vec::new(),
         Some(Value::Array(history)) => history,
         Some(_) => return Err(RuleError::internal("活动签到 history 无效")),
     };
-    let last = activity.get("lastTs").and_then(Value::as_i64).unwrap_or(0);
+    let last = activity.field_i64("lastTs").unwrap_or(0);
     let last_day = game_day_key(last);
     let today = game_day_key(now);
     RuleError::reject_if(last_day > today, "当前游戏日早于存档中的签到时间")?;
@@ -261,11 +245,7 @@ fn advance_history(
     Ok(count)
 }
 
-fn checkin_detail<'a>(
-    package: &'a Package,
-    family: &str,
-    id: &str,
-) -> Result<Record<'a>, RuleError> {
+fn checkin_detail<'a>(package: &'a Package, family: &str, id: &str) -> RuleResult<Record<'a>> {
     let field = if family == "CHECKIN_ONLY" {
         "DefaultCheckinData"
     } else {
@@ -281,7 +261,7 @@ fn static_history<'a>(
     family: &str,
     id: &str,
     end: i64,
-) -> Result<(Record<'a>, Map<String, Value>), RuleError> {
+) -> RuleResult<(Record<'a>, Map<String, Value>)> {
     let config = checkin_detail(package, family, id)?;
     let list = config.list("CheckInList")
         .ok_or_else(|| RuleError::internal(format!("活动 {id} 缺少签到档位")))?;
@@ -303,17 +283,16 @@ fn dynamic_option<'a>(
     activity: &mut Map<String, Value>,
     day: i64,
     option: Option<&str>,
-) -> Result<Option<(Record<'a>, String)>, RuleError> {
+) -> RuleResult<Option<(Record<'a>, String)>> {
     let Some(config) = config.table("DynCheckInData") else {
         return Ok(None);
     };
-    let Some(options) = activity.get_mut("dynOpt").and_then(Value::as_array_mut) else {
-        return Err(RuleError::internal("动态签到缺少选项历史"));
-    };
+    let options = activity.get_mut("dynOpt").and_then(Value::as_array_mut)
+        .or_internal("动态签到缺少选项历史")?;
     let previous = options.last().and_then(Value::as_str).unwrap_or_default();
     let question = config.records("DynCheckInDict")
         .filter_map(|row| row.table("Value"))
-        .find(|value| value.i64("ShowDay").unwrap_or(0) == day && value.str("PreOption") == Some(previous));
+        .find(|value| value.i64_or_zero("ShowDay") == day && value.str("PreOption") == Some(previous));
     let Some(question) = question else {
         RuleError::reject_if(option.is_some(), "该档位没有可用的动态选项")?;
         return Ok(None);
@@ -335,7 +314,7 @@ fn checkin_claim(
     family: &str,
     index: i64,
     option: Option<&str>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, family)?;
     let (_, end) = checkin_window(package, id, now)?;
     let (config, mut activity) = static_history(state, package, now, family, id, end)?;
@@ -392,7 +371,7 @@ fn login_claim(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "LOGIN_ONLY")?;
     activity_window(package, id, now)?;
     if state.get_i64(&["activity", "LOGIN_ONLY", id, "reward"]) == Some(0) {
@@ -425,7 +404,7 @@ fn refresh_switch(
     id: &str,
     now: i64,
     releases: Option<&BTreeMap<String, i64>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let list = config.list("Rewards").or_internal("开关签到奖励配置缺失")?;
     let mut activity = activity_state(state, "SWITCH_ONLY", id)?;
     let mut flags = state_object(activity.remove("rewards"), "开关签到奖励状态")?;
@@ -456,7 +435,7 @@ fn switch_claim(
     id: &str,
     reward_id: &str,
     releases: Option<&BTreeMap<String, i64>>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "SWITCH_ONLY")?;
     activity_window(package, id, now)?;
     let config = detail(package, "SwitchCheckinData", id)
@@ -490,10 +469,8 @@ fn access_state(
     id: &str,
     end: i64,
     config: &Value,
-) -> Result<(Map<String, Value>, Option<i64>), RuleError> {
-    let max = config
-        .get("dayCount")
-        .and_then(Value::as_i64)
+) -> RuleResult<(Map<String, Value>, Option<i64>)> {
+    let max = config.field_i64("dayCount")
         .or_else(|| config["constData"]["dayCount"].as_i64())
         .filter(|days| (1..=MAX_CHECKIN_INDEX).contains(days)).or_internal("解锁日签天数配置无效")?;
     let mut activity = activity_state(state, "CHECKIN_ACCESS", id)?;
@@ -511,7 +488,7 @@ fn checkin_access_claim(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "CHECKIN_ACCESS")?;
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
@@ -577,7 +554,7 @@ pub fn refresh_status(
     package: &Package,
     now: i64,
     switch_releases: &SwitchReleases,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     avg_only::refresh(state, package, now)?;
     april_fool::refresh(state, package, now)?;
     for (id, config) in active_switches(package, now) {
@@ -601,7 +578,7 @@ pub fn refresh(
     now: i64,
     totals: impl Fn(&str) -> Option<BTreeMap<String, i64>>,
     switch_releases: &SwitchReleases,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     refresh_status(state, package, now, switch_releases)?;
     let Some(root) = package.root_record(TABLE, ROOT_CLASS) else {
         return Ok(());
@@ -614,7 +591,7 @@ pub fn refresh(
         (0..rows.len()).filter_map(|index| {
             let row = rows.table(index)?.table("Value")?;
             let start = row.i64("StartTime").filter(|&start| start > 0)?;
-            let end = row.i64("EndTime").unwrap_or(0);
+            let end = row.i64_or_zero("EndTime");
             let reward_end = row.i64("RewardEndTime").unwrap_or(end).max(end);
             Some(LoginWindow { index, start, end, reward_end })
         }).collect::<Vec<_>>()
@@ -680,10 +657,10 @@ pub fn claim(
     switch_releases: Option<&BTreeMap<String, i64>>,
     totals: Option<&BTreeMap<String, i64>>,
     seed: u64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     use CheckinAction::*;
 
-    fn id(activity_id: &Option<String>) -> Result<&str, RuleError> {
+    fn id(activity_id: &Option<String>) -> RuleResult<&str> {
         require_string(activity_id.as_deref(), "activityId")
     }
 

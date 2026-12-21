@@ -5,14 +5,9 @@ mod run;
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
-use crate::RuleError;
 
 pub use progression::claim_milestones;
 
@@ -90,7 +85,7 @@ struct ShopLevel {
 }
 
 impl Catalog {
-    pub(crate) fn get() -> Result<&'static Self, RuleError> {
+    pub(crate) fn get() -> RuleResult<&'static Self> {
         static CATALOG: OnceLock<Result<Catalog, String>> = OnceLock::new();
         CATALOG
             .get_or_init(|| {
@@ -141,7 +136,7 @@ pub fn reward_open(package: &Package, now: i64) -> bool {
     Catalog::get().is_ok_and(|catalog| catalog.rewarding(package, now))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let catalog = Catalog::get()?;
     if !catalog.rewarding(package, now) {
         return Ok(());
@@ -155,7 +150,7 @@ pub fn assist_candidate(
     uid: &str,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let catalog = Catalog::get()?;
     RuleError::reject_if(args["actId"] != ID || !catalog.playing(package, now), "卫戍协议未开放")?;
     pool::assist_candidate(state, package, catalog, uid, args)
@@ -169,7 +164,7 @@ pub fn execute(
     args: &Value,
     seed: i32,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let catalog = Catalog::get()?;
     RuleError::reject_if(args["actId"] != ID || !catalog.rewarding(package, now), "卫戍协议未开放")?;
     RuleError::reject_if(!super::autochess::season::has_entry_clear(state), "卫戍协议需要通关主线 1-10")?;
@@ -201,14 +196,14 @@ pub fn execute(
 }
 
 fn text<'a>(row: &'a Value, field: &str) -> &'a str {
-    row[field].as_str().unwrap_or_default()
+    row[field].str_or_empty()
 }
 
 fn number(row: &Value, field: &str) -> i64 {
-    row[field].as_i64().unwrap_or_default()
+    row[field].i64_or_zero()
 }
 
-fn required_text<'a>(row: &'a Value, field: &str) -> Result<&'a str, RuleError> {
+fn required_text<'a>(row: &'a Value, field: &str) -> RuleResult<&'a str> {
     row[field]
         .as_str()
         .filter(|value| !value.is_empty())

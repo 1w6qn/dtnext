@@ -1,10 +1,7 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::item::{consumable, current_ap, grant, item_meta, pack_content, Resource};
 use dtnext_rules_core::tables::ITEM_TABLE;
-use dtnext_state::PlayerState;
-
-use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::item::{grant_ap, item_type_name, pack_rewards};
 pub use dtnext_rules_core::reward::{GrantedItem, ITEM_TYPE_ENUM};
@@ -36,7 +33,7 @@ pub fn use_item(
     state: &mut PlayerState,
     now: i64,
     req: &UseItemRequest,
-) -> Result<UseItemOutcome, RuleError> {
+) -> RuleResult<UseItemOutcome> {
     use_items(pkg, state, now, std::slice::from_ref(req))
 }
 
@@ -46,7 +43,7 @@ pub fn use_items(
     state: &mut PlayerState,
     now: i64,
     requests: &[UseItemRequest],
-) -> Result<UseItemOutcome, RuleError> {
+) -> RuleResult<UseItemOutcome> {
     let mut next = state.fork();
     let mut outcome = UseItemOutcome::default();
     for req in requests {
@@ -62,7 +59,7 @@ fn apply_use_item(
     now: i64,
     req: &UseItemRequest,
     outcome: &mut UseItemOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     enum Effect {
         Pack(Vec<GrantedItem>),
         Ap(i64),
@@ -118,7 +115,7 @@ pub(crate) fn auto_use_expired_ap(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(limit) = ap_buy_threshold(package) else { return Ok(false) };
     let mut amount = 0i64;
     for id in state.object_keys(&["consumable"]).unwrap_or_default() {
@@ -131,8 +128,8 @@ pub(crate) fn auto_use_expired_ap(
             continue;
         };
         for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
-            let expires = state.get_i64(&["consumable", &id, &inst, "ts"]).unwrap_or(0);
-            let count = state.get_i64(&["consumable", &id, &inst, "count"]).unwrap_or(0);
+            let expires = state.get_i64_or_zero(&["consumable", &id, &inst, "ts"]);
+            let count = state.get_i64_or_zero(&["consumable", &id, &inst, "count"]);
             if count > 0 && expires > 0 && expires < now {
                 state.remove_value_with_delta(&["consumable", &id, &inst])?;
                 amount = amount.saturating_add(ap.saturating_mul(count));

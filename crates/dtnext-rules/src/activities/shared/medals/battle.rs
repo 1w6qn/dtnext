@@ -1,10 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity;
 use dtnext_rules_core::medal::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MedalDef, act38side, act44side, act46side,
     counter_key, param_num, stage_activity, stage_activity_id, stat_number,
 };
-use serde_json::Value;
 
 use crate::activities::shared::battle::MedalEvent;
 use crate::BattleMedalStats;
@@ -70,8 +69,7 @@ fn same_medal_activity(left: dtnext_data::Record<'_>, right: dtnext_data::Record
     if left.str("Id").is_some_and(|id| right.str("Id") == Some(id)) {
         return true;
     }
-    left.str("MedalGroupId")
-        .filter(|group| !group.is_empty())
+    left.nonempty_str("MedalGroupId")
         .is_some_and(|group| right.str("MedalGroupId") == Some(group))
 }
 
@@ -81,9 +79,7 @@ fn medal_activity_open(pkg: &Package, activity: dtnext_data::Record<'_>, now: i6
     if window(activity) {
         return true;
     }
-    if activity
-        .str("MedalGroupId")
-        .filter(|group| !group.is_empty())
+    if activity.nonempty_str("MedalGroupId")
         .is_none()
     {
         return false;
@@ -131,8 +127,7 @@ fn activity_cumulative_gate(
         return false;
     }
     pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity)
-        .map(|record| medal_activity_open(pkg, record, now))
-        .unwrap_or(false)
+        .is_some_and(|record| medal_activity_open(pkg, record, now))
 }
 
 fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
@@ -141,7 +136,7 @@ fn stage_in_spec(spec: &str, stage_id: &str) -> bool {
 }
 
 fn exact_battle_stat(stats: &Value, event: &str) -> i64 {
-    stats.as_object().into_iter().flat_map(|rows| rows.iter())
+    stats.object_entries()
         .filter(|(key, _)| key.split(',').any(|field| field == event))
         .map(|(_, value)| stat_number(Some(value)).max(0))
         .fold(0, i64::saturating_add)
@@ -177,10 +172,7 @@ fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &st
 
 /// 资源条件写作 fall_down；客户端统计用 FALLDOWN，历史战报也可能保留小写投影。
 fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
-    let native = enemy_stats
-        .as_array()
-        .into_iter()
-        .flatten()
+    let native = enemy_stats.array_items()
         .filter(|row| {
             let Some(key) = row.get("Key") else {
                 return false;

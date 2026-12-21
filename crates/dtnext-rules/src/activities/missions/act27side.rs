@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act27side::event;
 
@@ -6,7 +7,7 @@ pub(crate) fn refresh_act27side_missions(
     pkg: &Package,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if event::edition(pkg, now, true) != Some(id) || !event::entered(state) {
         return Ok(());
     }
@@ -32,7 +33,7 @@ pub(crate) fn record_act27side_battle(
     pkg: &Package,
     id: &str,
     battle: &Act27sideBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some((group, missions)) = activity_missions(pkg, id) {
         if group_unlocked(state, &group) {
             for meta in &missions {
@@ -48,7 +49,7 @@ pub(crate) fn update(
     pkg: &Package,
     meta: &MissionDef,
     battle: Option<&Act27sideBattle<'_>>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {

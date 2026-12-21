@@ -1,21 +1,15 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
     activity_missions, param_at, saved_value, stage_state, state_of, write_node, MissionDef,
     ACTIVITY_MISSION_TYPE, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_state::PlayerState;
-use serde_json::json;
 
 use super::{missions_open, ID};
 use crate::ext::{ext_get, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 const TRIAL_RECORD: &[&str] = &["interlock", "missionProgress"];
 
-pub(crate) fn refresh_mission_nodes(
-    state: &mut PlayerState,
-    missions: &[MissionDef],
-) -> Result<(), RuleError> {
+pub(crate) fn refresh_mission_nodes(state: &mut PlayerState, missions: &[MissionDef]) -> RuleResult {
     let group_path = ["mission", "missionGroups", ID];
     if !state.contains(&group_path) {
         state.set_i64(&group_path, 0)?;
@@ -42,7 +36,7 @@ pub(crate) fn refresh_mission_nodes(
     Ok(())
 }
 
-pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if missions_open(state, package, now) {
         let (_, missions) =
             activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
@@ -57,7 +51,7 @@ pub(super) fn record_trial(
     final_stage: &str,
     lock_keys: &[String],
     outposts: &[(&str, &str)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (_, missions) =
         activity_missions(package, ID).or_internal("联锁竞赛缺少任务配置")?;
     for meta in missions {

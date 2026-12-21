@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::super::blackstream_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
@@ -28,10 +28,10 @@ fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Opti
         .into_iter()
         .flat_map(|nodes| nodes.values())
         .filter(|node| {
-            node.get("type").and_then(Value::as_i64) == Some(4)
-                && node.get("zone_end").and_then(Value::as_bool) == Some(true)
+            node.field_i64("type") == Some(4)
+                && node.field_bool("zone_end") == Some(true)
         })
-        .find_map(|node| node.get("stage").and_then(Value::as_str))
+        .find_map(|node| node.field_str("stage"))
     {
         let variant = if let Some(base) = stage.strip_suffix("_dlc1") {
             format!("{base}_b_dlc1")
@@ -71,12 +71,10 @@ pub(in crate::rlv2) fn after_action(
     current: &mut Value,
     player: &mut Value,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
-        || player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE")
-        || player
-            .get("pending")
-            .and_then(Value::as_array)
+        || player.field_str("state") != Some("WAIT_MOVE")
+        || player.field_array("pending")
             .is_none_or(|events| !events.is_empty())
     {
         return Ok(false);
@@ -86,7 +84,7 @@ pub(in crate::rlv2) fn after_action(
     let revealed = super::super::portal::reveal_walkable_from_cursor(state, current, &player["cursor"]);
     let map_changed = cache || !revealed.is_empty();
     if !revealed.is_empty() {
-        let zone = player["cursor"]["zone"].as_i64().unwrap_or_default();
+        let zone = player["cursor"]["zone"].i64_or_zero();
         super::super::blackstream_bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
         pushes.push(push::node_change(revealed));
     }
@@ -124,8 +122,8 @@ pub(in crate::rlv2) fn after_action(
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     let (stage, boss) = hunt_stage(&detail, current, zone, now).or_internal("当前区域缺少追猎关卡")?;
     let position = &player["cursor"]["position"];
-    let x = position.get("x").and_then(Value::as_i64).or_internal("追猎缺少当前位置")?;
-    let y = position.get("y").and_then(Value::as_i64).or_internal("追猎缺少当前位置")?;
+    let x = position.field_i64("x").or_internal("追猎缺少当前位置")?;
+    let y = position.field_i64("y").or_internal("追猎缺少当前位置")?;
     let node_id = (x * 100 + y).to_string();
     let node = current
         .pointer_mut(&format!("/map/zones/{zone}/nodes/{node_id}")).or_internal("追猎当前位置不在地图中")?;
@@ -155,11 +153,9 @@ pub(in crate::rlv2) fn start_hunt(
     now: i64,
     requested: &str,
     id_override: Option<&str>,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let hunt = crate::ext::ext_get(state, HUNT).or_bad_request("没有待启动的追猎")?;
-    let stage = hunt
-        .get("stage")
-        .and_then(Value::as_str)
+    let stage = hunt.field_str("stage")
         .unwrap_or_default();
     RuleError::reject_if(requested != stage || stage.is_empty(), "请求关卡与当前追猎不匹配")?;
     let mut player = state.get(&["rlv2", "current", "player"]).or_internal("缺少玩家状态")?;
@@ -172,7 +168,7 @@ pub(in crate::rlv2) fn start_hunt(
     {
         return Err(RuleError::bad_request("追猎尚未就绪或已经启动"));
     }
-    let zone = hunt["zone"].as_i64().unwrap_or_default();
+    let zone = hunt["zone"].i64_or_zero();
     let node_id = hunt["node"]
         .as_str().and_then(|id| id.parse::<i64>().ok()).or_internal("追猎节点状态无效")?;
     let id = id_override.map(str::to_owned).unwrap_or_else(|| {
@@ -216,7 +212,7 @@ pub(in crate::rlv2) fn finish_hunt(
     player: &mut Value,
     victory: bool,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     let hunt =
         crate::ext::ext_get(state, HUNT).or_internal("追猎上下文缺失")?;
@@ -250,7 +246,7 @@ pub(in crate::rlv2) fn finish_hunt(
     Ok(pushes)
 }
 
-pub(in crate::rlv2) fn take_hunt_clear(state: &mut PlayerState, zone: i64) -> Result<bool, RuleError> {
+pub(in crate::rlv2) fn take_hunt_clear(state: &mut PlayerState, zone: i64) -> RuleResult<bool> {
     if crate::ext::ext_get_i64(state, HUNT_CLEARED) != Some(zone) {
         return Ok(false);
     }
@@ -296,7 +292,7 @@ fn weather_roll(
     state: &mut PlayerState,
     current: &Value,
     from_hunt: bool,
-) -> Result<PractopiaRoll<'static>, RuleError> {
+) -> RuleResult<PractopiaRoll<'static>> {
     for (id, effect) in [
         (
             "rogue_6_next_weather_1",
@@ -323,11 +319,7 @@ fn weather_roll(
     Ok(PractopiaRoll::Natural)
 }
 
-pub(in crate::rlv2) fn discover_domain(
-    state: &mut PlayerState,
-    section: &str,
-    id: &str,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn discover_domain(state: &mut PlayerState, section: &str, id: &str) -> RuleResult {
     if id.is_empty() {
         return Ok(());
     }
@@ -356,7 +348,7 @@ pub(in crate::rlv2) fn enter_floor(
     recalled: bool,
     from_hunt: bool,
     pushes: &mut Vec<Value>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(current);
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
@@ -468,7 +460,7 @@ pub(in crate::rlv2) fn enter_floor(
     let projected: Map<String, Value> = nodes
         .iter()
         .map(|(id, node)| {
-            let kind = node.get("type").and_then(Value::as_i64);
+            let kind = node.field_i64("type");
             let content = match kind {
                 Some(8 | 4096 | 2_097_152 | 33_554_432) if floor > 1 => json!({"shop":{"goods":[]}}),
                 Some(134_217_728) if node.get("stage").is_some() => {
@@ -491,7 +483,7 @@ pub(in crate::rlv2) fn enter_floor(
         if let Some(nodes) = current["map"]["zones"][&key]["nodes"].as_object() {
             let story = nodes
                 .iter()
-                .find(|(_, node)| node.get("type").and_then(Value::as_i64) == Some(32_768));
+                .find(|(_, node)| node.field_i64("type") == Some(32_768));
             if let Some((id, _)) = story {
                 let scene = FateScene::TuningRitual;
                 crate::ext::ext_set(
@@ -506,13 +498,13 @@ pub(in crate::rlv2) fn enter_floor(
     Ok(cursor)
 }
 
-pub(in crate::rlv2) fn take_recall(state: &mut PlayerState, current: &mut Value) -> Result<bool, RuleError> {
+pub(in crate::rlv2) fn take_recall(state: &mut PlayerState, current: &mut Value) -> RuleResult<bool> {
     let slot = current
         .pointer("/inventory/relic")
         .and_then(Value::as_object)
         .and_then(|relics| {
             relics.iter().find(|(_, relic)| {
-                relic.get("id").and_then(Value::as_str) == Some("rogue_6_relic_artifact_5")
+                relic.field_str("id") == Some("rogue_6_relic_artifact_5")
             })
         })
         .map(|(slot, _)| slot.clone());
@@ -532,7 +524,7 @@ fn invalidate_floor(
     current: &Value,
     generated: &Value,
     key: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let grid_key = current["map"]["zones"][key]["id"].as_str().or_internal("追忆区域缺少 ID")?;
     if generated["zones"][key]["id"].as_str() != Some(grid_key) {
         state.remove_value_with_delta(&["rlv2", "current", "module", "gridZone", "zones", grid_key])?;
@@ -555,7 +547,7 @@ fn invalidate_floor(
                         state.remove_value_with_delta(&[&base[..], &[name]].concat())?;
                     }
                 }
-                if new.get("type").and_then(Value::as_i64) != Some(134_217_728) {
+                if new.field_i64("type") != Some(134_217_728) {
                     state.remove_value_with_delta(&[&grid[..], &["content", "savage"]].concat())?;
                 }
                 if !matches!(
@@ -593,7 +585,7 @@ pub(in crate::rlv2) fn attach(node: &mut Value, id: &str) {
     }
 }
 
-fn fate(state: &mut PlayerState) -> Result<Option<FifthFloorFate>, RuleError> {
+fn fate(state: &mut PlayerState) -> RuleResult<Option<FifthFloorFate>> {
     crate::ext::ext_read(state, effects::FATE_PRIVATE_PATH)
 }
 
@@ -601,7 +593,7 @@ pub(in crate::rlv2) fn fifth_floor_scene(
     state: &mut PlayerState,
     zone: i64,
     node: &str,
-) -> Result<Option<&'static str>, RuleError> {
+) -> RuleResult<Option<&'static str>> {
     if zone != 1004 {
         return Ok(None);
     }
@@ -612,7 +604,7 @@ pub(in crate::rlv2) fn mark_fate(
     state: &mut PlayerState,
     current: &mut Value,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(fate) = fate(state)? else {
         return Ok(false);
     };
@@ -657,7 +649,7 @@ pub(in crate::rlv2) fn weather_move<'a>(
     player: &mut Value,
     weather: &mut Weather,
     route: impl IntoIterator<Item = &'a str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let ignores = relics(current)
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .any(|buff| buff.key == "ban_buff"
@@ -676,7 +668,7 @@ pub(in crate::rlv2) fn clear_weather(
     zone: i64,
     node: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(Vec::new());
     };

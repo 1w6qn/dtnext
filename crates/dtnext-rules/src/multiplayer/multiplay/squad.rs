@@ -1,11 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{catalog, field, stage_unlocked, Action, FAMILY, ID};
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 const SQUAD_COUNT: usize = 6;
@@ -37,27 +33,21 @@ fn empty_squads() -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn edit(
-    state: &mut PlayerState,
-    action: Action,
-    args: &Value,
-) -> Result<Value, RuleError> {
+pub(super) fn edit(state: &mut PlayerState, action: Action, args: &Value) -> RuleResult<Value> {
     let group = field(args, "stageGroupId")?;
     if !catalog().stages.iter().any(|stage| stage.group_id == group) {
         return Err(RuleError::bad_request("未知多维合作测试区域"));
     }
     let path = ["activity", FAMILY, ID, "troop", group];
     let mut troop = state.get(&path).unwrap_or_default();
-    let mut squads = troop
-        .get("squads")
-        .and_then(Value::as_array)
+    let mut squads = troop.field_array("squads")
         .filter(|squads| squads.len() <= SQUAD_COUNT)
         .cloned()
         .unwrap_or_default();
     let defaults = empty_squads();
     squads.extend_from_slice(&defaults[squads.len()..]);
     if action == Action::CopySquad {
-        if troop["init"].as_i64().unwrap_or(0) != 0 {
+        if troop["init"].i64_or_zero() != 0 {
             return Ok(json!({}));
         }
         if let Some(Value::Object(base)) = state.get(&["troop", "squads"]) {
@@ -130,7 +120,7 @@ fn normalized_slots(
     state: &mut PlayerState,
     slots: &[Option<squad::SquadSlot>],
     strict: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut seen = BTreeSet::new();
     let mut result = Vec::with_capacity(slots.len());
     for slot in slots {
@@ -139,11 +129,7 @@ fn normalized_slots(
             continue;
         };
         if !seen.insert(slot.char_inst_id) || item(state, slot).is_none() {
-            if strict {
-                return Err(RuleError::bad_request(
-                    "多维合作编队包含无效、重复或未拥有的干员",
-                ));
-            }
+            RuleError::reject_if(strict, "多维合作编队包含无效、重复或未拥有的干员")?;
             result.push(Value::Null);
             continue;
         }
@@ -178,9 +164,7 @@ fn item(state: &mut PlayerState, slot: &squad::SquadSlot) -> Option<SquadItem> {
     }
     let mut specialize = 0;
     if skill_index >= 0 {
-        if let Some(skills) = build
-            .get("skills")
-            .and_then(Value::as_array)
+        if let Some(skills) = build.field_array("skills")
             .filter(|skills| !skills.is_empty())
         {
             let skill = skills.get(skill_index as usize)?;
@@ -224,10 +208,7 @@ pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
         let saved = state
             .get(&["activity", FAMILY, ID, "troop", group, "squads"])
             .unwrap_or_default();
-        let entries = saved
-            .as_array()
-            .into_iter()
-            .flatten()
+        let entries = saved.array_items()
             .take(SQUAD_COUNT)
             .map(|entry| {
                 let slots = squad::parse_slots(&entry["slots"]).ok()?;
@@ -237,7 +218,7 @@ pub(super) fn admission(state: &mut PlayerState, uid: &str) -> Value {
                     .filter_map(|slot| item(state, slot))
                     .collect();
                 (!squad.is_empty()).then(|| Squad {
-                    name: entry["name"].as_str().unwrap_or_default().to_owned(),
+                    name: entry["name"].str_or_empty().to_owned(),
                     squad,
                 })
             })

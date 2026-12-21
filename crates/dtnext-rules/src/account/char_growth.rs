@@ -1,5 +1,5 @@
 // 客户端要求业务拒绝也返回 2xx 和空增量。
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{
     official_skills, char_i64, char_id_of, char_object, cost_items, costs_affordable, pay_costs,
@@ -7,13 +7,9 @@ use dtnext_rules_core::character::{
 };
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::special_operator::is_special_operator;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use crate::progression::account::{record_char_growth, CharGrowth};
 use crate::char_ops::merge_costs;
 use crate::equip::catalog::{char_equips, EquipInfo};
-use crate::RuleError;
 
 pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
 
@@ -54,8 +50,8 @@ pub fn with_building_growth(
     package: Option<&Package>,
     char_inst_id: i64,
     now: i64,
-    grow: impl FnOnce(&mut PlayerState) -> Result<GrowthOutcome, RuleError>,
-) -> Result<GrowthOutcome, RuleError> {
+    grow: impl FnOnce(&mut PlayerState) -> RuleResult<GrowthOutcome>,
+) -> RuleResult<GrowthOutcome> {
     let (Some(package), Some(clock)) = (package, crate::accrue::building_clock(state)) else {
         return grow(state);
     };
@@ -145,7 +141,7 @@ fn exp_item_gain(package: &Package, item_id: &str) -> Option<i64> {
 
 fn item_type_name(package: &Package, item_id: &str) -> Option<String> {
     let record = package.record(ITEM_TABLE, ITEMS_CONTAINER, item_id)?;
-    let value = record.i64("ItemType").unwrap_or(0);
+    let value = record.i64_or_zero("ItemType");
     package.enum_name(ITEM_TYPE_ENUM, value).map(str::to_string)
 }
 
@@ -158,9 +154,7 @@ fn voucher_matches(package: &Package, item_id: &str, family: &str, rarity: i64) 
     };
     rest.chars()
         .last()
-        .and_then(|ch| ch.to_digit(10))
-        .map(|digit| digit as i64 - 1 == rarity)
-        .unwrap_or(false)
+        .and_then(|ch| ch.to_digit(10)).is_some_and(|digit| digit as i64 - 1 == rarity)
 }
 
 pub(crate) fn reconcile_skills(
@@ -168,15 +162,13 @@ pub(crate) fn reconcile_skills(
     package: &Package,
     char_inst_id: i64,
     char_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(false);
     };
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
     let official = official_skills(package, char_id);
-    let existing: Vec<Map<String, Value>> = char
-        .get("skills")
-        .and_then(Value::as_array)
+    let existing: Vec<Map<String, Value>> = char.field_array("skills")
         .map(|list| {
             list.iter()
                 .filter_map(|entry| entry.as_object().cloned())
@@ -187,12 +179,10 @@ pub(crate) fn reconcile_skills(
     let mut kept: Vec<Map<String, Value>> = existing
         .iter()
         .filter(|entry| {
-            let id = entry.get("skillId").and_then(Value::as_str).unwrap_or("");
-            let specialized = entry
-                .get("specializeLevel")
-                .and_then(Value::as_i64)
+            let id = entry.field_str("skillId").unwrap_or("");
+            let specialized = entry.field_i64("specializeLevel")
                 .unwrap_or(0);
-            let training = entry.get("state").and_then(Value::as_i64).unwrap_or(0);
+            let training = entry.field_i64("state").unwrap_or(0);
             official_ids.contains(&id) || specialized > 0 || training == 1
         })
         .cloned()
@@ -201,7 +191,7 @@ pub(crate) fn reconcile_skills(
     for (skill_id, phase) in &official {
         let mut entry = kept
             .iter()
-            .position(|item| item.get("skillId").and_then(Value::as_str) == Some(skill_id))
+            .position(|item| item.field_str("skillId") == Some(skill_id))
             .map(|index| kept.remove(index))
             .unwrap_or_else(|| {
                 json!({
@@ -216,7 +206,7 @@ pub(crate) fn reconcile_skills(
                 .unwrap_or_default()
             });
         let expected = if *phase <= evolve { 1 } else { 0 };
-        if entry.get("unlock").and_then(Value::as_i64) != Some(expected) {
+        if entry.field_i64("unlock") != Some(expected) {
             entry.insert("unlock".to_string(), json!(expected));
         }
         ordered.push(entry);
@@ -242,14 +232,12 @@ pub(crate) fn reconcile_skills(
     }
     let first_unlocked = ordered
         .iter()
-        .position(|item| item.get("unlock").and_then(Value::as_i64) == Some(1))
+        .position(|item| item.field_i64("unlock") == Some(1))
         .unwrap_or(0) as i64;
     let valid_default = current_default.is_some_and(|value| {
         value >= 0
             && (value as usize) < ordered.len()
-            && ordered[value as usize]
-                .get("unlock")
-                .and_then(Value::as_i64)
+            && ordered[value as usize].field_i64("unlock")
                 == Some(1)
     });
     if !valid_default {
@@ -320,7 +308,7 @@ pub(crate) fn reconcile_amiya_caster_profile(
                 }) && is_clear(equips.get(*id).and_then(|entry| entry.get("locked")))
             })
             .unwrap_or(basic);
-        if profile.get("currentEquip").and_then(Value::as_str) != Some(selected) {
+        if profile.field_str("currentEquip") != Some(selected) {
             profile.insert("currentEquip".to_owned(), json!(selected));
             changed = true;
         }
@@ -338,13 +326,13 @@ pub(crate) fn reconcile_equips(
     char_inst_id: i64,
     char_id: &str,
     infos: &[EquipInfo<'_>],
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(false);
     };
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
     if char_id == AMIYA_CASTER {
-        if let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() {
+        if let Some(mut templates) = char.field_object("tmpl").cloned() {
             if let Some(base) = templates.get_mut(AMIYA_CASTER) {
                 let Some(profile) = base.as_object_mut() else {
                     return Ok(false);
@@ -378,9 +366,7 @@ pub(crate) fn reconcile_equips(
     if infos.is_empty() {
         return Ok(false);
     }
-    let mut equip: Map<String, Value> = char
-        .get("equip")
-        .and_then(Value::as_object)
+    let mut equip: Map<String, Value> = char.field_object("equip")
         .cloned()
         .unwrap_or_default();
     let mut changed = false;
@@ -392,11 +378,11 @@ pub(crate) fn reconcile_equips(
             *entry = json!({ "hide": 1, "locked": 1, "level": 1 });
         }
         let target_hide = if evolve >= info.show_phase.max(0) { 0 } else { 1 };
-        if entry.get("hide").and_then(Value::as_i64) != Some(target_hide) {
+        if entry.field_i64("hide") != Some(target_hide) {
             entry["hide"] = json!(target_hide);
             changed = true;
         }
-        let locked = entry.get("locked").and_then(Value::as_i64).unwrap_or(1);
+        let locked = entry.field_i64("locked").unwrap_or(1);
         if locked != 0 && evolve >= info.show_phase.max(0) && info.free_unlock() {
             entry["locked"] = json!(0);
             changed = true;
@@ -408,12 +394,10 @@ pub(crate) fn reconcile_equips(
     if evolve >= 2 {
         let unlocked = equip
             .iter()
-            .find(|(_, value)| value.get("locked").and_then(Value::as_i64) == Some(0))
+            .find(|(_, value)| value.field_i64("locked") == Some(0))
             .map(|(uid, _)| uid.clone());
         if let Some(uid) = unlocked {
-            let current = char
-                .get("currentEquip")
-                .and_then(Value::as_str)
+            let current = char.field_str("currentEquip")
                 .map(str::to_string);
             let current_ok = current.as_deref().is_some_and(|value| {
                 equip
@@ -467,10 +451,8 @@ pub fn upgrade_char(
     now: i64,
     char_inst_id: i64,
     exp_mats: &[(String, i64)],
-) -> Result<GrowthOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取升级曲线"));
-    };
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法读取升级曲线")?;
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
@@ -557,7 +539,7 @@ pub fn upgrade_char(
             return Ok(GrowthOutcome::empty(char_inst_id));
         }
     }
-    let have_gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
+    let have_gold = state.get_i64_or_zero(&["status", "gold"]);
     if gold > 0 && have_gold < gold {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
@@ -587,10 +569,8 @@ pub fn evolve_char(
     now: i64,
     char_inst_id: i64,
     dest_evolve_phase: i64,
-) -> Result<GrowthOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取精英化配置"));
-    };
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法读取精英化配置")?;
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
@@ -713,10 +693,8 @@ pub fn evolve_char_use_item(
     item_id: &str,
     item_inst_id: &str,
     now: i64,
-) -> Result<GrowthOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验证书"));
-    };
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验证书")?;
     let Some((char, char_id, inst_id)) = prepare_voucher(
         state,
         package,
@@ -755,10 +733,8 @@ pub fn upgrade_char_level_max_use_item(
     item_id: &str,
     item_inst_id: &str,
     now: i64,
-) -> Result<GrowthOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验证书"));
-    };
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验证书")?;
     let Some((char, char_id, inst_id)) = prepare_voucher(
         state,
         package,
@@ -796,10 +772,8 @@ pub fn upgrade_specialized_skill_use_item(
     item_id: &str,
     item_inst_id: &str,
     now: i64,
-) -> Result<GrowthOutcome, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法校验证书"));
-    };
+) -> RuleResult<GrowthOutcome> {
+    let package = package.or_internal("内容包缺失，无法校验证书")?;
     let Some((char, _char_id, inst_id)) = prepare_voucher(
         state,
         package,
@@ -814,9 +788,7 @@ pub fn upgrade_specialized_skill_use_item(
     let Some((_, template, profile)) = dtnext_rules_core::character::active_profile(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    let mut skills = profile
-        .get("skills")
-        .and_then(Value::as_array)
+    let mut skills = profile.field_array("skills")
         .cloned()
         .unwrap_or_default();
     if skill_index < 0 || skill_index as usize >= skills.len() {
@@ -825,17 +797,15 @@ pub fn upgrade_specialized_skill_use_item(
     let Some(skill) = skills[skill_index as usize].as_object_mut() else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
-    if skill.get("unlock").and_then(Value::as_i64).unwrap_or(0) != 1 {
+    if skill.field_i64("unlock").unwrap_or(0) != 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    if skill.get("state").and_then(Value::as_i64).unwrap_or(0) != 0
-        || skill.get("completeUpgradeTime").and_then(Value::as_i64).unwrap_or(-1) > 0
+    if skill.field_i64("state").unwrap_or(0) != 0
+        || skill.field_i64("completeUpgradeTime").unwrap_or(-1) > 0
     {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    if skill
-        .get("specializeLevel")
-        .and_then(Value::as_i64)
+    if skill.field_i64("specializeLevel")
         .unwrap_or(0)
         >= 3
     {

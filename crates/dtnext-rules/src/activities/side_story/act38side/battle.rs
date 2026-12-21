@@ -1,11 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use dtnext_rules_core::stage::StandardBattleStage;
-use crate::{RewardBundle, RuleError};
 
 const STAGE_PREFIX: &str = "act38side_";
 pub(super) const TRUST_BONUS: [&str; 4] = [
@@ -48,11 +45,7 @@ pub(crate) fn player_stage_open(
     )
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_open_entries(
         state,
         package,

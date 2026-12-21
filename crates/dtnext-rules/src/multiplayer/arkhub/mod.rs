@@ -1,14 +1,10 @@
 use std::{collections::BTreeMap, num::NonZeroU32};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state;
 use dtnext_rules_core::tables::{
     MEDAL_CONTAINER, MEDAL_TABLE, ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT,
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
-use crate::{RuleError, RuleOptionExt};
 
 mod dex;
 mod invitation;
@@ -46,7 +42,7 @@ struct PrivateRoomPolicy {
     create_cooldown_seconds: NonZeroU32,
 }
 
-fn private_room_cooldown_seconds(package: &Package) -> Result<i64, RuleError> {
+fn private_room_cooldown_seconds(package: &Package) -> RuleResult<i64> {
     const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/arkhub-private-room.json");
     let policies = package.cached_projection(|| {
         let raw = package.rule_data("arkhub-private-room").unwrap_or(AUDITED);
@@ -58,7 +54,7 @@ fn private_room_cooldown_seconds(package: &Package) -> Result<i64, RuleError> {
     Ok(i64::from(policy.create_cooldown_seconds.get()))
 }
 
-fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState) -> RuleResult {
     let coin = state
         .get_i64(COIN)
         .or_else(|| state.get_i64(SHOP_COIN))
@@ -101,7 +97,7 @@ pub fn execute(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if matches!(action, "enterHall" | "profile" | "syncInfo" | "reservePrivateRoom") {
         check_entry(state, package, now, action == "syncInfo")?;
     }
@@ -213,7 +209,7 @@ pub fn execute(
         }
         "recordExchangeRequest" => {
             let path = private("creatureExchanged");
-            let count = state.get_i64(&path).unwrap_or_default();
+            let count = state.get_i64_or_zero(&path);
             state.set_i64(&path, count.saturating_add(1))?;
             json!({})
         }
@@ -224,7 +220,7 @@ pub fn execute(
                 .filter(|status| (1..=2).contains(status))
                 .ok_or_else(invalid)?;
             let path = ["dnExt", "arkhub", "guideFlags", flag];
-            if state.get_i64(&path).unwrap_or_default() < status {
+            if state.get_i64_or_zero(&path) < status {
                 write(state, &path, json!(status))?;
             }
             json!({})
@@ -250,13 +246,12 @@ pub fn execute(
         "pixelSettings" => {
             let mut display = pixel_display(state);
             let used = state
-                .get_i64(&[
+                .get_i64_or_zero(&[
                     "dnExt",
                     "arkhub",
                     "pixelPublishPeriod",
                     pixel_publish_period(now),
-                ])
-                .unwrap_or_default();
+                ]);
             display["remainingPublishCount"] =
                 json!(PIXEL_PUBLISH_LIMIT.saturating_sub(used.max(0) as u64));
             display
@@ -285,15 +280,15 @@ fn check_entry(
     package: Option<&Package>,
     now: i64,
     reward_period: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(stage_state(state, "main_01-10") < 3, "奇象巡展需要通关主线 1-10")?;
     let entries = package
         .and_then(|package| package.root_record(TABLE, ROOT))
         .and_then(|root| root.list("BasicInfo")).or_internal("奇象巡展活动日历未加载")?;
     let event = entries.find_by_str("Key", ACTIVITY_ID)
         .and_then(|entry| entry.table("Value")).or_bad_request("奇象巡展未开放")?;
-    let start = event.i64("StartTime").unwrap_or_default();
-    let end = event.i64("EndTime").unwrap_or_default();
+    let start = event.i64_or_zero("StartTime");
+    let end = event.i64_or_zero("EndTime");
     let deadline = if reward_period {
         event.i64("RewardEndTime").unwrap_or(end).max(end)
     } else {
@@ -314,12 +309,7 @@ fn scene_spawn(package: &Package, map: i64) -> Option<[f32; 3]> {
     Some(["X", "Y", "Z"].map(|axis| position.f32(axis).unwrap_or_default()))
 }
 
-fn pixel_state(
-    state: &mut PlayerState,
-    now: i64,
-    action: &str,
-    args: &Value,
-) -> Result<Value, RuleError> {
+fn pixel_state(state: &mut PlayerState, now: i64, action: &str, args: &Value) -> RuleResult<Value> {
     let id = args["id"].as_u64().ok_or_else(invalid)?.to_string();
     let album = ["dnExt", "arkhub", "album", id.as_str()];
     let collection = ["dnExt", "arkhub", "pixelCollection", id.as_str()];
@@ -354,14 +344,14 @@ fn pixel_state(
                 }
             }
             if image["published"].as_bool() != Some(true) {
-                let count = state.get_i64(&private("pixelPublished")).unwrap_or(0);
+                let count = state.get_i64_or_zero(&private("pixelPublished"));
                 let path = [
                     "dnExt",
                     "arkhub",
                     "pixelPublishPeriod",
                     pixel_publish_period(now),
                 ];
-                let used = state.get_i64(&path).unwrap_or(0);
+                let used = state.get_i64_or_zero(&path);
                 RuleError::reject_if(used >= PIXEL_PUBLISH_LIMIT as i64, "画像发布次数已用完")?;
                 image["published"] = json!(true);
                 image["reviewStatus"] = json!(1);
@@ -375,13 +365,12 @@ fn pixel_state(
                 write(state, &path, json!(used + 1))?;
             }
             let used = state
-                .get_i64(&[
+                .get_i64_or_zero(&[
                     "dnExt",
                     "arkhub",
                     "pixelPublishPeriod",
                     pixel_publish_period(now),
-                ])
-                .unwrap_or(0);
+                ]);
             image["remainingPublishCount"] =
                 json!((PIXEL_PUBLISH_LIMIT as i64).saturating_sub(used));
             Ok(image)
@@ -410,7 +399,7 @@ fn pixel_state(
                 write(state, &collection, item)?;
                 let seen = ["dnExt", "arkhub", "collectedOnce", id.as_str()];
                 if state.get(&seen).is_none() {
-                    let total = state.get_i64(&private("pixelCollected")).unwrap_or(0);
+                    let total = state.get_i64_or_zero(&private("pixelCollected"));
                     write(state, &seen, json!(true))?;
                     write(
                         state,
@@ -437,7 +426,7 @@ fn pixel_state(
             if state.get(&seen).is_none() {
                 write(state, &seen, json!(true))?;
                 let path = ["dnExt", "arkhub", "album", id.as_str(), "collectedCount"];
-                let count = state.get_i64(&path).unwrap_or_default().saturating_add(1);
+                let count = state.get_i64_or_zero(&path).saturating_add(1);
                 state.set_i64(&path, count)?;
             }
             Ok(state.get(&album).unwrap_or_default())
@@ -480,9 +469,7 @@ pub fn pixel_public(row: &Value) -> bool {
 }
 
 /// 更新作者存档中的画像与审核结果；分片须与二进制记录原子提交。
-pub fn review_pixel_art(
-    state: &mut PlayerState, uid: &str, id: u64, status: u64,
-) -> Result<Value, RuleError> {
+pub fn review_pixel_art(state: &mut PlayerState, uid: &str, id: u64, status: u64) -> RuleResult<Value> {
     if !matches!(status, 2 | 3) {
         return Err(invalid());
     }
@@ -500,7 +487,7 @@ pub fn review_pixel_art(
     Ok(row)
 }
 
-fn clear_pixel_selection(state: &mut PlayerState, action: &str, id: &str) -> Result<(), RuleError> {
+fn clear_pixel_selection(state: &mut PlayerState, action: &str, id: &str) -> RuleResult {
     let path = private(action);
     let selected = state.get(&path).and_then(|row| row["id"].as_u64());
     if selected.is_some_and(|selected| selected.to_string() == id) {
@@ -534,7 +521,7 @@ fn pixel_display(state: &mut PlayerState) -> Value {
     })
 }
 
-fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(list) = package
         .root_record(TABLE, ROOT)
         .and_then(|root| root.list("MissionData"))
@@ -542,10 +529,7 @@ fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> Resu
         return Ok(());
     };
     let mut aggregate = Vec::new();
-    for index in 0..list.len() {
-        let Some(mission) = list.table(index) else {
-            continue;
-        };
+    for mission in list.records() {
         if mission.str("MissionGroup") != Some(ACTIVITY_ID) {
             continue;
         }
@@ -605,16 +589,14 @@ fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> Resu
             _ => true,
         };
         let value = if in_window {
-            state.get_i64(&private(counter)).unwrap_or(0)
+            state.get_i64_or_zero(&private(counter))
         } else {
             0
         };
         update_mission(state, id, value, target)?;
     }
     for (id, required) in aggregate {
-        let value = state
-            .get_i64(&["dnExt", "arkhub", "guideFlags", required])
-            .unwrap_or_default();
+        let value = state.get_i64_or_zero(&["dnExt", "arkhub", "guideFlags", required]);
         update_mission(state, id, i64::from(value > 0), 1)?;
     }
     Ok(())
@@ -628,7 +610,7 @@ fn local_timestamp(value: &str) -> Option<i64> {
     Some(days * 86_400 + (hour? - 8) * 3600 + minute? * 60 + second?)
 }
 
-fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let counters = [
         ("medal_activity_1arkhub_01", "pixelCollected", None),
         ("medal_activity_1arkhub_02", "creatureCollected", None),
@@ -664,11 +646,11 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result
                 .str(3)
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(1);
-            state.get_i64(&private(counter)).unwrap_or(0) >= required
+            state.get_i64_or_zero(&private(counter)) >= required
         });
-        let prior = entry["val"][0][0].as_i64().unwrap_or(0);
+        let prior = entry["val"][0][0].i64_or_zero();
         let mut current = if eligible {
-            state.get_i64(&private(counter)).unwrap_or(0)
+            state.get_i64_or_zero(&private(counter))
         } else {
             0
         };
@@ -688,19 +670,14 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result
     Ok(())
 }
 
-fn update_mission(
-    state: &mut PlayerState,
-    id: &str,
-    value: i64,
-    target: i64,
-) -> Result<(), RuleError> {
+fn update_mission(state: &mut PlayerState, id: &str, value: i64, target: i64) -> RuleResult {
     let path = [MISSIONS[0], MISSIONS[1], MISSIONS[2], id];
     let mut mission = state.get(&path).unwrap_or_else(|| json!({}));
-    let status = mission["state"].as_i64().unwrap_or(0);
+    let status = mission["state"].i64_or_zero();
     if status == dtnext_rules_core::mission::MISSION_STATE_CLAIMED {
         return Ok(());
     }
-    let prior = mission["progress"][0]["value"].as_i64().unwrap_or(0);
+    let prior = mission["progress"][0]["value"].i64_or_zero();
     let value = value.max(prior).clamp(0, target);
     mission["state"] = json!(dtnext_rules_core::mission::MISSION_STATE_ACTIVE);
     mission["progress"] = json!([{"value": value, "target": target}]);
@@ -715,11 +692,11 @@ fn private(key: &str) -> [&str; 3] {
     [PRIVATE[0], PRIVATE[1], key]
 }
 
-fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, RuleError> {
+fn text<'a>(args: &'a Value, key: &str) -> RuleResult<&'a str> {
     args[key].as_str().ok_or_else(invalid)
 }
 
-fn write(state: &mut PlayerState, path: &[&str], value: Value) -> Result<(), RuleError> {
+fn write(state: &mut PlayerState, path: &[&str], value: Value) -> RuleResult {
     state.set_value(path, value).map(|_| ()).map_err(internal)
 }
 

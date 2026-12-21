@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{bail, ensure, Context as _, Result};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::base_layout::{self, parse_cell, Board, Building};
 use super::{add_unique, list, Action, BagSlot, Context, INIT_GAP, NORM_GAP};
 
@@ -33,14 +31,11 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> R
 }
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
+    value.array_items()
 }
 
 fn entries(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    value
-        .as_object()
-        .into_iter()
-        .flatten()
+    value.object_entries()
         .map(|(key, value)| (key.as_str(), value))
 }
 
@@ -92,7 +87,7 @@ fn change(items: &mut Value, id: &str, delta: i64) -> Result<()> {
 fn coin_id<'a>(data: &'a Value, coin_type: &Value) -> Result<&'a str> {
     entries(&data["shopCoinTypeData"])
         .find(|(key, value)| {
-            *key == coin_type.as_str().unwrap_or("")
+            *key == coin_type.str_or_empty()
                 || value["coinTye"].as_i64() == coin_type.as_i64() && coin_type.is_number()
         })
         .and_then(|(_, value)| value["itemId"].as_str())
@@ -108,12 +103,10 @@ fn passed(save: &Value, node: &str) -> bool {
 }
 
 fn good_available(ctx: &Context<'_>, id: &str) -> bool {
-    let description = ctx.data["baseShopGoodExtraData"][id]["unlockDesc"]
-        .as_str()
-        .unwrap_or_default();
+    let description = ctx.data["baseShopGoodExtraData"][id]["unlockDesc"].str_or_empty();
     if let Some(code) = description.strip_prefix("通关") {
         return entries(&ctx.data["mainMapData"]["nodes"]).any(|(id, node)| {
-            ctx.data["stageData"][node["stageId"].as_str().unwrap_or_default()]["code"].as_str()
+            ctx.data["stageData"][node["stageId"].str_or_empty()]["code"].as_str()
                 == Some(code)
                 && passed(&ctx.save, id)
         });
@@ -631,9 +624,7 @@ pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<Vec<[i64; 2]>> {
         if let Some((id, _)) = entries(&ctx.data["electricTransferData"]).find(|(_, row)| {
             number(&row["calType"]) == 1
                 && decimal(
-                    &row["powerOutput"][ctx.data["gameConst"]["basementGoldItemId"]
-                        .as_str()
-                        .unwrap_or_default()],
+                    &row["powerOutput"][ctx.data["gameConst"]["basementGoldItemId"].str_or_empty()],
                 ) <= 0.100_001
         }) {
             let has_core =

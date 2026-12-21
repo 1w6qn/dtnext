@@ -1,13 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{merge_item, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::merge_item;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards;
-use crate::{ConfigBlobs, GrantedItem, RuleError};
+use crate::ConfigBlobs;
 
 mod v1;
 pub use v1::*;
@@ -23,11 +19,7 @@ pub use v2::*;
 pub mod shop;
 
 /// 切换目录时释放无法结算的凭证。V1 的私有凭证还会随登录会话及战斗有效期失效。
-fn discard_obsolete_pending(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-) -> Result<(), RuleError> {
+fn discard_obsolete_pending(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
     if ext_get(state, &["crisis", "v1Pending"])
         .is_some_and(|p| !v1::pending_current(state, tables, now, p))
     {
@@ -224,7 +216,7 @@ fn read_crisis(state: &mut PlayerState) -> Value {
     ensure_crisis_root(state.get(&["crisis"]).unwrap_or_else(|| json!({})))
 }
 
-fn store_crisis(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
+fn store_crisis(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
     Ok(state.set_value(&["crisis"], root)?)
 }
 

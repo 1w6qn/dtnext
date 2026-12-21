@@ -1,6 +1,5 @@
-use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
-
+use crate::prelude::*;
+use dtnext_data::List;
 use super::stage_cleared;
 use super::tables::{detail_list, first_detail};
 use super::wallet::{ActivityMirror, ActivityWallet, WalletInit};
@@ -8,7 +7,6 @@ use super::window::ActivityPeriod;
 use crate::reward::RewardBundle;
 use crate::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE};
-use crate::{RuleError, RuleOptionExt};
 
 pub mod legacy;
 
@@ -100,7 +98,7 @@ pub fn prepare_shop<'a>(
     package: &Package,
     shop: &'a str,
     now: i64,
-) -> Result<ShopAccess<'a>, RuleError> {
+) -> RuleResult<ShopAccess<'a>> {
     let Some(id) = shop.strip_prefix("shop_") else {
         return Ok(ShopAccess::Unrelated);
     };
@@ -128,7 +126,7 @@ pub fn grant_currency(
     state: &mut PlayerState,
     package: Option<&Package>,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if let Some(wallet) = package.and_then(|pkg| wallet_for_token(pkg, &reward.id)) {
         wallet.credit(state, reward.count)?;
         return Ok(true);

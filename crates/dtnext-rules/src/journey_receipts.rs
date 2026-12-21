@@ -1,7 +1,5 @@
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use crate::ext::{ext_get, ext_write};
 
 pub(crate) const RECEIPTS: &[&str] = &["playerJourney", "receipts"];
@@ -56,10 +54,7 @@ impl Receipt {
 }
 
 pub(crate) fn receipts(value: &Value) -> Vec<Receipt> {
-    let mut rows = value
-        .as_array()
-        .into_iter()
-        .flatten()
+    let mut rows = value.array_items()
         .rev()
         .take(CAP)
         .filter_map(|row| Receipt::deserialize(row).ok())
@@ -71,7 +66,7 @@ pub(crate) fn receipts(value: &Value) -> Vec<Receipt> {
 }
 
 // 回执禁止写入随机种子、UID、原始请求或完整增量。
-pub fn record(state: &mut PlayerState, mut row: Receipt) -> Result<(), crate::RuleError> {
+pub fn record(state: &mut PlayerState, mut row: Receipt) -> RuleResult {
     let mut rows = ext_get(state, RECEIPTS)
         .as_ref()
         .map(receipts)

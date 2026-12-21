@@ -1,10 +1,7 @@
 //! 加工站 buff 只供显示，条件技能在合成时求值。客户端以 raw AP 比较成本门槛，投影时每点换算为 360000。
 //! 官服存档的 rate 为倍率，activeBonus 只提供配置。PC 未使用 fFix，保留其中性形状。
 use crate::building_timeline::ActivationFlag;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key};
 use crate::workshop_synth::{
     crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
@@ -12,7 +9,7 @@ use crate::workshop_synth::{
     load_workshop_bonus, load_workshop_formulas, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
     WorkshopProbContext,
 };
-use crate::{ActiveBuff, RuleError};
+use crate::ActiveBuff;
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 pub const FORMULA_WIRE: ActivationFlag = ActivationFlag(&["building", "workshopFormulaWireSince"]);
@@ -359,10 +356,7 @@ fn active_bonus_projection(
     Value::Object(projected)
 }
 
-pub fn apply_workshop_projection(
-    state: &mut PlayerState,
-    package: &Package,
-) -> Result<usize, RuleError> {
+pub fn apply_workshop_projection(state: &mut PlayerState, package: &Package) -> RuleResult<usize> {
     let slot_keys = state
         .object_keys(&["building", "rooms", WORKSHOP_ROOM])
         .unwrap_or_default();
@@ -388,8 +382,7 @@ pub fn apply_workshop_projection(
                             .get_i64(&["troop", "chars", key.as_str(), "level"])
                             .unwrap_or(1);
                         let phase = state
-                            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-                            .unwrap_or(0);
+                            .get_i64_or_zero(&["troop", "chars", key.as_str(), "evolvePhase"]);
                         let working = crate::mood::read_building_ap(state, &key).unwrap_or(0.0) > 0.0;
                         let active_bonus = if charge_projection && (!decode_bonus || working) {
                             active_bonus_projection(

@@ -1,10 +1,6 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool::RAP_ACTIVITY, window::ActivityPeriod};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
 use super::{activity_row_type, ROOT_CLASS, TABLE};
-use crate::RuleError;
 
 const KIND: &str = "AVG_ONLY";
 
@@ -39,7 +35,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
     })
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for (kind, id, row) in activities(package) {
         if ActivityPeriod::Play.contains_with_positive_start(row, now) {
             state.set_value(&["activity", kind, id, "isOpen"], Value::Bool(true))?;

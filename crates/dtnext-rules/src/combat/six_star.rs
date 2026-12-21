@@ -1,15 +1,10 @@
 // tagFinish 按词条累计等级计分，重复作战只补差额，章节间不继承。
 
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_confirmed_bundle;
-use crate::{GrantedItem, RuleError};
 
 pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";
 pub use dtnext_rules_core::stage::MILESTONE_CONTAINER;
@@ -64,7 +59,7 @@ pub(crate) fn valid_simulation_selection(package: &Package, stage: &str, tags: &
     let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage) else {
         return false;
     };
-    if package.enum_name(DIFFICULTY_ENUM, record.i64("Difficulty").unwrap_or(0)) != Some("SIX_STAR")
+    if package.enum_name(DIFFICULTY_ENUM, record.i64_or_zero("Difficulty")) != Some("SIX_STAR")
         || milestone_group(package, stage).is_none()
     {
         return false;
@@ -88,9 +83,9 @@ pub(crate) fn simulation_score(
     stage: &str,
     complete_state: i64,
     tags: &[String],
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some((group, _)) = milestone_group(package, stage) else { return Ok(None); };
-    let before = state.get_i64(&["dungeon", "sixStar", "groups", &group, "point"]).unwrap_or(0);
+    let before = state.get_i64_or_zero(&["dungeon", "sixStar", "groups", &group, "point"]);
     let gain = accrue_six_star_point(state, package, stage, complete_state, false, tags)?;
     Ok(Some(serde_json::json!({
         "sixStar": {"groupId": group, "before": before, "after": before.saturating_add(gain)}
@@ -102,13 +97,11 @@ pub fn edit_stage_six_star_tag(
     package: &Package,
     stage_id: &str,
     selected: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let stage_id = stage_id.trim();
     RuleError::reject_if(stage_id.is_empty(), "缺少关卡 id")?;
-    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
-        return Err(RuleError::bad_request("未知关卡"));
-    };
-    if package.enum_name(DIFFICULTY_ENUM, record.i64("Difficulty").unwrap_or(0)) != Some("SIX_STAR")
+    let record = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id).or_bad_request("未知关卡")?;
+    if package.enum_name(DIFFICULTY_ENUM, record.i64_or_zero("Difficulty")) != Some("SIX_STAR")
     {
         return Err(RuleError::bad_request("不是六星关卡"));
     }
@@ -151,7 +144,7 @@ pub fn accrue_six_star_point(
     complete_state: i64,
     is_practice: bool,
     selected: &[String],
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     if is_practice || complete_state < 3 {
         return Ok(0);
     }
@@ -162,9 +155,7 @@ pub fn accrue_six_star_point(
         return Ok(0);
     };
     let target = selected_level(record, selected);
-    let old = state
-        .get_i64(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
-        .unwrap_or(0)
+    let old = state.get_i64_or_zero(&["dungeon", "sixStar", "stages", stage_id, "tagFinish"])
         .clamp(0, 2);
     let gain = target.saturating_sub(old);
     if gain <= 0 {
@@ -179,14 +170,11 @@ pub fn accrue_six_star_point(
     let point = prepared.get_i64(&point_path).unwrap_or(0).saturating_add(gain);
     prepared.set_i64(&point_path, point)?;
     if let Some(milestones) = group.list("MilestoneDataList") {
-        for index in 0..milestones.len() {
-            let Some(milestone) = milestones.table(index) else {
+        for milestone in milestones.records() {
+            let Some(id) = milestone.nonempty_str("Id") else {
                 continue;
             };
-            let Some(id) = milestone.str("Id").filter(|id| !id.is_empty()) else {
-                continue;
-            };
-            if milestone.i64("NodePoint").unwrap_or(0) > point {
+            if milestone.i64_or_zero("NodePoint") > point {
                 continue;
             }
             let state_path = [
@@ -213,7 +201,7 @@ pub fn confirm_six_star_reward(
     now: i64,
     group_id: &str,
     reward_ids: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少六星里程碑组")?;
     let Some(group) = package.record(STAGE_TABLE, MILESTONE_CONTAINER, group_id) else {
@@ -222,9 +210,7 @@ pub fn confirm_six_star_reward(
     let Some(milestones) = group.list("MilestoneDataList") else {
         return Ok(Vec::new());
     };
-    let point = state
-        .get_i64(&["dungeon", "sixStar", "groups", group_id, "point"])
-        .unwrap_or(0);
+    let point = state.get_i64_or_zero(&["dungeon", "sixStar", "groups", group_id, "point"]);
     let mut prepared = state.fork();
     let mut items = Vec::new();
     let mut changed = false;
@@ -234,10 +220,7 @@ pub fn confirm_six_star_reward(
             continue;
         }
         let mut found = None;
-        for index in 0..milestones.len() {
-            let Some(milestone) = milestones.table(index) else {
-                continue;
-            };
+        for milestone in milestones.records() {
             if milestone.str("Id") == Some(reward_id.as_str()) {
                 found = Some(milestone);
                 break;
@@ -247,7 +230,7 @@ pub fn confirm_six_star_reward(
             continue;
         };
         let invalid = || RuleError::internal(format!("六星里程碑奖励定义无效: {reward_id}"));
-        let needed = milestone.i64("NodePoint").unwrap_or(0);
+        let needed = milestone.i64_or_zero("NodePoint");
         if needed < 0 {
             return Err(invalid());
         }
@@ -266,7 +249,7 @@ pub fn confirm_six_star_reward(
         if prepared.get_i64(&state_path).unwrap_or(0) >= 2 {
             continue;
         }
-        match package.enum_name(REWARD_ENUM, milestone.i64("RewardType").unwrap_or(0)) {
+        match package.enum_name(REWARD_ENUM, milestone.i64_or_zero("RewardType")) {
             Some("REWARD") => {
                 let list = milestone.list("RewardList").filter(|rows| !rows.is_empty())
                     .ok_or_else(invalid)?;

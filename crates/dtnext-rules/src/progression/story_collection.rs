@@ -1,4 +1,4 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 pub(crate) use dtnext_rules_core::activity::story_collection::entered;
 pub use dtnext_rules_core::activity::story_collection::{stage_belongs, MAIN_ENTRY};
 use dtnext_rules_core::activity::story_collection::{
@@ -9,11 +9,6 @@ use dtnext_rules_core::stage::{
     resolve_stage, stage_conditions_satisfied, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE,
 };
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
-use crate::RuleError;
 
 pub mod legacy;
 
@@ -84,15 +79,15 @@ fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
     list.records()
         .filter_map(|row| {
             let value = row.table("Value")?;
-            let start = value.i64("DisplayStartTime").unwrap_or(0);
-            let end = value.i64("DisplayEndTime").unwrap_or(0);
+            let start = value.i64_or_zero("DisplayStartTime");
+            let end = value.i64_or_zero("DisplayEndTime");
             (now >= start && (end <= 0 || now <= end))
                 .then(|| value.str("CharId").or_else(|| row.str("Key")))?
         })
         .collect()
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     legacy::refresh(state, package, now)?;
     if !entered(state) {
         return Ok(());
@@ -127,7 +122,7 @@ pub(crate) fn seed_stages(
     package: &Package,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let prefix = format!("{id}_");
     for stage_id in package
         .keys(STAGE_TABLE, "Stages")

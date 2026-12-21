@@ -1,8 +1,7 @@
 //! 服务端扩展路径。客户端全量状态和增量均不包含该分区。
 
-use dtnext_state::PlayerState;
+use crate::prelude::*;
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::Value;
 
 pub const EXT: &str = dtnext_state::EXT_PARTITION;
 
@@ -23,30 +22,19 @@ pub fn ext_get(state: &mut PlayerState, path: &[&str]) -> Option<Value> {
     with_ext_path(path, |keys| state.get(keys))
 }
 
-pub fn ext_set(
-    state: &mut PlayerState,
-    path: &[&str],
-    value: Value,
-) -> Result<bool, crate::RuleError> {
+pub fn ext_set(state: &mut PlayerState, path: &[&str], value: Value) -> RuleResult<bool> {
     Ok(with_ext_path(path, |keys| state.set_value(keys, value))?)
 }
 
-pub fn ext_read<T: DeserializeOwned>(
-    state: &mut PlayerState,
-    path: &[&str],
-) -> Result<Option<T>, crate::RuleError> {
+pub fn ext_read<T: DeserializeOwned>(state: &mut PlayerState, path: &[&str]) -> RuleResult<Option<T>> {
     Ok(ext_get(state, path).map(serde_json::from_value).transpose()?)
 }
 
-pub fn ext_write(
-    state: &mut PlayerState,
-    path: &[&str],
-    record: &impl Serialize,
-) -> Result<bool, crate::RuleError> {
+pub fn ext_write(state: &mut PlayerState, path: &[&str], record: &impl Serialize) -> RuleResult<bool> {
     ext_set(state, path, serde_json::to_value(record)?)
 }
 
-pub fn ext_remove(state: &mut PlayerState, path: &[&str]) -> Result<bool, crate::RuleError> {
+pub fn ext_remove(state: &mut PlayerState, path: &[&str]) -> RuleResult<bool> {
     Ok(with_ext_path(path, |keys| state.remove_value(keys))?)
 }
 
@@ -58,11 +46,7 @@ pub fn ext_get_i64(state: &mut PlayerState, path: &[&str]) -> Option<i64> {
     with_ext_path(path, |keys| state.get_i64(keys))
 }
 
-pub fn ext_set_i64(
-    state: &mut PlayerState,
-    path: &[&str],
-    value: i64,
-) -> Result<bool, crate::RuleError> {
+pub fn ext_set_i64(state: &mut PlayerState, path: &[&str], value: i64) -> RuleResult<bool> {
     ext_set(state, path, serde_json::Value::from(value))
 }
 

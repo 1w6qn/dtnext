@@ -1,6 +1,4 @@
-use dtnext_state::PlayerState;
-use serde_json::json;
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 /// 商店扣款后以商店为准，活动余额只用于补全导入档。
 pub(crate) struct ShopCoin<'a, const N: usize = 4> {
@@ -21,25 +19,25 @@ impl<'a, const N: usize> ShopCoin<'a, N> {
     }
 
     /// 仅写余额，避免在首次发币时提前创建商店购买记录。
-    pub fn write_mirrors(&self, state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
+    pub fn write_mirrors(&self, state: &mut PlayerState, balance: i64) -> RuleResult {
         state.set_i64(&self.coin, balance)?;
         state.set_i64(&self.mirror, balance)?;
         Ok(())
     }
 
-    pub fn credit_mirrors(&self, state: &mut PlayerState, added: i64) -> Result<(), RuleError> {
+    pub fn credit_mirrors(&self, state: &mut PlayerState, added: i64) -> RuleResult {
         let balance = self.balance(state).saturating_add(added);
         self.write_mirrors(state, balance)
     }
 }
 
 impl ShopCoin<'_> {
-    fn ensure_shop(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    fn ensure_shop(&self, state: &mut PlayerState) -> RuleResult {
         state.set_if_missing(&self.coin[..2], || json!({"info": [], "progressInfo": {}}))?;
         Ok(())
     }
 
-    pub fn write(&self, state: &mut PlayerState, balance: i64) -> Result<(), RuleError> {
+    pub fn write(&self, state: &mut PlayerState, balance: i64) -> RuleResult {
         self.ensure_shop(state)?;
         self.write_mirrors(state, balance)
     }
@@ -50,7 +48,7 @@ impl ShopCoin<'_> {
         state: &mut PlayerState,
         balance: i64,
         repair_null_shop: bool,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if repair_null_shop && state.get(&self.coin[..2]).is_none_or(|value| value.is_null()) {
             state.set_value(
                 &self.coin[..2],
@@ -75,7 +73,7 @@ pub(in crate::activities) fn credit_shop_coin(
     edition: &str,
     shop: &str,
     added: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let wallet = ShopCoin::new(shop, ["activity", activity_type, edition, "coin"]);
     let balance = wallet.balance(state).max(0).saturating_add(added);
     wallet.write(state, balance)

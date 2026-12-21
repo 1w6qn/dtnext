@@ -5,7 +5,7 @@ use super::{
     array_mut, contains, members, number, push_unique, spend_items, string, values, Context,
 };
 use anyhow::{bail, ensure, Context as _, Result};
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 pub(in crate::game_modes::sandbox_v2) use construct::{construct, refresh_building_runes};
 pub(in crate::game_modes::sandbox_v2) use daily::{daily_production, settle_supply, shop_buy};
@@ -27,7 +27,7 @@ pub(in crate::game_modes::sandbox_v2) fn sync_unlocks(ctx: &mut Context<'_>) {
         if row["isHidden"].as_bool() == Some(true) || ctx.save["build"]["book"][id].is_number() {
             continue;
         }
-        let description = row["buildingUnlockDesc"].as_str().unwrap_or_default();
+        let description = row["buildingUnlockDesc"].str_or_empty();
         let required = description
             .strip_prefix("驻扎地升至")
             .and_then(|text| text.split_once('级'))

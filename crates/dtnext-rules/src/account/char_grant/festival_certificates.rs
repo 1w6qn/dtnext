@@ -1,10 +1,7 @@
 use std::sync::Arc;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::RARITY_ENUM as RARITY;
 use serde::Deserialize;
-
-use crate::{RuleError, RuleOptionExt};
 
 const NAME: &str = "festival-contract-certificates";
 const BUNDLED: &[u8] =
@@ -100,7 +97,7 @@ fn parse(bytes: &[u8]) -> Result<Rules, String> {
     Ok(rules)
 }
 
-pub(super) fn receipt(package: &Package, classic: bool, rarity: i64) -> Result<Receipt, RuleError> {
+pub(super) fn receipt(package: &Package, classic: bool, rarity: i64) -> RuleResult<Receipt> {
     let rarity = match package.enum_name(RARITY, rarity).as_deref() {
         Some("TIER_5") => Rarity::Five,
         Some("TIER_6") => Rarity::Six,

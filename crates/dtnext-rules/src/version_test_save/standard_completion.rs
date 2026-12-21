@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::{
     mission::{
@@ -9,10 +7,9 @@ use dtnext_rules_core::{
     },
     reset::{game_day_key, game_day_start_from_key},
 };
-use serde_json::Value;
 
 use crate::activities::missions::StageMissionActivity;
-use crate::{RuleError, activities::missions, mission, open_server::v3};
+use crate::{activities::missions, mission, open_server::v3};
 
 // 依赖干员、关卡和基建初始化结果，须在三者就绪后结算。
 pub(super) fn seed(
@@ -20,7 +17,7 @@ pub(super) fn seed(
     package: &Package,
     shop: Option<&crate::ShopTables>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut draft = state.fork();
 
     settle_welcome_check_in(&mut draft, package, now)?;
@@ -67,13 +64,13 @@ fn settle_level_gifts(
     package: &Package,
     shop: &crate::ShopTables,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use crate::{PlayerEdit, ShopInputs, ShopListKind, ShopPurchase, purchase_shop_good};
 
     let bound = shop.table(ShopListKind::Gp)["levelGP"].as_array().map_or(0, Vec::len);
     for _ in 0..bound {
         let list = shop.gp_list(Some(package), state, now);
-        let Some(id) = list["levelGP"].as_array().into_iter().flatten()
+        let Some(id) = list["levelGP"].array_items()
             .filter_map(|row| row["goodId"].as_str())
             .find(|id| crate::shop_buy::gp_good_can_buy_without_payment(shop, id))
         else {
@@ -93,11 +90,7 @@ fn settle_level_gifts(
 }
 
 // 注册时间决定新人分组，不能为补齐奖励改组或借用未来日期。
-fn settle_welcome_check_in(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn settle_welcome_check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut probe = state.fork();
     v3::refresh_daily(&mut probe, package, now)?;
     let Some(data) = v3::available_data(&mut probe, package, now) else {
@@ -114,11 +107,7 @@ fn settle_welcome_check_in(
     if size == 0 {
         return Ok(());
     }
-    if size > 64 {
-        return Err(RuleError::internal(
-            "Welcome template schedule exceeds the replay bound",
-        ));
-    }
+    RuleError::internal_if(size > 64, "Welcome template schedule exceeds the replay bound")?;
     let Some(registered) = state
         .get_i64(&["status", "registerTs"])
         .filter(|&time| time > 0 && time <= now)
@@ -168,7 +157,7 @@ fn settle_standard_missions(
     now: i64,
     initialize_counters: bool,
     settled_credit: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     const BUCKETS: &[&str] = &[
         "GUIDE", "GUIDE_V3", "MAIN", "SUB", "DAILY", "WEEKLY", "RETRO",
     ];
@@ -244,10 +233,10 @@ fn settle_standard_missions(
                         period.bucket,
                         &tier.id,
                     ];
-                    if state.get_i64(&claimed).unwrap_or(0) != 0 {
+                    if state.get_i64_or_zero(&claimed) != 0 {
                         continue;
                     }
-                    if state.get_i64(&period.balance()).unwrap_or(0) < tier.cost {
+                    if state.get_i64_or_zero(&period.balance()) < tier.cost {
                         break;
                     }
                     mission::exchange_mission_rewards(state, package, now, &tier.id)?;
@@ -262,11 +251,7 @@ fn settle_standard_missions(
     ))
 }
 
-fn settle_welcome_milestones(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn settle_welcome_milestones(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(data) = v3::available_data(state, package, now) else {
         return Ok(());
     };
@@ -284,11 +269,7 @@ fn settle_welcome_milestones(
     Ok(())
 }
 
-fn settle_open_activity_missions(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn settle_open_activity_missions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::mission::{ActivityClaim, activity_definitions};
 
     let mut editions: std::collections::BTreeSet<&str> =
@@ -340,11 +321,7 @@ fn settle_open_activity_missions(
     Ok(())
 }
 
-fn run_needed_public_recruitments(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn run_needed_public_recruitments(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use dtnext_rules_core::{
         mission::{MissionTarget, conditions_met, first_progress, target_of},
         tables::{GACHA_CLASS, GACHA_TABLE},
@@ -477,7 +454,7 @@ fn seed_private_counter(
     meta: &dtnext_rules_core::mission::MissionDef,
     now: i64,
     settled_credit: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use dtnext_rules_core::mission::{MissionTarget, conditions_met, set_node, target_of};
 
     // 独立任务计数不能证明购买、助战或战斗等关联记录存在。
@@ -555,7 +532,7 @@ fn seed_private_counter(
     let Some([row]) = progress.as_array().map(Vec::as_slice) else {
         return Ok(());
     };
-    let Some(target) = row.get("target").and_then(Value::as_i64) else {
+    let Some(target) = row.field_i64("target") else {
         return Ok(());
     };
     if target <= 0 || target != target_of(meta) {
@@ -563,9 +540,7 @@ fn seed_private_counter(
     }
     let required = MissionTarget::new(meta, target).required();
     let initialized = campaign_kills.unwrap_or(required).min(required);
-    if row
-        .get("value")
-        .and_then(Value::as_i64)
+    if row.field_i64("value")
         .is_some_and(|value| value >= 0 && value < initialized)
     {
         set_node(state, meta, MISSION_STATE_ACTIVE, target, initialized)?;
@@ -578,7 +553,7 @@ fn settle_welcome_voucher_exchange(
     package: &Package,
     shop: &crate::ShopTables,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use crate::{PlayerEdit, ShopInputs, ShopListKind, ShopPurchase, purchase_shop_good};
     use dtnext_rules_core::item::item_type_name;
 
@@ -611,10 +586,7 @@ fn settle_welcome_voucher_exchange(
         ShopListKind::Classic,
     ] {
         let listing = shop.list_body(kind, Some(package), state, now, None);
-        let mut eligible: Vec<_> = listing["goodList"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut eligible: Vec<_> = listing["goodList"].array_items()
             .filter_map(|row| {
                 let price = row["price"].as_i64().filter(|price| *price > 0)?;
                 let id = row["goodId"].as_str().filter(|id| !id.is_empty())?;
@@ -676,11 +648,7 @@ fn template_has_stage_pass(state: &mut PlayerState, package: &Package, id: &str)
         && stage_cleared(state, id)
 }
 
-fn settle_ordinary_check_in(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn settle_ordinary_check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     use crate::checkin::{
         OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, check_in, long_term_check_in_reward,
     };
@@ -692,13 +660,9 @@ fn settle_ordinary_check_in(
         return Ok(());
     };
     // Monthly-card rewards are paid entitlements, outside this template.
-    if state
-        .get_i64(&["status", "monthlySubscriptionStartTime"])
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&["status", "monthlySubscriptionStartTime"])
         > 0
-        || state
-            .get_i64(&["status", "monthlySubscriptionEndTime"])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&["status", "monthlySubscriptionEndTime"])
             > 0
     {
         return Ok(());
@@ -726,7 +690,7 @@ pub(super) fn registration_start(base_ready_at: i64) -> i64 {
     FULL_TEMPLATE_REGISTRATION.min(base_ready_at)
 }
 
-fn ordinary_calendar_dates(package: &Package, registered: i64, now: i64) -> Result<Vec<i64>, RuleError> {
+fn ordinary_calendar_dates(package: &Package, registered: i64, now: i64) -> RuleResult<Vec<i64>> {
     use crate::checkin::{CHECKIN_GROUPS, CHECKIN_TABLE};
     use std::collections::BTreeMap;
 
@@ -780,7 +744,7 @@ mod full_attendance_tests {
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with the real CN 2.8.01 e79 data"]
-    fn old_template_native_attendance_keeps_calendar_and_total_separate() -> Result<(), RuleError> {
+    fn old_template_native_attendance_keeps_calendar_and_total_separate() -> RuleResult {
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("real e79 package");
         let package = Package::open(path)?;
         let now = 1_797_650_000;

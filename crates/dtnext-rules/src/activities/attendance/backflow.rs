@@ -1,5 +1,4 @@
-use crate::RuleOptionExt;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
 use dtnext_rules_core::backflow::{
@@ -12,10 +11,8 @@ pub(crate) use dtnext_rules_core::backflow::{
     advance, campaign_open, owns_period, resource_open, Progress,
 };
 pub use dtnext_rules_core::backflow::{needs_status_refresh, projects_campaign};
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
+use dtnext_rules_core::reward::merge_items;
 pub use dtnext_rules_core::reward::GrantOutcome;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
 
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
 use crate::{
@@ -49,7 +46,7 @@ pub fn news_shop_preview(
         if entry.i64("JumpType") != Some(SANDBOX_NEWS) {
             continue;
         }
-        let Some(id) = entry.str("JumpPlace").filter(|id| !id.is_empty()) else {
+        let Some(id) = entry.nonempty_str("JumpPlace") else {
             continue;
         };
         if preview.contains_key(id) || !requested.iter().any(|requested| requested == id) {
@@ -88,7 +85,7 @@ fn select_group(data: Record<'_>, offline: i64) -> Option<Record<'_>> {
 
 fn guide_done(state: &mut PlayerState, pkg: &Package) -> bool {
     if !stage_cleared(state, "main_01-10")
-        || state.get_i64(&["status", "level"]).unwrap_or(0) < 8
+        || state.get_i64_or_zero(&["status", "level"]) < 8
     {
         return false;
     }
@@ -121,20 +118,20 @@ fn initialize(
     cfg: Record<'_>,
     now: i64,
     last: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = cfg.str("GroupId").or_internal("回归组缺少 ID")?;
     let duration = cfg
         .i64("TaskDays").filter(|d| (1..=90).contains(d)).or_internal("回归任务期限无效")?;
     let start = latest_game_day_start(now);
     let end = start + duration * DAY;
-    let resource_days = cfg.i64("AllOpenDays").unwrap_or(0).clamp(0, 90);
-    let campaign_days = cfg.i64("CampAllOpenDays").unwrap_or(0).clamp(0, 90);
+    let resource_days = cfg.i64_or_zero("AllOpenDays").clamp(0, 90);
+    let campaign_days = cfg.i64_or_zero("CampAllOpenDays").clamp(0, 90);
     let price_slots = cfg
         .str("PriceGroupId")
         .and_then(|id| lookup(data, "PriceDataMap", id))
         .and_then(|entry| entry.list("Content"))
         .map_or(0, |slots| slots.len());
-    let login_pack = cfg.str("CheckinGpId").filter(|id| !id.is_empty())
+    let login_pack = cfg.nonempty_str("CheckinGpId")
         .and_then(|id| lookup(data, "CheckinGpData", id).map(|row| (id,row)))
         .map(|(id,row)| json!({
             "hasBought":false, "groupId":id, "loginRecord":0, "recvStage":0,
@@ -142,9 +139,7 @@ fn initialize(
             "gpSaleEndAt":start + 14 * DAY
         }))
         .unwrap_or_else(|| json!({"hasBought":false,"groupId":"","loginRecord":0,"recvStage":0,"checkinFinTs":0,"gpSaleEndAt":0}));
-    let pool = cfg
-        .str("GachaPoolId")
-        .filter(|id| !id.is_empty())
+    let pool = cfg.nonempty_str("GachaPoolId")
         .unwrap_or("");
     let pool_end = if pool.is_empty() { 0 } else { end };
     let mut packs = serde_json::Map::new();
@@ -176,15 +171,10 @@ fn initialize(
     start_period(state, pkg, now, start)
 }
 
-pub fn refresh_online(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    login: bool,
-) -> Result<(), RuleError> {
+pub fn refresh_online(state: &mut PlayerState, pkg: &Package, now: i64, login: bool) -> RuleResult {
     upgrade_mission_status_encoding(state)?;
     let hidden = ext_get_i64(state, SEEN).unwrap_or(0);
-    let last = hidden.max(state.get_i64(&["status", "lastOnlineTs"]).unwrap_or(0));
+    let last = hidden.max(state.get_i64_or_zero(&["status", "lastOnlineTs"]));
     if now < last {
         return Ok(());
     }
@@ -249,7 +239,7 @@ pub fn claim(
     kind: &str,
     id: Option<&str>,
     index: Option<i64>,
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     if !matches!(kind, "once" | "checkIn" | "mission" | "milestone" | "loginPack") {
         return Ok(GrantOutcome::default());
     }
@@ -270,7 +260,7 @@ pub fn claim_native(
     pkg: &Package,
     now: i64,
     action: &NativeRewardClaim,
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     let (kind, id, index) = match action {
         NativeRewardClaim::Welcome => ("once", None, None),
         NativeRewardClaim::SignIn(index) => ("checkIn", None, Some(*index)),
@@ -288,7 +278,7 @@ fn claim_inner(
     kind: &str,
     id: Option<&str>,
     index: Option<i64>,
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     let Some(data) = table(pkg) else {
         return Ok(GrantOutcome::default());
     };
@@ -307,13 +297,10 @@ fn claim_inner(
     let mut selected = Vec::new();
     match kind {
         "once" if !is_true(&cur["reward"]) => {
-            let Some(items) = cfg
+            let items = cfg
                 .str("OnceGroupId")
                 .and_then(|id| lookup(data, "OnceDataMap", id))
-                .and_then(|row| row.list("RewardList"))
-            else {
-                return Err(RuleError::internal("缺少回归欢迎奖励"));
-            };
+                .and_then(|row| row.list("RewardList")).or_internal("缺少回归欢迎奖励")?;
             selected.extend(RewardBundle::from_list(pkg, items));
             cur["reward"] = json!(true);
         }
@@ -327,17 +314,14 @@ fn claim_inner(
             else {
                 return Ok(GrantOutcome::default());
             };
-            let Some(items) = cfg
+            let items = cfg
                 .str("CheckinGroupId")
                 .and_then(|id| lookup(data, "CheckinDataMap", id))
                 .and_then(|row| row.list("CheckinItemList"))
                 .and_then(|rows| {
                     rows.records().find(|item| item.i64("Order") == Some(index as i64 + 1))
                 })
-                .and_then(|row| row.list("RewardList"))
-            else {
-                return Err(RuleError::internal("缺少回归签到奖励"));
-            };
+                .and_then(|row| row.list("RewardList")).or_internal("缺少回归签到奖励")?;
             selected.extend(RewardBundle::from_list(pkg, items));
             *slot = json!(0);
         }
@@ -399,20 +383,17 @@ fn claim_inner(
             if !is_true(&pack["hasBought"]) || now >= value_i64(&pack["checkinFinTs"]) {
                 return Ok(GrantOutcome::default());
             }
-            let Some(rows) = pack["groupId"]
+            let rows = pack["groupId"]
                 .as_str()
                 .and_then(|id| lookup(data, "CheckinGpData", id))
-            else {
-                return Err(RuleError::internal("缺少回归累计登录礼包配置"));
-            };
-            let cap = rows.i64("TotalCheckInDay").unwrap_or(0);
+                .or_internal("缺少回归累计登录礼包配置")?;
+            let cap = rows.i64_or_zero("TotalCheckInDay");
             let received = value_i64(&pack["recvStage"]).clamp(0, cap.max(0));
             let target = value_i64(&pack["loginRecord"]).clamp(0, cap.max(0));
             let defs = rows.list("RewardDict").or_internal("缺少回归累计登录奖励")?;
             for day in (received + 1)..=target {
                 let key = day.to_string();
-                let items = (0..defs.len())
-                    .filter_map(|i| defs.table(i))
+                let items = defs.records()
                     .find(|entry| {
                         entry.str("Key") == Some(key.as_str()) || entry.i64("Key") == Some(day)
                     }).and_then(|entry| entry.list("Value")).or_internal("缺少回归累计登录档位")?;
@@ -461,9 +442,7 @@ fn claim_inner(
             continue;
         }
         let result = grant_rewards_with_chars(&mut draft, pkg, now, &[item])?;
-        if result.reward_items.is_empty() {
-            return Err(RuleError::internal("回归奖励无法入账"));
-        }
+        RuleError::internal_if(result.reward_items.is_empty(), "回归奖励无法入账")?;
         outcome.reward_items.extend(result.reward_items);
         merge_items(&mut outcome.items, result.items);
     }
@@ -477,7 +456,7 @@ pub(crate) fn mark_pack_purchased(
     pkg: &Package,
     now: i64,
     id: &str,
-) -> Result<Option<GrantOutcome>, RuleError> {
+) -> RuleResult<Option<GrantOutcome>> {
     let Some(offer) = pack_offer(state, pkg, now, id) else {
         return Ok(None);
     };

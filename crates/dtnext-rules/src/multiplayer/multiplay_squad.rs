@@ -1,16 +1,11 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::template_unlocked;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) fn slots(squad: &Value) -> impl Iterator<Item = &Value> {
     ["prefer", "backup"]
         .into_iter()
-        .flat_map(|group| squad[group].as_array().into_iter().flatten())
+        .flat_map(|group| squad[group].array_items())
 }
 
 pub(super) fn selected_count(squad: &Value, characters: &Value) -> Option<usize> {
@@ -33,13 +28,13 @@ pub(super) fn select(
     state: &mut PlayerState,
     package: &Package,
     slot: &Value,
-) -> Result<SelectedSlot, RuleError> {
+) -> RuleResult<SelectedSlot> {
     let instance = slot["charInstId"]
         .as_i64().filter(|&id| id > 0).or_bad_request("无效的促融共竞编队干员")?;
     let character = state
         .get(&["troop", "chars", &instance.to_string()]).or_bad_request("促融共竞编队包含未拥有的干员")?;
     let char_id = character["charId"].as_str().or_internal("促融共竞编队干员缺少编号")?;
-    let template = slot["currentTmpl"].as_str().unwrap_or_default();
+    let template = slot["currentTmpl"].str_or_empty();
     let form = if template.is_empty() {
         &character
     } else {
@@ -76,9 +71,7 @@ pub(super) fn select(
 }
 
 fn valid_slot_choice(choice: &Value, owned: &Value) -> bool {
-    let valid_skill = choice
-        .get("skillIndex")
-        .and_then(Value::as_i64)
+    let valid_skill = choice.field_i64("skillIndex")
         .is_none_or(|index| {
             index == -1
                 || usize::try_from(index)
@@ -88,9 +81,7 @@ fn valid_slot_choice(choice: &Value, owned: &Value) -> bool {
                         matches!(skill["unlock"], Value::Bool(true)) || skill["unlock"] == 1
                     })
         });
-    let valid_equip = choice
-        .get("currentEquip")
-        .and_then(Value::as_str)
+    let valid_equip = choice.field_str("currentEquip")
         .is_none_or(|id| {
             id.is_empty()
                 || owned["equip"][id]["locked"] == 0

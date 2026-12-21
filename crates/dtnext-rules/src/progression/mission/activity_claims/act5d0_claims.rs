@@ -8,7 +8,7 @@ pub(super) fn claim(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = &meta.mission_group;
     if edition_at(pkg, now, true) != Some(id.as_str())
         || !accessible(state)

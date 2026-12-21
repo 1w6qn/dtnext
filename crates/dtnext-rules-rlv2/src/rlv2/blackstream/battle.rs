@@ -1,5 +1,5 @@
 //! 投影理想域战斗效果；禁出战名单以本场编队与战报的交集结算。
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -8,15 +8,12 @@ const THEME: &str = "rogue_6";
 const TRADER: &str = "enemy_2153_shcan";
 
 pub(in crate::rlv2) fn trader_escaped(report: &Value) -> bool {
-    report["battleData"]["stats"]["enemyStats"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    report["battleData"]["stats"]["enemyStats"].array_items()
         .any(|row| {
             let key = &row["Key"];
             key["enemyId"] == TRADER
                 && (key["counterType"] == "REACH_EXIT" || key["counterType"] == 2)
-                && row["Value"].as_i64().unwrap_or(0) > 0
+                && row["Value"].i64_or_zero() > 0
         })
 }
 
@@ -25,7 +22,7 @@ pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutc
         return;
     }
     if outcome.blackstream_trader_escaped {
-        let gold = player["property"]["gold"].as_i64().unwrap_or(0).clamp(0, 99);
+        let gold = player["property"]["gold"].i64_or_zero().clamp(0, 99);
         add_property_i64(player, "gold", -gold);
     } else if !outcome.enemy_kills.contains_key(TRADER) {
         return;
@@ -44,7 +41,7 @@ pub(in crate::rlv2) fn settle_shop_loot(player: &mut Value, outcome: &BattleOutc
         };
         let mut kept = false;
         for good in goods {
-            if good["count"].as_i64().unwrap_or(0) > 0 {
+            if good["count"].i64_or_zero() > 0 {
                 good["count"] = json!(i64::from(!kept));
                 kept = true;
             }
@@ -59,11 +56,11 @@ pub(in crate::rlv2) fn close_shop(
     zone: &str,
     node: &str,
     victory: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     // 原店的战利品只保留在待办中。失败保护生效时也不能从上次离店的缓存恢复商品。
-    for (key, area) in current["map"]["zones"].as_object().into_iter().flatten() {
+    for (key, area) in current["map"]["zones"].object_entries() {
         let Some(id) = area["id"].as_str() else { continue };
-        for (index, cell) in area["nodes"].as_object().into_iter().flatten() {
+        for (index, cell) in area["nodes"].object_entries() {
             let here = key == zone && index == node;
             if !here && !(victory && matches!(cell["type"].as_i64(), Some(EV_SHOP | EV_BATTLE_SHOP))) {
                 continue;
@@ -227,26 +224,17 @@ fn battle_runes(main: Option<&str>, utopia: Option<&str>) -> Vec<Value> {
 fn disable_marker(pkg: &Package) -> Option<&str> {
     pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
         .table("GridZone")?
-        .table("ModuleConsts")?
-        .str("SecretZoneDisableBuff")
-        .filter(|id| !id.is_empty())
+        .table("ModuleConsts")?.nonempty_str("SecretZoneDisableBuff")
 }
 
 fn squad_instances(squad: &Value) -> BTreeSet<String> {
-    squad["slots"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    squad["slots"].array_items()
         .filter_map(|slot| slot["charInstId"].as_i64().filter(|id| *id > 0))
         .map(|id| id.to_string())
         .collect()
 }
 
-pub(in crate::rlv2) fn prepare(
-    state: &mut PlayerState,
-    pkg: &Package,
-    squad: &Value,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn prepare(state: &mut PlayerState, pkg: &Package, squad: &Value) -> RuleResult {
     let mut snapshot = crate::ext::ext_get(state, BATTLE).or_internal("理想域缺少开战状态")?;
     let mut current = state.get(&["rlv2", "current"]).or_internal("对局状态缺失")?;
     if let Some(away) = current["troop"]["expedition"].as_array() {
@@ -261,15 +249,15 @@ pub(in crate::rlv2) fn prepare(
     if current["inventory"]["relic"] != before {
         state.set_value(&["rlv2", "current", "inventory", "relic"], &current["inventory"]["relic"])?;
     }
-    let zone = snapshot["zone"].as_i64().unwrap_or(0);
-    let node = snapshot["node"].as_str().unwrap_or_default();
+    let zone = snapshot["zone"].i64_or_zero();
+    let node = snapshot["node"].str_or_empty();
     let utopia = portal::utopia_variation(&current, zone);
     let weather = super::super::blackstream_mechanics::active_weather(&current, zone);
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
     let mut runes = battle_runes(main, utopia);
     runes.extend(super::super::blackstream_relics::triggers::floor_entry_runes(state, pkg));
-    let stage = snapshot["stage"].as_str().unwrap_or_default();
+    let stage = snapshot["stage"].str_or_empty();
     let island = !hunt && super::super::blackstream_story::is_island(state, &zone.to_string(), node);
     runes.extend(super::super::blackstream_story::battle_runes(state, pkg, &current, stage, island));
     runes.extend(super::super::blackstream_difficulty::battle_runes(state, pkg, &current, zone));
@@ -329,7 +317,7 @@ pub(in crate::rlv2) fn lock_deployed(
     pkg: &Package,
     snapshot: &Value,
     deployed: &BTreeSet<String>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(squad) = snapshot["duelSquad"].as_array() else {
         return Ok(());
     };
@@ -356,10 +344,7 @@ pub(in crate::rlv2) fn lock_deployed(
     Ok(())
 }
 
-pub(in crate::rlv2) fn clear_duel_locks(
-    state: &mut PlayerState,
-    current: &mut Value,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn clear_duel_locks(state: &mut PlayerState, current: &mut Value) -> RuleResult {
     let path = ["rlv2", "run", "duelDisableMarker"];
     let Some(marker) = state.get_str(&[crate::ext::EXT, "rlv2", "run", "duelDisableMarker"]) else {
         return Ok(());

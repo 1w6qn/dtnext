@@ -1,9 +1,6 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{RewardBundle, ITEM_TYPE_ENUM};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::ITEM_TABLE;
-use dtnext_state::PlayerState;
-
-use crate::RuleError;
 
 /// 收藏包份数已乘包数。缺少配置返回 `None`，由发奖入口决定是否拒绝整包。
 pub(super) fn uni_collection_contents(
@@ -15,10 +12,7 @@ pub(super) fn uni_collection_contents(
         .record(ITEM_TABLE, "UniCollectionInfo", item_id)?
         .list("UniqueItem")?;
     let mut out: Vec<RewardBundle> = Vec::with_capacity(content.len());
-    for index in 0..content.len() {
-        let Some(bundle) = content.table(index) else {
-            continue;
-        };
+    for bundle in content.records() {
         let Some(content_id) = bundle.str("Id") else {
             continue;
         };
@@ -54,7 +48,7 @@ pub(super) fn grant_item(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
     match ty {
@@ -74,7 +68,7 @@ pub(super) fn grant_item(
         "FURN" => {
             let count_path = ["building", "furniture", id, "count"];
             let in_use_path = ["building", "furniture", id, "inUse"];
-            let cur = state.get_i64(&count_path).unwrap_or(0);
+            let cur = state.get_i64_or_zero(&count_path);
             state.set_i64(&count_path, cur.saturating_add(reward.count))?;
             if !state.contains(&in_use_path) {
                 state.set_i64(&in_use_path, 0)?;

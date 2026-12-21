@@ -1,12 +1,8 @@
 //! saveTime 和 tailTime 是相对值，已生产的 outputSolutionCnt 到收货时才入包。
 
 use std::collections::HashMap;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::room_speed::{stable_points, work_ratio};
-use crate::{RuleError, RuleOptionExt};
 
 mod reservation;
 
@@ -75,8 +71,8 @@ pub fn load_manufact_formulas(package: &Package) -> HashMap<String, ManufactForm
             formula_id: fields.formula_id,
             item_id: fields.item_id,
             count: fields.count,
-            cost_point: row.i64("CostPoint").unwrap_or(0),
-            output_weight: row.i64("Weight").unwrap_or(0),
+            cost_point: row.i64_or_zero("CostPoint"),
+            output_weight: row.i64_or_zero("Weight"),
             costs: fields.costs,
             require_rooms: fields.require_rooms,
             require_stages: fields.require_stages,
@@ -98,21 +94,10 @@ fn path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
 
 const WAREHOUSE_ENABLED_AT: &[&str] = &["building", "manufactureWarehouseAt"];
 
-pub fn warehouse_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, WAREHOUSE_ENABLED_AT).is_some()
-}
-
-pub fn enable_warehouse(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !warehouse_enabled(state) {
-        crate::ext::ext_set_i64(state, WAREHOUSE_ENABLED_AT, now)?;
-    }
-    Ok(())
-}
+activation_switch!(WAREHOUSE_ENABLED_AT, warehouse_enabled, enable_warehouse);
 
 /// 未启用施工仓容规则时仍按存档等级补齐。
-pub fn backfill_warehouse_capacity(
-    state: &mut PlayerState, package: &Package,
-) -> Result<(), RuleError> {
+pub fn backfill_warehouse_capacity(state: &mut PlayerState, package: &Package) -> RuleResult {
     for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
         let room = ["building", "roomSlots", slot.as_str()];
         if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
@@ -122,7 +107,7 @@ pub fn backfill_warehouse_capacity(
         if state.get_i64(&cap).is_some_and(|value| value > 0) {
             continue;
         }
-        let level = state.get_i64(&[room[0], room[1], room[2], "level"]).unwrap_or(0);
+        let level = state.get_i64_or_zero(&[room[0], room[1], room[2], "level"]);
         if let Some(value) = manufact_capacity(package, level).filter(|&value| value > 0) {
             state.set_i64(&cap, value)?;
         }
@@ -141,7 +126,7 @@ pub fn enable_construction_warehouse(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut slots = state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default();
     slots.sort_unstable();
     for slot in slots {
@@ -149,8 +134,8 @@ pub fn enable_construction_warehouse(
         if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
             continue;
         }
-        let slot_state = state.get_i64(&[room[0], room[1], room[2], "state"]).unwrap_or_default();
-        let level = state.get_i64(&[room[0], room[1], room[2], "level"]).unwrap_or_default();
+        let slot_state = state.get_i64_or_zero(&[room[0], room[1], room[2], "state"]);
+        let level = state.get_i64_or_zero(&[room[0], room[1], room[2], "level"]);
         if slot_state != 1 || level <= 1 {
             continue;
         }
@@ -193,12 +178,8 @@ fn warehouse_by_weight(
     let base = state
         .get_i64(&path(slot, "capacity"))
         .filter(|capacity| *capacity > 0)?;
-    let bonus = state
-        .get_i64(&["building", "rooms", "MANUFACTURE", slot, "buff", "capacity"])
-        .unwrap_or(0);
-    let stored = state
-        .get_i64(&path(slot, "outputSolutionCnt"))
-        .unwrap_or(0)
+    let bonus = state.get_i64_or_zero(&["building", "rooms", "MANUFACTURE", slot, "buff", "capacity"]);
+    let stored = state.get_i64_or_zero(&path(slot, "outputSolutionCnt"))
         .max(0);
     Some(
         (base.saturating_add(bonus).max(0) / weight)
@@ -209,9 +190,9 @@ fn warehouse_by_weight(
 
 pub(crate) fn idle(
     state: &mut PlayerState, package: &Package, slot: &str, now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state.get_i64(&path(slot, "state")) != Some(1)
-        || state.get_i64(&path(slot, "remainSolutionCnt")).unwrap_or(0) <= 0
+        || state.get_i64_or_zero(&path(slot, "remainSolutionCnt")) <= 0
     {
         return Ok(true);
     }
@@ -228,7 +209,7 @@ pub(crate) fn idle(
 /// 只在满仓或排产耗尽时切段；下一段心情不再按工作费率扣除。
 pub(crate) fn next_stop(
     state: &mut PlayerState, formulas: &HashMap<String, ManufactFormula>, cursor: i64,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let mut next = None;
     for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
         let slot = slot.as_str();
@@ -236,7 +217,7 @@ pub(crate) fn next_stop(
             continue;
         }
         let Some(formula) = formula_for(state, formulas, slot)? else { continue };
-        let remain = state.get_i64(&path(slot, "remainSolutionCnt")).unwrap_or(0);
+        let remain = state.get_i64_or_zero(&path(slot, "remainSolutionCnt"));
         let count = remain.min(warehouse_available(state, &formula, slot, cursor).unwrap_or(remain));
         let speed = 1.0 + state.get_f64(&["building", "rooms", "MANUFACTURE", slot, "buff", "speed"]).unwrap_or(0.0);
         if count <= 0 || formula.cost_point <= 0 || speed <= 0.0 {
@@ -258,7 +239,7 @@ pub fn staffing_timeline_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, STAFFING_TIMELINE).is_some()
 }
 
-pub(crate) fn enable_staffing_timeline(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub(crate) fn enable_staffing_timeline(state: &mut PlayerState, now: i64) -> RuleResult {
     crate::ext::ext_set_i64(state, STAFFING_TIMELINE, now)?;
     Ok(())
 }
@@ -279,7 +260,7 @@ pub(crate) fn refresh_staffing_state(
     state: &mut PlayerState,
     slot_id: &str,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !staffing_timeline_enabled(state)
         || state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
     {
@@ -314,8 +295,8 @@ pub fn accrue_manufacture(
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
     ts: i64,
-) -> Result<ManufactureAccrual, RuleError> {
-    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+) -> RuleResult<ManufactureAccrual> {
+    if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
         return Ok(ManufactureAccrual::default());
     }
     let Some(formula) = formula_for(state, formulas, slot_id)? else {
@@ -329,19 +310,17 @@ pub fn accrue_manufacture_with(
     formula: &ManufactFormula,
     slot_id: &str,
     ts: i64,
-) -> Result<ManufactureAccrual, RuleError> {
+) -> RuleResult<ManufactureAccrual> {
     if state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE") {
         return Ok(ManufactureAccrual::default());
     }
-    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+    if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
         return Ok(ManufactureAccrual::default());
     }
     if formula.cost_point <= 0 {
         return Ok(ManufactureAccrual::default());
     }
-    let remain = state
-        .get_i64(&path(slot_id, "remainSolutionCnt"))
-        .unwrap_or(0);
+    let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
     if remain <= 0 {
         return Ok(ManufactureAccrual::default());
     }
@@ -386,9 +365,7 @@ pub fn accrue_manufacture_with(
     } else {
         0
     };
-    let output_solution_cnt = state
-        .get_i64(&path(slot_id, "outputSolutionCnt"))
-        .unwrap_or(0)
+    let output_solution_cnt = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         + produced;
     let remain_solution_cnt = remain - produced;
 
@@ -446,12 +423,7 @@ impl SettleOutcome {
             .fold(0i64, |sum, product| sum.saturating_add(product.batches))
     }
 
-    fn record(
-        &self,
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        now: i64,
-    ) -> Result<(), RuleError> {
+    fn record(&self, state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
         let batches = self.batches();
         if batches == 0 {
             return Ok(());
@@ -489,20 +461,15 @@ impl SettleOutcome {
 }
 
 fn gold_of(state: &mut PlayerState) -> i64 {
-    state.get_i64(&["status", "gold"]).unwrap_or(0)
+    state.get_i64_or_zero(&["status", "gold"])
 }
 
-fn set_field(
-    state: &mut PlayerState,
-    slot_id: &str,
-    field: &str,
-    value: i64,
-) -> Result<(), RuleError> {
+fn set_field(state: &mut PlayerState, slot_id: &str, field: &str, value: i64) -> RuleResult {
     state.set_i64(&path(slot_id, field), value)?;
     Ok(())
 }
 
-fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> Result<(), RuleError> {
+fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> RuleResult {
     state.set_value(
         &path(slot_id, "processPoint"),
         serde_json::Value::from(value),
@@ -514,7 +481,7 @@ pub(crate) fn formula_for(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
-) -> Result<Option<ManufactFormula>, RuleError> {
+) -> RuleResult<Option<ManufactFormula>> {
     if let Some(reservation) = reservation::read(state, slot_id)? {
         return Ok(Some(reservation.formula()));
     }
@@ -531,7 +498,7 @@ pub fn settle_manufacture(
     supplement: i64,
     input_capacity: i64,
     ts: i64,
-) -> Result<SettleOutcome, RuleError> {
+) -> RuleResult<SettleOutcome> {
     let mut out = SettleOutcome {
         rooms: room_slot_ids.len(),
         ..SettleOutcome::default()
@@ -557,7 +524,7 @@ pub fn settle_manufacture(
     Ok(out)
 }
 
-fn merged_costs(costs: impl IntoIterator<Item = ManufactCost>) -> Result<Vec<ManufactCost>, RuleError> {
+fn merged_costs(costs: impl IntoIterator<Item = ManufactCost>) -> RuleResult<Vec<ManufactCost>> {
     let mut merged: Vec<ManufactCost> = Vec::new();
     for cost in costs.into_iter().filter(|cost| cost.count > 0) {
         // 所有 GOLD 行共用 status.gold，其余成本按 inventory 物品合并。
@@ -586,11 +553,9 @@ fn collect_room(
     slot_id: &str,
     now: i64,
     out: &mut SettleOutcome,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     accrue_manufacture(state, formulas, slot_id, now)?;
-    let harvested = state
-        .get_i64(&path(slot_id, "outputSolutionCnt"))
-        .unwrap_or(0);
+    let harvested = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"));
     if harvested <= 0 {
         return Ok(harvested);
     }
@@ -629,9 +594,7 @@ fn collect_room(
         .and_then(|balance| balance.checked_add(count)).or_internal("制造产出库存溢出")?;
     if batches < harvested {
         // 普通收货继续排产未支付的批次。换方与取消按新计划覆盖剩余份数。
-        let remain = state
-            .get_i64(&path(slot_id, "remainSolutionCnt"))
-            .unwrap_or(0);
+        let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
         let remain = remain.checked_add(harvested - batches).or_internal("制造排产份数溢出")?;
         set_field(state, slot_id, "remainSolutionCnt", remain)?;
     }
@@ -677,10 +640,8 @@ fn reset_room_after_settle(
     harvested: i64,
     input_capacity: i64,
     ts: i64,
-) -> Result<bool, RuleError> {
-    let remain = state
-        .get_i64(&path(slot_id, "remainSolutionCnt"))
-        .unwrap_or(0);
+) -> RuleResult<bool> {
+    let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
     let restocked = harvested > 0
         && supplement > 0
         && remain < input_capacity
@@ -729,7 +690,7 @@ pub fn change_manufacture_solution(
     solution_count: i64,
     input_capacity: i64,
     ts: i64,
-) -> Result<ChangeSolutionOutcome, RuleError> {
+) -> RuleResult<ChangeSolutionOutcome> {
     // 切换失败须一并撤销收货、退款和时间推进。
     let mut staged = state.fork();
     let outcome = change_manufacture_plan(
@@ -751,7 +712,7 @@ fn change_manufacture_plan(
     solution_count: i64,
     input_capacity: i64,
     ts: i64,
-) -> Result<ChangeSolutionOutcome, RuleError> {
+) -> RuleResult<ChangeSolutionOutcome> {
     let mut out = ChangeSolutionOutcome::default();
     if state.get(&path(room_slot_id, "state")).is_none()
         || state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
@@ -786,7 +747,7 @@ fn change_manufacture_plan(
     collect_room(state, formulas, room_slot_id, ts, &mut out.settlement)?;
     let old = reservation::read(state, room_slot_id)?;
     let still_legacy = legacy_paid
-        && state.get_i64(&path(room_slot_id, "remainSolutionCnt")).unwrap_or(0) > 0;
+        && state.get_i64_or_zero(&path(room_slot_id, "remainSolutionCnt")) > 0;
     let new = match target.as_ref() {
         Some(formula) if !still_legacy && formula.costs.iter().any(|cost| cost.count > 0) => {
             Some(reservation::Reservation::new(formula, count)?)
@@ -840,7 +801,7 @@ pub fn accelerate_solution(
     cost: Option<i64>,
     reduce_time_unit: i64,
     ts: i64,
-) -> Result<AccelerateSolutionOutcome, RuleError> {
+) -> RuleResult<AccelerateSolutionOutcome> {
     let empty = || AccelerateSolutionOutcome {
         slot_id: slot_id.to_string(),
         ..AccelerateSolutionOutcome::default()
@@ -848,7 +809,7 @@ pub fn accelerate_solution(
     if state.get(&path(slot_id, "state")).is_none() {
         return Ok(empty());
     }
-    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+    if state.get_i64_or_zero(&path(slot_id, "state")) != 1 {
         return Ok(empty());
     }
     let Some(formula) = formula_for(state, formulas, slot_id)? else {
@@ -864,7 +825,7 @@ pub fn accelerate_solution_with(
     cost: Option<i64>,
     reduce_time_unit: i64,
     ts: i64,
-) -> Result<AccelerateSolutionOutcome, RuleError> {
+) -> RuleResult<AccelerateSolutionOutcome> {
     let mut out = AccelerateSolutionOutcome {
         slot_id: slot_id.to_string(),
         ..AccelerateSolutionOutcome::default()
@@ -872,7 +833,7 @@ pub fn accelerate_solution_with(
     if state.get(&path(slot_id, "state")).is_none() {
         return Ok(out);
     }
-    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1
+    if state.get_i64_or_zero(&path(slot_id, "state")) != 1
         || paused_for_staffing(state, slot_id)
     {
         return Ok(out);
@@ -884,7 +845,7 @@ pub fn accelerate_solution_with(
         return Ok(out);
     }
     accrue_manufacture_with(state, formula, slot_id, ts)?;
-    let remain = state.get_i64(&path(slot_id, "remainSolutionCnt")).unwrap_or(0);
+    let remain = state.get_i64_or_zero(&path(slot_id, "remainSolutionCnt"));
     let work_limit = remain.min(warehouse_available(state, formula, slot_id, ts).unwrap_or(remain));
     if work_limit <= 0 {
         return Ok(out);
@@ -897,7 +858,7 @@ pub fn accelerate_solution_with(
     let left = stable_points(target as f64 * points - progress, target as f64 * points);
     let needed = work_ratio(left, unit).ceil().max(1.0) as i64;
     let spent = cost.unwrap_or(needed).min(needed);
-    let labor = state.get_i64(&["building", "status", "labor", "value"]).unwrap_or(0);
+    let labor = state.get_i64_or_zero(&["building", "status", "labor", "value"]);
     if labor < spent {
         return Ok(out);
     }
@@ -908,7 +869,7 @@ pub fn accelerate_solution_with(
     } else {
         stable_points(total - produced as f64 * points, total).max(0.0)
     };
-    let output = state.get_i64(&path(slot_id, "outputSolutionCnt")).unwrap_or(0)
+    let output = state.get_i64_or_zero(&path(slot_id, "outputSolutionCnt"))
         .checked_add(produced).or_internal("制造产出数量溢出")?;
     state.set_i64(&["building", "status", "labor", "value"], labor - spent)?;
     set_process_point(state, slot_id, next)?;

@@ -1,17 +1,11 @@
 use std::collections::BTreeSet;
-
 use crate::grant::grant_rewards_with_chars;
 use crate::activities::shared::medals::Act42D0Battle;
 use dtnext_data::record::rows;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_read, ext_remove, ext_set};
 use dtnext_rules_core::report::{
     login_time_of, merge_activity_battle_stats, report_fields,
@@ -90,7 +84,7 @@ fn unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
 }
 
-fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> RuleResult {
     let defaults = [
         ("milestone", json!(0)),
         ("areas", json!({})),
@@ -125,7 +119,7 @@ fn initialize(state: &mut PlayerState, activity: Activity<'_>, now: i64) -> Resu
     challenge::refresh(state, activity, now)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if unlocked(state) {
         for activity in activities(package).filter(|a| (a.start..=a.reward_end).contains(&now)) {
             initialize(state, activity, now)?;
@@ -185,7 +179,7 @@ fn validate_squad(
     package: &Package,
     squad: &Value,
     assist: Option<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut chars = BTreeSet::new();
     chars.extend(assist.map(str::to_owned));
     for slot in dtnext_rules_core::squad::parse_slots(&squad["slots"])?
@@ -215,7 +209,7 @@ pub fn start(
     package: &Package,
     now: i64,
     request: Start<'_>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(activity) = activities(package)
         .find(|a| a.id == request.activity_id && (a.start..=a.end).contains(&now))
         .filter(|_| unlocked(state))
@@ -235,7 +229,7 @@ pub fn start(
         };
         rating
     };
-    let assist = request.assist_friend.get("charId").and_then(Value::as_str);
+    let assist = request.assist_friend.field_str("charId");
     validate_squad(state, package, request.squad, assist)?;
     initialize(state, activity, now)?;
     let battle = Battle {
@@ -267,7 +261,7 @@ pub fn finish(
     challenge: bool,
     data: &str,
     battle_data: &Value,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     let activity = activities(package).find(|a| a.id == activity_id).or_bad_request("纷争演绎活动不存在")?;
     let pending = [EXT, activity.id, "pending"];
     let receipt = [
@@ -299,10 +293,8 @@ pub fn finish(
         ..Finish::default()
     };
     let passed = if challenge {
-        let Some(passed) = challenge::settle(state, activity, &battle, &report, &mut outcome)?
-        else {
-            return Err(RuleError::bad_request("创伤干预战报缺少有效波次统计"));
-        };
+        let passed = challenge::settle(state, activity, &battle, &report, &mut outcome)?
+            .or_bad_request("创伤干预战报缺少有效波次统计")?;
         passed
     } else {
         let passed = rank >= 2;
@@ -311,9 +303,7 @@ pub fn finish(
     };
     let milestone = ["activity", TYPE, activity.id, "milestone"];
     outcome.is_new = outcome.milestone_got > 0;
-    outcome.milestone_after = state
-        .get_i64(&milestone)
-        .unwrap_or(0)
+    outcome.milestone_after = state.get_i64_or_zero(&milestone)
         .saturating_add(outcome.milestone_got);
     if outcome.is_new {
         state.set_i64(&milestone, outcome.milestone_after)?;
@@ -351,13 +341,11 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestones: &[String],
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let activity = activities(package)
         .find(|a| a.id == activity_id && (a.start..=a.reward_end).contains(&now))
         .filter(|_| unlocked(state)).or_bad_request("思维下潜未开放")?;
-    let points = state
-        .get_i64(&["activity", TYPE, activity.id, "milestone"])
-        .unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", TYPE, activity.id, "milestone"]);
     let got_path = ["activity", TYPE, activity.id, "milestoneRecv"];
     let mut got = state
         .get(&got_path)
@@ -370,7 +358,7 @@ pub fn claim(
         .filter(|(id, _)| requested.contains(id))
         .collect();
     RuleError::reject_if(selected.len() != requested.len(), "思维下潜奖励不存在")?;
-    selected.sort_by_key(|(id, row)| (row.i64("OrderId").unwrap_or(0), *id));
+    selected.sort_by_key(|(id, row)| (row.i64_or_zero("OrderId"), *id));
     let mut bundles = Vec::new();
     for (id, row) in selected {
         if got.iter().any(|value| value.as_str() == Some(id)) {

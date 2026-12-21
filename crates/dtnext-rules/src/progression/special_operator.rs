@@ -1,16 +1,13 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::special_operator::{
     confirmed, detail, front_satisfied, mastery_levels, reaches, NODE_TYPE, TABLE,
 };
 pub(crate) use dtnext_rules_core::special_operator::{is_special_operator, owned_instance};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
 use dtnext_rules_core::mission::collection::{record_operator, OperatorEvent};
-use crate::{RuleError, RuleOptionExt};
 
 // 电弧、机械师 PRTS 培训说明；经验阶梯从内容包读取。
 const EXPERIENCE_PER_SCORE: i64 = 27;
@@ -21,10 +18,10 @@ pub fn unlock_training_node(
     now: i64,
     inst: &str,
     id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let path = ["troop", "chars", inst];
     let character = state.get(&path).or_bad_request("干员实例不存在")?;
-    let char_id = character["charId"].as_str().unwrap_or_default();
+    let char_id = character["charId"].str_or_empty();
     let detail =
         detail(pkg, char_id).or_bad_request("该干员没有特勤培训")?;
     let node = detail.dict_record("NodeUnlockData", id).or_bad_request("未知特勤培训节点")?;
@@ -38,7 +35,7 @@ pub fn unlock_training_node(
     if !reaches(&character, &node) || !front_satisfied(pkg, &detail, &nodes, &character, &node) {
         return Err(RuleError::bad_request("尚未满足培训节点的等级或前置条件"));
     }
-    if let Some(mission) = node.str("UnlockTaskId").filter(|id| !id.is_empty()) {
+    if let Some(mission) = node.nonempty_str("UnlockTaskId") {
         if !crate::mission_progress::special_training_completed(state, pkg, char_id, mission) {
             return Err(RuleError::bad_request("尚未完成该节点的特勤培训任务"));
         }
@@ -50,7 +47,7 @@ pub fn unlock_training_node(
             let phase = detail.dict_record("EvolveNodeData", id)
                 .and_then(|row| row.i64("ToEvolvePhase"))
                 .filter(|phase| (1..=2).contains(phase)).or_internal("特勤精英化节点缺少目标阶段")?;
-            let current = character["evolvePhase"].as_i64().unwrap_or(0);
+            let current = character["evolvePhase"].i64_or_zero();
             if current < phase {
                 RuleError::reject_if(current + 1 != phase, "不能跳过特勤精英阶段")?;
                 candidate.set_i64(&["troop", "chars", inst, "evolvePhase"], phase)?;
@@ -84,7 +81,7 @@ pub fn unlock_training_node(
         "SKILL" => {
             let row = detail.dict_record("SkillNodeData", id).or_internal("特勤技能节点缺少配置")?;
             let level = row.i64("SkillLevel").unwrap_or(1);
-            let specialization = row.i64("SkillSpLevel").unwrap_or(0);
+            let specialization = row.i64_or_zero("SkillSpLevel");
             let existing = character["mainSkillLvl"].as_i64().unwrap_or(1);
             if level > existing {
                 candidate.set_i64(&["troop", "chars", inst, "mainSkillLvl"], level)?;
@@ -100,7 +97,7 @@ pub fn unlock_training_node(
                     .iter_mut()
                     .find(|skill| skill["skillId"].as_str() == Some(skill_id))
                     .or_internal("干员技能状态缺失")?;
-                let before = skill["specializeLevel"].as_i64().unwrap_or(0);
+                let before = skill["specializeLevel"].i64_or_zero();
                 if specialization > before {
                     skill["specializeLevel"] = json!(specialization);
                     candidate.set_value(&["troop", "chars", inst, "skills"], json!(skills))?;
@@ -150,7 +147,7 @@ fn sync_automatic_equips(
     detail: &Record<'_>,
     char_id: &str,
     inst: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(rows) = detail.list("UniEquipNodeData") else {
         return Ok(());
     };
@@ -197,9 +194,7 @@ pub(crate) fn can_gain_exp(state: &mut PlayerState, pkg: &Package, char_id: &str
     if !is_special_operator(pkg, char_id) {
         return false;
     }
-    let phase = state
-        .get_i64(&["troop", "chars", &inst, "evolvePhase"])
-        .unwrap_or(0);
+    let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
     let level = state
         .get_i64(&["troop", "chars", &inst, "level"])
         .unwrap_or(1);
@@ -212,7 +207,7 @@ pub(crate) fn gain_exp(
     now: i64,
     char_id: &str,
     amount: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     if amount <= 0 {
         return Ok(0);
     }
@@ -222,9 +217,7 @@ pub(crate) fn gain_exp(
     let Some(inst) = owned_instance(state, char_id) else {
         return Ok(0);
     };
-    let phase = state
-        .get_i64(&["troop", "chars", &inst, "evolvePhase"])
-        .unwrap_or(0);
+    let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
     let mut level = state
         .get_i64(&["troop", "chars", &inst, "level"])
         .unwrap_or(1)
@@ -239,7 +232,7 @@ pub(crate) fn gain_exp(
     let rows = detail.int_lists("SpecialOperatorExpMap").or_internal("缺少特勤经验曲线")?;
     let row = rows.get(phase as usize).or_internal("缺少精英阶段特勤经验曲线")?;
     let xp_path = ["troop", "chars", &inst, "exp"];
-    let previous = state.get_i64(&xp_path).unwrap_or(0).max(0);
+    let previous = state.get_i64_or_zero(&xp_path).max(0);
     let mut remaining = previous.saturating_add(amount);
     while level < cap {
         let cost = row
@@ -274,7 +267,7 @@ pub(crate) fn settle_exp(
     theme: &str,
     mode: &str,
     score: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut projected = Vec::new();
     if mode != "NORMAL" || score <= 0 {
         return Ok(projected);
@@ -329,7 +322,7 @@ pub(crate) fn pinned_recipient(state: &mut PlayerState, pkg: &Package) -> Option
         .find(|id| owned_instance(state, id).is_some())
 }
 
-pub fn pin(state: &mut PlayerState, pkg: &Package, inst: &str) -> Result<bool, RuleError> {
+pub fn pin(state: &mut PlayerState, pkg: &Package, inst: &str) -> RuleResult<bool> {
     let Some(char_id) = state.get_str(&["troop", "chars", inst, "charId"]) else {
         return Ok(false);
     };

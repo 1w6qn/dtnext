@@ -1,12 +1,8 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
-use dtnext_rules_core::reward::{replicate_furniture, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::reward::replicate_furniture;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::stage::COMPLETE_STATE;
 use dtnext_rules_core::item::{GOLD_ID, GOLD_TYPE};
 use dtnext_rules_core::random::seeded_stage_drop;
@@ -59,11 +55,7 @@ pub fn retro_open(state: &mut PlayerState) -> bool {
     retro::block_open(state, RETRO)
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_open_entries(
         state,
         package,
@@ -86,7 +78,7 @@ fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     crate::activities::shared::tables::first_detail(package, "TypeAct5d0Data", id)
 }
 
-fn init_points(state: &mut PlayerState, id: &str, token: &str) -> Result<(), RuleError> {
+fn init_points(state: &mut PlayerState, id: &str, token: &str) -> RuleResult {
     let points = ["activity", KIND, id, MILESTONE, "points", token];
     if state.get_i64(&points).is_none() {
         state.set_i64(&points, 0)?;
@@ -98,7 +90,7 @@ fn init_points(state: &mut PlayerState, id: &str, token: &str) -> Result<(), Rul
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !accessible(state) {
         return Ok(());
     }
@@ -112,11 +104,11 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-pub(crate) fn add_points(state: &mut PlayerState, id: &str, amount: i64) -> Result<(), RuleError> {
+pub(crate) fn add_points(state: &mut PlayerState, id: &str, amount: i64) -> RuleResult {
     let token = token_id(id).or_internal("未知的喧闹法则期次")?;
     init_points(state, id, token)?;
     let path = ["activity", KIND, id, MILESTONE, "points", token];
-    let total = state.get_i64(&path).unwrap_or(0).saturating_add(amount);
+    let total = state.get_i64_or_zero(&path).saturating_add(amount);
     state.set_i64(&path, total)?;
     Ok(())
 }
@@ -127,7 +119,7 @@ pub fn claim_milestone(
     now: i64,
     id: &str,
     reward_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if edition_at(package, now, true) != Some(id) || !accessible(state) {
         return Err(RuleError::bad_request("喧闹法则尚未解锁或领奖已结束"));
     }
@@ -136,8 +128,7 @@ pub fn claim_milestone(
         .str("MileStoneTokenId")
         .filter(|token| Some(*token) == token_id(id)).or_internal("缺少终极企鹅勋章配置")?;
     let milestones = detail.list("MileStoneInfo").or_internal("缺少喧闹法则里程碑配置")?;
-    let milestone = (0..milestones.len())
-        .filter_map(|index| milestones.table(index))
+    let milestone = milestones.records()
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的喧闹法则里程碑")?;
     let mark = ["activity", KIND, id, MILESTONE, "got", reward_id];
     if state.contains(&mark) {
@@ -145,9 +136,7 @@ pub fn claim_milestone(
     }
     let target = milestone
         .i64("TokenNum").filter(|&count| count > 0).or_internal("缺少喧闹法则里程碑目标")?;
-    if state
-        .get_i64(&["activity", KIND, id, MILESTONE, "points", token])
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&["activity", KIND, id, MILESTONE, "points", token])
         < target
     {
         return Err(RuleError::bad_request("终极企鹅勋章数量不足"));

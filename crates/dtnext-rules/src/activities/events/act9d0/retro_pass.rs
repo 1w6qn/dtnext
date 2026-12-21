@@ -1,12 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::tables::dictionary;
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE,
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
-use crate::RuleError;
 
 pub(crate) const HISTORY: &str = "act9d0Retro";
 
@@ -32,7 +29,7 @@ pub(crate) fn record_clear(
     package: &Package,
     stage: &str,
     started_at: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(retro_id) = super::retro_id(package, stage, started_at)
         .filter(|id| future_rerun(package, id, started_at))
     {
@@ -41,11 +38,7 @@ pub(crate) fn record_clear(
     Ok(())
 }
 
-pub(super) fn refresh_permissions(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh_permissions(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(root) = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS) else {
         return Ok(());
     };

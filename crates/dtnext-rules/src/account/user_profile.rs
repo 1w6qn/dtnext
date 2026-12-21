@@ -1,12 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::item::{buy_ap_daily_limit, current_ap, grant_ap, Resource};
 use dtnext_rules_core::reset::game_day_key;
 use dtnext_rules_core::tables::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
-use dtnext_state::{PlayerState, WalletCurrency};
-use serde_json::{json, Value};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_state::WalletCurrency;
 
 pub const NICKNAME_ACCEPTED: i64 = 0;
 const NICKNAME_INVALID_LENGTH: i64 = 1;
@@ -44,7 +41,7 @@ pub fn change_secretary(
     package: Option<&Package>,
     char_inst_id: i64,
     skin_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let key = char_inst_id.to_string();
     let Some(_) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
         return Ok(false);
@@ -64,7 +61,7 @@ pub(crate) fn initialize_default_avatars(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(data) = package
         .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
         .and_then(|root| root.table("PlayerAvatarData"))
@@ -82,7 +79,7 @@ pub(crate) fn initialize_default_avatars(
             (group == "DEFAULT" && !id.is_empty()
                 && !row.bool("IsSecret").unwrap_or_default()
                 && !row.bool("AvatarLimit").unwrap_or_default())
-                .then(|| (id.to_owned(), row.i64("AvatarStartTs").unwrap_or_default()))
+                .then(|| (id.to_owned(), row.i64_or_zero("AvatarStartTs")))
         }).collect())
     });
     if icons.0.iter().any(|(id, since)| id == default && *since <= now) {
@@ -100,7 +97,7 @@ pub fn change_avatar(
     package: Option<&Package>,
     avatar_type: &str,
     avatar_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let package = package.or_internal("内容包未加载，无法校验头像")?;
     RuleError::reject_if(!matches!(avatar_type, "NONE" | "ASSISTANT" | "ICON" | "DEFAULT"), "未知头像类型")?;
     let Some(assistant) = avatar_assistant(package, avatar_id) else {
@@ -125,12 +122,12 @@ fn avatar_assistant(package: &Package, avatar_id: &str) -> Option<bool> {
     Some(avatar.i64("AvatarType") == Some(1))
 }
 
-pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleError> {
+pub fn change_resume(state: &mut PlayerState, resume: &str) -> RuleResult {
     state.set_value(&["status", "resume"], Value::from(resume))?;
     Ok(())
 }
 
-pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, RuleError> {
+pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> RuleResult<i64> {
     let result = evaluate_nick_name(nick_name);
     if result != NICKNAME_ACCEPTED {
         return Ok(result);
@@ -162,7 +159,7 @@ pub fn use_rename_card(
     item_id: &str,
     inst_id: Option<&str>,
     nick_name: &str,
-) -> Result<RenameOutcome, RuleError> {
+) -> RuleResult<RenameOutcome> {
     let (item_type, _) = dtnext_rules_core::item::item_meta(package, item_id)?;
     if item_type != "RENAMING_CARD" && item_type != "RENAMING_CARD_2" {
         return Err(RuleError::bad_request(format!(
@@ -193,7 +190,7 @@ pub fn buy_ap(
     package: Option<&Package>,
     state: &mut PlayerState,
     now: i64,
-) -> Result<BuyApOutcome, RuleError> {
+) -> RuleResult<BuyApOutcome> {
     let one_diamond_ap = constant(package, "OneDiamondAp")
         .unwrap_or(DEFAULT_ONE_DIAMOND_AP)
         .max(1);
@@ -240,7 +237,7 @@ pub fn exchange_diamond_shard(
     package: Option<&Package>,
     state: &mut PlayerState,
     count: i64,
-) -> Result<DiamondShardOutcome, RuleError> {
+) -> RuleResult<DiamondShardOutcome> {
     RuleError::reject_if(count <= 0, "非法参数")?;
     if state.wallet_balance(WalletCurrency::AndroidDiamond) < count {
         return Ok(DiamondShardOutcome::Insufficient);

@@ -11,10 +11,7 @@ use crate::rlv2::map::rogue6::{
     position as template_position, rogue6_portal_templates, Rogue6Construction,
 };
 use dtnext_rules_core::random::{SeededRng, RandomSource};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod dynamics;
@@ -205,19 +202,12 @@ fn random_index(rng: &mut SeededRng, len: usize) -> usize {
     ((rng.next_f64() * len as f64) as usize).min(len.saturating_sub(1))
 }
 
-fn pick_template(
-    family: usize,
-    rng: &mut SeededRng,
-) -> Result<&'static Rogue6Construction, RuleError> {
+fn pick_template(family: usize, rng: &mut SeededRng) -> RuleResult<&'static Rogue6Construction> {
     let candidates = rogue6_portal_templates(family as u8).collect::<Vec<_>>();
     candidates.get(random_index(rng, candidates.len())).copied().or_internal("黑潭构造模板缺失")
 }
 
-fn pick_variation(
-    detail: &Record<'_>,
-    family: usize,
-    rng: &mut SeededRng,
-) -> Result<String, RuleError> {
+fn pick_variation(detail: &Record<'_>, family: usize, rng: &mut SeededRng) -> RuleResult<String> {
     let candidates = if family <= 4 {
         (1..=4)
             .map(|index| format!("variation_{index}"))
@@ -229,9 +219,7 @@ fn pick_variation(
         .into_iter()
         .filter(|key| contains_key(detail, "VariationData", key))
         .collect::<Vec<_>>();
-    if available.is_empty() {
-        return Err(RuleError::internal("黑潭乌托邦效果数据缺失"));
-    }
+    RuleError::internal_if(available.is_empty(), "黑潭乌托邦效果数据缺失")?;
     Ok(available[random_index(rng, available.len())].clone())
 }
 
@@ -356,11 +344,7 @@ pub(in crate::rlv2) fn resolve_scene_node(current: &mut Value) {
     }
 }
 
-pub(in crate::rlv2) fn finish_duel_node(
-    state: &mut PlayerState,
-    zone: i64,
-    node: &str,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn finish_duel_node(state: &mut PlayerState, zone: i64, node: &str) -> RuleResult {
     let Some(zone_id) = state
         .get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
         .and_then(|id| id.as_str().map(str::to_owned))
@@ -570,7 +554,7 @@ pub(in crate::rlv2) fn enter(
     choice: &str,
     zone_key: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("黑潭仅适用于 rogue_6"));
     }
@@ -579,7 +563,7 @@ pub(in crate::rlv2) fn enter(
     let zone_key_str = zone_key.to_string();
     let module_key = zone_id.clone();
     let grid = current.pointer("/module/gridZone").or_bad_request("当前对局没有网格区域模块")?;
-    if grid.get("zones").and_then(Value::as_object).is_none()
+    if grid.field_object("zones").is_none()
         || current
             .pointer("/map/zones")
             .and_then(Value::as_object)
@@ -597,21 +581,19 @@ pub(in crate::rlv2) fn enter(
     }
 
     let cursor = player.pointer("/cursor").or_bad_request("当前玩家位置无效")?;
-    let return_zone = cursor.get("zone").and_then(Value::as_i64).or_bad_request("当前玩家区域无效")?;
+    let return_zone = cursor.field_i64("zone").or_bad_request("当前玩家区域无效")?;
     RuleError::reject_if(!portal_family_available(family, return_zone), "该乌托邦不会出现在当前层")?;
     let position = cursor.get("position").or_bad_request("当前玩家位置无效")?;
     let return_x = position
-        .get("x").and_then(Value::as_i64).filter(|value| *value >= 0).or_bad_request("当前玩家坐标无效")?;
-    let return_y = position
-        .get("y")
-        .and_then(Value::as_i64)
+        .field_i64("x").filter(|value| *value >= 0).or_bad_request("当前玩家坐标无效")?;
+    let return_y = position.field_i64("y")
         .filter(|value| (0..100).contains(value)).or_bad_request("当前玩家坐标无效")?;
     let return_node = return_x
         .checked_mul(100).and_then(|value| value.checked_add(return_y)).or_bad_request("当前玩家坐标溢出")?;
     if current["map"]["zones"][return_zone.to_string()]["nodes"][return_node.to_string()]["type"].as_i64() != Some(PORTAL) {
         return Err(RuleError::bad_request("当前节点不是黑潭入口"));
     }
-    let return_step_remain = grid.get("stepRemain").and_then(Value::as_i64).unwrap_or(20);
+    let return_step_remain = grid.field_i64("stepRemain").unwrap_or(20);
 
     let random_seed = seed(
         now,
@@ -623,9 +605,7 @@ pub(in crate::rlv2) fn enter(
     let template = pick_template(family, &mut rng)?;
     let stages = stage_ids(detail, return_zone);
     let blind_spot = blind_spot_types(detail, &zone_id);
-    if family == 5 && blind_spot.is_empty() {
-        return Err(RuleError::internal("全知者盲区缺少节点池"));
-    }
+    RuleError::internal_if(family == 5 && blind_spot.is_empty(), "全知者盲区缺少节点池")?;
     let (module_zone, mut map_zone) = build_zones(
         template,
         zone_key,
@@ -693,7 +673,7 @@ pub(in crate::rlv2) fn complete_domain_node(
     state: &mut PlayerState,
     current: &Value,
     player: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
     let Some(var) = variation(current, zone) else { return Ok(()) };
     let Some(node) = player.pointer("/cursor/position").and_then(node_index) else { return Ok(()) };
@@ -702,7 +682,7 @@ pub(in crate::rlv2) fn complete_domain_node(
     if cell.get("fts").is_none() {
         return Ok(());
     }
-    let kind = cell["type"].as_i64().unwrap_or(0);
+    let kind = cell["type"].i64_or_zero();
     let gold = match var {
         "variation_7" if kind != EMPTY_GLADE => 10,
         "variation_9" if kind == SACRIFICE => 5,
@@ -721,19 +701,16 @@ pub(in crate::rlv2) fn leave(
     current: &mut Value,
     player: &mut Value,
     zone: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(portal) = crate::ext::ext_get(state, PORTAL_PATH)
-        .filter(|portal| portal.get("zoneKey").and_then(Value::as_i64) == Some(zone))
+        .filter(|portal| portal.field_i64("zoneKey") == Some(zone))
     else {
         return Ok(false);
     };
-    let return_zone = portal.get("returnZone").and_then(Value::as_i64).or_internal("黑潭返回区域缺失")?;
+    let return_zone = portal.field_i64("returnZone").or_internal("黑潭返回区域缺失")?;
     let return_node = portal
-        .get("returnNode")
-        .and_then(Value::as_i64).filter(|value| *value >= 0).or_internal("黑潭返回节点无效")?;
-    let return_step_remain = portal
-        .get("returnStepRemain")
-        .and_then(Value::as_i64)
+        .field_i64("returnNode").filter(|value| *value >= 0).or_internal("黑潭返回节点无效")?;
+    let return_step_remain = portal.field_i64("returnStepRemain")
         .unwrap_or(0);
     let zone_key = zone.to_string();
     let module_key = current["map"]["zones"][&zone_key]["id"].as_str().or_internal("黑潭区域缺少 ID")?;
@@ -762,9 +739,7 @@ pub(in crate::rlv2) fn leave(
         json!({ "x": return_node / 100, "y": return_node % 100 }),
     );
     reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
-    let has_pending = player_candidate
-        .get("pending")
-        .and_then(Value::as_array)
+    let has_pending = player_candidate.field_array("pending")
         .is_some_and(|pending| !pending.is_empty());
     player_candidate["state"] = json!(if has_pending { "PENDING" } else { "WAIT_MOVE" });
 
@@ -788,7 +763,7 @@ pub(in crate::rlv2) fn leave(
     Ok(true)
 }
 
-fn route_nodes(route: &Value) -> Result<Vec<String>, RuleError> {
+fn route_nodes(route: &Value) -> RuleResult<Vec<String>> {
     let nodes = route
         .as_array().filter(|nodes| !nodes.is_empty() && nodes.len() <= 256).or_bad_request("网格路线无效")?;
     nodes
@@ -828,12 +803,12 @@ fn refresh_blind_spot(
     module: &mut Value,
     now: i64,
     changed: &mut BTreeSet<String>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = &mut map["zones"][&plan.map_key];
     if zone["variation"].get(0).and_then(Value::as_str) != Some("variation_5") {
         return Ok(());
     }
-    let config_id = zone["id"].as_str().unwrap_or_default();
+    let config_id = zone["id"].str_or_empty();
     let node_types = blind_spot_types(detail, config_id);
     if node_types.is_empty() {
         return Ok(());
@@ -913,7 +888,7 @@ fn node_kind(map_node: &Value, grid_node: &Value) -> Option<i64> {
     grid_node
         .pointer("/content/kind")
         .and_then(Value::as_i64)
-        .or_else(|| map_node.get("type").and_then(Value::as_i64))
+        .or_else(|| map_node.field_i64("type"))
 }
 
 fn can_land(grid_node: &Value, kind: i64) -> bool {
@@ -921,9 +896,7 @@ fn can_land(grid_node: &Value, kind: i64) -> bool {
 }
 
 fn has_pending(player: &Value) -> bool {
-    player
-        .get("pending")
-        .and_then(Value::as_array)
+    player.field_array("pending")
         .is_some_and(|pending| !pending.is_empty())
 }
 
@@ -958,7 +931,7 @@ fn plan_vehicle(
     map_nodes: &Map<String, Value>,
     grid_nodes: &Map<String, Value>,
     occupied: &BTreeMap<String, String>,
-) -> Result<Option<VehicleMove>, RuleError> {
+) -> RuleResult<Option<VehicleMove>> {
     let Some(active) = current.pointer("/module/scrap/activeVehicle") else {
         return Ok(None);
     };
@@ -969,23 +942,16 @@ fn plan_vehicle(
         return Ok(None);
     }
     let inst_id = active
-        .get("instId")
-        .and_then(Value::as_str).filter(|id| !id.is_empty()).or_bad_request("当前载具实例无效")?;
+        .field_str("instId").filter(|id| !id.is_empty()).or_bad_request("当前载具实例无效")?;
     let item = current["module"]["scrap"]["inventory"]
         .get(inst_id).or_bad_request("当前载具已不在零件箱中")?;
-    let definition = item
-        .get("id")
-        .and_then(Value::as_str)
+    let definition = item.field_str("id")
         .and_then(|id| scrap::move_definition(pkg, id)).or_bad_request("当前加工品不能用于移动")?;
-    let count = definition.i64("Count").unwrap_or(0);
-    let used = item
-        .get("useCnt")
-        .and_then(Value::as_i64)
+    let count = definition.i64_or_zero("Count");
+    let used = item.field_i64("useCnt")
         .filter(|used| (0..count).contains(used)).or_bad_request("当前加工品没有可用次数")?;
-    let cost = definition.i64("Step").unwrap_or(0);
-    if cost < 0 {
-        return Err(RuleError::internal("加工品行动力配置无效"));
-    }
+    let cost = definition.i64_or_zero("Step");
+    RuleError::internal_if(cost < 0, "加工品行动力配置无效")?;
     // 2.7.91 的该效果只配置 LAST_CHANCE；先算实际成本，再校验行动力。
     let cost =
         if used + 1 == count && scrap::has_relic_buff(pkg, current, "vehicle_move_no_ap_cost") {
@@ -993,7 +959,7 @@ fn plan_vehicle(
         } else {
             cost
         };
-    let range_type = definition.i64("RangeType").unwrap_or_default();
+    let range_type = definition.i64_or_zero("RangeType");
     let offsets = match range_type {
         0 => {
             let module = scrap::module_definition(pkg).or_internal("零件模块配置缺失")?;
@@ -1040,8 +1006,8 @@ fn plan_vehicle(
             2 => row == 0 || col == 0,
             _ => offsets.is_some_and(|grids| {
                 grids.records().any(|grid| {
-                    grid.i64("Col").unwrap_or_default() == col
-                        && grid.i64("Row").unwrap_or_default() == row
+                    grid.i64_or_zero("Col") == col
+                        && grid.i64_or_zero("Row") == row
                 })
             }),
         }
@@ -1088,10 +1054,10 @@ fn prepare_route(
     current: &Value,
     now: i64,
     route: &Value,
-) -> Result<MovePlan, RuleError> {
+) -> RuleResult<MovePlan> {
     let ids = route_nodes(route)?;
     let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") || has_pending(player) {
+    if player.field_str("state") != Some("WAIT_MOVE") || has_pending(player) {
         return Err(RuleError::bad_request("当前不处于网格移动状态"));
     }
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
@@ -1184,7 +1150,7 @@ fn prepare_route(
         grid_node
             .pointer("/content/savage/stageId")
             .and_then(Value::as_str)
-            .or_else(|| map_node.get("stage").and_then(Value::as_str))
+            .or_else(|| map_node.field_str("stage"))
             .map(str::to_owned)
     };
     let remaining_ap = current
@@ -1207,7 +1173,7 @@ fn prepare_route(
         vehicle,
         hidden_before: map_nodes
             .iter()
-            .filter(|(_, node)| node.get("visibility").and_then(Value::as_i64) != Some(0))
+            .filter(|(_, node)| node.field_i64("visibility") != Some(0))
             .map(|(id, _)| id.clone())
             .collect(),
     })
@@ -1232,15 +1198,13 @@ fn validate_walk(
     map_nodes: &Map<String, Value>,
     grid_nodes: &Map<String, Value>,
     occupied: &BTreeMap<String, String>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut previous = origin;
     for (index, id) in route.iter().enumerate() {
         let target = &map_nodes[id]["pos"];
         if id == previous {
             RuleError::reject_if(route.len() != 1, "网格路线包含重复空步")?;
-        } else if !map_nodes[previous]
-            .get("next")
-            .and_then(Value::as_array)
+        } else if !map_nodes[previous].field_array("next")
             .is_some_and(|edges| edges.iter().any(|edge| same_position(edge, target)))
         {
             return Err(RuleError::bad_request("网格路线包含不可达节点"));
@@ -1343,10 +1307,7 @@ struct TemporaryEdge {
     covered_stage: Option<Value>,
 }
 
-fn enable_temporary_edge(
-    state: &mut PlayerState,
-    plan: &MovePlan,
-) -> Result<TemporaryEdge, RuleError> {
+fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> RuleResult<TemporaryEdge> {
     let mut map = state.get(&["rlv2", "current", "map"]).or_bad_request("当前地图缺失")?;
     let nodes = map
         .pointer_mut(&format!("/zones/{}/nodes", plan.map_key))
@@ -1384,10 +1345,8 @@ fn finish_grid_route(
     plan: &MovePlan,
     now: i64,
     temporary: Option<TemporaryEdge>,
-) -> Result<Vec<Value>, RuleError> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前对局状态缺失"));
-    };
+) -> RuleResult<Vec<Value>> {
+    let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
     let mut map = current.get("map").cloned().or_bad_request("当前地图缺失")?;
     let map_key = &plan.map_key;
     let module_key = &plan.module_key;
@@ -1683,7 +1642,7 @@ pub(in crate::rlv2) fn leave_if_exhausted(
     current: &mut Value,
     player: &mut Value,
     zone: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if current
         .pointer("/module/gridZone/stepRemain")
         .and_then(Value::as_i64)
@@ -1705,7 +1664,7 @@ enum Terminal<'a> {
 }
 
 impl Terminal<'_> {
-    fn validate(&self, plan: &MovePlan) -> Result<(), RuleError> {
+    fn validate(&self, plan: &MovePlan) -> RuleResult {
         let is_battle = is_battle(plan.kind) && plan.kind != DUEL;
         match self {
             Self::Move if is_battle => Err(RuleError::bad_request("战斗节点必须使用网格战斗入口")),
@@ -1728,7 +1687,7 @@ fn execute_route(
     now: i64,
     route: &Value,
     terminal: Terminal<'_>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let current = state.get(&["rlv2", "current"]).or_bad_request("当前对局状态缺失")?;
     let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
@@ -1746,7 +1705,7 @@ fn execute_route(
             return Ok(pushes);
         }
     }
-    let cost = current["module"]["gridZone"]["stepRemain"].as_i64().unwrap_or(0) - plan.remaining_ap;
+    let cost = current["module"]["gridZone"]["stepRemain"].i64_or_zero() - plan.remaining_ap;
     crate::rlv2::training::spent(&mut candidate, &current, "moveAp", cost)?;
     if plan.wandering_resident {
         crate::rlv2::training::spent(&mut candidate, &current, "bandits", 1)?;
@@ -1806,7 +1765,7 @@ pub fn move_to(
     pkg: &crate::Context<'_>,
     now: i64,
     route: &Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if let Some(pushes) = reopen_current_merchant(state, pkg, now, route)? {
         return Ok(pushes);
     }
@@ -1818,7 +1777,7 @@ fn reopen_current_merchant(
     pkg: &crate::Context<'_>,
     now: i64,
     route: &Value,
-) -> Result<Option<Vec<Value>>, RuleError> {
+) -> RuleResult<Option<Vec<Value>>> {
     use super::super::{blackstream_relics::triggers, monthly, shop, training};
 
     let Some([target]) = route.as_array().map(Vec::as_slice) else {
@@ -1899,7 +1858,7 @@ pub(crate) fn move_and_battle_start(
     stage_id: &str,
     squad: &Value,
     battle_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     execute_route(
         state,
         pkg,
@@ -1913,17 +1872,13 @@ pub(crate) fn move_and_battle_start(
     )
 }
 
-pub fn empty_step(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<Vec<Value>, RuleError> {
+pub fn empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
     let mut player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("网格区域仅适用于 rogue_6"));
     }
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") || has_pending(&player) {
+    if player.field_str("state") != Some("WAIT_MOVE") || has_pending(&player) {
         return Err(RuleError::bad_request("当前不能消耗网格空步"));
     }
     RuleError::reject_if(scrap::overloaded(&current), "零件箱超载，无法消耗网格空步")?;
@@ -1947,11 +1902,7 @@ pub fn empty_step(
     Ok(pushes)
 }
 
-pub fn read_step_zero(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<Vec<Value>, RuleError> {
+pub fn read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的集成战略对局")?;
     let player = current.get("player").cloned().or_bad_request("当前玩家状态缺失")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {

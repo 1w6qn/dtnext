@@ -1,26 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{char_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
 };
-use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::stage::{
     stage_conditions_satisfied, unlock_activity_stages, COMPLETE_STATE, FAIL_STATE, STAGES_CONTAINER,
     STAGE_TABLE,
 };
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{
     credit, entries, item_list, missions, production, roster, strings,
     Content, Progress, Settlement, EXT,
 };
 use crate::activities::shared::stages::resolve_stage_at;
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 #[derive(Deserialize, Serialize)]
 struct Battle {
@@ -52,7 +47,7 @@ pub(super) fn unlock_stages(
     package: &Package,
     content: &Content<'_>,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if !content.playing(now) {
         return Ok(Vec::new());
     }
@@ -85,7 +80,7 @@ pub(super) fn start(
     slots: &Value,
     traps: &[String],
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if content.stage(stage).is_none() || !stage_open(state, package, stage, now) {
         return Err(RuleError::bad_request("前哨支点未开放"));
     }
@@ -152,7 +147,7 @@ fn validate_traps(
     progress: &Progress,
     stage: &str,
     traps: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let invalid = || RuleError::bad_request("支点生产模块编队不合法");
     let max = content.constants.i64("MaxDeckCardNum")
         .and_then(|limit| usize::try_from(limit).ok()).or_internal("缺少有效的支点生产模块编队上限")?;
@@ -177,7 +172,7 @@ fn validate_traps(
             continue;
         };
         let count = counts
-            .get(&kind.i64("PlotType").unwrap_or(0))
+            .get(&kind.i64_or_zero("PlotType"))
             .copied()
             .unwrap_or(0);
         let (Some(min), Some(max)) = (limits.i64(0), limits.i64(1)) else {
@@ -200,7 +195,7 @@ pub(super) fn finish(
     battle_data: &Value,
     settlement: &Value,
     gained: &mut BTreeMap<String, i64>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let pending = ext_get(state, &[EXT, "pendingBattle"])
         .map(serde_json::from_value::<Battle>)
         .transpose()?;
@@ -248,11 +243,11 @@ pub(super) fn finish(
     let mut rate = BTreeMap::new();
     for (id, config) in entries(stage.list("ProductionData")) {
         let amount = info.resource_num_dict.get(id).copied().unwrap_or(0);
-        let drop = amount.min(config.i64("MaxDropValue").unwrap_or(0).max(0));
+        let drop = amount.min(config.i64_or_zero("MaxDropValue").max(0));
         if drop > 0 {
             gained.insert(id.to_owned(), drop);
         }
-        let efficiency = drop.min(config.i64("EfficiencyMax").unwrap_or(0).max(0));
+        let efficiency = drop.min(config.i64_or_zero("EfficiencyMax").max(0));
         if efficiency > 0 {
             rate.insert(id.to_owned(), efficiency);
         }
@@ -372,7 +367,7 @@ fn actions(
             let Some(class) = row["Key"]["charId"].as_str().and_then(profession) else {
                 continue;
             };
-            let count = row["Value"].as_i64().unwrap_or(0).max(0);
+            let count = row["Value"].i64_or_zero().max(0);
             let value = skills.entry(class).or_default();
             *value = value.saturating_add(count);
         }

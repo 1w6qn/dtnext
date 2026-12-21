@@ -1,10 +1,9 @@
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use crate::calendar::{civil_from_days, days_from_civil};
 
 pub(super) const FILE: &str = "local-low-shelf.json";
 
-pub(super) fn bundled() -> Result<Value, crate::RuleError> {
+pub(super) fn bundled() -> RuleResult<Value> {
     const DATA: &[u8] = include_bytes!("../../../../../data/shop/local-low-shelf.json");
     dtnext_json::from_slice(DATA)
         .map_err(|error| crate::RuleError::internal(format!("invalid bundled Green Certificate shelf: {error}")))

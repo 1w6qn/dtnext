@@ -5,7 +5,6 @@ use serde_json::{json, Map, Value};
 
 use pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
-use crate::RuleError;
 
 mod event_kind;
 pub mod inspection;
@@ -244,9 +243,7 @@ fn authored_reopen_cooldown_active(
         "MONTH_TEAM" => "MonthModeReOpenCoolDown",
         _ => return false,
     };
-    let last = state
-        .get_i64(&["rlv2", "outer", theme, "record", "last"])
-        .unwrap_or_default();
+    let last = state.get_i64_or_zero(&["rlv2", "outer", theme, "record", "last"]);
     last > 0
         && pkg
             .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")

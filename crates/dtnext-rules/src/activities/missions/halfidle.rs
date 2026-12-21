@@ -1,10 +1,11 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::halfidle::{
     missions::{active, Progress},
     ID,
 };
 
-pub(crate) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(crate) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     if !active(state, pkg, now) {
         return Ok(());
     }
@@ -19,7 +20,7 @@ pub(crate) fn refresh_group(
     pkg: &Package,
     group: &GroupDef,
     missions: &[MissionDef],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !group_unlocked(state, group) {
         return Ok(());
     }

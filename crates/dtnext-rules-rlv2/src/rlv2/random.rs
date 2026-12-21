@@ -1,8 +1,6 @@
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::{SeededRng, RandomSource};
-use crate::RuleError;
 
 pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
     if n <= 1 {
@@ -15,7 +13,7 @@ pub(super) fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
 pub(super) fn active_pool_config(
     state: &mut PlayerState,
     theme: &str,
-) -> Result<Option<RunPoolConfig>, RuleError> {
+) -> RuleResult<Option<RunPoolConfig>> {
     crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
         .as_ref()
         .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))

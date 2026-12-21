@@ -1,13 +1,8 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::RETRO_TABLE;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-
 use dtnext_rules_core::stage::{StageDropEntry, StandardBattleStage};
-use crate::{GrantedItem, RuleError};
-
 use super::{ORIGINAL, ORIGINAL_FAVOR, RERUN};
 
 const PERMANENT: &str = "permanent_sidestory_2_Heart_Of_Surging_Flame";
@@ -150,13 +145,11 @@ pub(crate) fn configure(
         }
     }
     let mut ticket_cost = if edition.activity_id().is_some() && record.str("EtItemId").is_some() {
-        record.i64("EtCost").unwrap_or_default().max(0)
+        record.i64_or_zero("EtCost").max(0)
     } else {
         0
     };
-    let mut ticket_fail_return = record
-        .i64("EtFailReturn")
-        .unwrap_or_default()
+    let mut ticket_fail_return = record.i64_or_zero("EtFailReturn")
         .clamp(0, ticket_cost);
     if edition == BattleEdition::Original && now < ORIGINAL_F4_OPEN {
         if let Some(cost) = match stage.stage_id.as_str() {
@@ -193,7 +186,7 @@ pub(crate) fn can_pay(state: &mut PlayerState, entry: &BattleEntry) -> bool {
     })
 }
 
-pub(crate) fn pay(state: &mut PlayerState, entry: &BattleEntry) -> Result<(), RuleError> {
+pub(crate) fn pay(state: &mut PlayerState, entry: &BattleEntry) -> RuleResult {
     if let Some(id) = entry
         .edition
         .activity_id()
@@ -208,7 +201,7 @@ pub(crate) fn refund_tickets(
     state: &mut PlayerState,
     entry: &BattleEntry,
     refund: i64,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     let Some(activity_id) = entry.edition.activity_id() else {
         return Ok(None);
     };

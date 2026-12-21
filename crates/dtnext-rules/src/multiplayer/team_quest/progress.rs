@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
-
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::Value;
 
 /// 活动赛季的个人累计数，由对应玩法的分片结算写入。每项包含导入时可恢复的基线。
 #[derive(Default, Deserialize)]
@@ -38,10 +36,7 @@ pub fn read(state: &mut PlayerState, target_id: &str) -> ([i64; 9], [i64; 6]) {
         "unlock",
     ];
     let titles = state.get(&title_path).map_or(0, |unlocked| {
-        unlocked
-            .as_array()
-            .into_iter()
-            .flatten()
+        unlocked.array_items()
             .filter_map(Value::as_str)
             .filter(|id| !matches!(*id, "" | "title_id_100" | "title_id_200"))
             .collect::<BTreeSet<_>>()
@@ -50,7 +45,7 @@ pub fn read(state: &mut PlayerState, target_id: &str) -> ([i64; 9], [i64; 6]) {
     let photos = photo_count(state, target_id);
     let info = |state: &mut PlayerState, field| {
         state
-            .get_i64(&[
+            .get_i64_or_zero(&[
                 "activity",
                 "MULTIPLAY_V3",
                 target_id,
@@ -58,7 +53,6 @@ pub fn read(state: &mut PlayerState, target_id: &str) -> ([i64; 9], [i64; 6]) {
                 "info",
                 field,
             ])
-            .unwrap_or_default()
     };
     let stamps = totals.stamps.max(stamps);
     let defended_waves = totals.defended_waves.max(0);
@@ -105,9 +99,7 @@ fn stage_records(state: &mut PlayerState, target_id: &str) -> (i64, i64) {
             continue;
         }
         // 每关只存最好成绩。finishTimes 的胜负口径未确认，不能据此补回重复通关。
-        let best = stage
-            .get("star")
-            .and_then(Value::as_i64)
+        let best = stage.field_i64("star")
             .unwrap_or_default();
         if (1..=3).contains(&best) {
             wins += 1;

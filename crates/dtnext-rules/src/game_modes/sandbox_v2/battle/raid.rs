@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
-
 use anyhow::{Context as _, Result};
-use dtnext_data::Package;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{Context, append_once, economy, field, flag, list, num, object_mut, strings, world};
 
 const RUSH_TYPE: &str = "enum__Torappu_SandboxV2EnemyRushType";
@@ -48,10 +45,7 @@ pub(super) fn group_count(group: &Value) -> i64 {
 }
 
 pub(super) fn at_node(dungeon: &Value, node: &str) -> Vec<String> {
-    dungeon["enemy"]["enemyRush"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    dungeon["enemy"]["enemyRush"].object_entries()
         .filter(|(_, entry)| entry["path"].get(0).and_then(Value::as_str) == Some(node))
         .map(|(id, _)| id.clone())
         .collect()
@@ -308,9 +302,7 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     move_raids(ctx, dungeon)?;
     let day = num(&ctx.save[dungeon]["game"]["day"]);
     if dungeon == "rift" {
-        let target = ctx.save["riftInfo"]["reservation"]["mainTarget"]
-            .as_str()
-            .unwrap_or_default();
+        let target = ctx.save["riftInfo"]["reservation"]["mainTarget"].str_or_empty();
         if target.starts_with("defend_base_") {
             if let Some(group_id) = normal_group(ctx.data, day) {
                 spawn(ctx, dungeon, &group_id, "NORMAL", day, 2, "")?;
@@ -362,10 +354,7 @@ pub(super) fn advance_day(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
 
 fn move_raids(ctx: &mut Context<'_>, dungeon: &str) -> Result<()> {
     let home = center(ctx.data, &ctx.save[dungeon]).unwrap_or_default();
-    let has_rampart: Vec<String> = ctx.save["buff"]["rune"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let has_rampart: Vec<String> = ctx.save["buff"]["rune"]["node"].object_entries()
         .filter(|(_, runes)| strings(runes).any(|rune| rune == "node_upgrade_battle"))
         .map(|(node, _)| node.clone())
         .collect();
@@ -501,16 +490,13 @@ fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let dungeon = &ctx.save["main"];
     let nodes = &dungeon["map"]["node"];
     let mut candidates = Vec::new();
-    for (town, stage) in dungeon["stage"]["node"].as_object().into_iter().flatten() {
+    for (town, stage) in dungeon["stage"]["node"].object_entries() {
         if ctx.node_type(&nodes[town]) != Some("MINE")
             || !list(&stage["mine"]).iter().any(|row| flag(&row["isDead"]))
         {
             continue;
         }
-        if dungeon["enemy"]["enemyRush"]
-            .as_object()
-            .into_iter()
-            .flat_map(|raids| raids.values())
+        if dungeon["enemy"]["enemyRush"].object_values()
             .any(|raid| {
                 raid["enemyRushType"].as_i64() == Some(bandit.value)
                     && list(&raid["path"]).last().and_then(Value::as_str) == Some(town)
@@ -600,10 +586,7 @@ fn emergency_supply(ctx: &mut Context<'_>) -> Result<()> {
     let config = &ctx.data["basicConst"];
     let energy_unit = num(&config["drinkCostOnce"]);
     let drink = field(config, "staminaItemId")?.to_owned();
-    let can_make = ctx.data["drinkMatData"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let can_make = ctx.data["drinkMatData"].object_entries()
         .map(|(id, row)| {
             economy::item_count(ctx, id)
                 .unwrap_or(0)
@@ -624,19 +607,13 @@ pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> 
     if !ctx.ordinary_mode() || ctx.save["main"]["enemy"]["enemyRush"][ID].is_object() {
         return Ok(());
     }
-    let kills = output["enemyDeathDetail"]
-        .as_object()
-        .into_iter()
-        .flat_map(|by_kind| by_kind.values())
+    let kills = output["enemyDeathDetail"].object_values()
         .filter_map(Value::as_object)
         .flatten()
         .filter(|(id, _)| matches!(id.as_str(), "enemy_7006_xbcrab" | "enemy_7006_xbcrab_2"))
         .map(|(_, count)| num(count).clamp(0, 100))
         .sum::<i64>();
-    let captured = output["catchedAnimals"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rooms| rooms.values())
+    let captured = output["catchedAnimals"].object_values()
         .filter_map(Value::as_object)
         .flatten()
         .filter(|(id, _)| {
@@ -723,8 +700,8 @@ pub(super) fn settle(
             }
         }
         let kind = RushKind::read(ctx.package, rush)?;
-        let group_id = rush["groupKey"].as_str().unwrap_or_default().to_string();
-        let source = rush["src"]["id"].as_str().unwrap_or_default().to_string();
+        let group_id = rush["groupKey"].str_or_empty().to_string();
+        let source = rush["src"]["id"].str_or_empty().to_string();
         let configured = group(ctx.data, &group_id);
         let mut bosses = Vec::new();
         if let Some(group) = configured.filter(|_| kind.name == "BOSS") {

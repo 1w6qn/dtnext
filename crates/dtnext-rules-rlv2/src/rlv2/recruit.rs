@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 use dtnext_rules_core::character::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::equipment::char_equips;
@@ -43,10 +43,7 @@ pub use activation::repair_pending_reward_tickets;
 
 pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
 
-pub(super) fn next_troop_inst(
-    state: &mut PlayerState,
-    chars: &Map<String, Value>,
-) -> Result<i64, RuleError> {
+pub(super) fn next_troop_inst(state: &mut PlayerState, chars: &Map<String, Value>) -> RuleResult<i64> {
     let retired = crate::ext::ext_get(state, RETIRED_TROOP_INST)
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
@@ -88,7 +85,7 @@ fn ensure_recruit_pending(
     state: &mut PlayerState,
     player: &mut Value,
     ticket_index: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if has_recruit_pending(player, ticket_index) {
         return Ok(false);
     }
@@ -108,8 +105,8 @@ fn ensure_recruit_pending(
 
 fn change_ticket(
     state: &mut PlayerState,
-    update: impl FnOnce(&mut PlayerState, &mut Value) -> Result<bool, RuleError>,
-) -> Result<bool, RuleError> {
+    update: impl FnOnce(&mut PlayerState, &mut Value) -> RuleResult<bool>,
+) -> RuleResult<bool> {
     let mut candidate = state.fork();
     let mut current = common::require_current(&mut candidate)?;
     let changed = update(&mut candidate, &mut current)?;
@@ -119,12 +116,12 @@ fn change_ticket(
     Ok(changed)
 }
 
-fn ticket_theme(current: &Value) -> Result<&str, RuleError> {
+fn ticket_theme(current: &Value) -> RuleResult<&str> {
     current["game"]["theme"].as_str().filter(|theme| !theme.is_empty())
         .or_bad_request("当前没有进行中的集成战略对局")
 }
 
-fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> Result<(), RuleError> {
+fn retire_ticket(state: &mut PlayerState, current: &mut Value, id: &str) -> RuleResult {
     let ticket = &mut current["inventory"]["recruit"][id];
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
@@ -147,7 +144,7 @@ pub(super) fn add_recruit_ticket_entry(
     ticket_id: &str,
     now: i64,
     source: TicketSource,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let (from, need_assist) = match source {
         TicketSource::Shop => ("shop", false),
         TicketSource::Battle => ("battle", false),
@@ -180,7 +177,7 @@ pub(super) fn gain_recruit_ticket(
     current: &mut Value,
     ticket_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let index = add_recruit_ticket_entry(current, ticket_id, now, TicketSource::Battle)?;
     ensure_recruit_pending(state, player, &index)?;
     current["player"] = player.clone();
@@ -205,7 +202,7 @@ fn record_recruit(
     ticket: &Value,
     result: &Value,
     cost: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     super::settle::record_recruit(state, current, ticket, result, cost)?;
     let upgrade = result["isUpgrade"] == true;
     if upgrade {
@@ -233,9 +230,9 @@ struct RecruitEntry {
     troop_chars: Map<String, Value>,
 }
 
-fn prepare_recruit(current: &Value, result: &Value) -> Result<RecruitEntry, RuleError> {
+fn prepare_recruit(current: &Value, result: &Value) -> RuleResult<RecruitEntry> {
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let cost = result["population"].as_i64().unwrap_or(0).max(0);
+    let cost = result["population"].i64_or_zero().max(0);
     add_recruit_population(&mut player, cost)?;
     let mut troop = current.get("troop").cloned().unwrap_or_else(|| json!({}));
     let troop_chars = match troop.get_mut("chars").map(Value::take) {
@@ -245,7 +242,7 @@ fn prepare_recruit(current: &Value, result: &Value) -> Result<RecruitEntry, Rule
     Ok(RecruitEntry { player, cost, troop, troop_chars })
 }
 
-fn add_recruit_population(player: &mut Value, cost: i64) -> Result<(), RuleError> {
+fn add_recruit_population(player: &mut Value, cost: i64) -> RuleResult {
     let hope = player
         .get("property")
         .and_then(|property| property.get("population"))
@@ -289,7 +286,7 @@ pub fn recruit_char(
     now: i64,
     ticket_index: &str,
     option_id: &str,
-) -> Result<RecruitOutcome, RuleError> {
+) -> RuleResult<RecruitOutcome> {
     let mut candidate = state.fork();
     let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
     if outcome.changed {
@@ -305,19 +302,19 @@ fn recruit_char_inner(
     now: i64,
     ticket_index: &str,
     option_id: &str,
-) -> Result<RecruitOutcome, RuleError> {
+) -> RuleResult<RecruitOutcome> {
     RuleError::reject_if(current_theme(state).is_none(), "当前没有进行中的集成战略对局")?;
     let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
-    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
+    let Some(mut recruit) = inventory.field_object("recruit").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
     let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
         return Ok(RecruitOutcome::empty());
     };
-    let ticket_state = ticket.get("state").and_then(Value::as_i64).unwrap_or(0);
+    let ticket_state = ticket.field_i64("state").unwrap_or(0);
     if ticket_state == 2 {
         let result = ticket.get("result").cloned().unwrap_or(Value::Null);
         if result.is_null() {
@@ -338,12 +335,12 @@ fn recruit_char_inner(
     {
         return Ok(RecruitOutcome::empty());
     }
-    let Some(list) = ticket.get("list").and_then(Value::as_array) else {
+    let Some(list) = ticket.field_array("list") else {
         return Ok(RecruitOutcome::empty());
     };
     let Some(mut result) = list
         .iter()
-        .find(|item| item.get("instId").and_then(Value::as_str) == Some(option_id))
+        .find(|item| item.field_str("instId") == Some(option_id))
         .cloned()
     else {
         return Ok(RecruitOutcome::empty());
@@ -355,7 +352,7 @@ fn recruit_char_inner(
     let custom_only = candle_only || cure_only;
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
     let existing = if cure_only {
-        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
+        let inst = result["troopInstId"].str_or_empty().to_owned();
         let Some(operator) = current["troop"]["chars"].get(&inst)
             .filter(|operator| operator["charId"] == result["charId"])
         else {
@@ -371,9 +368,7 @@ fn recruit_char_inner(
         result["troopInstId"] = json!(inst);
         Some(inst)
     } else if candle_only {
-        let inst = result["troopInstId"]
-            .as_str()
-            .unwrap_or_default()
+        let inst = result["troopInstId"].str_or_empty()
             .to_owned();
         let Some(ch) = current["troop"]["chars"]
             .get(&inst)
@@ -387,9 +382,7 @@ fn recruit_char_inner(
         run_counter_add(state, &["candledChars"], 1);
         Some(inst)
     } else if upgrade {
-        let inst = result["troopInstId"]
-            .as_str()
-            .unwrap_or_default()
+        let inst = result["troopInstId"].str_or_empty()
             .to_owned();
         let Some(ch) = current["troop"]["chars"].get(&inst).filter(|ch| {
             ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true)
@@ -397,7 +390,7 @@ fn recruit_char_inner(
             return Ok(RecruitOutcome::empty());
         };
         let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
-        for buff in ch["charBuff"].as_array().into_iter().flatten() {
+        for buff in ch["charBuff"].array_items() {
             if !buffs.contains(buff) {
                 buffs.push(buff.clone());
             }
@@ -440,7 +433,7 @@ fn recruit_char_inner(
         super::blackstream_relics::bind_recruit(
             pkg,
             &mut current,
-            ticket["id"].as_str().unwrap_or_default(),
+            ticket["id"].str_or_empty(),
             upgrade,
             &mut result,
             &troop_no,
@@ -558,7 +551,7 @@ fn recruit_char_inner(
 }
 
 /// 放弃招募时保留票据与已产生的招募结果。
-pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
+pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> RuleResult<bool> {
     change_ticket(state, |state, current| {
         let theme = ticket_theme(current)?;
         let Some(ticket) = current["inventory"]["recruit"].get(id) else {

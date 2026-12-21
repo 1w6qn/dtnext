@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::Deserialize;
-
 use super::{seeded_stage_drop, StandardBattleStage, StageDropEntry};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 type Groups = (Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>);
 type WindowKey = (i64, Option<i64>);
@@ -70,7 +68,7 @@ fn ordinary_stage_id(id: &str) -> bool {
 }
 
 impl DropPatterns {
-    pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
+    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
         let out = Self::for_inspection(bytes)?;
         if !out.stages.values().any(|windows| windows.values().any(|w| w.times >= MIN_SAMPLES)) {
             return Err(RuleError::internal("掉落模式快照没有可用普通关样本"));
@@ -79,7 +77,7 @@ impl DropPatterns {
     }
 
     /// 离线检查允许仅包含小样本窗口，仍核对时间、行格式与计数。
-    pub fn for_inspection(bytes: &[u8]) -> Result<Self, RuleError> {
+    pub fn for_inspection(bytes: &[u8]) -> RuleResult<Self> {
         let snapshot: Snapshot = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("掉落模式快照格式无效：{err}")))?;
         let mut out = Self::default();
@@ -104,9 +102,7 @@ impl DropPatterns {
                     covered: 0,
                     entries: Vec::new(),
                 });
-            if window.times != row.times {
-                return Err(RuleError::internal("同一掉落时间窗的样本总数不一致"));
-            }
+            RuleError::internal_if(window.times != row.times, "同一掉落时间窗的样本总数不一致")?;
             window.covered = window.covered.checked_add(row.quantity)
                 .filter(|covered| *covered <= window.times).or_internal("掉落模式次数超过总样本数")?;
             window.entries.push((window.covered, row.pattern.drops));

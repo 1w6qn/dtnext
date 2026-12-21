@@ -3,17 +3,11 @@
 
 use crate::building_timeline::ActivationFlag;
 use std::collections::{BTreeMap, HashMap};
-
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::room_speed::{stable_points, work_ratio};
-use crate::RuleError;
 
 mod long_bound;
 pub use long_bound::{CrewOrderClock, CrewSeatCatalog, LongOrderBound};
@@ -52,16 +46,7 @@ pub const TRADE_ORDER_RARITY: ActivationFlag = ActivationFlag(&["building", "tra
 pub const TRADE_ORDER_DURATION_SCOPE: ActivationFlag =
     ActivationFlag(&["building", "tradeOrderDurationScope"]);
 
-pub fn fixed_orders_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, PENDING_ORDER_ENABLED).is_some()
-}
-
-pub fn enable_fixed_orders(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !fixed_orders_enabled(state) {
-        crate::ext::ext_set_i64(state, PENDING_ORDER_ENABLED, now)?;
-    }
-    Ok(())
-}
+activation_switch!(PENDING_ORDER_ENABLED, fixed_orders_enabled, enable_fixed_orders);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TradingConstants {
@@ -221,10 +206,10 @@ fn trading_order_ids(state: &mut PlayerState, slot_id: &str) -> (i64, i64) {
                 ceiling = ceiling.max(other);
                 collision |= slot != slot_id && other == current;
             }
-            if let Some(stock) = room.get("stock").and_then(Value::as_array) {
+            if let Some(stock) = room.field_array("stock") {
                 for id in stock
                     .iter()
-                    .filter_map(|order| order.get("instId").and_then(Value::as_i64))
+                    .filter_map(|order| order.field_i64("instId"))
                 {
                     ceiling = ceiling.max(id);
                     collision |= id == current;
@@ -245,7 +230,7 @@ pub fn refresh_trading_timeline(
     constants: &TradingConstants,
     slot_ids: &[impl AsRef<str>],
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for slot in slot_ids {
         let slot = slot.as_ref();
         let Some(room) = state.get(&["building", "rooms", "TRADING", slot]) else {
@@ -254,18 +239,16 @@ pub fn refresh_trading_timeline(
         let level = state
             .get_i64(&["building", "roomSlots", slot, "level"])
             .unwrap_or(1);
-        let limit = room
-            .get("stockLimit")
-            .and_then(Value::as_i64)
+        let limit = room.field_i64("stockLimit")
             .unwrap_or_else(|| constants.order_limit(level))
             .max(1);
-        let stock_len = room.get("stock").and_then(Value::as_array).map(Vec::len);
+        let stock_len = room.field_array("stock").map(Vec::len);
         let next = room.get("next");
         let max_point = next
             .and_then(|next| next.get("maxPoint"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let working = room.get("state").and_then(Value::as_i64) == Some(1)
+        let working = room.field_i64("state") == Some(1)
             && stock_len.is_some_and(|len| (len as i64) < limit)
             && max_point > 0;
         let complete = if working {
@@ -418,13 +401,9 @@ fn trade_order_traits(
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         let ap = crate::mood::read_building_ap(state, &key).unwrap_or(crate::mood::MAX_AP as f64);
-        let warmup_sec = state
-            .get_i64(&["building", "chars", &key, "warmupSec"])
-            .unwrap_or(0);
+        let warmup_sec = state.get_i64_or_zero(&["building", "chars", &key, "warmupSec"]);
         let buffs = active_buffs_with_slot_selection(
             package,
             &char_id,
@@ -672,7 +651,7 @@ pub const PRODUCTION_IDLE: ActivationFlag = ActivationFlag(&["building", "produc
 
 // PRTS《贸易站》：进驻后才开始获取订单。换班前按旧速率推进，换班后
 // 只改变计时状态与时间锚，保留已确定的订单、剩余工作量和已有库存。
-fn refresh_staffing(state: &mut PlayerState, slot: &str, now: i64) -> Result<bool, RuleError> {
+fn refresh_staffing(state: &mut PlayerState, slot: &str, now: i64) -> RuleResult<bool> {
     let Some(current @ (0 | 1)) = state.get_i64(&tr_path(slot, "state")) else {
         return Ok(false);
     };
@@ -681,9 +660,9 @@ fn refresh_staffing(state: &mut PlayerState, slot: &str, now: i64) -> Result<boo
         return Ok(false);
     }
     let level = crate::construction::completed_slot_level(
-        row["state"].as_i64().unwrap_or_default(), row["level"].as_i64().unwrap_or_default(),
+        row["state"].i64_or_zero(), row["level"].i64_or_zero(),
     );
-    let running = level > 0 && row["charInstIds"].as_array().into_iter().flatten()
+    let running = level > 0 && row["charInstIds"].array_items()
         .any(|id| id.as_i64().is_some_and(|id| id > 0));
     if !running {
         state.set_i64(&tr_path(slot, "completeWorkTime"), -1)?;
@@ -709,16 +688,12 @@ pub(crate) fn idle(state: &mut PlayerState, slot: &str) -> bool {
         .is_some_and(|(limit, len)| len as i64 >= limit.max(1))
 }
 
-pub fn prepare_fixed_orders(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !fixed_orders_enabled(state) {
         return Ok(());
     }
     let constants = load_trading_constants(package);
-    let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
+    let uid = state.get_i64_or_zero(&status_path("uid"));
     let mut slots = state
         .object_keys(&["building", "rooms", "TRADING"])
         .unwrap_or_default();
@@ -867,9 +842,7 @@ pub fn order_envelope(
         let lv = state
             .get_i64(&["troop", "chars", &inst, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &inst, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &inst, "evolvePhase"]);
         let skills = |room| {
             active_buffs_with_slot_selection(package, &id, lv, phase, room, false, true)
         };
@@ -933,7 +906,7 @@ pub(crate) fn apply_trade_limit_projection(
     char_ids: &HashMap<i64, String>,
     package: &Package,
     control: Option<&crate::mood::ControlProjection>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let constants = load_trading_constants(package);
     let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some()
         || crate::mood::control_static_skill_scope_enabled(state)
@@ -1024,7 +997,7 @@ pub fn accrue_trading_with_package(
     constants: &TradingConstants,
     package: Option<&Package>,
     now: i64,
-) -> Result<TradingAccrual, RuleError> {
+) -> RuleResult<TradingAccrual> {
     let mut out = TradingAccrual::default();
     let Some(mut slots) = state.object_keys(&["building", "rooms", "TRADING"]) else {
         return Ok(out);
@@ -1033,7 +1006,7 @@ pub fn accrue_trading_with_package(
     if fixed {
         slots.sort_unstable();
     }
-    let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
+    let uid = state.get_i64_or_zero(&status_path("uid"));
     let staffing = PRODUCTION_IDLE.enabled(state);
     for slot_id in slots {
         let slot = slot_id.as_str();
@@ -1164,14 +1137,14 @@ fn accrue_trading_slot_objects(
     slot_id: &str,
     additional_point: f64,
     out: &mut TradingAccrual,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
         return Ok(());
     };
     let Some(obj) = room.as_object() else {
         return Ok(());
     };
-    if obj.get("state").and_then(Value::as_i64) != Some(1) {
+    if obj.field_i64("state") != Some(1) {
         return Ok(());
     }
     let level = state
@@ -1182,20 +1155,18 @@ fn accrue_trading_slot_objects(
         .and_then(|buff| buff.get("speed"))
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let stored_limit = obj
-        .get("stockLimit")
-        .and_then(Value::as_i64)
+    let stored_limit = obj.field_i64("stockLimit")
         .unwrap_or_else(|| constants.order_limit(level))
         .max(1);
     let limit = stored_limit;
-    let Some(stock_value) = obj.get("stock").and_then(Value::as_array) else {
+    let Some(stock_value) = obj.field_array("stock") else {
         return Ok(());
     };
     let mut stock: Vec<Value> = stock_value.clone();
-    let Some(mut next) = obj.get("next").and_then(Value::as_object).cloned() else {
+    let Some(mut next) = obj.field_object("next").cloned() else {
         return Ok(());
     };
-    let mut max_point = next.get("maxPoint").and_then(Value::as_i64).unwrap_or(0);
+    let mut max_point = next.field_i64("maxPoint").unwrap_or(0);
     if max_point <= 0 {
         return Ok(());
     }
@@ -1204,13 +1175,9 @@ fn accrue_trading_slot_objects(
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     let mut process_point = stored_trading_remaining(stored_point, max_point);
-    let last_update = obj
-        .get("lastUpdateTime")
-        .and_then(Value::as_i64)
+    let last_update = obj.field_i64("lastUpdateTime")
         .unwrap_or(now);
-    let strategy = obj
-        .get("strategy")
-        .and_then(Value::as_str)
+    let strategy = obj.field_str("strategy")
         .unwrap_or("O_GOLD")
         .to_string();
     let (mut pending, mut id_ceiling) = trading_order_ids(state, slot_id);
@@ -1218,7 +1185,7 @@ fn accrue_trading_slot_objects(
     let mut plan = fixed_order(state, slot_id, pending);
     let mut eff_speed = order_rate(plan.as_ref(), buff_speed);
     let mut changed =
-        stored_point != process_point || next.get("order").and_then(Value::as_i64) != Some(pending);
+        stored_point != process_point || next.field_i64("order") != Some(pending);
     if next.get("speed").and_then(Value::as_f64) != Some(eff_speed) {
         next.insert("speed".to_string(), json!(eff_speed));
         changed = true;
@@ -1346,31 +1313,29 @@ pub fn accelerate_production(
     cost: Option<i64>,
     now: i64,
     package: Option<&dtnext_data::Package>,
-) -> Result<AccelerateOutcome, RuleError> {
+) -> RuleResult<AccelerateOutcome> {
     let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
         return Ok(AccelerateOutcome::default());
     };
-    let Some(stock) = room.get("stock").and_then(Value::as_array) else {
+    let Some(stock) = room.field_array("stock") else {
         return Ok(AccelerateOutcome::default());
     };
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
-    let limit = room
-        .get("stockLimit")
-        .and_then(Value::as_i64)
+    let limit = room.field_i64("stockLimit")
         .unwrap_or_else(|| constants.order_limit(level))
         .max(1);
-    if room.get("state").and_then(Value::as_i64) != Some(1) || stock.len() as i64 >= limit {
+    if room.field_i64("state") != Some(1) || stock.len() as i64 >= limit {
         return Ok(AccelerateOutcome::default());
     }
-    let Some(next) = room.get("next").and_then(Value::as_object) else {
+    let Some(next) = room.field_object("next") else {
         return Ok(AccelerateOutcome::default());
     };
-    if next.get("order").and_then(Value::as_i64) != Some(order_id) {
+    if next.field_i64("order") != Some(order_id) {
         return Ok(AccelerateOutcome::default());
     }
-    let max_point = next.get("maxPoint").and_then(Value::as_i64).unwrap_or(0);
+    let max_point = next.field_i64("maxPoint").unwrap_or(0);
     if max_point <= 0 {
         return Ok(AccelerateOutcome::default());
     }
@@ -1397,9 +1362,7 @@ pub fn accelerate_production(
     let per_drone = constants.drone_unit() as f64;
     let needed = work_ratio(remaining, per_drone).ceil().max(1.0) as i64;
     let drone_cost = requested.min(needed);
-    let labor = state
-        .get_i64(&["building", "status", "labor", "value"])
-        .unwrap_or(0);
+    let labor = state.get_i64_or_zero(&["building", "status", "labor", "value"]);
     if labor < drone_cost {
         return Ok(AccelerateOutcome {
             applied: false,
@@ -1407,7 +1370,7 @@ pub fn accelerate_production(
             gains: Vec::new(),
         });
     }
-    let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
+    let uid = state.get_i64_or_zero(&status_path("uid"));
     let extra = if drone_cost == needed {
         remaining
     } else {
@@ -1448,7 +1411,7 @@ fn strategy_locked(
     slot_id: &str,
     strategy: &str,
 ) -> bool {
-    let level = state.get_i64(&["building", "roomSlots", slot_id, "level"]).unwrap_or(0);
+    let level = state.get_i64_or_zero(&["building", "roomSlots", slot_id, "level"]);
     let completed = state.get_i64(&["building", "roomSlots", slot_id, "state"])
         .map_or(level, |status| crate::construction::completed_slot_level(status, level));
     !matches!(strategy, "O_GOLD" | "O_DIAMOND")
@@ -1459,7 +1422,7 @@ pub fn change_strategy(
     state: &mut PlayerState,
     slot_id: &str,
     strategy: &str,
-) -> Result<StrategyOutcome, RuleError> {
+) -> RuleResult<StrategyOutcome> {
     change_strategy_with_constants(state, &TradingConstants::default(), slot_id, strategy)
 }
 
@@ -1470,7 +1433,7 @@ pub fn change_strategy_with_constants(
     constants: &TradingConstants,
     slot_id: &str,
     strategy: &str,
-) -> Result<StrategyOutcome, RuleError> {
+) -> RuleResult<StrategyOutcome> {
     let mut out = StrategyOutcome {
         room_found: false,
         changed: false,
@@ -1520,7 +1483,7 @@ pub fn change_sale_solution(
     slot_id: &str,
     strategy: Option<&str>,
     stock_limit: Option<i64>,
-) -> Result<SaleSolutionOutcome, RuleError> {
+) -> RuleResult<SaleSolutionOutcome> {
     let mut out = SaleSolutionOutcome {
         room_found: false,
         changed: false,
@@ -1576,7 +1539,7 @@ pub fn delete_order(
     state: &mut PlayerState,
     slot_id: &str,
     order_id: i64,
-) -> Result<DeleteOrderOutcome, RuleError> {
+) -> RuleResult<DeleteOrderOutcome> {
     let mut out = DeleteOrderOutcome {
         room_found: false,
         removed: false,
@@ -1588,7 +1551,7 @@ pub fn delete_order(
     let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
         return Ok(out);
     };
-    let Some(stock) = room.get("stock").and_then(Value::as_array) else {
+    let Some(stock) = room.field_array("stock") else {
         out.room_found = true;
         return Ok(out);
     };
@@ -1596,7 +1559,7 @@ pub fn delete_order(
     out.remaining = stock.len();
     let Some(index) = stock
         .iter()
-        .position(|order| order.get("instId").and_then(Value::as_i64) == Some(order_id))
+        .position(|order| order.field_i64("instId") == Some(order_id))
     else {
         return Ok(out);
     };
@@ -1625,12 +1588,7 @@ impl DeliveryOutcome {
         self.rooms.values().map(Vec::len).sum()
     }
 
-    fn record(
-        &self,
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        now: i64,
-    ) -> Result<(), RuleError> {
+    fn record(&self, state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
         let mut by_item = BTreeMap::new();
         let mut report_totals = BTreeMap::<&str, (i64, i64)>::new();
         for order in self.rooms.values().flatten() {
@@ -1678,9 +1636,7 @@ fn order_costs(order: &Value) -> Option<Vec<Bundle>> {
         .map(|item| {
             Some(Bundle {
                 id: item.get("id")?.as_str()?.to_owned(),
-                ty: item
-                    .get("type")
-                    .and_then(Value::as_str)
+                ty: item.field_str("type")
                     .unwrap_or("MATERIAL")
                     .to_owned(),
                 count: item.get("count")?.as_i64()?,
@@ -1694,7 +1650,7 @@ fn settle_one(
     state: &mut PlayerState,
     order: &Value,
     event: Option<(&Package, i64)>,
-) -> Result<Option<DeliveredOrder>, RuleError> {
+) -> RuleResult<Option<DeliveredOrder>> {
     let Some(delivery) = order_costs(order) else {
         return Ok(None);
     };
@@ -1712,19 +1668,17 @@ fn settle_one(
         let id = gain.get("id")?.as_str()?.to_owned();
         (!id.is_empty()).then(|| Bundle {
             id,
-            ty: gain
-                .get("type")
-                .and_then(Value::as_str)
+            ty: gain.field_str("type")
                 .unwrap_or("MATERIAL")
                 .to_owned(),
-            count: gain.get("count").and_then(Value::as_i64).unwrap_or(0),
+            count: gain.field_i64("count").unwrap_or(0),
         })
     });
     if let Some(bundle) = &gain {
         order_resource(bundle).credit(state, bundle.count)?;
     }
     Ok(Some(DeliveredOrder {
-        inst_id: order.get("instId").and_then(Value::as_i64),
+        inst_id: order.field_i64("instId"),
         delivery,
         gain,
     }))
@@ -1736,7 +1690,7 @@ pub fn settle_sale(
     _constants: &TradingConstants,
     slot_ids: &[String],
     now: i64,
-) -> Result<DeliveryOutcome, RuleError> {
+) -> RuleResult<DeliveryOutcome> {
     deliver(
         state,
         package,
@@ -1752,7 +1706,7 @@ pub fn delivery_order(
     now: i64,
     slot_id: &str,
     order_id: Option<i64>,
-) -> Result<DeliveryOutcome, RuleError> {
+) -> RuleResult<DeliveryOutcome> {
     deliver(
         state,
         package,
@@ -1767,7 +1721,7 @@ pub fn delivery_batch(
     package: Option<&Package>,
     now: i64,
     slot_ids: &[String],
-) -> Result<DeliveryOutcome, RuleError> {
+) -> RuleResult<DeliveryOutcome> {
     deliver(
         state,
         package,
@@ -1783,7 +1737,7 @@ fn deliver<'a>(
     now: i64,
     slots: impl Iterator<Item = &'a str>,
     mode: DeliveryMode,
-) -> Result<DeliveryOutcome, RuleError> {
+) -> RuleResult<DeliveryOutcome> {
     let mut outcome = DeliveryOutcome::default();
     for slot in slots {
         if outcome.rooms.contains_key(slot) {
@@ -1798,7 +1752,7 @@ fn deliver<'a>(
             DeliveryMode::Single(Some(id)) => {
                 let Some(index) = stock
                     .iter()
-                    .position(|order| order.get("instId").and_then(Value::as_i64) == Some(id))
+                    .position(|order| order.field_i64("instId") == Some(id))
                 else {
                     continue;
                 };
@@ -1836,7 +1790,7 @@ pub fn accelerate_order(
     cost: Option<i64>,
     now: i64,
     package: Option<&dtnext_data::Package>,
-) -> Result<AccelerateOutcome, RuleError> {
+) -> RuleResult<AccelerateOutcome> {
     let outcome = accelerate_production(state, constants, slot_id, order_id, cost, now, package)?;
     if let (true, Some(package)) = (outcome.applied, package) {
         crate::mission::on_accelerate_order(state, package)?;

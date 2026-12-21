@@ -1,15 +1,13 @@
 use super::grant_reward;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
-use dtnext_data::{List, Package};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::gallery::{initialize, item_definition, leaf_definition};
-use dtnext_rules_core::reward::{RewardBundle, RewardDecodeError};
+use dtnext_rules_core::reward::RewardDecodeError;
 use dtnext_rules_core::tables::ITEM_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::json;
 
 const MAX_PACK_DEPTH: usize = 8;
 
-pub(crate) fn rewards_from_list(package: &Package, list: List<'_>) -> Result<Vec<RewardBundle>, RuleError> {
+pub(crate) fn rewards_from_list(package: &Package, list: List<'_>) -> RuleResult<Vec<RewardBundle>> {
     let out = RewardBundle::try_from_list(package, list).map_err(|error| {
         RuleError::internal(match error {
             RewardDecodeError::InvalidRecord => "形艺奖励记录损坏",
@@ -18,9 +16,7 @@ pub(crate) fn rewards_from_list(package: &Package, list: List<'_>) -> Result<Vec
             RewardDecodeError::InvalidType => "形艺奖励类型无效",
         })
     })?;
-    if out.is_empty() {
-        return Err(RuleError::internal("形艺奖励配置为空"));
-    }
+    RuleError::internal_if(out.is_empty(), "形艺奖励配置为空")?;
     Ok(out)
 }
 
@@ -29,7 +25,7 @@ fn expand_reward(
     reward: &RewardBundle,
     depth: usize,
     out: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if depth > MAX_PACK_DEPTH || reward.count <= 0 || reward.count > i32::MAX as i64 || reward.id.is_empty() {
         return Err(RuleError::internal("形艺奖励数量或礼包嵌套无效"));
     }
@@ -55,7 +51,7 @@ pub(crate) fn grant_bundles(
     package: &Package,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut expanded = Vec::new();
     for reward in rewards {
         expand_reward(package, reward, 0, &mut expanded)?;
@@ -90,13 +86,11 @@ fn grant_gallery_item(
     package: Option<&Package>,
     now: i64,
     reward: &crate::RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !matches!(reward.item_type.as_str(), "MAGAZINE_LEAF" | "STICKER") {
         return Ok(false);
     }
-    if reward.count != 1 {
-        return Err(RuleError::internal("特辑封面和收藏贴是唯一物品"));
-    }
+    RuleError::internal_if(reward.count != 1, "特辑封面和收藏贴是唯一物品")?;
     let package = package.or_internal("形艺唯一物品发放缺少内容包")?;
     let mut draft = state.fork();
     initialize(&mut draft)?;

@@ -1,10 +1,6 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-
 use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS};
-use crate::RuleError;
 
 pub(super) struct Content<'a> {
     pub areas: BTreeMap<&'a str, Area<'a>>,
@@ -90,7 +86,7 @@ pub(super) struct Comment<'a> {
     pub card: &'a str,
 }
 
-pub(super) fn load(package: &Package) -> Result<Content<'_>, RuleError> {
+pub(super) fn load(package: &Package) -> RuleResult<Content<'_>> {
     let detail = package
         .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
         .and_then(|root| root.table("SiracusaData"))
@@ -182,7 +178,7 @@ pub(super) fn load(package: &Package) -> Result<Content<'_>, RuleError> {
     Ok(content)
 }
 
-fn validate_references(content: &Content<'_>) -> Result<(), RuleError> {
+fn validate_references(content: &Content<'_>) -> RuleResult {
     for (id, card) in &content.cards {
         if card.rings.is_empty()
             || card
@@ -252,7 +248,7 @@ fn validate_references(content: &Content<'_>) -> Result<(), RuleError> {
 }
 
 fn read_card<'a>(id: &'a str, row: Record<'a>) -> Option<Card<'a>> {
-    let (gain, params) = match row.i64("GainType").unwrap_or_default() {
+    let (gain, params) = match row.i64_or_zero("GainType") {
         0 => {
             // 内容包只有解锁说明。关卡取 PRTS「叙拉古人」，人物事项按 2023 复刻实测流程。
             let (gain, param) = match id {
@@ -285,7 +281,7 @@ fn records<'a, T>(
     row: Record<'a>,
     field: &str,
     read: impl Fn(&'a str, Record<'a>) -> Option<T>,
-) -> Result<BTreeMap<&'a str, T>, RuleError> {
+) -> RuleResult<BTreeMap<&'a str, T>> {
     let list = row.list(field).ok_or_else(|| invalid_content(field))?;
     (0..list.len())
         .map(|index| {

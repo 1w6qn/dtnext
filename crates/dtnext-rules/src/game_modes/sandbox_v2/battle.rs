@@ -4,11 +4,8 @@ mod rift;
 mod settlement;
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{Context as _, Result, bail, ensure};
-use dtnext_rules_core::reward::RewardBundle;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{Action, Context, economy, flag, world};
 use crate::grant;
 
@@ -59,7 +56,7 @@ pub(super) fn ensure_can_advance(ctx: &Context<'_>, dungeon: &str) -> Result<()>
 }
 
 fn num(value: &Value) -> i64 {
-    value.as_i64().unwrap_or_default()
+    value.i64_or_zero()
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -370,7 +367,7 @@ fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
         return Ok(response);
     }
     ensure!(pending["id"] == id, "沙洲遗闻战报不属于当前战斗");
-    let month = pending["month"].as_str().unwrap_or_default();
+    let month = pending["month"].str_or_empty();
     ensure!(monthly == !month.is_empty(), "沙洲遗闻战斗结算入口不匹配");
     let dungeon = field(&pending, "dungeon")?;
     ensure!(

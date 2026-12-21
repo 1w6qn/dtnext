@@ -1,5 +1,4 @@
 //! 小八界的地图外奇遇。内容包提供选项与结果幕，未提供概率表。
-use crate::RuleOptionExt;
 use super::*;
 
 pub(in crate::rlv2) fn roll(now: i64, zone: i64, origin: &str, instance: &str) -> bool {
@@ -21,7 +20,7 @@ pub(in crate::rlv2) fn enter(
     mut current: Value,
     instance: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     let seq = next_event_index(state)?;
     let mut player = current["player"].take();

@@ -1,10 +1,7 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_ENUM;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_state::PlayerState;
-
 use super::{RecruitData, Rng};
-use crate::RuleError;
 
 const FAMILY: &str = "RECRUIT_ONLY";
 
@@ -69,7 +66,7 @@ pub fn has_open_entry(package: &Package, now: i64) -> bool {
     phases(package).any(|phase| phase.entry_open(now))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for phase in phases(package).filter(|phase| phase.entry_open(now)) {
         let path = used_path(phase.activity_id);
         if state.get_i64(&path).is_none() {
@@ -91,7 +88,7 @@ impl GuaranteeUse {
         self.tag_id
     }
 
-    pub(super) fn apply(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub(super) fn apply(&self, state: &mut PlayerState) -> RuleResult {
         state.set_i64(&used_path(&self.activity_id), self.used)?;
         Ok(())
     }
@@ -109,9 +106,7 @@ pub(super) fn guarantee(
         .filter(|phase| (phase.start..=phase.end).contains(&now))
         .filter(|phase| data.candidate_tags.contains(&phase.tag_id))
         .filter_map(|phase| {
-            let used = state
-                .get_i64(&used_path(phase.activity_id))
-                .unwrap_or(0)
+            let used = state.get_i64_or_zero(&used_path(phase.activity_id))
                 .max(0);
             (used < phase.tag_times).then_some((phase, used))
         })

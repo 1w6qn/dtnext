@@ -1,10 +1,7 @@
 use super::super::{authored_reopen_cooldown_active, buff_unlocked, common, development, RLV2_DETAILS, RLV2_TABLE};
 use common::increment;
 use crate::ext::{ext_get, ext_get_i64, ext_set};
-use dtnext_rules_core::RuleError;
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 const THEME: &str = "rogue_3";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -48,7 +45,7 @@ pub(in crate::rlv2) fn prepare(
     pkg: &Package,
     game: &Value,
     player: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut unlocked = state
         .get(&["rlv2", "outer", THEME, "buff", "unlocked"])
         .filter(Value::is_object)
@@ -156,19 +153,17 @@ fn highest_clear(outer: &Value) -> Option<i64> {
 
 fn normal_played(state: &mut PlayerState, outer: &Value) -> bool {
     ext_get_i64(state, &["rlv2", "progress", THEME, "played"]) == Some(1)
-        || outer["record"]["modeCnt"]["NORMAL"].as_i64().unwrap_or(0) > 0
+        || outer["record"]["modeCnt"]["NORMAL"].i64_or_zero() > 0
         || outer["record"]["stageCnt"]
             .as_object()
             .is_some_and(|stages| !stages.is_empty())
-        || outer["buff"]["score"].as_i64().unwrap_or(0) > 0
+        || outer["buff"]["score"].i64_or_zero() > 0
 }
 
 fn normal_available(outer: &Value, grade: i64, highest: Option<i64>) -> bool {
     grade == 0
         || highest.is_some_and(|clear| grade <= clear.saturating_add(1))
-        || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"]
-            .as_i64()
-            .unwrap_or(0)
+        || outer["collect"]["modeGrade"]["NORMAL"][grade.to_string()]["state"].i64_or_zero()
             > 0
 }
 
@@ -179,7 +174,7 @@ pub(in crate::rlv2) fn check_entry(
     args: &super::super::CreateGameArgs,
     mode: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(super::super::current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     let grade = args.mode_grade;
     RuleError::reject_if(!common::difficulty_open(detail, mode, grade, now), "该行动难度尚未开放")?;
@@ -220,7 +215,7 @@ fn project_grades(outer: &mut Value, detail: &Record<'_>, played: bool, now: i64
                 played
             };
             let slot = &mut outer["collect"]["modeGrade"][mode][grade.to_string()];
-            if slot.is_null() || known && slot["state"].as_i64().unwrap_or(0) < 2 {
+            if slot.is_null() || known && slot["state"].i64_or_zero() < 2 {
                 *slot = json!({"state": if known {2} else {0}, "progress": if grade == 0 && mode == "NORMAL" {Value::Null} else {json!([0,1])}});
             }
         }
@@ -229,10 +224,10 @@ fn project_grades(outer: &mut Value, detail: &Record<'_>, played: bool, now: i64
 
 fn progress_band(outer: &mut Value, band: &str, value: i64, target: i64, count_sum: bool) {
     let slot = &mut outer["collect"]["band"][band];
-    if slot["state"].as_i64().unwrap_or(0) > 0 {
+    if slot["state"].i64_or_zero() > 0 {
         return;
     }
-    let old = slot["progress"][0].as_i64().unwrap_or(0);
+    let old = slot["progress"][0].i64_or_zero();
     let progress = if count_sum {
         old.saturating_add(value)
     } else {
@@ -248,18 +243,16 @@ fn progress_band(outer: &mut Value, band: &str, value: i64, target: i64, count_s
 
 fn unlock_band(outer: &mut Value, id: &str) {
     let slot = &mut outer["collect"]["band"][id];
-    if slot["state"].as_i64().unwrap_or(0) == 0 {
+    if slot["state"].i64_or_zero() == 0 {
         *slot = json!({"state":1,"progress":null});
     }
 }
 
-pub(in crate::rlv2) fn unlock_culture_band(state: &mut PlayerState, buff: &str) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn unlock_culture_band(state: &mut PlayerState, buff: &str) -> RuleResult {
     for (node, band) in CULTURE_BANDS {
         if buff == format!("rogue_3_outbuff_{node}") {
             let path = ["rlv2", "outer", THEME, "collect", "band", band];
-            if state
-                .get_i64(&[&path[..], &["state"]].concat())
-                .unwrap_or(0)
+            if state.get_i64_or_zero(&[&path[..], &["state"]].concat())
                 == 0
             {
                 state.set_value(&path, json!({"state":1,"progress":null}))?;
@@ -270,7 +263,7 @@ pub(in crate::rlv2) fn unlock_culture_band(state: &mut PlayerState, buff: &str) 
     Ok(())
 }
 
-pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
@@ -315,7 +308,7 @@ pub fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), Rule
 
 pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, ending: &str) -> bool {
     if state
-        .get_i64(&[
+        .get_i64_or_zero(&[
             "rlv2",
             "outer",
             THEME,
@@ -324,7 +317,6 @@ pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, ending: &str) -> bool 
             "NORMAL",
             ending,
         ])
-        .unwrap_or(0)
         > 0
     {
         return true;
@@ -335,7 +327,7 @@ pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, ending: &str) -> bool 
             rows.as_object().map(|bands| {
                 bands
                     .values()
-                    .any(|band| band[ending].as_i64().unwrap_or(0) > 0)
+                    .any(|band| band[ending].i64_or_zero() > 0)
             })
         })
         .unwrap_or(false)
@@ -345,7 +337,7 @@ pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) ->
     ext_get_i64(state, &["rlv2", "progress", THEME, "lastClear"])
         .is_some_and(|time| time >= release)
         || state
-            .get_i64(&[
+            .get_i64_or_zero(&[
                 "rlv2",
                 "outer",
                 THEME,
@@ -354,7 +346,6 @@ pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) ->
                 "NORMAL",
                 "ro3_ending_4",
             ])
-            .unwrap_or(0)
             > 0
 }
 
@@ -371,18 +362,16 @@ fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64
     else {
         return;
     };
-    if let Some(id) = book.str("CgId").filter(|id| !id.is_empty()) {
+    if let Some(id) = book.nonempty_str("CgId") {
         let pic = &mut outer["collect"]["pic"][id];
-        if pic.as_i64().unwrap_or(0) < 1 {
+        if pic.i64_or_zero() < 1 {
             *pic = json!(1);
         }
     }
     let count = ["NORMAL", "MONTH_TEAM"]
         .into_iter()
         .map(|mode| {
-            outer["record"]["endingCnt"][mode][ending]
-                .as_i64()
-                .unwrap_or(0)
+            outer["record"]["endingCnt"][mode][ending].i64_or_zero()
         })
         .sum::<i64>()
         .clamp(0, 5);
@@ -395,7 +384,7 @@ fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64
                 continue;
             };
             let slot = &mut outer["collect"]["endBook"][id];
-            if slot["state"].as_i64().unwrap_or(0) == 0 {
+            if slot["state"].i64_or_zero() == 0 {
                 *slot = if count >= 5 {
                     json!({"state":1,"progress":null})
                 } else {
@@ -414,12 +403,12 @@ pub(crate) fn settle(
     brief: &Value,
     success: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
-    let mode = brief["mode"].as_str().unwrap_or_default();
-    let ending = brief["ending"].as_str().unwrap_or_default();
+    let mode = brief["mode"].str_or_empty();
+    let ending = brief["ending"].str_or_empty();
     if success && !ending.is_empty() {
         increment(&mut outer["record"]["modeCnt"][mode], 1);
         increment(&mut outer["record"]["endingCnt"][mode][ending], 1);
@@ -456,7 +445,7 @@ pub(crate) fn settle(
     );
     if success && !ending.is_empty() {
         if let Some(band) = brief["band"].as_str().filter(|id| !id.is_empty()) {
-            let grade = brief["modeGrade"].as_i64().unwrap_or(0);
+            let grade = brief["modeGrade"].i64_or_zero();
             increment(&mut outer["record"]["bandCnt"][band][ending], 1);
             let best = &mut outer["record"]["bandGrade"][band][ending];
             *best = json!(best.as_i64().unwrap_or(0).max(grade));
@@ -496,7 +485,7 @@ pub(in crate::rlv2) fn mark_collected(
     kind: &str,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if state
         .get(&["rlv2", "current", "game", "mode"])
         .as_ref()
@@ -544,9 +533,7 @@ pub(in crate::rlv2) fn mark_collected(
     } else {
         return Ok(());
     };
-    if state
-        .get_i64(&[&path[..], &["state"]].concat())
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&[&path[..], &["state"]].concat())
         < 2
     {
         state.set_value(&path, json!({"state":2,"progress":null}))?;

@@ -1,7 +1,5 @@
-use crate::RuleOptionExt;
 use dtnext_rules_core::activity::is_boss_rush;
 use dtnext_rules_core::mission::{claim_status, ClaimGate, MissionStatus};
-
 use super::*;
 use std::collections::HashMap;
 use crate::activities::missions::stage_records;
@@ -26,7 +24,7 @@ pub fn confirm_activity_missions(
     now: i64,
     activity_id: &str,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     if let Some(activity) = StageMissionActivity::for_edition(activity_id) {
         if activity.open_edition(state, pkg, now, true) != Some(activity_id) {
             return Ok(MissionOutcome::default());
@@ -53,7 +51,10 @@ pub fn confirm_activity_missions(
         id if act24side::is_edition(id) => (true, DuplicateIds::Skip),
         crate::act27side::ORIGINAL | crate::act27side::RERUN => (true, DuplicateIds::Keep),
         id if act29side::is_edition(id) => (act29side::claim_open(state, pkg, now, id), DuplicateIds::Skip),
-        crate::act32side::ID => (act32side::claim_open(state, pkg, now), DuplicateIds::Skip),
+        crate::act32side::ID => (
+            crate::act32side::rewarding(pkg, now) && crate::act32side::unlocked(state),
+            DuplicateIds::Skip,
+        ),
         crate::act36side::ID => (true, DuplicateIds::Keep),
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => (
             act42side::claim_open(state, pkg, now, activity_id),
@@ -107,7 +108,7 @@ pub(super) fn confirm_activity_ids(
     activity_id: &str,
     claim: ActivityClaim<'_>,
     duplicates: DuplicateIds,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     let Some((group, missions)) = activity_missions(pkg, activity_id) else {
         return Ok(out);
@@ -146,7 +147,7 @@ pub(super) fn requested_missions<'a>(
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 
 // 仅同步已有的枢纽活动币和商店余额，避免在领取时凭空创建活动状态。
-fn sync_arkhub_mission_coin(state: &mut PlayerState, rewards: &[RewardBundle]) -> Result<(), RuleError> {
+fn sync_arkhub_mission_coin(state: &mut PlayerState, rewards: &[RewardBundle]) -> RuleResult {
     let Some(seal) = rewards
         .iter()
         .find(|reward| reward.id == ARKHUB_MISSION_COIN_ITEM && reward.count > 0)
@@ -174,7 +175,7 @@ pub(super) fn confirm_data_only_mission(
     now: i64,
     mission_id: &str,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(meta) = special_operator_mission(pkg, mission_id) {
         if claim_status(
             state, pkg, &meta, |_| ClaimGate::Open,
@@ -212,7 +213,7 @@ fn confirm_loaded_activity_mission(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if meta.mission_group == crate::autochess::data::ACTIVITY_ID
         || crate::autochess::data::is_legacy_activity(&meta.mission_group)
     {

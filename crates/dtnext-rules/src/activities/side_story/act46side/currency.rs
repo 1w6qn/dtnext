@@ -1,8 +1,5 @@
 use dtnext_rules_core::activity::act46side::{ACTIVITY_TYPE, ORIGINAL, RERUN};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 pub(crate) const RERUN_SHOP: &str = "shop_act46sre";
 pub(crate) const CURRENCIES: [(&str, &str, &str); 2] = [
@@ -10,7 +7,7 @@ pub(crate) const CURRENCIES: [(&str, &str, &str); 2] = [
     (RERUN, RERUN_SHOP, "act46side_token_detector_rep_1"),
 ];
 
-pub(crate) fn grant(state: &mut PlayerState, reward: &RewardBundle) -> Result<bool, RuleError> {
+pub(crate) fn grant(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let Some((edition, shop, item)) = CURRENCIES
         .into_iter()
         .find(|(_, _, item)| *item == reward.id.as_str())
@@ -21,7 +18,7 @@ pub(crate) fn grant(state: &mut PlayerState, reward: &RewardBundle) -> Result<bo
     Ok(true)
 }
 
-pub(crate) fn sync(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+pub(crate) fn sync(state: &mut PlayerState, edition: &str) -> RuleResult {
     if let Some((edition, shop, item)) = CURRENCIES
         .into_iter()
         .find(|(activity, _, _)| *activity == edition)
@@ -31,13 +28,7 @@ pub(crate) fn sync(state: &mut PlayerState, edition: &str) -> Result<(), RuleErr
     Ok(())
 }
 
-fn credit(
-    state: &mut PlayerState,
-    edition: &str,
-    shop: &str,
-    item: &str,
-    gain: i64,
-) -> Result<(), RuleError> {
+fn credit(state: &mut PlayerState, edition: &str, shop: &str, item: &str, gain: i64) -> RuleResult {
     let shop_path = ["tshop", shop];
     let shop_coin = ["tshop", shop, "coin"];
     let activity_coin = ["activity", ACTIVITY_TYPE, edition, "coin"];

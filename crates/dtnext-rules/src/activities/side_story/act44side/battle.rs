@@ -1,12 +1,7 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::RuleError;
 use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use dtnext_rules_core::stage::StandardBattleStage;
-
 use super::{
     FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN, RETRO, content, edition_at, passed,
     shop_currency,
@@ -50,11 +45,7 @@ pub(crate) fn player_stage_open(
                     .is_some_and(|flag| flag == true || flag == 1)))
 }
 
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     sidestory::seed_open_entries(
         state,
         package,

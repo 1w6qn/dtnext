@@ -1,18 +1,13 @@
 use std::collections::HashSet;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
-use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome, ITEM_TYPE_ENUM};
 use dtnext_rules_core::squad::{parse_slots, slot_json, SquadSlot};
 use dtnext_rules_core::tables::{ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, ACTIVITY_TABLE};
-use dtnext_state::{DungeonStageField, PlayerState};
-use serde_json::{json, Value};
-
+use dtnext_state::DungeonStageField;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::grant::{grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars};
-use crate::{GrantedItem, RuleError};
-
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER as STAGE_CONTAINER};
 const ZONE_TABLE: &str = "zone_table";
 const ZONE_ROOT_CLASS: &str = "clz_Torappu_ZoneTable";
@@ -23,7 +18,7 @@ pub fn squad_formation(
     package: Option<&Package>,
     squad_id: i64,
     slots_json: &Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let slots = parse_slots(slots_json)?;
     apply_squad_formation(state, package, squad_id, &slots, true)
 }
@@ -34,7 +29,7 @@ fn apply_squad_formation(
     squad_id: i64,
     slots: &[Option<SquadSlot>],
     reject_duplicates: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let key = squad_id.to_string();
     if state.get(&["troop", "squads", key.as_str()]).is_none() {
         return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
@@ -75,7 +70,7 @@ pub fn change_squad_name(
     package: Option<&Package>,
     squad_id: i64,
     name: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     RuleError::reject_if(name.trim().is_empty(), "编队名不能为空白")?;
     apply_squad_name(state, package, squad_id, name)
 }
@@ -85,7 +80,7 @@ fn apply_squad_name(
     package: Option<&Package>,
     squad_id: i64,
     name: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let key = squad_id.to_string();
     if state.get(&["troop", "squads", key.as_str()]).is_none() {
         return Err(RuleError::bad_request(format!("编队不存在：{squad_id}")));
@@ -118,10 +113,8 @@ pub fn unlock_hide_stage(
     package: Option<&Package>,
     now: i64,
     stage_id: &str,
-) -> Result<bool, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::bad_request("内容包缺失，无法校验隐藏关卡"));
-    };
+) -> RuleResult<bool> {
+    let package = package.or_bad_request("内容包缺失，无法校验隐藏关卡")?;
     if !stage_known(Some(package), stage_id) {
         return Err(RuleError::bad_request(format!("未知关卡: {stage_id}")));
     }
@@ -130,9 +123,7 @@ pub fn unlock_hide_stage(
             "关卡不是隐藏关: {stage_id}"
         )));
     };
-    if state
-        .get_i64(&["dungeon", "hideStages", stage_id, "unlock"])
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&["dungeon", "hideStages", stage_id, "unlock"])
         > 0
     {
         return Ok(false);
@@ -149,8 +140,8 @@ pub fn unlock_hide_stage(
     let complete = definition.list("Missions").zip(missions.as_ref().and_then(Value::as_array))
         .is_some_and(|(expected, actual)| {
             expected.len() > 0 && actual.len() == expected.len() && actual.iter().all(|mission| {
-                let target = mission.get("target").and_then(Value::as_i64);
-                let value = mission.get("value").and_then(Value::as_i64);
+                let target = mission.field_i64("target");
+                let value = mission.field_i64("value");
                 matches!((target, value), (Some(target), Some(value)) if target > 0 && value >= target)
             })
         });
@@ -193,7 +184,7 @@ fn bundles_of(package: &Package, list: Option<dtnext_data::List<'_>>) -> Option<
     let mut out = Vec::new();
     for index in 0..list.len() {
         let record = list.table(index)?;
-        if record.i64("Count").unwrap_or(0) <= 0 {
+        if record.i64_or_zero("Count") <= 0 {
             return None;
         }
         out.push(bundle_from_record(package, &record)?);
@@ -216,11 +207,8 @@ fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundl
         return Vec::new();
     };
     let mut out = Vec::new();
-    for index in 0..detail.len() {
-        let Some(entry) = detail.table(index) else {
-            continue;
-        };
-        if !STORY_FIRST_CLEAR_DROP_TYPES.contains(&entry.i64("DropType").unwrap_or(0)) {
+    for entry in detail.records() {
+        if !STORY_FIRST_CLEAR_DROP_TYPES.contains(&entry.i64_or_zero("DropType")) {
             continue;
         }
         if let Some(bundle) = bundle_from_record(package, &entry) {
@@ -236,11 +224,11 @@ fn normalize_bundle(
     package: Option<&Package>,
     item: &Value,
 ) -> Option<RewardBundle> {
-    let id = item.get("id").and_then(Value::as_str)?.to_string();
+    let id = item.field_str("id")?.to_string();
     if id.is_empty() {
         return None;
     }
-    let count = item.get("count").and_then(Value::as_i64)?;
+    let count = item.field_i64("count")?;
     if count <= 0 {
         return None;
     }
@@ -275,7 +263,7 @@ pub fn finish_story_stage(
     package: Option<&Package>,
     now: i64,
     stage_id: &str,
-) -> Result<FinishStoryOutcome, RuleError> {
+) -> RuleResult<FinishStoryOutcome> {
     let Some(package) = package else {
         return Ok(FinishStoryOutcome {
             result: 1,
@@ -382,7 +370,7 @@ pub fn cow_level_reward(
     package: Option<&Package>,
     now: i64,
     stage_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let Some(package) = package else {
         return Ok(Vec::new());
     };
@@ -396,8 +384,8 @@ pub fn cow_level_reward(
     let Some(Value::Object(mut progress)) = state.get(&["dungeon", "cowLevel", stage_id]) else {
         return Ok(Vec::new());
     };
-    let unlocked = progress.get("fts").and_then(Value::as_i64).unwrap_or(-1);
-    let rewarded = progress.get("rts").and_then(Value::as_i64).unwrap_or(-1);
+    let unlocked = progress.field_i64("fts").unwrap_or(-1);
+    let rewarded = progress.field_i64("rts").unwrap_or(-1);
     if unlocked <= 0 || rewarded > 0 {
         return Ok(Vec::new());
     }
@@ -426,7 +414,7 @@ pub fn cow_level_reward(
             tracing::warn!(stage_id, item = %id, "cow level reward item is missing from ItemTable; skipped");
             return Ok(Vec::new());
         };
-        let count = bundle.i64("Count").unwrap_or(0);
+        let count = bundle.i64_or_zero("Count");
         if count <= 0 {
             return Ok(Vec::new());
         }
@@ -458,7 +446,7 @@ pub(crate) fn zone_mission_id(stage_id: &str) -> Option<&'static str> {
 /// 磨难关三星且确认身份的暗探到达目标点。普通敌方漏怪不算该自定义事件。
 pub(crate) fn record_zone_mission(
     state: &mut PlayerState, package: &Package, stage_id: &str, rank: i64, stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(expected) = zone_mission_id(stage_id) else { return Ok(()) };
     if rank != crate::battle::COMPLETE_STATE
         || crate::activities::missions::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
@@ -466,7 +454,7 @@ pub(crate) fn record_zone_mission(
         || !package.root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
             .and_then(|root| root.table("ZoneMetaData"))
             .and_then(|meta| meta.list("ZoneRecordMissionData"))
-            .is_some_and(|rows| (0..rows.len()).filter_map(|i| rows.table(i)).any(|row| {
+            .is_some_and(|rows| rows.records().any(|row| {
                 row.str("Key") == Some(stage_id) && row.table("Value")
                     .is_some_and(|def| def.str("MissionId") == Some(expected))
             }))
@@ -520,7 +508,7 @@ fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_i
             .and_then(|process| process.get("value"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        return mission.get("state").and_then(Value::as_i64) == Some(1)
+        return mission.field_i64("state") == Some(1)
             && target > 0
             && value >= target;
     }
@@ -532,7 +520,7 @@ pub fn mainline_record_rewards(
     package: Option<&Package>,
     now: i64,
     stage_ids: &[String],
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     let Some(package) = package else {
         return Ok(GrantOutcome::default());
     };
@@ -561,17 +549,11 @@ pub fn mainline_record_rewards(
         };
         let mut rewards = Vec::new();
         let mut resolvable = true;
-        for index in 0..records.len() {
-            let Some(node) = records.table(index) else {
-                continue;
-            };
+        for node in records.records() {
             let Some(entries) = node.list("Rewards") else {
                 continue;
             };
-            for entry_index in 0..entries.len() {
-                let Some(entry) = entries.table(entry_index) else {
-                    continue;
-                };
+            for entry in entries.records() {
                 if entry.str("BindStageId") != Some(stage_id.as_str()) {
                     continue;
                 }
@@ -609,7 +591,7 @@ pub fn mainline_cache(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let Some(Value::Array(entries)) = state.get(&["mainline", "cache"]) else {
         return Ok(Vec::new());
     };
@@ -632,10 +614,7 @@ pub fn mainline_cache(
     Ok(granted)
 }
 
-pub fn squad_operator_ids(
-    state: &mut PlayerState,
-    squad_id: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
+pub fn squad_operator_ids(state: &mut PlayerState, squad_id: Option<&str>) -> RuleResult<Vec<String>> {
     let Some(id) = squad_id.filter(|id| !id.is_empty() && *id != "-1") else {
         return Ok(Vec::new());
     };
@@ -647,7 +626,7 @@ pub fn squad_operator_ids(
     };
     let mut excluded = Vec::new();
     for slot in slots {
-        let Some(instance) = slot.get("charInstId").and_then(Value::as_i64) else {
+        let Some(instance) = slot.field_i64("charInstId") else {
             continue;
         };
         let instance = instance.to_string();

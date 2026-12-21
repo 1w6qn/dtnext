@@ -1,5 +1,4 @@
 //! 界园层结构依据 PRTS「区域」，关卡 ID 和区域变体依据国服 2.7.91 内容包。
-use crate::RuleOptionExt;
 use super::*;
 
 const CAMP: i64 = 524_288;
@@ -32,7 +31,7 @@ pub(super) fn generate(
     seed: u64,
     rules: &FloorConfig,
     options: Rogue5FloorOptions,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut rng = Rng::new(seed, "rogue_5|layout");
     let mut columns = match zone {
         1 => {
@@ -213,14 +212,8 @@ fn column(
         .collect()
 }
 
-fn draw_stage(
-    pool: &[String],
-    unused: &mut Vec<String>,
-    rng: &mut Rng,
-) -> Result<String, RuleError> {
-    if pool.is_empty() {
-        return Err(RuleError::internal("界园区域关卡池为空"));
-    }
+fn draw_stage(pool: &[String], unused: &mut Vec<String>, rng: &mut Rng) -> RuleResult<String> {
+    RuleError::internal_if(pool.is_empty(), "界园区域关卡池为空")?;
     if unused.is_empty() {
         unused.extend_from_slice(pool);
     }

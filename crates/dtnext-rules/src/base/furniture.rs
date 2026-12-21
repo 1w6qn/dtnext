@@ -1,10 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
-
 use dtnext_rules_core::tables::BUILDING_ROOT_CLASS;
 use anyhow::Result;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::random::{SeededRng, RandomSource};
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
@@ -168,9 +165,7 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
         let Some(value) = entry.table("Value") else {
             continue;
         };
-        let byproduct_percentage = value
-            .i64("ProcessedByProductPercentage")
-            .unwrap_or(0)
+        let byproduct_percentage = value.i64_or_zero("ProcessedByProductPercentage")
             .clamp(0, MAX_BYPRODUCT_PERCENTAGE);
         let mut byproduct_group = Vec::new();
         if let Some(group) = value.list("ProcessedByProductGroup") {
@@ -189,12 +184,10 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
         index.insert(
             key.to_string(),
             FurnitureInfo {
-                comfort: value.i64("Comfort").unwrap_or(0),
+                comfort: value.i64_or_zero("Comfort"),
                 product_id: value.str("ProcessedProductId").map(str::to_string),
                 product_count: value.i64("ProcessedProductCount"),
-                theme_id: value
-                    .str("ThemeId")
-                    .filter(|theme| !theme.is_empty())
+                theme_id: value.nonempty_str("ThemeId")
                     .map(str::to_string),
                 byproduct_percentage,
                 byproduct_group,
@@ -202,7 +195,7 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
         );
     }
     if let Some(groups) = custom.list("Groups") {
-        for entry in (0..groups.len()).filter_map(|i| groups.table(i)) {
+        for entry in groups.records() {
             let Some(row) = entry.table("Value") else {
                 continue;
             };

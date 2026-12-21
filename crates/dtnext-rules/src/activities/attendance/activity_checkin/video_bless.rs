@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 pub(super) fn refresh_video(
@@ -6,7 +6,7 @@ pub(super) fn refresh_video(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
     let count = required_field(&config, "checkInList")?.as_object().or_internal("视频签到档位无效")?
@@ -23,7 +23,7 @@ pub(super) fn video_claim(
     now: i64,
     id: &str,
     index: i64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "CHECKIN_VIDEO")?;
     let config = refresh_video(state, package, now, id)?;
     let mut activity = activity_state(state, "CHECKIN_VIDEO", id)?;
@@ -51,7 +51,7 @@ pub(super) fn video_claim(
     Ok(fields)
 }
 
-fn festival_list(config: &Value) -> Result<&Vec<Value>, RuleError> {
+fn festival_list(config: &Value) -> RuleResult<&Vec<Value>> {
     required_field(config, "festivalInfoList")?.as_array().or_internal("新春祝辞档位配置无效")
 }
 
@@ -60,7 +60,7 @@ pub(super) fn refresh_bless(
     package: &Package,
     now: i64,
     id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (_, end) = checkin_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
     let count = required_field(&config, "checkInInfos")?.as_object().or_internal("新春签到档位无效")?
@@ -95,7 +95,7 @@ pub(super) fn bless_claim(
     id: &str,
     index: Option<i64>,
     is_festival: Option<i64>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "BLESS_ONLY")?;
     let index = checkin_index(index)? as usize;
     let flag = is_festival.filter(|flag| matches!(flag, 0 | 1)).or_bad_request("isFestival 必须为 0 或 1")?;
@@ -150,7 +150,7 @@ pub(super) fn change_festival_char(
     id: &str,
     index: Option<i64>,
     new_char: Option<&str>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, "BLESS_ONLY")?;
     activity_window(package, id, now)?;
     let index = checkin_index(index)? as usize;

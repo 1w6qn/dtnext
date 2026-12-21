@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -51,7 +51,7 @@ fn read_scrap(current: &Value) -> Option<&Value> {
         .filter(|value| value.is_object())
 }
 
-fn scrap_mut(current: &mut Value) -> Result<&mut Value, RuleError> {
+fn scrap_mut(current: &mut Value) -> RuleResult<&mut Value> {
     current
         .pointer_mut("/module/scrap").filter(|value| value.is_object()).or_bad_request("当前探索没有零件箱")
 }
@@ -63,7 +63,7 @@ fn inventory(current: &Value) -> Option<&Map<String, Value>> {
 pub(in crate::rlv2) fn has_instance(current: &Value, id: &str) -> bool {
     inventory(current).is_some_and(|rows| {
         rows.values()
-            .any(|v| v.get("id").and_then(Value::as_str) == Some(id))
+            .any(|v| v.field_str("id") == Some(id))
     })
 }
 
@@ -72,8 +72,7 @@ pub(in crate::rlv2) fn count_by_prefix(current: &Value, prefix: &str) -> i64 {
         .into_iter()
         .flat_map(|rows| rows.values())
         .filter(|v| {
-            v.get("id")
-                .and_then(Value::as_str)
+            v.field_str("id")
                 .is_some_and(|id| id.starts_with(prefix))
         })
         .count() as i64
@@ -166,7 +165,7 @@ fn weighted_candidates(
             Kind::Passive => 2,
         };
         let item = detail.dict_record("Items", &id)?;
-        let weight = reward_pools::rarity_weight(&pool.weights[group], item.i64("Rarity").unwrap_or(0));
+        let weight = reward_pools::rarity_weight(&pool.weights[group], item.i64_or_zero("Rarity"));
         Some((id, weight))
     }).collect()
 }
@@ -246,7 +245,7 @@ pub(in crate::rlv2) fn initialise(
     mode: &str,
     grade: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let seed = seed_id(pkg).or_internal("缺少黑流树海种子配置")?;
     let capacity_delta = super::super::blackstream_difficulty::DifficultyEffects::for_mode(
         pkg, *detail, mode, grade,
@@ -263,9 +262,9 @@ pub(in crate::rlv2) fn initialise(
     Ok(())
 }
 
-pub(in crate::rlv2) fn adjust_limit(current: &mut Value, delta: i64) -> Result<Vec<Value>, RuleError> {
+pub(in crate::rlv2) fn adjust_limit(current: &mut Value, delta: i64) -> RuleResult<Vec<Value>> {
     let scrap = scrap_mut(current)?;
-    let before = scrap.get("limit").and_then(Value::as_i64).unwrap_or(10);
+    let before = scrap.field_i64("limit").unwrap_or(10);
     let after = before.saturating_add(delta).max(0);
     if before == after {
         return Ok(Vec::new());
@@ -280,14 +279,10 @@ pub(in crate::rlv2) fn adjust_limit(current: &mut Value, delta: i64) -> Result<V
 
 pub(in crate::rlv2) fn overloaded(current: &Value) -> bool {
     read_scrap(current).is_some_and(|scrap| {
-        let limit = scrap
-            .get("limit")
-            .and_then(Value::as_i64)
+        let limit = scrap.field_i64("limit")
             .unwrap_or(10)
             .max(0);
-        scrap
-            .get("inventory")
-            .and_then(Value::as_object)
+        scrap.field_object("inventory")
             .is_some_and(|items| items.len() as i64 > limit)
     })
 }
@@ -298,7 +293,7 @@ pub(in crate::rlv2) fn gain(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let definition =
         module_definition(pkg).or_internal("黑流树海零件定义缺失")?;
     let kind = kind(pkg, id).or_bad_request("未知零件")?;
@@ -320,16 +315,14 @@ pub(in crate::rlv2) fn gain(
             }
         }
         let inst = format!("s_{slot}");
-        if items.contains_key(&inst) {
-            return Err(RuleError::internal("零件实例编号已耗尽"));
-        }
+        RuleError::internal_if(items.contains_key(&inst), "零件实例编号已耗尽")?;
         let value = base_value(&definition, next, candidate_kind).saturating_add(extra_value);
         items.insert(
             inst.clone(),
             json!({"instId":inst,"id":next,"value":value,"useCnt":0,"ts":now}),
         );
         for item in items.values_mut() {
-            let delta = match item.get("id").and_then(Value::as_str) {
+            let delta = match item.field_str("id") {
                 Some("rogue_6_scrap_G_07") => 1,
                 Some("rogue_6_scrap_G_09") => 4,
                 _ => continue,
@@ -353,11 +346,11 @@ pub(in crate::rlv2) fn gain(
 }
 
 fn add_value(item: &mut Value, delta: i64) {
-    let value = item.get("value").and_then(Value::as_i64).unwrap_or(0);
+    let value = item.field_i64("value").unwrap_or(0);
     item["value"] = json!(value.saturating_add(delta).max(0));
 }
 
-fn remove(current: &mut Value, inst: &str) -> Result<(Value, bool), RuleError> {
+fn remove(current: &mut Value, inst: &str) -> RuleResult<(Value, bool)> {
     let scrap = scrap_mut(current)?;
     let active = scrap
         .pointer("/activeVehicle/instId")
@@ -373,7 +366,7 @@ fn remove(current: &mut Value, inst: &str) -> Result<(Value, bool), RuleError> {
     Ok((item, active))
 }
 
-pub(in crate::rlv2) fn removal_delta(state: &mut PlayerState, current: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn removal_delta(state: &mut PlayerState, current: &Value) -> RuleResult {
     let Some(new) = inventory(current) else {
         return Ok(());
     };
@@ -418,7 +411,7 @@ pub(in crate::rlv2) fn removal_delta(state: &mut PlayerState, current: &Value) -
     Ok(())
 }
 
-pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> RuleResult {
     removal_delta(state, current)?;
     state.set_value(
         SCRAP_PATH,
@@ -427,7 +420,7 @@ pub(in crate::rlv2) fn save(state: &mut PlayerState, current: &Value) -> Result<
     Ok(())
 }
 
-fn live(state: &mut PlayerState) -> Result<Value, RuleError> {
+fn live(state: &mut PlayerState) -> RuleResult<Value> {
     let current = state.get(&["rlv2", "current"]).or_bad_request("没有进行中的探索")?;
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
         || read_scrap(&current).is_none()
@@ -454,16 +447,14 @@ pub fn scrap_change_vehicle(
     state: &mut PlayerState,
     pkg: &Package,
     inst_id: Option<&str>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = live(state)?;
     let target = if let Some(inst) = inst_id {
         let item = inventory(&current).and_then(|items| items.get(inst)).or_bad_request("零件实例不存在")?;
-        let def = item
-            .get("id")
-            .and_then(Value::as_str)
+        let def = item.field_str("id")
             .and_then(|id| move_definition(pkg, id)).or_bad_request("只有加工品可以搭载")?;
-        let used = item.get("useCnt").and_then(Value::as_i64).unwrap_or(0);
-        RuleError::reject_if(used < 0 || used >= def.i64("Count").unwrap_or(0), "加工品已耗尽")?;
+        let used = item.field_i64("useCnt").unwrap_or(0);
+        RuleError::reject_if(used < 0 || used >= def.i64_or_zero("Count"), "加工品已耗尽")?;
         json!({"instId":inst,"isWalk":false})
     } else {
         json!({"isWalk":true})
@@ -479,7 +470,7 @@ pub fn scrap_change_vehicle(
 
 fn at_shop(current: &Value) -> Option<(String, String, i64)> {
     let CursorNode { zone_key: zone, index: node, node: map_node, .. } = cursor_node(current)?;
-    let node_type = map_node.get("type").and_then(Value::as_i64)?;
+    let node_type = map_node.field_i64("type")?;
     let pending = current
         .pointer("/player/pending")
         .and_then(Value::as_array)?;
@@ -498,7 +489,7 @@ pub(in crate::rlv2) fn sell(
     player: &mut Value,
     inst_id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let price = inventory(current)
         .and_then(|items| items.get(inst_id))
         .and_then(|item| item.get("value"))
@@ -507,7 +498,7 @@ pub(in crate::rlv2) fn sell(
     let price = super::super::blackstream_mechanics::scrap_sale_value(current, price);
     let (item, active) = remove(current, inst_id)?;
     let mut pushes = Vec::new();
-    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+    let id = item.field_str("id").unwrap_or_default();
     add_property_i64(player, "gold", price);
     if active {
         pushes.push(broke(id));
@@ -556,7 +547,7 @@ pub(in crate::rlv2) fn sell(
     Ok(pushes)
 }
 
-pub(in crate::rlv2) fn consume_named(current: &mut Value, id: &str) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn consume_named(current: &mut Value, id: &str) -> RuleResult {
     let inst =
         first_instance(current, id).or_bad_request("持有的零件不足")?;
     remove(current, &inst)?;
@@ -565,7 +556,7 @@ pub(in crate::rlv2) fn consume_named(current: &mut Value, id: &str) -> Result<()
 
 fn first_instance(current: &Value, id: &str) -> Option<String> {
     inventory(current)?.iter().find_map(|(inst, item)| {
-        (item.get("id").and_then(Value::as_str) == Some(id)).then(|| inst.clone())
+        (item.field_str("id") == Some(id)).then(|| inst.clone())
     })
 }
 
@@ -583,7 +574,7 @@ pub fn scrap_discard(
     pkg: &crate::Context<'_>,
     now: i64,
     inst_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = live(state)?;
     let mut player = current["player"].clone();
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
@@ -600,7 +591,7 @@ pub fn scrap_discard(
         sell(state, pkg, &mut current, &mut player, inst_id, now)?
     } else {
         let (item, active) = remove(&mut current, inst_id)?;
-        let value = item["value"].as_i64().unwrap_or(0).max(0);
+        let value = item["value"].i64_or_zero().max(0);
         for buff in super::super::blackstream_relics::buffs(pkg, &current, "scrap_discard_reward") {
             if buff.text("id").as_deref() == Some("rogue_6_gold") {
                 add_property_i64(&mut player, "gold", (value as f64 * buff.num("ratio_value").unwrap_or(0.)).ceil() as i64);
@@ -619,9 +610,7 @@ pub fn scrap_discard(
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
         if let Some(pending) = player.get_mut("pending").and_then(Value::as_array_mut) {
             if let Some(index) = super::super::shop::find_shop_event(pending) {
-                let seq = pending[index]
-                    .get("index")
-                    .and_then(Value::as_str)
+                let seq = pending[index].field_str("index")
                     .and_then(|s| s.strip_prefix("e_"))
                     .and_then(|s| s.parse().ok());
                 if let Some(shop) = pending[index].pointer_mut("/content/battleShop") {
@@ -667,7 +656,7 @@ pub fn scrap_identify(
     pkg: &Package,
     now: i64,
     count: i64,
-) -> Result<ScrapIdentifyOutcome, RuleError> {
+) -> RuleResult<ScrapIdentifyOutcome> {
     let mut current = live(state)?;
     if at_shop(&current).is_none_or(|(_, _, kind)| kind != SECRET_SHOP) {
         return Err(RuleError::bad_request("仅可在秘境行商培育种子"));
@@ -677,10 +666,10 @@ pub fn scrap_identify(
     let mut seeds = inventory(&current)
         .into_iter()
         .flat_map(|items| items.iter())
-        .filter(|(_, item)| item.get("id").and_then(Value::as_str) == Some(seed_item))
+        .filter(|(_, item)| item.field_str("id") == Some(seed_item))
         .map(|(inst, item)| {
             (
-                item.get("ts").and_then(Value::as_i64).unwrap_or(0),
+                item.field_i64("ts").unwrap_or(0),
                 inst.clone(),
             )
         })
@@ -703,9 +692,7 @@ pub fn scrap_identify(
             }
         }
     }
-    if pool.is_empty() {
-        return Err(RuleError::internal("种子培育奖池为空"));
-    }
+    RuleError::internal_if(pool.is_empty(), "种子培育奖池为空")?;
     let mut result = ScrapIdentifyOutcome::default();
     let mut player = current["player"].clone();
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
@@ -757,19 +744,18 @@ pub(in crate::rlv2) fn consume_by_kind(
     count: usize,
     now: i64,
     salt: Option<&str>,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let mut ids = inventory(current)
         .into_iter()
         .flat_map(|rows| rows.iter())
         .filter(|(_, row)| {
-            row.get("id")
-                .and_then(Value::as_str)
+            row.field_str("id")
                 .and_then(|id| kind(pkg, id))
                 == Some(required)
         })
         .map(|(inst, row)| {
             (
-                row.get("value").and_then(Value::as_i64).unwrap_or(0),
+                row.field_i64("value").unwrap_or(0),
                 inst.clone(),
             )
         })
@@ -794,7 +780,7 @@ pub(in crate::rlv2) fn apply_leak_penalty(current: &Value, player: &mut Value, l
     let copies = inventory(current)
         .into_iter()
         .flat_map(|items| items.values())
-        .filter(|item| item.get("id").and_then(Value::as_str) == Some("rogue_6_scrap_G_17"))
+        .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_17"))
         .count() as i64;
     let extra = leaked.max(0).saturating_mul(copies);
     let shield = extra.min(
@@ -820,25 +806,25 @@ pub(in crate::rlv2) fn apply_leak_penalty(current: &Value, player: &mut Value, l
     (shield, hp)
 }
 
-pub(in crate::rlv2) fn appreciate_natural(pkg: &Package, current: &mut Value, amount: i64) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn appreciate_natural(pkg: &Package, current: &mut Value, amount: i64) -> RuleResult {
     if amount == 0 { return Ok(()); }
     if let Some(items) = scrap_mut(current)?.get_mut("inventory").and_then(Value::as_object_mut) {
         for item in items.values_mut() {
-            let natural = item.get("id").and_then(Value::as_str).and_then(|id| kind(pkg, id)) == Some(Kind::Goods);
+            let natural = item.field_str("id").and_then(|id| kind(pkg, id)) == Some(Kind::Goods);
             if natural { add_value(item, amount); }
         }
     }
     Ok(())
 }
 
-pub(in crate::rlv2) fn on_battle(current: &mut Value, perfect: bool) -> Result<Vec<Value>, RuleError> {
+pub(in crate::rlv2) fn on_battle(current: &mut Value, perfect: bool) -> RuleResult<Vec<Value>> {
     let mut destroyed = Vec::new();
     if let Some(items) = scrap_mut(current)?
         .get_mut("inventory")
         .and_then(Value::as_object_mut)
     {
         for (inst, item) in items {
-            match item.get("id").and_then(Value::as_str) {
+            match item.field_str("id") {
                 Some("rogue_6_scrap_G_02") => add_value(item, 2),
                 Some("rogue_6_scrap_G_17") => add_value(item, 6),
                 Some("rogue_6_scrap_G_06") if perfect => add_value(item, 4),
@@ -855,7 +841,7 @@ pub(in crate::rlv2) fn on_battle(current: &mut Value, perfect: bool) -> Result<V
     Ok(pushes)
 }
 
-pub(in crate::rlv2) fn on_recruit(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn on_recruit(state: &mut PlayerState) -> RuleResult {
     let mut current = match state.get(&["rlv2", "current"]) {
         Some(value) if read_scrap(&value).is_some() => value,
         _ => return Ok(()),
@@ -866,7 +852,7 @@ pub(in crate::rlv2) fn on_recruit(state: &mut PlayerState) -> Result<(), RuleErr
     {
         for item in items
             .values_mut()
-            .filter(|item| item.get("id").and_then(Value::as_str) == Some("rogue_6_scrap_G_04"))
+            .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_04"))
         {
             add_value(item, 3);
         }
@@ -879,7 +865,7 @@ pub(in crate::rlv2) fn on_new_floor(
     pkg: &Package,
     current: &mut Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let expired = inventory(current)
         .into_iter()
         .flat_map(|items| items.iter())
@@ -894,12 +880,12 @@ pub(in crate::rlv2) fn on_new_floor(
     let seeds = inventory(current)
         .into_iter()
         .flat_map(|items| items.values())
-        .filter(|item| item.get("id").and_then(Value::as_str) == Some("rogue_6_scrap_G_19"))
+        .filter(|item| item.field_str("id") == Some("rogue_6_scrap_G_19"))
         .count();
     let mut pushes = Vec::new();
     for inst in expired {
         let (item, active) = remove(current, &inst)?;
-        if let Some(id) = item.get("id").and_then(Value::as_str) {
+        if let Some(id) = item.field_str("id") {
             pushes.push(broke(id));
         }
         if active {
@@ -922,7 +908,7 @@ pub(in crate::rlv2) fn grant_floor_scrap(
     current: &mut Value,
     floor: i64,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     for buff in effective_buffs(pkg, current, "zone_into_reward") {
         if buff.text("id").as_deref() != Some("pool_scrap_6") {
@@ -955,7 +941,7 @@ pub(in crate::rlv2) fn movement_effects(
     distance: i64,
     reveals: i64,
     vehicle: Option<&str>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let data = module_definition(pkg).or_internal("零件定义缺失")?;
     let mut pushes = Vec::new();
     let mut rng = SeededRng::new(seed(
@@ -975,7 +961,7 @@ pub(in crate::rlv2) fn movement_effects(
         .and_then(Value::as_object_mut)
     {
         for item in items.values_mut() {
-            let delta = match item.get("id").and_then(Value::as_str) {
+            let delta = match item.field_str("id") {
                 Some("rogue_6_scrap_G_03") => reveals,
                 Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
                 Some("rogue_6_scrap_G_10") if distance > 0 => -2,
@@ -1013,12 +999,12 @@ pub(in crate::rlv2) fn movement_effects(
         return Ok(pushes);
     };
     let active = inventory(current).and_then(|items| items.get(inst)).or_bad_request("所选加工品已不存在")?;
-    let id = active.get("id").and_then(Value::as_str).or_internal("加工品实例缺少 id")?
+    let id = active.field_str("id").or_internal("加工品实例缺少 id")?
         .to_string();
     let def =
         move_definition(pkg, &id).or_bad_request("加工品定义不存在")?;
-    let used = active.get("useCnt").and_then(Value::as_i64).unwrap_or(0);
-    let count = def.i64("Count").unwrap_or(0);
+    let used = active.field_i64("useCnt").unwrap_or(0);
+    let count = def.i64_or_zero("Count");
     RuleError::reject_if(used < 0 || used >= count, "加工品已耗尽")?;
     match id.as_str() {
         "rogue_6_scrap_M_09" => {
@@ -1076,7 +1062,7 @@ pub(in crate::rlv2) fn movement_effects(
                 .and_then(Value::as_object_mut)
             {
                 for (id, node) in nodes {
-                    if node.get("visibility").and_then(Value::as_i64) != Some(0) {
+                    if node.field_i64("visibility") != Some(0) {
                         node["visibility"] = json!(0);
                         revealed.push(id.clone());
                     }
@@ -1087,7 +1073,7 @@ pub(in crate::rlv2) fn movement_effects(
                 .and_then(Value::as_object_mut)
             {
                 for item in items.values_mut().filter(|item| {
-                    item.get("id").and_then(Value::as_str) == Some("rogue_6_scrap_G_03")
+                    item.field_str("id") == Some("rogue_6_scrap_G_03")
                 }) {
                     add_value(item, revealed.len() as i64);
                 }
@@ -1108,13 +1094,13 @@ pub(in crate::rlv2) fn movement_effects(
         .into_iter()
         .flat_map(|items| items.iter())
     {
-        let Some(id) = item.get("id").and_then(Value::as_str) else {
+        let Some(id) = item.field_str("id") else {
             continue;
         };
         let Some(def) = data.dict_record("PassiveScrapData", id) else {
             continue;
         };
-        let filter = def.i64("Node").unwrap_or(0);
+        let filter = def.i64_or_zero("Node");
         if !matches_node(filter, node_kind) || !activated.insert(id.to_string()) {
             continue;
         }
@@ -1159,7 +1145,7 @@ pub(in crate::rlv2) fn movement_effects(
                         .and_then(Value::as_array_mut)
                         .and_then(|p| {
                             p.iter_mut()
-                                .find(|e| e.get("type").and_then(Value::as_str) == Some("BATTLE"))
+                                .find(|e| e.field_str("type") == Some("BATTLE"))
                         })
                     {
                         if let Some(list) = pending
@@ -1186,7 +1172,7 @@ pub(in crate::rlv2) fn apply_band(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(buffs) = relic_buffs(pkg, THEME, id) else {
         return Ok(Vec::new());
     };
@@ -1328,9 +1314,7 @@ pub(in crate::rlv2) fn battle_rewards(
             rewards.push(json!({"index":0,"done":0,"items":items}));
         }
     }
-    let extra = battle
-        .get("scrapExtraRelics")
-        .and_then(Value::as_i64)
+    let extra = battle.field_i64("scrapExtraRelics")
         .unwrap_or(0)
         .clamp(0, 9);
     let current = state.get(&["rlv2","current"]).unwrap_or_default();
@@ -1352,7 +1336,7 @@ pub fn scrap_sacrifice_choice(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     match current_theme(state).as_deref() {
         Some(super::super::sarkaz_mechanics::THEME) => return super::super::sarkaz_mechanics::resolve_exchange(state, pkg, now, choice, leave),
         Some("rogue_5") => return super::super::jiyuan_copper::relic_exchange::resolve(state, pkg, now, choice, leave),
@@ -1362,11 +1346,11 @@ pub fn scrap_sacrifice_choice(
     }
     let mut current = live(state)?;
     let mut player = current["player"].clone();
-    let pending = player.get("pending").and_then(Value::as_array).or_bad_request("当前不在失与得")?;
+    let pending = player.field_array("pending").or_bad_request("当前不在失与得")?;
     let index = pending
         .iter()
         .position(|e| {
-            e.get("type").and_then(Value::as_str) == Some("SACRIFICE")
+            e.field_str("type") == Some("SACRIFICE")
                 && (super::super::blackstream_relic_exchange::is_relic(e)
                     || e.pointer("/content/sacrifice/type")
                         .is_some_and(|t| t.as_i64() == Some(3) || t.as_str() == Some("SCRAP")))
@@ -1377,7 +1361,7 @@ pub fn scrap_sacrifice_choice(
         );
     }
     let mut pending = pending.clone();
-    let event_id = pending[index].get("index").and_then(Value::as_str).or_internal("零件交换事件缺少编号")?
+    let event_id = pending[index].field_str("index").or_internal("零件交换事件缺少编号")?
         .to_string();
     let exchanges = ["rlv2", "run", "scrapExchangeRemaining", event_id.as_str()];
     if leave {

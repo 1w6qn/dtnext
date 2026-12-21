@@ -16,17 +16,12 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
-
 use content::{Activity, Actor, Content, Operation};
 
 pub const ACTIVITY_ID: &str = "act53side";
@@ -56,7 +51,7 @@ struct BattleOrigin {
     operation_id: String,
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !rewarding(package, now) || !entered(state) {
         return Ok(());
     }
@@ -71,7 +66,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleError> {
+fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> RuleResult {
     for (field, value) in [
         ("varSeqs", json!({})),
         ("rewards", json!({})),
@@ -86,7 +81,7 @@ fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> Result<(), 
         let path = [ROOT, &activity.topic_id, "best", stage];
         if let Some(rank) = ext_get_i64(state, &path) {
             let progress = ["dungeon", "stages", stage, "state"];
-            if rank > state.get_i64(&progress).unwrap_or_default() {
+            if rank > state.get_i64_or_zero(&progress) {
                 let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
                 entry.set(DungeonStageField::State, rank);
                 state.put_dungeon_stage_entry(entry)?;
@@ -103,7 +98,7 @@ fn open(
     now: i64,
     group_id: &str,
     topic_id: &str,
-) -> Result<Activity, RuleError> {
+) -> RuleResult<Activity> {
     let activity = Activity::load(package, group_id)
         .filter(|activity| activity.id == ACTIVITY_ID && activity.topic_id == topic_id)
         .or_bad_request("未知的旅行小记活动或主题")?;
@@ -117,7 +112,7 @@ fn open(
     Ok(activity)
 }
 
-fn content(package: &Package, topic: &str) -> Result<Content, RuleError> {
+fn content(package: &Package, topic: &str) -> RuleResult<Content> {
     Content::load(package, topic).or_internal("旅行小记内容不可用")
 }
 
@@ -128,7 +123,7 @@ pub fn save_position(
     group_id: &str,
     topic_id: &str,
     position: [f64; 3],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     open(state, package, now, group_id, topic_id)?;
     RuleError::reject_if(position.iter().any(|value| !(*value as f32).is_finite()), "旅行小记坐标无效")?;
     let [x, y, z] = position;
@@ -140,15 +135,11 @@ pub fn save_position(
 }
 
 fn variable(state: &mut PlayerState, topic_id: &str, key: &str) -> i64 {
-    state
-        .get_i64(&[ROOT, "topics", topic_id, "varSeqs", key])
-        .unwrap_or_default()
+    state.get_i64_or_zero(&[ROOT, "topics", topic_id, "varSeqs", key])
 }
 
 fn has_reward(state: &mut PlayerState, topic_id: &str, id: &str) -> bool {
-    state
-        .get_i64(&[ROOT, "topics", topic_id, "rewards", id])
-        .unwrap_or_default()
+    state.get_i64_or_zero(&[ROOT, "topics", topic_id, "rewards", id])
         > 0
 }
 
@@ -181,7 +172,7 @@ fn set_variables(
     topic_id: &str,
     content: &Content,
     values: &[(&str, i64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some((key, _)) = values
         .iter()
         .find(|(key, _)| !content.variables.contains(*key))
@@ -204,7 +195,7 @@ pub fn interact(
     actor_id: &str,
     avg_id: Option<&str>,
     award_id: Option<&str>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     open(state, package, now, group_id, topic_id)?;
     let content = content(package, topic_id)?;
     let actor = content
@@ -265,7 +256,7 @@ pub fn restart(
     now: i64,
     group_id: &str,
     topic_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     open(state, package, now, group_id, topic_id)?;
     let content = content(package, topic_id)?;
     if !content.reset_ids.iter().any(|id| {
@@ -289,7 +280,7 @@ pub fn restart(
     Ok(())
 }
 
-pub fn finish_guide(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn finish_guide(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let activity = Activity::load(package, ACTIVITY_ID).or_internal("旅行小记活动内容不可用")?;
     let topic_id = &activity.topic_id;
     open(state, package, now, ACTIVITY_ID, topic_id)?;
@@ -312,7 +303,7 @@ pub fn start_battle(
     group_id: &str,
     topic_id: &str,
     stage_id: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let activity = open(state, package, now, group_id, topic_id)?;
     RuleError::reject_if(!activity.battle_stage_ids.iter().any(|id| id == stage_id), "未知的旅行小记战斗关卡")?;
     let content = content(package, topic_id)?;
@@ -369,13 +360,13 @@ pub fn start_battle(
     Ok(id)
 }
 
-fn save_battle(state: &mut PlayerState, key: &str, battle: &Battle) -> Result<(), RuleError> {
+fn save_battle(state: &mut PlayerState, key: &str, battle: &Battle) -> RuleResult {
     let value = serde_json::to_value(battle)?;
     ext_set(state, &[ROOT, key], value)?;
     Ok(())
 }
 
-fn read_battle(state: &mut PlayerState, key: &str) -> Result<Option<Battle>, RuleError> {
+fn read_battle(state: &mut PlayerState, key: &str) -> RuleResult<Option<Battle>> {
     ext_get(state, &[ROOT, key])
         .map(|value| {
             serde_json::from_value(value).map_err(RuleError::from)
@@ -385,7 +376,7 @@ fn read_battle(state: &mut PlayerState, key: &str) -> Result<Option<Battle>, Rul
 
 fn matching_report(battle: &Battle, data: &str) -> Option<Value> {
     let report = dtnext_rules_core::report::decrypt_battle_data(data, battle.login_time).ok()?;
-    let matches = report.get("battleId").and_then(Value::as_str) == Some(battle.id.as_str())
+    let matches = report.field_str("battleId") == Some(battle.id.as_str())
         && report
             .get("stageId")
             .is_none_or(|id| id.as_str() == Some(battle.stage_id.as_str()));
@@ -407,10 +398,8 @@ pub fn finish_battle(
     battle_data: &Value,
     operation_id: &str,
     actor_id: &str,
-) -> Result<(), RuleError> {
-    if battle_data
-        .get("isCheat")
-        .and_then(Value::as_str)
+) -> RuleResult {
+    if battle_data.field_str("isCheat")
         .is_some_and(|flag| !flag.is_empty() && flag != "0")
     {
         return Err(RuleError::bad_request("旅行小记战报校验失败"));
@@ -431,9 +420,7 @@ pub fn finish_battle(
     RuleError::reject_if(now < battle.started_at || now > activity.reward_end_ts, "旅行小记战斗结算已结束")?;
     let origin = battle_origin(&battle, actor_id, operation_id)
         .or_bad_request("旅行小记战报与场景操作不匹配")?;
-    let rank = report
-        .get("completeState")
-        .and_then(Value::as_i64)
+    let rank = report.field_i64("completeState")
         .filter(|rank| (1..=3).contains(rank)).or_bad_request("旅行小记战报缺少结算评级")?;
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report.get(key).is_some_and(|flag| {

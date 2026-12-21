@@ -1,8 +1,5 @@
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_data::{Package, Record};
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "TYPE_ACT12SIDE";
 pub(super) const ORIGINAL: &str = "act12side";
@@ -25,7 +22,7 @@ pub(super) fn window<'a>(package: &'a Package, id: &str) -> Option<Window<'a>> {
     }
     let row = package.record(TABLE, "BasicInfo", id)?;
     let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
-    let shop = row.str("TemplateShopId").filter(|shop| !shop.is_empty())?;
+    let shop = row.nonempty_str("TemplateShopId")?;
     Some(Window {
         start,
         end,
@@ -46,7 +43,7 @@ pub(super) fn photos<'a>(package: &'a Package, id: &str) -> impl Iterator<Item =
     detail(package, id)
         .and_then(|row| row.list("PhotoList"))
         .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |index| rows.table(index)))
+        .flat_map(|rows| rows.records())
         .filter_map(|row| row.table("Value"))
 }
 
@@ -57,10 +54,7 @@ pub(super) struct Milestone<'a> {
     pub reward: RewardBundle,
 }
 
-pub(super) fn milestones<'a>(
-    package: &'a Package,
-    id: &str,
-) -> Result<Vec<Milestone<'a>>, RuleError> {
+pub(super) fn milestones<'a>(package: &'a Package, id: &str) -> RuleResult<Vec<Milestone<'a>>> {
     let rows = detail(package, id)
         .and_then(|row| row.list("MileStoneInfoList")).or_internal("多索雷斯假日缺少荣誉陈列区配置")?;
     let mut result: Vec<_> = (0..rows.len())
@@ -92,7 +86,7 @@ pub(super) fn price(row: Record<'_>, edition: &str) -> Option<i64> {
     Some(
         match (
             edition,
-            row.i64("Rarity").unwrap_or_default(),
+            row.i64_or_zero("Rarity"),
             row.str("Id")?,
         ) {
             (ORIGINAL, 1, _) => 20,
@@ -108,8 +102,7 @@ pub(super) fn repeat_reward(package: &Package, item_id: &str, count: i64) -> Opt
     let entries = package
         .record("replicate_table", "Replications", RERUN)?
         .list("ReplicateList")?;
-    (0..entries.len())
-        .filter_map(|index| entries.table(index))
+    entries.records()
         .find_map(|entry| {
             let item = entry.table("Item")?;
             if item.str("Id") != Some(item_id) || item.i64("Count")? < count {
@@ -131,15 +124,13 @@ pub(super) fn random_stage_charms<'a>(package: &'a Package, id: &str, stage: &st
     else {
         return Vec::new();
     };
-    let Some(pool) = (0..rows.len())
-        .filter_map(|index| rows.table(index))
+    let Some(pool) = rows.records()
         .find(|row| row.str("Key") == Some(stage))
         .and_then(|row| row.list("Value"))
     else {
         return Vec::new();
     };
-    let mut result: Vec<_> = (0..pool.len())
-        .filter_map(|index| pool.table(index))
+    let mut result: Vec<_> = pool.records()
         .filter(|row| row.i64("DropType") == Some(9))
         .filter_map(|row| row.str("Id"))
         .collect();

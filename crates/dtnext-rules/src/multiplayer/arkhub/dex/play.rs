@@ -1,8 +1,7 @@
-use crate::RuleOptionExt;
 use crate::reset::{game_day_key, game_day_start_from_key, latest_game_day_start};
 use super::*;
 
-pub(super) fn shop_info(dex: &Dex, content: &Content<'_>, now: i64) -> Result<Value, RuleError> {
+pub(super) fn shop_info(dex: &Dex, content: &Content<'_>, now: i64) -> RuleResult<Value> {
     let stock = shelf(content, now)?;
     Ok(json!({"code": OK, "shopId": "ARKDUEL", "shopInfo": {
         "nextRefreshTs": millis(game_day_start_from_key(game_day_key(now) + 1)),
@@ -19,7 +18,7 @@ struct Product {
     stock: i64,
 }
 
-fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
+fn shelf(content: &Content<'_>, now: i64) -> RuleResult<Vec<Product>> {
     let mut rng = SeededRng::new(game_day_key(now) as u64);
     let mut ids = vec![5004, 5005, 5006];
     let last_lure = if now >= super::super::PHASE_TWO {
@@ -38,9 +37,7 @@ fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
     }
     ids.into_iter()
         .map(|id| {
-            if content.item(id).is_none() {
-                return Err(RuleError::internal("奇象商店商品缺少内容包记录"));
-            }
+            RuleError::internal_if(content.item(id).is_none(), "奇象商店商品缺少内容包记录")?;
             // 国服 2026 夏日嘉年华，PRTS 奇象记录。价格和库存由货架下发。
             let (price, stock) = match id {
                 5004 => (40, 99),
@@ -68,7 +65,7 @@ pub(super) fn buy_item(
     content: &Content<'_>,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let index = integer(args, "index")?;
     let count = count(args)?;
     let stock = shelf(content, now)?;
@@ -114,7 +111,7 @@ pub(super) fn use_item(
     now: i64,
     args: &Value,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = integer(args, "itemId")?;
     let count = count(args)?;
     let owned = dex.items.get(&id).copied().unwrap_or(0);
@@ -197,11 +194,7 @@ pub(super) fn use_item(
     )
 }
 
-pub(super) fn daily_supply(
-    dex: &mut Dex,
-    content: &Content<'_>,
-    now: i64,
-) -> Result<Value, RuleError> {
+pub(super) fn daily_supply(dex: &mut Dex, content: &Content<'_>, now: i64) -> RuleResult<Value> {
     if dex.supply_day.is_some_and(|day| day >= game_day_key(now)) {
         return Ok(json!({"code": OK, "coin": dex.coin, "claimed": false}));
     }
@@ -217,7 +210,7 @@ pub(super) fn daily_supply(
     }))
 }
 
-pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> {
+pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> RuleResult<Value> {
     let ids = array(args, "uniqueIds")?
         .iter()
         .map(id)
@@ -252,7 +245,7 @@ pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, Rul
     )
 }
 
-pub(super) fn set_like(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> {
+pub(super) fn set_like(dex: &mut Dex, args: &Value) -> RuleResult<Value> {
     let id = id(&args["uniqueId"])?;
     let creature = dex
         .creatures
@@ -262,7 +255,7 @@ pub(super) fn set_like(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> 
     Ok(json!({"code": OK, "alteredCreatures": [creature]}))
 }
 
-pub(super) fn set_following(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> {
+pub(super) fn set_following(dex: &mut Dex, args: &Value) -> RuleResult<Value> {
     let id = id(&args["uniqueId"])?;
     if id != 0 && !dex.creatures.contains_key(&id) {
         return Err(missing_creature(id));
@@ -273,11 +266,7 @@ pub(super) fn set_following(dex: &mut Dex, args: &Value) -> Result<Value, RuleEr
     )
 }
 
-pub(super) fn set_squads(
-    dex: &mut Dex,
-    content: &Content<'_>,
-    args: &Value,
-) -> Result<Value, RuleError> {
+pub(super) fn set_squads(dex: &mut Dex, content: &Content<'_>, args: &Value) -> RuleResult<Value> {
     let squads = array(args, "squads")?;
     let limit = content.limit("TeamSlots")?;
     let slots = content.limit("TeamSize")?;
@@ -343,9 +332,9 @@ pub(super) fn join_duel(
     args: &Value,
     uid: &str,
     nickname: &str,
-) -> Result<Value, RuleError> {
-    let mode = args["modeType"].as_i64().unwrap_or_default();
-    let option = args["optionId"].as_i64().unwrap_or(0);
+) -> RuleResult<Value> {
+    let mode = args["modeType"].i64_or_zero();
+    let option = args["optionId"].i64_or_zero();
     let map = integer(args, "mapId")?;
     let target = args["tableId"]
         .as_i64()
@@ -368,7 +357,7 @@ pub(super) fn join_duel(
                 || duel_table.and_then(|table| table.i64("ModeNumId")) == Some(mode))
         })
     } else if let Some(config) = duel_config {
-        npc_battle_id = config.i64("NpcBattleId").unwrap_or_default();
+        npc_battle_id = config.i64_or_zero("NpcBattleId");
         let expected_map = match npc_battle_id {
             1..=6 => -1_520_665_757,
             7 | 10 => -820_616_879,
@@ -400,9 +389,7 @@ pub(super) fn join_duel(
         .list("StageIds")
         .filter(|list| list.len() > 0)
         .and_then(|list| list.str(random_index(&mut rng, list.len()))).or_internal("奇象拟合模式缺少关卡")?;
-    let npc_count = mode_config
-        .i64("BattleNpcCount")
-        .unwrap_or_default()
+    let npc_count = mode_config.i64_or_zero("BattleNpcCount")
         .clamp(0, 3) as usize;
     let mut opponents = Vec::with_capacity(npc_count);
     let mut selected = BTreeSet::new();
@@ -485,7 +472,7 @@ pub(super) fn settle_duel(
     args: &Value,
     multiplayer: bool,
     uid: &str,
-) -> Result<(Value, Option<i64>), RuleError> {
+) -> RuleResult<(Value, Option<i64>)> {
     let battle_id = id(&args["battleId"])?;
     let mode = integer(args, "modeType")?;
     let win = args["win"].as_bool().or_bad_request("缺少拟合对局结果")?;
@@ -539,7 +526,7 @@ pub(super) fn preset_exchange(
     content: &Content<'_>,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let wanting = integer(args, "wanting")?;
     let giving = id(&args["giving"])?;
     if wanting == 0 && giving == 0 {

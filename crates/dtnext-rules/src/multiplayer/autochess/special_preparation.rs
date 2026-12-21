@@ -1,10 +1,8 @@
 use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::economy::Economy;
 use super::effects::{EffectContext, EffectState};
-use crate::{RuleError, RuleOptionExt};
 
 const SLUG_TRAINING: &str = "enemyeffect_5_1";
 // 规程联合轮选首席按 PRTS 的 30 秒计，模式表只提供后续席位的时长。
@@ -78,7 +76,7 @@ pub struct BountyEffect {
 }
 
 impl SpecialPreparation {
-    pub(super) fn pick_seconds(season: &Value, mode_id: &str) -> Result<i64, RuleError> {
+    pub(super) fn pick_seconds(season: &Value, mode_id: &str) -> RuleResult<i64> {
         season["modeDataDict"][mode_id]["specialPhaseTime"]
             .as_i64().filter(|duration| *duration > 0).or_internal("缺少卫戍协议机变时限")
     }
@@ -94,7 +92,7 @@ impl SpecialPreparation {
         participants: impl Iterator<Item = (&'a Economy, &'a Value)>,
         seed: u64,
         now: i64,
-    ) -> Result<Option<Self>, RuleError> {
+    ) -> RuleResult<Option<Self>> {
         let (season, mode_id, round) = (context.season, context.mode_id, context.round);
         let multi = mode_id.starts_with("mode_multi_");
         let ordinary = if season.get("baseRewardDataList").is_some() {
@@ -229,7 +227,7 @@ impl SpecialPreparation {
         economy: &mut Economy,
         effects: Option<&mut EffectState>,
         slot_id: u8,
-    ) -> Result<Option<BountyEffect>, RuleError> {
+    ) -> RuleResult<Option<BountyEffect>> {
         RuleError::reject_if(self.curr_queue_index != 0, "卫戍协议机变选择已结束")?;
         let choice_player = self
             .players_queue
@@ -265,7 +263,7 @@ impl SpecialPreparation {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         mut effects: Option<&mut EffectState>,
-    ) -> Result<Option<BountyEffect>, RuleError> {
+    ) -> RuleResult<Option<BountyEffect>> {
         let slots: Vec<_> = self.options.iter().map(|option| option.slot_id).collect();
         for slot_id in slots {
             match self.pick(context, economy, effects.as_deref_mut(), slot_id) {
@@ -280,10 +278,7 @@ impl SpecialPreparation {
 }
 
 fn equipment_candidates(season: &Value, tiers: std::ops::RangeInclusive<i64>) -> Vec<&str> {
-    season["trapShopChessDatas"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    season["trapShopChessDatas"].object_entries()
         .filter(|(id, row)| {
             row["itemLevel"]
                 .as_i64()
@@ -300,10 +295,7 @@ fn bounty_candidates<'a>(
     legacy_prefix: &str,
     regulation_round: Option<u8>,
 ) -> Vec<&'a str> {
-    season["effectBuffInfoDataDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    season["effectBuffInfoDataDict"].object_entries()
         .map(|(id, _)| id.as_str())
         .filter(|id| {
             let Some(round) = regulation_round else {
@@ -367,10 +359,7 @@ fn tactic_equipment<'a>(season: &'a Value, tactic: &Value) -> Option<Vec<&'a str
 }
 
 fn tactic_candidates<'a>(season: &'a Value, regulation: Option<&Economy>) -> Vec<&'a str> {
-    season["effectBuffInfoDataDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    season["effectBuffInfoDataDict"].object_entries()
         .filter(|(id, rows)| {
             id.starts_with("allybuff_select_")
                 && match rows[0]["key"].as_str() {
@@ -409,7 +398,7 @@ pub(super) fn apply_tactic(
     economy: &mut Economy,
     effects: Option<&mut EffectState>,
     id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (season, mode_id) = (context.season, context.mode_id);
     let rows = &season["effectBuffInfoDataDict"][id];
     if let Some(tactic) = BattleTactic::read(rows) {

@@ -4,12 +4,8 @@ mod lobby;
 pub(crate) mod missions;
 mod progression;
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::RuleError;
 
 pub const ID: &str = "act2vmulti";
 pub const FAMILY: &str = "MULTIPLAY_VERIFY2";
@@ -51,7 +47,7 @@ pub fn reward_open(package: &Package, now: i64) -> bool {
     content::window(package).is_some_and(|window| (window.start..=window.reward_end).contains(&now))
 }
 
-fn need_playing(package: &Package, now: i64) -> Result<(), RuleError> {
+fn need_playing(package: &Package, now: i64) -> RuleResult {
     if !content::window(package).is_some_and(|window| (window.start..=window.end).contains(&now)) {
         return Err(RuleError::bad_request("罗德岛促融共竞比赛时段未开放"));
     }
@@ -65,7 +61,7 @@ pub fn execute(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if args["activityId"] != ID || !reward_open(package, now) || !entered(state) {
         return Err(RuleError::bad_request("罗德岛促融共竞入口未开放"));
     }
@@ -110,7 +106,7 @@ pub fn execute(
     }
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !reward_open(package, now) || !entered(state) {
         return Ok(());
     }
@@ -149,9 +145,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 }
 
 pub(crate) fn stage_score(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&[ROOT[0], ROOT[1], ROOT[2], "stage", id, "score"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&[ROOT[0], ROOT[1], ROOT[2], "stage", id, "score"])
         .max(0)
 }
 
@@ -163,7 +157,7 @@ fn claim_milestones(
     data: &content::Content,
     now: i64,
     milestone_id: Option<&str>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let result = progression::claim(state, package, data, now, milestone_id)?;
     let medals = crate::medal_progress::settle_ungrouped_medals(state, package, now, ID)?;
     let mut response = json!({"items": result.items});

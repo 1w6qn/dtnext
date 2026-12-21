@@ -1,13 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::ACTIVITY_TABLE;
-use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::activities::missions::activity_battle_event_count;
-use crate::RuleError;
 
 const DV_S1: &str = "act19side_s01";
 const DV_S2: &str = "act19side_s02";
@@ -17,9 +12,7 @@ const ASSAULT_ARMOR: (&str, &str) = ("enemy_1256_lyacpa", "trap_077_rmtarmn");
 
 pub(crate) fn unlocked(state: &mut PlayerState, stage_id: &str) -> bool {
     !matches!(stage_id, DV_S1 | DV_S2)
-        || state
-            .get_i64(&["dungeon", "hideStages", stage_id, "unlock"])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&["dungeon", "hideStages", stage_id, "unlock"])
             > 0
 }
 
@@ -43,7 +36,7 @@ pub(crate) fn adjust_first_clear_rewards(stage_id: &str, rewards: &mut [RewardBu
     }
 }
 
-pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub(crate) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     for hidden_id in [DV_S1, DV_S2] {
         let Some(definition) = package.record(ACTIVITY_TABLE, "HiddenStageData", hidden_id)
         else {
@@ -63,7 +56,7 @@ fn update_missions(
     state: &mut PlayerState,
     hidden_id: &str,
     completed_slot: Option<usize>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["dungeon", "hideStages", hidden_id];
     let mut hidden = match state.get(&path) {
         Some(Value::Object(hidden)) => hidden,
@@ -75,8 +68,8 @@ fn update_missions(
     };
     missions.resize(2, Value::Null);
     for (index, mission) in missions.iter_mut().enumerate() {
-        let target = mission.get("target").and_then(Value::as_i64);
-        let value = mission.get("value").and_then(Value::as_i64);
+        let target = mission.field_i64("target");
+        let value = mission.field_i64("value");
         if !matches!((target, value), (Some(target), Some(value)) if target > 0 && value >= 0) {
             *mission = json!({"target": 1, "value": 0});
         }
@@ -106,10 +99,7 @@ pub(crate) fn armor_defeated(
     let dormant = activity_battle_event_count(extra, enemies, trap_id, "killed").max(
         activity_battle_event_count(extra, enemies, trap_id, "be_killed"),
     );
-    let trap_deaths = chars
-        .as_array()
-        .into_iter()
-        .flatten()
+    let trap_deaths = chars.array_items()
         .filter(|entry| {
             let key = &entry["Key"];
             key["charId"].as_str() == Some(trap_id) && key["counterType"].as_str() == Some("DEAD")
@@ -139,7 +129,7 @@ pub(crate) fn record_battle(
     stage_id: &str,
     complete_state: i64,
     stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(
         stage_id,
         "act19side_tr01" | "act19side_03" | "act19side_05" | "act19side_06" | "act19side_07"

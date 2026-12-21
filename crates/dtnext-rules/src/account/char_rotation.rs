@@ -1,10 +1,7 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE, GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_state::{ObjectRow, PlayerState};
-use serde_json::{json, Map, Value};
-
+use dtnext_state::ObjectRow;
 use crate::home::{appearance_package, validate_background, validate_theme};
-use crate::{RuleError, RuleOptionExt};
 
 pub const DEFAULT_PRESET_NAME: &str = "未命名界面配置";
 pub const DEFAULT_BACKGROUND: &str = "bg_rhodes_day";
@@ -25,11 +22,11 @@ pub struct RotationUpdateOutcome {
     pub result: i64,
 }
 
-fn game_consts(package: &Package) -> Result<Record<'_>, RuleError> {
+fn game_consts(package: &Package) -> RuleResult<Record<'_>> {
     package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS).or_internal("缺少界面配置常量")
 }
 
-fn limit(package: &Package, field: &str) -> Result<usize, RuleError> {
+fn limit(package: &Package, field: &str) -> RuleResult<usize> {
     game_consts(package)?
         .i64(field)
         .filter(|value| *value > 0)
@@ -37,13 +34,13 @@ fn limit(package: &Package, field: &str) -> Result<usize, RuleError> {
         .ok_or_else(|| RuleError::internal(format!("界面配置上限无效：{field}")))
 }
 
-fn const_string<'a>(data: Record<'a>, field: &str) -> Result<&'a str, RuleError> {
+fn const_string<'a>(data: Record<'a>, field: &str) -> RuleResult<&'a str> {
     data.str(field)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| RuleError::internal(format!("缺少默认界面配置：{field}")))
 }
 
-fn rotation_value(state: &mut PlayerState) -> Result<Map<String, Value>, RuleError> {
+fn rotation_value(state: &mut PlayerState) -> RuleResult<Map<String, Value>> {
     match state.get(&["charRotation"]) {
         Some(Value::Object(rotation)) => Ok(rotation),
         None if !state.contains(&["charRotation"]) => Ok(Map::new()),
@@ -51,13 +48,13 @@ fn rotation_value(state: &mut PlayerState) -> Result<Map<String, Value>, RuleErr
     }
 }
 
-fn preset_map(rotation: &mut Map<String, Value>) -> Result<&mut Map<String, Value>, RuleError> {
+fn preset_map(rotation: &mut Map<String, Value>) -> RuleResult<&mut Map<String, Value>> {
     rotation.entry("preset")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut().or_internal("界面配置预设表必须是对象")
 }
 
-fn next_preset_id(presets: &Map<String, Value>) -> Result<String, RuleError> {
+fn next_preset_id(presets: &Map<String, Value>) -> RuleResult<String> {
     let max = presets
         .keys()
         .filter_map(|key| key.parse::<i64>().ok())
@@ -67,7 +64,7 @@ fn next_preset_id(presets: &Map<String, Value>) -> Result<String, RuleError> {
     max.checked_add(1).map(|id| id.to_string()).or_bad_request("界面配置预设编号已耗尽")
 }
 
-fn bool_value(value: &Value, field: &str) -> Result<bool, RuleError> {
+fn bool_value(value: &Value, field: &str) -> RuleResult<bool> {
     match value {
         Value::Bool(value) => Ok(*value),
         Value::Number(_) if value.as_i64() == Some(0) => Ok(false),
@@ -78,7 +75,7 @@ fn bool_value(value: &Value, field: &str) -> Result<bool, RuleError> {
     }
 }
 
-fn string_field<'a>(object: &'a Map<String, Value>, field: &str) -> Result<&'a str, RuleError> {
+fn string_field<'a>(object: &'a Map<String, Value>, field: &str) -> RuleResult<&'a str> {
     object
         .get(field)
         .and_then(Value::as_str)
@@ -110,7 +107,7 @@ pub(crate) fn secretary_profile(
     package: &Package,
     inst_id: i64,
     skin_id: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let mut appearance = OwnedAppearance::read(state, package)?;
     let profile = appearance.profile(skin_id, Some(inst_id), None, false)?;
     Ok(profile.char_id)
@@ -121,13 +118,13 @@ pub(crate) fn validate_owned_appearance(
     package: &Package,
     char_id: &str,
     skin_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     OwnedAppearance::read(state, package)?.profile(skin_id, None, Some(char_id), false)?;
     Ok(())
 }
 
 impl<'a> OwnedAppearance<'a> {
-    fn read(state: &'a mut PlayerState, package: &'a Package) -> Result<Self, RuleError> {
+    fn read(state: &'a mut PlayerState, package: &'a Package) -> RuleResult<Self> {
         if state.object_row(&["skin", "characterSkins"]).is_some_and(|row| !row.is_object()) {
             return Err(RuleError::internal("皮肤拥有记录必须是对象"));
         }
@@ -140,10 +137,10 @@ impl<'a> OwnedAppearance<'a> {
         inst_hint: Option<i64>,
         expected_char: Option<&str>,
         special: bool,
-    ) -> Result<ValidatedProfile, RuleError> {
+    ) -> RuleResult<ValidatedProfile> {
         let skin = self.package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id)
             .ok_or_else(|| RuleError::bad_request(format!("未知皮肤：{skin_id}")))?;
-        let char_id = skin.str("CharId").filter(|id| !id.is_empty()).or_internal("皮肤缺少干员归属")?;
+        let char_id = skin.nonempty_str("CharId").or_internal("皮肤缺少干员归属")?;
         RuleError::reject_if(expected_char.is_some_and(|expected| expected != char_id), "皮肤与干员不匹配")?;
         let unlocked = skin_id == format!("{char_id}#1")
             || self.state.get_i64(&["skin", "characterSkins", skin_id]).is_some_and(|ts| ts > 0);
@@ -178,7 +175,7 @@ impl<'a> OwnedAppearance<'a> {
         })
     }
 
-    fn validate_slot(&mut self, slot: &Value) -> Result<Option<bool>, RuleError> {
+    fn validate_slot(&mut self, slot: &Value) -> RuleResult<Option<bool>> {
         let slot = slot.as_object().or_bad_request("轮换皮肤条目必须是对象")?;
         let char_id = string_field(slot, "charId")?;
         let skin_id = string_field(slot, "skinId")?;
@@ -186,7 +183,7 @@ impl<'a> OwnedAppearance<'a> {
         slot.get("skinSp").map(|value| bool_value(value, "skinSp")).transpose()
     }
 
-    fn validate_slots(&mut self, value: &Value, max_slots: usize) -> Result<(), RuleError> {
+    fn validate_slots(&mut self, value: &Value, max_slots: usize) -> RuleResult {
         for slot in rotation_slots(value, max_slots)? {
             self.validate_slot(slot)?;
         }
@@ -198,7 +195,7 @@ impl<'a> OwnedAppearance<'a> {
         skin_id: &str,
         inst: Option<&Value>,
         special: Option<&Value>,
-    ) -> Result<ValidatedProfile, RuleError> {
+    ) -> RuleResult<ValidatedProfile> {
         let inst = inst.filter(|value| !value.is_null()).map(|value| {
             value.as_i64().or_else(|| value.as_str()?.parse().ok())
                 .filter(|id| *id > 0).or_bad_request("profileInst 必须是有效干员实例编号")
@@ -208,7 +205,7 @@ impl<'a> OwnedAppearance<'a> {
     }
 
     // V080 预设不含秘书，只有旧档显式指定时才覆盖全局秘书。
-    fn saved_profile(&mut self, preset: &Map<String, Value>) -> Result<Option<ValidatedProfile>, RuleError> {
+    fn saved_profile(&mut self, preset: &Map<String, Value>) -> RuleResult<Option<ValidatedProfile>> {
         if preset.get("profile").is_none_or(Value::is_null) {
             return Ok(None);
         }
@@ -218,7 +215,7 @@ impl<'a> OwnedAppearance<'a> {
     }
 }
 
-fn rotation_slots(value: &Value, max_slots: usize) -> Result<&[Value], RuleError> {
+fn rotation_slots(value: &Value, max_slots: usize) -> RuleResult<&[Value]> {
     let slots = value.as_array().or_bad_request("slots 必须是数组")?;
     RuleError::reject_if(slots.len() > max_slots, "轮换皮肤列表超过上限")?;
     Ok(slots)
@@ -229,7 +226,7 @@ fn apply_selected(
     background: Option<&str>,
     theme: Option<&str>,
     profile: Option<&ValidatedProfile>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut changed = false;
     if let Some(id) = background {
         changed |= state.set_value(&["background", "selected"], Value::String(id.to_string()))?;
@@ -259,7 +256,7 @@ pub fn set_current(
     state: &mut PlayerState,
     package: Option<&Package>,
     preset_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut rotation = rotation_value(state)?;
     let Some(value) = rotation.get("preset").and_then(|map| map.get(preset_id)) else {
         return Ok(false);
@@ -285,7 +282,7 @@ pub fn set_preset_random(
     package: Option<&Package>,
     enabled: bool,
     preset_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !enabled && !preset_id.is_empty() {
         RuleError::reject_if(!state.contains(&["charRotation", "preset", preset_id]), "未知界面配置预设")?;
         set_current(state, package, preset_id)?;
@@ -305,8 +302,8 @@ fn find_compatible_preset(
         .filter_map(|(id, preset)| {
             let preset = preset.as_object()?;
             let id_num = id.parse::<u64>().ok().filter(|n| *n > 0)?;
-            (preset.get("background").and_then(Value::as_str) == Some(background)
-                && preset.get("homeTheme").and_then(Value::as_str) == Some(theme)
+            (preset.field_str("background") == Some(background)
+                && preset.field_str("homeTheme") == Some(theme)
                 && valid(preset))
                 .then_some((id_num, id))
         })
@@ -315,7 +312,7 @@ fn find_compatible_preset(
 }
 
 // PC 从当前预设初始化背景、主题和助理编辑器。修复悬空引用时应保留现有外观。
-pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> RuleResult {
     crate::onboarding::recover_appearance(state, package)?;
     if state.get_str(&["charRotation", "current"]).is_some_and(|id| {
         !id.is_empty() && state.object_len(&["charRotation", "preset", &id]).is_some()
@@ -391,10 +388,7 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     Ok(())
 }
 
-pub fn create_preset(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-) -> Result<String, RuleError> {
+pub fn create_preset(state: &mut PlayerState, package: Option<&Package>) -> RuleResult<String> {
     let mut rotation = rotation_value(state)?;
     let package = appearance_package(package)?;
     let max_presets = limit(package, "CharRotationPresetMaxCnt")?;
@@ -423,7 +417,7 @@ pub fn create_preset(
     Ok(inst_id)
 }
 
-pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> Result<bool, RuleError> {
+pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> RuleResult<bool> {
     let path = ["charRotation", "preset", preset_id];
     if state.get_str(&["charRotation", "current"]).as_deref() == Some(preset_id)
         && state.contains(&path)
@@ -439,11 +433,11 @@ pub fn update_preset(
     preset_id: &str,
     flag: i64,
     data: &Value,
-) -> Result<RotationUpdateOutcome, RuleError> {
+) -> RuleResult<RotationUpdateOutcome> {
     RuleError::reject_if(flag & !ALL_FLAGS != 0, "无效的界面配置更新标志")?;
     let patch = data.as_object().or_bad_request("data 必须是对象")?;
     let mut rotation = rotation_value(state)?;
-    let is_current = rotation.get("current").and_then(Value::as_str) == Some(preset_id);
+    let is_current = rotation.field_str("current") == Some(preset_id);
     let original = rotation
         .get_mut("preset")
         .and_then(|presets| presets.get_mut(preset_id))
@@ -451,7 +445,7 @@ pub fn update_preset(
         .ok_or_else(|| RuleError::bad_request(format!("未知界面配置预设：{preset_id}")))?;
     let mut preset = original.clone();
     if flag & PRESET_NAME != 0 {
-        let name = patch.get("name").and_then(Value::as_str).or_bad_request("name 必须是字符串")?;
+        let name = patch.field_str("name").or_bad_request("name 必须是字符串")?;
         if name.encode_utf16().count() > PRESET_NAME_MAX_UTF16 {
             return Ok(RotationUpdateOutcome {
                 changed: false,
@@ -484,7 +478,7 @@ pub fn update_preset(
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty()).or_bad_request("profile 必须是非空字符串")?;
             let requested_inst = alias_value(patch, "profileInst", "secretaryCharInstId");
-            let skin_changed = preset.get("profile").and_then(Value::as_str) != Some(skin);
+            let skin_changed = preset.field_str("profile") != Some(skin);
             let requested_sp = alias_value(patch, "profileSp", "secretaryShowSpDynIllust");
             let selected = catalog.preset_profile(
                 skin,

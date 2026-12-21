@@ -24,8 +24,7 @@ pub fn story_ids(pkg: &Package, group: &str) -> Option<HashSet<String>> {
     let review = pkg.record("story_review_table", "StoryReviews", group)?;
     let stories = review.list("InfoUnlockDatas")?;
     Some(
-        (0..stories.len())
-            .filter_map(|index| stories.table(index))
+        stories.records()
             .filter_map(|story| story.str("StoryId"))
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
@@ -230,9 +229,7 @@ pub fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
                 params,
                 pre: str_list(&rec, "PreMedalIdList"),
                 has_reward_group: rec
-                    .list("MedalRewardGroup")
-                    .map(|groups| groups.len() > 0)
-                    .unwrap_or(false),
+                    .list("MedalRewardGroup").is_some_and(|groups| groups.len() > 0),
             });
         }
     }

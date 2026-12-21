@@ -1,5 +1,4 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use crate::prelude::*;
 
 pub const FAVOR_TABLE: &str = "favor_table";
 pub const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
@@ -45,7 +44,7 @@ fn percent(package: &Package, points: i64) -> i64 {
 pub fn points_for_percent(package: &Package, percent: i64) -> i64 {
     let root = package.root_record(FAVOR_TABLE, FAVOR_CLASS);
     match frames(root).find(|row| row.i64("Percent").unwrap_or(-1) >= percent) {
-        Some(row) => row.i64("FavorPoint").unwrap_or(0),
+        Some(row) => row.i64_or_zero("FavorPoint"),
         None => ((percent as f64 / 200.0) * max_favor(root) as f64).ceil() as i64,
     }
 }
@@ -130,7 +129,7 @@ fn apply_shared(
     owning: &[(String, String)],
     gain: f64,
     cap: Option<i64>,
-) -> Result<FavorChange, crate::RuleError> {
+) -> RuleResult<FavorChange> {
     let before = existing_shared_points(state, members, owning);
     let after = apply_cap(before, gain, cap);
     let value = stored_points(after);
@@ -160,7 +159,7 @@ pub fn add_points(
     inst: &str,
     gain: f64,
     cap: Option<i64>,
-) -> Result<Option<FavorChange>, crate::RuleError> {
+) -> RuleResult<Option<FavorChange>> {
     let Some(id) = state.get_str(&["troop", "chars", inst, "charId"]).filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
@@ -181,11 +180,7 @@ pub fn add_points(
     Ok(Some(FavorChange { before, after }))
 }
 
-pub fn seed_acquired(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-) -> Result<(), crate::RuleError> {
+pub fn seed_acquired(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult {
     if let Some(members) = family(package, id) {
         let owning = owners(state, &members);
         apply_shared(state, &members, &owning, 0.0, None)?;
@@ -193,10 +188,7 @@ pub fn seed_acquired(
     Ok(())
 }
 
-pub fn reconcile_import(
-    state: &mut PlayerState,
-    package: &Package,
-) -> Result<(), crate::RuleError> {
+pub fn reconcile_import(state: &mut PlayerState, package: &Package) -> RuleResult {
     let marker = &["favor", "sharedContentV1"];
     if crate::ext::ext_get_str(state, marker)
         .as_deref() == Some(package.content_hash.as_str())

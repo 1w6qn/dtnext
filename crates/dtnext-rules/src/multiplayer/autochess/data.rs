@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
-
 use dtnext_data::schema::SchemaField;
-use dtnext_data::{Kind, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::Kind;
 pub use dtnext_rules_core::activity::is_legacy_autochess as is_legacy_activity;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use serde_json::{Map, Value};
 
 pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
@@ -170,11 +169,9 @@ impl AutoChessData {
                     if row.get("activityId")?.as_str()? != activity_id {
                         return None;
                     }
-                    let version_start = row
-                        .get("startTime")
-                        .and_then(Value::as_i64)
+                    let version_start = row.field_i64("startTime")
                         .filter(|time| *time > 0)
-                        .or_else(|| row.get("appearTimeOnMainScreen").and_then(Value::as_i64))?;
+                        .or_else(|| row.field_i64("appearTimeOnMainScreen"))?;
                     (start <= version_start && version_start <= end).then_some((
                         version_start,
                         id,
@@ -268,7 +265,7 @@ impl AutoChessData {
             .filter_map(|(id, row)| {
                 let activity = row.get("activityId")?.as_str()?;
                 let start = row.get("startTime")?.as_i64()?;
-                let sort_id = row.get("sortId").and_then(Value::as_i64).unwrap_or(0);
+                let sort_id = row.field_i64("sortId").unwrap_or(0);
                 (start <= now && available(activity, row) && self.season(activity, id).is_some())
                     .then_some((start, sort_id, activity, id.as_str()))
             })
@@ -281,19 +278,15 @@ impl AutoChessData {
             .as_object()?
             .iter()
             .filter(|(id, version)| {
-                version
-                    .get("activityId")
-                    .and_then(Value::as_str)
+                version.field_str("activityId")
                     .and_then(|activity| self.season(activity, id))
                     .is_some()
             })
             .max_by_key(|(id, version)| {
                 (
-                    version
-                        .get("startTime")
-                        .and_then(Value::as_i64)
+                    version.field_i64("startTime")
                         .unwrap_or(0),
-                    version.get("sortId").and_then(Value::as_i64).unwrap_or(0),
+                    version.field_i64("sortId").unwrap_or(0),
                     id.as_str(),
                 )
             })
@@ -319,7 +312,7 @@ fn normalize_legacy_season(
     let mut mode_fields = Vec::with_capacity(modes.len());
     for (id, mode) in modes {
         let mode = mode.as_object_mut()?;
-        if mode.get("startTime").and_then(Value::as_i64).unwrap_or(0) <= 0 {
+        if mode.field_i64("startTime").unwrap_or(0) <= 0 {
             mode.insert("startTime".into(), Value::from(start));
         }
         let mode_type =
@@ -470,7 +463,7 @@ fn field_value(
                     let class = package.class(pair.class_name())?;
                     let key = match class.field("Key")?.kind {
                         Kind::Str => pair.str("Key")?.to_owned(),
-                        Kind::Int(_) => pair.i64("Key").unwrap_or(0).to_string(),
+                        Kind::Int(_) => pair.i64_or_zero("Key").to_string(),
                         _ => return None,
                     };
                     let value = field_value(package, pair, class.field("Value")?, depth + 1)?;

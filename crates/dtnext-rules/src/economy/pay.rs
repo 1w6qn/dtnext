@@ -1,20 +1,15 @@
 // 只有分片能确认付款，客户端提交的商品信息不能证明已支付。
 
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
-use dtnext_rules_core::reward::GrantedItem;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::calendar::civil_from_days;
 use crate::grant::grant_rewards;
 use crate::random::splitmix64;
 use crate::shop::ShopTables;
 use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
-use crate::{ConfigBlobs, RuleError, RuleOptionExt};
+use crate::ConfigBlobs;
 
 const FILE_PRODUCTS: &str = "AllProductList.json";
 pub const STATUS_CREATED: &str = "created";
@@ -47,7 +42,7 @@ pub struct PayTables {
 }
 
 impl PayTables {
-    pub fn from_source(src: &ConfigBlobs) -> Result<Option<Self>, RuleError> {
+    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Option<Self>> {
         src.get(FILE_PRODUCTS).map(|bytes| {
             dtnext_json::from_slice(bytes).map_err(|err| {
                 RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
@@ -192,7 +187,7 @@ impl PayConfirmOutcome {
         self.extended_monthly_sub.then(|| json!({"path":"extendMonthlySub","payload":{}}))
     }
 
-    pub fn defer_subscription_notice(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub fn defer_subscription_notice(&self, state: &mut PlayerState) -> RuleResult {
         if let Some(message) = self.subscription_notice() {
             crate::system_push::enqueue_messages(state, vec![message])?;
         }
@@ -228,7 +223,7 @@ pub fn confirm_order(
     shop_tables: &ShopTables,
     order: &mut PayOrder,
     fake_mode: bool,
-) -> Result<PayConfirmOutcome, RuleError> {
+) -> RuleResult<PayConfirmOutcome> {
     let eligible_developer = fake_mode
         && order.developer
         && order.external.is_none()
@@ -287,15 +282,13 @@ fn deliver_subscription(
     now: i64,
     shop: &ShopTables,
     good_id: &str,
-) -> Result<Option<PayConfirmOutcome>, RuleError> {
+) -> RuleResult<Option<PayConfirmOutcome>> {
     const DAY: i64 = 86_400;
     const DURATION: i64 = 30 * DAY;
     const START: &[&str] = &["status", "monthlySubscriptionStartTime"];
     const END: &[&str] = &["status", "monthlySubscriptionEndTime"];
     let Some(pack) = shop
-        .table(crate::shop::ShopListKind::Gp)
-        .get("monthlySub")
-        .and_then(Value::as_array)
+        .table(crate::shop::ShopListKind::Gp).field_array("monthlySub")
         .and_then(|rows| {
             rows.iter()
                 .find(|row| row["goodId"].as_str() == Some(good_id))
@@ -323,8 +316,8 @@ fn deliver_subscription(
     };
     let day = crate::reset::game_day_key(now);
     let day_start = crate::reset::game_day_start_from_key(day);
-    let old_start = state.get_i64(START).unwrap_or(0);
-    let old_end = state.get_i64(END).unwrap_or(0);
+    let old_start = state.get_i64_or_zero(START);
+    let old_end = state.get_i64_or_zero(END);
     if old_start > now || (old_end >= now && old_start <= 0) {
         return Ok(None);
     }
@@ -372,7 +365,7 @@ fn deliver(
     now: i64,
     shop_tables: &ShopTables,
     good_id: &str,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     if let Some(_rest) = good_id.strip_prefix(PREFIX_CASH) {
         let outcome = atomic_purchase(state, |candidate| {
             buy_cash_good(candidate, package, now, shop_tables, good_id, true)

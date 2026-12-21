@@ -2,23 +2,18 @@ mod content;
 pub(crate) mod training;
 
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, report_fields,
 };
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use dtnext_rules_core::stage::{unlock_activity_stages, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::grant_rewards_with_chars;
 use crate::BattleMedalStats;
-use crate::{RuleError, RuleOptionExt};
 
 pub use content::is_activity;
 use content::{cups, rows, stage_open, Cup, TYPE};
@@ -79,7 +74,7 @@ fn entry_open(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
 }
 
-fn initialize(state: &mut PlayerState, cup: &Cup<'_>) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, cup: &Cup<'_>) -> RuleResult {
     let path = ["activity", TYPE, cup.id];
     if state.get(&path).is_none_or(|value| value.is_null()) {
         state.set_value(
@@ -99,7 +94,7 @@ fn unlock_stages(
     package: &Package,
     cup: &Cup<'_>,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if !cup.playing(now) {
         return Ok(Vec::new());
     }
@@ -108,11 +103,7 @@ fn unlock_stages(
     })
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<Vec<String>, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
     if entry_open(state) {
         for cup in cups(package).filter(|cup| cup.rewarding(now)) {
@@ -133,7 +124,7 @@ pub fn start(
     stage_id: &str,
     squad: &Value,
     assist_friend: Option<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.playing(now))
         .filter(|cup| cup.stage(stage_id).is_some())
@@ -169,7 +160,7 @@ fn validate_squad(
     cup: &Cup<'_>,
     squad: &Value,
     assist_friend: Option<&str>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let slots = dtnext_rules_core::squad::parse_slots(&squad["slots"])?;
     let mut operators = BTreeSet::new();
     for slot in slots.into_iter().flatten() {
@@ -201,7 +192,7 @@ pub fn finish(
     activity_id: &str,
     data: &str,
     battle_data: &Value,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     let pending = ext_read::<Battle>(state, &[EXT, activity_id, "pending"])?;
     let matched = pending
         .as_ref()
@@ -253,7 +244,7 @@ pub fn finish(
             .as_ref()
             .is_none_or(|previous| score.net() > previous.net());
     let point_path = ["activity", TYPE, activity_id, "milestone", "point"];
-    let milestone_before = state.get_i64(&point_path).unwrap_or(0).max(0);
+    let milestone_before = state.get_i64_or_zero(&point_path).max(0);
     let cap = cup
         .milestones(now)
         .filter_map(|row| row.i64("TokenNum"))
@@ -261,15 +252,13 @@ pub fn finish(
         .unwrap_or(0);
     let mut headroom = cap.saturating_sub(milestone_before).max(0);
     let repeat_points = if clear {
-        stage.i64("CompletePoint").unwrap_or(0).clamp(0, headroom)
+        stage.i64_or_zero("CompletePoint").clamp(0, headroom)
     } else {
         0
     };
     headroom -= repeat_points;
     let first_points = if first {
-        stage
-            .i64("FirstCompletePoint")
-            .unwrap_or(0)
+        stage.i64_or_zero("FirstCompletePoint")
             .clamp(0, headroom)
     } else {
         0
@@ -353,7 +342,7 @@ impl Score {
     }
 }
 
-fn score_from_report(extra: &Value, predefined: bool) -> Result<Score, RuleError> {
+fn score_from_report(extra: &Value, predefined: bool) -> RuleResult<Score> {
     let read = |key, limit, optional| match extra.get(key) {
         None if optional => Some(0),
         Some(value) => integer(value).filter(|score| (0..=limit).contains(score)),
@@ -413,7 +402,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let cup = cups(package)
         .find(|cup| cup.id == activity_id && cup.rewarding(now))
         .filter(|_| entry_open(state)).or_bad_request("阵地足球锦标奖杯未开放")?;
@@ -422,9 +411,7 @@ pub fn claim(
         None | Some(Value::Null) => Vec::new(),
         Some(value) => serde_json::from_value::<Vec<String>>(value)?,
     };
-    let points = state
-        .get_i64(&["activity", TYPE, activity_id, "milestone", "point"])
-        .unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
     let mut available: Vec<_> = cup
         .milestones(now)
         .filter(|row| row.i64("TokenNum").is_some_and(|need| need <= points))

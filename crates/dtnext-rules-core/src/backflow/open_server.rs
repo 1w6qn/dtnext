@@ -5,8 +5,7 @@ pub use crate::tables::{OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS};
 
 pub fn lookup<'a>(data: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
     let entries = data.list(field)?;
-    (0..entries.len())
-        .filter_map(|index| entries.table(index))
+    entries.records()
         .find(|entry| entry.str("Key") == Some(key))?
         .table("Value")
 }

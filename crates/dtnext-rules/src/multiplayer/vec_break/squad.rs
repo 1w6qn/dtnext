@@ -1,9 +1,5 @@
 use std::collections::BTreeSet;
-
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::squad;
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -40,11 +36,8 @@ fn char_profile<'a>(char: &'a Value, id: &str, template: Option<&str>) -> Option
         .or_else(|| (selected == id).then_some(char))
 }
 
-pub(super) fn stationed_slot(
-    state: &mut PlayerState,
-    slot: &Value,
-) -> Result<(String, Value), RuleError> {
-    let inst = slot.get("charInstId").and_then(Value::as_i64).or_bad_request("驻防槽位缺少干员实例")?;
+pub(super) fn stationed_slot(state: &mut PlayerState, slot: &Value) -> RuleResult<(String, Value)> {
+    let inst = slot.field_i64("charInstId").or_bad_request("驻防槽位缺少干员实例")?;
     let char =
         owned_char(state, inst).or_bad_request("驻防干员不属于玩家")?;
     let char_id = text(&char, "charId").or_bad_request("驻防干员无效")?;
@@ -66,7 +59,7 @@ pub(super) fn player_squad(
     squad: &Value,
     excluded: &BTreeSet<String>,
     limit: usize,
-) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
+) -> RuleResult<(Vec<Value>, Vec<Value>)> {
     let model = squad.as_object().or_bad_request("矢量突破编队格式无效")?;
     for field in ["squadId", "name"] {
         if model
@@ -76,9 +69,7 @@ pub(super) fn player_squad(
             return Err(RuleError::bad_request("矢量突破编队格式无效"));
         }
     }
-    let Some(raw_slots) = model.get("slots") else {
-        return Err(RuleError::bad_request("矢量突破编队缺少槽位"));
-    };
+    let raw_slots = model.get("slots").or_bad_request("矢量突破编队缺少槽位")?;
     let slots = squad::parse_slots(raw_slots)?;
     RuleError::reject_if(slots.iter().flatten().count() > limit, "矢量突破编队人数超过上限")?;
 
@@ -98,7 +89,7 @@ pub(super) fn player_squad(
         let profile = char_profile(&char, char_id, template).or_bad_request("编队干员职业未拥有")?;
         let options = template.and_then(|id| slot.tmpl.as_ref()?.get(id));
         let skill_index = options
-            .and_then(|option| option.get("skillIndex").and_then(Value::as_i64))
+            .and_then(|option| option.field_i64("skillIndex"))
             .unwrap_or(slot.skill_index);
         let equip_id = match options {
             Some(option) => text(option, "currentEquip"),
@@ -117,7 +108,7 @@ pub(super) fn assist_snapshot(
     assist: &Value,
     squad: &[Value],
     excluded: &BTreeSet<String>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if assist.is_null() {
         return Ok(Value::Null);
     }
@@ -132,13 +123,11 @@ pub(super) fn assist_snapshot(
     }
     let template = text(assist, "currentTmpl");
     let profile = char_profile(assist, char_id, template).or_bad_request("助战干员职业无效")?;
-    let skill_index = profile
-        .get("overrideSkillIndex")
-        .and_then(Value::as_i64)
+    let skill_index = profile.field_i64("overrideSkillIndex")
         .filter(|index| *index >= 0)
-        .or_else(|| profile.get("skillIndex").and_then(Value::as_i64))
-        .or_else(|| profile.get("defaultSkillIndex").and_then(Value::as_i64))
-        .or_else(|| assist.get("skillIndex").and_then(Value::as_i64))
+        .or_else(|| profile.field_i64("skillIndex"))
+        .or_else(|| profile.field_i64("defaultSkillIndex"))
+        .or_else(|| assist.field_i64("skillIndex"))
         .unwrap_or(0);
     let equip_id = ["overrideEquipId", "selectEquip", "currentEquip"]
         .into_iter()
@@ -150,8 +139,8 @@ pub(super) fn assist_snapshot(
     ))
 }
 
-fn skill_record(profile: &Value, index: i64) -> Result<Value, RuleError> {
-    let skills = profile.get("skills").and_then(Value::as_array);
+fn skill_record(profile: &Value, index: i64) -> RuleResult<Value> {
+    let skills = profile.field_array("skills");
     if index == -1 || (index == 0 && skills.map_or(true, Vec::is_empty)) {
         return Ok(json!({ "skillIndex": -1, "specializeLevel": 0 }));
     }
@@ -168,7 +157,7 @@ fn skill_record(profile: &Value, index: i64) -> Result<Value, RuleError> {
     }))
 }
 
-fn equip_record(profile: &Value, id: Option<&str>) -> Result<Value, RuleError> {
+fn equip_record(profile: &Value, id: Option<&str>) -> RuleResult<Value> {
     let Some(id) = id else {
         return Ok(Value::Null);
     };

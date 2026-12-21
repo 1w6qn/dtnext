@@ -1,12 +1,7 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use dtnext_rules_core::{RuleError, random::{SeededRng, RandomSource}};
 
 mod play;
@@ -55,7 +50,7 @@ struct Dex {
 }
 
 impl Dex {
-    fn next_capture_id(&mut self) -> Result<u64, RuleError> {
+    fn next_capture_id(&mut self) -> RuleResult<u64> {
         let id = INSTANCE_BASE
             .checked_add(self.sequence).filter(|&id| id <= MAX_JSON_ID).or_internal("奇象编号耗尽")?;
         self.sequence += 1;
@@ -168,7 +163,7 @@ pub(super) fn execute(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     RuleError::reject_if(!args.is_object() && !args.is_null(), "ArkDex arguments must be an object")?;
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
@@ -209,7 +204,7 @@ pub(super) fn execute(
                 }
                 if let Some(flag) = result["unlockedGuide"].as_str() {
                     let path = ["dnExt", "arkhub", "guideFlags", flag];
-                    if state.get_i64(&path).unwrap_or_default() == 0 {
+                    if state.get_i64_or_zero(&path) == 0 {
                         state.set_i64(&path, 1)?;
                     } else {
                         result["unlockedGuide"] = Value::Null;
@@ -232,7 +227,7 @@ pub(super) fn execute(
         "presetCreatureExchange" => preset_exchange(&mut dex, &content()?, now, args)?,
         "prepareCapture" | "prepareGuideCapture" => {
             let guide = action == "prepareGuideCapture";
-            if guide && (args["mapId"] != -820616879 || state.get_i64(CAPTURE_GUIDE).unwrap_or_default() != 0) {
+            if guide && (args["mapId"] != -820616879 || state.get_i64_or_zero(CAPTURE_GUIDE) != 0) {
                 return Err(RuleError::bad_request("奇象捕捉引导未开放"));
             }
             prepare_capture(&mut dex, &content()?, now, args, &uid, guide)?
@@ -246,7 +241,7 @@ pub(super) fn execute(
             let mut result = end_capture(&mut dex, &content()?, now, args, &uid)?;
             if capture_guide
                 && result["settleInfo"]["isSuccess"] == true
-                && state.get_i64(CAPTURE_GUIDE).unwrap_or_default() == 0
+                && state.get_i64_or_zero(CAPTURE_GUIDE) == 0
             {
                 state.set_i64(CAPTURE_GUIDE, 1)?;
                 result["captureGuide"] = json!(1);
@@ -268,8 +263,8 @@ pub(super) fn execute(
                     json!({"code": OK, "coin": dex.coin, "claimed": false, "itemChanges": []}),
                 );
             }
-            let introduction = state.get_i64(INTRO_GUIDE).unwrap_or_default();
-            if state.get_i64(CAPTURE_GUIDE).unwrap_or_default() == 0
+            let introduction = state.get_i64_or_zero(INTRO_GUIDE);
+            if state.get_i64_or_zero(CAPTURE_GUIDE) == 0
                 || (reward == "reward_guide_02" && introduction == 0)
             {
                 return Err(RuleError::bad_request("奇象巡展引导尚未完成"));
@@ -296,7 +291,7 @@ pub(super) fn execute(
     Ok(result)
 }
 
-fn load_dex(saved: Option<&Value>) -> Result<Dex, RuleError> {
+fn load_dex(saved: Option<&Value>) -> RuleResult<Dex> {
     saved
         .map(Dex::deserialize)
         .transpose()
@@ -304,7 +299,7 @@ fn load_dex(saved: Option<&Value>) -> Result<Dex, RuleError> {
         .map_err(|err| RuleError::internal(format!("Invalid ArkDex state: {err}")))
 }
 
-fn save_dex(state: &mut PlayerState, dex: Dex, saved: Option<&Value>) -> Result<(), RuleError> {
+fn save_dex(state: &mut PlayerState, dex: Dex, saved: Option<&Value>) -> RuleResult {
     let counters = [
         ("creatureCollected", dex.collection.len() as i64),
         (
@@ -343,7 +338,7 @@ pub fn prepare_exchange(
     state: &mut PlayerState,
     package: Option<&Package>,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let dex = load_dex(state.get(STATE).as_ref())?;
     let outgoing = id(&args["outgoing"])?;
     let creature = dex
@@ -375,7 +370,7 @@ pub fn apply_exchange(
     package: Option<&Package>,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let saved = state.get(STATE);
     let mut dex = load_dex(saved.as_ref())?;
     let mut creature = Creature::deserialize(&args["incoming"]["creature"])
@@ -418,7 +413,7 @@ pub(super) struct Content<'a> {
 }
 
 impl<'a> Content<'a> {
-    pub(super) fn load(package: Option<&'a Package>) -> Result<Self, RuleError> {
+    pub(super) fn load(package: Option<&'a Package>) -> RuleResult<Self> {
         let load = || {
             let package = package?;
             let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
@@ -432,7 +427,7 @@ impl<'a> Content<'a> {
         load().or_internal("ArkDex activity content is unavailable")
     }
 
-    pub(super) fn limit(&self, key: &str) -> Result<usize, RuleError> {
+    pub(super) fn limit(&self, key: &str) -> RuleResult<usize> {
         self.module
             .table("DexConstData")
             .and_then(|row| row.i64(key))
@@ -450,7 +445,7 @@ impl<'a> Content<'a> {
         dex: &mut Dex,
         coin: i64,
         drop_seed: Option<u64>,
-    ) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
+    ) -> RuleResult<(Vec<Value>, Vec<Value>)> {
         if coin == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -493,7 +488,7 @@ impl<'a> Content<'a> {
         &self,
         dex: &mut Dex,
         reward: &str,
-    ) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
+    ) -> RuleResult<(Vec<Value>, Vec<Value>)> {
         let row = self.activity.dict_record("RewardDataDict", reward)
             .ok_or_else(|| RuleError::internal(format!("缺少奇象巡展奖励 {reward}")))?;
         let mut rewards = Vec::new();
@@ -552,13 +547,13 @@ fn int_value<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Record<'a>
         .table("Value")
 }
 
-fn integer(args: &Value, field: &str) -> Result<i64, RuleError> {
+fn integer(args: &Value, field: &str) -> RuleResult<i64> {
     args[field]
         .as_i64()
         .ok_or_else(|| RuleError::bad_request(format!("{field} must be an integer")))
 }
 
-fn id(value: &Value) -> Result<u64, RuleError> {
+fn id(value: &Value) -> RuleResult<u64> {
     value
         .as_u64()
         .or_else(|| value.as_str()?.parse().ok())
@@ -567,14 +562,14 @@ fn id(value: &Value) -> Result<u64, RuleError> {
         })
 }
 
-fn array<'a>(args: &'a Value, field: &str) -> Result<&'a [Value], RuleError> {
+fn array<'a>(args: &'a Value, field: &str) -> RuleResult<&'a [Value]> {
     args[field]
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| RuleError::bad_request(format!("{field} must be an array")))
 }
 
-fn count(args: &Value) -> Result<i64, RuleError> {
+fn count(args: &Value) -> RuleResult<i64> {
     let count = args
         .get("count")
         .map_or(Ok(1), |_| integer(args, "count"))?;
@@ -590,7 +585,7 @@ fn millis(now: i64) -> i64 {
     now.saturating_mul(1000)
 }
 
-fn request_rng(args: &Value, now: i64, sequence: u64, uid: &str) -> Result<SeededRng, RuleError> {
+fn request_rng(args: &Value, now: i64, sequence: u64, uid: &str) -> RuleResult<SeededRng> {
     let seed = match args.get("seed") {
         Some(value) => value
             .as_u64().or_bad_request("seed must be an unsigned integer")?,
@@ -651,7 +646,7 @@ struct Effect {
     uses: i64,
 }
 
-fn item_effect(content: &Content<'_>, id: i64) -> Result<Option<Effect>, RuleError> {
+fn item_effect(content: &Content<'_>, id: i64) -> RuleResult<Option<Effect>> {
     let Some(row) = int_value(content.module, "ItemEffectData", id) else {
         return Ok(None);
     };
@@ -698,7 +693,7 @@ fn item_effect(content: &Content<'_>, id: i64) -> Result<Option<Effect>, RuleErr
     Ok(Some(effect))
 }
 
-fn capture_map(map: i64) -> Result<(&'static str, &'static str), RuleError> {
+fn capture_map(map: i64) -> RuleResult<(&'static str, &'static str)> {
     match map {
         -820616879 => Ok(("密林外沿", "act1arkhub_13")),
         -820813487 => Ok(("晦光林地", "act1arkhub_14")),
@@ -718,7 +713,7 @@ fn battle_info(encounter: &Encounter) -> Value {
     })
 }
 
-fn requested_pheromone(dex: &Dex, now: i64, args: &Value) -> Result<Option<Pheromone>, RuleError> {
+fn requested_pheromone(dex: &Dex, now: i64, args: &Value) -> RuleResult<Option<Pheromone>> {
     let pheromone = Pheromone::deserialize(&args["pheromone"])
         .map_err(|_| RuleError::bad_request("奇象信息素目标无效"))?;
     if pheromone.id == 0
@@ -734,12 +729,7 @@ fn requested_pheromone(dex: &Dex, now: i64, args: &Value) -> Result<Option<Phero
     Ok(Some(pheromone))
 }
 
-fn pheromone_info(
-    dex: &Dex,
-    content: &Content<'_>,
-    now: i64,
-    args: &Value,
-) -> Result<Value, RuleError> {
+fn pheromone_info(dex: &Dex, content: &Content<'_>, now: i64, args: &Value) -> RuleResult<Value> {
     let Some(pheromone) = requested_pheromone(dex, now, args)? else {
         return Ok(json!({"code": 201}));
     };
@@ -754,7 +744,7 @@ fn pheromone_info(
     }}))
 }
 
-fn capture_info(dex: &Dex, args: &Value) -> Result<Value, RuleError> {
+fn capture_info(dex: &Dex, args: &Value) -> RuleResult<Value> {
     let target = args.get("creatureInstId").map(id).transpose()?.unwrap_or(0);
     let Some(encounter) = &dex.encounter else {
         return Ok(
@@ -779,7 +769,7 @@ fn create_encounter(
     now: i64,
     uid: &str,
     effect: Option<Effect>,
-) -> Result<Option<Encounter>, RuleError> {
+) -> RuleResult<Option<Encounter>> {
     let map_id = integer(args, "mapId")?;
     let (habitat, stage) = capture_map(map_id)?;
     let bag_limit = content.limit("ArkdexCreatureBagMaxNum")?;
@@ -789,9 +779,7 @@ fn create_encounter(
     let definitions: BTreeMap<_, _> = values(content.module, "CreatureData")
         .filter_map(|row| Some((row.i64("CreatureNumId")?, row)))
         .collect();
-    if definitions.is_empty() {
-        return Err(RuleError::internal("Missing ArkDex creature definitions"));
-    }
+    RuleError::internal_if(definitions.is_empty(), "Missing ArkDex creature definitions")?;
     let alter_base: BTreeMap<_, _> = definitions
         .iter()
         .filter_map(|(&base, record)| {
@@ -801,7 +789,7 @@ fn create_encounter(
         .collect();
     let mut pool = Vec::new();
     for (&template_id, row) in &definitions {
-        let level = row.i64("Rarity").unwrap_or_default();
+        let level = row.i64_or_zero("Rarity");
         if !(1..=3).contains(&level)
             || (level == 3 && map_id != PROTECTED_MAP && rarity != Some(3) && !alter_only)
             || rarity.is_some_and(|rarity| rarity != level)
@@ -920,7 +908,7 @@ fn start_capture(
     now: i64,
     args: &Value,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let map_id = integer(args, "mapId")?;
     let target = args.get("creatureInstId").map(id).transpose()?.unwrap_or(0);
     capture_map(map_id)?;
@@ -955,11 +943,7 @@ fn start_capture(
         };
         dex.encounter = Some(start_pheromone_capture(dex, content, now, uid, pheromone)?);
     } else {
-        if target != 0 {
-            return Err(RuleError::bad_request(
-                "ArkDex capture target no longer exists (201)",
-            ));
-        }
+        RuleError::reject_if(target != 0, "ArkDex capture target no longer exists (201)")?;
         let effect = lure_effect(dex, content)?;
         dex.encounter = create_encounter(dex, content, args, now, uid, effect)?;
     }
@@ -979,7 +963,7 @@ fn prepare_capture(
     args: &Value,
     uid: &str,
     guide: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let map_id = integer(args, "mapId")?;
     capture_map(map_id)?;
     let area_id = args
@@ -1019,7 +1003,7 @@ fn prepare_capture(
     })
 }
 
-fn lure_effect(dex: &Dex, content: &Content<'_>) -> Result<Option<Effect>, RuleError> {
+fn lure_effect(dex: &Dex, content: &Content<'_>) -> RuleResult<Option<Effect>> {
     dex.active_lure
         .as_ref()
         .map(|lure| {
@@ -1035,13 +1019,13 @@ fn start_pheromone_capture(
     now: i64,
     uid: &str,
     pheromone: Pheromone,
-) -> Result<Encounter, RuleError> {
+) -> RuleResult<Encounter> {
     let (_, stage) = capture_map(pheromone.map_id)?;
     let template_id = pheromone.template_id;
     let row = int_value(content.module, "CreatureData", template_id)
         .or_internal("信息素奇象生物缺少内容包定义")?;
     let persona = pheromone.persona;
-    let rarity = row.i64("Rarity").unwrap_or_default();
+    let rarity = row.i64_or_zero("Rarity");
     Ok(Encounter {
         map_id: pheromone.map_id,
         area_id: None,
@@ -1078,7 +1062,7 @@ fn end_capture(
     now: i64,
     args: &Value,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let battle_id = args["battleId"].as_str().or_bad_request("battleId is required")?;
     let complete_state = integer(args, "completeState")?;
     let captured = args
@@ -1105,11 +1089,7 @@ fn end_capture(
         .ok_or_else(|| {
             RuleError::bad_request("ArkDex capture battle is missing or already settled")
         })?;
-    if !(1..=3).contains(&complete_state) {
-        return Err(RuleError::bad_request(
-            "Unknown ArkDex capture completeState",
-        ));
-    }
+    RuleError::reject_if(!(1..=3).contains(&complete_state), "Unknown ArkDex capture completeState")?;
     if captured.len() > encounter.creatures.len() || (complete_state != 3 && !captured.is_empty()) {
         return Err(RuleError::bad_request("Invalid ArkDex captured slots"));
     }

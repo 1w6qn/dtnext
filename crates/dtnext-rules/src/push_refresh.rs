@@ -1,14 +1,11 @@
 //! 只提示从权威玩家状态观察到的新解锁；旧档首次同步建立基准。
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::push::message;
-use dtnext_state::{ObjectRow, PlayerState};
+use dtnext_state::ObjectRow;
 use serde::Deserialize;
-use serde_json::{Value, json};
-
 use crate::system_push::RequestNotices;
-use crate::{RuleError, crisis::CrisisTables, ext, shop::ShopTables};
+use crate::{crisis::CrisisTables, ext, shop::ShopTables};
 
 const SEEN: &[&str] = &["systemPush", "seen"];
 
@@ -47,7 +44,7 @@ struct Seen {
 }
 
 impl Seen {
-    fn load(previous: Option<&Value>) -> Result<Self, RuleError> {
+    fn load(previous: Option<&Value>) -> RuleResult<Self> {
         Ok(Self {
             initialized: previous.is_some(),
             current: previous.map(Deserialize::deserialize).transpose()?.unwrap_or_default(),
@@ -105,7 +102,7 @@ pub fn reward_notices(
     package: Option<&Package>,
     shop: Option<&ShopTables>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let changed = REWARD_PARTS.map(|key| !previous.shares_partition(state, key));
     if !changed.contains(&true) {
         return Ok(Vec::new());
@@ -160,10 +157,7 @@ fn collect_unlocks(
         let emoji = state.get(&["emoticon", "unlockTheme"]).unwrap_or_default();
         for id in seen.take(
             "emoticons",
-            emoji
-                .as_array()
-                .into_iter()
-                .flatten()
+            emoji.array_items()
                 .filter_map(Value::as_str)
                 .map(str::to_owned),
         ) {
@@ -216,7 +210,7 @@ fn collect_unlocks(
             "lowShop",
             crate::shop::active_unlocked_low_groups(state, shop, now),
         );
-        if !groups.is_empty() && state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) > 0 {
+        if !groups.is_empty() && state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]) > 0 {
             out.push(message("unlockNewLowShopGroup", json!({"groups":groups})));
         }
     }
@@ -244,7 +238,7 @@ pub fn crisis_notices(
     previous: &PlayerState,
     state: &mut PlayerState,
     crisis: &CrisisTables,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if previous.shares_partition(state, "crisisV2") {
         return Ok(Vec::new());
     }
@@ -270,7 +264,7 @@ pub fn refresh(
     shop: Option<&ShopTables>,
     marquee: Option<&Marquee>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let before = ext::ext_get(state, SEEN);
     let mut seen = Seen::load(before.as_ref())?;
     let mut out = Vec::new();

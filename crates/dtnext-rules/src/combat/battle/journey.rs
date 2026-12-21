@@ -1,13 +1,11 @@
 mod materials;
 pub use materials::target;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_state::PlayerState;
 use crate::ext::{ext_get, ext_get_i64};
 use crate::journey_receipts::{receipts, record, short, Receipt, RECEIPTS};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 pub fn catalog(package: &Package) -> Value {
     let mut stages = serde_json::Map::new();
@@ -22,7 +20,7 @@ pub fn catalog(package: &Package) -> Value {
 
 pub fn project(status: &Value, dungeon: Option<&Value>, ext: Option<&Value>, now: Option<i64>) -> Value {
     let cleared = dungeon.and_then(|d| d["stages"].as_object()).map(|stages| {
-        stages.values().filter(|row| row["completeTimes"].as_i64().unwrap_or(0) > 0).count()
+        stages.values().filter(|row| row["completeTimes"].i64_or_zero() > 0).count()
     });
     json!({
         "serverTime": now, "registered": status["registerTs"].as_i64(),
@@ -93,7 +91,7 @@ pub fn live(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Val
 
 pub fn record_finish(
     state: &mut PlayerState, now: i64, pending: Option<&Value>, result: &super::StandardBattleFinishOutcome,
-) -> Result<(), crate::RuleError> {
+) -> RuleResult {
     if !result.applied { return Ok(()); }
     let Some(id) = &result.stage_id else { return Ok(()) };
     let mode = if result.is_practice { "演习" } else if result.first_clear { "首通" }
@@ -124,9 +122,9 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     };
     let rule = super::stage_record_at(package, id, now);
     let flag = |name| rule.as_ref().and_then(|r| r.bool(name)) == Some(true);
-    let rank = state.get_i64(&["dungeon","stages",id,"state"]).unwrap_or(0);
+    let rank = state.get_i64_or_zero(&["dungeon","stages",id,"state"]);
     let missing: Vec<_> = stage.unlock_conditions.iter().filter(|(pre, need)| {
-        state.get_i64(&["dungeon","stages",pre.as_str(),"state"]).unwrap_or(0) < *need
+        state.get_i64_or_zero(&["dungeon","stages",pre.as_str(),"state"]) < *need
     }).collect();
     view["prerequisites"] = json!(missing);
     view["rank"] = json!(rank);
@@ -182,7 +180,7 @@ pub fn gate(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> V
     view["cost"] = json!(charged);
     view["fail"] = json!(charged - fee.ap_fail_return.clamp(0,charged));
     let ticket = if policy.free_practice {0} else {stage.practice_ticket_cost.max(0)};
-    let held = state.get_i64(&["status","practiceTicket"]).unwrap_or(0);
+    let held = state.get_i64_or_zero(&["status","practiceTicket"]);
     view["practice"] = json!(if !flag("CanPractice") { "此关不支持演习".to_owned() }
         else if held < ticket { format!("还差 {} 张演习券",ticket - held) }
         else { format!("演习券 {ticket} 张，不消耗理智") });
@@ -241,8 +239,8 @@ impl BorrowedOperator {
         for key in ["level","evolvePhase","mainSkillLvl","potentialRank"] {
             if request.get(key).is_some_and(|v| !v.is_null() && *v != offered[key]) { return None; }
         }
-        let template = offered["currentTmpl"].as_str().unwrap_or_default();
-        if template != request["currentTmpl"].as_str().unwrap_or_default() { return None; }
+        let template = offered["currentTmpl"].str_or_empty();
+        if template != request["currentTmpl"].str_or_empty() { return None; }
         let (build, requested) = if template.is_empty() {
             (offered, request)
         } else {
@@ -250,7 +248,7 @@ impl BorrowedOperator {
             let selected = request["tmpl"].get(template).unwrap_or(&Value::Null);
             (view, selected)
         };
-        let index = build["skillIndex"].as_i64().unwrap_or(0);
+        let index = build["skillIndex"].i64_or_zero();
         if index < -1 || requested.get("skillIndex").is_some_and(|v| !v.is_null() && v.as_i64()!=Some(index)) {
             return None;
         }

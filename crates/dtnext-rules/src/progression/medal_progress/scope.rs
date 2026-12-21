@@ -6,7 +6,7 @@ pub fn settle_event_counter_medals(
     pkg: &Package,
     now: i64,
     template: &str,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if template.is_empty() {
         return Ok(Vec::new());
     }
@@ -19,7 +19,7 @@ pub fn settle_crisis_v1_medals(
     pkg: &Package,
     now: i64,
     season_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !season_id.is_empty() {
         refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?;
     }
@@ -31,7 +31,7 @@ pub fn settle_crisis_v2_medals(
     pkg: &Package,
     now: i64,
     season_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::CrisisV2(season_id))?;
     Ok(())
 }
@@ -41,7 +41,7 @@ pub fn settle_activity_coin_medals(
     pkg: &Package,
     now: i64,
     shop_id: &str,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if shop_id.is_empty() {
         return Ok(Vec::new());
     }
@@ -135,17 +135,17 @@ impl MedalScope<'_> {
 
 pub(crate) fn settle_sandbox_v2_medals(
     state: &mut PlayerState, pkg: &Package, now: i64, topic: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::SandboxV2(topic))?;
     Ok(())
 }
 
 pub(crate) fn settle_rl04_medals(
     state: &mut PlayerState, pkg: &Package, now: i64, record: &Value,
-) -> Result<(), RuleError> {
-    let count = |key: &str| record[key].as_i64().unwrap_or(0);
-    let passed_nodes = count("cntArrivedNode").saturating_sub(record["cntArrivedNodeType"]["NONE"].as_i64().unwrap_or(0));
-    let fixed_chars = record["troopChars"].as_array().into_iter().flatten()
+) -> RuleResult {
+    let count = |key: &str| record[key].i64_or_zero();
+    let passed_nodes = count("cntArrivedNode").saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
+    let fixed_chars = record["troopChars"].array_items()
         .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
     let counters = [
         ("PermUpgrade", rlv2::sarkaz_run_count(state, "permUpgrade")),
@@ -165,7 +165,7 @@ pub(crate) fn settle_rl04_medals(
 /// 当前局完成唯一一次结算时，才把真实事件累积到账号；同步不重复消费局内计数。
 pub(crate) fn settle_rlv2_action_medals(
     state: &mut PlayerState, pkg: &Package, now: i64, theme: &str, mode: &str, record: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let normal_or_month_team = matches!(mode, "NORMAL" | "MONTH_TEAM");
     let count = |state: &mut PlayerState, key: &str| {
         ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
@@ -199,21 +199,19 @@ pub(crate) fn settle_rlv2_action_medals(
     Ok(())
 }
 
-pub(crate) fn settle_rl02_medals(
-    state: &mut PlayerState, pkg: &Package, now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn settle_rl02_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::Rl02Progress)?;
     Ok(())
 }
 
 pub(crate) fn settle_rl06_ending_medals(
     state: &mut PlayerState, pkg: &Package, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;
     Ok(())
 }
 
-pub(crate) fn record_recruit_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<String>, RuleError> {
+pub(crate) fn record_recruit_medals(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Vec<String>> {
     record_recruit(state);
     settle_event_counter_medals(state, pkg, now, counters::RECRUIT_COUNT)
 }
@@ -225,7 +223,7 @@ pub(crate) fn record_shop_spend_medals(
     now: i64,
     shop_id: &str,
     cost: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     record_activity_coin(state, shop_id, cost);
     match pkg {
         Some(pkg) if cost > 0 => settle_activity_coin_medals(state, pkg, now, shop_id),
@@ -238,7 +236,7 @@ pub(crate) fn settle_ungrouped_medals(
     pkg: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if let Some(ids) = pkg
         .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)
         .and_then(|record| record.list("UngroupedMedalIds"))
@@ -268,7 +266,7 @@ pub(crate) fn settle_medal_group(
     pkg: &Package,
     now: i64,
     group: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id)) else {
         return Ok(Vec::new());
     };
@@ -289,7 +287,7 @@ pub(crate) fn settle_recal_rune_stage_medals(
     now: i64,
     season: &str,
     stage: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     refresh_medals_inner(state, pkg, now, MedalScope::RecalRuneStage { season, stage })?;
     Ok(())
 }
@@ -300,7 +298,7 @@ pub(crate) fn settle_activity_medals(
     pkg: &Package,
     now: i64,
     scope: ActivityScope<'_>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     Ok(refresh_medals_inner(state, pkg, now, MedalScope::Activity(scope))?.finished_ids)
 }
 
@@ -310,7 +308,7 @@ pub fn settle_story_group_medals(
     pkg: &Package,
     now: i64,
     group_id: &str,
-) -> Result<MedalRefresh, RuleError> {
+) -> RuleResult<MedalRefresh> {
     if group_id.is_empty() {
         return Ok(MedalRefresh::default());
     }

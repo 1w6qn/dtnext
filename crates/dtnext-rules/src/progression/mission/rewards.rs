@@ -1,12 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE};
-use dtnext_rules_core::reward::{merge_item, merge_items, GrantOutcome, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::reward::{merge_item, merge_items, GrantOutcome};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::item::ARKODC_SUPPLY_PACK;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 /// 按实际来源确定有效期，不能把活动赠送的同名理智药也套成周常期限。
 fn consumable_expiry(
@@ -14,7 +10,7 @@ fn consumable_expiry(
     now: i64,
     reward: &RewardBundle,
     source_type: &str,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let weekly_ap = source_type == "WEEKLY"
         && reward.item_type == "AP_SUPPLY"
         && matches!(reward.id.as_str(), "ap_supply_lt_100" | "ap_supply_lt_120");
@@ -26,13 +22,11 @@ fn consumable_expiry(
             .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
             .and_then(|item| item.i64("ItemType"))
             .and_then(|value| pkg.enum_name(dtnext_data::enums::ITEM_TYPE, value));
-        if item_type != Some(reward.item_type.as_str()) {
-            return Err(RuleError::internal("任务消耗品类型与内容包不一致"));
-        }
+        RuleError::internal_if(item_type != Some(reward.item_type.as_str()), "任务消耗品类型与内容包不一致")?;
         if weekly_ap {
             let feature = pkg.record(ITEM_TABLE, "ApSupplies", &reward.id);
             if !feature.is_some_and(|feature| {
-                feature.bool("HasTs") == Some(true) && feature.i64("Ap").unwrap_or(0) > 0
+                feature.bool("HasTs") == Some(true) && feature.i64_or_zero("Ap") > 0
             }) {
                 return Err(RuleError::internal("周常理智补给缺少有效限时物品定义"));
             }
@@ -61,7 +55,7 @@ pub(super) fn grant_rewards(
     now: i64,
     rewards: &[RewardBundle],
     source_type: &str,
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     let mut out = GrantOutcome::default();
     for reward in rewards {
         if reward.id.is_empty() || reward.count <= 0 {

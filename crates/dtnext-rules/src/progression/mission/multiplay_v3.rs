@@ -8,7 +8,7 @@ pub(super) fn confirm_mission(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = meta.mission_group.as_str();
     let Some(changed) = missions::prepare_claim(state, pkg, now, meta, group)? else {
         return Ok(());

@@ -5,18 +5,12 @@ mod drops;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
 use serde::Serialize;
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::reset::game_day_key;
-
 use answers::Answer;
 use content::{Activity, FAVOR, InvestigationKind, TYPE};
 
@@ -61,7 +55,7 @@ pub(crate) fn on_battle_clear(
     now: i64,
     stage: &str,
     state_before: i64,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     if !stage_belongs(stage) || state_before >= 2 {
         return Ok(None);
     }
@@ -85,16 +79,14 @@ fn next_major(state: &mut PlayerState, activity: &Activity) -> String {
         .major
         .iter()
         .find(|id| {
-            state
-                .get_i64(&["activity", TYPE, &activity.id, "majorFinDic", id])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["activity", TYPE, &activity.id, "majorFinDic", id])
                 == 0
         })
         .cloned()
         .unwrap_or_default()
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     seed_stage_entries(state, package, now)?;
     if let Some(activity) = content::active(package, now)? {
         if unlocked(state, &activity) {
@@ -116,12 +108,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     crate::activities::missions::refresh_act29side_missions(state, package, now)
 }
 
-fn ready(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-) -> Result<Activity, RuleError> {
+fn ready(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Activity> {
     let activity = content::load(package, id)?;
     if !(activity.start..=activity.end).contains(&now) || !unlocked(state, &activity) {
         return Err(RuleError::bad_request("循心觅迹尚未开放"));
@@ -130,7 +117,7 @@ fn ready(
     Ok(activity)
 }
 
-fn refresh_favor_list(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+fn refresh_favor_list(state: &mut PlayerState, id: &str) -> RuleResult {
     state.set_value(&["activity", TYPE, id, "favorList"], json!(FAVOR))?;
     Ok(())
 }
@@ -140,12 +127,12 @@ fn refresh_board(
     package: &Package,
     activity: &Activity,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = &activity.id;
     refresh_favor_list(state, id)?;
     let next = next_major(state, activity);
     let shop = format!("shop_{id}");
-    let coin = state.get_i64(&["tshop", &shop, "coin"]).unwrap_or(0);
+    let coin = state.get_i64_or_zero(&["tshop", &shop, "coin"]);
     for (field, default) in [
         ("actCoin", json!(coin)),
         ("accessToken", json!(0)),
@@ -220,11 +207,7 @@ fn refresh_board(
     Ok(())
 }
 
-fn daily_selection(
-    state: &mut PlayerState,
-    activity: &Activity,
-    day: i64,
-) -> Result<Vec<String>, RuleError> {
+fn daily_selection(state: &mut PlayerState, activity: &Activity, day: i64) -> RuleResult<Vec<String>> {
     let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
     let mut seed = uid
         .bytes()
@@ -245,15 +228,13 @@ fn daily_selection(
         chosen.push(id.clone());
         pool.retain(|other| &activity.investigations[*other].story_id != story);
     }
-    if chosen.len() != DAILY_SLOTS.len() {
-        return Err(RuleError::internal("循心觅迹例行查访配置不完整"));
-    }
+    RuleError::internal_if(chosen.len() != DAILY_SLOTS.len(), "循心觅迹例行查访配置不完整")?;
     Ok(chosen)
 }
 
-fn add_token(state: &mut PlayerState, id: &str, count: i64) -> Result<(), RuleError> {
+fn add_token(state: &mut PlayerState, id: &str, count: i64) -> RuleResult {
     let path = ["activity", TYPE, id, "accessToken"];
-    let current = state.get_i64(&path).unwrap_or_default();
+    let current = state.get_i64_or_zero(&path);
     state.set_i64(&path, current.saturating_add(count))?;
     Ok(())
 }
@@ -265,7 +246,7 @@ pub fn synthesise(
     act_id: &str,
     fragments: &[String],
     orche_id: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let activity = ready(state, package, now, act_id)?;
     RuleError::reject_if(fragments.len() != 3, "联结术式需要三枚情绪节符")?;
     let mut sorted = fragments.to_vec();
@@ -286,19 +267,14 @@ pub fn synthesise(
     }
     let mut balances = Vec::new();
     for (fragment, cost) in costs {
-        let count = state
-            .get_i64(&["activity", TYPE, act_id, "fragmentBag", fragment])
-            .unwrap_or(0);
+        let count = state.get_i64_or_zero(&["activity", TYPE, act_id, "fragmentBag", fragment]);
         RuleError::reject_if(count < cost, "情绪节符不足")?;
         balances.push((fragment, count - cost));
     }
     let history = state
         .get(&["activity", TYPE, act_id, "melodyNax"])
         .unwrap_or_default();
-    let count = history
-        .as_object()
-        .into_iter()
-        .flatten()
+    let count = history.object_entries()
         .filter_map(|(_, count)| count.as_i64())
         .fold(0_i64, i64::saturating_add);
     let rare_at = if act_id == RERUN { 15 } else { 30 };
@@ -317,7 +293,7 @@ pub fn synthesise(
     }
     for field in ["melodyBag", "melodyNax"] {
         let path = ["activity", TYPE, act_id, field, product];
-        let current = state.get_i64(&path).unwrap_or(0);
+        let current = state.get_i64_or_zero(&path);
         state.set_i64(&path, current.saturating_add(1))?;
     }
     if make_rare {
@@ -327,12 +303,7 @@ pub fn synthesise(
     Ok(product.clone())
 }
 
-pub fn start_major(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    act_id: &str,
-) -> Result<(), RuleError> {
+pub fn start_major(state: &mut PlayerState, package: &Package, now: i64, act_id: &str) -> RuleResult {
     let activity = ready(state, package, now, act_id)?;
     let path = ["activity", TYPE, act_id, "majorNPC"];
     if state
@@ -343,9 +314,7 @@ pub fn start_major(
     }
     let next = next_major(state, &activity);
     RuleError::reject_if(next.is_empty(), "密令查访已全部完成")?;
-    if state
-        .get_i64(&["activity", TYPE, act_id, "accessToken"])
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&["activity", TYPE, act_id, "accessToken"])
         < 1
     {
         return Err(RuleError::bad_request("授权密令不足"));
@@ -362,7 +331,7 @@ pub fn commit_melody(
     act_id: &str,
     melody_id: &str,
     npc_id: &str,
-) -> Result<InvestOutcome, RuleError> {
+) -> RuleResult<InvestOutcome> {
     let activity = ready(state, package, now, act_id)?;
     let investigation = activity
         .investigations
@@ -404,13 +373,13 @@ pub fn commit_melody(
         .filter(|row| row["npc"].as_str() == Some(npc_id) && row["hasRecv"] != true)
         .or_bad_request("查访尚未开启或已经完成")?;
     let bag = ["activity", TYPE, act_id, "melodyBag", melody_id];
-    let owned = state.get_i64(&bag).unwrap_or(0);
+    let owned = state.get_i64_or_zero(&bag);
     let melody = activity
         .products
         .get(melody_id).filter(|_| owned > 0).or_bad_request("术法集谱中没有这份心扉之乐")?;
     let target =
         answers::answer(npc_id).or_internal("循心觅迹查访答案缺失")?;
-    let tries = progress["tryTimes"].as_i64().unwrap_or(0);
+    let tries = progress["tryTimes"].i64_or_zero();
     let mut out = InvestOutcome {
         try_times: tries,
         ..Default::default()
@@ -421,7 +390,7 @@ pub fn commit_melody(
         && investigation.kind != InvestigationKind::Rare
         && state
             .get(&hidden)
-            .is_none_or(|row| row["npc"]["npc"].as_str().unwrap_or_default().is_empty())
+            .is_none_or(|row| row["npc"]["npc"].str_or_empty().is_empty())
     {
         state.set_value(
             &hidden,

@@ -1,8 +1,5 @@
-use crate::RuleOptionExt;
 use std::collections::{BTreeMap, BTreeSet};
-
 use dtnext_rules_core::character::char_profession;
-
 use super::dungeon::{BOSS, ELITE, NORMAL};
 use super::*;
 
@@ -36,7 +33,7 @@ pub(super) fn start(
     squad: &Value,
     battle_id: &str,
     login_time: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if let Some(active) = run.meta.battle.as_ref().filter(|active| {
         run.phase() == IN_BATTLE && active.position == to && active.stage == stage && active.squad == *squad
     }) {
@@ -105,7 +102,7 @@ pub(super) fn start(
     Ok(json!({"result":0,"battleId":battle_id,"chestEnemy":chest_enemy}))
 }
 
-pub(super) fn abort(run: &mut Run<'_>) -> Result<(), RuleError> {
+pub(super) fn abort(run: &mut Run<'_>) -> RuleResult {
     run.meta.battle = None;
     records::end(run, None)
 }
@@ -115,7 +112,7 @@ pub(super) fn end(
     data: &str,
     battle_data: &Value,
     _battle_log: Option<&str>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if !battle_data.is_object() || data.is_empty() || data.len() > 1_048_576 {
         return Err(RuleError::bad_request("灰蕈迷境战报无效"));
     }
@@ -147,7 +144,7 @@ pub(super) fn end(
     run.current["status"]["hp"] = json!(remaining);
     inc(&mut run.meta.counters["cost_hp"], lost);
     let mut chest_killed = false;
-    for enemy in stats["enemyStats"].as_array().into_iter().flatten() {
+    for enemy in stats["enemyStats"].array_items() {
         let key = &enemy["Key"];
         if key["isInvalidKilled"] == true || (key["counterType"] != 0 && key["counterType"] != "KILL") {
             continue;

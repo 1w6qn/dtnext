@@ -1,10 +1,7 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::{merge_activity_battle_stats, report_fields};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use super::{
     BattleStartOptions, ObsidianBattleEntry, ObsidianEdition, StandardBattleFinishOutcome,
     StandardBattleStage, PENDING_BATTLE,
@@ -17,7 +14,7 @@ use crate::activities::shared::stages::{
     resolve_obsidian_stage, resolve_stage_at, stage_from_record, stage_record_at,
 };
 use crate::ext::ext_set;
-use crate::{act17side, act42side, RuleError};
+use crate::{act17side, act42side};
 
 mod drops;
 mod favor;
@@ -36,7 +33,7 @@ impl Start {
         now: i64,
         stage: &str,
         options: &BattleStartOptions<'_>,
-    ) -> Result<Option<Self>, RuleError> {
+    ) -> RuleResult<Option<Self>> {
         let deep_sea = if act17side::is_stage(stage) {
             let Some(setup) =
                 act17side::battle::freeze(state, package, now, stage, options.is_retro, options.is_replay)?
@@ -55,7 +52,7 @@ impl Start {
         Ok(Some(Self { deep_sea, gunsmith }))
     }
 
-    pub(super) fn save(self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub(super) fn save(self, state: &mut PlayerState) -> RuleResult {
         if let Some(setup) = self.deep_sea {
             ext_set(
                 state,
@@ -235,11 +232,11 @@ impl<'a> Activities<'a> {
         stage_id: &str,
         complete_state: i64,
         report: &Value,
-    ) -> Result<Option<StandardBattleFinishOutcome>, RuleError> {
+    ) -> RuleResult<Option<StandardBattleFinishOutcome>> {
         if !crate::act21side::escort_stage(self.package, stage_id) {
             return Ok(None);
         }
-        let Some(task_id) = self.pending.get("escortTask").and_then(Value::as_str) else {
+        let Some(task_id) = self.pending.field_str("escortTask") else {
             return Ok(Some(StandardBattleFinishOutcome {
                 result: 1,
                 ..Default::default()
@@ -269,7 +266,7 @@ impl<'a> Activities<'a> {
         stage: &mut StandardBattleStage,
         complete_state: i64,
         report: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if let Some(settlement) = &mut self.interlock {
             settlement.configure_trial(stage, complete_state, report)?;
         }

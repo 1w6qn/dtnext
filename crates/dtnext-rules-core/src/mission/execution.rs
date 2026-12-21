@@ -53,7 +53,7 @@ impl<'a> MissionExecutor<'a> {
         &mut self,
         template: MissionTemplate,
         mut evaluate: impl FnMut(&mut PlayerState, &MissionDef) -> Option<ProgressUpdate>,
-    ) -> Result<usize, RuleError> {
+    ) -> RuleResult<usize> {
         let Some(tasks) = self.index.by_template.get(&template) else {
             return Ok(0);
         };
@@ -137,7 +137,7 @@ impl ProgressUpdate {
         pkg: &Package,
         meta: &MissionDef,
         evaluate: impl FnOnce(&mut PlayerState, &Package, &MissionDef) -> i64,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE {
             return Ok(false);
         }
@@ -153,7 +153,7 @@ impl ProgressUpdate {
         state: &mut PlayerState,
         index: &MissionIndex,
         meta: &MissionDef,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         // 导入后可能先收到业务事件，再进行首次同步。缺失进度不能吞掉这次事件。
         let (target, value) = first_progress(state, meta).unwrap_or_default();
         let target = if target > 0 { target } else { target_of(meta).max(1) };

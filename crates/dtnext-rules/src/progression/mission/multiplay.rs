@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 use crate::multiplay::{claim_progress, mission_reward_activity, ID};
 
@@ -7,7 +6,7 @@ pub(super) fn claim(
     pkg: &Package,
     now: i64,
     request: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if mission_reward_activity(state, now).is_none() {
         return Ok(out);
@@ -26,7 +25,7 @@ pub(super) fn claim_one(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if meta.mission_group != ID {
         return Ok(());
     }

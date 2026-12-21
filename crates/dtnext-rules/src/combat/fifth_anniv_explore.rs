@@ -1,15 +1,10 @@
 use dtnext_rules_core::str_list;
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::reward::item_type_name;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-
 use crate::{
     activity_checkin::year5, fifth_anniv::{ExploreCommand, Outcome}, grant::grant_rewards,
     random::next_u64, GrantedItem, RuleError,
@@ -215,13 +210,13 @@ fn values(row: &Record<'_>, name: &str) -> AbilityValues {
         (0..rows.len())
             .filter_map(|index| {
                 let row = rows.table(index)?;
-                Some((row.str("Key")?.to_owned(), row.i64("Value").unwrap_or(0)))
+                Some((row.str("Key")?.to_owned(), row.i64_or_zero("Value")))
             })
             .collect()
     })
 }
 
-fn load(state: &mut PlayerState) -> Result<Explore, RuleError> {
+fn load(state: &mut PlayerState) -> RuleResult<Explore> {
     let Some(data) = state.get(PATH).filter(|data| !data.is_null()) else {
         return Ok(Explore::default());
     };
@@ -229,7 +224,7 @@ fn load(state: &mut PlayerState) -> Result<Explore, RuleError> {
         .map_err(|err| RuleError::internal(format!("隐秘战线存档无效：{err}")))
 }
 
-fn store(state: &mut PlayerState, explore: Explore) -> Result<(), RuleError> {
+fn store(state: &mut PlayerState, explore: Explore) -> RuleResult {
     let value = serde_json::to_value(explore)
         .map_err(|err| RuleError::internal(format!("隐秘战线写档失败：{err}")))?;
     state.set_value(PATH, value)?;
@@ -250,7 +245,7 @@ fn refresh_explore(
     state: &mut PlayerState,
     content: &Content<'_>,
     chapter_ready: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut changed = false;
     if chapter_ready && passed(state, "easy_14-04") && !explore.outer.is_open {
         explore.outer.is_open = true;
@@ -287,7 +282,7 @@ fn refresh_explore(
     Ok(changed)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(content) = Content::read(package) else {
         return Ok(());
     };
@@ -334,9 +329,7 @@ fn meets(abilities: &AbilityValues, required: &AbilityValues) -> bool {
 fn target_available(content: &Content<'_>, game: &Game, id: &str) -> bool {
     content.targets.get(id).is_some_and(|target| {
         meets(&game.state.abilities, &values(target, "TargetValues"))
-            && target
-                .str("RequireEventId")
-                .filter(|id| !id.is_empty())
+            && target.nonempty_str("RequireEventId")
                 .is_none_or(|event| game.log.pass_events.iter().any(|id| id == event))
     })
 }
@@ -370,7 +363,7 @@ fn update_broadcasts(game: &mut Game, content: &Content<'_>, rng: &mut u64) {
         .iter()
         .filter(|(_, row)| {
             row.str("StageId") == Some(game.state.stage_id.as_str())
-                && row.i64("EventCount").unwrap_or(0) == game.state.stage_node_index as i64
+                && row.i64_or_zero("EventCount") == game.state.stage_node_index as i64
         })
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
@@ -388,13 +381,13 @@ fn start_game(
     heritage: bool,
     now: i64,
     rng: &mut u64,
-) -> Result<Game, RuleError> {
+) -> RuleResult<Game> {
     let group = content
         .groups
         .get(group_id).or_bad_request("隐秘战线小队不存在")?;
     let mut abilities = values(group, "InitialValues");
     if let Some(last) = outer.last_game_result.as_ref().filter(|_| heritage) {
-        let specialty = group.i64("HeritageValueType").unwrap_or(0) as usize;
+        let specialty = group.i64_or_zero("HeritageValueType") as usize;
         let key = ABILITIES.get(specialty).or_internal("隐秘战线专长配置无效")?;
         let inherited = last
             .heritage_abilities
@@ -521,11 +514,11 @@ fn chance(abilities: &AbilityValues, condition: &AbilityValues) -> f64 {
     ((1.0 - shortage) * 10.0).round().clamp(1.0, 9.0) / 10.0
 }
 
-fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> Result<Node, RuleError> {
+fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> RuleResult<Node> {
     let stage = content
         .stages
         .get(&game.state.stage_id).or_internal("隐秘战线阶段不存在")?;
-    let stage_num = stage.i64("StageNum").unwrap_or(0).max(0) as usize;
+    let stage_num = stage.i64_or_zero("StageNum").max(0) as usize;
     let mut candidates = content
         .events
         .keys()
@@ -610,9 +603,7 @@ fn event_node(content: &Content<'_>, game: &Game, rng: &mut u64) -> Result<Node,
         });
         choices.extend(event_choices);
     }
-    if choices.is_empty() {
-        return Err(RuleError::internal("隐秘战线事件池为空"));
-    }
+    RuleError::internal_if(choices.is_empty(), "隐秘战线事件池为空")?;
     Ok(Node {
         kind: NodeKind::Event,
         event: Some(EventNode { events, choices }),
@@ -672,7 +663,7 @@ fn select_event(
     content: &Content<'_>,
     index: usize,
     rng: &mut u64,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let game = explore
         .game
         .as_mut().or_bad_request("隐秘战线尚未开始")?;
@@ -742,7 +733,7 @@ fn select_target(
     player: &mut PlayerState,
     content: &Content<'_>,
     index: usize,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let game = explore
         .game
         .as_mut().or_bad_request("隐秘战线尚未开始")?;
@@ -780,7 +771,7 @@ fn next_stage(
     player: &mut PlayerState,
     content: &Content<'_>,
     rng: &mut u64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let id = game
         .log
         .pass_targets
@@ -814,7 +805,7 @@ fn next_stage(
     Ok(())
 }
 
-fn settle(explore: &mut Explore, content: &Content<'_>) -> Result<(), RuleError> {
+fn settle(explore: &mut Explore, content: &Content<'_>) -> RuleResult {
     let Some(game) = explore.game.take() else {
         return Ok(());
     };
@@ -869,7 +860,7 @@ fn claim(
     outer: &mut Outer,
     content: &Content<'_>,
     ids: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut rewards = Vec::new();
     let mut claimed = BTreeSet::new();
     for id in ids {
@@ -891,7 +882,7 @@ fn claim(
             rewards.push(RewardBundle::new(
                 id,
                 count,
-                item_type_name(package, item.i64("Type").unwrap_or(0)),
+                item_type_name(package, item.i64_or_zero("Type")),
             ));
         }
     }
@@ -911,7 +902,7 @@ pub fn handle(
     command: &ExploreCommand,
     chapter_ready: bool,
     seed: u64,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let content = Content::read(package).or_internal("隐秘战线配置缺失")?;
     let mut draft = state.fork();
     let mut explore = load(&mut draft)?;

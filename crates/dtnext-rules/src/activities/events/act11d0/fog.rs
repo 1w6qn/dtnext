@@ -1,11 +1,8 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::STAGE_TABLE;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-
-use crate::{RuleError, RuleOptionExt};
 
 const FOG_TABLE: &str = "StageFogInfo";
 pub const WARRANT_ID: &str = "act11d0_token_warrant";
@@ -32,7 +29,7 @@ pub fn require_unlocked(
     package: &Package,
     stage_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let normal_stage = stage_id.strip_suffix("#f#").unwrap_or(stage_id);
     if is_fog_stage(normal_stage)
         && super::active_id(package, now).is_some()
@@ -43,7 +40,7 @@ pub fn require_unlocked(
     Ok(())
 }
 
-fn fog_record<'a>(package: &'a Package, lock: &str) -> Result<Record<'a>, RuleError> {
+fn fog_record<'a>(package: &'a Package, lock: &str) -> RuleResult<Record<'a>> {
     package.record(STAGE_TABLE, FOG_TABLE, lock).or_internal("关卡迷雾配置缺失")
 }
 
@@ -59,7 +56,7 @@ pub fn prepare_unlock(
     package: &Package,
     stage_id: &str,
     now: i64,
-) -> Result<Option<UnlockReceipt>, RuleError> {
+) -> RuleResult<Option<UnlockReceipt>> {
     let Some(lock) = lock_id(stage_id) else {
         let known = package
             .keys(STAGE_TABLE, FOG_TABLE)
@@ -83,13 +80,11 @@ pub fn prepare_unlock(
     }
 
     let record = fog_record(package, lock)?;
-    let cost = record.i64("UnlockItemNum").unwrap_or_default();
+    let cost = record.i64_or_zero("UnlockItemNum");
     let item_type = record
         .i64("UnlockItemType")
         .and_then(|kind| package.enum_name(ITEM_TYPE_ENUM, kind));
-    let Some(prerequisite) = record.str("PreposedStageId").filter(|id| !id.is_empty()) else {
-        return Err(RuleError::internal("关卡迷雾前置配置缺失"));
-    };
+    let prerequisite = record.nonempty_str("PreposedStageId").or_internal("关卡迷雾前置配置缺失")?;
     if record.str("StageId") != Some(stage_id)
         || record.str("UnlockItemId") != Some(WARRANT_ID)
         || item_type != Some("MATERIAL")
@@ -97,7 +92,7 @@ pub fn prepare_unlock(
     {
         return Err(RuleError::internal("关卡迷雾配置无效"));
     }
-    if let Some(previous_lock) = record.str("PreposedLockId").filter(|id| !id.is_empty()) {
+    if let Some(previous_lock) = record.nonempty_str("PreposedLockId") {
         let previous = fog_record(package, previous_lock)?;
         let previous_stage = previous.str("StageId").or_internal("前置迷雾关卡配置缺失")?;
         RuleError::reject_if(!unlocked(state, previous_stage), "前置关卡迷雾尚未解锁")?;
@@ -113,10 +108,8 @@ pub fn prepare_unlock(
 }
 
 impl UnlockReceipt {
-    pub fn apply(&self, state: &mut PlayerState) -> Result<(), RuleError> {
-        if !is_fog_stage(&self.stage_id) || self.warrants_left < 0 {
-            return Err(RuleError::internal("迷雾解锁回执无效"));
-        }
+    pub fn apply(&self, state: &mut PlayerState) -> RuleResult {
+        RuleError::internal_if(!is_fog_stage(&self.stage_id) || self.warrants_left < 0, "迷雾解锁回执无效")?;
         if !unlocked(state, &self.stage_id) {
             state.inventory_set(WARRANT_ID, self.warrants_left)?;
             state.seed_dungeon_stage(&self.stage_id)?;

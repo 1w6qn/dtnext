@@ -1,9 +1,6 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_data::List;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT35SIDE";
 
@@ -73,7 +70,7 @@ struct Schedule {
     is_replicate: bool,
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let schedule =
         schedule(package, id).or_bad_request("未知的宝石铭刻活动")?;
     details(package)
@@ -82,7 +79,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
         .ok_or_else(|| invalid_content(id))
 }
 
-pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, RuleError> {
+pub(super) fn active(package: &Package, now: i64) -> RuleResult<Option<Activity>> {
     details(package)
         .filter_map(|(id, row)| {
             let schedule = schedule(package, id)?;
@@ -225,7 +222,7 @@ fn read_round(row: Record<'_>) -> Option<Round> {
         Some(list) => rows(list)
             .map(|entry| {
                 let entry = entry?;
-                Some((name(entry, "Key")?, entry.i64("Value").unwrap_or_default()))
+                Some((name(entry, "Key")?, entry.i64_or_zero("Value")))
             })
             .collect::<Option<_>>()?,
         None => BTreeMap::new(),
@@ -234,7 +231,7 @@ fn read_round(row: Record<'_>) -> Option<Round> {
         target: positive(row, "RoundPassRating")?,
         random_material: row.bool("IsMaterialRandom").unwrap_or_default(),
         materials,
-        pass_coins: row.i64("PassRoundCoin").unwrap_or_default(),
+        pass_coins: row.i64_or_zero("PassRoundCoin"),
     })
 }
 

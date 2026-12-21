@@ -1,11 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::window::event_open;
 use dtnext_rules_core::medal::{param_num, saved_progress, saved_target};
-use dtnext_state::PlayerState;
-
 use super::super::autochess::medals::settle;
 use super::ID;
-use crate::RuleError;
 
 pub(super) fn record(
     state: &mut PlayerState,
@@ -13,7 +10,7 @@ pub(super) fn record(
     now: i64,
     promotions: i64,
     cleared_mode: Option<&str>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     if promotions <= 0 && cleared_mode.is_none() {
         return Ok(Vec::new());
     }

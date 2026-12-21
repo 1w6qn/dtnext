@@ -94,12 +94,20 @@ impl<'a> Record<'a> {
         self.scalar(name, Kind::Str)?.str()
     }
 
+    pub fn nonempty_str(&self, name: &str) -> Option<&'a str> {
+        self.str(name).filter(|value| !value.is_empty())
+    }
+
     pub fn i64(&self, name: &str) -> Option<i64> {
         let (value, field) = self.field_value(name)?;
         match field.kind {
             Kind::Int(width) => value.i64(&field.ty, width),
             _ => None,
         }
+    }
+
+    pub fn i64_or_zero(&self, name: &str) -> i64 {
+        self.i64(name).unwrap_or_default()
     }
 
     pub fn f32(&self, name: &str) -> Option<f32> {

@@ -1,12 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::{stage_conditions_satisfied, UnlockIndex};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
 use crate::activities::shared::stages::{resolve_stage_at, scan_unlock_chain, stage_not_open_yet};
 use crate::activity_checkin::year5;
-use crate::RuleError;
 
 pub(super) fn on_stage_clear(
     state: &mut PlayerState,
@@ -14,7 +10,7 @@ pub(super) fn on_stage_clear(
     stage_id: &str,
     rank: i64,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     advance_main_stage_progress(state, package, now, stage_id)?;
     scan_unlock_chain(state, package, stage_id, rank, now)
 }
@@ -25,7 +21,7 @@ fn advance_main_stage_progress(
     package: &Package,
     now: i64,
     stage_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !stage_cleared(state, stage_id) {
         return Ok(false);
     }

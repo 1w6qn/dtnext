@@ -3,17 +3,11 @@ mod report;
 
 use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::hash::{Hash, Hasher};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get_i64, ext_read, ext_remove, ext_set_i64, ext_write};
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
-
 use content::{Activity, BadgeGoal, TYPE};
 use report::BattleStats;
 
@@ -55,7 +49,7 @@ fn entry_unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, MAIN_ENTRY)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !entry_unlocked(state) {
         return Ok(());
     }
@@ -72,7 +66,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn initialize(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, id: &str) -> RuleResult {
     let path = ["activity", TYPE, id];
     state.set_if_missing_or_null(&path, || json!({"milestone":{"point":0,"got":[]},"badge":{},"score":{}}))?;
     Ok(())
@@ -87,7 +81,7 @@ pub fn start(
     stage_id: &str,
     squad: &Value,
     assist_friend: Option<&str>,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let activity = content::load(package, activity_id)?;
     if !(activity.schedule.start..=activity.schedule.end).contains(&now) || !entry_unlocked(state) {
         return Err(RuleError::bad_request("视相博物馆关卡未开放"));
@@ -129,7 +123,7 @@ fn validate_squad(
     squad: &Value,
     assist: Option<&str>,
     max_slots: usize,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let slots = squad.get("slots").or_bad_request("视相博物馆编队缺少槽位")?;
     let mut instances = BTreeSet::new();
     let mut operators = BTreeSet::new();
@@ -175,10 +169,8 @@ pub fn finish(
     activity_id: &str,
     data: &str,
     battle_data: &Value,
-) -> Result<Finish, RuleError> {
-    if battle_data
-        .get("isCheat")
-        .and_then(Value::as_str)
+) -> RuleResult<Finish> {
+    if battle_data.field_str("isCheat")
         .is_some_and(|value| !value.is_empty() && value != "0")
     {
         return Err(RuleError::bad_request("视相博物馆战报校验失败"));
@@ -218,9 +210,7 @@ pub fn finish(
     ];
     let saved_score = state.get_i64(&score_path);
     let prev_highest_score = saved_score.unwrap_or(0);
-    let milestone_before = state
-        .get_i64(&["activity", TYPE, activity_id, "milestone", "point"])
-        .unwrap_or(0);
+    let milestone_before = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
     let milestone_add = stage.points_between(prev_highest_score, score).min(
         activity
             .max_points()
@@ -260,18 +250,14 @@ pub fn finish(
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {
     let value = dtnext_rules_core::report::decrypt_battle_data(data, battle.login_time).ok()?;
-    let same_battle = value.get("battleId").and_then(Value::as_str) == Some(&battle.id);
-    let same_stage = value
-        .get("stageId")
-        .and_then(Value::as_str)
+    let same_battle = value.field_str("battleId") == Some(&battle.id);
+    let same_stage = value.field_str("stageId")
         .is_none_or(|id| id == battle.stage_id);
     (same_battle && same_stage).then_some(value)
 }
 
 fn high_score(state: &mut PlayerState, activity: &str, zone: &str, stage: &str) -> i64 {
-    state
-        .get_i64(&["activity", TYPE, activity, "score", zone, stage])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["activity", TYPE, activity, "score", zone, stage])
 }
 
 fn settle_badges(
@@ -279,7 +265,7 @@ fn settle_badges(
     activity_id: &str,
     activity: &Activity,
     stats: &BattleStats,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let total = activity
         .stages
         .iter()
@@ -381,7 +367,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestones: Option<&[String]>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let activity = content::load(package, activity_id)?;
     if !(activity.schedule.start..=activity.schedule.reward_end).contains(&now)
         || !entry_unlocked(state)
@@ -393,9 +379,7 @@ pub fn claim(
         None | Some(Value::Null) => Vec::new(),
         Some(value) => serde_json::from_value::<Vec<String>>(value)?,
     };
-    let points = state
-        .get_i64(&["activity", TYPE, activity_id, "milestone", "point"])
-        .unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", TYPE, activity_id, "milestone", "point"]);
     if let Some(ids) = milestones {
         for id in ids {
             if !activity

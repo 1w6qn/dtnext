@@ -1,16 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, RwLock, Weak};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER,
 };
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use super::data::AutoChessData;
-use crate::{RuleError, RuleOptionExt};
 
 const OWN: i64 = 0;
 const BACK_UP: i64 = 1;
@@ -36,7 +31,7 @@ pub(crate) fn ordinal(value: &Value, prefix: &str) -> Option<i64> {
     })
 }
 
-fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError> {
+fn chess_type(package: &Package, row: &Value) -> RuleResult<&'static str> {
     let kind = row.get("chessType").or_internal("missing chess type")?;
     let name = package.enum_text("enum__Torappu_AutoChessChessType", kind);
     match name {
@@ -47,11 +42,11 @@ fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError>
     }
 }
 
-pub(crate) fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
+pub(crate) fn roster(state: &mut PlayerState) -> RuleResult<Roster> {
     select_roster(state, |_| true)
 }
 
-fn select_roster(state: &mut PlayerState, include: impl Fn(&str) -> bool) -> Result<Roster, RuleError> {
+fn select_roster(state: &mut PlayerState, include: impl Fn(&str) -> bool) -> RuleResult<Roster> {
     let mut owned = BTreeMap::new();
     if !state.contains(&["troop", "chars"]) {
         return Ok(owned);
@@ -86,11 +81,11 @@ pub(crate) fn definition<'a>(package: &'a Package, char_id: &str, template: &str
     }
 }
 
-fn effect(data: &AutoChessData, character: &Value) -> Result<String, RuleError> {
+fn effect(data: &AutoChessData, character: &Value) -> RuleResult<String> {
     cultivate_effect(&data.shared["cultivateEffectList"], character)
 }
 
-pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> Result<String, RuleError> {
+pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> RuleResult<String> {
     let phase = integer(character, "evolvePhase").unwrap_or(0);
     let level = integer(character, "level").unwrap_or(1);
     let rows = rows.as_array().or_internal("missing AutoChess cultivate effects")?;
@@ -172,9 +167,7 @@ fn equip_allowed(package: &Package, slot: &Value, equip_id: &str, owned: &Roster
     };
     let char_id = text(slot, "charId");
     let template = text(slot, "tmplId");
-    let equip_template = equip
-        .str("TmplId")
-        .filter(|id| !id.is_empty())
+    let equip_template = equip.nonempty_str("TmplId")
         .unwrap_or(char_id);
     let target_template = if template.is_empty() {
         char_id
@@ -232,14 +225,10 @@ fn fixed_slot(
     chess_id: &str,
     row: &Value,
     previous: Option<&Value>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let char_id = text(row, "charId");
     let template = text(row, "tmplId");
-    if char_id.is_empty() {
-        return Err(RuleError::internal(
-            "fixed AutoChess chess has no character",
-        ));
-    }
+    RuleError::internal_if(char_id.is_empty(), "fixed AutoChess chess has no character")?;
     let character = owned
         .get(char_id)
         .filter(|character| profile(character, template).is_some());
@@ -360,7 +349,7 @@ pub(super) fn add_strategy_reward_slots(
     season: &Value,
     band_id: &str,
     squad: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let squad = squad.as_object_mut().or_internal("invalid AutoChess squad")?;
     for chess_id in super::effects::fixed_strategy_characters(season, band_id) {
         let chess_id = chess_id?;
@@ -397,7 +386,7 @@ pub fn system_assist_candidate(
     activity: &str,
     version: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let season = data.season(activity, version).or_bad_request("unknown AutoChess season")?;
     let rows = season["charShopChessDatas"].as_object().or_internal("missing AutoChess chess catalog")?;
     let chess_id = text(args, "assistChessId");
@@ -478,7 +467,7 @@ pub fn assist_candidate(
     version: &str,
     uid: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let season = data.season(act_id, version).or_bad_request("卫戍协议序列不可用")?;
     let rows = season["charShopChessDatas"].as_object().or_internal("缺少卫戍协议棋池目录")?;
     let chess_id = text(args, "assistChessId");
@@ -583,7 +572,7 @@ fn context<'a>(
     data: &'a AutoChessData,
     act_id: &str,
     version: &str,
-) -> Result<(&'a Value, Squad), RuleError> {
+) -> RuleResult<(&'a Value, Squad)> {
     let season = data.season(act_id, version).or_bad_request("unknown AutoChess season")?;
     let current = state
         .get(&super::season::state_path(act_id, &["chessSquad"]))
@@ -603,12 +592,10 @@ fn diy_slot(
     request: &Value,
     previous: Option<&Value>,
     reconcile: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let rows = season
-        .get("charShopChessDatas")
-        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
-    let allowed = season
-        .get("diyChessDict").and_then(Value::as_object).or_internal("missing DIY rarity catalogue")?;
+        .field_object("charShopChessDatas").or_internal("missing AutoChess chess catalogue")?;
+    let allowed = season.field_object("diyChessDict").or_internal("missing DIY rarity catalogue")?;
     let rarity = allowed
         .get(chess_id)
         .and_then(|value| {
@@ -622,12 +609,12 @@ fn diy_slot(
         }).or_bad_request("unknown DIY slot")?;
     let row = rows
         .get(chess_id)
-        .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
+        .filter(|row| row.field_bool("isHidden") != Some(true))
         .or_bad_request("unknown DIY chess")?;
     RuleError::reject_if(chess_type(package, row)? != "DIY", "slot is not DIY")?;
     let char_id = text(request, "diyChar");
     let fixed = rows.values().any(|row| {
-        row.get("isHidden").and_then(Value::as_bool) != Some(true) && text(row, "charId") == char_id
+        row.field_bool("isHidden") != Some(true) && text(row, "charId") == char_id
     });
     RuleError::reject_if(char_id.is_empty() || fixed, "invalid DIY character")?;
     let original = match request.get("origChessId") {
@@ -735,24 +722,21 @@ fn refresh(
     squad: &mut Squad,
     owned: &Roster,
     defaults: Option<&Squad>,
-) -> Result<(Vec<String>, Vec<String>), RuleError> {
+) -> RuleResult<(Vec<String>, Vec<String>)> {
     let rows = season
-        .get("charShopChessDatas")
-        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
+        .field_object("charShopChessDatas").or_internal("missing AutoChess chess catalogue")?;
     let mut changed = Vec::new();
     let mut diy_changed = Vec::new();
     let mut keys: Vec<_> = rows.keys().collect();
     keys.sort();
     for chess_id in keys {
         let row = &rows[chess_id];
-        if row.get("isHidden").and_then(Value::as_bool) == Some(true) {
+        if row.field_bool("isHidden") == Some(true) {
             continue;
         }
         if chess_type(package, row)? == "DIY" {
             if let Some(previous) = squad.get(chess_id) {
-                if !previous.is_object() {
-                    return Err(RuleError::internal("invalid DIY squad slot"));
-                }
+                RuleError::internal_if(!previous.is_object(), "invalid DIY squad slot")?;
                 if text(previous, "charId").is_empty() {
                     continue;
                 }
@@ -837,7 +821,7 @@ pub fn sync(
     data: &AutoChessData,
     act_id: &str,
     version: &str,
-) -> Result<(Vec<String>, Vec<String>), RuleError> {
+) -> RuleResult<(Vec<String>, Vec<String>)> {
     sync_inner(state, package, data, act_id, version, None)
 }
 
@@ -847,7 +831,7 @@ pub(super) fn sync_account(
     data: &Arc<AutoChessData>,
     act_id: &str,
     version: &str,
-) -> Result<(Vec<String>, Vec<String>), RuleError> {
+) -> RuleResult<(Vec<String>, Vec<String>)> {
     let defaults = default_squad(package, data, act_id, version);
     sync_inner(state, package, data, act_id, version, defaults.as_ref().map(|d| &d.slots))
 }
@@ -859,9 +843,9 @@ fn sync_inner(
     act_id: &str,
     version: &str,
     defaults: Option<&Squad>,
-) -> Result<(Vec<String>, Vec<String>), RuleError> {
+) -> RuleResult<(Vec<String>, Vec<String>)> {
     let (season, mut squad) = context(state, data, act_id, version)?;
-    let rows = season.get("charShopChessDatas").and_then(Value::as_object);
+    let rows = season.field_object("charShopChessDatas");
     let candidates: HashSet<_> = rows.into_iter().flat_map(|rows| rows.values())
         .chain(squad.values())
         .filter_map(|row| row.get("charId")?.as_str())
@@ -885,7 +869,7 @@ fn deploy(
     chess_id: &str,
     slot: &mut Value,
     request: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let index = integer(request, "skillIndex").or_bad_request("invalid skillIndex")?;
     let equip = match request.get("currentEquip") {
         None | Some(Value::Null) => "",
@@ -912,7 +896,7 @@ fn deploy(
     Ok(())
 }
 
-fn remove_diy_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> Result<(), RuleError> {
+fn remove_diy_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> RuleResult {
     // modified is deep-merged by the client: absent map entries are not deletions.
     state.remove_value_with_delta(&super::season::state_path(activity, &["chessSquad", chess_id]))?;
     Ok(())
@@ -926,21 +910,19 @@ pub fn execute(
     version: &str,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (season, mut squad) = context(state, data, act_id, version)?;
     let owned = roster(state)?;
     refresh(package, data, season, &mut squad, &owned, None)?;
     let rows = season
-        .get("charShopChessDatas")
-        .and_then(Value::as_object).or_internal("missing AutoChess chess catalogue")?;
+        .field_object("charShopChessDatas").or_internal("missing AutoChess chess catalogue")?;
     match action {
         "setChessPoolDeploy" => {
-            let requests = args
-                .get("chessPool").and_then(Value::as_object).or_bad_request("invalid chessPool")?;
+            let requests = args.field_object("chessPool").or_bad_request("invalid chessPool")?;
             for (chess_id, request) in requests {
                 let row = rows
                     .get(chess_id)
-                    .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
+                    .filter(|row| row.field_bool("isHidden") != Some(true))
                     .or_bad_request("unknown chess slot")?;
                 if chess_type(package, row)? == "DIY" && !squad.contains_key(chess_id) {
                     return Err(RuleError::bad_request("unassigned DIY slot"));
@@ -950,11 +932,9 @@ pub fn execute(
             }
         }
         "setChessPoolDiyChar" => {
-            let requests = args
-                .get("diyChessPool").and_then(Value::as_object).or_bad_request("invalid diyChessPool")?;
+            let requests = args.field_object("diyChessPool").or_bad_request("invalid diyChessPool")?;
             let allowed = season
-                .get("diyChessDict")
-                .and_then(Value::as_object).or_internal("missing DIY rarity catalogue")?;
+                .field_object("diyChessDict").or_internal("missing DIY rarity catalogue")?;
             for (chess_id, request) in requests {
                 let slot = diy_slot(
                     package,

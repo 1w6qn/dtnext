@@ -1,7 +1,5 @@
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_data::{List, Package, Record};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 
 pub(super) use dtnext_rules_core::activity::act46side::ACTIVITY_TYPE;
 use dtnext_rules_core::activity::act46side::basic_info;
@@ -36,7 +34,7 @@ pub(super) struct Stage {
     pub resource_ids: Vec<String>,
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let basic = basic_info(package, id)
         .ok_or_else(|| RuleError::bad_request(format!("unknown Act46Side activity: {id}")))?;
     let detail = crate::activities::shared::tables::first_detail(package, "TypeAct46SideData", id)

@@ -1,9 +1,7 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use crate::prelude::*;
 use super::{
     game_day_key, last_refresh_ts, meta_of, saved_value, state_of, target_of, write_node,
-    GroupDef, MissionDef, PeriodRewardDef, RewardBundle, RuleError, MISSION_STATE_ACTIVE,
+    GroupDef, MissionDef, PeriodRewardDef, RewardBundle, MISSION_STATE_ACTIVE,
 };
 use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
 
@@ -201,7 +199,7 @@ pub fn rewards() -> impl Iterator<Item = (i64, PeriodRewardDef)> {
     })
 }
 
-pub fn reset(state: &mut PlayerState, last: i64, now: i64) -> Result<usize, RuleError> {
+pub fn reset(state: &mut PlayerState, last: i64, now: i64) -> RuleResult<usize> {
     let mut changed = usize::from(ext_remove(state, COUNTERS)?);
     if in_period(last) && !in_period(now) {
         for id in group(GROUP).into_iter().flat_map(|group| group.mission_ids) {
@@ -241,7 +239,7 @@ pub fn advance(
     template: &str,
     delta: i64,
     accept: &dyn Fn(&MissionDef) -> bool,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let last = last_refresh_ts(state);
     if delta <= 0 || !in_period(now) || game_day_key(last) != game_day_key(now) {
         return Ok(0);

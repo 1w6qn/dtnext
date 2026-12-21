@@ -1,10 +1,9 @@
 use dtnext_data::record::{key_values, strings};
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
+use dtnext_rules_core::reward::item_type_name;
 use serde::{Deserialize, Serialize};
-
 
 pub(super) const TYPE: &str = "ENEMY_DUEL";
 
@@ -168,7 +167,7 @@ impl<'a> Activity<'a> {
         let stage_windows = self.stage_windows(row)?;
         let stage_id = active_stage(&stage_windows, now.min(self.end))?.to_owned();
         let is_multi_player = row.bool("IsMultiPlayer").unwrap_or(false);
-        let kind = match row.i64("ModeType").unwrap_or(0) {
+        let kind = match row.i64_or_zero("ModeType") {
             0 => ModeKind::Operation,
             1 => ModeKind::Stand,
             _ => return None,
@@ -233,13 +232,11 @@ impl<'a> Activity<'a> {
             max_players,
             min_room_players: constants.i64("MinRoomNum")?,
             max_rounds,
-            entry_seconds: constants
-                .i64("TimeBeforeSelectAfterRoundBegin")
-                .unwrap_or(0),
+            entry_seconds: constants.i64_or_zero("TimeBeforeSelectAfterRoundBegin"),
             select_seconds,
             round_select_seconds: rounds
                 .iter()
-                .map(|(_, r)| r.i64("GuessTime").unwrap_or(0))
+                .map(|(_, r)| r.i64_or_zero("GuessTime"))
                 .collect(),
             select_final_seconds,
             battle_seconds: constants.i64("BattlePhaseTimeMax")?,
@@ -262,7 +259,7 @@ impl<'a> Activity<'a> {
             all_in_multiplier: constants.i64("ModeOperationRewardMultiplierAllin")?,
             bet_scores: rounds
                 .iter()
-                .map(|(_, r)| r.i64("RoundScore").unwrap_or(0))
+                .map(|(_, r)| r.i64_or_zero("RoundScore"))
                 .collect(),
             can_skip: rounds
                 .iter()

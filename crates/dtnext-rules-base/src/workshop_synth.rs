@@ -2,17 +2,13 @@ use std::collections::{HashMap, HashSet};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, ITEMS_CONTAINER, ITEM_TABLE};
 use crate::random::{fnv1a_add, RandomSource};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::construction::ITEM_TYPE_GOLD;
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 use crate::mood::{
     BUILDING_AP_FIX, parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
 use crate::workshop::to_buff_type;
-use crate::{RuleError, RuleOptionExt};
 
 const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
@@ -28,46 +24,20 @@ pub fn workshop_bonus_decode_enabled(state: &mut PlayerState) -> bool {
         || crate::ext::ext_get_i64(state, WORKSHOP_BONUS_DECODED).is_some()
 }
 
-pub fn enable_workshop_bonus_decode(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub fn enable_workshop_bonus_decode(state: &mut PlayerState, now: i64) -> RuleResult {
     crate::ext::ext_set_i64(state, WORKSHOP_BONUS_DECODED, now)?;
     Ok(())
 }
 
-pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, FIXED_WORKSHOP_AP_COST).is_some()
-}
+activation_switch!(FIXED_WORKSHOP_AP_COST, fixed_workshop_ap_cost_enabled, enable_fixed_workshop_ap_cost);
 
-pub fn enable_fixed_workshop_ap_cost(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !fixed_workshop_ap_cost_enabled(state) {
-        crate::ext::ext_set_i64(state, FIXED_WORKSHOP_AP_COST, now)?;
-    }
-    Ok(())
-}
+activation_switch!(FIXED_WORKSHOP_CHARGE, fixed_workshop_charge_enabled, enable_fixed_workshop_charge);
 
-pub fn fixed_workshop_charge_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, FIXED_WORKSHOP_CHARGE).is_some()
-}
-
-pub fn enable_fixed_workshop_charge(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !fixed_workshop_charge_enabled(state) {
-        crate::ext::ext_set_i64(state, FIXED_WORKSHOP_CHARGE, now)?;
-    }
-    Ok(())
-}
-
-pub fn workshop_dorm_threshold_fix_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, WORKSHOP_DORM_THRESHOLD_FIX).is_some()
-}
-
-pub fn enable_workshop_dorm_threshold_fix(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<(), RuleError> {
-    if !workshop_dorm_threshold_fix_enabled(state) {
-        crate::ext::ext_set_i64(state, WORKSHOP_DORM_THRESHOLD_FIX, now)?;
-    }
-    Ok(())
-}
+activation_switch!(
+    WORKSHOP_DORM_THRESHOLD_FIX,
+    workshop_dorm_threshold_fix_enabled,
+    enable_workshop_dorm_threshold_fix,
+);
 
 /// 2.7.91 内容包：晶体元件、晶体电路、晶体电子单元；不是原始心情档位条件。
 pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
@@ -145,8 +115,8 @@ pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopForm
             formula_id: fields.formula_id,
             item_id: fields.item_id,
             count: fields.count,
-            gold_cost: row.i64("GoldCost").unwrap_or(0),
-            ap_cost: row.i64("ApCost").unwrap_or(0),
+            gold_cost: row.i64_or_zero("GoldCost"),
+            ap_cost: row.i64_or_zero("ApCost"),
             buff_type: row.str("BuffType").unwrap_or("W_BUILDING").to_owned(),
             formula_type: row
                 .i64("FormulaType")
@@ -241,8 +211,7 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
         None => return None,
     };
     let threshold = clause_between(description, "心情消耗为")
-        .map(|clause| clause.contains("以上"))
-        .unwrap_or(false);
+        .is_some_and(|clause| clause.contains("以上"));
     if description.contains("全部除以") {
         let amount = first_tag_number_after(description, "全部除以")?;
         return Some(CostRule {
@@ -430,10 +399,7 @@ fn read_workshop_bonus(package: &Package, decode_list: bool) -> HashMap<String, 
     let Some(list) = root.list(WORKSHOP_BONUS_FIELD) else {
         return out;
     };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(char_id) = entry.str("Key") else {
             continue;
         };
@@ -493,7 +459,7 @@ pub fn load_item_catalog(package: &Package) -> ItemCatalog {
         let Some(name) = record.str("Name") else {
             continue;
         };
-        let rarity = record.i64("Rarity").unwrap_or(0);
+        let rarity = record.i64_or_zero("Rarity");
         catalog.by_id.insert(
             item_id.to_string(),
             ItemInfo {
@@ -731,7 +697,7 @@ pub fn workshop_prob_context(
     state: &mut PlayerState,
     names: &CharNameIndex,
     package: Option<&Package>,
-) -> Result<WorkshopProbContext, RuleError> {
+) -> RuleResult<WorkshopProbContext> {
     let mut ctx = WorkshopProbContext {
         dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
         ..WorkshopProbContext::default()
@@ -960,7 +926,7 @@ pub fn plan_workshop_synthesis(
     formula_id: &str,
     times: i64,
     rng: &mut impl RandomSource,
-) -> Result<Option<SynthesisPlan>, RuleError> {
+) -> RuleResult<Option<SynthesisPlan>> {
     if times <= 0 {
         return Ok(None);
     }
@@ -1002,9 +968,7 @@ pub fn plan_workshop_synthesis(
             let level = state
                 .get_i64(&["troop", "chars", &inst_key, "level"])
                 .unwrap_or(1);
-            let phase = state
-                .get_i64(&["troop", "chars", &inst_key, "evolvePhase"])
-                .unwrap_or(0);
+            let phase = state.get_i64_or_zero(&["troop", "chars", &inst_key, "evolvePhase"]);
             let ap = read_building_ap(state, &inst_key).unwrap_or(0.0);
             workshop_char = Some((inst, char_id, level, phase, ap));
             workshop_slot = Some(slot_id);
@@ -1084,9 +1048,7 @@ pub fn plan_workshop_synthesis(
     let bonus_active = if charge_skill_active {
         1
     } else {
-        state
-            .get_i64(&["building", "status", "workshop", "bonusActive"])
-            .unwrap_or(0)
+        state.get_i64_or_zero(&["building", "status", "workshop", "bonusActive"])
     };
     let mut bonus_entries: HashMap<String, (i64, i64)> = HashMap::new();
     if let Some(keys) = state.object_keys(&["building", "status", "workshop", "bonus"]) {
@@ -1174,15 +1136,14 @@ pub fn plan_workshop_synthesis(
     let mut ap_restore = 0i64;
     if let (Some(pace), Some(slot_id)) = (recovery_pace, workshop_slot.as_deref()) {
         let before = state
-            .get_i64(&[
+            .get_i64_or_zero(&[
                 "building",
                 "rooms",
                 WORKSHOP_ROOM,
                 slot_id,
                 "statistic",
                 "noAddition",
-            ])
-            .unwrap_or(0);
+            ]);
         let total = before + no_bonus_crafts;
         let triggers = total / pace;
         let after = total % pace;
@@ -1240,7 +1201,7 @@ pub fn apply_workshop_synthesis(
     package: &Package,
     now: i64,
     plan: &SynthesisPlan,
-) -> Result<SynthesisOutcome, RuleError> {
+) -> RuleResult<SynthesisOutcome> {
     let fee = plan.gold_cost_per.checked_mul(plan.applied).or_bad_request("加工手续费溢出")?;
     let costs = plan.costs.iter().map(|(ty, id, total)| (id.as_str(), *ty == ITEM_TYPE_GOLD, *total));
     crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, fee)]))?;
@@ -1259,11 +1220,11 @@ pub fn apply_workshop_synthesis(
             }
         } else {
             if cost > 0 {
-                let ap = state.get_i64(&path).unwrap_or(0);
+                let ap = state.get_i64_or_zero(&path);
                 state.set_i64(&path, (ap - cost).max(0))?;
             }
             if plan.ap_restore > 0 {
-                let ap = state.get_i64(&path).unwrap_or(0);
+                let ap = state.get_i64_or_zero(&path);
                 state.set_i64(&path, (ap + plan.ap_restore).min(MAX_AP))?;
             }
         }

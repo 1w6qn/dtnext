@@ -1,5 +1,5 @@
 //! 萨卡兹藏品的服务端触发。战斗属性本身由客户端按藏品和 layer 投影。
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = super::super::sarkaz_mechanics::THEME;
@@ -37,10 +37,7 @@ const SMALL_GIFT_CANDIDATES: &[&str] = &[
 ];
 
 fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)> {
-    let mut slots: Vec<_> = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut slots: Vec<_> = current["inventory"]["relic"].object_entries()
         .filter(|(_, relic)| relic["used"].as_bool() != Some(true))
         .filter_map(|(slot, relic)| Some((slot, relic["id"].as_str()?)))
         .collect();
@@ -102,7 +99,7 @@ pub(in crate::rlv2) fn on_gain(
     player: &mut Value,
     id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(slot) = newest_slot(current, id) else {
         return Ok(Vec::new());
     };
@@ -127,7 +124,7 @@ pub(in crate::rlv2) fn on_gain(
                 Some("rogue_4_hpmax") => ("max", 0),
                 _ => continue,
             };
-            let value = player["property"]["hp"][key].as_i64().unwrap_or(0);
+            let value = player["property"]["hp"][key].i64_or_zero();
             let transfer = value.saturating_sub(leave).max(0);
             add_property_i64(player, "shield", transfer);
             player["property"]["hp"][key] = json!(value.saturating_sub(transfer).max(1));
@@ -167,7 +164,7 @@ pub(in crate::rlv2) fn project_layers(
     current: &mut Value,
     player: &Value,
 ) {
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0);
+    let zone = player["cursor"]["zone"].i64_or_zero();
     let hidden = current["map"]["zones"][zone.to_string()]["id"]
         .as_str()
         .is_some_and(|id| id.starts_with("zone_portal_"));
@@ -209,7 +206,7 @@ fn grant_configured(
     count: i64,
     now: i64,
     rng: &mut SeededRng,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let items = match id {
         "pool_sacrifice_n" | "pool_sacrifice_r" => {
             let rarity = if id.ends_with("_r") { 3 } else { 2 };
@@ -268,7 +265,7 @@ fn grant_effects(
     buffs: impl Iterator<Item = RelicBuff>,
     now: i64,
     rng: &mut SeededRng,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for (id, count) in buffs.filter_map(|buff| configured(&buff)) {
         grant_configured(state, pkg, detail, current, player, &id, count, now, rng)?;
     }
@@ -284,7 +281,7 @@ pub(in crate::rlv2) fn node_rewards(
     node_type: i64,
     now: i64,
     event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut rng = SeededRng::new(seed(now, THEME, &format!("node|{event}")));
     let node = pkg
         .enum_name("enum__Torappu_RoguelikeEventType", node_type)
@@ -321,7 +318,7 @@ pub(in crate::rlv2) fn floor_rewards(
     player: &mut Value,
     floor: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = format!("zone_{floor}");
     let mut rng = SeededRng::new(seed(now, THEME, &format!("floor|{floor}")));
     let (returns, ordinary): (Vec<_>, Vec<_>) = effects(pkg, current, "zone_into_reward")
@@ -368,9 +365,9 @@ pub(in crate::rlv2) fn hidden_rewards(
     current: &mut Value,
     player: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     project_layers(pkg, detail, current, player);
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0);
+    let zone = player["cursor"]["zone"].i64_or_zero();
     let mut rng = SeededRng::new(seed(now, THEME, &format!("hidden|{zone}")));
     let buffs = effects(pkg, current, "secret_into_reward")
         .into_iter()
@@ -379,9 +376,7 @@ pub(in crate::rlv2) fn hidden_rewards(
 }
 
 fn resource_bonuses(pkg: &Package, current: &Value, id: &str) -> Vec<i64> {
-    let zone = current["player"]["cursor"]["zone"]
-        .as_i64()
-        .unwrap_or_default();
+    let zone = current["player"]["cursor"]["zone"].i64_or_zero();
     let hidden = current["map"]["zones"][zone.to_string()]["type"].as_str() == Some("SP")
         || (zone > 8
             && current["map"]["zones"][zone.to_string()]["id"]
@@ -427,7 +422,7 @@ pub struct BattleFacts {
 fn life_point_reduce(pkg: &Package, enemy: &str) -> Option<i64> {
     let levels = pkg.record_list("enemy_database", "Enemies", enemy)?;
     let loss = levels.table(0)?.table("EnemyData")?.table("LifePointReduce")?;
-    (loss.bool("MDefined") == Some(true)).then(|| loss.i64("MValue").unwrap_or(0).max(0))
+    (loss.bool("MDefined") == Some(true)).then(|| loss.i64_or_zero("MValue").max(0))
 }
 
 pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFacts {
@@ -455,12 +450,12 @@ pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> BattleFact
         ..Default::default()
     };
     let needs_damage = !stats["leftHp"].as_i64().is_some_and(|left| left >= 0);
-    for row in stats["enemyStats"].as_array().into_iter().flatten() {
+    for row in stats["enemyStats"].array_items() {
         let key = &row["Key"];
         if key["counterType"].as_i64() != Some(2) && key["counterType"] != "REACH_EXIT" {
             continue;
         }
-        let count = row["Value"].as_i64().unwrap_or(0).max(0);
+        let count = row["Value"].i64_or_zero().max(0);
         if needs_damage {
             let loss = key["enemyId"].as_str()
                 .and_then(|id| life_point_reduce(pkg, id))
@@ -558,8 +553,8 @@ fn consume_inspiration(current: &mut Value) -> bool {
         })
         .min_by_key(|(slot, fragment)| {
             (
-                fragment["value"].as_i64().unwrap_or_default(),
-                std::cmp::Reverse(fragment["weight"].as_i64().unwrap_or_default()),
+                fragment["value"].i64_or_zero(),
+                std::cmp::Reverse(fragment["weight"].i64_or_zero()),
                 slot.to_string(),
             )
         })
@@ -585,7 +580,7 @@ pub(in crate::rlv2) fn battle_finished(
     old_level: i64,
     new_level: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
     }
@@ -629,7 +624,7 @@ pub(in crate::rlv2) fn battle_finished(
     }
     let box_gold = chest_gold(pkg, current, outcome);
     if box_gold < 0 {
-        let held = player["property"]["gold"].as_i64().unwrap_or(0);
+        let held = player["property"]["gold"].i64_or_zero();
         add_property_i64(player, "gold", box_gold.max(held.saturating_neg()));
     }
     if perfect {
@@ -684,7 +679,7 @@ pub(in crate::rlv2) fn battle_drops(
         .iter_mut()
         .flat_map(|group| group["items"].as_array_mut().into_iter().flatten())
     {
-        if item["id"].as_str() == Some(GOLD) && item["exDrop"].as_i64().unwrap_or(0) == 0 {
+        if item["id"].as_str() == Some(GOLD) && item["exDrop"].i64_or_zero() == 0 {
             item["count"] =
                 json!((item["count"].as_i64().unwrap_or(0) as f64 * multiplier).floor() as i64);
         }
@@ -810,7 +805,7 @@ pub(in crate::rlv2) fn trade_rewards(
     player: &mut Value,
     purchase: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let trigger = if purchase {
         "gift_on_buy"
     } else {

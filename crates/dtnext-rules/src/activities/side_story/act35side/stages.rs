@@ -88,8 +88,7 @@ fn linked_archive<'a>(
     let archived_zone = package.record(RETRO_TABLE, RETRO_STAGE_LIST, stage)?.str("ZoneId")?;
     let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
     let mappings = root.list("ZoneToRetro")?;
-    let id = (0..mappings.len())
-        .filter_map(|i| mappings.table(i))
+    let id = mappings.records()
         .find(|entry| entry.str("Key") == Some(archived_zone))?
         .str("Value")?;
     let record = package.record(RETRO_TABLE, RETRO_ACT_LIST, id)?;

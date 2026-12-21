@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::char_object;
 use super::*;
 use crate::ext::{ext_get, ext_set};
@@ -48,7 +48,7 @@ struct Tier {
 }
 
 impl PermanentCatalog {
-    pub(super) fn load(document: &Document) -> Result<Self, RuleError> {
+    pub(super) fn load(document: &Document) -> RuleResult<Self> {
         let catalog: Self = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
         if catalog.sources.is_empty()
             || !catalog.sources.iter().all(|source| valid_text(source))
@@ -325,7 +325,7 @@ impl Progress {
         let inst = state
             .get_i64(&["dexNav", "character", char_id, "charInstId"])
             .and_then(|id| char_object(state, id))
-            .filter(|data| data.get("charId").and_then(Value::as_str) == Some(char_id));
+            .filter(|data| data.field_str("charId") == Some(char_id));
         let inst = inst.or_else(|| {
             state
                 .object_keys(&["troop", "chars"])
@@ -333,13 +333,11 @@ impl Progress {
                 .flatten()
                 .find_map(|key| {
                     let inst = key.parse().ok().and_then(|id| char_object(state, id))?;
-                    (inst.get("charId").and_then(Value::as_str) == Some(char_id)).then_some(inst)
+                    (inst.field_str("charId") == Some(char_id)).then_some(inst)
                 })
         });
         if let Some(inst) = inst {
-            let potential = inst
-                .get("potentialRank")
-                .and_then(Value::as_i64)
+            let potential = inst.field_i64("potentialRank")
                 .unwrap_or(0);
             let tokens = state.inventory_count(&self.tiers[1].item.id);
             order = order.max(2 + potential.saturating_add(tokens).clamp(0, LAST_ORDER - 1));
@@ -349,7 +347,7 @@ impl Progress {
 }
 
 fn recorded_order(progress: &Value) -> i64 {
-    if progress["count"].as_i64().unwrap_or(0) > 0 {
+    if progress["count"].i64_or_zero() > 0 {
         return LAST_ORDER + 1;
     }
     progress["order"]
@@ -362,11 +360,7 @@ fn order_projection(order: i64) -> Value {
     json!({"order": order.min(LAST_ORDER), "count": i64::from(order > LAST_ORDER)})
 }
 
-pub fn refresh_v2_progress(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_v2_progress(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> RuleResult {
     let catalog = &tables.shop.v2_permanent;
     if !catalog.progress_open(tables, now) {
         return Ok(());
@@ -408,7 +402,7 @@ pub fn buy_v2(
     good_id: &str,
     count: i64,
     perm: Option<i64>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut next = state.fork();
     refresh_v2_progress(&mut next, tables, now)?;
     let catalog = &tables.shop.v2_permanent;
@@ -440,7 +434,7 @@ fn buy_progress(
     package: &Package,
     now: i64,
     group: &Progress,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut shop = read_shop(state, true)?;
     let order = group.current_order(state, &shop);
     let tier = group
@@ -453,9 +447,7 @@ fn buy_progress(
         check_capacity(state, &reward, false)?;
     }
     let granted = grant_rewards_with_chars(state, package, now, &[reward])?;
-    if granted.reward_items.len() != 1 {
-        return Err(RuleError::internal("危机合约V2阶梯商品未完整发放"));
-    }
+    RuleError::internal_if(granted.reward_items.len() != 1, "危机合约V2阶梯商品未完整发放")?;
     shop["coin"] = json!(coins);
     let projection = order_projection(order + 1);
     shop["progressInfo"][&group.progress_id] = projection.clone();

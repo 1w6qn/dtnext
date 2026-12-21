@@ -1,5 +1,5 @@
 use crate::building_timeline::ActivationFlag;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 
 pub(crate) use dtnext_rules_core::tables::BUILDING_TABLE;
 const CHARS_CONTAINER: &str = "Chars";
@@ -116,8 +116,8 @@ pub fn active_buffs_with_slot_selection(
             let buff_id = item.str("BuffId")?;
             let (cond_level, cond_phase) = item.table("Cond").map_or((0, 0), |condition| {
                 (
-                    condition.i64("Level").unwrap_or(0),
-                    condition.i64("Phase").unwrap_or(0),
+                    condition.i64_or_zero("Level"),
+                    condition.i64_or_zero("Phase"),
                 )
             });
             Some((buff_id, (cond_phase, cond_level)))

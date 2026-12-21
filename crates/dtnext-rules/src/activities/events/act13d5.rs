@@ -1,20 +1,15 @@
 //! 玛莉娅·临光的两期活动，共用关卡进度，各自保存新闻与证券。
 
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::RuleError;
 
 pub(crate) use dtnext_rules_core::activity::act13d5::{ORIGINAL, RERUN, edition_at};
 use dtnext_rules_core::activity::act13d5::{ORIGINAL_SHOP, RERUN_SHOP, RERUN_TOKEN, TOKEN};
@@ -38,8 +33,8 @@ fn favor_chars(detail: Record<'_>, now: i64) -> Vec<&str> {
     {
         return dictionary(detail, "FavorUpList")
             .filter(|(_, entry)| {
-                let start = entry.i64("DisplayStartTime").unwrap_or(0);
-                let end = entry.i64("DisplayEndTime").unwrap_or(0);
+                let start = entry.i64_or_zero("DisplayStartTime");
+                let end = entry.i64_or_zero("DisplayEndTime");
                 now >= start && (end <= 0 || now <= end)
             })
             .map(|(key, entry)| entry.str("CharId").unwrap_or(key))
@@ -60,7 +55,7 @@ fn refresh_state(
     now: i64,
     id: &str,
     detail: Record<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let coin_path = ["activity", TYPE, id, "coin"];
     let shop_id = package
         .record(TABLE, "BasicInfo", id)
@@ -87,7 +82,7 @@ fn refresh_state(
     refresh_news(state, id, detail)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(id) = edition_at(package, now, true) else {
         return Ok(());
     };
@@ -106,7 +101,7 @@ pub(crate) fn on_stage_clear(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage == MAIN_ENTRY {
         return refresh(state, package, now);
     }
@@ -190,10 +185,7 @@ fn is_securities(id: &str) -> bool {
     matches!(id, TOKEN | RERUN_TOKEN)
 }
 
-pub(crate) fn grant_securities(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_securities(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (id, shop) = match reward.id.as_str() {
         TOKEN => (ORIGINAL, ORIGINAL_SHOP),
         RERUN_TOKEN => (RERUN, RERUN_SHOP),

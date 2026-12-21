@@ -1,9 +1,5 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::RuleError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeBgmReject {
@@ -37,7 +33,7 @@ pub fn change_bgm(
     package: Option<&Package>,
     now: i64,
     music_id: &str,
-) -> Result<ChangeBgmOutcome, RuleError> {
+) -> RuleResult<ChangeBgmOutcome> {
     let Some(row) = package.and_then(|pkg| music_record(pkg, music_id)) else {
         return Ok(ChangeBgmOutcome {
             changed: false,
@@ -46,7 +42,7 @@ pub fn change_bgm(
     };
     let already_unlocked = state
         .get(&["building", "music", "state", music_id])
-        .and_then(|entry| entry.get("unlock").and_then(Value::as_bool))
+        .and_then(|entry| entry.field_bool("unlock"))
         == Some(true);
     if !already_unlocked
         && crate::base::building_push::music_unlock_eligible(state, &row, now) != Some(true)
@@ -102,7 +98,7 @@ pub fn set_building_assist(
     package: Option<&Package>,
     slot_type: i64,
     char_inst_id: i64,
-) -> Result<SetAssistOutcome, RuleError> {
+) -> RuleResult<SetAssistOutcome> {
     set_building_assist_inner(state, package, slot_type, char_inst_id, None)
 }
 
@@ -113,7 +109,7 @@ pub fn set_building_assist_at(
     now: i64,
     slot_type: i64,
     char_inst_id: i64,
-) -> Result<SetAssistOutcome, RuleError> {
+) -> RuleResult<SetAssistOutcome> {
     set_building_assist_inner(state, package, slot_type, char_inst_id, Some((constants, now)))
 }
 
@@ -143,7 +139,7 @@ fn building_assist_slots(state: &mut PlayerState) -> Option<([i64; 5], bool)> {
     Some((slots, false))
 }
 
-pub fn initialize_building_assist_slots(state: &mut PlayerState) -> Result<bool, RuleError> {
+pub fn initialize_building_assist_slots(state: &mut PlayerState) -> RuleResult<bool> {
     if !matches!(building_assist_slots(state), Some((_, true))) {
         return Ok(false);
     }
@@ -178,7 +174,7 @@ fn set_building_assist_inner(
     slot_type: i64,
     char_inst_id: i64,
     timing: Option<(&crate::BuildingConstants, i64)>,
-) -> Result<SetAssistOutcome, RuleError> {
+) -> RuleResult<SetAssistOutcome> {
     if char_inst_id != -1 && (char_inst_id <= 0 || !char_inst_exists(state, char_inst_id)) {
         return Ok(SetAssistOutcome {
             changed: false,

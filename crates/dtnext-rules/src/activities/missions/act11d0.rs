@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act11d0::{active_id, edition_at};
 
@@ -38,11 +39,7 @@ pub(crate) fn unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, "main_01-10")
 }
 
-pub fn refresh_wolumonde(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_wolumonde(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(id) = edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -79,10 +76,7 @@ fn stat_count(value: &Value) -> Option<i64> {
 }
 
 fn giant_kills(entries: &Value, enemies: &str) -> i64 {
-    entries
-        .as_array()
-        .into_iter()
-        .flatten()
+    entries.array_items()
         .filter_map(|entry| {
             let key = entry.get("Key")?;
             let id = key.get("enemyId")?.as_str()?;
@@ -154,7 +148,7 @@ pub(crate) fn record_wolumonde_battle(
     pkg: &Package,
     started_at: i64,
     battle: &WolumondeBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(id) = active_id(pkg, started_at) else {
         return Ok(());
     };

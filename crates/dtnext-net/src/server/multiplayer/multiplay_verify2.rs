@@ -8,19 +8,11 @@ use crate::bindings::PlayerResponse;
 use crate::server::PostContext;
 use crate::multiplay_v3::BattleStart;
 
-crate::bindings::player_commands! {
-    get_info(request: request::Act2VMultiQueryGetInfoRequest) => MultiplayVerify2 {
-        action: Action::GetInfo,
-        args: json!({"activityId": request.activity_id}),
-    };
-    set_squads(request: request::Act2VMultiSetSquadsRequest) => MultiplayVerify2 {
-        action: Action::SetSquads,
-        args: json!({
-            "activityId": request.activity_id,
-            "preferSlots": request.prefer_slots,
-            "backupSlots": request.backup_slots,
-        }),
-    };
+crate::bindings::json_commands! {
+    operation MultiplayVerify2;
+    get_info(Act2VMultiQueryGetInfoRequest) => Action::GetInfo, { "activityId": activity_id };
+    set_squads(Act2VMultiSetSquadsRequest) => Action::SetSquads,
+        { "activityId": activity_id, "preferSlots": prefer_slots, "backupSlots": backup_slots };
 }
 
 pub(crate) async fn create_team(

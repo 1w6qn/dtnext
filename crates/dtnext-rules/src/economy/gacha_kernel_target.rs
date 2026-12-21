@@ -1,15 +1,11 @@
 //! V080 captured standard and Core transfers: two one-time character guarantees,
 //! separate from the shared six-star rarity counter.
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{
     avail_chars, char_rarity, fresh_origin_v3, per_char_entry, string_list, GachaTables, PoolInfo,
     Rng, SIX_STAR,
 };
-use crate::RuleError;
 
 const PRIVATE: &str = "kernelTargetV1";
 
@@ -37,7 +33,7 @@ pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -
         .as_array()?
         .iter()
         .filter(|item| item["gachaObject"] == "TEXT")
-        .filter_map(|item| item.get("param").and_then(Value::as_str))
+        .filter_map(|item| item.field_str("param"))
         .map(strip_markup)
         .collect::<Vec<_>>()
         .join("\n");
@@ -122,7 +118,7 @@ pub(super) fn before<'a>(
     tables: &'a GachaTables,
     pool: &PoolInfo,
     count: i64,
-) -> Result<Option<Draw<'a>>, RuleError> {
+) -> RuleResult<Option<Draw<'a>>> {
     let Some(rule) = tables.kernel_target_rules.get(&pool.pool_id) else {
         return Ok(None);
     };
@@ -188,7 +184,7 @@ impl Draw<'_> {
         ordinal: i64,
         rank: i64,
         char_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if rank == SIX_STAR {
             match self.hint() {
                 Hint::Either => {
@@ -198,9 +194,7 @@ impl Draw<'_> {
                     self.ledger.first = Some(char_id.to_string());
                 }
                 Hint::Other(id) => {
-                    if id != char_id {
-                        return Err(RuleError::internal("第二次双UP选调结果不是剩余目标"));
-                    }
+                    RuleError::internal_if(id != char_id, "第二次双UP选调结果不是剩余目标")?;
                     self.ledger.second_used = true;
                 }
                 Hint::None => {}

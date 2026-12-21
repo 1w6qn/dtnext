@@ -1,17 +1,12 @@
 use std::collections::HashSet;
-
 use dtnext_data::record::strings;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_object, template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE,
     GAME_DATA_CLASS, GAME_DATA_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::squad::{slot_skill_index, slot_string};
 use dtnext_rules_core::tables::{MEDAL_CONTAINER, UNIEQUIP_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
-use crate::{RuleError, RuleOptionExt};
 
 pub use dtnext_rules_core::tables::{MEDAL_TABLE, MEDAL_CLASS as MEDAL_ROOT_CLASS};
 
@@ -33,7 +28,7 @@ fn assist_limits(package: Option<&Package>) -> Option<(&Package, Vec<i64>)> {
     Some((package, limits))
 }
 
-fn stored_assists(state: &mut PlayerState) -> Result<Option<Vec<Value>>, RuleError> {
+fn stored_assists(state: &mut PlayerState) -> RuleResult<Option<Vec<Value>>> {
     match state.get(ASSIST_LIST) {
         None => Ok(None),
         Some(Value::Array(entries)) if entries.iter().all(|entry| {
@@ -46,7 +41,7 @@ fn stored_assists(state: &mut PlayerState) -> Result<Option<Vec<Value>>, RuleErr
 pub fn initialize_friend_assist_slots(
     state: &mut PlayerState,
     package: Option<&Package>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some((_, limits)) = assist_limits(package) else { return Ok(false) };
     let width = crate::meeting_board::completed_friend_assist_slots(state).min(limits.len());
     if width == 0 {
@@ -66,7 +61,7 @@ pub fn set_assist_char_list(
     state: &mut PlayerState,
     package: Option<&Package>,
     assist_char_list: &[Value],
-) -> Result<AssistOutcome, RuleError> {
+) -> RuleResult<AssistOutcome> {
     let prior = stored_assists(state)?;
     let Some((package, rarity_limit)) = assist_limits(package) else {
         if prior.as_deref() == Some(assist_char_list) {
@@ -88,17 +83,11 @@ pub fn set_assist_char_list(
             continue;
         }
         RuleError::reject_if(slot >= unlocked, "会客室尚未解锁该助战栏位")?;
-        let Some(object) = entry.as_object() else {
-            return Err(RuleError::bad_request("助战干员条目必须是对象"));
-        };
-        let Some(inst_id) = object.get("charInstId").and_then(Value::as_i64) else {
-            return Err(RuleError::bad_request("助战干员缺少 charInstId"));
-        };
+        let object = entry.as_object().or_bad_request("助战干员条目必须是对象")?;
+        let inst_id = object.field_i64("charInstId").or_bad_request("助战干员缺少 charInstId")?;
         let char = char_object(state, inst_id)
             .ok_or_else(|| RuleError::bad_request(format!("未知干员实例: {inst_id}")))?;
-        let char_id = char
-            .get("charId")
-            .and_then(Value::as_str)
+        let char_id = char.field_str("charId")
             .ok_or_else(|| RuleError::internal(format!("助战干员实例缺少 charId: {inst_id}")))?;
         if !seen.insert(inst_id) {
             return Err(RuleError::bad_request(format!("助战干员重复: {inst_id}")));
@@ -141,9 +130,9 @@ fn validate_assist_selection(
     selection: &Map<String, Value>,
     char: &Map<String, Value>,
     char_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let current_template = slot_string(selection, "currentTmpl")?;
-    let saved_templates = char.get("tmpl").and_then(Value::as_object);
+    let saved_templates = char.field_object("tmpl");
     let requested_templates = match selection.get("tmpl") {
         None | Some(Value::Null) => None,
         Some(Value::Object(templates)) => Some(templates),
@@ -195,15 +184,13 @@ fn validate_assist_options(
     profile: &Map<String, Value>,
     char_id: &str,
     template: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let skill_index = slot_skill_index(options)?;
     RuleError::reject_if(skill_index < -1, "助战技能下标无效")?;
     if skill_index >= 0 {
-        let skill = profile
-            .get("skills")
-            .and_then(Value::as_array)
+        let skill = profile.field_array("skills")
             .and_then(|skills| skills.get(skill_index as usize));
-        if !skill.is_some_and(|skill| skill.get("unlock").and_then(Value::as_i64) == Some(1)) {
+        if !skill.is_some_and(|skill| skill.field_i64("unlock") == Some(1)) {
             return Err(RuleError::bad_request("助战技能不存在或尚未解锁"));
         }
         let definition = if template == char_id {
@@ -223,18 +210,18 @@ fn validate_assist_options(
             condition.and_then(|condition| condition.i64("Level")).unwrap_or(1),
         );
         let current = (
-            char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0),
-            char.get("level").and_then(Value::as_i64).unwrap_or(1),
+            char.field_i64("evolvePhase").unwrap_or(0),
+            char.field_i64("level").unwrap_or(1),
         );
         RuleError::reject_if(current < required, "助战技能尚未满足解锁条件")?;
     }
     if let Some(equip_id) = slot_string(options, "currentEquip")? {
         let equip = profile.get("equip").and_then(|equips| equips.get(equip_id));
-        if !equip.is_some_and(|equip| equip.get("locked").and_then(Value::as_i64) == Some(0)) {
+        if !equip.is_some_and(|equip| equip.field_i64("locked") == Some(0)) {
             return Err(RuleError::bad_request("助战模组未拥有或尚未解锁"));
         }
         let equip = package.record(UNIEQUIP_TABLE, "EquipDict", equip_id).or_bad_request("助战模组不存在")?;
-        let equip_template = equip.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id);
+        let equip_template = equip.nonempty_str("TmplId").unwrap_or(char_id);
         if equip.str("CharId") != Some(char_id) || equip_template != template {
             return Err(RuleError::bad_request("助战模组不属于所选干员职业"));
         }
@@ -253,7 +240,7 @@ pub fn set_card_show_medal(
     board_type: &str,
     custom_index: &str,
     template_group: &str,
-) -> Result<MedalOutcome, RuleError> {
+) -> RuleResult<MedalOutcome> {
     let (board, medal_ids) = resolve_medal_board(state, package, board_type, custom_index, template_group)?;
     state.set_value(&["social", "medalBoard"], board)?;
     Ok(MedalOutcome { medal_ids })
@@ -270,7 +257,7 @@ pub fn set_card_show_medals(
     state: &mut PlayerState,
     package: Option<&Package>,
     choices: &[MedalBoardChoice],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut list = Vec::with_capacity(choices.len());
     let mut first = json!({ "type":"EMPTY", "custom":null, "template":"", "templateMedalList":[] });
     for (i, entry) in choices.iter().enumerate() {
@@ -291,7 +278,7 @@ pub fn set_card_show_medals(
 
 /// 旧存档只有单套投影时，初始化新列表而不覆盖显式的空列表。
 pub(crate) fn legacy_medal_board_list(social: &Map<String, Value>) -> Vec<Value> {
-    let Some(board) = social.get("medalBoard").and_then(Value::as_object) else { return Vec::new() };
+    let Some(board) = social.field_object("medalBoard") else { return Vec::new() };
     let custom = board.get("customIndex").or_else(|| board.get("custom"))
         .and_then(Value::as_str).unwrap_or_default();
     let group = board.get("templateGroupId").or_else(|| board.get("template"))
@@ -332,7 +319,7 @@ fn resolve_medal_board(
     board_type: &str,
     custom_index: &str,
     template_group: &str,
-) -> Result<(Value, Vec<String>), RuleError> {
+) -> RuleResult<(Value, Vec<String>)> {
     let (custom, template, medal_ids) = match board_type {
         "EMPTY" => (None, "", Vec::new()),
         "CUSTOM" => {
@@ -354,7 +341,7 @@ fn resolve_medal_board(
     Ok((board, medal_ids))
 }
 
-fn validate_custom_medals(state: &mut PlayerState, custom_index: &str) -> Result<(), RuleError> {
+fn validate_custom_medals(state: &mut PlayerState, custom_index: &str) -> RuleResult {
     let layout = state
         .get(&["medal", "custom", "customs", custom_index]).or_bad_request("名片自定义勋章布局不存在")?;
     let entries = layout["layout"].as_array().or_bad_request("名片自定义勋章布局无效")?;
@@ -393,7 +380,7 @@ pub struct SocialPointOutcome {
 pub fn receive_social_point(
     state: &mut PlayerState,
     package: Option<&Package>,
-) -> Result<SocialPointOutcome, RuleError> {
+) -> RuleResult<SocialPointOutcome> {
     let Some(Value::Object(mut reward)) = state.get(&["social", "yesterdayReward"]) else {
         return Ok(SocialPointOutcome::default());
     };

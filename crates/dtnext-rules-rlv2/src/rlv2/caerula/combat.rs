@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
 
@@ -99,11 +99,11 @@ pub(in crate::rlv2) fn cross_floor(
     current: &Value,
     player: &mut Value,
     zone: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let earned = crate::ext::ext_get_i64(state, EARNED_GOLD).unwrap_or(0);
     if variation(current, zone, 3) {
         let baseline = crate::ext::ext_get_i64(state, FLOOR_GOLD).unwrap_or(0);
-        let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+        let gold = player["property"]["gold"].i64_or_zero();
         add_property_i64(player, "gold", -earned.saturating_sub(baseline).min(gold));
     }
     crate::ext::ext_set_i64(state, FLOOR_GOLD, earned)?;
@@ -118,7 +118,7 @@ pub(in crate::rlv2) fn enter_nonbattle(
     zone: i64,
     kind: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if variation(current, zone, 3) {
         add_property_i64(&mut current["player"], "gold", 3);
         run_counter_add(state, &["goldEarned"], 3);
@@ -165,7 +165,7 @@ pub(in crate::rlv2) fn start_values(
     now: i64,
     seq: i64,
 ) -> (Value, Value) {
-    if variation(current, zone, 4) && player["property"]["hp"]["current"].as_i64().unwrap_or(0) > 1
+    if variation(current, zone, 4) && player["property"]["hp"]["current"].i64_or_zero() > 1
     {
         add_hp(player, "current", -1);
     }
@@ -173,7 +173,7 @@ pub(in crate::rlv2) fn start_values(
     let face = super::super::dice::dice_face_count(
         pkg,
         THEME,
-        current["module"]["dice"]["id"].as_str().unwrap_or_default(),
+        current["module"]["dice"]["id"].str_or_empty(),
     );
     let count = super::super::caerula_difficulty::battle_dice_limit(pkg, current);
     let rolls = (0..count)
@@ -201,15 +201,13 @@ pub(in crate::rlv2) fn finish(
     zone: i64,
     outcome: &BattleOutcome,
     may_protect: bool,
-) -> Result<PostBattle, RuleError> {
+) -> RuleResult<PostBattle> {
     if outcome.interrupt || outcome.give_up {
         return Ok(PostBattle::default());
     }
-    let hp = player["property"]["hp"]["current"]
-        .as_i64()
-        .unwrap_or(0)
+    let hp = player["property"]["hp"]["current"].i64_or_zero()
         .max(0);
-    let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
+    let shield = player["property"]["shield"].i64_or_zero().max(0);
     let hp_max = player["property"]["hp"]["max"].as_i64().unwrap_or(hp);
     let raw_loss = outcome
         .blackstream_hp_left
@@ -289,7 +287,7 @@ pub(in crate::rlv2) fn finish(
     };
     add_hp(player, "current", final_hp - combat_hp);
     if hope != 0 {
-        let before = player["property"]["population"]["max"].as_i64().unwrap_or(0);
+        let before = player["property"]["population"]["max"].i64_or_zero();
         player["property"]["population"]["max"] = json!(before.saturating_add(hope));
         run_counter_add(state, &["hopeGained"], hope);
     }
@@ -298,7 +296,7 @@ pub(in crate::rlv2) fn finish(
         run_counter_add(state, &["goldEarned"], gold);
     }
     if dice != 0 {
-        let count = current["module"]["dice"]["count"].as_i64().unwrap_or(0);
+        let count = current["module"]["dice"]["count"].i64_or_zero();
         current["module"]["dice"]["count"] = json!(count.saturating_add(dice));
     }
     state.set_value(&["rlv2", "current", "module"], &current["module"])?;
@@ -340,7 +338,7 @@ pub(in crate::rlv2) fn update_battle_layers(
     current: &mut Value,
     outcome: Option<&BattleOutcome>,
 ) -> bool {
-    let gold = current["player"]["property"]["gold"].as_i64().unwrap_or(0);
+    let gold = current["player"]["property"]["gold"].i64_or_zero();
     let Some(relics) = current["inventory"]["relic"].as_object_mut() else {
         return false;
     };
@@ -448,7 +446,7 @@ pub(in crate::rlv2) fn finish_treasure_roll(
     event: &str,
     result: &Value,
     pending: &mut [Value],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["rlv2", "run", "treasure", event];
     let Some(relic) = crate::ext::ext_get(state, &path) else {
         return Ok(());
@@ -459,7 +457,7 @@ pub(in crate::rlv2) fn finish_treasure_roll(
         .and_then(|event| event.pointer_mut("/content/battleReward/rewards"))
         .and_then(Value::as_array_mut).or_bad_request("漂流秘匣的战斗奖励已关闭")?;
     let (id, count) = match relic.as_str().filter(|id| !id.is_empty()) {
-        Some(id) if result["diceRoll"].as_i64().unwrap_or(0) >= 5 => (id, 1),
+        Some(id) if result["diceRoll"].i64_or_zero() >= 5 => (id, 1),
         _ => ("rogue_2_gold", 2),
     };
     let index = rewards
@@ -514,8 +512,8 @@ pub(in crate::rlv2) fn rewards(
     zone: i64,
     now: i64,
     outcome: &BattleOutcome,
-) -> Result<Vec<Value>, RuleError> {
-    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+) -> RuleResult<Vec<Value>> {
+    let battle_id = snapshot["battleId"].str_or_empty();
     let mut rng = SeededRng::new(seed(now, THEME, battle_id));
     let gold = if node & 4 != 0 {
         5 + rng_below(&mut rng, 2) as i64
@@ -602,7 +600,7 @@ pub(in crate::rlv2) fn rewards(
     if variation(current, zone, 7) {
         reward(&mut rewards, "rogue_2_hpmax", 1);
     }
-    let grade = current["game"]["equivalentGrade"].as_i64().unwrap_or(0);
+    let grade = current["game"]["equivalentGrade"].i64_or_zero();
     if let Some(genes) = current["troop"]["chars"]
         .as_object()
         .filter(|_| grade >= 16)
@@ -652,10 +650,7 @@ pub(in crate::rlv2) fn purify(operator: &mut Value) -> bool {
 }
 
 pub(in crate::rlv2) fn purify_candidates(current: &Value) -> Vec<Value> {
-    current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    current["troop"]["chars"].object_entries()
         .filter(|(_, operator)| mutation(&operator["charBuff"]).is_some())
         .enumerate()
         .map(|(i, (inst, operator))| {
@@ -698,7 +693,7 @@ pub(in crate::rlv2) fn evolve(current: &mut Value, together: bool, now: i64) {
 }
 
 pub(in crate::rlv2) fn upgrade_dice(pkg: &Package, current: &mut Value) {
-    let id = current["module"]["dice"]["id"].as_str().unwrap_or_default();
+    let id = current["module"]["dice"]["id"].str_or_empty();
     let Some(config) = pkg
         .record(RLV2_TABLE, "Modules", THEME)
         .and_then(|row| row.table("Dice"))

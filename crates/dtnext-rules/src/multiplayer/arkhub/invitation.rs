@@ -1,9 +1,5 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{ACTIVITY_ID, invalid, write};
-use crate::{RuleError, RuleOptionExt};
 
 const PATH: &[&str] = &["invite", "ACTIVITY", ACTIVITY_ID];
 const GRANTS: &[&str] = &["dnExt", "arkhub", "acceptedInvitations"];
@@ -11,7 +7,7 @@ const MAX_INVITATIONS: usize = 50;
 const INDEX: &[&str] = &["dnExt", "arkhub", "hallInvitationIndex"];
 const SEND_AT: &[&str] = &["dnExt", "arkhub", "hallInvitationSendAt"];
 
-fn invitation_map(state: &mut PlayerState, path: &[&str]) -> Result<Map<String, Value>, RuleError> {
+fn invitation_map(state: &mut PlayerState, path: &[&str]) -> RuleResult<Map<String, Value>> {
     match state.get(path) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(map)) => Ok(map),
@@ -25,7 +21,7 @@ pub(super) fn execute(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let constants = package
         .and_then(super::configuration)
         .and_then(|row| row.table("ConstData"));
@@ -89,9 +85,7 @@ pub(super) fn execute(
                 .filter_map(|row| row["idx"].as_i64())
                 .max()
                 .unwrap_or(0);
-            let idx = state
-                .get_i64(INDEX)
-                .unwrap_or(0)
+            let idx = state.get_i64_or_zero(INDEX)
                 .max(previous)
                 .checked_add(1)
                 .filter(|idx| *idx <= i64::from(i32::MAX)).or_internal("集成大厅邀请序号超限")?;

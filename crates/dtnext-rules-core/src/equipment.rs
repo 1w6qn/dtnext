@@ -1,5 +1,4 @@
-use dtnext_data::{Package, Record};
-
+use crate::prelude::*;
 use crate::tables::UNIEQUIP_TABLE as TABLE;
 const EQUIPS: &str = "EquipDict";
 
@@ -17,10 +16,10 @@ impl<'a> EquipInfo<'a> {
         Self {
             id,
             char_id,
-            template_id: row.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id),
+            template_id: row.nonempty_str("TmplId").unwrap_or(char_id),
             show_phase: row.i64("ShowEvolvePhase").unwrap_or(2),
-            unlock_phase: row.i64("UnlockEvolvePhase").unwrap_or(0),
-            unlock_level: row.i64("UnlockLevel").unwrap_or(0),
+            unlock_phase: row.i64_or_zero("UnlockEvolvePhase"),
+            unlock_level: row.i64_or_zero("UnlockLevel"),
         }
     }
 

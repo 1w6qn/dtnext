@@ -1,10 +1,7 @@
 //! 关卡池依赖 Stages 的内容包顺序。官服抓包中跨列边的纵向距离可大于一格。
 //! 后期主题 rogue_4 到 rogue_6 的布局和权重缺少足量官服样本。
 
-use dtnext_data::{Package, Record};
-use serde_json::{Map, Value, json};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 use super::content::stage_pool;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
@@ -84,7 +81,7 @@ pub(crate) fn generate_zone(
     seed: u64,
     config: Option<&RunMapConfig>,
     rogue5_options: Rogue5FloorOptions,
-) -> Result<(Value, Option<Value>), RuleError> {
+) -> RuleResult<(Value, Option<Value>)> {
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
     }
@@ -463,7 +460,7 @@ pub(crate) fn apply_stage_pool_config(
         .and_then(|value| value.get_mut("nodes"))
         .and_then(Value::as_object_mut);
     for (index, node) in nodes.iter_mut() {
-        let public_type = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+        let public_type = node.field_i64("type").unwrap_or(0);
         let truth_type = truth_nodes
             .as_ref()
             .and_then(|map| map.get(index))

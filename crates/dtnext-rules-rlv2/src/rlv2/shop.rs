@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::blackstream_relics as relics;
 use super::*;
 
@@ -77,7 +77,7 @@ pub(super) fn build_shop_content(
     event_index: i64,
     round: ShopRound,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (refresh_generation, high_roll) = match round {
         ShopRound::Direct(n) => (n, false),
         ShopRound::Dice(roll) => (1, roll >= 7),
@@ -86,11 +86,7 @@ pub(super) fn build_shop_content(
     let investment = !investigation && !investment_suspended(theme, current)
         && (theme != "rogue_2" || !matches!(current["game"]["mode"].as_str(), Some("MONTH_TEAM" | "CHALLENGE")));
     let has = |key: &str| investment && reward_keys.iter().any(|reward| reward == key);
-    let attached = node
-        .get("attach")
-        .and_then(Value::as_array)
-        .map(|attach| !attach.is_empty())
-        .unwrap_or(false);
+    let attached = node.field_array("attach").is_some_and(|attach| !attach.is_empty());
     let id = if attached {
         String::from("default_shop")
     } else {
@@ -117,12 +113,12 @@ pub(super) fn build_shop_content(
                 if theme_no == 1 {
                     return !super::phantom_battle::relic_unlocked(
                         archive[*id]["state"].as_i64(), item.str("UnlockCondDesc"),
-                    ) || !(2..=4).contains(&item.i64("Rarity").unwrap_or(0));
+                    ) || !(2..=4).contains(&item.i64_or_zero("Rarity"));
                 }
                 item.i64("Type") == Some(9)
                     && super::sarkaz_mechanics::relic_upgrade(id).is_none()
                     && item.str("UnlockCondDesc").is_some_and(|desc| !desc.trim().is_empty())
-                    && archive[*id]["state"].as_i64().unwrap_or(0) < 1
+                    && archive[*id]["state"].i64_or_zero() < 1
             })
             .map(|(id, _)| id)
             .collect::<std::collections::BTreeSet<_>>()
@@ -132,14 +128,14 @@ pub(super) fn build_shop_content(
     // 低点只局部换货，先排除旧货架（含售罄商品），避免抽到原物或货位互换。
     let previous = if theme_no == 2 && matches!(round, ShopRound::Dice(roll) if roll < 5) {
         let event = format!("e_{event_index}");
-        current["player"]["pending"].as_array().into_iter().flatten()
+        current["player"]["pending"].array_items()
             .find(|entry| entry["index"].as_str() == Some(event.as_str()))
             .and_then(shop_content)
     } else {
         None
     };
     let available = |id: &str| !previous.as_ref().is_some_and(|shop| {
-        shop["goods"].as_array().into_iter().flatten().any(|good| good["itemId"] == id)
+        shop["goods"].array_items().any(|good| good["itemId"] == id)
     });
     let fixed_candle = theme_no == 5 && zone == 1 && node.is_object();
     let discs: Vec<_> = if fixed_candle {
@@ -376,7 +372,7 @@ pub(super) fn build_shop_content(
     let mode = current["game"]["mode"].as_str();
     let open = theme_no != 1 && investment && mode != Some("MONTH_TEAM")
         && (!sarkaz || mode == Some("NORMAL"));
-    let can_put = open && state.get_i64(&["rlv2", "outer", theme, "bank", "current"]).unwrap_or(0)
+    let can_put = open && state.get_i64_or_zero(&["rlv2", "outer", theme, "bank", "current"])
         < super::trader::bank_capacity(detail)?;
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = theme_no != 1 && has("bank_reward_2");
@@ -449,7 +445,7 @@ fn sync_caerula_gold_prices(pkg: &Package, current: &Value, goods: &mut [Value])
         1.0
     };
     for good in goods {
-        if good["priceId"].as_str() != Some("rogue_2_gold") || good["count"].as_i64().unwrap_or(0) <= 0 {
+        if good["priceId"].as_str() != Some("rogue_2_gold") || good["count"].i64_or_zero() <= 0 {
             continue;
         }
         let Some(base) = good["origCost"].as_i64().filter(|&cost| cost > 0) else { continue };
@@ -495,7 +491,7 @@ pub(super) fn apply_caerula_roll(
     let mut offers = Vec::new();
     if roll >= 7 {
         let mut candidates: Vec<_> = changed.iter().copied().filter(|&i| {
-            goods[i]["origCost"].as_i64().unwrap_or(0) >= 12
+            goods[i]["origCost"].i64_or_zero() >= 12
                 && goods[i]["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_2_relic_"))
         }).collect();
         for _ in 0..2.min(candidates.len()) {
@@ -545,7 +541,7 @@ pub(super) fn offer_caerula_refresh_relic(
         good["itemId"].as_str().is_some_and(|id| {
             roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC")
         })
-    }).min_by_key(|good| good["origCost"].as_i64().unwrap_or_default());
+    }).min_by_key(|good| good["origCost"].i64_or_zero());
     if let Some(offer) = offer {
         offer["itemId"] = json!(CAERULA_REFRESH_RELIC);
         offer["origCost"] = json!(12);
@@ -579,7 +575,7 @@ fn apply_sami_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goods:
     }
     let effects = relic_buffs(pkg, "rogue_3", SAMI_HAMMER).unwrap_or_default();
     for good in goods {
-        if good["priceId"] != "rogue_3_gold" || good["count"].as_i64().unwrap_or(0) <= 0 {
+        if good["priceId"] != "rogue_3_gold" || good["count"].i64_or_zero() <= 0 {
             continue;
         }
         let Some(price) = good["priceCount"].as_i64().filter(|n| *n > 0) else { continue };
@@ -602,7 +598,7 @@ fn apply_sami_hammer(pkg: &Package, detail: &Record<'_>, current: &Value, goods:
 // 前四组有对应的协议券，岁影回音的其余组合回退到分队减免希望的职业。
 fn jiyuan_shop_tickets(pkg: &Package, current: &Value, detail: &Record<'_>) -> Vec<String> {
     let mut tickets = std::collections::BTreeSet::new();
-    for row in current["inventory"]["relic"].as_object().into_iter().flat_map(|rows| rows.values()) {
+    for row in current["inventory"]["relic"].object_values() {
         let Some(id) = row["id"].as_str().filter(|_| row["used"] != true) else { continue };
         let Some(buffs) = relic_buffs(pkg, "rogue_5", id) else { continue };
         let Some(ticket) = buffs.iter().filter(|buff| buff.key == "change_shop_slot_pool")
@@ -779,7 +775,7 @@ pub(super) fn sync_rl06_merchant_shelf(
         return;
     };
     goods.retain_mut(|good| {
-        if good["count"].as_i64().unwrap_or(0) <= 0 || good["priceId"].as_str() != Some(&gold) {
+        if good["count"].i64_or_zero() <= 0 || good["priceId"].as_str() != Some(&gold) {
             return true;
         }
         let Some((base, price)) = rl06_gold_quote(pkg, detail, current, good) else {
@@ -894,7 +890,7 @@ pub(super) fn configure_rl06_shop(
             && super::blackstream_story::base_routes_unlocked(state, current)
             && rng_below(&mut rng, 4) != 0
             && !has_relic(current, beta)
-            && !goods.iter().any(|good| good.get("itemId").and_then(Value::as_str) == Some(beta))
+            && !goods.iter().any(|good| good.field_str("itemId") == Some(beta))
         {
             append_rl06_relic_good(detail, goods, &gold_id, beta);
         }
@@ -1001,10 +997,10 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
         .and_then(Value::as_object)
     {
         for (inst_id, scrap) in inventory {
-            let Some(item_id) = scrap.get("id").and_then(Value::as_str) else {
+            let Some(item_id) = scrap.field_str("id") else {
                 continue;
             };
-            let Some(value) = scrap.get("value").and_then(Value::as_i64) else {
+            let Some(value) = scrap.field_i64("value") else {
                 continue;
             };
             let price = super::blackstream_mechanics::scrap_sale_value(current, value);
@@ -1085,8 +1081,7 @@ fn shop_index(value: &str) -> Option<usize> {
 fn good_position(goods: &[Value], select: &str) -> Option<usize> {
     let wanted = shop_index(select)?;
     if goods.get(wanted).is_some_and(|good| {
-        good.get("index")
-            .and_then(Value::as_str)
+        good.field_str("index")
             .map(|index| shop_index(index) == Some(wanted))
             .unwrap_or(true)
     }) {
@@ -1094,7 +1089,7 @@ fn good_position(goods: &[Value], select: &str) -> Option<usize> {
     }
     goods
         .iter()
-        .position(|good| good.get("index").and_then(Value::as_str) == Some(select))
+        .position(|good| good.field_str("index") == Some(select))
 }
 
 fn pay_shop_price(
@@ -1121,7 +1116,7 @@ fn pay_shop_price(
         let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) else {
             return false;
         };
-        let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
+        let gold = property.field_i64("gold").unwrap_or(0);
         if gold < price_count {
             return false;
         }
@@ -1143,7 +1138,7 @@ fn pay_shop_price(
         else {
             return false;
         };
-        let current_hp = hp.get("current").and_then(Value::as_i64).unwrap_or(0);
+        let current_hp = hp.field_i64("current").unwrap_or(0);
         // HP 商店不能把当前生命扣到 0；余额不足同样静默 no-op。
         if current_hp <= price_count {
             return false;
@@ -1188,7 +1183,7 @@ fn buy_shop_good(
     event_index: &str,
     ticket_indexes: &mut Vec<String>,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let half = shop["id"] == "zone_6_shop";
     let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
         return Ok(false);
@@ -1196,7 +1191,7 @@ fn buy_shop_good(
     let position = if sky_shop {
         // 易与下发字符串货位（如 g_final），客户端原样回传。只认当前货架的唯一原值。
         let mut matches = goods.iter().enumerate().filter(|(_, good)| {
-            !select.is_empty() && good.get("index").and_then(Value::as_str) == Some(select)
+            !select.is_empty() && good.field_str("index") == Some(select)
         });
         matches.next().and_then(|(position, _)| matches.next().is_none().then_some(position))
     } else {
@@ -1206,18 +1201,14 @@ fn buy_shop_good(
         return Ok(false);
     };
     let good = &goods[position];
-    let count = good.get("count").and_then(Value::as_i64).unwrap_or(0);
+    let count = good.field_i64("count").unwrap_or(0);
     if count <= 0 {
         return Ok(false);
     }
-    let item_id = good
-        .get("itemId")
-        .and_then(Value::as_str)
+    let item_id = good.field_str("itemId")
         .unwrap_or_default()
         .to_string();
-    let price_id = good
-        .get("priceId")
-        .and_then(Value::as_str)
+    let price_id = good.field_str("priceId")
         .unwrap_or_default()
         .to_string();
     if item_id.is_empty() {
@@ -1239,11 +1230,11 @@ fn buy_shop_good(
         && good["_retainDiscount"].as_f64() != Some(0.0)
     {
         good["origCost"].as_i64().map_or_else(
-            || good["priceCount"].as_i64().unwrap_or(0),
+            || good["priceCount"].i64_or_zero(),
             |base| sarkaz_price(pkg, detail, current, &item_id, base, half || good["_retainDiscount"] == 0.5),
         )
     } else {
-        good.get("priceCount").and_then(Value::as_i64).unwrap_or(0)
+        good.field_i64("priceCount").unwrap_or(0)
     };
     if !pay_shop_price(state, player, current, detail, theme, &price_id, price_count) {
         return Ok(false);
@@ -1313,8 +1304,8 @@ fn hire_shop_good(
     current: &mut Value,
     shop: &mut Value,
     select: &str,
-) -> Result<bool, RuleError> {
-    let remaining = shop["buyLimit"].as_i64().unwrap_or(0);
+) -> RuleResult<bool> {
+    let remaining = shop["buyLimit"].i64_or_zero();
     if remaining <= 0 {
         return Ok(false);
     }
@@ -1338,13 +1329,9 @@ fn hire_shop_good(
     {
         return Ok(false);
     }
-    let Some(chars) = current.pointer("/troop/chars").and_then(Value::as_object) else {
-        return Err(RuleError::internal("对局编队缺失"));
-    };
+    let chars = current.pointer("/troop/chars").and_then(Value::as_object).or_internal("对局编队缺失")?;
     let inst = super::recruit::next_troop_inst(state, chars)?;
-    let Some(mut character) = super::mercenary::character(pkg, id, inst) else {
-        return Err(RuleError::internal("佣兵养成数据缺失"));
-    };
+    let mut character = super::mercenary::character(pkg, id, inst).or_internal("佣兵养成数据缺失")?;
     if !pay_shop_price(state, player, current, detail, "rogue_6", &gold, cost) {
         return Ok(false);
     }
@@ -1367,7 +1354,7 @@ fn sarkaz_recycle_price(weight: i64) -> i64 {
 
 fn sync_sarkaz_recycle(shop: &mut Value, current: &Value, detail: &Record<'_>) {
     let enabled = sarkaz_shop_upgrade(current, "node_update_7");
-    let remaining = shop["recycleCount"].as_i64().unwrap_or(0).clamp(0, 5);
+    let remaining = shop["recycleCount"].i64_or_zero().clamp(0, 5);
     let remaining = if enabled { remaining } else { 0 };
     shop["recycleCount"] = json!(remaining);
 
@@ -1407,8 +1394,8 @@ fn recycle_sarkaz_fragment(
     player: &mut Value,
     shop: &mut Value,
     index: &str,
-) -> Result<(), RuleError> {
-    let remaining = shop["recycleCount"].as_i64().unwrap_or(0).clamp(0, 5);
+) -> RuleResult {
+    let remaining = shop["recycleCount"].i64_or_zero().clamp(0, 5);
     if remaining == 0 || !sarkaz_shop_upgrade(current, "node_update_7") {
         return Err(RuleError::bad_request("本商店当前不能回购思绪"));
     }
@@ -1438,14 +1425,12 @@ fn recycle_rl06_scrap(
     now: i64,
     event_index: &str,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
-    let listed = shop
-        .get("recycleGoods")
-        .and_then(Value::as_array)
+) -> RuleResult<bool> {
+    let listed = shop.field_array("recycleGoods")
         .is_some_and(|goods| {
             goods.iter().any(|good| {
-                good.get("index").and_then(Value::as_str) == Some(inst_id)
-                    && good.get("count").and_then(Value::as_i64) == Some(1)
+                good.field_str("index") == Some(inst_id)
+                    && good.field_i64("count") == Some(1)
             })
         });
     let owned = current
@@ -1475,7 +1460,7 @@ pub(super) fn rebuild_shop_for_event(
     event_index: i64,
     round: ShopRound,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(CursorNode { zone, node, .. }) = cursor_node(current) else {
         return Ok(None);
     };
@@ -1514,7 +1499,7 @@ pub fn shop_action(
     buy: &[String],
     recycle: &[String],
     leave: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     shop_action_with_pushes(state, pkg, now, buy, recycle, leave).map(|(changed, _)| changed)
 }
 
@@ -1525,7 +1510,7 @@ pub fn shop_action_with_pushes(
     buy: &[String],
     recycle: &[String],
     leave: bool,
-) -> Result<(bool, Vec<Value>), RuleError> {
+) -> RuleResult<(bool, Vec<Value>)> {
     // 一次结账可能修改收集、奖励和探索计数，所有动作成功后才发布。
     let mut candidate = state.fork();
     let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
@@ -1544,14 +1529,12 @@ fn apply_shop_action(
     buy: &[String],
     recycle: &[String],
     leave: bool,
-) -> Result<(bool, Vec<Value>), RuleError> {
+) -> RuleResult<(bool, Vec<Value>)> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
     let mut player = common::player_from_current(&current)?;
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
+    let pending = player.field_array("pending")
         .map(Vec::as_slice)
         .unwrap_or_default();
     if pending_has_battle(pending) {
@@ -1573,15 +1556,11 @@ fn apply_shop_action(
     } else {
         0
     };
-    let event_index = pending[shop_position]
-        .get("index")
-        .and_then(Value::as_str)
+    let event_index = pending[shop_position].field_str("index")
         .unwrap_or_default()
         .to_string();
     RuleError::reject_if(event_index.is_empty(), "商店事件缺少 index")?;
-    let Some(mut shop) = shop_content(&pending[shop_position]) else {
-        return Err(RuleError::bad_request("商店事件内容缺失"));
-    };
+    let mut shop = shop_content(&pending[shop_position]).or_bad_request("商店事件内容缺失")?;
     if theme == "rogue_2" {
         if let Some(goods) = shop["goods"].as_array_mut() {
             sync_caerula_gold_prices(pkg, &current, goods);
@@ -1709,7 +1688,7 @@ fn apply_shop_action(
     let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
     if let Some(event) = pending
         .iter_mut()
-        .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index.as_str()))
+        .find(|event| event.field_str("index") == Some(event_index.as_str()))
     {
         replace_shop_content(event, shop);
     }
@@ -1718,7 +1697,7 @@ fn apply_shop_action(
             super::phantom_battle::leave_shop(state, &mut current, &event_index)?;
         }
         pending.retain(|event| {
-            event.get("index").and_then(Value::as_str) != Some(event_index.as_str())
+            event.field_str("index") != Some(event_index.as_str())
         });
     }
     player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
@@ -1726,11 +1705,7 @@ fn apply_shop_action(
 
     let mut map_changed = false;
     if leave {
-        let still_pending = player
-            .get("pending")
-            .and_then(Value::as_array)
-            .map(|pending| !pending.is_empty())
-            .unwrap_or(false);
+        let still_pending = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
         if !still_pending && theme == "rogue_5" && !sky_shop
             && crate::ext::ext_get(state, &["rlv2", "run", "whistleShop"]).as_ref().and_then(Value::as_str)
                 == Some(event_index.as_str())
@@ -1760,9 +1735,7 @@ fn apply_shop_action(
             map_changed = advance.map_changed;
             pushes.extend(advance.pushes);
             if advance.map_changed {
-                let mut pending = player
-                    .get("pending")
-                    .and_then(Value::as_array)
+                let mut pending = player.field_array("pending")
                     .cloned()
                     .unwrap_or_default();
                 pending.extend(advance.events);
@@ -1773,7 +1746,7 @@ fn apply_shop_action(
     }
 
     if theme == "rogue_6" {
-        if player.get("pending").and_then(Value::as_array).is_some_and(|pending| !pending.is_empty()) {
+        if player.field_array("pending").is_some_and(|pending| !pending.is_empty()) {
             player["state"] = json!("PENDING");
         }
         map_changed |= super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
@@ -1858,26 +1831,23 @@ pub fn buy_goods(
     now: i64,
     select: &[String],
     leave: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     shop_action(state, pkg, now, select, &[], leave)
 }
 
-pub fn leave_shop(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<bool, RuleError> {
+pub fn leave_shop(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<bool> {
     shop_action(state, pkg, now, &[], &[], true)
 }
 
 pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, shop: &Value) {
-    let goods = shop
-        .get("goods")
-        .and_then(Value::as_array)
+    let goods = shop.field_array("goods")
         .into_iter()
         .flatten()
         .filter(|good| {
-            good.get("count")
-                .and_then(Value::as_i64)
+            good.field_i64("count")
                 .is_some_and(|count| count > 0)
         })
-        .filter_map(|good| good.get("itemId").and_then(Value::as_str));
+        .filter_map(|good| good.field_str("itemId"));
     let Some(zone_id) = current["map"]["zones"][zone]["id"].as_str() else { return };
     let path = format!("/module/gridZone/zones/{zone_id}/nodes/{node}/content");
     if let Some(content) = current.pointer_mut(&path) {
@@ -1932,11 +1902,11 @@ pub(super) fn refresh_rl06_shelf(
     shop: &mut Value,
     now: i64,
     seq: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(current) else {
         return Ok(false);
     };
-    let node_type = map_node["type"].as_i64().unwrap_or(0);
+    let node_type = map_node["type"].i64_or_zero();
     let Some(remaining) = rl06_refresh_remaining(state, current, shop, node_type) else {
         return Ok(false);
     };
@@ -1978,7 +1948,7 @@ pub(super) fn refresh_rl06_shelf(
 }
 
 /// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
-pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     if current_theme(state).as_deref() != Some("rogue_6") {
         return apply_refresh_shop(state, pkg, now);
     }
@@ -1990,7 +1960,7 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     Ok(changed)
 }
 
-fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut current = common::require_current(state)?;
@@ -2002,26 +1972,19 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     let Some(shop_position) = find_shop_event(&pending).filter(|&pos| pos == 0) else {
         return Ok(false);
     };
-    let event_index_text = pending[shop_position]
-        .get("index")
-        .and_then(Value::as_str)
+    let event_index_text = pending[shop_position].field_str("index")
         .unwrap_or_default()
         .to_string();
-    let Some(event_index) = event_index_text
+    let event_index = event_index_text
         .strip_prefix("e_")
-        .and_then(|value| value.parse::<i64>().ok())
-    else {
-        return Err(RuleError::bad_request("商店事件缺少 index"));
-    };
-    let Some(shop) = shop_content(&pending[shop_position]) else {
-        return Err(RuleError::bad_request("商店事件内容缺失"));
-    };
+        .and_then(|value| value.parse::<i64>().ok()).or_bad_request("商店事件缺少 index")?;
+    let shop = shop_content(&pending[shop_position]).or_bad_request("商店事件内容缺失")?;
     if theme == "rogue_6" {
         let mut shop = shop;
         let Some(CursorNode { zone_key: zone, index: node, node: map_node, .. }) = cursor_node(&current) else {
             return Ok(false);
         };
-        let node_type = map_node["type"].as_i64().unwrap_or(0);
+        let node_type = map_node["type"].i64_or_zero();
         let Some(remaining) = rl06_refresh_remaining(state, &current, &shop, node_type) else {
             return Ok(false);
         };
@@ -2043,7 +2006,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     if theme == "rogue_5" {
         if let Some(CursorNode { zone_key: zone, index: node, .. }) = cursor_node(&current) {
             if super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node) {
-                let count = shop["refreshCnt"].as_i64().unwrap_or(0);
+                let count = shop["refreshCnt"].i64_or_zero();
                 let Some(cost) = super::jiyuan_mechanics::refresh_quote(state, &current, &shop, true) else {
                     return Ok(false);
                 };
@@ -2067,16 +2030,14 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             }
         }
     }
-    let refresh_cnt = shop.get("refreshCnt").and_then(Value::as_i64).unwrap_or(0);
+    let refresh_cnt = shop.field_i64("refreshCnt").unwrap_or(0);
     if refresh_cnt <= 0
         || (theme == "rogue_3" && current["game"]["mode"] != "CHALLENGE" && !super::sami_progress::unlocked(state, 19))
         || (theme == super::sarkaz_mechanics::THEME && !sarkaz_shop_upgrade(&current, "node_update_6"))
     {
         return Ok(false);
     }
-    let method = shop
-        .get("refreshMethod")
-        .and_then(Value::as_str)
+    let method = shop.field_str("refreshMethod")
         .unwrap_or("direct");
     let inventory_before = current.get("inventory").cloned();
     let module_before = current.get("module").cloned();
@@ -2176,7 +2137,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     }
     if let Some(event) = pending
         .iter_mut()
-        .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index_text.as_str()))
+        .find(|event| event.field_str("index") == Some(event_index_text.as_str()))
     {
         replace_shop_content(event, rebuilt);
     }
@@ -2194,11 +2155,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
 }
 
 /// 官服商店战读取当前节点的关卡，缺少 stage 时不能自行选关。
-pub fn shop_battle_start(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<bool, RuleError> {
+pub fn shop_battle_start(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<bool> {
     let _ = pkg;
     let theme = common::require_theme(state)?;
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
@@ -2207,7 +2164,7 @@ pub fn shop_battle_start(
     let Some(mut player) = current.get("player").cloned() else {
         return Ok(false);
     };
-    if player.get("state").and_then(Value::as_str) != Some("PENDING") {
+    if player.field_str("state") != Some("PENDING") {
         return Ok(false);
     }
     let mut pending = common::pending_events(&player);
@@ -2216,7 +2173,7 @@ pub fn shop_battle_start(
     }
     let Some(shop_position) = pending
         .iter()
-        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_SHOP"))
+        .position(|event| event.field_str("type") == Some("BATTLE_SHOP"))
     else {
         return Ok(false);
     };
@@ -2226,19 +2183,19 @@ pub fn shop_battle_start(
     let Some(mut shop) = shop_content(&pending[shop_position]) else {
         return Ok(false);
     };
-    if shop.get("canBattle").and_then(Value::as_bool) != Some(true)
+    if shop.field_bool("canBattle") != Some(true)
         || shop["hasBoss"] == false
         || (theme == "rogue_3" && current["game"]["mode"] == "CHALLENGE")
         || investment_suspended(&theme, &current)
     {
         return Ok(false);
     }
-    let Some(goods) = shop.get("goods").and_then(Value::as_array) else {
+    let Some(goods) = shop.field_array("goods") else {
         return Ok(false);
     };
     let mut add_exclude_list = Vec::with_capacity(goods.len());
     for good in goods {
-        let Some(item_id) = good.get("itemId").and_then(Value::as_str) else {
+        let Some(item_id) = good.field_str("itemId") else {
             return Ok(false);
         };
         add_exclude_list.push(item_id.to_string());
@@ -2246,15 +2203,13 @@ pub fn shop_battle_start(
     let Some(CursorNode { index: node_index, zone, x, y, node, .. }) = cursor_node(&current) else {
         return Ok(false);
     };
-    let Some(stage) = node
-        .get("stage")
-        .and_then(Value::as_str)
+    let Some(stage) = node.field_str("stage")
         .filter(|stage| !stage.is_empty())
         .map(str::to_string)
     else {
         return Ok(false);
     };
-    let node_type = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+    let node_type = node.field_i64("type").unwrap_or(0);
     if node_type != EV_BATTLE_SHOP && node_type != EV_SHOP {
         return Ok(false);
     }

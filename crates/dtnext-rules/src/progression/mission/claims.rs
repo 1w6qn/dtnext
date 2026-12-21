@@ -11,7 +11,7 @@ pub(super) fn grant_mission_rewards(
     rewards: &[RewardBundle],
     out: &mut MissionOutcome,
     source_type: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let granted = rewards::grant_rewards(state, pkg, now, rewards, source_type)?;
     collection::claim_automatic_milestones(state, pkg, now, &granted.items, out)?;
     merge_items(&mut out.items, granted.items);
@@ -26,7 +26,7 @@ fn confirm_one(
     mission_id: &str,
     out: &mut MissionOutcome,
     period_claim: PeriodClaim,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if mission_id.starts_with("newguide_") {
         return guide_v3::confirm(state, pkg, now, mission_id, out);
     }
@@ -81,7 +81,7 @@ pub fn confirm_mission(
     pkg: &Package,
     now: i64,
     mission_id: &str,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     confirm_one(state, pkg, now, mission_id, &mut out, PeriodClaim::PointsOnly)?;
     Ok(out)
@@ -90,8 +90,8 @@ pub fn confirm_mission(
 fn claim_batch_item(
     state: &mut PlayerState,
     out: &mut MissionOutcome,
-    claim: impl FnOnce(&mut PlayerState) -> Result<MissionOutcome, RuleError>,
-) -> Result<(), RuleError> {
+    claim: impl FnOnce(&mut PlayerState) -> RuleResult<MissionOutcome>,
+) -> RuleResult {
     let mut prepared = state.fork();
     let item = claim(&mut prepared)?;
     if item.changed {
@@ -108,7 +108,7 @@ pub fn confirm_mission_list(
     pkg: &Package,
     now: i64,
     mission_ids: &[String],
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     for mission_id in mission_ids {
         let result = claim_batch_item(state, &mut out, |prepared| {
@@ -128,7 +128,7 @@ pub fn auto_confirm_missions(
     pkg: &Package,
     now: i64,
     mission_type: &str,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if mission_type.is_empty() {
         return Ok(out);
@@ -178,7 +178,7 @@ pub fn confirm_mission_group(
     pkg: &Package,
     now: i64,
     group_id: &str,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     if group_id == mission_only::ID {
         return mission_only::confirm_group(state, pkg, now);
     }
@@ -192,7 +192,7 @@ pub fn confirm_multi_group_missions(
     now: i64,
     mission_ids: &[String],
     group_ids: &[String],
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = confirm_mission_list(state, pkg, now, mission_ids)?;
     for group_id in group_ids {
         let result = claim_batch_item(state, &mut out, |prepared| {
@@ -210,6 +210,6 @@ pub fn exchange_mission_rewards(
     pkg: &Package,
     now: i64,
     reward_id: &str,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     common::exchange_rewards(state, pkg, now, reward_id, &RULES)
 }

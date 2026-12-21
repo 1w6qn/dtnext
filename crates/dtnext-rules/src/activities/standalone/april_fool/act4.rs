@@ -1,14 +1,7 @@
 // 主播 U 的直播结算按客户端 Act4funLiveData 和 LiveValueModel 的顺序执行。
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::{RuleError, RuleOptionExt};
-
+use dtnext_rules_core::prelude::*;
 use super::{dict, fun_data, grant, integer, text};
 
 const USER: [&str; 2] = ["aprilFool", "act4fun"];
@@ -19,11 +12,11 @@ const MAX_MATERIALS: usize = 1024;
 // 客户端只显示累计粉丝。用真实存档 7 次完播、2458 名粉丝的均值近似每场增量。
 const FANS_PER_LIVE: i64 = 351;
 
-fn data(pkg: &Package) -> Result<Record<'_>, RuleError> {
+fn data(pkg: &Package) -> RuleResult<Record<'_>> {
     fun_data(pkg)?.table("Act4FunData").or_internal("缺少 Act4FunData")
 }
 
-fn constant<'a>(data: Record<'a>) -> Result<Record<'a>, RuleError> {
+fn constant<'a>(data: Record<'a>) -> RuleResult<Record<'a>> {
     data.table("Constant").or_internal("缺少 Act4FunData.Constant")
 }
 
@@ -36,7 +29,7 @@ fn entries<'a>(record: Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
 }
 
 // MissionDatas 只有展示文本，按已核对的任务编号匹配条件。
-fn mission_target(id: &str, stage_count: i64) -> Result<i64, RuleError> {
+fn mission_target(id: &str, stage_count: i64) -> RuleResult<i64> {
     match id {
         "mission_1" => Ok(1),
         "mission_2" => Ok(2),
@@ -49,7 +42,7 @@ fn mission_target(id: &str, stage_count: i64) -> Result<i64, RuleError> {
     }
 }
 
-fn stage_ids(data: Record<'_>) -> Result<Vec<String>, RuleError> {
+fn stage_ids(data: Record<'_>) -> RuleResult<Vec<String>> {
     let study = constant(data)?.str("StudyStageId").unwrap_or("");
     Ok(entries(data, "StageExtraDatas")
         .into_iter()
@@ -58,7 +51,7 @@ fn stage_ids(data: Record<'_>) -> Result<Vec<String>, RuleError> {
         .collect())
 }
 
-fn camera_levels(data: Record<'_>) -> Result<Vec<i64>, RuleError> {
+fn camera_levels(data: Record<'_>) -> RuleResult<Vec<i64>> {
     let mut levels = entries(data, "TokenLevelInfos")
         .iter()
         .filter_map(|(_, info)| info.i64("TokenLevelNum"))
@@ -66,18 +59,14 @@ fn camera_levels(data: Record<'_>) -> Result<Vec<i64>, RuleError> {
         .collect::<Vec<_>>();
     levels.sort_unstable();
     levels.dedup();
-    if levels.is_empty() {
-        return Err(RuleError::internal("缺少主播 U 相机等级表"));
-    }
+    RuleError::internal_if(levels.is_empty(), "缺少主播 U 相机等级表")?;
     Ok(levels)
 }
 
-fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleError> {
+fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
     // PRTS「愚人节活动/2023」照相技术手册按完成结局次数升级。重复结局也计入的解释尚无抓包验证。
     let levels = camera_levels(data)?;
-    let completed = state
-        .get_i64(&[USER[0], USER[1], "posts"])
-        .unwrap_or(0)
+    let completed = state.get_i64_or_zero(&[USER[0], USER[1], "posts"])
         .max(0);
     let index = usize::try_from(completed)
         .unwrap_or(usize::MAX)
@@ -91,7 +80,7 @@ fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleE
     Ok(())
 }
 
-pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     let data = data(pkg)?;
     state.set_if_missing_or_null(&USER, || json!({}))?;
     for field in ["stages", "liveEndings", "missions"] {
@@ -123,18 +112,14 @@ pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> Result<(), R
     refresh_missions(state, data)
 }
 
-fn refresh_missions(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleError> {
+fn refresh_missions(state: &mut PlayerState, data: Record<'_>) -> RuleResult {
     let formal = stage_ids(data)?;
-    let posts = state
-        .get_i64(&[USER[0], USER[1], "posts"])
-        .unwrap_or(0)
+    let posts = state.get_i64_or_zero(&[USER[0], USER[1], "posts"])
         .max(0);
     let visited = formal
         .iter()
         .filter(|id| {
-            state
-                .get_i64(&[USER[0], USER[1], "stages", id, "liveTimes"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&[USER[0], USER[1], "stages", id, "liveTimes"])
                 > 0
         })
         .count() as i64;
@@ -143,7 +128,7 @@ fn refresh_missions(state: &mut PlayerState, data: Record<'_>) -> Result<(), Rul
         let value = if id == "mission_3" { visited } else { posts }.min(target);
         let path = [USER[0], USER[1], "missions", &id, "value"];
         // 旧存档可能已达成；初始化与后续刷新都不能回退既有任务进度。
-        let value = value.max(state.get_i64(&path).unwrap_or(0));
+        let value = value.max(state.get_i64_or_zero(&path));
         state.set_i64(&path, value)?;
         if value >= target && target > 0 {
             state.set_value(
@@ -160,7 +145,7 @@ fn normal_material(
     stage_id: &str,
     battle_id: &str,
     inst_id: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (id, normal) = entries(data, "NormalMatDict")
         .into_iter()
         .find(|(_, item)| item.str("StageId") == Some(stage_id)).or_internal("关卡缺少普通直播素材")?;
@@ -175,9 +160,8 @@ fn normal_material(
         -magnitude
     };
     // FlatBuffers 省略默认值 0（POS）。只返回内容包中有对应演出的索引。
-    let mut signs = (0..effects.len())
-        .filter_map(|i| effects.table(i))
-        .map(|entry| entry.i64("Key").unwrap_or(0))
+    let mut signs = effects.records()
+        .map(|entry| entry.i64_or_zero("Key"))
         .filter(|key| matches!(*key, 0 | 1));
     let fallback = signs.next().or_internal("未知的普通素材属性映射")?;
     let sign = if fallback == direction || signs.any(|key| key == direction) {
@@ -196,7 +180,7 @@ fn materials_from_report(
     stage_id: &str,
     battle_id: &str,
     report: &Value,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let extra = report.pointer("/battleData/stats/extraBattleInfo");
     let Some(extra) = extra.filter(|value| !value.is_null()) else {
         return Ok(Vec::new());
@@ -244,7 +228,7 @@ pub(super) fn battle_finish(
     battle_id: &str,
     report: &Value,
     complete_state: i64,
-) -> Result<(Value, i64), RuleError> {
+) -> RuleResult<(Value, i64)> {
     let data = data(pkg)?;
     let constants = constant(data)?;
     let materials = if complete_state >= 2 {
@@ -253,7 +237,7 @@ pub(super) fn battle_finish(
         Vec::new()
     };
     let study = constants.str("StudyStageId").unwrap_or("");
-    let minimum = constants.i64("LiveMatAmtLowerLimit").unwrap_or(0);
+    let minimum = constants.i64_or_zero("LiveMatAmtLowerLimit");
     let can_live = stage_id != study && minimum > 0 && materials.len() as i64 >= minimum;
     let live_id = if can_live { battle_id } else { "" };
     // 新一场结算取代之前未完成的直播，避免旧素材跨战斗复用。
@@ -267,7 +251,7 @@ pub(super) fn battle_finish(
     // liveTimes / posts 属于直播完成计数，拍照战斗结束并不推进任务。
     // 主播 U 客户端将 PASS 和 COMPLETE 都视为完成拍摄教学。
     let training = stage_id == study && complete_state >= 2
-        && state.get_i64(&[USER[0], USER[1], "stages", stage_id, "state"]).unwrap_or(0) < 2;
+        && state.get_i64_or_zero(&[USER[0], USER[1], "stages", stage_id, "state"]) < 2;
     let complete_state = if stage_id == study && complete_state == 2 {
         3
     } else {
@@ -285,7 +269,7 @@ pub(super) fn battle_finish(
     ))
 }
 
-fn effect(data: Record<'_>, effect_id: &str) -> Result<[i64; 3], RuleError> {
+fn effect(data: Record<'_>, effect_id: &str) -> RuleResult<[i64; 3]> {
     let effect = dict(data, "ValueEffectInfoDict", effect_id)
         .ok_or_else(|| RuleError::internal(format!("未知直播效果: {effect_id}")))?;
     let mut result = [0; 3];
@@ -296,14 +280,14 @@ fn effect(data: Record<'_>, effect_id: &str) -> Result<[i64; 3], RuleError> {
                 .iter()
                 .position(|id| entry.str("Key") == Some(*id))
             {
-                result[index] = entry.i64("Value").unwrap_or(0);
+                result[index] = entry.i64_or_zero("Value");
             }
         }
     }
     Ok(result)
 }
 
-fn material_effect(data: Record<'_>, material: &Value) -> Result<[i64; 3], RuleError> {
+fn material_effect(data: Record<'_>, material: &Value) -> RuleResult<[i64; 3]> {
     let id = text(material, "materialId")?;
     if integer(material, "materialType")? == 1 {
         let info =
@@ -313,14 +297,13 @@ fn material_effect(data: Record<'_>, material: &Value) -> Result<[i64; 3], RuleE
     let info =
         dict(data, "NormalMatDict", id).or_internal("普通素材配置缺失")?;
     let normal = material.get("normalEffect").or_internal("普通素材效果缺失")?;
-    let sign = match normal.get("sign").and_then(Value::as_i64) {
+    let sign = match normal.field_i64("sign") {
         Some(sign @ (0 | 1)) => sign,
         _ => return Err(RuleError::internal("普通素材属性无效")),
     };
     let effects = info.list("EffectInfos").or_internal("普通素材属性表缺失")?;
-    let effect = (0..effects.len())
-        .filter_map(|i| effects.table(i))
-        .find(|item| item.i64("Key").unwrap_or(0) == sign)
+    let effect = effects.records()
+        .find(|item| item.i64_or_zero("Key") == sign)
         .and_then(|item| item.table("Value")).or_internal("普通素材效果映射缺失")?;
     let index = VALUE_IDS
         .iter().position(|id| effect.str("ValueId") == Some(*id)).or_internal("未知直播属性")?;
@@ -329,18 +312,14 @@ fn material_effect(data: Record<'_>, material: &Value) -> Result<[i64; 3], RuleE
     Ok(result)
 }
 
-fn apply_effect(values: &mut [i64; 3], delta: [i64; 3]) -> Result<(), RuleError> {
+fn apply_effect(values: &mut [i64; 3], delta: [i64; 3]) -> RuleResult {
     for index in 0..3 {
         values[index] = values[index].checked_add(delta[index]).or_bad_request("直播属性溢出")?;
     }
     Ok(())
 }
 
-fn break_ending(
-    data: Record<'_>,
-    values: [i64; 3],
-    limit: i64,
-) -> Result<Option<String>, RuleError> {
+fn break_ending(data: Record<'_>, values: [i64; 3], limit: i64) -> RuleResult<Option<String>> {
     // 固定顺序，避免 Lua pairs 和 HashMap 的遍历顺序影响结果。
     for (index, id) in VALUE_IDS.iter().enumerate() {
         let field = if values[index] >= limit {
@@ -357,21 +336,21 @@ fn break_ending(
     Ok(None)
 }
 
-fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<Value, RuleError> {
+fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> RuleResult<Value> {
     let data = data(pkg)?;
     let live_id = text(args, "liveId")?;
-    let process = args.get("process").and_then(Value::as_array).or_bad_request("process 必须为数组")?;
+    let process = args.field_array("process").or_bad_request("process 必须为数组")?;
     // 客户端遇到连接异常会重发同一场直播的结算请求。
     if let Some(last) = state.get(&LAST_SETTLED).filter(|last| {
-        last.get("liveId").and_then(Value::as_str) == Some(live_id)
-            && last.get("process").and_then(Value::as_array) == Some(process)
+        last.field_str("liveId") == Some(live_id)
+            && last.field_array("process") == Some(process)
     }) {
         return Ok(json!({"ending": text(&last, "ending")?}));
     }
     let pending = state.get(&PENDING).or_bad_request("没有待结算的直播")?;
-    RuleError::reject_if(pending.get("liveId").and_then(Value::as_str) != Some(live_id), "直播凭证不匹配")?;
+    RuleError::reject_if(pending.field_str("liveId") != Some(live_id), "直播凭证不匹配")?;
     let stage = text(&pending, "stageId")?;
-    let materials = pending.get("materials").and_then(Value::as_array).or_internal("直播素材状态损坏")?;
+    let materials = pending.field_array("materials").or_internal("直播素材状态损坏")?;
     let constants = constant(data)?;
     let max_turn = constants
         .i64("LiveTurnUpperLimit").filter(|value| *value > 0).or_internal("直播回合上限无效")? as usize;
@@ -383,14 +362,14 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
     let material_map = materials
         .iter()
         .map(|m| Ok((integer(m, "instId")?, m)))
-        .collect::<Result<BTreeMap<_, _>, RuleError>>()?;
+        .collect::<RuleResult<BTreeMap<_, _>>>()?;
     let mut values = [0; 3];
     let mut used = BTreeSet::new();
     let mut used_rolled = BTreeSet::new();
     let mut rolled_draws = 0;
     let rolled_count = entries(data, "SuperChatInfoDict")
         .iter()
-        .filter(|(_, info)| info.i64("ChatType").unwrap_or(0) == 0)
+        .filter(|(_, info)| info.i64_or_zero("ChatType") == 0)
         .count();
     let mut ending = None;
     for turn in process {
@@ -411,7 +390,7 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         if let Some(sc) = turn.get("sc").filter(|v| !v.is_null()) {
             let sc = sc.as_str().filter(|id| !id.is_empty()).or_bad_request("sc 必须为非空字符串")?;
             let info = dict(data, "SuperChatInfoDict", sc).or_bad_request("未知 SuperChat")?;
-            let chat_type = info.i64("ChatType").unwrap_or(0);
+            let chat_type = info.i64_or_zero("ChatType");
             let valid = match related {
                 Some(id) => chat_type == 1 && sc == id,
                 None => chat_type == 0 && rolled_draws <= rolled_count && used_rolled.insert(sc),
@@ -443,20 +422,17 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
     let first_good = ending_data.bool("IsGoodEnding") == Some(true)
         && !entries(data, "EndingDict").into_iter().any(|(id, entry)| {
             entry.bool("IsGoodEnding") == Some(true)
-                && state.get_i64(&[USER[0], USER[1], "liveEndings", &id]).unwrap_or(0) > 0
+                && state.get_i64_or_zero(&[USER[0], USER[1], "liveEndings", &id]) > 0
         });
     let posts = state
-        .get_i64(&[USER[0], USER[1], "posts"]).unwrap_or(0).checked_add(1).or_bad_request("直播次数溢出")?;
+        .get_i64_or_zero(&[USER[0], USER[1], "posts"]).checked_add(1).or_bad_request("直播次数溢出")?;
     let times_path = [USER[0], USER[1], "stages", stage, "liveTimes"];
-    let times = state
-        .get_i64(&times_path).unwrap_or(0).checked_add(1).or_bad_request("关卡直播次数溢出")?;
+    let times = state.get_i64_or_zero(&times_path).checked_add(1).or_bad_request("关卡直播次数溢出")?;
     let ending_path = [USER[0], USER[1], "liveEndings", &ending];
     let ending_times = state
-        .get_i64(&ending_path).unwrap_or(0).checked_add(1).or_bad_request("直播结局次数溢出")?;
+        .get_i64_or_zero(&ending_path).checked_add(1).or_bad_request("直播结局次数溢出")?;
     let fans_path = [USER[0], USER[1], "fans"];
-    let fans = state
-        .get_i64(&fans_path)
-        .unwrap_or(0)
+    let fans = state.get_i64_or_zero(&fans_path)
         .max(0)
         .saturating_add(FANS_PER_LIVE)
         .min(i64::from(i32::MAX));
@@ -470,11 +446,11 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         json!({"liveId": live_id, "process": process, "ending": ending}),
     )?;
     let camera = [USER[0], USER[1], "cameraLv"];
-    let previous_level = state.get_i64(&camera).unwrap_or(0);
+    let previous_level = state.get_i64_or_zero(&camera);
     refresh_camera(state, data)?;
     refresh_missions(state, data)?;
     let mut push = Vec::new();
-    let level = state.get_i64(&camera).unwrap_or(0);
+    let level = state.get_i64_or_zero(&camera);
     if level > previous_level {
         push.push(json!({"path":"act4funCameraLvUpdate","payload":{}}));
     }
@@ -488,7 +464,7 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
     })
 }
 
-fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Value, RuleError> {
+fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Value> {
     let data = data(pkg)?;
     refresh_missions(state, data)?;
     let mut collected = Vec::new();
@@ -498,8 +474,8 @@ fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Valu
         let progress = state
             .get(&[USER[0], USER[1], "missions", &id])
             .unwrap_or(Value::Null);
-        if progress.get("finished").and_then(Value::as_bool) != Some(true)
-            || progress.get("hasRecv").and_then(Value::as_bool) == Some(true)
+        if progress.field_bool("finished") != Some(true)
+            || progress.field_bool("hasRecv") == Some(true)
         {
             continue;
         }
@@ -520,7 +496,7 @@ pub(super) fn command(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     match action {
         "liveSettle" => live_settle(state, pkg, args),
         "recvMission" => recv_mission(state, pkg, now),

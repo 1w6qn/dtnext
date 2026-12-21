@@ -1,15 +1,12 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::tables::dictionary;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, RETRO_ACT_LIST, RETRO_STAGE_LIST, RETRO_TABLE,
 };
-use dtnext_state::PlayerState;
-use serde_json::Value;
 
 use crate::act9d0::{self, retro_pass::HISTORY};
-use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 /// 有效权限需有逐关首通来源记录，发奖与消费权限在同一候选状态完成。
 pub fn retro_pass_reward(
@@ -18,7 +15,7 @@ pub fn retro_pass_reward(
     now: i64,
     retro_id: &str,
     activity_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     if retro_id.is_empty() || activity_id.is_empty() {
         return Ok(Vec::new());
     }
@@ -126,8 +123,7 @@ fn stage_displays_coin(package: &Package, stage: &str, coin: &str) -> bool {
         .and_then(|row| row.table("StageDropInfo"))
         .and_then(|row| row.list("DisplayDetailRewards"))
         .is_some_and(|rows| {
-            (0..rows.len())
-                .filter_map(|i| rows.table(i))
+            rows.records()
                 .any(|row| row.i64("DropType") == Some(8) && row.str("Id") == Some(coin))
         })
 }
@@ -144,13 +140,13 @@ fn first_clear_furniture<'a>(
         let reward = rewards.table(i)?;
         let drop = package.enum_name(
             "enum__Torappu_StageDropType",
-            reward.i64("DropType").unwrap_or(0),
+            reward.i64_or_zero("DropType"),
         )?;
         if !matches!(drop, "ONCE" | "COMPLETE") {
             continue;
         }
         if package.enum_name(ITEM_TYPE_ENUM, reward.i64("Type")?)? == "FURN" {
-            let id = reward.str("Id").filter(|id| !id.is_empty())?;
+            let id = reward.nonempty_str("Id")?;
             if !furniture.insert(id) {
                 return None;
             }

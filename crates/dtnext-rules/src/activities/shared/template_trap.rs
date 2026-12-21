@@ -1,8 +1,4 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 // applied=false 表示业务拒绝，changed=false 也可能是重复提交同一编队。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +44,7 @@ pub(crate) fn valid_template_squad(
     squad.iter().enumerate().all(|(index, id)| {
         !squad[..index].contains(id)
             && trap_count(&owned, id) > 0
-            && (0..traps.len())
-                .filter_map(|i| traps.table(i))
+            && traps.records()
                 .any(|row| row.str("Key") == Some(id))
     })
 }
@@ -60,7 +55,7 @@ pub fn submit_trap_squad(
     now: i64,
     domain: Option<&str>,
     squad: Option<&[String]>,
-) -> Result<TrapSquadOutcome, RuleError> {
+) -> RuleResult<TrapSquadOutcome> {
     if domain.map(str::trim) == Some(crate::act32side::ID)
         && !package.zip(squad).is_some_and(|(package, squad)| {
             crate::act32side::valid_trap_squad(state, package, now, squad)
@@ -99,7 +94,7 @@ pub fn set_trap_squad(
     state: &mut PlayerState,
     trap_domain_id: Option<&str>,
     trap_squad: Option<&[String]>,
-) -> Result<TrapSquadOutcome, RuleError> {
+) -> RuleResult<TrapSquadOutcome> {
     let Some(domain_id) = trap_domain_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(rejected());
     };

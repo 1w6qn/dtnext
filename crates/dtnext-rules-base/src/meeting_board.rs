@@ -2,13 +2,9 @@ mod history;
 pub use history::public_card as public_board_visitor;
 pub use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time};
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_TABLE, BUILDING_ROOT_CLASS, CLUE_ROOT_CLASS, CLUE_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
-use crate::{RuleError, RuleOptionExt};
 
 /// 缺省值来自 messageLeaveBoardConstData 及会客室信用配置。
 pub const DEFAULT_VISITOR_BONUS: i64 = 30;
@@ -129,7 +125,7 @@ fn board_of(leave: &Value) -> BoardContent {
         weekly_visit: sp_i64(leave, "thisWeek"),
         last_week_visit: sp_i64(leave, "lastWeekSum"),
         last_week_sp_reward: sp_i64(leave, "lastWeek"),
-        last_show_ts: leave.get("lastShowTs").and_then(Value::as_i64).unwrap_or(0),
+        last_show_ts: leave.field_i64("lastShowTs").unwrap_or(0),
         ..BoardContent::default()
     }
 }
@@ -140,7 +136,7 @@ fn read_leave(state: &mut PlayerState, slot_id: &str) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<(), RuleError> {
+fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> RuleResult {
     state.set_value(
         &["building", "rooms", "MEETING", slot_id, "messageLeave"],
         leave,
@@ -152,7 +148,7 @@ pub fn get_message_board_content(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<BoardContent, RuleError> {
+) -> RuleResult<BoardContent> {
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(empty_board(now));
     };
@@ -169,7 +165,7 @@ pub fn get_message_board_content(
     if let Some(credit) = board.current_credit {
         set_weekly_credit(&mut leave, credit);
     }
-    if leave.get("lastShowTs").and_then(Value::as_i64).is_none_or(|ts| ts < now) {
+    if leave.field_i64("lastShowTs").is_none_or(|ts| ts < now) {
         leave["lastShowTs"] = json!(now);
     }
     if leave != original {
@@ -198,7 +194,7 @@ pub fn confirm_message_board_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-) -> Result<BoardRewardOutcome, RuleError> {
+) -> RuleResult<BoardRewardOutcome> {
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(BoardRewardOutcome::default());
     };
@@ -223,12 +219,7 @@ pub fn confirm_message_board_reward(
     Ok(BoardRewardOutcome { reward })
 }
 
-fn award_board_credit(
-    state: &mut PlayerState,
-    leave: &mut Value,
-    now: i64,
-    reward: i64,
-) -> Result<(), RuleError> {
+fn award_board_credit(state: &mut PlayerState, leave: &mut Value, now: i64, reward: i64) -> RuleResult {
     crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, reward)?;
     leave["lastUpdateSpTs"] = json!(now);
     Ok(())
@@ -240,14 +231,9 @@ fn social_reward(state: &mut PlayerState, slot: &str) -> Value {
         .unwrap_or_else(|| json!({ "daily": 0, "search": 0 }))
 }
 
-fn update_info_share(
-    state: &mut PlayerState,
-    slot: &str,
-    now: i64,
-    reward: &Value,
-) -> Result<(), RuleError> {
-    let daily = reward["daily"].as_i64().unwrap_or(0);
-    let search = reward["search"].as_i64().unwrap_or(0);
+fn update_info_share(state: &mut PlayerState, slot: &str, now: i64, reward: &Value) -> RuleResult {
+    let daily = reward["daily"].i64_or_zero();
+    let search = reward["search"].i64_or_zero();
     let path = ["building", "rooms", "MEETING", slot, "infoShare"];
     let mut share = state.get(&path).filter(Value::is_object).unwrap_or_else(|| json!({}));
     share["ts"] = json!(now);
@@ -256,11 +242,7 @@ fn update_info_share(
     Ok(())
 }
 
-pub fn start_info_share(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn start_info_share(state: &mut PlayerState, package: Option<&Package>, now: i64) -> RuleResult {
     crate::accrue::accrue_char_ap(state, now)?;
     let Some(slot) = meeting_slot(state) else {
         return Ok(());
@@ -294,12 +276,12 @@ pub fn accrue_info_share(
     state: &mut PlayerState,
     _package: Option<&Package>,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(slot) = meeting_slot(state) else {
         return Ok(false);
     };
     let path = ["building", "rooms", "MEETING", slot.as_str(), "infoShare", "ts"];
-    let deadline = state.get_i64(&path).unwrap_or(0);
+    let deadline = state.get_i64_or_zero(&path);
     if deadline <= 0
         || deadline > now
         || ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) != Some(deadline)
@@ -313,11 +295,7 @@ pub fn accrue_info_share(
     )?)
 }
 
-pub fn start_info_share_session(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn start_info_share_session(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let constants = crate::clue::load_clue_constants(package);
     if crate::accrue::building_clock(state).is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
@@ -328,21 +306,19 @@ pub fn start_info_share_session(
     let slot = meeting_slot(state).or_bad_request("会客室不存在")?;
     let room = state.get(&["building", "rooms", "MEETING", &slot]).or_bad_request("会客室不存在")?;
     let share = room.get("infoShare").unwrap_or(&Value::Null);
-    RuleError::reject_if(share.get("ts").and_then(Value::as_i64).unwrap_or(0) > now, "情报分享仍在进行")?;
-    if share.get("reward").and_then(Value::as_i64).unwrap_or(0) > 0 {
-        return Err(RuleError::bad_request("请先领取上次情报分享奖励"));
-    }
-    let board = room.get("board").and_then(Value::as_object).or_bad_request("情报线索尚未集齐")?;
-    let stock = room.get("ownStock").and_then(Value::as_array).or_bad_request("自有线索库存不存在")?;
+    RuleError::reject_if(share.field_i64("ts").unwrap_or(0) > now, "情报分享仍在进行")?;
+    RuleError::reject_if(share.field_i64("reward").unwrap_or(0) > 0, "请先领取上次情报分享奖励")?;
+    let board = room.field_object("board").or_bad_request("情报线索尚未集齐")?;
+    let stock = room.field_array("ownStock").or_bad_request("自有线索库存不存在")?;
     let mut consumed = std::collections::BTreeSet::new();
     for faction in &constants.factions {
         let id = board.get(faction).and_then(Value::as_str).or_bad_request("情报线索尚未集齐")?;
         if !consumed.insert(id.to_string())
             || !stock.iter().any(|clue| {
-                clue.get("id").and_then(Value::as_str) == Some(id)
-                    && clue.get("type").and_then(Value::as_str) == Some(faction.as_str())
-                    && clue.get("inUse").and_then(Value::as_i64) == Some(1)
-                    && clue.get("ts").and_then(Value::as_i64).is_some_and(|ts| ts > now)
+                clue.field_str("id") == Some(id)
+                    && clue.field_str("type") == Some(faction.as_str())
+                    && clue.field_i64("inUse") == Some(1)
+                    && clue.field_i64("ts").is_some_and(|ts| ts > now)
             })
         {
             return Err(RuleError::bad_request("线索板包含无效或过期线索"));
@@ -351,7 +327,7 @@ pub fn start_info_share_session(
     let remaining = stock
         .iter()
         .filter(|clue| {
-            !clue.get("id").and_then(Value::as_str).is_some_and(|id| consumed.contains(id))
+            !clue.field_str("id").is_some_and(|id| consumed.contains(id))
         })
         .cloned()
         .collect();
@@ -399,7 +375,7 @@ pub fn claim_info_share_reward(
     package: &Package,
     now: i64,
     expected_share: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if crate::accrue::building_clock(state).is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     } else {
@@ -409,9 +385,9 @@ pub fn claim_info_share_reward(
     }
     accrue_info_share(state, Some(package), now)?;
     let Some(slot) = meeting_slot(state) else { return Ok(false); };
-    let deadline = state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]).unwrap_or(0);
+    let deadline = state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]);
     if deadline <= 0 || deadline > now || deadline != expected_share
-        || state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"]).unwrap_or(0) <= 0
+        || state.get_i64_or_zero(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"]) <= 0
         || ext_get_i64(state, &["meetingBoard", "infoShare", "claimed"]) == Some(deadline)
     {
         return Ok(false);
@@ -502,7 +478,7 @@ pub fn get_info_share_reward(
     package: Option<&Package>,
     now: i64,
     friend_count: i64,
-) -> Result<InfoShareOutcome, RuleError> {
+) -> RuleResult<InfoShareOutcome> {
     crate::accrue::accrue_char_ap(state, now)?;
     let cfg = package.map(load_meeting_board_constants).unwrap_or_default();
     let per_visit = credit_per_visit(package, state, cfg.credit_guaranteed);
@@ -514,7 +490,7 @@ pub fn get_info_share_reward(
         });
     };
     let mut reward = social_reward(state, &slot);
-    let current_search = reward["search"].as_i64().unwrap_or(0);
+    let current_search = reward["search"].i64_or_zero();
     let search_credit = if friend_count > 0 {
         current_search
             .saturating_add(friend_count.saturating_mul(per_visit))
@@ -549,7 +525,7 @@ pub fn credit_active_share_visit(
     friend_id: &str,
     deadline: i64,
     previous_share_visit: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     use dtnext_state::WalletCurrency::SocialPoint;
 
     const PATH: &[&str] = &["meetingBoard", "shareVisitCredit"];
@@ -578,15 +554,12 @@ pub fn credit_active_share_visit(
         return Ok(0);
     }
     let used = if saved_day == day {
-        saved["used"].as_i64().unwrap_or(0).clamp(0, daily_limit)
+        saved["used"].i64_or_zero().clamp(0, daily_limit)
     } else {
         0
     };
     let switched_at = saved["switchedAt"].as_i64().unwrap_or(now);
-    let mut sessions: serde_json::Map<String, Value> = saved["sessions"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut sessions: serde_json::Map<String, Value> = saved["sessions"].object_entries()
         .filter(|(_, row)| row["end"].as_i64().is_some_and(|end| end > now))
         .map(|(uid, row)| (uid.clone(), row.clone()))
         .collect();
@@ -635,11 +608,11 @@ pub fn visit_building(
     package: Option<&Package>,
     now: i64,
     friend_id: &str,
-) -> Result<VisitOutcome, RuleError> {
+) -> RuleResult<VisitOutcome> {
     if let Some(package) = package {
         crate::mission::on_visit_building(state, package)?;
     }
-    let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+    let social_point = state.get_i64_or_zero(&["status", "socialPoint"]);
     if friend_id.is_empty() {
         return Ok(VisitOutcome {
             credited: false,

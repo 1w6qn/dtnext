@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_4";
@@ -26,16 +26,13 @@ fn ending_completed(state: &mut PlayerState, required: Option<&str>) -> bool {
             counts.iter().any(|(id, count)| {
                 id.starts_with("ro4_ending_")
                     && required.is_none_or(|required| required == id)
-                    && count.as_i64().unwrap_or(0) > 0
+                    && count.i64_or_zero() > 0
             })
         })
 }
 
 fn fragment_count(current: &Value, id: &str) -> usize {
-    current["module"]["fragment"]["fragments"]
-        .as_object()
-        .into_iter()
-        .flat_map(|fragments| fragments.values())
+    current["module"]["fragment"]["fragments"].object_values()
         .filter(|item| item["id"].as_str() == Some(id) && item["used"].as_bool() != Some(true))
         .count()
 }
@@ -321,7 +318,7 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option
 }
 
 pub(in crate::rlv2) fn filter_options(state: &mut PlayerState, current: &Value, scene: &mut Value) {
-    let id = scene["id"].as_str().unwrap_or_default();
+    let id = scene["id"].str_or_empty();
     let crown_locked =
         id == "scene_ro4_fin1_enter" && !ending_completed(state, Some("ro4_ending_1"));
     let sacrifice_locked = id == "scene_ro4_sacrifice1_enter" && !ending_completed(state, None);
@@ -368,7 +365,7 @@ pub(in crate::rlv2) fn apply_choice(
     choice: &str,
     now: i64,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let cost = idea_cost(choice);
     if trade_badge(choice) {
         super::super::sarkaz_mechanics::consume_item(current, BADGE, 1)?;
@@ -518,9 +515,7 @@ pub(in crate::rlv2) fn is_travel(current: &Value, zone: i64) -> bool {
 }
 
 pub(in crate::rlv2) fn stage_pool_floor(current: &Value, zone: i64) -> i64 {
-    let id = current["map"]["zones"][zone.to_string()]["id"]
-        .as_str()
-        .unwrap_or_default();
+    let id = current["map"]["zones"][zone.to_string()]["id"].str_or_empty();
     if matches!(id, TRAVEL_ZONE | "zone_portal_end_1" | "zone_portal_end_2") {
         return 4;
     }
@@ -536,7 +531,7 @@ pub(in crate::rlv2) fn enter_travel(
     current: &mut Value,
     now: i64,
     zone: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let key = zone.to_string();
     let mut map_zone = current["map"]["zones"][&key].take();
     configure_nodes(state, current, 4, &mut map_zone);
@@ -578,7 +573,7 @@ pub(in crate::rlv2) fn battle_story(
     stage: &str,
     outcome: &super::super::battle::BattleOutcome,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     if stage == "ro4_duel_b"
         && outcome
             .enemy_kills

@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use crate::{GrantedItem, RuleError};
+use dtnext_rules_core::prelude::*;
 
 pub use dtnext_rules_base::recycle::*;
 
@@ -9,7 +7,7 @@ pub fn settle(
     package: &Package,
     now: i64,
     requested: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     settle_with(state, package, now, requested, |candidate, rewards| {
         crate::grant_rewards(candidate, Some(package), now, rewards)
     })

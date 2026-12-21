@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act24side::{COLLAB_SEQUEL, MissionBattle};
 
@@ -10,7 +11,7 @@ pub(crate) fn refresh_act24side_missions(
     pkg: &Package,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_edition(id) || !crate::act24side::entered(state) {
         return Ok(());
     }
@@ -29,7 +30,7 @@ pub(crate) fn record_act24side_battle(
     state: &mut PlayerState,
     pkg: &Package,
     battle: &MissionBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_edition(battle.id) || !crate::act24side::entered(state) {
         return Ok(());
     }
@@ -59,7 +60,7 @@ pub(crate) fn update_mission(
     pkg: &Package,
     meta: &MissionDef,
     battle: Option<&MissionBattle<'_>>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -78,14 +79,13 @@ pub(crate) fn update_mission(
         ("ActivityCoinGain", "0") if param_at(meta, 1) == meta.mission_group => {
             let material = param_at(meta, 3);
             let gained = state
-                .get_i64(&[
+                .get_i64_or_zero(&[
                     "dnExt",
                     "act24side",
                     &meta.mission_group,
                     "gained",
                     material,
-                ])
-                .unwrap_or_default();
+                ]);
             (int_or(param_at(meta, 2), 0), saved.max(gained))
         }
         ("CompleteStageCondition", "8") => {
@@ -144,7 +144,7 @@ fn pass_stages_and_ride(
     state: &mut PlayerState,
     meta: &MissionDef,
     battle: Option<&MissionBattle<'_>>,
-) -> Result<(i64, i64), RuleError> {
+) -> RuleResult<(i64, i64)> {
     let mut target = 0;
     let mut value = 0;
     for stage in param_at(meta, 2)
@@ -167,7 +167,7 @@ fn pass_stages_and_ride(
             &meta.id,
             unit,
         ];
-        let mut recorded = state.get_i64(&path).unwrap_or_default() > 0;
+        let mut recorded = state.get_i64_or_zero(&path) > 0;
         if !recorded
             && battle.is_some_and(|battle| {
                 battle.rank >= 2
@@ -195,10 +195,7 @@ fn qualifying_stage<'a>(
 }
 
 fn killed_count(stats: &Value, enemy: &str) -> i64 {
-    stats
-        .as_array()
-        .into_iter()
-        .flatten()
+    stats.array_items()
         .filter(|row| {
             let key = &row["Key"];
             key["enemyId"].as_str() == Some(enemy)
@@ -222,10 +219,7 @@ fn count(value: &Value) -> Option<i64> {
 }
 
 fn simple_count(extra: &Value, event: &str) -> i64 {
-    extra
-        .as_object()
-        .into_iter()
-        .flatten()
+    extra.object_entries()
         .filter_map(|(key, value)| {
             let (_, stat) = key.strip_prefix("SIMPLE,")?.split_once(',')?;
             if stat != event {

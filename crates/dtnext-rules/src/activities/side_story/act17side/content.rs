@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{List, Package, Record};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::tables::{RETRO_ROOT_CLASS, RETRO_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS};
-use crate::RuleError;
 
 const DETAIL_FIELD: &str = "TypeAct17sideData";
 const ACTIVITY_TYPE_ID: i64 = 13;
@@ -51,7 +49,7 @@ pub(super) struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    pub fn load(package: &'a Package, id: &str) -> Result<Option<Self>, RuleError> {
+    pub fn load(package: &'a Package, id: &str) -> RuleResult<Option<Self>> {
         let invalid = || RuleError::internal(format!("愚人号内容配置无效：{id}"));
         let Some((id, detail, retro)) = details(package).find(|(key, _, _)| *key == id) else {
             return Ok(None);
@@ -260,7 +258,7 @@ fn mission_rows<'a>(package: &'a Package, group_id: &str) -> Option<Records<'a>>
 }
 
 fn window_open(row: Record<'_>, now: i64) -> bool {
-    let start = row.i64("StartTs").unwrap_or(0);
-    let end = row.i64("EndTs").unwrap_or(0);
+    let start = row.i64_or_zero("StartTs");
+    let end = row.i64_or_zero("EndTs");
     start > 0 && now >= start && (end <= 0 || now <= end)
 }

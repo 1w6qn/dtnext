@@ -1,8 +1,7 @@
 use dtnext_rules_core::report::battle_stats_payload;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use super::SharedStage;
-use super::{Battle, RuleError, StandardBattleFinishOutcome};
+use super::{Battle, StandardBattleFinishOutcome};
 use crate::activities::missions::StageMissionActivity;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
@@ -16,7 +15,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         outcome: &mut StandardBattleFinishOutcome,
         mission_ctx: &crate::mission::BattleMissionCtx,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         let (package, started_at, now) = (activities.package, activities.started_at, activities.now);
         let stage = self.stage;
@@ -182,7 +181,7 @@ impl Battle<'_> {
         state: &mut PlayerState,
         stage_id: &str,
         outcome: &StandardBattleFinishOutcome,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let activities = &self.activities;
         if let Some(settlement) = &activities.interlock {
             settlement.on_clear(

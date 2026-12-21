@@ -2,15 +2,11 @@ mod activity;
 pub(crate) mod gallery;
 mod standard;
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::item::consumable::{self, GrantSource};
 use dtnext_rules_core::tables::{GACHA_TABLE, ITEM_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::char_grant::{grant_char, CharGetOutcome, CharPotent};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 use standard::uni_collection_contents;
 
 pub use dtnext_rules_core::reward::{
@@ -48,7 +44,7 @@ pub fn grant_rewards_with_chars(
     package: &Package,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     grant_rewards_with_char_granter(state, package, now, rewards, |state, pkg, now, id| {
         grant_char(state, pkg, now, id, "NORMAL")
     })
@@ -64,8 +60,8 @@ pub(crate) fn grant_rewards_with_char_granter(
         &Package,
         i64,
         &str,
-    ) -> Result<CharGetOutcome, RuleError>,
-) -> Result<GrantOutcome, RuleError> {
+    ) -> RuleResult<CharGetOutcome>,
+) -> RuleResult<GrantOutcome> {
     let mut out = GrantOutcome::default();
     for reward in rewards {
         if reward.id.is_empty() || reward.count <= 0 {
@@ -96,7 +92,7 @@ pub(crate) fn grant_activity_potential(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mapping = package
         .record(ITEM_TABLE, "ActivityPotentialCharacters", &reward.id)
         .or_internal("活动文件夹缺少干员映射")?;
@@ -122,9 +118,7 @@ pub(crate) fn grant_activity_potential(
         };
         (received, reward.count)
     } else {
-        if char_id.is_empty() {
-            return Err(RuleError::internal("活动文件夹发放后缺少干员实例"));
-        }
+        RuleError::internal_if(char_id.is_empty(), "活动文件夹发放后缺少干员实例")?;
         (grant_char(state, package, now, char_id, "NORMAL")?, reward.count - 1)
     };
     if copies > 0 {
@@ -133,9 +127,7 @@ pub(crate) fn grant_activity_potential(
             .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
             .and_then(|record| record.i64("MaxPotentialLevel"))
             .unwrap_or(5);
-        let current = state
-            .get_i64(&["troop", "chars", &inst.to_string(), "potentialRank"])
-            .unwrap_or(0);
+        let current = state.get_i64_or_zero(&["troop", "chars", &inst.to_string(), "potentialRank"]);
         let next = current.saturating_add(copies).min(max);
         if next > current {
             dtnext_rules_core::character::set_char_value(state, inst, "potentialRank", json!(next))?;
@@ -153,7 +145,7 @@ pub fn grant_reward(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if reward.id.is_empty() || reward.count <= 0 {
         return Ok(false);
     }
@@ -212,7 +204,7 @@ pub fn grant_rewards(
     package: Option<&Package>,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
         if let Some(granted) = activity::try_grant_batch(state, package, now, reward)? {
@@ -243,7 +235,7 @@ pub(crate) fn grant_confirmed_bundle(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     if reward.id.trim().is_empty() || reward.count <= 0 || reward.item_type == "NONE" {
         return Ok(None);
     }
@@ -287,7 +279,7 @@ pub(crate) fn grant_activity_rewards(
     activity_id: &str,
     rewards: &[RewardBundle],
     expiries: Option<&Value>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut items = Vec::new();
     for reward in rewards {
         if !dtnext_rules_core::item::is_consumable_type(&reward.item_type) {
@@ -325,8 +317,6 @@ pub(crate) fn grant_activity_rewards(
         consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
         merge_item(&mut items, granted_item(reward));
     }
-    if items.is_empty() && !rewards.is_empty() {
-        return Err(RuleError::internal("活动奖励未实际发放"));
-    }
+    RuleError::internal_if(items.is_empty() && !rewards.is_empty(), "活动奖励未实际发放")?;
     Ok(items)
 }

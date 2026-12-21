@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 const THEME: &str = "rogue_6";
@@ -31,10 +30,7 @@ pub(super) fn nearby<'a>(
 }
 
 pub(super) fn neighbours(node: &Value) -> impl Iterator<Item = String> + '_ {
-    node["next"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    node["next"].array_items()
         .filter_map(node_index)
         .map(|id| id.to_string())
 }
@@ -86,7 +82,7 @@ fn nodes_mut<'a>(
     map: &'a mut Value,
     module: &'a mut Value,
     zone_key: &str,
-) -> Result<(&'a mut Map<String, Value>, &'a mut Map<String, Value>), RuleError> {
+) -> RuleResult<(&'a mut Map<String, Value>, &'a mut Map<String, Value>)> {
     let zone_id = map["zones"][zone_key]["id"].as_str().or_internal("网格区域缺少 ID")?.to_owned();
     let nodes = map
         .pointer_mut(&format!("/zones/{zone_key}/nodes"))
@@ -172,7 +168,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     start: (usize, usize),
     now: i64,
     recalled: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone_key = zone.to_string();
     let path = bandit_path(&zone_key);
     if crate::ext::ext_get(state, &path).is_some() {
@@ -249,11 +245,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     Ok(())
 }
 
-fn remove_savage_delta(
-    state: &mut PlayerState,
-    module_key: &str,
-    id: &str,
-) -> Result<(), RuleError> {
+fn remove_savage_delta(state: &mut PlayerState, module_key: &str, id: &str) -> RuleResult {
     state.remove_value_with_delta(&[
         "rlv2", "current", "module", "gridZone", "zones", module_key, "nodes", id, "content",
         "savage",
@@ -269,7 +261,7 @@ pub(super) fn step_bandits(
     player_id: &str,
     now: i64,
     changed: &mut BTreeSet<String>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let before = bandits(state, zone_key);
     if before.is_empty() {
         return Ok(());
@@ -334,7 +326,7 @@ pub(in crate::rlv2) fn settle_resident_victory(
     state: &mut PlayerState,
     zone: i64,
     node_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let zone_key = zone.to_string();
     let camp = state.get_i64(&[
         "rlv2", "current", "map", "zones", &zone_key, "nodes", node_id, "type",

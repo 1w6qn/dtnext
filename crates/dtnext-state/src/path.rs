@@ -160,6 +160,10 @@ impl PlayerState {
         self.slot_at(path)?.as_i64()
     }
 
+    pub fn get_i64_or_zero(&mut self, path: &[&str]) -> i64 {
+        self.get_i64(path).unwrap_or_default()
+    }
+
     pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
         self.slot_at(path)?.string_value().map(|text| text.into_owned())
     }

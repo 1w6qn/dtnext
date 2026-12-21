@@ -7,14 +7,9 @@ mod market;
 pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-use crate::{RuleError, RuleOptionExt};
 use crate::activities::shared::milestone;
 
 pub use event::stage_belongs;
@@ -62,7 +57,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let Some(id) = content::edition(package, now, true) else {
         return Ok(Vec::new());
     };
@@ -92,7 +87,7 @@ pub fn refresh(
     Ok(messages)
 }
 
-fn mark_announced(state: &mut PlayerState, id: &str, key: &str) -> Result<bool, RuleError> {
+fn mark_announced(state: &mut PlayerState, id: &str, key: &str) -> RuleResult<bool> {
     let path = ["dnExt", ORIGINAL, id, "announced", key];
     Ok(state.set_value(&path, json!(true))?)
 }
@@ -107,12 +102,7 @@ fn points(state: &mut PlayerState, id: &str) -> i64 {
         .unwrap_or(STARTING_POINTS)
 }
 
-fn initialize(
-    state: &mut PlayerState,
-    id: &str,
-    data: &MarketData<'_>,
-    now: i64,
-) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, id: &str, data: &MarketData<'_>, now: i64) -> RuleResult {
     for (key, default) in [
         ("day", json!(0)),
         ("signedIn", json!(false)),
@@ -139,9 +129,7 @@ fn initialize(
         market.state = Phase::BeforeSale;
         save_market(state, id, &market)?;
     }
-    let day = state
-        .get_i64(&["activity", TYPE, id, "day"])
-        .unwrap_or_default();
+    let day = state.get_i64_or_zero(&["activity", TYPE, id, "day"]);
     let calendar = game_day_key(now);
     let signed_path = ["activity", TYPE, id, "signedIn"];
     let signed_in = state.get(&signed_path) == Some(json!(true));
@@ -171,7 +159,7 @@ fn initialize(
     Ok(())
 }
 
-fn load_market(state: &mut PlayerState, id: &str) -> Result<Market, RuleError> {
+fn load_market(state: &mut PlayerState, id: &str) -> RuleResult<Market> {
     let row = state
         .get(&["activity", TYPE, id])
         .unwrap_or_else(|| json!({}));
@@ -183,7 +171,7 @@ fn load_market(state: &mut PlayerState, id: &str) -> Result<Market, RuleError> {
     Ok(market)
 }
 
-fn save_market(state: &mut PlayerState, id: &str, market: &Market) -> Result<(), RuleError> {
+fn save_market(state: &mut PlayerState, id: &str, market: &Market) -> RuleResult {
     let Value::Object(fields) =
         serde_json::to_value(market)?
     else {
@@ -209,7 +197,7 @@ fn remove_market_keys<'a>(
     path: &mut Vec<&'a str>,
     previous: &'a Value,
     next: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     // 客户端递归合并字典，必须显式清除上一轮的预测和结算条目。
     if let (Some(previous), Some(next)) = (previous.as_object(), next.as_object()) {
         for (key, value) in previous {
@@ -231,7 +219,7 @@ pub fn apply(
     now: i64,
     id: &str,
     action: Action,
-) -> Result<Option<Settlement>, RuleError> {
+) -> RuleResult<Option<Settlement>> {
     if content::edition(package, now, false) != Some(id) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("汐斯塔风情街当前未营业"));
     }
@@ -240,7 +228,7 @@ pub fn apply(
     initialize(state, id, &data, now)?;
     let market = &mut load_market(state, id)?;
     let day_path = ["activity", TYPE, id, "day"];
-    let day = state.get_i64(&day_path).unwrap_or_default();
+    let day = state.get_i64_or_zero(&day_path);
     let calendar = game_day_key(now);
     let sign_in = ["dnExt", ORIGINAL, id, "signInDate"];
     let settled = ["dnExt", ORIGINAL, id, "settledDay"];
@@ -374,7 +362,7 @@ pub fn claim(
     now: i64,
     id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     if content::edition(package, now, true) != Some(id) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("风情街营业奖励当前未开放"));
     }

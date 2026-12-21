@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeSet;
 
@@ -69,7 +69,7 @@ const NON_GUIDED: i64 = 5;
 const CAMP: i64 = 524_288;
 const DUEL: i64 = 262_144;
 
-pub(in crate::rlv2) fn record_ending(state: &mut PlayerState, brief: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_ending(state: &mut PlayerState, brief: &Value) -> RuleResult {
     if let Some(ending) = brief["ending"].as_str().filter(|id| !id.is_empty()) {
         crate::ext::ext_set_i64(state, &["rlv2", "jiyuanEndings", ending], 1)?;
         crate::ext::ext_set_i64(state, &["rlv2", "jiyuanEndings", "any"], 1)?;
@@ -147,7 +147,7 @@ pub(in crate::rlv2) fn show_choice(state: &mut PlayerState, current: &Value, cho
     }
 }
 
-pub(in crate::rlv2) fn borrow_candle(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn borrow_candle(state: &mut PlayerState) -> RuleResult {
     let key = ["rlv2", "run", "jiyuanBorrowed"];
     RuleError::reject_if(crate::ext::ext_get_i64(state, &key).is_some(), "本次探索已借用司岁台库存")?;
     crate::ext::ext_set_i64(state, &key, 1).map(drop)
@@ -157,7 +157,7 @@ pub(in crate::rlv2) fn choice_condition(current: &Value, player: &Value, choice:
     if let Some((kind, cost)) = expedition_spec(choice) {
         return Some(
             (kind != "GUIDED" || (has_relic(current, BOX) && !has_relic(current, PAINT)))
-                && (cost == 0 || player["property"]["hp"]["current"].as_i64().unwrap_or(0) > cost)
+                && (cost == 0 || player["property"]["hp"]["current"].i64_or_zero() > cost)
                 && current["troop"]["chars"].as_object().is_some_and(|chars| {
                     chars.keys().any(|inst| can_dispatch(current, inst, kind))
                 }),
@@ -388,7 +388,7 @@ pub(in crate::rlv2) fn on_enter(
     current: &mut Value,
     zone: i64,
     node_type: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if node_type == EV_REST && !super::super::portal::is_sky_zone(current, zone)
         && learned(state, "rogue_5_outbuff_51")
     {
@@ -455,7 +455,7 @@ pub(in crate::rlv2) fn ending_boss_choice(
     pkg: &Package,
     choice: &str,
     feature: &str,
-) -> Result<Option<(i64, String)>, RuleError> {
+) -> RuleResult<Option<(i64, String)>> {
     let selected = match choice {
         "choice_ro5_end1_1" => (5, "ro5_b_5".into()),
         "choice_ro5_end1_3" => (5, "ro5_b_5_b".into()),
@@ -485,7 +485,7 @@ pub(in crate::rlv2) fn on_story_relic(current: &Value, player: &mut Value, id: &
     match id {
         INSTRUMENT => {
             player["property"]["gold"] = json!(0);
-            let max = player["property"]["population"]["max"].as_i64().unwrap_or(0);
+            let max = player["property"]["population"]["max"].i64_or_zero();
             player["property"]["population"]["cost"] = json!(max);
         }
         DOLL => change_ending(player, "ro5_ending_5"),
@@ -505,7 +505,7 @@ pub(in crate::rlv2) fn ending_runes(
         return Vec::new();
     }
     let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
-    features.as_array().into_iter().flatten().filter_map(Value::as_str)
+    features.array_items().filter_map(Value::as_str)
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .collect()
 }
@@ -526,7 +526,7 @@ pub(in crate::rlv2) fn choice_stage(
     current: &Value,
     now: i64,
     event: &str,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     match choice {
         _ if recall_battle(choice) => Ok(Some(RECALL_STAGE.into())),
         "choice_ro5_camp1_5" | "choice_ro5_camp2_5" => Ok(Some("ro5_dv_5".into())),
@@ -547,9 +547,7 @@ pub(in crate::rlv2) fn choice_stage(
             let stages: Vec<_> = dtnext_data::record::strings(Some(id_list))
                 .filter(|id| id.ends_with("_b") == double)
                 .collect();
-            if stages.is_empty() {
-                return Err(RuleError::internal("明烛试炼关卡池为空"));
-            }
+            RuleError::internal_if(stages.is_empty(), "明烛试炼关卡池为空")?;
             let mut rng = SeededRng::new(seed(now, THEME, &format!("candleTrial|{event}")));
             Ok(Some(stages[rng_below(&mut rng, stages.len())].to_owned()))
         }
@@ -593,7 +591,7 @@ pub(in crate::rlv2) fn settle_stele(
     fled_or_killed: bool,
     hp: Option<f64>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !fled_or_killed && hp.is_none() {
         return Ok(());
     }
@@ -664,7 +662,7 @@ pub(in crate::rlv2) fn relic_pool(
                 && !id.starts_with("rogue_5_relic_final_")
                 && !id.starts_with("rogue_5_relic_explore_")
                 && (row.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
-                    || archive[*id]["state"].as_i64().unwrap_or(0) >= 1)
+                    || archive[*id]["state"].i64_or_zero() >= 1)
         })
         .map(|(id, _)| id.to_owned())
         .collect()
@@ -677,7 +675,7 @@ pub(in crate::rlv2) fn pick_relics(
     rare: bool,
     random: u64,
     count: usize,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let config = active_pool_config(state, THEME)?;
     let pool = relic_pool(state, detail, current, rare);
     Ok(pick_pool_n(random, &pool, count, config.as_ref(), PoolKind::ItemRelic))
@@ -783,7 +781,7 @@ pub(in crate::rlv2) fn shop_refresh_cost(current: &Value, remaining: i64) -> i64
     if !(1..=SHOP_REFRESH_LIMIT).contains(&remaining) {
         return 0;
     }
-    let extra = current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 12;
+    let extra = current["game"]["modeGrade"].i64_or_zero() >= 12;
     1 + SHOP_REFRESH_LIMIT - remaining + i64::from(extra)
 }
 
@@ -887,7 +885,7 @@ pub(in crate::rlv2) fn sky_shop(
     zone: &str,
     node: &str,
     now: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if let Some(shop) = crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]) {
         return Ok(shop);
     }
@@ -912,7 +910,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
     now: i64,
     first: bool,
     refreshes: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let event_index = next_event_index(state)?;
     let round = if crate::ext::ext_get(state, &["rlv2", "run", "jiyuanShops", zone, node]).is_some() {
         next_shop_generation(state)
@@ -952,10 +950,7 @@ pub(in crate::rlv2) fn sky_shop_stock(
             goods.push(good("g_tower", TOWER, 3));
         }
     }
-    if let Some(item) = shop["goods"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    if let Some(item) = shop["goods"].array_items()
         .filter_map(|row| row["itemId"].as_str())
         .find(|id| id.contains("_relic_") && !id.contains("_final_") && !has_relic(current, id))
     {
@@ -997,7 +992,7 @@ pub(in crate::rlv2) fn save_sky_shop(
     zone: &str,
     node: &str,
     shop: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     crate::ext::ext_set(
         state,
         &["rlv2", "run", "jiyuanShops", zone, node],
@@ -1026,7 +1021,7 @@ pub(in crate::rlv2) fn expedition_choice(
     mut current: Value,
     choice: Option<&str>,
     leave: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
@@ -1050,7 +1045,7 @@ pub(in crate::rlv2) fn expedition_choice(
             _ => 0,
         };
         if cost > 0 {
-            let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+            let hp = player["property"]["hp"]["current"].i64_or_zero();
             RuleError::reject_if(hp <= cost, "目标生命不足")?;
             player["property"]["hp"]["current"] = json!(hp - cost);
         }
@@ -1058,7 +1053,7 @@ pub(in crate::rlv2) fn expedition_choice(
             .push(json!(inst));
         current["troop"]["expeditionDetails"][inst] = json!(ty);
         let row = detail.dict_record("Choices", &id).or_internal("先行一步选项缺失")?;
-        let scene = row.str("NextSceneId").filter(|id| !id.is_empty()).or_internal("先行一步续幕未配置")?;
+        let scene = row.nonempty_str("NextSceneId").or_internal("先行一步续幕未配置")?;
         let seq = next_event_index(state)?;
         player["pending"][0] =
             super::super::choice::chain_scene_event(&detail, &current, &player, scene, seq);
@@ -1076,7 +1071,7 @@ pub(in crate::rlv2) fn expedition_choice(
     Ok(())
 }
 
-pub(in crate::rlv2) fn validate_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn validate_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let retired = state.get(&["rlv2", "current", "troop", "expedition"]);
     let selected = squad_members(squad);
     if retired
@@ -1110,7 +1105,7 @@ pub(in crate::rlv2) fn final_roster(
     pkg: &Package,
     current: &mut Value,
     choice: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let chars = current.pointer("/troop/chars").and_then(Value::as_object).or_internal("当前队伍缺失")?;
     let mut guided = Vec::new();
     let mut removed = Vec::new();
@@ -1169,10 +1164,7 @@ pub(in crate::rlv2) fn entry_ap(detail: &Record<'_>, feature: &str) -> Option<(S
     }
     let row = detail.dict_record("Relics", feature)?;
     let buffs = row.list("Buffs")?;
-    for i in 0..buffs.len() {
-        let Some(buff) = buffs.table(i) else {
-            continue;
-        };
+    for buff in buffs.records() {
         if buff.str("Key") != Some("secret_into_reward_once") {
             continue;
         }
@@ -1204,7 +1196,7 @@ pub(in crate::rlv2) fn on_new_floor(
     player: &mut Value,
     zone: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if has_relic(current, UNCEASING) {
         let zone_id = format!("zone_{zone}");
         let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
@@ -1283,7 +1275,7 @@ pub(in crate::rlv2) fn on_new_floor(
     if !rewards.is_empty() {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("界园内容包缺失")?;
         for reward in &mut rewards {
-            let before = player["property"]["gold"].as_i64().unwrap_or_default();
+            let before = player["property"]["gold"].i64_or_zero();
             grant_reward_item(state, pkg, THEME, &detail, player, current, reward, now)?;
             if reward["id"] == "rogue_5_gold" {
                 reward["count"] = json!(player["property"]["gold"].as_i64().unwrap_or_default() - before);
@@ -1312,10 +1304,7 @@ pub(in crate::rlv2) fn set_candle(char: &mut Value) -> bool {
 }
 
 pub(in crate::rlv2) fn candle_candidates(current: &Value) -> Vec<Value> {
-    current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    current["troop"]["chars"].object_entries()
         .filter(|(_, ch)| !candled(ch))
         .enumerate()
         .map(|(i, (inst, ch))| {
@@ -1331,10 +1320,7 @@ pub(in crate::rlv2) fn candle_candidates(current: &Value) -> Vec<Value> {
 }
 
 pub(in crate::rlv2) fn squad_members(squad: &Value) -> BTreeSet<String> {
-    squad["slots"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    squad["slots"].array_items()
         .filter_map(|slot| {
             let id = &slot["charInstId"];
             id.as_i64()
@@ -1367,15 +1353,9 @@ pub struct JiyuanBattleFacts {
 
 pub(in crate::rlv2) fn battle_report(report: &Value) -> JiyuanBattleFacts {
     let extra = &report["battleData"]["stats"]["extraBattleInfo"];
-    let keyed = extra
-        .as_object()
-        .into_iter()
-        .flatten()
+    let keyed = extra.object_entries()
         .map(|(k, v)| (k.as_str(), v));
-    let pairs = extra
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pairs = extra.array_items()
         .filter_map(|entry| Some((entry["Key"].as_str()?, &entry["Value"])));
     let mut survivors = BTreeSet::new();
     let mut challengers = BTreeSet::new();
@@ -1447,7 +1427,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
     state: &mut PlayerState,
     battle: &Value,
     survivors: &[String],
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     if survivors.is_empty() {
         return Ok(0);
     }
@@ -1460,10 +1440,7 @@ pub(in crate::rlv2) fn apply_battle_candles(
         .as_deref()
         == Some("NORMAL");
     let mut gained = 0;
-    for inst in battle["candleSquad"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    for inst in battle["candleSquad"].array_items()
         .filter_map(Value::as_str)
     {
         let Some(ch) = troop["chars"].get_mut(inst) else {
@@ -1489,11 +1466,8 @@ pub(in crate::rlv2) fn apply_battle_candles(
 }
 
 pub(in crate::rlv2) fn project_sky_shelf(current: &mut Value, zone: &str, node: &str, shop: &Value) {
-    let ids: Vec<_> = shop["goods"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|good| good["count"].as_i64().unwrap_or(0) > 0)
+    let ids: Vec<_> = shop["goods"].array_items()
+        .filter(|good| good["count"].i64_or_zero() > 0)
         .filter_map(|good| good["itemId"].as_str())
         .collect();
     let data = &mut current["module"]["sky"]["zones"][zone]["nodes"][node];

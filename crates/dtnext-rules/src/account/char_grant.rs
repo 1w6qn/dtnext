@@ -1,15 +1,12 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
 };
 use dtnext_rules_core::item::{item_type_name, Resource};
 use dtnext_rules_core::reward::merge_item;
-use dtnext_state::{PlayerState, WalletCurrency};
-use serde_json::{json, Value};
-
+use dtnext_state::WalletCurrency;
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::equip::catalog::char_equips;
-use crate::{GrantedItem, RuleError};
 
 mod festival_certificates;
 
@@ -47,7 +44,7 @@ fn credit_compensation(
     id: &str,
     count: i64,
     item_type: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if count <= 0 || id.is_empty() {
         return Ok(());
     }
@@ -61,7 +58,7 @@ fn push_festival_certificates(
     items: &mut Vec<GrantedItem>,
     classic: bool,
     count: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if count == 0 {
         return Ok(());
     }
@@ -74,7 +71,7 @@ fn push_festival_certificates(
     credit_compensation(state, items, id, count, kind)
 }
 
-fn check_festival_reward_total(current: i64, addition: i64) -> Result<(), RuleError> {
+fn check_festival_reward_total(current: i64, addition: i64) -> RuleResult {
     if current
         .checked_add(addition)
         .is_some_and(|sum| i32::try_from(sum).is_ok())
@@ -92,7 +89,7 @@ fn create_char(
     now: i64,
     char_inst_id: i64,
     char_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let key = char_key(char_inst_id);
     let mut changed = false;
     changed |= state.set_i64(&["troop", "chars", key.as_str(), "instId"], char_inst_id)?;
@@ -143,11 +140,7 @@ fn create_char(
     Ok(changed)
 }
 
-fn resolve_inst_id(
-    state: &mut PlayerState,
-    char_id: &str,
-    dex_inst: i64,
-) -> Result<i64, RuleError> {
+fn resolve_inst_id(state: &mut PlayerState, char_id: &str, dex_inst: i64) -> RuleResult<i64> {
     let matched = char_object(state, dex_inst)
         .as_ref()
         .and_then(char_id_of)
@@ -181,7 +174,7 @@ pub fn seed_history_roster<'a>(
     package: &Package,
     now: i64,
     ids: impl Iterator<Item = &'a str>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut inst = 1;
     for id in ids {
         if package.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none() {
@@ -209,7 +202,7 @@ pub(crate) fn grant_public_recruit(
     package: &Package,
     now: i64,
     char_id: &str,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     grant_char_inner(state, package, now, char_id, false, GrantSource::PublicRecruit)
 }
 
@@ -219,7 +212,7 @@ pub fn grant_char(
     now: i64,
     char_id: &str,
     from: &str,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     grant_char_inner(state, package, now, char_id, from == "CLASSIC", GrantSource::Ordinary)
 }
 
@@ -228,7 +221,7 @@ pub(crate) fn grant_verified_voucher_char(
     package: &Package,
     now: i64,
     char_id: &str,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     grant_char_inner(state, package, now, char_id, false, GrantSource::VerifiedVoucher)
 }
 
@@ -238,7 +231,7 @@ pub(crate) fn grant_festival_shop_char(
     now: i64,
     char_id: &str,
     classic: bool,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     grant_char_inner(state, package, now, char_id, classic, GrantSource::FestivalContract)
 }
 
@@ -249,12 +242,12 @@ fn grant_char_inner(
     char_id: &str,
     classic: bool,
     source: GrantSource,
-) -> Result<CharGetOutcome, RuleError> {
+) -> RuleResult<CharGetOutcome> {
     let festival_contract = source == GrantSource::FestivalContract;
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
-    let rarity = record.i64("Rarity").unwrap_or(0).max(0);
+    let rarity = record.i64_or_zero("Rarity").max(0);
     let festival = festival_contract
         .then(|| festival_certificates::receipt(package, classic, rarity))
         .transpose()?;
@@ -262,9 +255,7 @@ fn grant_char_inner(
         .i64("MaxPotentialLevel")
         .unwrap_or(DEFAULT_MAX_POTENTIAL);
 
-    let dex_inst = state
-        .get_i64(&["dexNav", "character", char_id, "charInstId"])
-        .unwrap_or(0);
+    let dex_inst = state.get_i64_or_zero(&["dexNav", "character", char_id, "charInstId"]);
     let is_new = !state.contains(&["dexNav", "character", char_id]);
     let mut items: Vec<GrantedItem> = Vec::new();
     let mut potent: Option<CharPotent> = None;
@@ -309,15 +300,11 @@ fn grant_char_inner(
         inst_id
     } else {
         let inst_id = resolve_inst_id(state, char_id, dex_inst)?;
-        let count = state
-            .get_i64(&["dexNav", "character", char_id, "count"])
-            .unwrap_or(0)
+        let count = state.get_i64_or_zero(&["dexNav", "character", char_id, "count"])
             + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
         let mut classic_count = if classic || festival_contract || source == GrantSource::PublicRecruit {
-            state
-                .get_i64(&["dexNav", "character", char_id, "classicCount"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["dexNav", "character", char_id, "classicCount"])
         } else {
             0
         };

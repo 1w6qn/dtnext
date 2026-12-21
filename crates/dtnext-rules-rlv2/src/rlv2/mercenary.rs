@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE, official_skills};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, SKIN_TABLE, SKINS_CONTAINER};
@@ -161,7 +162,7 @@ pub(super) fn character(pkg: &Package, char_id: &str, inst: i64) -> Option<Value
 }
 
 /// 开战请求的编队是离队依据，不使用战报中的部署/击杀统计。
-pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let mut selected = Vec::new();
     for slot in squad
         .pointer("/slots")
@@ -192,16 +193,10 @@ pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> Result<(),
     Ok(())
 }
 
-pub(super) fn retire(
-    state: &mut PlayerState,
-    snapshot: &Value,
-) -> Result<Option<Value>, RuleError> {
+pub(super) fn retire(state: &mut PlayerState, snapshot: &Value) -> RuleResult<Option<Value>> {
     let mut leaving = Vec::new();
     let mut retired = 0;
-    for inst in snapshot["mercenaries"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    for inst in snapshot["mercenaries"].array_items()
         .filter_map(Value::as_str)
     {
         let path = ["rlv2", "current", "troop", "chars", inst];

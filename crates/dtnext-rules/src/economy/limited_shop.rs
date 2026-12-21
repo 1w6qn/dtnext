@@ -1,9 +1,7 @@
 // 寻访 UP 和历史干员不能证明兑换资格，只有当期正式目录才能授权兑换。
 
 use std::collections::HashSet;
-
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::gacha::GachaTables;
 use crate::shop::{ShopListKind, ShopTables};
 
@@ -52,27 +50,25 @@ fn row_matches(row: &Value, good_id: &str, pool_id: &str, coin_id: &str, now: i6
     };
     start <= now
         && now <= end
-        && price.get("id").and_then(Value::as_str) == Some(coin_id)
-        && price.get("type").and_then(Value::as_str) == Some("LMTGS_COIN")
+        && price.field_str("id") == Some(coin_id)
+        && price.field_str("type") == Some("LMTGS_COIN")
         && positive_count(price.get("count"))
-        && item
-            .get("id")
-            .and_then(Value::as_str)
+        && item.field_str("id")
             .is_some_and(|id| !id.trim().is_empty())
-        && item.get("type").and_then(Value::as_str) == Some("CHAR")
+        && item.field_str("type") == Some("CHAR")
         && positive_count(item.get("count"))
         && exact_int(row.get("availCount"))
             .is_some_and(|limit| (-1..=i64::from(i32::MAX)).contains(&limit))
 }
 
 fn explicit_rows(static_list: &Value, pool_id: &str, coin_id: &str, now: i64) -> Vec<Value> {
-    let Some(rows) = static_list.get("goodList").and_then(Value::as_array) else {
+    let Some(rows) = static_list.field_array("goodList") else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
     rows.iter()
         .filter(|row| {
-            let Some(id) = row.get("goodId").and_then(Value::as_str) else {
+            let Some(id) = row.field_str("goodId") else {
                 return false;
             };
             row_matches(row, id, pool_id, coin_id, now) && seen.insert(id.to_owned())

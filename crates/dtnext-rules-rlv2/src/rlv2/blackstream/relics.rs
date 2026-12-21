@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::reward_pools;
 use super::super::*;
 use crate::rlv2::pools::PoolKind;
@@ -26,10 +27,7 @@ pub(in crate::rlv2) fn base_id(id: &str) -> &str {
 }
 
 pub(in crate::rlv2) fn instances(current: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    current["inventory"]["relic"].object_entries()
         .map(|(slot, item)| (slot.as_str(), item))
 }
 
@@ -233,7 +231,7 @@ pub(in crate::rlv2) fn gain(
     player: &mut Value,
     id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let id = super::super::blackstream_difficulty::relic_variant(pkg, current, base_id(id)).unwrap_or(id);
     let copies = instances(current)
         .filter(|(_, row)| row["id"].as_str().map(base_id) == Some(base_id(id)))
@@ -275,7 +273,7 @@ pub(in crate::rlv2) fn gain(
                     let len = current["module"]["scrap"]["inventory"]
                         .as_object()
                         .map_or(0, Map::len) as i64;
-                    let limit = current["module"]["scrap"]["limit"].as_i64().unwrap_or(0);
+                    let limit = current["module"]["scrap"]["limit"].i64_or_zero();
                     for _ in 0..limit.saturating_sub(len).clamp(0, 100) {
                         pushes.extend(scrap::gain(state, pkg, current, &id, now)?);
                     }
@@ -288,10 +286,7 @@ pub(in crate::rlv2) fn gain(
                 else {
                     continue;
                 };
-                let mut candidates: Vec<_> = current["troop"]["chars"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
+                let mut candidates: Vec<_> = current["troop"]["chars"].object_entries()
                     .filter(|(_, char)| char["type"].as_str() != Some(super::super::mercenary::STATE))
                     .map(|(inst, _)| inst.clone())
                     .collect();
@@ -315,7 +310,7 @@ pub(in crate::rlv2) fn gain(
             }
             "immediate_zone_clear" => {
                 if let Some(types) = effect.text("node") {
-                    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
+                    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
                     if reveal_node_types(&mut current["map"]["zones"][zone], &types) {
                         state.set_value(&["rlv2", "current", "map"], &current["map"])?;
                     }
@@ -437,7 +432,7 @@ pub(in crate::rlv2) fn grant_effect(
     count: i64,
     now: i64,
     salt: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     if count <= 0 {
         return Ok(pushes);

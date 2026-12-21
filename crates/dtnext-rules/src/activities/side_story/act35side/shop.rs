@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
 use super::content::Activity;
-use crate::{random::next_u64, RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
+use crate::random::next_u64;
 
 const FIXED_REFRESH_PRICE: i64 = 99;
 const SLOT_PRICES: [i64; 4] = [8, 18, 28, 40];
@@ -97,7 +96,7 @@ impl Shop {
         owned: &mut BTreeMap<String, i64>,
         slot: i64,
         counters: &mut ShopCounters,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let slot = usize::try_from(slot).map_err(|_| RuleError::bad_request("无效的工艺货位"))?;
         let offer = self
             .good
@@ -107,9 +106,7 @@ impl Shop {
             return Err(RuleError::bad_request("该工艺无法继续升级"));
         }
         let price = offer.price;
-        if price < 0 {
-            return Err(RuleError::internal("工艺价格无效"));
-        }
+        RuleError::internal_if(price < 0, "工艺价格无效")?;
         RuleError::reject_if(self.coin < price, "周边兑换券不足")?;
 
         let id = offer.id.clone();
@@ -136,7 +133,7 @@ impl Shop {
         Ok(())
     }
 
-    pub(super) fn buy_slot(&mut self, slots: &mut i64) -> Result<(), RuleError> {
+    pub(super) fn buy_slot(&mut self, slots: &mut i64) -> RuleResult {
         RuleError::reject_if(self.slot_price <= 0, "本轮没有可购买的操作台")?;
         RuleError::reject_if(self.coin < self.slot_price, "周边兑换券不足")?;
         self.coin -= self.slot_price;
@@ -154,7 +151,7 @@ impl Shop {
         owned: &BTreeMap<String, i64>,
         rng: &mut u64,
         counters: &mut ShopCounters,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         RuleError::reject_if(fixed_goods(challenge_id, round).is_some(), "本轮工艺陈列固定")?;
         RuleError::reject_if(self.coin < self.refresh_price, "周边兑换券不足")?;
         let mut next_rng = *rng;

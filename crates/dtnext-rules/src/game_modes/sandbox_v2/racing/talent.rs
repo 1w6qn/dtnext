@@ -1,5 +1,4 @@
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::Context;
 
 // PC 2.7.91 的预制体和 buff_template_holder 只提供动作。未公开的时序、治疗量与力度使用本地值。
@@ -52,10 +51,7 @@ pub(super) fn learned(ctx: &Context<'_>, id: &str) -> Value {
     );
     if prefab == 7 {
         blackboard.extend(
-            ctx.data["racingData"]["racingItemInfo"]["item_racing_1"]["blackboard"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            ctx.data["racingData"]["racingItemInfo"]["item_racing_1"]["blackboard"].array_items()
                 .filter(|entry| {
                     entry["key"]
                         .as_str()

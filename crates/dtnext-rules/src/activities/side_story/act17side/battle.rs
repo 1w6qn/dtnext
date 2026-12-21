@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use crate::activities::shared::battle::GrantedBattle;
@@ -13,7 +14,7 @@ pub(crate) fn freeze(
     stage: &str,
     is_retro: bool,
     is_replay: bool,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(group) = battle_group(state, package, now, stage, is_retro)? else {
         return Ok(None);
     };
@@ -35,7 +36,7 @@ impl<'a> Setup<'a> {
         let frozen = pending.get(PENDING_FIELD)?;
         Some(Self {
             group: frozen.get("group")?.as_str()?,
-            tech: frozen.get("tech").and_then(Value::as_array).map(|tech| {
+            tech: frozen.field_array("tech").map(|tech| {
                 tech.iter()
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
@@ -82,7 +83,7 @@ impl<'a> Setup<'a> {
 
     pub(crate) fn apply_favor(
         &self, state: &mut PlayerState, package: &Package, squad: &Value, gain: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if gain <= 0 {
             return Ok(());
         }
@@ -100,7 +101,7 @@ impl<'a> Setup<'a> {
         state: &mut PlayerState,
         package: &Package,
         battle: &GrantedBattle<'_>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if battle.rank < 2 {
             return Ok(());
         }
@@ -140,11 +141,7 @@ impl<'a> Setup<'a> {
     }
 }
 
-pub(crate) fn save_replay(
-    state: &mut PlayerState,
-    stage: &str,
-    battle_id: &str,
-) -> Result<(), RuleError> {
+pub(crate) fn save_replay(state: &mut PlayerState, stage: &str, battle_id: &str) -> RuleResult {
     if !is_stage(stage) {
         return Ok(());
     }
@@ -169,7 +166,7 @@ fn battle_group(
     now: i64,
     stage: &str,
     is_retro: bool,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let Some(group) = current_group(state, package, now)? else {
         return Ok(None);
     };
@@ -190,11 +187,7 @@ fn battle_group(
     Ok(ready.then(|| group.id.to_owned()))
 }
 
-fn equipped(
-    state: &mut PlayerState,
-    package: &Package,
-    group_id: &str,
-) -> Result<Vec<String>, RuleError> {
+fn equipped(state: &mut PlayerState, package: &Package, group_id: &str) -> RuleResult<Vec<String>> {
     let Some(group) = Group::load(package, group_id)? else {
         return Ok(Vec::new());
     };

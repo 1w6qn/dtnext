@@ -1,15 +1,12 @@
 use crate::character::{SKINS_CONTAINER, SKIN_TABLE};
 use crate::tables::{DISPLAY_META_CLASS as CLASS, DISPLAY_META_TABLE as TABLE};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use crate::prelude::*;
 
-pub fn meta(package: &Package) -> Result<Record<'_>, RuleError> {
+pub fn meta(package: &Package) -> RuleResult<Record<'_>> {
     package.root_record(TABLE, CLASS).or_internal("内容包缺少形艺特辑展示配置")
 }
 
-pub fn magazine_data(package: &Package) -> Result<Record<'_>, RuleError> {
+pub fn magazine_data(package: &Package) -> RuleResult<Record<'_>> {
     meta(package)?.table("MagazineLeafData").or_internal("内容包缺少特辑封面配置")
 }
 
@@ -21,7 +18,7 @@ pub fn flag(value: &Value) -> Option<bool> {
     })
 }
 
-pub fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn initialize(state: &mut PlayerState) -> RuleResult {
     let defaults = json!({
         "firstRewards": false, "leafMap": {}, "magazineSquad": [],
         "collectionRewards": {}, "stickerMap": {}, "offlineList": {},
@@ -46,11 +43,11 @@ pub fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> Result<Record<'a>, RuleError> {
+pub fn leaf_definition<'a>(package: &'a Package, id: &str, now: i64) -> RuleResult<Record<'a>> {
     let leaf = magazine_data(package)?
         .dict_record("LeafMap", id)
         .ok_or_else(|| RuleError::bad_request(format!("未知特辑封面：{id}")))?;
-    RuleError::reject_if(leaf.i64("StartTime").unwrap_or(0) > now, "特辑封面尚未开放")?;
+    RuleError::reject_if(leaf.i64_or_zero("StartTime") > now, "特辑封面尚未开放")?;
     Ok(leaf)
 }
 

@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::exploration::refresh_cursor_fog;
 use super::*;
 
@@ -8,7 +8,7 @@ pub(super) fn gain_sami_totem(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(totem) = current.pointer("/module/totem").filter(|totem| totem.is_object()) else {
         return Ok(());
     };
@@ -47,10 +47,7 @@ pub(super) fn recruit_ticket_variant(
             }
         }
     }
-    let mut relics: Vec<_> = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|relics| relics.iter())
+    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries()
         .collect();
     relics.sort_by(|left, right| left.0.cmp(right.0));
     for (_, relic) in relics {
@@ -87,7 +84,7 @@ pub(super) fn append_recruit_ticket_rewards(
     now: i64,
     battle_id: &str,
     rewards: &mut Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if theme == "rogue_6" {
         return Ok(());
     }
@@ -166,10 +163,7 @@ pub(super) fn append_recruit_ticket_rewards(
     }
     let mut extra_options = 0usize;
     let mut extra_tickets = 0usize;
-    let mut relics: Vec<_> = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|relics| relics.iter())
+    let mut relics: Vec<_> = current["inventory"]["relic"].object_entries()
         .collect();
     relics.sort_by(|left, right| left.0.cmp(right.0));
     for (slot, relic) in relics {
@@ -284,16 +278,16 @@ pub(super) fn grant_reward_item(
     current: &mut Value,
     item: &Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
-    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-    let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+    let id = item.field_str("id").unwrap_or("");
+    let count = item.field_i64("count").unwrap_or(1);
     let count = if theme == "rogue_5" {
         super::jiyuan_copper::gain_count(pkg, current, id, count)
     } else {
         count
     };
-    let actual = item.get("_actual_id").and_then(Value::as_str);
+    let actual = item.field_str("_actual_id");
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     if player["state"].as_str() != Some("INIT") {
         super::caerula_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
@@ -314,7 +308,7 @@ pub(super) fn grant_reward_item(
                 run_counter_add(state, &["sarkaz", "goldGained"], count);
             }
             if theme == "rogue_2" && count > 0
-                && player["cursor"]["zone"].as_i64().unwrap_or(0) > 0
+                && player["cursor"]["zone"].i64_or_zero() > 0
             {
                 run_counter_add(state, &["goldEarned"], count);
             }
@@ -326,9 +320,9 @@ pub(super) fn grant_reward_item(
             }
         }
         "HP" => {
-            let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+            let before = player["property"]["hp"]["current"].i64_or_zero();
             add_hp(player, "current", count);
-            if theme != "rogue_1" || player["property"]["hp"]["max"].as_i64().unwrap_or(0) > 0 {
+            if theme != "rogue_1" || player["property"]["hp"]["max"].i64_or_zero() > 0 {
                 clamp_hp_current(player);
             }
             if theme == "rogue_2" && count < 0 {
@@ -338,7 +332,7 @@ pub(super) fn grant_reward_item(
         }
         "HPMAX" => {
             if theme == "rogue_2" && count < 0 {
-                let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                let before = player["property"]["hp"]["current"].i64_or_zero();
                 let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
                 player["property"]["hp"]["max"] = json!(maximum.saturating_add(count).max(1));
                 clamp_hp_current(player);
@@ -355,11 +349,9 @@ pub(super) fn grant_reward_item(
             }
             let key = if count >= 0 { "max" } else { "cost" };
             let delta = if count >= 0 { count } else { -count };
-            if let Some(property) = player.get("property").and_then(Value::as_object).cloned() {
+            if let Some(property) = player.field_object("property").cloned() {
                 let mut property = property;
-                let mut pop = property
-                    .get("population")
-                    .and_then(Value::as_object)
+                let mut pop = property.field_object("population")
                     .cloned()
                     .unwrap_or_default();
                 let cur = pop.get(key).and_then(Value::as_i64).unwrap_or(0);
@@ -375,13 +367,11 @@ pub(super) fn grant_reward_item(
             let before = player["property"]["level"].as_i64().unwrap_or(1);
             let rows = super::battle::player_level_table(detail);
             add_property_i64(player, "exp", count);
-            if let Some(mut property) = player.get("property").and_then(Value::as_object).cloned() {
-                let mut level = property.get("level").and_then(Value::as_i64).unwrap_or(1);
-                let max_level = property
-                    .get("maxLevel")
-                    .and_then(Value::as_i64)
+            if let Some(mut property) = player.field_object("property").cloned() {
+                let mut level = property.field_i64("level").unwrap_or(1);
+                let max_level = property.field_i64("maxLevel")
                     .unwrap_or(i64::MAX);
-                let mut exp = property.get("exp").and_then(Value::as_i64).unwrap_or(0);
+                let mut exp = property.field_i64("exp").unwrap_or(0);
                 while level < max_level {
                     let Some(row) = rows.iter().find(|row| row.level == level + 1) else {
                         break;
@@ -396,21 +386,17 @@ pub(super) fn grant_reward_item(
                         if matches!(theme, "rogue_2" | "rogue_6") || phantom_exploring {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
-                        if let Some(pop) = property
-                            .get("population")
-                            .and_then(Value::as_object)
+                        if let Some(pop) = property.field_object("population")
                             .cloned()
                         {
                             let mut pop = pop;
-                            let cur = pop.get("max").and_then(Value::as_i64).unwrap_or(0);
+                            let cur = pop.field_i64("max").unwrap_or(0);
                             pop.insert("max".into(), json!(cur.saturating_add(row.population_up)));
                             property.insert("population".into(), Value::Object(pop));
                         }
                     }
                     if row.squad_capacity_up != 0 {
-                        let cur = property
-                            .get("capacity")
-                            .and_then(Value::as_i64)
+                        let cur = property.field_i64("capacity")
                             .unwrap_or(0);
                         property.insert(
                             "capacity".into(),
@@ -418,11 +404,11 @@ pub(super) fn grant_reward_item(
                         );
                     }
                     if row.max_hp_up != 0 {
-                        if let Some(hp) = property.get("hp").and_then(Value::as_object).cloned() {
+                        if let Some(hp) = property.field_object("hp").cloned() {
                             let mut hp = hp;
-                            let cur = hp.get("max").and_then(Value::as_i64).unwrap_or(0);
+                            let cur = hp.field_i64("max").unwrap_or(0);
                             hp.insert("max".into(), json!(cur.saturating_add(row.max_hp_up)));
-                            let cur = hp.get("current").and_then(Value::as_i64).unwrap_or(0);
+                            let cur = hp.field_i64("current").unwrap_or(0);
                             hp.insert("current".into(), json!(cur.saturating_add(row.max_hp_up)));
                             property.insert("hp".into(), Value::Object(hp));
                         }
@@ -447,7 +433,7 @@ pub(super) fn grant_reward_item(
                     super::blackstream_relic_archive::record_max(
                         state,
                         "maxCapacity",
-                        player["property"]["capacity"].as_i64().unwrap_or(0),
+                        player["property"]["capacity"].i64_or_zero(),
                     )?;
                 }
             }
@@ -461,7 +447,7 @@ pub(super) fn grant_reward_item(
                 super::blackstream_relic_archive::record_max(
                     state,
                     "maxCapacity",
-                    player["property"]["capacity"].as_i64().unwrap_or(0),
+                    player["property"]["capacity"].i64_or_zero(),
                 )?;
             }
             }
@@ -563,7 +549,7 @@ pub(super) fn grant_reward_item(
                             "count_a_to_b" if buff.text("id_a").as_deref() == Some("rogue_2_hp")
                                 && buff.text("id_b").as_deref() == Some("rogue_2_shield") =>
                             {
-                                let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                                let hp = player["property"]["hp"]["current"].i64_or_zero();
                                 let converted = hp.saturating_sub(1).max(0);
                                 add_hp(player, "current", -converted);
                                 add_property_i64(player, "shield", converted);
@@ -644,9 +630,7 @@ pub(super) fn grant_reward_item(
                     .and_then(|c| c.i64("ChestKeyCnt"))
                     .unwrap_or(1);
                 let mut inv = inventory_obj(current);
-                let mut consumable = inv
-                    .get("consumable")
-                    .and_then(Value::as_object)
+                let mut consumable = inv.field_object("consumable")
                     .cloned()
                     .unwrap_or_default();
                 let have = consumable.get(&key_id).and_then(Value::as_i64).unwrap_or(0);
@@ -682,7 +666,7 @@ pub(super) fn grant_reward_item(
             *player = current["player"].clone();
         }
         "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" if theme == "rogue_3" => {
-            let before = current["module"]["chaos"]["value"].as_i64().unwrap_or(0);
+            let before = current["module"]["chaos"]["value"].i64_or_zero();
             match kind.as_str() {
                 "CHAOS" => super::sami_chaos::change(current, pkg, count),
                 "CHAOS_PURIFY" => super::sami_chaos::change(current, pkg, count.saturating_neg()),
@@ -768,7 +752,7 @@ pub(super) fn grant_reward_item(
                 .and_then(|m| m.get_mut("dice"))
                 .and_then(Value::as_object_mut)
             {
-                let cur = dice.get("count").and_then(Value::as_i64).unwrap_or(0);
+                let cur = dice.field_i64("count").unwrap_or(0);
                 dice.insert("count".into(), json!((cur + count).max(0)));
             }
         }
@@ -795,7 +779,7 @@ pub(super) fn grant_reward_item(
         }
         "BP_POINT" => {
             let path = ["rlv2", "outer", theme, "bp", "point"];
-            let cur = state.get_i64(&path).unwrap_or(0);
+            let cur = state.get_i64_or_zero(&path);
             let cap = sample_cap(pkg, theme, now).unwrap_or(i64::MAX);
             state.set_i64(&path, cur.saturating_add(count).min(cap).max(cur))?;
         }
@@ -818,7 +802,7 @@ pub fn choose_battle_reward(
     now: i64,
     index: i64,
     sub: i64,
-) -> Result<(bool, Vec<Value>), RuleError> {
+) -> RuleResult<(bool, Vec<Value>)> {
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
@@ -828,7 +812,7 @@ pub fn choose_battle_reward(
     let mut pending = common::pending_events(&player);
     let Some(pos) = pending
         .iter()
-        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
+        .position(|event| event.field_str("type") == Some("BATTLE_REWARD"))
     else {
         return Ok((false, Vec::new()));
     };
@@ -844,20 +828,20 @@ pub fn choose_battle_reward(
     };
     let Some(group_pos) = rewards
         .iter()
-        .position(|group| group.get("index").and_then(Value::as_i64) == Some(index))
+        .position(|group| group.field_i64("index") == Some(index))
     else {
         return Ok((false, Vec::new()));
     };
     let group = &rewards[group_pos];
-    if group.get("done").and_then(Value::as_i64).unwrap_or(0) != 0 {
+    if group.field_i64("done").unwrap_or(0) != 0 {
         return Ok((false, Vec::new()));
     }
-    let Some(items) = group.get("items").and_then(Value::as_array) else {
+    let Some(items) = group.field_array("items") else {
         return Ok((false, Vec::new()));
     };
     let Some(mut item) = items
         .iter()
-        .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
+        .find(|item| item.field_i64("sub") == Some(sub))
         .cloned()
     else {
         return Ok((false, Vec::new()));
@@ -874,8 +858,8 @@ pub fn choose_battle_reward(
     let treasure = theme == "rogue_2" && item["id"].as_str() == Some("rogue_2_treasure");
     if treasure {
         let resources = match sub {
-            0 => current["inventory"]["consumable"]["rogue_2_key"].as_i64().unwrap_or(0),
-            1 => current["module"]["dice"]["count"].as_i64().unwrap_or(0),
+            0 => current["inventory"]["consumable"]["rogue_2_key"].i64_or_zero(),
+            1 => current["module"]["dice"]["count"].i64_or_zero(),
             _ => 1,
         };
         RuleError::reject_if(resources < 1, "开启漂流秘匣所需资源不足")?;
@@ -930,15 +914,13 @@ pub fn choose_battle_reward(
                 pool_config.as_ref(),
             );
             crate::ext::ext_set(state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
-            let mut pending_now = player
-                .get("pending")
-                .and_then(Value::as_array)
+            let mut pending_now = player.field_array("pending")
                 .cloned()
                 .unwrap_or_default();
             let insert_at = pending_now
                 .iter()
                 .position(|event| {
-                    event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD")
+                    event.field_str("type") == Some("BATTLE_REWARD")
                 })
                 .unwrap_or(0);
             pending_now.insert(
@@ -969,7 +951,7 @@ pub fn finish_battle_reward(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
     super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
@@ -983,23 +965,19 @@ fn finish_battle_reward_inner(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = common::require_current(state)?;
     let theme = common::require_theme(state)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let mut player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
     let mut pending = common::pending_events(&player);
-    let Some(pos) = pending
+    let pos = pending
         .iter()
-        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
-    else {
-        return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
-    };
+        .position(|event| event.field_str("type") == Some("BATTLE_REWARD"))
+        .or_bad_request("当前没有待领取的战斗奖励")?;
     RuleError::reject_if(pos != 0, "当前还有未完成的奖励事件")?;
-    let event_index = pending[pos]
-        .get("index")
-        .and_then(Value::as_str)
+    let event_index = pending[pos].field_str("index")
         .unwrap_or_default()
         .to_string();
     pending.remove(pos);
@@ -1019,11 +997,7 @@ fn finish_battle_reward_inner(
     let troop_before = current.get("troop").cloned();
     let mut map_changed = false;
     let mut pushes = Vec::new();
-    let still_pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .map(|pending| !pending.is_empty())
-        .unwrap_or(false);
+    let still_pending = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
     if !still_pending {
         let advance = advance_after_node_leave(
             state,
@@ -1038,9 +1012,7 @@ fn finish_battle_reward_inner(
         map_changed = advance.map_changed;
         pushes = advance.pushes;
         if advance.map_changed {
-            let mut pending = player
-                .get("pending")
-                .and_then(Value::as_array)
+            let mut pending = player.field_array("pending")
                 .cloned()
                 .unwrap_or_default();
             pending.extend(advance.events);

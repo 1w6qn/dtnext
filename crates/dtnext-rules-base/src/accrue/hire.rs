@@ -2,10 +2,7 @@
 
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use crate::ext::ext_get_i64;
-use crate::RuleError;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
+use dtnext_rules_core::prelude::*;
 
 const ROOM: &str = "HIRE";
 // 办公室机制：基准 12 小时一次，100 点/秒。ResSpeed 只改变推进速度。
@@ -30,7 +27,7 @@ pub(super) fn next_hire_full(
     state: &mut PlayerState,
     package: &Package,
     cursor: i64,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     if !HIRE_IDLE_MOOD.enabled(state) {
         return Ok(None);
     }
@@ -110,11 +107,7 @@ fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Con
     })
 }
 
-pub(crate) fn advance_hire(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn advance_hire(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for slot in state
         .object_keys(&["building", "rooms", ROOM])
         .unwrap_or_default()
@@ -163,11 +156,7 @@ pub(crate) fn advance_hire(
     Ok(())
 }
 
-pub fn refresh_hire_timeline(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_hire_timeline(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for slot in state
         .object_keys(&["building", "rooms", ROOM])
         .unwrap_or_default()

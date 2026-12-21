@@ -1,10 +1,6 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as CLASS};
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "TYPE_ACT29SIDE";
 pub(super) const FAVOR: [&str; 4] = [
@@ -78,19 +74,19 @@ pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
     })
 }
 
-pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, RuleError> {
+pub(super) fn active(package: &Package, now: i64) -> RuleResult<Option<Activity>> {
     active_id(package, now)
         .map(|id| load(package, id))
         .transpose()
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let schedule = ACTIVITY_IDS
         .contains(&id).then(|| schedule(package, id)).flatten().or_bad_request("未知的循心觅迹活动")?;
     from_schedule(package, id, schedule)
 }
 
-fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> Result<Activity, RuleError> {
+fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> RuleResult<Activity> {
     let activity = package
         .root_record(TABLE, CLASS)
         .and_then(|root| root.table("Activity"))
@@ -106,7 +102,7 @@ fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> Result<Acti
     let recipes = records(detail, "FormDataMap")?
         .into_iter()
         .map(|(key, row)| Ok((key.to_owned(), recipe(row)?)))
-        .collect::<Result<BTreeMap<_, _>, RuleError>>()?;
+        .collect::<RuleResult<BTreeMap<_, _>>>()?;
     let products = records(detail, "ProductDataMap")?
         .into_iter()
         .map(|(key, row)| {
@@ -119,7 +115,7 @@ fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> Result<Acti
                 },
             ))
         })
-        .collect::<Result<BTreeMap<_, _>, RuleError>>()?;
+        .collect::<RuleResult<BTreeMap<_, _>>>()?;
     let mut rare_products = products
         .iter()
         .filter(|(_, product)| product.recipe_id.is_none());
@@ -176,7 +172,7 @@ fn from_schedule(package: &Package, id: &str, schedule: Schedule) -> Result<Acti
     })
 }
 
-fn recipe(row: Record<'_>) -> Result<Recipe, RuleError> {
+fn recipe(row: Record<'_>) -> RuleResult<Recipe> {
     let field = "ProductIdDict";
     let list = row.list(field).ok_or_else(|| missing(field))?;
     let mut products = BTreeMap::new();
@@ -193,8 +189,8 @@ fn recipe(row: Record<'_>) -> Result<Recipe, RuleError> {
     })
 }
 
-fn investigation(package: &Package, row: Record<'_>) -> Result<Investigation, RuleError> {
-    let kind = match row.i64("InvestType").unwrap_or(0) {
+fn investigation(package: &Package, row: Record<'_>) -> RuleResult<Investigation> {
+    let kind = match row.i64_or_zero("InvestType") {
         0 => InvestigationKind::Major,
         1 => InvestigationKind::Rare,
         2 => InvestigationKind::Daily,
@@ -210,13 +206,13 @@ fn investigation(package: &Package, row: Record<'_>) -> Result<Investigation, Ru
     })
 }
 
-fn sorted_ids(row: Record<'_>, field: &str) -> Result<Vec<String>, RuleError> {
+fn sorted_ids(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
     let mut entries = records(row, field)?;
-    entries.sort_by_key(|(id, row)| (row.i64("SortId").unwrap_or_default(), *id));
+    entries.sort_by_key(|(id, row)| (row.i64_or_zero("SortId"), *id));
     Ok(entries.into_iter().map(|(id, _)| id.to_owned()).collect())
 }
 
-fn records<'a>(row: Record<'a>, field: &str) -> Result<Vec<(&'a str, Record<'a>)>, RuleError> {
+fn records<'a>(row: Record<'a>, field: &str) -> RuleResult<Vec<(&'a str, Record<'a>)>> {
     let list = row.list(field).ok_or_else(|| missing(field))?;
     (0..list.len())
         .map(|index| {
@@ -228,7 +224,7 @@ fn records<'a>(row: Record<'a>, field: &str) -> Result<Vec<(&'a str, Record<'a>)
         .collect()
 }
 
-fn string_list(row: Record<'_>, field: &str) -> Result<Vec<String>, RuleError> {
+fn string_list(row: Record<'_>, field: &str) -> RuleResult<Vec<String>> {
     let list = row.list(field).ok_or_else(|| missing(field))?;
     (0..list.len())
         .map(|index| {
@@ -244,7 +240,7 @@ fn nonempty<'a>(row: Record<'a>, field: &str) -> Option<&'a str> {
     row.str(field).filter(|value| !value.is_empty())
 }
 
-fn text(row: Record<'_>, field: &str) -> Result<String, RuleError> {
+fn text(row: Record<'_>, field: &str) -> RuleResult<String> {
     nonempty(row, field)
         .map(str::to_owned)
         .ok_or_else(|| missing(field))

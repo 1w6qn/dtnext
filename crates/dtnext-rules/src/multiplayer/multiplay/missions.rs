@@ -1,13 +1,10 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::{
     activity_missions, complete_rewardless_activity_group, conditions_met, group_unlocked, param_at,
     saved_value, state_of, write_node, MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use dtnext_state::PlayerState;
-
 use super::content::{catalog, BattleCounters, Floor, KillScope, Stage, FAMILY, ID};
-use crate::{RuleError, RuleOptionExt};
 
 enum Objective<'a> {
     Clear {
@@ -82,9 +79,7 @@ impl<'a> Objective<'a> {
             Self::Clear { stage, .. } => {
                 let cleared = state.get_i64(&["activity", FAMILY, ID, "stages", stage, "state"])
                     == Some(COMPLETE_STATE);
-                state
-                    .get_i64(&["activity", FAMILY, ID, "stages", stage, "completeTimes"])
-                    .unwrap_or(0)
+                state.get_i64_or_zero(&["activity", FAMILY, ID, "stages", stage, "completeTimes"])
                     .max(i64::from(cleared))
             }
             _ => previous.saturating_add(battle_delta),
@@ -97,7 +92,7 @@ fn sync_missions(
     state: &mut PlayerState,
     pkg: &Package,
     progress: impl Fn(&Objective<'_>) -> i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (group, missions) =
         activity_missions(pkg, ID).or_internal("罗德岛防御协议缺少活动任务配置")?;
     if !group_unlocked(state, &group) {
@@ -121,7 +116,7 @@ fn sync_missions(
     complete_rewardless_activity_group(state, ID, &group)
 }
 
-pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let catalog = catalog();
     if catalog.rewards_open(now) && catalog.entry_unlocked(state) {
         sync_missions(state, pkg, |_| 0)?;
@@ -137,7 +132,7 @@ pub(super) fn record_battle(
     floor: Floor,
     won: bool,
     counters: &BattleCounters,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let catalog = catalog();
     if catalog.battle_open(started_at) && catalog.entry_unlocked(state) {
         sync_missions(state, pkg, |objective| {

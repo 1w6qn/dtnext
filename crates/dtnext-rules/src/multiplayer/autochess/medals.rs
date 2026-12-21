@@ -1,14 +1,10 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::medal::{
     ensure_medal_entry, entry_done, mark_pending_finished, medal_defs, param_num, saved_progress,
     settle_collection_defs, MedalDef,
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
-use crate::RuleError;
 
 pub(super) fn record_season(
     state: &mut PlayerState,
@@ -19,7 +15,7 @@ pub(super) fn record_season(
     bands: usize,
     bonds: usize,
     band_badges: usize,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     record_medals(
         state,
         package,
@@ -50,7 +46,7 @@ pub(super) fn record_perm(
     activity: &str,
     season: &Value,
     facts: PermFacts<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut bands = 0;
     let mut band_badges = 0;
     let mut bond_count = 0;
@@ -60,7 +56,7 @@ pub(super) fn record_perm(
                 let Some(band) = season["bandDataListDict"].get(&id) else {
                     continue;
                 };
-                let passes = row["passCnt"].as_i64().unwrap_or(0);
+                let passes = row["passCnt"].i64_or_zero();
                 if passes > 0 {
                     bands += 1;
                     if band["victorCount"].as_i64().is_some_and(|n| n > 0 && passes >= n) {
@@ -112,7 +108,7 @@ pub(super) fn record_perm_spend(
     now: i64,
     activity: &str,
     price: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     record_medals(state, package, now, activity, Event::Spend(price))
 }
 
@@ -121,7 +117,7 @@ pub(super) fn record_perm_objectives(
     package: &Package,
     now: i64,
     activity: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let received = state.get(&["autochessPerm", "seasons", activity, "missionPoint", "recv"]);
     let count = received.as_ref().and_then(Value::as_array).map_or(0, Vec::len);
     record_medals(state, package, now, activity, Event::Objectives(count))
@@ -147,7 +143,7 @@ fn record_medals(
     now: i64,
     activity: &str,
     event: Event<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     settle(state, package, now, activity, |state, def| {
         let previous = saved_progress(state, &def.id);
         let mut target = param_num(&def.params, 1, 0);
@@ -203,7 +199,7 @@ pub(in crate::multiplayer) fn settle(
     now: i64,
     activity: &str,
     progress: impl Fn(&mut PlayerState, &MedalDef) -> Option<(i64, i64)>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let defs = medal_defs(package, now);
     let mut finished = Vec::new();
     for def in defs

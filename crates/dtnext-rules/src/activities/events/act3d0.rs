@@ -2,17 +2,10 @@ pub(crate) mod battle;
 mod content;
 
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::grant::grant_rewards_with_chars;
 use crate::random::next_u64;
-use crate::{RuleError, RuleOptionExt};
-
 use content::GoodReward;
 
 pub(crate) const ORIGINAL: &str = "act3d0";
@@ -59,14 +52,14 @@ fn available<'a>(
     package: &'a Package,
     now: i64,
     id: &str,
-) -> Result<Record<'a>, RuleError> {
+) -> RuleResult<Record<'a>> {
     if !within_reward_window(package, now, id) || !accessible(state) {
         return Err(RuleError::bad_request("火蓝之心尚未解锁或领奖已结束"));
     }
     content::detail(package, id).or_internal("缺少火蓝之心活动配置")
 }
 
-fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> Result<(), RuleError> {
+fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> RuleResult {
     let root = ["activity", TYPE, id];
     if !state.get(&root).is_some_and(|v| v.is_object()) {
         state.set_value(&root, json!({}))?;
@@ -104,7 +97,7 @@ fn init(state: &mut PlayerState, detail: Record<'_>, id: &str) -> Result<(), Rul
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !accessible(state) {
         return Ok(());
     }
@@ -125,7 +118,7 @@ fn faction(state: &mut PlayerState, id: &str) -> String {
         .unwrap_or_default()
 }
 
-fn open_box(state: &mut PlayerState, id: &str, pool: &str) -> Result<bool, RuleError> {
+fn open_box(state: &mut PlayerState, id: &str, pool: &str) -> RuleResult<bool> {
     let path = ["activity", TYPE, id, "box", pool];
     if state.get(&path).is_some_and(|value| value.is_object()) {
         return Ok(false);
@@ -139,7 +132,7 @@ pub fn select_faction(
     now: i64,
     id: &str,
     selection: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let detail = available(state, package, now, id)?;
     if !content::dict(detail, "CampBasicInfo").any(|(camp, _)| camp == selection) {
         return Err(RuleError::bad_request("未知的火蓝之心阵营"));
@@ -152,12 +145,7 @@ pub fn select_faction(
     Ok(())
 }
 
-pub fn gacha_info(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-) -> Result<Value, RuleError> {
+pub fn gacha_info(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Value> {
     let detail = available(state, package, now, id)?;
     let info: BTreeMap<_, _> = content::boxes(detail)
         .filter(|row| row.i64("BoxType") == Some(1))
@@ -178,24 +166,20 @@ pub fn claim_milestone(
     now: i64,
     id: &str,
     reward_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let detail = available(state, package, now, id)?;
     let milestone = content::milestones(detail)
         .find(|row| row.str("MileStoneId") == Some(reward_id)).or_bad_request("未知的火蓝之心里程碑")?;
     let mark = ["activity", TYPE, id, "milestone", "rewards", reward_id];
     RuleError::reject_if(state.contains(&mark), "该里程碑已经领取")?;
-    let points = state
-        .get_i64(&["activity", TYPE, id, "milestone", "point"])
-        .unwrap_or(0);
+    let points = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let target = milestone
         .i64("TokenNum").filter(|&value| value > 0).or_internal("缺少火蓝之心里程碑目标")?;
     RuleError::reject_if(points < target, "汐斯塔的黑曜石数量不足")?;
     let bundle = content::milestone_item(milestone, &faction(state, id))
         .and_then(|row| content::reward(package, row)).or_bad_request("该里程碑的奖励不可领取")?;
     let rewards = convert_reward(state, package, id, &bundle, 0);
-    if rewards.len() != 1 {
-        return Err(RuleError::internal("火蓝之心里程碑奖励不能分批转换"));
-    }
+    RuleError::internal_if(rewards.len() != 1, "火蓝之心里程碑奖励不能分批转换")?;
     init(state, detail, id)?;
     let item = grant_rewards_with_chars(state, package, now, &rewards)?
         .reward_items
@@ -237,7 +221,7 @@ pub fn draw(
     pool_id: &str,
     count: i64,
     mut seed: u64,
-) -> Result<DrawOutcome, RuleError> {
+) -> RuleResult<DrawOutcome> {
     RuleError::reject_if(!(1..=10).contains(&count), "火蓝之心单次最多抽取十次")?;
     let detail = available(state, package, now, id)?;
     let faction = faction(state, id);
@@ -255,7 +239,7 @@ pub fn draw(
         .find(|row| row.str("GachaBoxId") == Some(pool_id)).or_bad_request("未知的火蓝之心扭蛋池")?;
     let config = content::box_config(package, detail, row, &faction)?;
     let coin_path = ["activity", TYPE, id, "gachaCoin"];
-    let balance = state.get_i64(&coin_path).unwrap_or(0);
+    let balance = state.get_i64_or_zero(&coin_path);
     let price = config
         .price
         .checked_mul(count).or_internal("火蓝之心扭蛋价格溢出")?;
@@ -362,7 +346,7 @@ fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -
                 return None;
             }
             let item = content::milestone_item(row, &selection)?;
-            (item.str("Id") == Some(item_id)).then(|| item.i64("Count").unwrap_or(0))
+            (item.str("Id") == Some(item_id)).then(|| item.i64_or_zero("Count"))
         })
         .sum();
     let lottery: i64 = content::dict(detail, "LimitedPoolList")
@@ -414,12 +398,10 @@ fn convert_reward(
 }
 
 pub(crate) fn ticket(state: &mut PlayerState, activity_id: &str) -> i64 {
-    state
-        .get_i64(&["activity", TYPE, activity_id, "ticket"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["activity", TYPE, activity_id, "ticket"])
 }
 
-fn add_ticket(state: &mut PlayerState, id: &str, quantity: i64) -> Result<(), RuleError> {
+fn add_ticket(state: &mut PlayerState, id: &str, quantity: i64) -> RuleResult {
     let next = ticket(state, id)
         .checked_add(quantity).filter(|&next| next >= 0).or_bad_request("黑曜石节门票不足")?;
     state.set_i64(&["activity", TYPE, id, "ticket"], next)?;
@@ -431,7 +413,7 @@ pub(crate) fn grant_activity_item(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let (id, item) = reward
         .id
         .strip_suffix("_rep_1")
@@ -449,9 +431,7 @@ pub(crate) fn grant_activity_item(
         }
         _ => return Ok(false),
     };
-    let next = state
-        .get_i64(path)
-        .unwrap_or(0)
+    let next = state.get_i64_or_zero(path)
         .saturating_add(reward.count);
     state.set_i64(path, next)?;
     if id == ORIGINAL && item == "token_Obsidian" {

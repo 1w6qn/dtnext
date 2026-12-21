@@ -1,10 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
-use crate::{construction, RuleError};
+use dtnext_rules_core::prelude::*;
+use crate::construction;
 
 // 新建满档模板只模拟施工耗时，房型限制、材料、前置和供电仍由建造规则校验。
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     construction::seed_maxed_slots(state, package, now)?;
     construction::build_new_maxed_base(state, package, now)?;
     crate::sync_normal_gacha(state, Some(package), now, now as u64)?;
@@ -13,7 +11,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     require_full_base(state, package)
 }
 
-fn require_full_base(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+fn require_full_base(state: &mut PlayerState, package: &Package) -> RuleResult {
     let fail = |what: &str| RuleError::internal(format!("Maxed base template incomplete: {what}"));
     let layout = state.get_str(&["building", "layout"]).ok_or_else(|| fail("layout"))?;
     let expected = package.record(construction::BUILDING_TABLE, "Layouts", &layout)

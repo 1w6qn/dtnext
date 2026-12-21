@@ -4,7 +4,7 @@ use super::super::{
     values, Context,
 };
 use anyhow::{ensure, Context as _, Result};
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeMap;
 
 pub(in crate::game_modes::sandbox_v2) fn daily_production(ctx: &mut Context<'_>) -> Result<Vec<Value>> {
@@ -269,7 +269,7 @@ pub(super) fn refresh_logistics_runes(ctx: &mut Context<'_>) {
             };
             let phase = number(&char["evolvePhase"]);
             let level = number(&char["level"]);
-            let rarity = record.i64("Rarity").unwrap_or_default().to_string();
+            let rarity = record.i64_or_zero("Rarity").to_string();
             let thresholds = &ctx.data["logisticsCharMapping"][&rarity][&phase.to_string()];
             let points = values(thresholds)
                 .find(|row| level <= number(&row["levelUpperLimit"]))

@@ -1,15 +1,10 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::{RewardBundle, RuleError};
 
 pub mod fog;
 
@@ -82,11 +77,7 @@ pub(crate) fn player_stage_open(
 }
 
 /// 活动开启、复刻继承进度或区域分期开放时，已满足前置的入口可能没有新的通关事件。
-pub(crate) fn seed_stage_entries(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_stage_entries(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if active_id(package, now).is_none() {
         return Ok(());
     }
@@ -99,10 +90,7 @@ pub(crate) fn seed_stage_entries(
     )
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (edition, shop) = match reward.id.as_str() {
         COIN => (ORIGINAL, "shop_act11d0"),
         RERUN_COIN => (RERUN, "shop_act5sre"),
@@ -116,7 +104,7 @@ pub(crate) fn replicate_furniture(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 

@@ -2,15 +2,12 @@ mod content;
 mod squad;
 
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{stage_cleared, stage_state};
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
+use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::activities::shared::stages::unlocked_stage;
 use crate::ext::{ext_get, ext_read, ext_remove, ext_set};
@@ -19,7 +16,6 @@ use crate::BattleMedalStats;
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{RuleError, RuleOptionExt};
 
 const EXT: &str = "vecBreak";
 
@@ -134,11 +130,7 @@ fn read_season(state: &mut PlayerState, season: &Season<'_>) -> Value {
         })
 }
 
-fn write_season(
-    state: &mut PlayerState,
-    season: &Season<'_>,
-    node: Value,
-) -> Result<(), RuleError> {
+fn write_season(state: &mut PlayerState, season: &Season<'_>, node: Value) -> RuleResult {
     state.set_value(
         &["activity", season.version().activity_key(), season.id],
         node,
@@ -183,10 +175,7 @@ fn excluded_chars(
 }
 
 fn active_buffs(node: &Value) -> Vec<String> {
-    node["activatedBuff"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    node["activatedBuff"].array_items()
         .filter_map(|value| value.as_str().map(str::to_owned))
         .collect()
 }
@@ -299,7 +288,7 @@ fn update_available_stages(
     season: &Season<'_>,
     node: &Value,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     if !(season.start..=season.end).contains(&now) {
         return Ok(unlocked);
@@ -314,7 +303,7 @@ fn update_available_stages(
     Ok(unlocked)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     // 初代赛季过期后仍需清理存档，只有 V2 可在展开关卡前排除。
     for season in seasons(package, Some(now)) {
         if now > season.reward_end && season.version() == Version::Original {
@@ -350,7 +339,7 @@ fn playable_season<'a>(
     version: Version,
     activity_id: &str,
     now: i64,
-) -> Result<Season<'a>, RuleError> {
+) -> RuleResult<Season<'a>> {
     find_season(package, activity_id)
         .filter(|season| season.version() == version)
         .filter(|season| (season.start..=season.end).contains(&now))
@@ -364,7 +353,7 @@ pub fn change_buff(
     activity_id: &str,
     now: i64,
     buffs: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = playable_season(state, package, Version::V2, activity_id, now)?;
     let mut node = read_season(state, &season);
     if valid_buffs(&season, &node, buffs).len() != buffs.len() {
@@ -384,7 +373,7 @@ pub fn set_defend(
     stage_id: &str,
     now: i64,
     slots: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = playable_season(state, package, version, activity_id, now)?;
     let info = season.defense(stage_id).or_bad_request("未知驻防点")?;
     let mut node = read_season(state, &season);
@@ -451,7 +440,7 @@ pub fn start_battle(
     package: &Package,
     now: i64,
     request: StartBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = playable_season(state, package, request.version, request.activity_id, now)?;
     let node = read_season(state, &season);
     let kind = season
@@ -526,7 +515,7 @@ pub fn start_original_battle(
     squad: &Value,
     assist: &Value,
     battle_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (activity_id, _) = stage_id
         .split_once('_').or_bad_request("未知矢量突破关卡")?;
     let season = find_season(package, activity_id)
@@ -559,7 +548,7 @@ fn best_record(
     battle: &Battle,
     level: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = [EXT, "records", season.id];
     if let Some(current) = ext_get(state, &path) {
         let current_level = match current["stageId"].as_str().and_then(|id| season.kind(id)) {
@@ -597,7 +586,7 @@ fn settle_defense(
     battle: &Battle,
     limited: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let stage = battle.stage_id.as_str();
     let previous = &node["defendStages"][stage];
     let stationed = occupied(season, node, stage);
@@ -664,7 +653,7 @@ pub fn finish_battle(
     mode: Option<BattleMode>,
     data: &str,
     battle_data: &Value,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     let Some(battle) = ext_read::<Battle>(state, &[EXT, "pending"])?
         .filter(|pending| mode.is_none_or(|mode| pending.mode == mode))
     else {
@@ -698,9 +687,7 @@ pub fn finish_battle(
         .map_err(|_| RuleError::bad_request("矢量突破战报解密失败"))?;
     let (battle_id, rank, _) = report_fields(&report);
     if battle_id != battle.battle_id
-        || report
-            .get("stageId")
-            .and_then(Value::as_str)
+        || report.field_str("stageId")
             .is_some_and(|id| id != battle.stage_id)
         || !(1..=3).contains(&rank)
     {
@@ -799,7 +786,7 @@ fn settle_medals(
     package: &Package,
     now: i64,
     season: &Season<'_>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     match season.version() {
         Version::Original => crate::medal_progress::settle_ungrouped_medals(state, package, now, season.id),
         Version::V2 => crate::medal_progress::settle_medal_group(state, package, now, season.medal_group),
@@ -812,7 +799,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let season = find_season(package, activity_id)
         .filter(|season| (season.start..=season.reward_end).contains(&now))
         .filter(|season| entry_open(state, package, season, now))

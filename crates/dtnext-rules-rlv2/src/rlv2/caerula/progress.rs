@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use common::increment;
 
@@ -11,11 +11,7 @@ const SAN_ZONES: &[&str] = &["rlv2", "run", "caerulaSanZones"];
 const DICE: &[&str] = &["rlv2", "run", "caerulaDice"];
 const MUTATION: &[&str] = &["rlv2", "run", "caerulaMutation"];
 
-pub(in crate::rlv2) fn note_zone(
-    state: &mut PlayerState,
-    current: &Value,
-    zone: i64,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn note_zone(state: &mut PlayerState, current: &Value, zone: i64) -> RuleResult {
     let mut zones = crate::ext::ext_read::<Vec<Value>>(state, SAN_ZONES)?.unwrap_or_default();
     let id = format!("zone_{zone}");
     if !zones.iter().any(|entry| entry["zoneId"] == id) {
@@ -25,7 +21,7 @@ pub(in crate::rlv2) fn note_zone(
     Ok(())
 }
 
-pub(in crate::rlv2) fn note_roll(state: &mut PlayerState, result: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn note_roll(state: &mut PlayerState, result: &Value) -> RuleResult {
     let (Some(id), Some(roll)) = (result["diceEventId"].as_str(), result["diceRoll"].as_i64()) else {
         return Ok(());
     };
@@ -41,7 +37,7 @@ pub(in crate::rlv2) fn note_mutation(
     state: &mut PlayerState,
     id: &str,
     gained: Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut history = crate::ext::ext_get(state, MUTATION).unwrap_or_else(|| json!({"id":id,"chars":[]}));
     let chars = history["chars"].as_array_mut().or_internal("排异记录无效")?;
     chars.extend(gained);
@@ -58,7 +54,7 @@ pub(in crate::rlv2) fn history(state: &mut PlayerState, end: i64, object: &mut M
     object.insert("mutation".into(), mutation);
 }
 
-pub(in crate::rlv2) fn note_collectible(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn note_collectible(state: &mut PlayerState, id: &str) -> RuleResult {
     crate::ext::ext_set(
         state,
         &["rlv2", "run", "caerulaCollectibles", id],
@@ -67,7 +63,7 @@ pub(in crate::rlv2) fn note_collectible(state: &mut PlayerState, id: &str) -> Re
     Ok(())
 }
 
-pub(in crate::rlv2) fn note_symbols(state: &mut PlayerState, current: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn note_symbols(state: &mut PlayerState, current: &Value) -> RuleResult {
     for id in encountered_symbols(current) {
         crate::ext::ext_set(state, &["rlv2", "run", "caerulaSymbols", id], json!(true))?;
     }
@@ -75,25 +71,16 @@ pub(in crate::rlv2) fn note_symbols(state: &mut PlayerState, current: &Value) ->
 }
 
 fn encountered_symbols(current: &Value) -> impl Iterator<Item = &str> {
-    let variations = current["map"]["zones"]
-        .as_object()
-        .into_iter()
-        .flat_map(|zones| zones.values())
+    let variations = current["map"]["zones"].object_values()
         .filter_map(|zone| zone["variation"].as_array())
         .flatten();
-    let char_buffs = current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flat_map(|chars| chars.values())
+    let char_buffs = current["troop"]["chars"].object_values()
         .filter_map(|char| char["charBuff"].as_array())
         .flatten();
     variations
         .chain(char_buffs)
         .chain(
-            current["buff"]["squadBuff"]
-                .as_array()
-                .into_iter()
-                .flatten(),
+            current["buff"]["squadBuff"].array_items(),
         )
         .filter_map(Value::as_str)
 }
@@ -111,10 +98,7 @@ fn settle_archive(
         items.extend(rows.into_iter().map(|(id, _)| id));
     }
     items.extend(
-        current["inventory"]["relic"]
-            .as_object()
-            .into_iter()
-            .flat_map(|rows| rows.values())
+        current["inventory"]["relic"].object_values()
             .filter_map(|row| row["id"].as_str())
             .map(str::to_owned),
     );
@@ -192,10 +176,7 @@ fn sync_bands(collect: &mut Value, unlocked: &Value) {
     }
 }
 
-pub(in crate::rlv2) fn sync_upgraded_bands(
-    state: &mut PlayerState,
-    unlocked: &Value,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn sync_upgraded_bands(state: &mut PlayerState, unlocked: &Value) -> RuleResult {
     let path = ["rlv2", "outer", THEME, "collect"];
     let mut collect = state.get(&path).unwrap_or_else(|| json!({}));
     sync_bands(&mut collect, unlocked);
@@ -209,7 +190,7 @@ fn normal_clear(outer: &Value) -> bool {
         .is_some_and(|endings| {
             endings
                 .values()
-                .any(|count| count.as_i64().unwrap_or(0) > 0)
+                .any(|count| count.i64_or_zero() > 0)
         })
 }
 
@@ -219,10 +200,7 @@ fn sync_collect(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let normal_started =
         normal_clear || outer["collect"]["mode"]["MONTH_TEAM"]["state"].as_i64() == Some(1);
     let highest = best_normal_grade(outer);
-    let existing_highest = outer["collect"]["modeGrade"]["NORMAL"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let existing_highest = outer["collect"]["modeGrade"]["NORMAL"].object_entries()
         .filter(|(_, row)| row["state"].as_i64() == Some(2))
         .filter_map(|(grade, _)| grade.parse::<i64>().ok())
         .max();
@@ -263,7 +241,7 @@ pub(in crate::rlv2) fn check_entry(
     mode: &str,
     grade: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut outer = state.get(OUTER).unwrap_or_else(|| json!({}));
     sync_collect(&mut outer, detail, now);
     super::super::caerula_archive::project(state, detail, &mut outer, now);
@@ -276,7 +254,7 @@ pub(in crate::rlv2) fn check_entry(
     Ok(())
 }
 
-pub(in crate::rlv2) fn snapshot(state: &mut PlayerState, unlocked: Option<&Value>) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn snapshot(state: &mut PlayerState, unlocked: Option<&Value>) -> RuleResult {
     crate::ext::ext_set(
         state,
         DEVELOPMENT,
@@ -313,7 +291,7 @@ pub(in crate::rlv2) fn perfect_battle_shield(
     }
 }
 
-pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn record_squad(state: &mut PlayerState, squad: &Value) -> RuleResult {
     let Some(current) = state
         .get(&["rlv2", "current"])
         .filter(|current| current["game"]["theme"].as_str() == Some(THEME))
@@ -338,7 +316,7 @@ pub(in crate::rlv2) fn opening(
     init: &Record<'_>,
     unlocked: Option<&Value>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     snapshot(state, unlocked)?;
     let player = &mut current["player"];
     for (kind, property) in [
@@ -350,7 +328,7 @@ pub(in crate::rlv2) fn opening(
     let hp = display(pkg, unlocked, "display_hp");
     add_hp(player, "current", hp);
     add_hp(player, "max", hp);
-    let keys = display(pkg, unlocked, "display_key_point") + init.i64("InitialKey").unwrap_or(0);
+    let keys = display(pkg, unlocked, "display_key_point") + init.i64_or_zero("InitialKey");
     consumable_add(current, "rogue_2_key", keys);
     super::super::caerula_difficulty::opening(state, pkg, current, now)
 }
@@ -364,12 +342,12 @@ pub(crate) fn settle(
     record: &Value,
     success: bool,
     now: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(0);
     };
-    let mode = current["game"]["mode"].as_str().unwrap_or_default();
-    let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
+    let mode = current["game"]["mode"].str_or_empty();
+    let grade = current["game"]["modeGrade"].i64_or_zero();
     let zone = current
         .pointer("/player/cursor/zone")
         .and_then(Value::as_i64)
@@ -408,10 +386,8 @@ pub(crate) fn settle(
     }
     if matches!(mode, "NORMAL" | "MONTH_TEAM") {
         common::record_won_stages(state, outer);
-        let visited = record["cntArrivedNode"]
-            .as_i64()
-            .unwrap_or(0)
-            .saturating_sub(record["cntArrivedNodeType"]["NONE"].as_i64().unwrap_or(0));
+        let visited = record["cntArrivedNode"].i64_or_zero()
+            .saturating_sub(record["cntArrivedNodeType"]["NONE"].i64_or_zero());
         add_progress(state, "passedNodes", visited)?;
         for key in ["passedZone3", "recruits", "highmoreWins"] {
             let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0);
@@ -425,7 +401,7 @@ pub(crate) fn settle(
     Ok(new_collectibles)
 }
 
-fn add_progress(state: &mut PlayerState, key: &str, delta: i64) -> Result<(), RuleError> {
+fn add_progress(state: &mut PlayerState, key: &str, delta: i64) -> RuleResult {
     if delta > 0 {
         let total = progress(state, key).saturating_add(delta);
         crate::ext::ext_set_i64(state, &["rlv2", "progress", THEME, key], total)?;
@@ -443,11 +419,8 @@ pub(in crate::rlv2) fn support_available(state: &mut PlayerState, record: &Value
 }
 
 pub fn best_normal_grade(outer: &Value) -> Option<i64> {
-    let grade_count = outer["record"]["modeGrade"]["NORMAL"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
+    let grade_count = outer["record"]["modeGrade"]["NORMAL"].object_entries()
+        .filter(|(_, count)| count.i64_or_zero() > 0)
         .filter_map(|(grade, _)| grade.parse::<i64>().ok())
         .max();
     grade_count
@@ -463,7 +436,7 @@ fn settle_bands(
     current: &Value,
     brief: &Value,
     success: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let read = |state: &mut PlayerState, key| {
         crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
     };
@@ -498,10 +471,7 @@ fn settle_bands(
         })
         .unwrap_or(0);
     open(band, 4, hp >= 10);
-    let chars = current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flat_map(|chars| chars.values());
+    let chars = current["troop"]["chars"].object_values();
     let professions: Vec<_> = chars
         .filter_map(|char| common::member_profession(pkg, char))
         .collect();

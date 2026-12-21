@@ -1,15 +1,11 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{
     activity_state, activity_window, checkin_window, game_day_key,
     json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
 use crate::grant::{grant_activity_rewards, grant_rewards_with_chars};
-use crate::{RuleError, RuleOptionExt, random};
+use crate::random;
 
 const PRAY: &str = "PRAY_ONLY";
 const UNIQUE: &str = "UNIQUE_ONLY";
@@ -19,7 +15,7 @@ const PRAY_BONUS_THRESHOLD: i64 = 400;
 // 公告公开了奖额档位，内容包只配置签位数和展示文案。各档暂按等概率抽取。
 const PRAY_AMOUNTS: [i64; 6] = [200, 300, 400, 500, 600, 800];
 
-fn pray_counter(activity: &Map<String, Value>, key: &str, initial: i64) -> Result<i64, RuleError> {
+fn pray_counter(activity: &Map<String, Value>, key: &str, initial: i64) -> RuleResult<i64> {
     match activity.get(key) {
         None => Ok(initial),
         Some(value) => value
@@ -29,11 +25,7 @@ fn pray_counter(activity: &Map<String, Value>, key: &str, initial: i64) -> Resul
     }
 }
 
-fn pray_state(
-    state: &mut PlayerState,
-    activity_id: &str,
-    now: i64,
-) -> Result<Map<String, Value>, RuleError> {
+fn pray_state(state: &mut PlayerState, activity_id: &str, now: i64) -> RuleResult<Map<String, Value>> {
     let mut activity = activity_state(state, PRAY, activity_id)?;
     let last_ts = pray_counter(&activity, "lastTs", -1)?;
     RuleError::reject_if(last_ts > now, "当前时间早于上次祈愿")?;
@@ -66,7 +58,7 @@ fn pray_state(
     Ok(activity)
 }
 
-fn pray_window(package: &Package, activity_id: &str, now: i64) -> Result<(), RuleError> {
+fn pray_window(package: &Package, activity_id: &str, now: i64) -> RuleResult {
     let (start, end) = checkin_window(package, activity_id, now)?;
     if now > end || game_day_key(now) - game_day_key(start) >= PRAY_DAYS {
         return Err(RuleError::bad_request("当前不在可祈愿时间内"));
@@ -79,7 +71,7 @@ pub(super) fn refresh_pray(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     pray_window(package, activity_id, now)?;
     let activity = pray_state(state, activity_id, now)?;
     write_activity(state, PRAY, activity_id, activity)
@@ -89,7 +81,7 @@ fn pray_choices(
     choices: Option<&[Option<i64>]>,
     daily: usize,
     slot_count: i64,
-) -> Result<Vec<i64>, RuleError> {
+) -> RuleResult<Vec<i64>> {
     let choices = choices
         .filter(|choices| choices.len() == daily).or_bad_request("prayArray 必须用尽当日选签次数")?;
     let mut indices = Vec::with_capacity(daily);
@@ -109,14 +101,12 @@ pub(super) fn pray_claim(
     activity_id: &str,
     pray_array: Option<&[Option<i64>]>,
     mut seed: u64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, activity_id, PRAY)?;
     pray_window(package, activity_id, now)?;
     let config = require_dyn_act_config(package, activity_id)?;
-    let slot_count = config
-        .get("slotCount")
-        .and_then(Value::as_i64)
-        .or_else(|| config.get("poolCount").and_then(Value::as_i64))
+    let slot_count = config.field_i64("slotCount")
+        .or_else(|| config.field_i64("poolCount"))
         .filter(|count| *count > PRAY_DAILY as i64).or_internal("祈愿配置缺少有效签位数")?;
     let mut activity = pray_state(state, activity_id, now)?;
     let daily = activity["prayDaily"]
@@ -178,7 +168,7 @@ pub(super) fn refresh_unique(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
     if !state.contains(&path) {
@@ -191,17 +181,15 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
     let id = reward.id.as_str();
     let item_type = reward.item_type.as_str();
     if let Some(field) = dtnext_rules_core::item::status_field(item_type) {
-        return state.get_i64(&["status", field]).unwrap_or(0) > 0;
+        return state.get_i64_or_zero(&["status", field]) > 0;
     }
     match item_type {
         "CHAR" => dtnext_rules_core::special_operator::owned_instance(state, id).is_some(),
         "FURN" => {
-            state
-                .get_i64(&["building", "furniture", id, "count"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["building", "furniture", id, "count"])
                 > 0
         }
-        "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0,
+        "CHAR_SKIN" => state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0,
         "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
         "MAGAZINE_LEAF" => state.contains(&["gallery", "leafMap", id]),
         "STICKER" => state.contains(&["gallery", "stickerMap", id]),
@@ -210,9 +198,7 @@ fn has_reward_item(state: &mut PlayerState, reward: &RewardBundle) -> bool {
             .unwrap_or_default()
             .iter()
             .any(|inst| {
-                state
-                    .get_i64(&["consumable", id, inst, "count"])
-                    .unwrap_or(0)
+                state.get_i64_or_zero(&["consumable", id, inst, "count"])
                     > 0
             }),
         _ => state.inventory_count(id) > 0,
@@ -224,7 +210,7 @@ pub(super) fn unique_claim(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, activity_id, UNIQUE)?;
     activity_window(package, activity_id, now)?;
     let path = ["activity", UNIQUE, activity_id, "reward"];
@@ -236,8 +222,7 @@ pub(super) fn unique_claim(
     }
     let config = require_dyn_act_config(package, activity_id)?;
     let rows = config
-        .get("itemList")
-        .and_then(Value::as_array).filter(|rows| !rows.is_empty()).or_internal("唯一登录缺少奖励配置")?;
+        .field_array("itemList").filter(|rows| !rows.is_empty()).or_internal("唯一登录缺少奖励配置")?;
     let configured_items = rows
         .iter()
         .map(|row| row.get("rewardItem").cloned().unwrap_or(Value::Null))

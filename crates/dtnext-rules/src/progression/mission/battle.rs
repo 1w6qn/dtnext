@@ -8,7 +8,7 @@ pub fn on_battle_finish(
     pkg: &Package,
     now: i64,
     ctx: &BattleMissionCtx,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     on_battle_finish_with_enemy_stats(state, pkg, now, ctx, &Value::Null)
 }
 
@@ -18,7 +18,7 @@ pub fn on_battle_finish_with_enemy_stats(
     now: i64,
     ctx: &BattleMissionCtx,
     enemy_stats: &Value,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = 0;
     if !ctx.is_practice
         && matches!(ctx.complete_state, 2 | 3)
@@ -35,7 +35,7 @@ pub fn on_battle_finish_with_enemy_stats(
 // FBO 省略为零的 StageType，主线关卡仍要参与收集和日周常任务。
 fn stage_type<'a>(pkg: &'a Package, stage: Record<'a>) -> Option<&'a str> {
     stage.str("StageType").or_else(|| {
-        pkg.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or(0))
+        pkg.enum_name("enum__Torappu_StageType", stage.i64_or_zero("StageType"))
     })
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn on_act3d0_battle(
     stage_id: &str,
     clears: i64,
     net_tickets_spent: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     advance(state, pkg, now, "CompleteStageAct", clears, &|meta| {
         act3d0_daily::stage_matches(meta, stage_id, now)
     })?;
@@ -82,7 +82,7 @@ pub(crate) fn on_act3d0_enemy_kills(
     pkg: &Package,
     now: i64,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     advance(state, pkg, now, "StageWithEnemyKill", kills, &|meta| {
         param_at(meta, 0) == "1"
     })?;
@@ -104,7 +104,7 @@ pub(crate) fn on_collection_battle(
     pkg: &Package,
     now: i64,
     battle: &CollectionBattle<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if battle.rank >= 2
         && matches!(battle.stage_id, "main_00-11" | "main_01-10")
         && collection::needs_refresh(state, pkg, now)

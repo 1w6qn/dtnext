@@ -4,21 +4,16 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::{detail_list, dictionary};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, stage_conditions_satisfied};
 use crate::activities::shared::stages::{common_stage_prerequisites, resolve_player_stage_at, stage_record_at};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) use dtnext_rules_core::activity::act9d0::{TYPE, detail, editions, entered, rewarding, token};
 use dtnext_rules_core::activity::act9d0::{DETAILS, MAIN_ENTRY, basic};
@@ -59,11 +54,7 @@ fn news_config(detail: Record<'_>) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-pub(crate) fn refresh_news(
-    state: &mut PlayerState,
-    id: &str,
-    detail: Record<'_>,
-) -> Result<(), RuleError> {
+pub(crate) fn refresh_news(state: &mut PlayerState, id: &str, detail: Record<'_>) -> RuleResult {
     let path = ["activity", TYPE, id, "news"];
     let mut saved = state
         .get(&path)
@@ -84,7 +75,7 @@ pub fn read_news(
     now: i64,
     id: &str,
     ids: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(!rewarding(package, id, now) || !entered(state, package, id), "活动尚未开放")?;
     let detail = detail(package, id).or_bad_request("未知活动")?;
     let news = news_config(detail);
@@ -235,8 +226,7 @@ fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
         .str("ZoneId")?;
     let root = package.root_record(RETRO_TABLE, RETRO_ROOT_CLASS)?;
     let rows = root.list("ZoneToRetro")?;
-    (0..rows.len())
-        .filter_map(|i| rows.table(i))
+    rows.records()
         .find_map(|row| {
             if row.str("Key") == Some(zone) {
                 row.str("Value")
@@ -285,7 +275,7 @@ pub(crate) fn record_participation(
     package: &Package,
     stage: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(retro_id) = linked_retro(package, stage) else {
         return Ok(());
     };
@@ -307,7 +297,7 @@ pub(crate) fn seed_retro_stages(
     package: &Package,
     retro_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !package
         .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
         .and_then(|row| row.list("LinkedActId"))
@@ -407,8 +397,8 @@ fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
     }
     dictionary(detail, "FavorUpList")
         .filter_map(|(id, row)| {
-            let start = row.i64("DisplayStartTime").unwrap_or(0);
-            let end = row.i64("DisplayEndTime").unwrap_or(0);
+            let start = row.i64_or_zero("DisplayStartTime");
+            let end = row.i64_or_zero("DisplayEndTime");
             (now >= start && (end <= 0 || now <= end)).then(|| row.str("CharId").unwrap_or(id))
         })
         .collect()
@@ -428,12 +418,12 @@ fn write_wallet(
     token: &str,
     delta: i64,
     visible: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let wallet = ["tshop", shop, "coin"];
     let coin = ["activity", TYPE, id, "coin"];
     let inventory = ["inventory", token];
     let previous = ShopCoin::new(shop, coin).balance(state);
-    let loose = state.get_i64(&inventory).unwrap_or_default();
+    let loose = state.get_i64_or_zero(&inventory);
     let balance = previous
         .checked_add(loose)
         .and_then(|held| held.checked_add(delta))
@@ -462,7 +452,7 @@ pub(crate) fn grant_currency(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some((id, _)) = editions(package).find(|(id, row)| {
         !custom_edition(id) && row.str("TokenItemId") == Some(reward.id.as_str())
     }) else {
@@ -488,7 +478,7 @@ fn refresh_edition(
     now: i64,
     id: &str,
     detail: Record<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some((shop, token)) = basic(package, id)
         .and_then(|row| row.str("TemplateShopId"))
         .zip(detail.str("TokenItemId"))
@@ -522,7 +512,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
         })
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let opened = entered(state, package, "");
     let list = detail_list(package, DETAILS);
     for entry in &schedule(package).0 {
@@ -565,7 +555,7 @@ struct StageSeed {
 
 struct StageFamilies(Vec<StageSeed>);
 
-fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let families: Vec<_> = active_ids(package, now, false)
         .filter(|id| !custom_edition(id) || crate::act13d5::is_edition(id))
         .filter_map(|id| token_family(detail(package, id)?))
@@ -600,12 +590,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn seed_stage(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    now: i64,
-) -> Result<(), RuleError> {
+fn seed_stage(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> RuleResult {
     sidestory::seed_resolved_stage(state, id, |state| {
         resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
     })
@@ -616,7 +601,7 @@ pub(crate) fn on_clear(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if entry_clear(package, stage, now) {
         refresh(state, package, now)?;
     } else if let Some(id) = edition_for_stage(package, stage, now).filter(|id| !custom_edition(id))
@@ -635,7 +620,7 @@ pub(crate) fn record_campaign(
     now: i64,
     stage: &str,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(id) = edition_for_stage(package, stage, started_at).filter(|id| !custom_edition(id))
     else {
         return Ok(());
@@ -654,7 +639,7 @@ pub(crate) fn record_campaign(
             } else {
                 &["dnExt", "act9d0", "history", id, "campaignCnt"]
             };
-        if kills > state.get_i64(path).unwrap_or_default() {
+        if kills > state.get_i64_or_zero(path) {
             state.set_i64(path, kills)?;
         }
     }

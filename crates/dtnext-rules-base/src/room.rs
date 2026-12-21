@@ -1,12 +1,7 @@
 use crate::building_timeline::ActivationFlag;
 use std::collections::HashSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use crate::mood::read_building_ap;
-use crate::RuleError;
 
 pub use dtnext_rules_core::tables::BUILDING_TABLE;
 pub const ROOMS_FIELD: &str = "Rooms";
@@ -39,8 +34,8 @@ pub enum AssignReject {
 fn validate_assignment(
     state: &mut PlayerState, package: Option<&Package>, slot: &Value, ids: &[i64],
 ) -> Option<AssignReject> {
-    let room_type = slot["roomId"].as_str().unwrap_or_default();
-    let level = slot["level"].as_i64().unwrap_or(0);
+    let room_type = slot["roomId"].str_or_empty();
+    let level = slot["level"].i64_or_zero();
     let assigned = ids.iter().filter(|id| **id > 0).count() as i64;
     let mut seen = HashSet::new();
     for &inst_id in ids {
@@ -98,7 +93,7 @@ pub fn assign_char(
     now: i64,
     room_slot_id: &str,
     char_inst_ids: &[i64],
-) -> Result<AssignOutcome, RuleError> {
+) -> RuleResult<AssignOutcome> {
     let slots = room_slots(state);
     let Some(target) = slots.get(room_slot_id).filter(|value| value.is_object()) else {
         tracing::warn!(slot = room_slot_id, "assignChar: unknown room slot");
@@ -107,9 +102,7 @@ pub fn assign_char(
             reject: Some(AssignReject::UnknownRoomSlot),
         });
     };
-    let room_id = target
-        .get("roomId")
-        .and_then(Value::as_str)
+    let room_id = target.field_str("roomId")
         .unwrap_or_default()
         .to_string();
     if let Some(reject) = validate_assignment(state, package, target, char_inst_ids) {
@@ -133,9 +126,7 @@ pub fn assign_char(
     }
 
     let wanted = working_members(char_inst_ids);
-    let target_same = target
-        .get("charInstIds")
-        .and_then(Value::as_array)
+    let target_same = target.field_array("charInstIds")
         .is_some_and(|ids| {
             ids.iter()
                 .map(Value::as_i64)
@@ -143,9 +134,7 @@ pub fn assign_char(
         });
     let moved_from_other = slots.iter().any(|(slot_key, slot_value)| {
         slot_key != room_slot_id
-            && slot_value
-                .get("charInstIds")
-                .and_then(Value::as_array)
+            && slot_value.field_array("charInstIds")
                 .is_some_and(|ids| {
                     ids.iter()
                         .filter_map(Value::as_i64)
@@ -203,13 +192,11 @@ fn training_lock_conflict(state: &mut PlayerState, char_inst_ids: &[i64]) -> Opt
     let rooms = state.get(&["building", "rooms", TRAINING_ROOMS_FIELD])?;
     for room in rooms.as_object()?.values() {
         let trainee = room.get("trainee")?;
-        let state_value = trainee.get("state").and_then(Value::as_i64).unwrap_or(0);
+        let state_value = trainee.field_i64("state").unwrap_or(0);
         if state_value != 1 {
             continue;
         }
-        let inst_id = trainee
-            .get("charInstId")
-            .and_then(Value::as_i64)
+        let inst_id = trainee.field_i64("charInstId")
             .unwrap_or(-1);
         if inst_id > 0 && char_inst_ids.contains(&inst_id) {
             return Some(inst_id);
@@ -252,7 +239,7 @@ fn sync_training_room(
     room_slot_id: &str,
     trainer: i64,
     trainee: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut changed = false;
     let path = |component: &str, field: &str| -> Vec<String> {
         vec![
@@ -319,7 +306,7 @@ fn count_dorm_entries(
     now: i64,
     before: &[i64],
     after: &[i64],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(package) = package else { return Ok(()) };
     // 限时积分任务在未满心情的干员新进驻时计数，后续自然恢复不重复结算。
     let mut entrants = HashSet::new();
@@ -337,7 +324,7 @@ fn apply_dorm_entries(
     slot: &str,
     before: &[i64],
     after: &[i64],
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(package) = package else {
         return Ok(false);
     };
@@ -385,8 +372,8 @@ fn with_current_preset_mood<T>(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    apply: impl FnOnce(&mut PlayerState) -> Result<(T, bool), RuleError>,
-) -> Result<T, RuleError> {
+    apply: impl FnOnce(&mut PlayerState) -> RuleResult<(T, bool)>,
+) -> RuleResult<T> {
     if package.is_none()
         || !TIMED_AUTO_PRESET.enabled(state)
         || !crate::accrue::building_clock(state).is_some_and(|clock| clock < now)
@@ -417,7 +404,7 @@ pub fn batch_change_work_char(
     now: i64,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
-) -> Result<BatchOutcome, RuleError> {
+) -> RuleResult<BatchOutcome> {
     let apply = |state: &mut PlayerState| {
         apply_batch_change_work_char(state, package, now, room_slot_id, char_inst_ids)
     };
@@ -434,7 +421,7 @@ fn apply_batch_change_work_char(
     now: i64,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
-) -> Result<(BatchOutcome, bool), RuleError> {
+) -> RuleResult<(BatchOutcome, bool)> {
     let slots = room_slots(state);
     let mut targets: Vec<(String, Vec<i64>)> = Vec::new();
     match (room_slot_id, char_inst_ids) {
@@ -540,7 +527,7 @@ fn clear_ids_from_slot(
     room_slot_id: &str,
     slot: &Value,
     wanted: &HashSet<i64>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(ids) = slot["charInstIds"].as_array() else {
         return Ok(false);
     };
@@ -692,7 +679,7 @@ pub struct RestOutcome {
 fn locked_rest_seats(state: &mut PlayerState, slot: &str) -> Vec<bool> {
     match state.get(&["building", "rooms", DORMITORY_ROOM, slot, "lockQueue"]) {
         Some(Value::Array(seats)) => seats.into_iter()
-            .map(|seat| seat.as_bool().unwrap_or(seat.as_i64().unwrap_or(0) != 0))
+            .map(|seat| seat.as_bool().unwrap_or(seat.i64_or_zero() != 0))
             .collect(),
         _ => Vec::new(),
     }
@@ -703,7 +690,7 @@ pub fn batch_rest_char(
     package: Option<&Package>,
     now: i64,
     char_inst_ids: Option<&[i64]>,
-) -> Result<RestOutcome, RuleError> {
+) -> RuleResult<RestOutcome> {
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
     let modern = super::historical::dorm_lock_active(package, now);
@@ -759,7 +746,7 @@ pub fn batch_rest_char(
     let slots = room_slots(state);
     let mut occupied: HashSet<i64> = HashSet::new();
     for slot in slots.values() {
-        if let Some(array) = slot.get("charInstIds").and_then(Value::as_array) {
+        if let Some(array) = slot.field_array("charInstIds") {
             for entry in array {
                 if let Some(id) = entry.as_i64() {
                     if id > 0 {
@@ -791,11 +778,9 @@ pub fn batch_rest_char(
     if !candidates.is_empty() {
         let mut dorms: Vec<(String, Vec<i64>)> = slots
             .iter()
-            .filter(|(_, slot)| slot.get("roomId").and_then(Value::as_str) == Some("DORMITORY"))
+            .filter(|(_, slot)| slot.field_str("roomId") == Some("DORMITORY"))
             .map(|(sid, slot)| {
-                let ids = slot
-                    .get("charInstIds")
-                    .and_then(Value::as_array)
+                let ids = slot.field_array("charInstIds")
                     .map(|array| {
                         array
                             .iter()
@@ -809,7 +794,7 @@ pub fn batch_rest_char(
         if modern {
             let floor_ranks = package.map(crate::intimacy::layout_dorm_storey_rank).unwrap_or_default();
             dorms.sort_by_cached_key(|(sid, _)| {
-                let comfort = state.get_i64(&["building", "rooms", DORMITORY_ROOM, sid, "comfort"]).unwrap_or(0);
+                let comfort = state.get_i64_or_zero(&["building", "rooms", DORMITORY_ROOM, sid, "comfort"]);
                 let floor = floor_ranks.get(sid).copied().unwrap_or(i64::MAX);
                 (std::cmp::Reverse(comfort), floor, sid.clone())
             });
@@ -829,8 +814,8 @@ pub fn batch_rest_char(
             let capacity = if let Some(package) = package {
                 let slot = &slots[&sid];
                 let level = crate::construction::completed_slot_level(
-                    slot["state"].as_i64().unwrap_or_default(),
-                    slot["level"].as_i64().unwrap_or_default(),
+                    slot["state"].i64_or_zero(),
+                    slot["level"].i64_or_zero(),
                 );
                 let Some(capacity) = room_capacity(package, DORMITORY_ROOM, level) else {
                     continue;
@@ -903,7 +888,7 @@ pub fn use_one_preset_queue_at(
     now: i64,
     room_slot_id: &str,
     index: Option<i64>,
-) -> Result<UsePresetOutcome, RuleError> {
+) -> RuleResult<UsePresetOutcome> {
     let Some(index) = index else {
         return use_one_preset_queue(state, package, now, room_slot_id);
     };
@@ -944,7 +929,7 @@ pub fn use_one_preset_queue(
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
-) -> Result<UsePresetOutcome, RuleError> {
+) -> RuleResult<UsePresetOutcome> {
     with_current_preset_mood(state, package, now, |state| {
         let outcome = apply_auto_preset_queue(state, package, now, room_slot_id)?;
         let applied = outcome.applied;
@@ -957,7 +942,7 @@ fn apply_auto_preset_queue(
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
-) -> Result<UsePresetOutcome, RuleError> {
+) -> RuleResult<UsePresetOutcome> {
     let training = preset_exclusions(state);
     let Some(group) = pick_highest_ap_preset(state, room_slot_id, &training, package) else {
         tracing::info!(
@@ -1019,7 +1004,7 @@ pub fn add_preset_queue(
     package: Option<&Package>,
     room_slot_id: &str,
     char_inst_ids: Option<&[i64]>,
-) -> Result<PresetQueueOutcome, RuleError> {
+) -> RuleResult<PresetQueueOutcome> {
     let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
@@ -1059,7 +1044,7 @@ pub fn delete_preset_queue(
     state: &mut PlayerState,
     room_slot_id: &str,
     index: Option<i64>,
-) -> Result<PresetQueueOutcome, RuleError> {
+) -> RuleResult<PresetQueueOutcome> {
     let Some((room_type, mut groups)) = read_preset_queue(state, room_slot_id) else {
         return Ok(PresetQueueOutcome::default());
     };
@@ -1086,7 +1071,7 @@ pub fn edit_preset_queue(
     room_slot_id: &str,
     index: Option<i64>,
     queue: Option<&[i64]>,
-) -> Result<PresetQueueOutcome, RuleError> {
+) -> RuleResult<PresetQueueOutcome> {
     let Some(list) = queue else {
         return Ok(PresetQueueOutcome::default());
     };
@@ -1132,7 +1117,7 @@ fn write_preset_queue(
     room_type: &str,
     room_slot_id: &str,
     groups: Vec<Value>,
-) -> Result<PresetQueueOutcome, RuleError> {
+) -> RuleResult<PresetQueueOutcome> {
     let queue_len = groups.len();
     let changed = state.set_value(
         &["building", "rooms", room_type, room_slot_id, "presetQueue"],

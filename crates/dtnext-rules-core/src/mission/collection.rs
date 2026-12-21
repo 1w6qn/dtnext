@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-
 use super::*;
 
 pub const FAMILY: &str = "COLLECTION";
@@ -85,7 +84,7 @@ impl Edition {
             .unwrap_or(false);
         let daily_start = config.and_then(|config| {
             (!config.bool("DailyTaskDisabled").unwrap_or(false))
-                .then(|| config.i64("DailyTaskStartTime").unwrap_or(0).max(start))
+                .then(|| config.i64_or_zero("DailyTaskStartTime").max(start))
         });
         Some(Self {
             id: id.to_owned(),
@@ -127,7 +126,7 @@ impl Edition {
         })
     }
 
-    fn archive(&self, state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    fn archive(&self, state: &mut PlayerState, now: i64) -> RuleResult {
         let cutoff = match self.id.as_str() {
             "act4d5" | "act6d8" | "act9d4" | "act1collection" | "act2collection"
             | "act3collection" => 5000,
@@ -141,9 +140,7 @@ impl Edition {
         let closed = [FAMILY, "closed", self.id.as_str()];
         if cutoff > 0 && crate::ext::ext_get(state, &closed).is_none() {
             let point_id = self.milestones.values().next().unwrap().point_id.as_str();
-            let points = state
-                .get_i64(&["activity", FAMILY, &self.id, "point", point_id])
-                .unwrap_or(0);
+            let points = state.get_i64_or_zero(&["activity", FAMILY, &self.id, "point", point_id]);
             if points > cutoff {
                 let refund = Refund {
                     name: self.name.clone(),
@@ -162,7 +159,7 @@ impl Edition {
         Ok(())
     }
 
-    fn init(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    fn init(&self, state: &mut PlayerState) -> RuleResult {
         let mut points = Map::new();
         for row in self.milestones.values() {
             points.insert(row.point_id.clone(), json!(0));
@@ -244,7 +241,7 @@ pub fn needs_refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
     })
 }
 
-pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     for edition in editions(pkg).iter() {
         edition.archive(state, now)?;
         if !edition.rewards_open(state, now) || !group_unlocked(state, &edition.group) {
@@ -278,7 +275,7 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
         let Some(char) = state.get(&["troop", "chars", &key]) else {
             return false;
         };
-        let Some(id) = char.get("charId").and_then(Value::as_str) else {
+        let Some(id) = char.field_str("charId") else {
             return false;
         };
         if crate::special_operator::is_special_operator(pkg, id) {
@@ -296,8 +293,8 @@ pub fn all_operators_maxed(state: &mut PlayerState, pkg: &Package) -> bool {
         let Some(max) = phases.table(last).and_then(|phase| phase.i64("MaxLevel")) else {
             return false;
         };
-        if char["evolvePhase"].as_i64().unwrap_or(0) != last as i64
-            || char["level"].as_i64().unwrap_or(0) < max
+        if char["evolvePhase"].i64_or_zero() != last as i64
+            || char["level"].i64_or_zero() < max
         {
             return false;
         }
@@ -357,7 +354,7 @@ pub fn has_pending_refunds(state: &mut PlayerState) -> bool {
     state.contains(&["dnExt", FAMILY, "refunds"])
 }
 
-pub fn take_refunds(state: &mut PlayerState) -> Result<Vec<Refund>, RuleError> {
+pub fn take_refunds(state: &mut PlayerState) -> RuleResult<Vec<Refund>> {
     let path = ["dnExt", FAMILY, "refunds"];
     let Some(pending) = state.get(&path) else {
         return Ok(Vec::new());
@@ -424,7 +421,7 @@ pub fn advance(
     template: &str,
     delta: i64,
     accept: impl Fn(&[String]) -> bool,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     advance_matching(state, pkg, now, None, template, delta, accept)
 }
 
@@ -436,7 +433,7 @@ pub fn advance_in_activity(
     template: &str,
     delta: i64,
     accept: impl Fn(&[String]) -> bool,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     advance_matching(state, pkg, now, Some(activity_id), template, delta, accept)
 }
 
@@ -448,7 +445,7 @@ fn advance_matching(
     template: &str,
     delta: i64,
     accept: impl Fn(&[String]) -> bool,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if delta <= 0 {
         return Ok(0);
     }
@@ -498,7 +495,7 @@ pub fn record_operator(
     now: i64,
     char_inst_id: i64,
     event: OperatorEvent,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let editions = editions(pkg);
     if !editions.iter().any(|edition| {
         edition.counts(now)
@@ -512,7 +509,7 @@ pub fn record_operator(
     let Some(operator) = state.get(&["troop", "chars", &instance]) else {
         return Ok(());
     };
-    let Some(char_id) = operator.get("charId").and_then(Value::as_str) else {
+    let Some(char_id) = operator.field_str("charId") else {
         return Ok(());
     };
     let Some(rarity) = pkg
@@ -522,14 +519,10 @@ pub fn record_operator(
     else {
         return Ok(());
     };
-    let phase = operator
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let phase = operator.field_i64("evolvePhase")
         .unwrap_or(0);
-    let level = operator.get("level").and_then(Value::as_i64).unwrap_or(0);
-    let skill = operator
-        .get("mainSkillLvl")
-        .and_then(Value::as_i64)
+    let level = operator.field_i64("level").unwrap_or(0);
+    let skill = operator.field_i64("mainSkillLvl")
         .unwrap_or(0);
     for edition in editions.iter().filter(|edition| edition.counts(now)) {
         if !edition.rewards_open(state, now) || !group_unlocked(state, &edition.group) {
@@ -584,7 +577,7 @@ pub fn grant_points(
     pkg: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     let editions = editions(pkg);
     let Some(edition) = editions.iter().find(|edition| {
         edition

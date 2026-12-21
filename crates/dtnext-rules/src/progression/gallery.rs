@@ -1,15 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::SKIN_TABLE;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 pub use dtnext_rules_core::gallery::initialize;
 use dtnext_rules_core::gallery::{flag, item_definition, leaf_definition, magazine_data, meta};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::grant::gallery::{grant_bundles, rewards_from_list};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 // 官方模板中的 f32 缩放包含 1.000008 等量化误差，不能按精确十进制边界拒绝。
 const SCALE_EPSILON: f64 = 0.0001;
@@ -18,21 +13,16 @@ fn dict_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'
     record.list(field)?.find_by_str("Key", key)
 }
 
-fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, RuleError> {
+fn string<'a>(value: &'a Value, field: &str) -> RuleResult<&'a str> {
     nonempty(value.get(field).and_then(Value::as_str), field)
 }
 
-fn nonempty<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
+fn nonempty<'a>(value: Option<&'a str>, field: &str) -> RuleResult<&'a str> {
     value.filter(|id| !id.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("{field} 必须是非空字符串")))
 }
 
-fn owned_leaf(
-    state: &mut PlayerState,
-    package: &Package,
-    id: &str,
-    now: i64,
-) -> Result<Value, RuleError> {
+fn owned_leaf(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> RuleResult<Value> {
     leaf_definition(package, id, now)?;
     state
         .get(&["gallery", "leafMap", id])
@@ -40,12 +30,12 @@ fn owned_leaf(
         .ok_or_else(|| RuleError::bad_request(format!("尚未拥有特辑封面：{id}")))
 }
 
-fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
+fn type_name(package: &Package, value: &Value) -> RuleResult<String> {
     if let Some(raw) = value.as_i64() {
         return package
             .enum_name(ITEM_TYPE_ENUM, raw).map(str::to_string).or_bad_request("未知版面元素类型");
     }
-    let name = value.as_str().unwrap_or("");
+    let name = value.str_or_empty();
     if matches!(
         name,
         "HOME_THEME"
@@ -83,9 +73,7 @@ fn built_in_skin_owned(
     let Some(base) = skin.str("CharId") else {
         return false;
     };
-    let target = skin
-        .str("TmplId")
-        .filter(|id| !id.is_empty())
+    let target = skin.nonempty_str("TmplId")
         .unwrap_or(base);
     let Some(characters) = state
         .get(&["troop", "chars"])
@@ -97,7 +85,7 @@ fn built_in_skin_owned(
         return false;
     };
     characters.values().any(|character| {
-        if character.get("charId").and_then(Value::as_str) != Some(base) {
+        if character.field_str("charId") != Some(base) {
             return false;
         }
         if target != base {
@@ -112,9 +100,7 @@ fn built_in_skin_owned(
         if id == format!("{base}#1") {
             return true;
         }
-        let phase = character
-            .get("evolvePhase")
-            .and_then(Value::as_i64)
+        let phase = character.field_i64("evolvePhase")
             .unwrap_or(0);
         let Some(entries) =
             dict_entry(root, "BuildinEvolveMap", base).and_then(|entry| entry.list("Value"))
@@ -123,7 +109,7 @@ fn built_in_skin_owned(
         };
         (0..entries.len()).any(|index| {
             entries.table(index).is_some_and(|entry| {
-                entry.i64("Key").unwrap_or(0) <= phase && entry.str("Value") == Some(id)
+                entry.i64_or_zero("Key") <= phase && entry.str("Value") == Some(id)
             })
         })
     })
@@ -138,15 +124,11 @@ fn owns_item(state: &mut PlayerState, package: &Package, ty: &str, id: &str, now
     }
     match ty {
         "HOME_THEME" => {
-            state
-                .get_i64(&["homeTheme", "themes", id, "unlock"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["homeTheme", "themes", id, "unlock"])
                 > 0
         }
         "HOME_BACKGROUND" => {
-            state
-                .get_i64(&["background", "bgs", id, "unlock"])
-                .unwrap_or(0)
+            state.get_i64_or_zero(&["background", "bgs", id, "unlock"])
                 > 0
         }
         "NAME_CARD_SKIN" => {
@@ -161,26 +143,21 @@ fn owns_item(state: &mut PlayerState, package: &Package, ty: &str, id: &str, now
             .get_i64(&["gallery", "stickerMap", id])
             .is_some_and(|ts| ts >= 0),
         "CHAR_SKIN" => {
-            state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0
+            state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0
                 || built_in_skin_owned(state, package, record, id)
         }
         _ => false,
     }
 }
 
-fn blocked(
-    state: &mut PlayerState,
-    package: &Package,
-    ty: &str,
-    id: &str,
-) -> Result<bool, RuleError> {
+fn blocked(state: &mut PlayerState, package: &Package, ty: &str, id: &str) -> RuleResult<bool> {
     let blacklist = dict_entry(magazine_data(package)?, "BlackListInDiy", ty)
         .and_then(|entry| entry.list("Value"))
         .is_some_and(|entries| entries.find_by_str("Key", id).is_some());
     Ok(blacklist || state.get(&["gallery", "offlineList", ty, id]).is_some())
 }
 
-fn validate_sub(record: Record<'_>, ty: &str, sub: i64) -> Result<(), RuleError> {
+fn validate_sub(record: Record<'_>, ty: &str, sub: i64) -> RuleResult {
     let count = match ty {
         "HOME_THEME" | "HOME_BACKGROUND" => record
             .list("MultiFormList")
@@ -200,7 +177,7 @@ fn validate_element(
     now: i64,
     element: &Value,
     skin: bool,
-) -> Result<(Value, String), RuleError> {
+) -> RuleResult<(Value, String)> {
     let id = string(element, "id")?;
     let ty = type_name(package, element.get("type").unwrap_or(&Value::Null))?;
     if (ty == "CHAR_SKIN") != skin {
@@ -215,14 +192,11 @@ fn validate_element(
             "版面素材未拥有、未开放或已停用：{id}"
         )));
     }
-    let sub = element
-        .get("sub")
-        .and_then(Value::as_i64)
+    let sub = element.field_i64("sub")
         .filter(|v| i32::try_from(*v).is_ok()).or_bad_request("版面元素 sub 必须是整数")?;
     validate_sub(definition, &ty, sub)?;
     let pos = element
-        .get("pos")
-        .and_then(Value::as_array).filter(|v| v.len() == 2).or_bad_request("版面元素 pos 必须有两个坐标")?;
+        .field_array("pos").filter(|v| v.len() == 2).or_bad_request("版面元素 pos 必须有两个坐标")?;
     for value in pos {
         if !value
             .as_f64()
@@ -258,7 +232,7 @@ fn reward_response(rewards: Vec<GrantedItem>) -> Value {
     })).collect::<Vec<_>>()})
 }
 
-pub fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> Result<Value, RuleError> {
+pub fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Value> {
     if state
         .get(&["gallery", "firstRewards"])
         .as_ref()
@@ -281,7 +255,7 @@ pub fn change_squad(
     package: &Package,
     now: i64,
     squad: Option<&[Option<String>]>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let squad = squad.or_bad_request("squad 必须是数组")?;
     let maximum = magazine_data(package)?
         .table("ConstData")
@@ -329,13 +303,11 @@ pub fn public_magazine_board(
             }
             let leaf = leaf_definition(package, id, now).ok()?;
             let layout = state.get(&["gallery", "leafMap", id])?;
-            if layout.get("leafId").and_then(Value::as_str) != Some(id) {
+            if layout.field_str("leafId") != Some(id) {
                 return None;
             }
             let mut counts = BTreeMap::<String, i64>::new();
-            let decor: Vec<_> = layout
-                .get("decorList")
-                .and_then(Value::as_array)
+            let decor: Vec<_> = layout.field_array("decorList")
                 .into_iter()
                 .flatten()
                 .filter_map(|element| {
@@ -369,12 +341,12 @@ pub fn save_magazine<'a>(
     package: &Package,
     now: i64,
     magazine: &'a Value,
-) -> Result<&'a str, RuleError> {
+) -> RuleResult<&'a str> {
     RuleError::reject_if(!magazine.is_object(), "magazine 必须是对象")?;
     let id = string(magazine, "leafId")?;
     let current = owned_leaf(state, package, id, now)?;
     let leaf = leaf_definition(package, id, now)?;
-    let decor = magazine.get("decorList").and_then(Value::as_array).or_bad_request("decorList 必须是数组")?;
+    let decor = magazine.field_array("decorList").or_bad_request("decorList 必须是数组")?;
     let mut counts = BTreeMap::<String, i64>::new();
     let mut canonical = Vec::with_capacity(decor.len());
     for element in decor {
@@ -389,14 +361,12 @@ pub fn save_magazine<'a>(
         Some(value) if !value.is_null() => validate_element(state, package, now, value, true)?.0,
         _ => Value::Null,
     };
-    let version = current
-        .get("version")
-        .and_then(Value::as_i64)
+    let version = current.field_i64("version")
         .unwrap_or(0)
         .checked_add(1)
         .filter(|value| *value > 0 && *value <= i32::MAX as i64)
         .or_internal("特辑缩略图版本已超出客户端范围")?;
-    let get_ts = current.get("getTs").and_then(Value::as_i64).unwrap_or(now);
+    let get_ts = current.field_i64("getTs").unwrap_or(now);
     state.set_value(&["gallery", "leafMap", id], json!({
         "leafId": id, "decorList": canonical, "charSkin": skin, "getTs": get_ts, "version": version,
     }))?;
@@ -409,12 +379,12 @@ pub fn collection_rewards(
     now: i64,
     set_id: Option<&str>,
     mission_id: Option<&str>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let set_id = nonempty(set_id, "setId")?;
     let mission_id = nonempty(mission_id, "missionId")?;
     let collection = meta(package)?.table("ArtGalleryCollectData").or_internal("内容包缺少形艺收藏套组")?;
     let set = collection.dict_record("CollectionSets", set_id).or_bad_request("未知形艺收藏套组")?;
-    RuleError::reject_if(set.i64("StartTime").unwrap_or(0) > now, "形艺收藏套组尚未开放")?;
+    RuleError::reject_if(set.i64_or_zero("StartTime") > now, "形艺收藏套组尚未开放")?;
     // CompleteTime 尚无“领奖截止”的客户端/抓包证据；不据此清除既有领奖资格。
     let mission = set.dict_record("MissionList", mission_id)
         .or_bad_request("该任务不属于请求的形艺收藏套组")?;
@@ -433,7 +403,7 @@ pub fn collection_rewards(
     let mut count = 0_i64;
     for index in 0..items.len() {
         let item = items.table(index).or_internal("收藏套组物品损坏")?;
-        let id = item.str("ItemId").filter(|id| !id.is_empty()).or_internal("收藏套组物品 id 缺失")?;
+        let id = item.nonempty_str("ItemId").or_internal("收藏套组物品 id 缺失")?;
         let ty = item
             .i64("ItemType")
             .and_then(|raw| package.enum_name(ITEM_TYPE_ENUM, raw)).or_internal("收藏套组物品类型缺失")?;
@@ -443,12 +413,8 @@ pub fn collection_rewards(
         ) {
             return Err(RuleError::internal("收藏套组含尚未支持的所有权类型"));
         }
-        if !seen.insert((ty, id)) {
-            return Err(RuleError::internal("收藏套组含重复物品"));
-        }
-        if item_definition(package, ty, id).is_none() {
-            return Err(RuleError::internal("收藏套组引用未知物品"));
-        }
+        RuleError::internal_if(!seen.insert((ty, id)), "收藏套组含重复物品")?;
+        RuleError::internal_if(item_definition(package, ty, id).is_none(), "收藏套组引用未知物品")?;
         if owns_item(state, package, ty, id, now) {
             count += 1;
         }

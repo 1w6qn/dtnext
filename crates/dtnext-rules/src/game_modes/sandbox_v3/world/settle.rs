@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-
 use super::*;
 
 pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
@@ -55,8 +54,7 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
         "material": current["bag"]["material"], "relic": current["bag"]["relic"], "recipe": current["bag"]["recipe"],
     });
     let gold = current["bag"]["coin"][string(&ctx.data["gameConst"], "giveUpRewardItemId")?]
-        .as_i64()
-        .unwrap_or(0);
+        .i64_or_zero();
     if gold >= 500 && ctx.save["band"]["band_merchant"].is_object() {
         ctx.save["band"]["band_merchant"]["level"] =
             json!(number(&ctx.save["band"]["band_merchant"]["level"]).max(1));
@@ -81,7 +79,7 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
     let mut extra_rewards = Vec::new();
     let mut shop_coin_max = false;
     if first {
-        for (id, amount) in drop["rewardFirstItems"].as_object().into_iter().flatten() {
+        for (id, amount) in drop["rewardFirstItems"].object_entries() {
             let amount = amount.as_i64().context("首通奖励数量无效")?;
             grant(ctx, id, amount, &mut first_rewards, &mut shop_coin_max)?;
         }
@@ -94,7 +92,7 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
         if !enabled {
             continue;
         }
-        for (id, rate) in drop[key].as_object().into_iter().flatten() {
+        for (id, rate) in drop[key].object_entries() {
             let rate = rate.as_f64().context("建设评分奖励倍率无效")?;
             grant(ctx, id, scale(score, rate), rewards, &mut shop_coin_max)?;
         }

@@ -1,18 +1,12 @@
 // 达标线索先标为 LOCK，玩家在终端解锁后才计入奖励进度。
 
 use std::collections::BTreeSet;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_state as stage_rank;
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGES_CONTAINER};
-use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{GrantedItem, RuleError};
 
 pub use dtnext_rules_core::tables::{ACTIVITY_TABLE, ACTIVITY_CLASS as ACTIVITY_ROOT_CLASS};
 pub const ANNIV7TH_FIELD: &str = "Anniv7thData";
@@ -56,7 +50,7 @@ fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {
         .ok()
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult {
     let Some(data) = config(package) else {
         return Ok(());
     };
@@ -85,9 +79,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleErr
         .filter_map(|clue| {
             let id = clue.str("ClueId")?;
             let desc = clue.str("UnlockDesc")?;
-            (state
-                .get_i64(&["mainline", "clue", "state", id])
-                .unwrap_or(0)
+            (state.get_i64_or_zero(&["mainline", "clue", "state", id])
                 == 0)
                 .then_some((id, desc))
         })
@@ -125,10 +117,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleErr
 
 /// 内容资源的 LogExtraBattleInfo SIMPLE 键包含记录对象标识和事件名。
 fn battle_count(extra: &Value, event: &str) -> i64 {
-    extra
-        .as_object()
-        .into_iter()
-        .flatten()
+    extra.object_entries()
         .filter(|(key, _)| {
             key.strip_prefix("SIMPLE,")
                 .and_then(|key| key.split_once(','))
@@ -143,7 +132,7 @@ fn record_battle_extra(
     package: &Package,
     stage_id: &str,
     extra: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(data) = config(package) else {
         return Ok(());
     };
@@ -169,9 +158,7 @@ fn record_battle_extra(
                 clues(data)
                     .filter_map(|clue| {
                         let id = clue.str("ClueId")?;
-                        let visible = state
-                            .get_i64(&["mainline", "clue", "state", id])
-                            .unwrap_or(0);
+                        let visible = state.get_i64_or_zero(&["mainline", "clue", "state", id]);
                         (visible >= CLUE_LOCK)
                             .then(|| required_count(clue.str("UnlockDesc")?, prefix, suffix))
                             .flatten()
@@ -190,30 +177,24 @@ pub(crate) fn record_battle(
     package: &Package,
     stage_id: &str,
     report: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let extra = report
         .pointer("/battleData/stats/extraBattleInfo")
         .unwrap_or(&Value::Null);
     record_battle_extra(state, package, stage_id, extra)
 }
 
-fn clue_state(state: &mut PlayerState, package: &Package, clue_id: &str) -> Result<i64, RuleError> {
+fn clue_state(state: &mut PlayerState, package: &Package, clue_id: &str) -> RuleResult<i64> {
     if !config(package)
         .is_some_and(|data| clues(data).any(|clue| clue.str("ClueId") == Some(clue_id)))
     {
         return Err(RuleError::bad_request("未知线索"));
     }
     RuleError::reject_if(!terminal_unlocked(state), "共享终端未解锁")?;
-    Ok(state
-        .get_i64(&["mainline", "clue", "state", clue_id])
-        .unwrap_or(0))
+    Ok(state.get_i64_or_zero(&["mainline", "clue", "state", clue_id]))
 }
 
-pub fn unlock_mainline_clue(
-    state: &mut PlayerState,
-    package: &Package,
-    clue_id: &str,
-) -> Result<(), RuleError> {
+pub fn unlock_mainline_clue(state: &mut PlayerState, package: &Package, clue_id: &str) -> RuleResult {
     let clue_id = clue_id.trim();
     match clue_state(state, package, clue_id)? {
         CLUE_LOCK => {
@@ -243,7 +224,7 @@ pub fn mark_mainline_clue_read(
     state: &mut PlayerState,
     package: &Package,
     clue_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if clue_state(state, package, clue_id.trim())? == CLUE_UNLOCK {
         Ok(())
     } else {
@@ -257,7 +238,7 @@ pub fn claim_mainline_clue_rewards(
     package: &Package,
     now: i64,
     record_ids: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     if record_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -281,10 +262,7 @@ pub fn claim_mainline_clue_rewards(
             continue;
         }
         let mut found = None;
-        for index in 0..configs.len() {
-            let Some(config) = configs.table(index) else {
-                continue;
-            };
+        for config in configs.records() {
             if config.str("ClueRecordId") == Some(record_id.as_str()) {
                 found = Some(config);
                 break;
@@ -322,7 +300,7 @@ pub(crate) fn settle_authored_template(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let notices = crate::system_push::RequestNotices::capture(state);
     settle_eligible_clues(state, package, now)?;
     // These are the seed's own historical notices, not a player's new events.
@@ -332,7 +310,7 @@ pub(crate) fn settle_authored_template(
 
 pub(crate) fn settle_eligible_clues(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(usize, usize), RuleError> {
+) -> RuleResult<(usize, usize)> {
     let Some(data) = config(package) else { return Ok((0, 0)); };
     let mut staged = state.fork();
     let before_unlocks = unlocked_clue_count(&mut staged);
@@ -347,7 +325,7 @@ pub(crate) fn settle_eligible_clues(
         unlock_mainline_clue(&mut staged, package, id)?;
     }
     let rewards: Vec<_> = data.list("ClueRewardData").into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .flat_map(|rows| rows.records())
         .filter_map(|row| row.str("ClueRecordId").map(str::to_owned))
         .collect();
     let pending: Vec<_> = rewards.into_iter().filter(|id| {

@@ -2,20 +2,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::{GrantOutcome, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::{GrantOutcome, ITEM_TYPE_ENUM};
 use dtnext_rules_core::item::{
     full_potential_target, is_consumable_type, item_type_name, status_field, Resource, ARKODC_SUPPLY_PACK,
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, MAX_CHAR_GRANTS_PER_BUNDLE};
 use crate::random::fnv1a_add;
-use crate::{RuleError, RuleOptionExt};
 
 mod char_voucher_rules;
 mod material_vouchers;
@@ -148,7 +144,7 @@ pub struct VoucherTable {
 }
 
 impl VoucherTable {
-    pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
+    pub fn from_json(bytes: &[u8]) -> RuleResult<Self> {
         let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("凭证表解析失败：{err}")))?;
         let Value::Object(root) = value else {
@@ -159,39 +155,31 @@ impl VoucherTable {
             let Some(obj) = entry.as_object() else {
                 continue;
             };
-            let voucher_type = obj
-                .get("voucherType")
-                .and_then(Value::as_str)
+            let voucher_type = obj.field_str("voucherType")
                 .unwrap_or("CHAR_VOUCHER")
                 .to_string();
-            let pick_num = obj
-                .get("pickNum")
-                .and_then(Value::as_i64)
+            let pick_num = obj.field_i64("pickNum")
                 .unwrap_or(1)
                 .max(1);
-            let bg_desc = obj
-                .get("voucherBgDec")
-                .and_then(Value::as_str)
+            let bg_desc = obj.field_str("voucherBgDec")
                 .map(|text| text.to_string());
             let extra = obj
                 .get("extraDataDic")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             let mut items = Vec::new();
-            if let Some(list) = obj.get("itemList").and_then(Value::as_array) {
+            if let Some(list) = obj.field_array("itemList") {
                 for raw in list {
                     let Some(item) = raw.as_object() else {
                         continue;
                     };
-                    let Some(id) = item.get("id").and_then(Value::as_str) else {
+                    let Some(id) = item.field_str("id") else {
                         continue;
                     };
                     items.push(VoucherItem {
                         id: id.to_string(),
-                        count: item.get("count").and_then(Value::as_i64).unwrap_or(1),
-                        ty: item
-                            .get("type")
-                            .and_then(Value::as_str)
+                        count: item.field_i64("count").unwrap_or(1),
+                        ty: item.field_str("type")
                             .unwrap_or("CHAR")
                             .to_string(),
                     });
@@ -307,8 +295,8 @@ fn redeem_voucher<T>(
     inst: Option<&str>,
     now: i64,
     count: i64,
-    grant: impl FnOnce(&mut PlayerState) -> Result<T, RuleError>,
-) -> Result<Option<T>, RuleError> {
+    grant: impl FnOnce(&mut PlayerState) -> RuleResult<T>,
+) -> RuleResult<Option<T>> {
     let Some(inst) = stock_instance(state, id, inst, now, count) else {
         return Ok(None);
     };
@@ -364,7 +352,7 @@ fn pick_info(
     let table = table?;
     let raw = table.raw.get(id)?;
     let mut info = table.get(id)?.clone();
-    if raw.get("pickNum").and_then(Value::as_i64).unwrap_or(1) <= 0 || info.items.is_empty() {
+    if raw.field_i64("pickNum").unwrap_or(1) <= 0 || info.items.is_empty() {
         return None;
     }
     if ty == "VOUCHER_PICK" && package.record(ITEM_TABLE, "CharVoucherItems", id).is_none() {
@@ -477,7 +465,7 @@ fn expand_reward(
     item: &VoucherItem,
     depth: usize,
     out: &mut Vec<VoucherItem>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(depth > 8 || out.len() >= MAX_VOUCHER_BATCH as usize, "凭证奖励配置过大或非法")?;
     let (container, content_field) = match item.ty.as_str() {
         "UNI_COLLECTION" => ("UniCollectionInfo", "UniqueItem"),
@@ -528,7 +516,7 @@ fn grant_voucher_rewards<'a>(
     package: &Package,
     now: i64,
     picks: impl IntoIterator<Item = &'a VoucherItem>,
-) -> Result<GrantOutcome, RuleError> {
+) -> RuleResult<GrantOutcome> {
     let mut rewards = Vec::new();
     let mut char_count = 0i64;
     let mut totals: BTreeMap<(String, String), i64> = BTreeMap::new();
@@ -543,14 +531,12 @@ fn grant_voucher_rewards<'a>(
     }
     for ((id, ty), count) in totals {
         let current = if let Some(field) = status_field(&ty) {
-            Some(state.get_i64(&["status", field]).unwrap_or(0))
+            Some(state.get_i64_or_zero(&["status", field]))
         } else if is_consumable_type(&ty) {
             Some(dtnext_rules_core::item::consumable::permanent_count(state, &id))
         } else if ty == "FURN" {
             Some(
-                state
-                    .get_i64(&["building", "furniture", &id, "count"])
-                    .unwrap_or(0),
+                state.get_i64_or_zero(&["building", "furniture", &id, "count"]),
             )
         } else if !matches!(
             ty.as_str(),
@@ -582,9 +568,7 @@ fn grant_voucher_rewards<'a>(
         }
     }
     let granted = grant_rewards_with_chars(state, package, now, &rewards)?;
-    if granted.items.is_empty() {
-        return Err(RuleError::internal("凭证没有发出有效奖励"));
-    }
+    RuleError::internal_if(granted.items.is_empty(), "凭证没有发出有效奖励")?;
     Ok(granted)
 }
 
@@ -596,7 +580,7 @@ pub fn voucher_gacha_with_items(
     item_id: &str,
     inst_id: Option<&str>,
     char_id: &str,
-) -> Result<Option<GrantOutcome>, RuleError> {
+) -> RuleResult<Option<GrantOutcome>> {
     if item_type_name(package, item_id).as_deref() != Some("VOUCHER_PICK") {
         return Ok(None);
     }
@@ -643,8 +627,8 @@ fn weighted_pool(
 ) -> Option<WeightedPool> {
     let info = random_info(package, table, id, kind, false)?;
     let char_pool = kind == GachaKind::Character;
-    let start = info.get("startTime").and_then(Value::as_i64).unwrap_or(-1);
-    let end = info.get("endTime").and_then(Value::as_i64).unwrap_or(-1);
+    let start = info.field_i64("startTime").unwrap_or(-1);
+    let end = info.field_i64("endTime").unwrap_or(-1);
     if info.get("pickNum")?.as_i64()? != 1 || !in_time(start, end, now) {
         return None;
     }
@@ -722,7 +706,7 @@ pub fn use_material_voucher(
     inst: Option<&str>,
     count: i64,
     mut seed: u64,
-) -> Result<Option<GrantOutcome>, RuleError> {
+) -> RuleResult<Option<GrantOutcome>> {
     let Some(pool) = weighted_pool(package, table, id, GachaKind::Material, now) else {
         return Ok(None);
     };
@@ -740,7 +724,7 @@ pub fn use_char_voucher(
     id: &str,
     inst: Option<&str>,
     mut seed: u64,
-) -> Result<Option<CharGetOutcome>, RuleError> {
+) -> RuleResult<Option<CharGetOutcome>> {
     let Some(pool) = weighted_pool(package, table, id, GachaKind::Character, now) else {
         return Ok(None);
     };
@@ -777,7 +761,7 @@ pub fn use_option_voucher_with_items(
     inst: Option<&str>,
     voucher_count: Option<i64>,
     choices: &Value,
-) -> Result<Option<GrantOutcome>, RuleError> {
+) -> RuleResult<Option<GrantOutcome>> {
     let consume = voucher_count.unwrap_or(1);
     if !(1..=MAX_VOUCHER_BATCH).contains(&consume) {
         return Ok(None);
@@ -850,14 +834,13 @@ pub fn use_full_potential(
     now: i64,
     item_id: &str,
     char_inst_id: Option<i64>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(inst) = full_potential_target(state, Some(package), item_id, char_inst_id) else {
         return Ok(false);
     };
     let key = inst.to_string();
     let Some(char_id) = state.get(&["troop", "chars", &key]).and_then(|row| {
-        row.get("charId")
-            .and_then(Value::as_str)
+        row.field_str("charId")
             .map(str::to_string)
     }) else {
         return Ok(false);

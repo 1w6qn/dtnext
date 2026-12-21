@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 pub(super) const NORMAL: &str = "BATTLE_NORMAL";
@@ -9,12 +8,7 @@ const INCIDENT: &str = "INCIDENT";
 const TREASURE: &str = "TREASURE";
 const ENTERTAINMENT: &str = "ENTERTAINMENT";
 
-pub(super) fn create(
-    run: &mut Run<'_>,
-    mode: &str,
-    uuid: &str,
-    last_passed_zone: i64,
-) -> Result<(), RuleError> {
+pub(super) fn create(run: &mut Run<'_>, mode: &str, uuid: &str, last_passed_zone: i64) -> RuleResult {
     let mode_data = &run.content["modes"][mode];
     RuleError::reject_if(!mode_data.is_object(), "未知的灰蕈迷境难度")?;
     let prerequisite = mode_data["unlockMode"].as_str().or_internal("灰蕈迷境难度缺少解锁条件")?;
@@ -82,7 +76,7 @@ pub(super) fn create(
 }
 
 fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or_default()
+    value.str_or_empty()
 }
 
 pub(super) fn item(id: &str, count: i64) -> Value {
@@ -123,10 +117,8 @@ pub(super) fn available(run: &Run<'_>, id: &str) -> bool {
         || number(&run.stable["relic"][id]["uts"]) > 0
 }
 
-pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> Result<Value, RuleError> {
-    if count <= 0 {
-        return Err(RuleError::internal("灰蕈迷境奖励数量无效"));
-    }
+pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> RuleResult<Value> {
+    RuleError::internal_if(count <= 0, "灰蕈迷境奖励数量无效")?;
     let kind = text(&run.content["itemTable"]["items"][id]["type"]);
     match kind {
         "HP" => inc(&mut run.current["status"]["hp"], count),
@@ -157,10 +149,7 @@ pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> Result<Value, Rul
                 inc(&mut run.current["record"]["holdRelicCount"], 1);
                 inc(&mut run.stable["relic"][id]["cnt"], 1);
                 let content = run.content;
-                for buff in content["itemTable"]["relics"][id]["buffs"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                for buff in content["itemTable"]["relics"][id]["buffs"].array_items()
                     .filter(|buff| buff["key"] == "immediate_reward")
                 {
                     let reward_id = value_text(buff, "id");
@@ -190,10 +179,7 @@ pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> Result<Value, Rul
 }
 
 pub(super) fn blackboard<'a>(buff: &'a Value, key: &str) -> &'a Value {
-    buff["blackboard"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    buff["blackboard"].array_items()
         .find(|row| row["key"] == key)
         .unwrap_or(&Value::Null)
 }
@@ -212,13 +198,10 @@ fn factor(buff: &Value) -> f64 {
 
 pub(super) fn relic_buffs<'r>(run: &'r Run<'_>) -> impl Iterator<Item = &'r Value> {
     let relics: &'r Value = &run.content["itemTable"]["relics"];
-    run.current["inventory"]
-        .as_object()
-        .into_iter()
-        .flat_map(|items| items.values())
+    run.current["inventory"].object_values()
         .filter(|item| number(&item["count"]) > 0)
         .filter_map(|item| item["id"].as_str())
-        .flat_map(move |id| relics[id]["buffs"].as_array().into_iter().flatten())
+        .flat_map(move |id| relics[id]["buffs"].array_items())
 }
 
 pub(super) fn battle_earn(run: &Run<'_>, id: &str, count: i64) -> i64 {
@@ -247,7 +230,7 @@ fn reward_item(run: &Run<'_>, id: String, source: &str) -> String {
         .map_or(id, |effect| value_text(effect, "to").to_owned())
 }
 
-fn on_enter(run: &mut Run<'_>, battle: bool) -> Result<(), RuleError> {
+fn on_enter(run: &mut Run<'_>, battle: bool) -> RuleResult {
     let mask = if battle { "BAT" } else { "NOBAT" };
     let rewards: Vec<_> = relic_buffs(run)
         .filter(|effect| {
@@ -275,10 +258,7 @@ fn on_enter(run: &mut Run<'_>, battle: bool) -> Result<(), RuleError> {
 }
 
 pub(super) fn ordinary_tickets(run: &Run<'_>) -> Vec<String> {
-    run.content["itemTable"]["recruitTickets"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    run.content["itemTable"]["recruitTickets"].object_entries()
         .filter(|(id, data)| {
             !id.ends_with("_sp")
                 && data["professionList"]
@@ -290,10 +270,7 @@ pub(super) fn ordinary_tickets(run: &Run<'_>) -> Vec<String> {
 }
 
 pub(super) fn pick_relic(run: &mut Run<'_>, rarity: Option<&str>) -> Option<String> {
-    let pool = run.content["itemTable"]["items"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let pool = run.content["itemTable"]["items"].object_entries()
         .filter(|(id, data)| {
             data["type"] == "RELIC"
                 && number(&data["value"]) > 0
@@ -313,7 +290,7 @@ pub(super) fn initial_reward(
     phase: &str,
     branch: &str,
     select: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     run.require(phase)?;
     let option = run.current["initialRewards"][branch]["items"]
         .as_array()
@@ -346,7 +323,7 @@ pub(super) fn initial_reward(
     Ok(json!({"items":[gained]}))
 }
 
-pub(super) fn initial_scene(run: &mut Run<'_>, choice: &str) -> Result<Value, RuleError> {
+pub(super) fn initial_scene(run: &mut Run<'_>, choice: &str) -> RuleResult<Value> {
     run.require(FIRST_SCENE)?;
     if run.current["initialRewards"]["scene"]["choices"][choice] != true {
         return Err(RuleError::bad_request("开局行动奖励不存在"));
@@ -361,7 +338,7 @@ pub(super) fn zone(run: &Run<'_>) -> i64 {
     number(&run.current["status"]["cursor"]["zoneIndex"])
 }
 
-pub(super) fn position(run: &Run<'_>) -> Result<Position, RuleError> {
+pub(super) fn position(run: &Run<'_>) -> RuleResult<Position> {
     Position::deserialize(&run.current["status"]["cursor"]["position"])
         .map_err(|_| RuleError::internal("灰蕈迷境当前节点坐标无效"))
 }
@@ -379,7 +356,7 @@ pub(super) fn node_mut<'r>(run: &'r mut Run<'_>, pos: Position) -> &'r mut Value
     &mut run.current["map"]["zones"][zone]["nodes"][key(pos)]
 }
 
-fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> Result<String, RuleError> {
+fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> RuleResult<String> {
     let pool = if kind == BOSS {
         match floor {
             2 => vec!["ro_b_1", "ro_b_2", "ro_b_3"],
@@ -394,10 +371,7 @@ fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> Result<String, RuleE
     } else {
         let tag = if kind == ELITE { 'e' } else { 'n' };
         let prefix = format!("ro_{tag}_{}_", floor.min(4) + 1);
-        run.content["stages"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        run.content["stages"].object_entries()
             .filter(|(id, _)| id.starts_with(&prefix))
             .map(|(id, _)| id.clone())
             .collect()
@@ -405,11 +379,9 @@ fn pick_stage(run: &mut Run<'_>, floor: i64, kind: &str) -> Result<String, RuleE
     run.choose(pool, 1).pop().or_internal("灰蕈迷境楼层缺少作战关卡")
 }
 
-fn generate_floor(run: &mut Run<'_>, floor: i64) -> Result<(), RuleError> {
+fn generate_floor(run: &mut Run<'_>, floor: i64) -> RuleResult {
     let zone_id = format!("zone_{}", floor + 1);
-    if !run.content["zones"][&zone_id].is_object() {
-        return Err(RuleError::internal("灰蕈迷境楼层定义缺失"));
-    }
+    RuleError::internal_if(!run.content["zones"][&zone_id].is_object(), "灰蕈迷境楼层定义缺失")?;
     let depth = [5, 6, 7, 7, 8, 5][floor as usize];
     let mut nodes = serde_json::Map::new();
     for x in 0..=depth {
@@ -466,7 +438,7 @@ fn generate_floor(run: &mut Run<'_>, floor: i64) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> Result<Value, RuleError> {
+pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> RuleResult<Value> {
     run.require(MOVE)?;
     let from = position(run)?;
     let target = json!(to);
@@ -499,7 +471,7 @@ pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> Result<Value, RuleErro
     Ok(json!({}))
 }
 
-pub(super) fn finish_node(run: &mut Run<'_>) -> Result<Value, RuleError> {
+pub(super) fn finish_node(run: &mut Run<'_>) -> RuleResult<Value> {
     let pos = position(run)?;
     let current = node(run, pos);
     match run.phase() {
@@ -540,7 +512,7 @@ pub(super) fn finish_node(run: &mut Run<'_>) -> Result<Value, RuleError> {
     Ok(json!({}))
 }
 
-fn encounter(run: &mut Run<'_>, kind: &str) -> Result<Value, RuleError> {
+fn encounter(run: &mut Run<'_>, kind: &str) -> RuleResult<Value> {
     let floor = zone(run);
     let root = if kind == REST {
         "rest".into()
@@ -642,7 +614,7 @@ fn choice_count(id: &str) -> i64 {
     }
 }
 
-fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
+fn apply_choice(run: &mut Run<'_>, id: &str) -> RuleResult<Vec<Value>> {
     let row = &run.content["choices"][id];
     RuleError::reject_if(!row.is_object(), "未知的灰蕈迷境事件选项")?;
     RuleError::reject_if(id == "choice_21_1" && !owns(run, "relic_26"), "缺少事件所需的收藏品")?;
@@ -660,10 +632,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
         }
     }
     inc(&mut run.meta.counters["choice_count"][id], 1);
-    let choices: Vec<_> = row["param"]["rewards"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let choices: Vec<_> = row["param"]["rewards"].array_items()
         .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
         .collect();
     let Some(reward) = run.choose(choices, 1).pop() else {
@@ -689,7 +658,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
     }
 }
 
-pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> Result<Value, RuleError> {
+pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> RuleResult<Value> {
     run.require(CHOICE)?;
     let pos = position(run)?;
     let current = node_mut(run, pos)["scenes"]
@@ -807,7 +776,7 @@ fn shop(run: &mut Run<'_>) -> Vec<Value> {
     }).collect()
 }
 
-pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> Result<Value, RuleError> {
+pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> RuleResult<Value> {
     run.require(SHOP)?;
     RuleError::reject_if(select.is_empty(), "请选择有效的商品")?;
     let pos = position(run)?;
@@ -872,7 +841,7 @@ pub(super) fn battle_rewards(run: &mut Run<'_>, kind: &str, bonus: bool) -> Vec<
     rewards
 }
 
-pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, RuleError> {
+pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> RuleResult<Value> {
     run.require(REWARD)?;
     let selected = select
         .as_array().filter(|rows| !rows.is_empty()).or_bad_request("请选择有效的战斗奖励")?;

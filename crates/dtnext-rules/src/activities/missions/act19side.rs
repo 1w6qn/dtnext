@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act19side::{edition_at, entered, ORIGINAL, RERUN};
 
@@ -9,7 +10,7 @@ pub(crate) fn refresh_act19side_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(edition) = edition_at(pkg, now, true) {
         update_missions(state, pkg, edition, None)?;
     }
@@ -22,7 +23,7 @@ pub(crate) fn record_act19side_battle(
     started_at: i64,
     stage_id: &str,
     rank: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(rank, 2 | 3) {
         return Ok(());
     }
@@ -37,7 +38,7 @@ fn update_missions(
     pkg: &Package,
     edition: &str,
     battle: Option<(&str, i64)>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !entered(state) {
         return Ok(());
     }
@@ -57,7 +58,7 @@ pub(crate) fn update_mission(
     pkg: &Package,
     meta: &MissionDef,
     battle: Option<(&str, i64)>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -90,7 +91,7 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let mut rewards = Vec::new();
     for reward in &meta.rewards {
         // 历史任务表中的类型值在现行 schema 下可能被译为其它枚举名。

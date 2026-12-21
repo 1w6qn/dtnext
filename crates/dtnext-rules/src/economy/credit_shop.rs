@@ -1,11 +1,8 @@
 // PRTS「信用交易所/干员兑换」规定，达标合同次日才上架，未买不换，当天售罄不补。
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::calendar::civil_from_days;
-use crate::{ConfigBlobs, RuleError};
+use crate::ConfigBlobs;
 
 pub const FILE_ROWS: &str = "credit-shop-rows.json";
 pub use dtnext_rules_core::tables::{SHOP_CLIENT_TABLE, SHOP_CLIENT_CLASS};
@@ -43,7 +40,7 @@ pub struct CreditRows {
 }
 
 impl CreditRows {
-    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
+    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
         let Some(bytes) = src.get(FILE_ROWS) else {
             return Ok(Self::default());
         };
@@ -54,30 +51,24 @@ impl CreditRows {
 
     pub fn from_value(value: &Value) -> Self {
         let mut rows = Vec::new();
-        if let Some(list) = value.get("rows").and_then(Value::as_array) {
+        if let Some(list) = value.field_array("rows") {
             for row in list {
                 let Some(entries) = row.as_array() else {
                     continue;
                 };
                 let mut out = Vec::new();
                 for entry in entries {
-                    let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                    let Some(id) = entry.field_str("id") else {
                         continue;
                     };
                     out.push(CreditEntry {
                         id: id.to_string(),
-                        count: entry.get("count").and_then(Value::as_i64).unwrap_or(1),
-                        origin_price: entry
-                            .get("originPrice")
-                            .and_then(Value::as_i64)
+                        count: entry.field_i64("count").unwrap_or(1),
+                        origin_price: entry.field_i64("originPrice")
                             .unwrap_or(0),
-                        allow95: entry
-                            .get("allow95")
-                            .and_then(Value::as_bool)
+                        allow95: entry.field_bool("allow95")
                             .unwrap_or(false),
-                        allow99: entry
-                            .get("allow99")
-                            .and_then(Value::as_bool)
+                        allow99: entry.field_bool("allow99")
                             .unwrap_or(false),
                     });
                 }
@@ -126,7 +117,7 @@ pub fn social_prefix(now: i64) -> String {
 }
 
 // 导入存档可能缺少 dnExt 日序，此时用 SOCIAL<yyyymmdd> 识别当天购买记录。
-pub fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
+pub fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult<bool> {
     let day = day_index(now);
     if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {
         return snapshot_contract_spend(state);
@@ -148,7 +139,7 @@ pub fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<bool, RuleErro
     Ok(true)
 }
 
-fn snapshot_contract_spend(state: &mut PlayerState) -> Result<bool, RuleError> {
+fn snapshot_contract_spend(state: &mut PlayerState) -> RuleResult<bool> {
     if crate::ext::ext_get(state, &SPENT_KEY).is_some() {
         return Ok(false);
     }
@@ -232,7 +223,7 @@ fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
         let Some(record) = package.record(SHOP_CLIENT_TABLE, CREDIT_UNLOCK_FIELD, &group) else {
             continue;
         };
-        let started = record.i64("StartDateTime").unwrap_or(0);
+        let started = record.i64_or_zero("StartDateTime");
         if started > now {
             continue;
         }
@@ -243,10 +234,10 @@ fn contract_tiers(package: Option<&Package>, now: i64) -> Vec<ContractTier> {
             let Some(entry) = entries.table(i) else {
                 continue;
             };
-            let Some(char_id) = entry.str("CharId").filter(|id| !id.is_empty()) else {
+            let Some(char_id) = entry.nonempty_str("CharId") else {
                 continue;
             };
-            let unlock = entry.i64("UnlockNum").unwrap_or(0);
+            let unlock = entry.i64_or_zero("UnlockNum");
             rows.push((
                 started,
                 entry.i64("SortId").unwrap_or(i as i64),
@@ -280,7 +271,7 @@ fn opening_purchases(state: &mut PlayerState, prefix: &str, purchases: &Map<Stri
         let Some(id) = row["id"].as_str().and_then(|id| id.strip_prefix(&contract_prefix)) else {
             continue;
         };
-        let bought = row["count"].as_i64().unwrap_or(0).max(0);
+        let bought = row["count"].i64_or_zero().max(0);
         let opening = count_owned(&counts, id).saturating_sub(bought).max(0);
         counts.insert(id.to_string(), json!(opening));
     }

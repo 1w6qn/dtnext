@@ -1,16 +1,12 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use super::{
     binary_progress, mission_node, stage_cleared, state_path, write_mission_node, MissionOutcome,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
-use dtnext_rules_core::reward::{merge_items, GrantOutcome, RewardBundle};
+use dtnext_rules_core::reward::{merge_items, GrantOutcome};
 use crate::open_server::v3;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub(super) const BUCKET: &str = "GUIDE_V3";
 const POINT_TYPE: &str = "OPEN_SERVER_CREDIT";
@@ -19,11 +15,10 @@ fn records<'a>(data: Record<'a>, field: &str) -> Vec<Record<'a>> {
     let Some(entries) = data.list(field) else {
         return Vec::new();
     };
-    let mut records: Vec<_> = (0..entries.len())
-        .filter_map(|index| entries.table(index))
+    let mut records: Vec<_> = entries.records()
         .filter_map(|item| item.table("Value"))
         .collect();
-    records.sort_by_key(|item| (item.i64("SortId").unwrap_or(0), item.str("Id")));
+    records.sort_by_key(|item| (item.i64_or_zero("SortId"), item.str("Id")));
     records
 }
 
@@ -58,8 +53,8 @@ impl GuideData {
                 .filter_map(|row| {
                     Some(GuideMission {
                         id: row.str("Id")?.to_owned(),
-                        required: row.i64("OpenServerMissionType").unwrap_or(0) == 0,
-                        jump_type: row.i64("JumpType").unwrap_or(0),
+                        required: row.i64_or_zero("OpenServerMissionType") == 0,
+                        jump_type: row.i64_or_zero("JumpType"),
                         place: row.str("JumpPlace").unwrap_or("").to_owned(),
                         description: row.str("Description").unwrap_or("").to_owned(),
                     })
@@ -169,8 +164,7 @@ fn exchange_done(state: &mut PlayerState) -> bool {
             .and_then(Value::as_array)
             .is_some_and(|goods| {
                 goods.iter().any(|good| {
-                    good.get("count")
-                        .and_then(Value::as_i64)
+                    good.field_i64("count")
                         .is_some_and(|count| count > 0)
                 })
             })
@@ -185,10 +179,8 @@ fn building_done(state: &mut PlayerState, description: &str) -> bool {
             .and_then(Value::as_object)
             .is_some_and(|rooms| {
                 rooms.values().any(|room| {
-                    room.get("roomId").and_then(Value::as_str) == Some("CONTROL")
-                        && room
-                            .get("level")
-                            .and_then(Value::as_i64)
+                    room.field_str("roomId") == Some("CONTROL")
+                        && room.field_i64("level")
                             .is_some_and(|value| value >= level)
                 })
             });
@@ -226,9 +218,7 @@ fn annihilation_done(
                         .and_then(|stage| stage.list("BreakLadders"))
                         .map_or(0, |ladders| ladders.len());
                     count > 0
-                        && instance
-                            .get("rewardStatus")
-                            .and_then(Value::as_array)
+                        && instance.field_array("rewardStatus")
                             .is_some_and(|claimed| {
                                 claimed.len() >= count
                                     && claimed[..count]
@@ -269,11 +259,7 @@ fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMissi
     }
 }
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<usize, RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     let Some(data) = v3::available_data(state, package, now) else {
         return Ok(0);
     };
@@ -329,7 +315,7 @@ pub(super) fn confirm(
     now: i64,
     id: &str,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(definition) = v3::available_data(state, package, now)
         .and_then(|data| v3::lookup(data, "MissionData", id))
     else {
@@ -339,7 +325,7 @@ pub(super) fn confirm(
     let Some(node) = state.get(&["mission", "missions", BUCKET, id]) else {
         return Ok(());
     };
-    if node.get("state").and_then(Value::as_i64) != Some(MISSION_STATE_ACTIVE)
+    if node.field_i64("state") != Some(MISSION_STATE_ACTIVE)
         || node.pointer("/progress/0/value").and_then(Value::as_i64) != Some(1)
     {
         return Ok(());

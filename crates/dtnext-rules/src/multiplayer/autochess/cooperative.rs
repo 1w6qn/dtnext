@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 use super::super::titles;
 use std::collections::VecDeque;
@@ -288,7 +288,7 @@ impl Seat {
         self.run.phase != Phase::Finished
     }
 
-    fn complete_special(&mut self, data: &AutoChessData, season: &Value, slot: Option<u8>, now: i64) -> Result<(), RuleError> {
+    fn complete_special(&mut self, data: &AutoChessData, season: &Value, slot: Option<u8>, now: i64) -> RuleResult {
         let previous_count = self.run.bounties.len();
         complete_special(&mut self.run, data, season, slot, now)?;
         if let (Some(_), Some(history), Some(bounty)) = (
@@ -410,7 +410,7 @@ fn admit(
     args: &Value,
     identity: RunIdentity,
     invited: bool,
-) -> Result<Seat, RuleError> {
+) -> RuleResult<Seat> {
     let activity = text(args, "activityId");
     let mode = text(args, "modeId");
     RuleError::reject_if(!multi_mode(data, package, activity, mode, now), "当前卫戍协议模式不可联合")?;
@@ -428,16 +428,12 @@ fn admit(
     if !season::mode_open(data, config, &entry, now) || (!invited && entry["unlock"] != true) {
         return Err(RuleError::bad_request("当前卫戍协议模式不可进入"));
     }
-    if state
-        .get_i64(&season::state_path(active, &["match", "bannedUntilTs"]))
-        .unwrap_or(0)
+    if state.get_i64_or_zero(&season::state_path(active, &["match", "bannedUntilTs"]))
         > args["phaseNow"].as_i64().unwrap_or(now)
     {
         return Err(RuleError::bad_request("当前处于卫戍协议匹配限制"));
     }
-    let trophy = state
-        .get_i64(&season::state_path(active, &["trophyNum"]))
-        .unwrap_or(0);
+    let trophy = state.get_i64_or_zero(&season::state_path(active, &["trophyNum"]));
     let run = compose_run(
         state,
         package,
@@ -498,7 +494,7 @@ impl Room {
         args: &Value,
         identity: RunIdentity,
         auto_match: bool,
-    ) -> Result<Self, RuleError> {
+    ) -> RuleResult<Self> {
         let seed = identity.seed;
         let range = int(args, "matchOpt");
         if !(0..=1).contains(&range) || text(args, "serverAddress").is_empty() {
@@ -605,7 +601,7 @@ impl Room {
         issues
     }
 
-    fn preflight(&self, package: &Package, data: &AutoChessData) -> Result<(), RuleError> {
+    fn preflight(&self, package: &Package, data: &AutoChessData) -> RuleResult {
         let expected = self.expected_release(Some(package));
         for (i, seat) in self.seats.iter().enumerate() {
             let issues = self.seat_issues(seat, &expected, Some(data));
@@ -742,7 +738,7 @@ impl Room {
         args: &Value,
         sequence: i32,
         now: i64,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let time = RunTime::socket(args, now);
         self.template().season(data)?;
         let seat = self.index(uid)?;
@@ -777,7 +773,7 @@ impl Room {
         }))
     }
 
-    fn index(&self, uid: &str) -> Result<usize, RuleError> {
+    fn index(&self, uid: &str) -> RuleResult<usize> {
         self.seats
             .iter().position(|seat| seat.run.uid == uid).or_bad_request("玩家不在该卫戍协议队伍")
     }
@@ -817,9 +813,7 @@ impl Room {
     }
 
     pub fn player_trophy(state: &mut PlayerState, activity: &str) -> i64 {
-        state
-            .get_i64(&season::state_path(activity, &["trophyNum"]))
-            .unwrap_or(0)
+        state.get_i64_or_zero(&season::state_path(activity, &["trophyNum"]))
     }
 
     fn changed(&mut self) {
@@ -837,7 +831,7 @@ impl Room {
         release_hint: &Value,
         search_range: Option<i64>,
         phase_now: i64,
-    ) -> Result<i64, RuleError> {
+    ) -> RuleResult<i64> {
         let invited = search_range.is_none();
         if !invited {
             // 私人邀请允许进大厅查看版本冲突，随机匹配不能补满冲突房间。进入简报前须复核全员版本。
@@ -896,17 +890,17 @@ impl Room {
         Ok(0)
     }
 
-    pub fn team(&self, uid: &str) -> Result<Value, RuleError> {
+    pub fn team(&self, uid: &str) -> RuleResult<Value> {
         Ok(self.seats[self.index(uid)?].run.team_info())
     }
 
-    pub fn pending_match(&self, uid: &str) -> Result<bool, RuleError> {
+    pub fn pending_match(&self, uid: &str) -> RuleResult<bool> {
         // 自建同盟停止搜寻后，留下的补位者已是正式成员，后续搜寻不再等待领票。
         let seat = &self.seats[self.index(uid)?];
         Ok(self.phase == RoomPhase::Matching && seat.search_range.is_some())
     }
 
-    pub fn match_result(&self, uid: &str) -> Result<Value, RuleError> {
+    pub fn match_result(&self, uid: &str) -> RuleResult<Value> {
         Ok(json!({"result": 0, "team": if self.pending_match(uid)? { Value::Null } else { self.team(uid)? }}))
     }
 
@@ -926,7 +920,7 @@ impl Room {
             .then_some(expire).filter(|&end| end > now)
     }
 
-    pub fn summary(&self, uid: &str) -> Result<Value, RuleError> {
+    pub fn summary(&self, uid: &str) -> RuleResult<Value> {
         let seat = &self.seats[self.index(uid)?];
         Ok(if self.phase.is_lobby() || seat.settled {
             empty_battle(self.activity())
@@ -935,7 +929,7 @@ impl Room {
         })
     }
 
-    pub fn set_address(&mut self, uid: &str, address: &str) -> Result<(), RuleError> {
+    pub fn set_address(&mut self, uid: &str, address: &str) -> RuleResult {
         let index = self.index(uid)?;
         if !address.is_empty() && self.seats[index].run.address != address {
             self.seats[index].run.address = address.to_owned();
@@ -946,7 +940,7 @@ impl Room {
 
     pub fn scene(
         &mut self, data: &AutoChessData, uid: &str, wanted: &str, address: &str,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let index = self.index(uid)?;
         let seat = &self.seats[index];
         if self.phase.is_lobby() || seat.run.scene_id != wanted || seat.settled || seat.run.season(data).is_err() {
@@ -958,7 +952,7 @@ impl Room {
         Ok(value)
     }
 
-    fn token_scope(&self, index: usize, args: &Value) -> Result<bool, RuleError> {
+    fn token_scope(&self, index: usize, args: &Value) -> RuleResult<bool> {
         let run = &self.seats[index].run;
         let id = text(args, "serverId");
         let token = text(args, "serverToken");
@@ -977,7 +971,7 @@ impl Room {
         data: &AutoChessData,
         now: i64,
         business_now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let time = RunTime { phase: now, business: business_now };
         self.template().season(data)?;
         if self.disbanded || now < self.deadline || self.deadline == 0 {
@@ -1021,7 +1015,7 @@ impl Room {
             && replaceable_queue(self.phase, self.auto_match, self.seats.len())
     }
 
-    pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<bool, RuleError> {
+    pub fn cancel_queue(&mut self, uid: &str, now: i64) -> RuleResult<bool> {
         if !self.pending_match(uid)? {
             return Ok(false);
         }
@@ -1036,7 +1030,7 @@ impl Room {
         Ok(true)
     }
 
-    fn remove_lobby_member(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {
+    fn remove_lobby_member(&mut self, uid: &str, now: i64) -> RuleResult {
         let index = self.index(uid)?;
         if self.owner_uid == uid && !self.auto_match || self.seats.len() == 1 {
             self.disbanded = true;
@@ -1063,12 +1057,7 @@ impl Room {
         self.deadline = now.saturating_add(BUILDING_TTL_SECONDS);
     }
 
-    fn start_briefing(
-        &mut self,
-        package: &Package,
-        data: &AutoChessData,
-        time: RunTime,
-    ) -> Result<(), RuleError> {
+    fn start_briefing(&mut self, package: &Package, data: &AutoChessData, time: RunTime) -> RuleResult {
         self.matched = self.auto_match || self.seats.iter().any(|seat| seat.joined_by_search || seat.search_range.is_some());
         let run = self.template();
         if super::super::data::is_regulation_version(&run.version_id) {
@@ -1089,12 +1078,7 @@ impl Room {
         Ok(())
     }
 
-    fn start_strategy(
-        &mut self,
-        package: &Package,
-        data: &AutoChessData,
-        now: i64,
-    ) -> Result<(), RuleError> {
+    fn start_strategy(&mut self, package: &Package, data: &AutoChessData, now: i64) -> RuleResult {
         let duration = enter_seconds(package, data, "BAND_CHECK")?;
         if super::super::data::is_regulation_version(&self.template().version_id) {
             use rand::seq::SliceRandom;
@@ -1115,7 +1099,7 @@ impl Room {
         data: &AutoChessData,
         now: i64,
         band: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = self.template().season(data)?;
         let bands = rows(season, "bandDataListDict")?;
         let used = |id: &str| self.seats.iter().any(|seat| seat.run.band_id == id);
@@ -1161,7 +1145,7 @@ impl Room {
             .find(|&index| self.seats[index].run.band_id.is_empty())
     }
 
-    fn start_loading(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn start_loading(&mut self, data: &AutoChessData, now: i64) -> RuleResult {
         let season = self.template().season(data)?;
         for seat in &mut self.seats {
             if seat.run.phase == Phase::Diy {
@@ -1175,7 +1159,7 @@ impl Room {
         Ok(())
     }
 
-    fn expire_loading(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn expire_loading(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         for seat in &mut self.seats {
             if seat.alive() && !seat.ready {
                 finish(&mut seat.run, time, 1);
@@ -1192,7 +1176,7 @@ impl Room {
             .all(|seat| seat.ready)
     }
 
-    fn prepare_round(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+    fn prepare_round(&mut self, data: &AutoChessData, now: i64) -> RuleResult {
         let season = self.template().season(data)?;
         let mut deadline = None;
         let mut special = false;
@@ -1272,7 +1256,7 @@ impl Room {
         data: &AutoChessData,
         season: &Value,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let peers: Vec<_> = self.seats.iter().enumerate()
             .filter_map(|(index, seat)| (index != sender && seat.alive()).then_some(index))
             .collect();
@@ -1313,7 +1297,7 @@ impl Room {
             let bond = bonds.into_iter().next().expect("one bond").to_owned();
             (None, Some(BeaconSelection { bond, seats: peers }))
         };
-        let code = data.shared["broadcastList"].as_array().into_iter().flatten()
+        let code = data.shared["broadcastList"].array_items()
             .find(|row| row["id"] == "comment_char_gift" && row["type"] == 5)
             .and_then(|row| row["idCode"].as_i64())
             .and_then(|code| i16::try_from(code).ok()).or_bad_request("当前资源缺少信标赠送的客户端消息")?;
@@ -1327,7 +1311,7 @@ impl Room {
         Ok(())
     }
 
-    fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> Result<(), RuleError> {
+    fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> RuleResult {
         self.delivered_beacon_gifts.clear();
         let mut gifts = std::mem::take(&mut self.pending_beacon_gifts);
         let current_round = self.seats.iter().find(|seat| seat.alive()).map(|seat| seat.run.round);
@@ -1350,7 +1334,7 @@ impl Room {
         data: &AutoChessData,
         season: &Value,
         recipient: Option<usize>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut cursor = 0;
         while cursor < self.pending_beacon_gifts.len() {
             let gift = &self.pending_beacon_gifts[cursor];
@@ -1409,7 +1393,7 @@ impl Room {
         actor: Option<usize>,
         slot: Option<u8>,
         now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = self.template().season(data)?;
         let queue = self
             .special_queue
@@ -1458,11 +1442,7 @@ impl Room {
         Ok(())
     }
 
-    fn finish_special_preparation(
-        &mut self,
-        data: &AutoChessData,
-        now: i64,
-    ) -> Result<(), RuleError> {
+    fn finish_special_preparation(&mut self, data: &AutoChessData, now: i64) -> RuleResult {
         let season = self.template().season(data)?;
         for index in 0..self.seats.len() {
             Self::refresh_equipment_stock(&mut self.seats, index);
@@ -1509,7 +1489,7 @@ impl Room {
         Ok(())
     }
 
-    fn start_battle(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn start_battle(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         let season = self.template().season(data)?;
         for (index, hp) in std::mem::take(&mut self.pending_protection) {
             if let Some(seat) = self.seats.get_mut(index).filter(|seat| seat.alive()) {
@@ -1651,7 +1631,7 @@ impl Room {
             .collect()
     }
 
-    fn advance_if_reported(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn advance_if_reported(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         match self.phase {
             RoomPhase::Battle if self.boss.is_none() => {
                 if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
@@ -1670,7 +1650,7 @@ impl Room {
         Ok(())
     }
 
-    fn end_self_battle(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn end_self_battle(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         let mut enemies = Vec::new();
         let mut defenders = Vec::new();
         for (index, seat) in self.seats.iter_mut().enumerate() {
@@ -1764,7 +1744,7 @@ impl Room {
         time: RunTime,
         action: &str,
         args: &Value,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let seat = &mut self.seats[index];
         let round = int(args, "round");
         if !seat.alive() || round < i64::from(seat.run.round) {
@@ -1806,7 +1786,7 @@ impl Room {
         Ok(true)
     }
 
-    fn end_help(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn end_help(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         let help = self
             .help
             .take().or_internal("missing AutoChess help battle")?;
@@ -1846,12 +1826,7 @@ impl Room {
         self.end_round(data, time, &escaped)
     }
 
-    fn end_round(
-        &mut self,
-        data: &AutoChessData,
-        time: RunTime,
-        enemies: &[HelpEnemy],
-    ) -> Result<(), RuleError> {
+    fn end_round(&mut self, data: &AutoChessData, time: RunTime, enemies: &[HelpEnemy]) -> RuleResult {
         let season = self.template().season(data)?;
         let cap = int(&season["constData"], "costPlayerHpLimit");
         for (index, seat) in self.seats.iter_mut().enumerate() {
@@ -1901,7 +1876,7 @@ impl Room {
         data: &AutoChessData,
         season: &Value,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let hp = self.seats[index].run.hp;
         let (recipient, target_hp) = self
             .seats
@@ -1941,7 +1916,7 @@ impl Room {
         now: i64,
         action: &str,
         args: &Value,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let index = self.index(uid)?;
         let team = self.token_scope(index, args)?;
         if team && matches!(self.phase, RoomPhase::Building | RoomPhase::Matching) && action == "connect" {
@@ -2231,10 +2206,7 @@ impl Room {
                 let no_leaks = tokens.is_empty() && escaped.iter().all(|id| treasures.contains(id));
                 let mut reported = BTreeSet::new();
                 let economy = &seat.run.economy;
-                let characters: Vec<_> = args["characters"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                let characters: Vec<_> = args["characters"].array_items()
                     .filter(|status| {
                         let Some(id) = status["instanceId"]
                             .as_i64()
@@ -2378,7 +2350,7 @@ impl Room {
         data: &AutoChessData,
         mode: &str,
         now: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if mode == self.mode() {
             return Ok(());
         }
@@ -2411,7 +2383,7 @@ impl Room {
         Ok(())
     }
 
-    fn finish_boss(&mut self, data: &AutoChessData, time: RunTime) -> Result<(), RuleError> {
+    fn finish_boss(&mut self, data: &AutoChessData, time: RunTime) -> RuleResult {
         let season = self.template().season(data)?;
         let boss = self
             .boss
@@ -2479,7 +2451,7 @@ impl Room {
         Ok(())
     }
 
-    pub fn quit(&mut self, uid: &str, data: &AutoChessData, now: i64, business_now: i64) -> Result<(), RuleError> {
+    pub fn quit(&mut self, uid: &str, data: &AutoChessData, now: i64, business_now: i64) -> RuleResult {
         let time = RunTime { phase: now, business: business_now };
         let index = self.index(uid)?;
         if !self.seats[index].alive() || self.phase.is_lobby() {
@@ -2536,7 +2508,7 @@ impl Room {
         uid: &str,
         action: &str,
         args: &Value,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let index = self.index(uid)?;
         let run = &mut self.seats[index].run;
         if self.phase.is_lobby() || text(args, "sceneId") != run.scene_id {
@@ -2572,7 +2544,7 @@ impl Room {
         data: &AutoChessData,
         uid: &str,
         now: i64,
-    ) -> Result<Value, RuleError> {
+    ) -> RuleResult<Value> {
         let index = self.index(uid)?;
         let seat = &self.seats[index];
         if seat.alive() {
@@ -2641,7 +2613,7 @@ impl Room {
         Ok(settlement::native_cooperative_response(response, origin.is_some()))
     }
 
-    pub fn acknowledge_settlement(&mut self, uid: &str) -> Result<(), RuleError> {
+    pub fn acknowledge_settlement(&mut self, uid: &str) -> RuleResult {
         let index = self.index(uid)?;
         if !self.seats[index].settled {
             self.seats[index].settled = true;
@@ -2822,7 +2794,7 @@ impl HelpRound {
         })
     }
 
-    fn read_escaped(&self, raw: &Value) -> Result<Vec<i32>, RuleError> {
+    fn read_escaped(&self, raw: &Value) -> RuleResult<Vec<i32>> {
         let mut ids = BTreeSet::new();
         for value in raw
             .as_array().or_bad_request("缺少卫戍协议联防战报")?
@@ -2860,7 +2832,7 @@ impl HelpRound {
         }
         let mut title_owners = BTreeMap::new();
         let mut bounty_owners = BTreeMap::new();
-        for record in raw.as_array().into_iter().flatten() {
+        for record in raw.array_items() {
             let Some(killer) = record["killerIndex"]
                 .as_u64()
                 .and_then(|id| usize::try_from(id).ok())
@@ -2959,7 +2931,7 @@ fn observation(args: &Value) -> Option<usize> {
         .and_then(|index| usize::try_from(index).ok())
 }
 
-pub(super) fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, ordinary: usize) -> Result<Vec<i32>, RuleError> {
+pub(super) fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, ordinary: usize) -> RuleResult<Vec<i32>> {
     let Some(tokens) = args["escapedTokens"].as_array().filter(|tokens| !tokens.is_empty()) else {
         return Ok(Vec::new());
     };
@@ -2975,7 +2947,7 @@ pub(super) fn escaped_tokens(data: &AutoChessData, args: &Value, seat: usize, or
     })
 }
 
-fn read_escaped(raw: &Value, mut known: impl FnMut(i32) -> bool) -> Result<Vec<i32>, RuleError> {
+fn read_escaped(raw: &Value, mut known: impl FnMut(i32) -> bool) -> RuleResult<Vec<i32>> {
     let mut ids = BTreeSet::new();
     raw.as_array().or_bad_request("缺少卫戍协议战报")?
         .iter()
@@ -3234,7 +3206,7 @@ impl Room {
         uid: &str,
         now: i64,
         deployment_cells: &[i32],
-    ) -> Result<Option<(crate::autochess::economy::Character, crate::autochess::economy::Position)>, RuleError> {
+    ) -> RuleResult<Option<(crate::autochess::economy::Character, crate::autochess::economy::Position)>> {
         let index = self.index(uid)?;
         let seat = &self.seats[index];
         let economy = &seat.run.economy;

@@ -1,17 +1,12 @@
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
 use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
-
+use dtnext_data::List;
 use crate::activities::shared::milestone::Milestone;
-use crate::{RuleError, RuleOptionExt};
-
 use super::market::{Good, Offer};
 use super::{ORIGINAL, RERUN, TYPE};
-
 
 fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
     let row = package.record(TABLE, "BasicInfo", id)?;
@@ -44,7 +39,7 @@ pub(super) struct Launch<'a> {
 }
 
 impl<'a> MarketData<'a> {
-    pub fn load(package: &'a Package, id: &str) -> Result<Self, RuleError> {
+    pub fn load(package: &'a Package, id: &str) -> RuleResult<Self> {
         detail(package, id)
             .and_then(Self::read)
             .ok_or_else(|| RuleError::internal(format!("火山旅梦营业配置无效：{id}")))
@@ -89,7 +84,7 @@ impl<'a> MarketData<'a> {
                 let launch = Launch {
                     id: value.str("GroupId")?,
                     start: value.i64("StartTime")?,
-                    stage: value.str("StageId").filter(|id| !id.is_empty()),
+                    stage: value.nonempty_str("StageId"),
                     goods: [
                         value.str("DrinkId")?,
                         value.str("FoodId")?,
@@ -119,7 +114,7 @@ impl<'a> MarketData<'a> {
         })
     }
 
-    pub fn offer(&self, group: &str) -> Result<Offer<'_>, RuleError> {
+    pub fn offer(&self, group: &str) -> RuleResult<Offer<'_>> {
         let launch = self
             .launches
             .iter().find(|launch| launch.id == group).or_internal("找不到本轮营业的商品组")?;
@@ -152,7 +147,7 @@ impl Launch<'_> {
     }
 }
 
-pub(super) fn milestones(package: &Package, id: &str) -> Result<Vec<Milestone>, RuleError> {
+pub(super) fn milestones(package: &Package, id: &str) -> RuleResult<Vec<Milestone>> {
     detail(package, id)
         .and_then(|row| {
             tables(row.list("MileStoneList")?)

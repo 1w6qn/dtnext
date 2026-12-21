@@ -6,18 +6,13 @@ mod objectives;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::sidestory::stage_cleared as passed;
 use crate::activities::shared::battle::GrantedBattle;
 use dtnext_rules_core::squad::squad_inst_ids;
-use crate::{RuleError, RuleOptionExt};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
-
 use content::{Activity, TYPE};
 
 pub(crate) const EXT: &str = "act42side";
@@ -51,7 +46,7 @@ fn task_state(state: &mut PlayerState, id: &str, task: &str) -> i64 {
         .unwrap_or(LOCKED)
 }
 
-fn set_task(state: &mut PlayerState, id: &str, task: &str, value: i64) -> Result<(), RuleError> {
+fn set_task(state: &mut PlayerState, id: &str, task: &str, value: i64) -> RuleResult {
     state.set_i64(&["activity", TYPE, id, "taskMap", task, "state"], value)?;
     Ok(())
 }
@@ -77,11 +72,7 @@ fn completed_customers(state: &mut PlayerState, id: &str, activity: &Activity) -
         .count()
 }
 
-fn update_unlocks(
-    state: &mut PlayerState,
-    id: &str,
-    activity: &Activity,
-) -> Result<Vec<String>, RuleError> {
+fn update_unlocks(state: &mut PlayerState, id: &str, activity: &Activity) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     for customer in &activity.customers {
         let mut previous = COMPLETE;
@@ -105,13 +96,13 @@ fn update_unlocks(
                 .iter()
                 .all(|task| task_state(state, id, task) == COMPLETE),
         );
-        let saved = state.get_i64(&path).unwrap_or(0);
+        let saved = state.get_i64_or_zero(&path);
         state.set_i64(&path, saved.max(available))?;
     }
     let done = completed_customers(state, id, activity);
     for (index, file) in activity.files.iter().enumerate() {
         let path = ["activity", TYPE, id, "fileMap", file];
-        let saved = state.get_i64(&path).unwrap_or(0);
+        let saved = state.get_i64_or_zero(&path);
         let available = i64::from((index + 1).min(activity.customers.len()) <= done);
         if saved == 0 && available != 0 {
             unlocked.push(file.clone());
@@ -121,12 +112,7 @@ fn update_unlocks(
     Ok(unlocked)
 }
 
-fn refresh_entry(
-    state: &mut PlayerState,
-    id: &str,
-    activity: &Activity,
-    now: i64,
-) -> Result<bool, RuleError> {
+fn refresh_entry(state: &mut PlayerState, id: &str, activity: &Activity, now: i64) -> RuleResult<bool> {
     let path = ["activity", TYPE, id, "outerPlayerOpen"];
     let was_open = state.get(&path) == Some(Value::Bool(true));
     let available = was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry));
@@ -175,7 +161,7 @@ fn refresh_entry(
     }
     let room = activity
         .coffee_limit
-        .saturating_sub(state.get_i64(&has_path).unwrap_or(0))
+        .saturating_sub(state.get_i64_or_zero(&has_path))
         .max(0);
     let still_taking_orders = activity
         .tasks
@@ -190,7 +176,7 @@ fn refresh_entry(
         };
         state.set_i64(&reward_path, 1)?;
         waiting.saturating_add(brewed).min(room)
-    } else if state.get_i64(&coffee_state_path).unwrap_or(0) > 0 && still_taking_orders {
+    } else if state.get_i64_or_zero(&coffee_state_path) > 0 && still_taking_orders {
         // 官服导入只有领咖啡的可用标记，当前批次按当期单日量恢复。
         coffee.min(room)
     } else {
@@ -209,13 +195,13 @@ fn refresh_entry(
     Ok(false)
 }
 
-fn collect_coffee(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+fn collect_coffee(state: &mut PlayerState, id: &str) -> RuleResult {
     let pending_path = [EXT, id, "pendingCoffee"];
     let pending = ext_get_i64(state, &pending_path).unwrap_or(0);
     if pending > 0 {
         for field in ["has", "got"] {
             let path = ["activity", TYPE, id, "trustedItem", field];
-            let previous = state.get_i64(&path).unwrap_or(0);
+            let previous = state.get_i64_or_zero(&path);
             state.set_i64(&path, previous.saturating_add(pending))?;
         }
         state.set_i64(&["activity", TYPE, id, "trustedItem", "dailyState"], 0)?;
@@ -224,7 +210,7 @@ fn collect_coffee(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if let Some(id) = content::edition_at(package, now, true) {
         let activity = content::load(package, id)?;
         refresh_entry(state, id, &activity, now)?;
@@ -253,7 +239,7 @@ pub fn apply(
     now: i64,
     id: &str,
     action: Action<'_>,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let activity = content::load(package, id)?;
     if !(activity.schedule.start..=activity.schedule.reward_end).contains(&now) {
         return Err(RuleError::bad_request("制铳师之夜当前未开放"));
@@ -293,7 +279,7 @@ pub fn apply(
             if status == UNLOCKED {
                 collect_coffee(state, id)?;
                 let path = ["activity", TYPE, id, "trustedItem", "has"];
-                let has = state.get_i64(&path).unwrap_or(0);
+                let has = state.get_i64_or_zero(&path);
                 RuleError::reject_if(has <= 0, "特浓咖啡不足")?;
                 state.set_i64(&path, has - 1)?;
                 set_task(state, id, task, ACCEPTED)?;
@@ -328,7 +314,7 @@ pub(crate) fn freeze_orders(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let Some(id) = content::edition_at(package, now, false) else {
         return Ok(json!({"rewardActivityId": content::edition_at(package, now, true)}));
     };
@@ -381,7 +367,7 @@ impl<'a> Battle<'a> {
         package: &Package,
         battle: &GrantedBattle<'_>,
         push: &mut Vec<Value>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if let Some(id) = self.reward_edition {
             if content::edition_at(package, battle.now, true) == Some(id) {
                 self.update_orders(state, package, battle, id, push)?;
@@ -400,7 +386,7 @@ impl<'a> Battle<'a> {
         battle: &GrantedBattle<'_>,
         id: &str,
         push: &mut Vec<Value>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if battle.rank < 2 {
             return Ok(());
         }

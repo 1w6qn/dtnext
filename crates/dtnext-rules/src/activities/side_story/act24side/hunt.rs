@@ -1,17 +1,12 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::{content, COLLAB_SEQUEL, TYPE};
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) fn record_encounters(
     state: &mut PlayerState,
     package: &Package,
     stats: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let entries = content::hunt_entries(package, COLLAB_SEQUEL).or_internal("泡影苍霆猎人笔记配置无效")?;
     let base_enemy = |id: &str| {
         entries
@@ -30,7 +25,7 @@ pub(crate) fn record_encounters(
             encounters.entry(enemy).or_default();
         }
     }
-    for entry in stats["enemyStats"].as_array().into_iter().flatten() {
+    for entry in stats["enemyStats"].array_items() {
         let key = &entry["Key"];
         let Some(enemy) = key["enemyId"].as_str().and_then(base_enemy) else {
             continue;
@@ -38,7 +33,7 @@ pub(crate) fn record_encounters(
         let killed = encounters.entry(enemy).or_default();
         if matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
             && key["isInvalidKilled"].as_bool() != Some(true)
-            && key["isInvalidKilled"].as_i64().unwrap_or_default() == 0
+            && key["isInvalidKilled"].i64_or_zero() == 0
         {
             let count = entry["Value"]
                 .as_i64()
@@ -63,7 +58,7 @@ pub(crate) fn record_encounters(
                 "enemyKillCntStats",
                 enemy,
             ];
-            let previous = state.get_i64(&path).unwrap_or_default();
+            let previous = state.get_i64_or_zero(&path);
             state.set_i64(&path, previous.saturating_add(killed))?;
         }
     }

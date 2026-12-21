@@ -1,12 +1,8 @@
 use std::collections::HashSet;
-
-use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::activity::retro;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use super::{battle, content, entry_unlocked, passed, PlateSlot, Unlocks, ENTRY_STAGE};
-use crate::{RuleError, RuleOptionExt};
 
 pub enum Action<'a> {
     SaveSlots(&'a [PlateSlot]),
@@ -19,11 +15,11 @@ pub(super) fn available(state: &mut PlayerState, package: &Package, now: i64) ->
             && battle::player_stage_open(state, package, ENTRY_STAGE, now))
 }
 
-fn table(package: &Package) -> Result<Record<'_>, RuleError> {
+fn table(package: &Package) -> RuleResult<Record<'_>> {
     content::firework(package).or_internal("装配工坊配置缺失")
 }
 
-fn definitions<'a>(config: Record<'a>, key: &str) -> Result<List<'a>, RuleError> {
+fn definitions<'a>(config: Record<'a>, key: &str) -> RuleResult<List<'a>> {
     config.list(key).or_internal("装配工坊配置不完整")
 }
 
@@ -48,7 +44,7 @@ impl Unlocks {
     }
 }
 
-pub(super) fn refresh_pending(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub(super) fn refresh_pending(state: &mut PlayerState, package: &Package) -> RuleResult {
     let initialized = state.contains(&["firework", "unlock"]);
     let unlocks = refresh(state, package)?;
     if initialized {
@@ -57,7 +53,7 @@ pub(super) fn refresh_pending(state: &mut PlayerState, package: &Package) -> Res
     Ok(())
 }
 
-pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlocks, RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> RuleResult<Unlocks> {
     let config = table(package)?;
     let plates = definitions(config, "PlateData")?;
     let animals = definitions(config, "AnimalData")?;
@@ -129,12 +125,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlo
     Ok(unlocks)
 }
 
-pub fn apply(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    action: Action<'_>,
-) -> Result<(), RuleError> {
+pub fn apply(state: &mut PlayerState, package: &Package, now: i64, action: Action<'_>) -> RuleResult {
     if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) || !available(state, package, now) {
         return Err(RuleError::bad_request("通关 PV-TR-1 后解锁装配工坊"));
     }

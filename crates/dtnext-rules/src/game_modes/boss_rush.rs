@@ -1,18 +1,14 @@
 use std::collections::BTreeSet;
-
 use dtnext_data::record::{rows, strings};
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::boss_rush::{
     fixed_team_chars, season, seasons, wave_rewards, Season, TYPE,
 };
 use dtnext_rules_core::stage::{STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use dtnext_rules_core::reward::RewardBundle;
 use dtnext_rules_core::medal::stat_number;
-use dtnext_state::{DungeonStageField, PlayerState};
+use dtnext_state::DungeonStageField;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::activities::shared::stages::resolve_stage_at;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_read, ext_remove, ext_set};
@@ -24,7 +20,6 @@ use crate::mission::{
 use dtnext_rules_core::report::{
     decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
 };
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 use dtnext_rules_core::squad;
 
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -113,7 +108,7 @@ fn stage_open(
         && stage_conditions_satisfied(state, &stage.unlock_conditions)
 }
 
-fn initialize(state: &mut PlayerState, season: &Season<'_>) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, season: &Season<'_>) -> RuleResult {
     let id = season.id;
     if state.get(&["activity", TYPE, id]).is_none() {
         state.set_value(
@@ -139,7 +134,7 @@ fn unlock_stages(
     package: &Package,
     season: &Season<'_>,
     now: i64,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
     if (season.start..=season.end).contains(&now) {
         for stage in season.stage_ids() {
@@ -153,11 +148,7 @@ fn unlock_stages(
     Ok(stages)
 }
 
-pub fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<Vec<String>, RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<Vec<String>> {
     let mut stages = Vec::new();
     if entry_open(state) {
         for season in seasons(package).filter(|season| season.rewarding(now)) {
@@ -174,7 +165,7 @@ fn active_season<'a>(
     package: &'a Package,
     id: &str,
     now: i64,
-) -> Result<Season<'a>, RuleError> {
+) -> RuleResult<Season<'a>> {
     season(package, id)
         .filter(|season| season.rewarding(now) && entry_open(state)).or_bad_request("引航者试炼未开放")
 }
@@ -185,7 +176,7 @@ pub fn select_relic(
     now: i64,
     id: &str,
     relic: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = active_season(state, package, id, now)?;
     initialize(state, &season)?;
     if !relic.is_empty() {
@@ -201,27 +192,21 @@ pub fn upgrade_relic(
     now: i64,
     id: &str,
     relic: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season = active_season(state, package, id, now)?;
     initialize(state, &season)?;
     let next = current_relic_level(state, &season, relic)?.saturating_add(1);
     let cost = season.upgrade_cost(relic, next).or_bad_request("遏制单元已达最高等级")?;
     let token = ["activity", TYPE, id, "relic", "token", "current"];
-    let balance = state.get_i64(&token).unwrap_or(0);
+    let balance = state.get_i64_or_zero(&token);
     RuleError::reject_if(balance < cost, "数据黑盒不足")?;
     state.set_i64(&token, balance - cost)?;
     state.set_i64(&["activity", TYPE, id, "relic", "level", relic], next)?;
     Ok(())
 }
 
-fn current_relic_level(
-    state: &mut PlayerState,
-    season: &Season<'_>,
-    relic: &str,
-) -> Result<i64, RuleError> {
-    let level = state
-        .get_i64(&["activity", TYPE, season.id, "relic", "level", relic])
-        .unwrap_or(0);
+fn current_relic_level(state: &mut PlayerState, season: &Season<'_>, relic: &str) -> RuleResult<i64> {
+    let level = state.get_i64_or_zero(&["activity", TYPE, season.id, "relic", "level", relic]);
     if !season.relics().any(|row| row.str("RelicId") == Some(relic))
         || season.upgrade_cost(relic, level).is_none()
     {
@@ -237,12 +222,7 @@ fn char_identity(id: &str) -> &str {
     }
 }
 
-pub fn start(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    request: Start<'_>,
-) -> Result<(), RuleError> {
+pub fn start(state: &mut PlayerState, package: &Package, now: i64, request: Start<'_>) -> RuleResult {
     let season = active_season(state, package, request.activity_id, now)?;
     let stage = season
         .stage(request.stage_id)
@@ -255,20 +235,16 @@ pub fn start(
     } else {
         let team = season
             .team(team_id).filter(|_| allowed.contains(&team_id)).or_bad_request("试炼关卡不可使用该小队")?;
-        (Some(team), team.i64("MaxCharNum").unwrap_or(0))
+        (Some(team), team.i64_or_zero("MaxCharNum"))
     };
     let fixed: BTreeSet<String> = fixed_team_chars(team)
         .map(|id| char_identity(id).to_owned())
         .collect();
     let assist_base = request
-        .assist
-        .get("charId")
-        .and_then(Value::as_str)
+        .assist.field_str("charId")
         .unwrap_or("");
     let assist = request
-        .assist
-        .get("currentTmpl")
-        .and_then(Value::as_str)
+        .assist.field_str("currentTmpl")
         .filter(|id| !id.is_empty())
         .unwrap_or(assist_base);
     let slots = squad::parse_slots(request.own_slots)?;
@@ -340,7 +316,7 @@ pub fn finish(
     id: &str,
     data: &str,
     battle_data: &Value,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     let Some(battle) = ext_read::<Battle>(state, PENDING)?
         .filter(|battle| battle.activity == id && now >= battle.started_at)
     else {
@@ -357,9 +333,7 @@ pub fn finish(
     let (battle_id, rank, _) = report_fields(&report);
     if battle_id != battle.id
         || !(1..=3).contains(&rank)
-        || report
-            .get("stageId")
-            .and_then(Value::as_str)
+        || report.field_str("stageId")
             .is_some_and(|stage| stage != battle.stage)
     {
         return Ok(Finish::default());
@@ -400,10 +374,7 @@ pub fn finish(
     }
     state.put_dungeon_stage_entry(entry)?;
     if previous < 2 {
-        let enemies: Vec<_> = stats["enemyList"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        let enemies: Vec<_> = stats["enemyList"].object_entries()
             .map(|(id, _)| Value::String(id.clone()))
             .collect();
         if !enemies.is_empty() {
@@ -411,7 +382,7 @@ pub fn finish(
         }
     }
     let best = ["activity", TYPE, id, "best", &battle.stage];
-    if wave > state.get_i64(&best).unwrap_or(0) {
+    if wave > state.get_i64_or_zero(&best) {
         state.set_i64(&best, wave)?;
     }
     outcome.unlocked_stages = unlock_stages(state, package, &season, now)?;
@@ -474,7 +445,7 @@ fn grant_battle_rewards(
     now: i64,
     rewards: Vec<RewardBundle>,
     first_rewards: Vec<RewardBundle>,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     let constants = season.constants().or_internal("试炼奖励配置缺失")?;
     let point_id = constants.str("MilestonePointId").unwrap_or("");
     let token_id = constants.str("RelicUpgradeItemId").unwrap_or("");
@@ -482,13 +453,13 @@ fn grant_battle_rewards(
     let point_path = ["activity", TYPE, id, "milestone", "point"];
     let token_total_path = ["activity", TYPE, id, "relic", "token", "total"];
     let token_current_path = ["activity", TYPE, id, "relic", "token", "current"];
-    let point_before = state.get_i64(&point_path).unwrap_or(0).max(0);
-    let token_before = state.get_i64(&token_total_path).unwrap_or(0).max(0);
+    let point_before = state.get_i64_or_zero(&point_path).max(0);
+    let token_before = state.get_i64_or_zero(&token_total_path).max(0);
     let point_cap = season.point_cap();
     let token_cap = season.token_cap();
     let mut point_add = 0;
     let mut token_add = 0;
-    let mut grant = |bundles: Vec<RewardBundle>| -> Result<Vec<Value>, RuleError> {
+    let mut grant = |bundles: Vec<RewardBundle>| -> RuleResult<Vec<Value>> {
         let mut items = Vec::new();
         let mut inventory = Vec::new();
         for bundle in bundles {
@@ -522,7 +493,7 @@ fn grant_battle_rewards(
         state.set_i64(&point_path, point_before + point_add)?;
     }
     if token_add > 0 {
-        let current = state.get_i64(&token_current_path).unwrap_or(0).max(0);
+        let current = state.get_i64_or_zero(&token_current_path).max(0);
         state.set_i64(&token_current_path, current.saturating_add(token_add))?;
         state.set_i64(&token_total_path, token_before + token_add)?;
     }
@@ -544,11 +515,9 @@ pub fn claim(
     now: i64,
     id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let season = active_season(state, package, id, now)?;
-    let point = state
-        .get_i64(&["activity", TYPE, id, "milestone", "point"])
-        .unwrap_or(0);
+    let point = state.get_i64_or_zero(&["activity", TYPE, id, "milestone", "point"]);
     let path = ["activity", TYPE, id, "milestone", "got"];
     let mut got = state
         .get(&path)

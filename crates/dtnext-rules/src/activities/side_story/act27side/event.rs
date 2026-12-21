@@ -1,11 +1,8 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::credit_shop_coin;
-
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::{RewardBundle, RuleError};
 
 pub(crate) use super::content::edition;
 use super::{content, ORIGINAL, RERUN, TYPE};
@@ -77,10 +74,7 @@ pub(crate) fn apply_original_challenge(
     }
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let (id, shop) = match reward.id.as_str() {
         ORIGINAL_COIN => (ORIGINAL, ORIGINAL_SHOP),
         RERUN_COIN => (RERUN, RERUN_SHOP),
@@ -90,7 +84,7 @@ pub(crate) fn grant_currency(
     Ok(true)
 }
 
-pub(super) fn sync_currency(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub(super) fn sync_currency(state: &mut PlayerState, id: &str) -> RuleResult {
     let shop = if id == ORIGINAL {
         ORIGINAL_SHOP
     } else {
@@ -103,7 +97,7 @@ pub(crate) fn convert_furniture(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }
 
@@ -154,7 +148,7 @@ pub(crate) fn record_campaign(
     id: &str,
     stage: &str,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage != "act27side_mo01" || kills <= 0 {
         return Ok(());
     }
@@ -166,7 +160,7 @@ pub(crate) fn record_campaign(
         return Ok(());
     };
     let path = ["activity", TYPE, id, "campaignCnt"];
-    if kills > state.get_i64(&path).unwrap_or_default().min(limit) {
+    if kills > state.get_i64_or_zero(&path).min(limit) {
         state.set_i64(&path, kills)?;
     }
     Ok(())

@@ -4,15 +4,10 @@ pub(crate) mod economy;
 
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
 use crate::activities::shared::sidestory::stage_cleared as stage_clear;
-use crate::{RuleError, RuleOptionExt};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
-
 use content::{Content, Gain, Logic, Ring, Task, TaskKind, Unlock};
 
 pub(crate) use battle::{
@@ -86,15 +81,11 @@ fn task_path<'a>(card: &'a str, ring: &'a str, task: &'a str, field: &'a str) ->
 }
 
 fn task_status(state: &mut PlayerState, card: &str, ring: &str, task: &str) -> i64 {
-    state
-        .get_i64(&[MAP, "card", card, "taskRing", ring, "task", task, "state"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&[MAP, "card", card, "taskRing", ring, "task", task, "state"])
 }
 
 fn ring_status(state: &mut PlayerState, card: &str, ring: &str) -> i64 {
-    state
-        .get_i64(&[MAP, "card", card, "taskRing", ring, "state"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&[MAP, "card", card, "taskRing", ring, "state"])
 }
 
 fn task_done(state: &mut PlayerState, data: &Content<'_>, id: &str) -> bool {
@@ -112,9 +103,9 @@ fn area_prerequisite(state: &mut PlayerState, data: &Content<'_>, task: &Task<'_
         })
 }
 
-fn unlock_area(state: &mut PlayerState, area: &str) -> Result<(), RuleError> {
+fn unlock_area(state: &mut PlayerState, area: &str) -> RuleResult {
     let path = [MAP, "area", area];
-    if state.get_i64(&path).unwrap_or(0) == 0 {
+    if state.get_i64_or_zero(&path) == 0 {
         state.set_i64(&path, 1)?;
         crate::system_push::enqueue(state, "siracusaMapAreaUnlock", json!({"areaId":area}))?;
     }
@@ -126,9 +117,9 @@ fn sync_card(
     data: &Content<'_>,
     card_id: &str,
     card: &content::Card<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let card_path = [MAP, "card", card_id, "state"];
-    let status = state.get_i64(&card_path).unwrap_or(0);
+    let status = state.get_i64_or_zero(&card_path);
     if status == 0 {
         let unlocked = !card.params.is_empty()
             && card.params.iter().all(|id| match card.gain {
@@ -218,7 +209,7 @@ fn sync_map(
     data: &Content<'_>,
     mode: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     state.set_if_missing(&[MAP, "select"], || Value::Null)?;
     state.set_if_missing(&[MAP, "card"], || json!({}))?;
     state.set_if_missing(&[MAP, "area"], || json!({}))?;
@@ -235,7 +226,7 @@ fn sync_map(
     } else {
         maximum
     };
-    let previous = state.get_i64(&[MAP, "opera", "total"]).unwrap_or(0);
+    let previous = state.get_i64_or_zero(&[MAP, "opera", "total"]);
     state.set_i64(&[MAP, "opera", "total"], previous.max(total))?;
     let all_released = mode != ORIGINAL || now >= data.opera_all_unlock_time;
     let show = if all_released {
@@ -279,7 +270,7 @@ fn sync_map(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if stage_clear(state, ENTRY_STAGE) {
         economy::sync_activity(state, package, now)?;
     }
@@ -298,7 +289,7 @@ fn actionable_task<'a>(
     state: &mut PlayerState,
     data: &'a Content<'a>,
     id: &str,
-) -> Result<(&'a Task<'a>, &'a Ring<'a>, i64), RuleError> {
+) -> RuleResult<(&'a Task<'a>, &'a Ring<'a>, i64)> {
     let task = data
         .tasks
         .get(id).or_bad_request("未知个人事项")?;
@@ -340,7 +331,7 @@ pub fn execute(
     now: i64,
     group_id: &str,
     command: Command,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mode = context(state, package, now)
         .filter(|mode| *mode == group_id).or_bad_request("叙拉古人尚未开放")?;
     if mode != RETRO
@@ -359,7 +350,7 @@ pub fn execute(
                 state.set_value(&[MAP, "select"], Value::Null)?;
             } else {
                 let path = [MAP, "card", &card_id, "state"];
-                let status = state.get_i64(&path).unwrap_or(0);
+                let status = state.get_i64_or_zero(&path);
                 if status == 0 || !data.cards.contains_key(card_id.as_str()) {
                     return Err(RuleError::bad_request("该人物视角尚未解锁"));
                 }
@@ -394,9 +385,7 @@ pub fn execute(
                     return Err(RuleError::bad_request("需要先为该角色的评论点赞"));
                 }
                 if option.require_card.is_some_and(|card| {
-                    state
-                        .get_i64(&[MAP, "card", ring.card, "item", card])
-                        .unwrap_or(0)
+                    state.get_i64_or_zero(&[MAP, "card", ring.card, "item", card])
                         == 0
                 }) {
                     return Err(RuleError::bad_request("缺少对话所需道具卡"));
@@ -453,7 +442,7 @@ pub fn execute(
                 .map_or(&[][..], Vec::as_slice);
             RuleError::reject_if(!script_reached(&data, script, item.script, choices), "尚未进入该对话分支")?;
             let path = [MAP, "card", ring.card, "item", &item_card_id];
-            if state.get_i64(&path).unwrap_or(0) == 0 {
+            if state.get_i64_or_zero(&path) == 0 {
                 state.set_i64(&path, 1)?;
             }
         }
@@ -473,7 +462,7 @@ pub fn execute(
                 let used = state
                     .object_keys(&[MAP, "opera", "like"])
                     .map_or(0, |keys| keys.len()) as i64;
-                let total = state.get_i64(&[MAP, "opera", "total"]).unwrap_or(0);
+                let total = state.get_i64_or_zero(&[MAP, "opera", "total"]);
                 RuleError::reject_if(used >= total, "今日无可用点赞次数")?;
                 state.set_value(&path, json!(opera_id))?;
             }
@@ -499,9 +488,7 @@ pub fn execute(
                     )?
                     .reward_items
                 };
-                if items.is_empty() {
-                    return Err(RuleError::internal("个人事项奖励未入账"));
-                }
+                RuleError::internal_if(items.is_empty(), "个人事项奖励未入账")?;
             }
             state.set_i64(
                 &[MAP, "card", ring.card, "taskRing", &task_ring_id, "state"],

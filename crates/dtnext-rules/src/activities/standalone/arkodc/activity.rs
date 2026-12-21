@@ -1,14 +1,8 @@
 use crate::activities::shared::window::ActivityPeriod;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use dtnext_rules_core::activity::wallet::{ActivityMirror, ActivityWallet, WalletInit};
-use serde_json::{json, Value};
-
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
-use crate::RuleError;
-
 use super::{
     content::Activity, ACTIVITY_ID, ACTIVITY_TYPE, COIN_PATH, FIRST_BATTLE, MAIN_STAGE,
     SECOND_BATTLE, SHOP_ID,
@@ -55,7 +49,7 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
     standard_stage(stage) && FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
 }
 
-pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> RuleResult {
     WALLET.credit(state, 0)?;
     if !state.contains(&CAMPAIGN_COUNT) {
         state.set_i64(&CAMPAIGN_COUNT, 0)?;
@@ -86,7 +80,7 @@ pub(crate) fn on_stage_clear(
     now: i64,
     stage_id: &str,
     first_pass: bool,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     super::refresh(state, package, now)?;
     if !first_pass {
         return Ok(None);
@@ -106,7 +100,7 @@ pub(crate) fn record_campaign(
     stage_id: &str,
     started_at: i64,
     kills: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if kills <= 0 {
         return Ok(());
     }
@@ -116,7 +110,7 @@ pub(crate) fn record_campaign(
     if stage_id == activity.campaign_stage_id
         && stage_open(package, stage_id, started_at)
         && (1..=activity.campaign_enemy_count).contains(&kills)
-        && kills > state.get_i64(&CAMPAIGN_COUNT).unwrap_or(0)
+        && kills > state.get_i64_or_zero(&CAMPAIGN_COUNT)
     {
         state.set_i64(&CAMPAIGN_COUNT, kills)?;
     }

@@ -1,8 +1,5 @@
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::{AutoChessData, shop};
-use crate::RuleError;
 
 const ROOT: &str = "autochessPerm";
 pub const MAX_VALUE: i64 = i32::MAX as i64;
@@ -87,14 +84,14 @@ fn solo_progress(run: &Value, activity: &str, data: Option<&AutoChessData>) -> O
     let version = run["versionId"].as_str()?;
     let season = data.and_then(|d| d.season(activity, version));
     let mode = season.and_then(|s| s["modeDataDict"].get(run["modeId"].as_str()?));
-    let matching = data.map(|catalog| catalog.content_hash == run["contentHash"].as_str().unwrap_or("")
+    let matching = data.map(|catalog| catalog.content_hash == run["contentHash"].str_or_empty()
         && mode.is_some());
     let mode_bans = mode.and_then(|m| m["inactiveBondIdList"].as_array())
         .into_iter().flatten().filter_map(Value::as_str).take(64)
         .map(|id| bond_name(data, id)).collect::<Vec<_>>();
     let draft = &run["openingBonds"];
     let selected = draft["selected"].as_u64().filter(|i| *i < 2).map(|v| v as usize);
-    let names = |list: &Value| list.as_array().into_iter().flatten().filter_map(Value::as_str)
+    let names = |list: &Value| list.array_items().filter_map(Value::as_str)
         .take(64).map(|id| bond_name(data, id)).collect::<Vec<_>>();
     let check = &run["resumeCheck"];
     Some(json!({
@@ -121,10 +118,7 @@ pub fn view(
     root: &Value, data: Option<&AutoChessData>, now: i64, runs: &Value, room_active: Option<bool>,
 ) -> Value {
     let active = data.and_then(|data| data.active_version(now));
-    let seasons: Vec<_> = root["seasons"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let seasons: Vec<_> = root["seasons"].object_entries()
         .take(32)
         .filter_map(|(id, row)| {
             let version = row["versionId"].as_str()?;
@@ -146,14 +140,14 @@ pub fn view(
                     .and_then(|d| d.shared["bandDataDict"][key]["bandName"].as_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or(key);
-                let flag = root["band"][key].as_i64().unwrap_or(0);
+                let flag = root["band"][key].i64_or_zero();
                 strategies.push(json!({
                     "id": key, "name": name, "unlocked": flag > 0,
                     "progress": row["band"][key]["progress"]["value"].as_i64(),
                     "target": row["band"][key]["progress"]["target"].as_i64(),
                 }));
             }
-            let modes: Vec<_> = row["mode"].as_object().into_iter().flatten().take(64)
+            let modes: Vec<_> = row["mode"].object_entries().take(64)
                 .map(|(key, mode)| json!({
                     "id": key,
                     "name": season.and_then(|s| s["modeDataDict"][key]["name"].as_str()
@@ -185,7 +179,7 @@ pub fn set_value(
     key: &str,
     expected: i64,
     value: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !(0..=MAX_VALUE).contains(&value)
         || !(0..=MAX_VALUE).contains(&expected)
         || data.active_version(now) != Some((activity, version))

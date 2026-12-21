@@ -1,13 +1,9 @@
 use dtnext_data::record::key_values;
 use std::collections::BTreeMap;
-
 use dtnext_data::schema::SchemaField;
-use dtnext_data::{Kind, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::Kind;
 use dtnext_rules_core::tables::{ACTIVITY_TABLE as TABLE, ACTIVITY_CLASS as ROOT};
-use dtnext_rules_core::reward::RewardBundle;
-use serde_json::{json, Map, Value};
-
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) const ACTIVITY_TYPE: &str = "MULTIPLAY_V3";
 
@@ -64,7 +60,7 @@ fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option
         start,
         end,
         reward_end,
-        basic.str("MedalGroupId").filter(|id| !id.is_empty()),
+        basic.nonempty_str("MedalGroupId"),
     ))
 }
 
@@ -75,7 +71,7 @@ pub(super) fn rewarding_seasons(package: &Package, now: i64) -> impl Iterator<It
     })
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Season> {
     let (start, end, reward_end, medal_group) =
         schedule(package, id).or_bad_request("共竞赛季不存在")?;
     let row = detail_rows(package)
@@ -101,12 +97,9 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
             .and_then(|(_, stage)| stage.str("StageId"));
         data["ConstData"]["TeamUnlockStageId"] = json!(training);
     }
-    let token = data["DiffStarRewardDict"]
-        .as_object()
-        .into_iter()
-        .flat_map(Map::values)
-        .flat_map(|row| row["StarRewardDatas"].as_array().into_iter().flatten())
-        .flat_map(|row| row["Rewards"].as_array().into_iter().flatten())
+    let token = data["DiffStarRewardDict"].object_values()
+        .flat_map(|row| row["StarRewardDatas"].array_items())
+        .flat_map(|row| row["Rewards"].array_items())
         .find(|reward| reward["type"] == "ACTIVITY_ITEM")
         .and_then(|reward| reward["id"].as_str())
         .map(ToOwned::to_owned);
@@ -183,10 +176,7 @@ fn field_value(package: &Package, record: Record<'_>, field: &SchemaField, depth
         {
             let mut entries = Map::new();
             if let Some(list) = record.list(name) {
-                for index in 0..list.len() {
-                    let Some(row) = list.table(index) else {
-                        continue;
-                    };
+                for row in list.records() {
                     let Some(key) = row.str("Key") else { continue };
                     let Some(class) = package.class(row.class_name()) else {
                         continue;

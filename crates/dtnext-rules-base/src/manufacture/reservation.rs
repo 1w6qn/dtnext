@@ -1,8 +1,7 @@
-use dtnext_state::{PlayerState, WalletCurrency};
+use dtnext_rules_core::prelude::*;
+use dtnext_state::WalletCurrency;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-use crate::{RuleError, RuleOptionExt};
 use super::{ManufactCost, ManufactFormula, path};
 
 const VERSION: u8 = 1;
@@ -26,7 +25,7 @@ pub(super) struct Reservation {
 }
 
 impl Reservation {
-    pub(super) fn new(formula: &ManufactFormula, remaining: i64) -> Result<Self, RuleError> {
+    pub(super) fn new(formula: &ManufactFormula, remaining: i64) -> RuleResult<Self> {
         let entry = Self {
             version: VERSION,
             formula_id: formula.formula_id.clone(),
@@ -42,7 +41,7 @@ impl Reservation {
         Ok(entry)
     }
 
-    fn validate(&self) -> Result<(), RuleError> {
+    fn validate(&self) -> RuleResult {
         if self.version != VERSION
             || self.formula_id.is_empty()
             || self.item_id.is_empty()
@@ -77,36 +76,32 @@ pub fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool 
     state.get(&key(slot)).is_some()
 }
 
-pub(super) fn read(state: &mut PlayerState, slot: &str) -> Result<Option<Reservation>, RuleError> {
+pub(super) fn read(state: &mut PlayerState, slot: &str) -> RuleResult<Option<Reservation>> {
     let Some(wire) = state.get(&key(slot)) else { return Ok(None); };
     let entry: Reservation = serde_json::from_value(wire)
         .map_err(|_| RuleError::internal("制造原料预留记录无法读取"))?;
     entry.validate()?;
     if state.get_str(&path(slot, "formulaId")).as_deref() != Some(entry.formula_id.as_str())
-        || state.get_i64(&path(slot, "remainSolutionCnt")).unwrap_or(0) != entry.remaining
-        || state.get_i64(&path(slot, "outputSolutionCnt")).unwrap_or(0) != entry.ready
+        || state.get_i64_or_zero(&path(slot, "remainSolutionCnt")) != entry.remaining
+        || state.get_i64_or_zero(&path(slot, "outputSolutionCnt")) != entry.ready
     {
         return Err(RuleError::internal("制造排产与原料预留记录不一致"));
     }
     Ok(Some(entry))
 }
 
-pub(super) fn write(
-    state: &mut PlayerState, slot: &str, entry: &Reservation,
-) -> Result<(), RuleError> {
+pub(super) fn write(state: &mut PlayerState, slot: &str, entry: &Reservation) -> RuleResult {
     state.set_value(&key(slot), serde_json::to_value(entry)
         .map_err(|_| RuleError::internal("制造原料预留记录无法编码"))?)?;
     Ok(())
 }
 
-pub(super) fn clear(state: &mut PlayerState, slot: &str) -> Result<(), RuleError> {
+pub(super) fn clear(state: &mut PlayerState, slot: &str) -> RuleResult {
     state.remove_value(&key(slot))?;
     Ok(())
 }
 
-pub(super) fn mark_ready(
-    state: &mut PlayerState, slot: &str, produced: i64,
-) -> Result<(), RuleError> {
+pub(super) fn mark_ready(state: &mut PlayerState, slot: &str, produced: i64) -> RuleResult {
     if produced <= 0 {
         return Ok(());
     }
@@ -128,7 +123,7 @@ pub(super) fn exchange(
     state: &mut PlayerState,
     old: Option<&Reservation>,
     new: Option<&Reservation>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut net = BTreeMap::new();
     for (entry, sign) in [(old, 1i128), (new, -1i128)] {
         if let Some(entry) = entry {

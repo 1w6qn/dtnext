@@ -1,14 +1,11 @@
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::AutoChessData;
-use crate::{RuleError, RuleOptionExt};
 
 pub fn start(
     state: &mut PlayerState, data: &AutoChessData, now: i64,
     activity_id: &str, version_id: &str, args: &Value, battle_id: &str,
-) -> Result<Value, RuleError> {
-    let stage_id = args.get("stageId").and_then(Value::as_str).or_bad_request("缺少教程关卡")?;
+) -> RuleResult<Value> {
+    let stage_id = args.field_str("stageId").or_bad_request("缺少教程关卡")?;
     let constants = data.season(activity_id, version_id)
         .and_then(|row| {
             if data.is_legacy() {
@@ -17,13 +14,13 @@ pub fn start(
                 row.pointer("/trainingData/trainingConstData")
             }
         }).or_internal("missing AutoChess training data")?;
-    if constants.get("trStageId").and_then(Value::as_str) != Some(stage_id) || battle_id.is_empty() {
+    if constants.field_str("trStageId") != Some(stage_id) || battle_id.is_empty() {
         return Err(RuleError::bad_request("无效的卫戍协议教程关卡"));
     }
     let login_time = dtnext_rules_core::report::login_time_of(state);
     if let Some(pending) = state.get(&["dnExt", "autochess", "training", "pending"]) {
-        if pending.get("activityId").and_then(Value::as_str) == Some(activity_id)
-            && pending.get("stageId").and_then(Value::as_str) == Some(stage_id)
+        if pending.field_str("activityId") == Some(activity_id)
+            && pending.field_str("stageId") == Some(stage_id)
             && pending["versionId"] == version_id
             && pending["contentHash"] == data.content_hash
             && pending["loginTime"] == login_time
@@ -42,49 +39,43 @@ pub fn start(
 
 pub fn finish(
     state: &mut PlayerState, data: &AutoChessData, now: i64, activity_id: &str, args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let training = state.get(&["dnExt", "autochess", "training"]).unwrap_or_else(|| json!({}));
     let pending = training.get("pending").or_else(|| training.get("receipt"))
         .or_bad_request("没有待结束的卫戍协议教程")?;
-    if pending.get("activityId").and_then(Value::as_str) != Some(activity_id) {
-        return Err(RuleError::bad_request("教程序列不匹配"));
-    }
-    let encrypted = args.get("data").and_then(Value::as_str).or_bad_request("缺少教程战报")?;
-    let login_time = pending.get("loginTime").and_then(Value::as_i64)
+    RuleError::reject_if(pending.field_str("activityId") != Some(activity_id), "教程序列不匹配")?;
+    let encrypted = args.field_str("data").or_bad_request("缺少教程战报")?;
+    let login_time = pending.field_i64("loginTime")
         .or_internal("missing training login time")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(encrypted, login_time)
         .map_err(|_| RuleError::bad_request("教程战报解密失败"))?;
-    if report.get("battleId").and_then(Value::as_str).filter(|id| !id.is_empty())
-        != pending.get("battleId").and_then(Value::as_str)
-        || report.get("stageId").and_then(Value::as_str)
-            .is_some_and(|stage| Some(stage) != pending.get("stageId").and_then(Value::as_str))
+    if report.field_str("battleId").filter(|id| !id.is_empty())
+        != pending.field_str("battleId")
+        || report.field_str("stageId")
+            .is_some_and(|stage| Some(stage) != pending.field_str("stageId"))
     {
         return Err(RuleError::bad_request("教程战报凭证不匹配"));
     }
-    let complete = report.get("completeState").and_then(Value::as_i64)
+    let complete = report.field_i64("completeState")
         .filter(|value| (1..=3).contains(value)).or_bad_request("教程战报状态非法")?;
-    let battle_id = pending.get("battleId").and_then(Value::as_str)
+    let battle_id = pending.field_str("battleId")
         .filter(|id| !id.is_empty()).or_internal("missing training battle id")?;
     if !valid_battle_context(args.pointer("/battleData/isCheat"), battle_id) {
         return Err(RuleError::bad_request("教程战报校验失败"));
     }
     if training.get("pending").is_none() {
-        if pending.get("completeState").and_then(Value::as_i64) != Some(complete) {
-            return Err(RuleError::bad_request("重复教程战报不一致"));
-        }
+        RuleError::reject_if(pending.field_i64("completeState") != Some(complete), "重复教程战报不一致")?;
         return Ok(dtnext_rules_core::report::empty_battle_finish());
     }
-    if now < pending.get("startTs").and_then(Value::as_i64).unwrap_or(now) {
-        return Err(RuleError::bad_request("教程业务时间非法"));
-    }
-    let version = pending.get("versionId").and_then(Value::as_str).or_internal("missing training version")?;
-    if pending.get("contentHash").and_then(Value::as_str) != Some(data.content_hash.as_str())
+    RuleError::reject_if(now < pending.field_i64("startTs").unwrap_or(now), "教程业务时间非法")?;
+    let version = pending.field_str("versionId").or_internal("missing training version")?;
+    if pending.field_str("contentHash") != Some(data.content_hash.as_str())
         || data.season(activity_id, version).is_none()
     {
         return Err(RuleError::bad_request("教程所需内容版本不可用"));
     }
     if complete >= 2 {
-        let mode = pending.get("modeId").and_then(Value::as_str).or_internal("missing training mode")?;
+        let mode = pending.field_str("modeId").or_internal("missing training mode")?;
         let root = if data.is_legacy() { "autochessSeason" } else { "autochessPerm" };
         state.set_value(&[root, "trainingModeFin", mode], json!(1))?;
     }

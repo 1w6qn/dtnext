@@ -7,16 +7,10 @@ mod rewards;
 pub use battle::{stage_belongs, TRAP_DOMAIN};
 
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::activities::missions::StageMissionActivity;
 use crate::ext::{ext_get, ext_remove, ext_write};
-use crate::{RuleError, RuleOptionExt};
-
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
 
@@ -74,7 +68,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     if cleared_stage.is_none_or(|stage| stage == MAIN_ENTRY) {
         battle::carry_archive_unlock(state, package, now)?;
         battle::seed_stage_entries(state, package, now)?;
@@ -99,7 +93,7 @@ fn refresh_activity(
     activity: &Activity,
     now: i64,
     defer_entry: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
     let previous = state.get(&["activity", TYPE, id, "outerOpen"]);
@@ -146,7 +140,7 @@ fn unlock_stages(
     activity: &Activity,
     now: i64,
     open: bool,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let mut previous_passed = open;
     let mut newly_unlocked = None;
     for stage in &activity.stages {
@@ -155,7 +149,7 @@ fn unlock_stages(
             .get(&path)
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({"state":LOCKED,"highScore":0}));
-        let status = row.get("state").and_then(Value::as_i64).unwrap_or(LOCKED);
+        let status = row.field_i64("state").unwrap_or(LOCKED);
         if status == LOCKED && previous_passed && now >= stage.start_ts {
             row["state"] = json!(UNLOCKED);
             newly_unlocked = Some(stage.id.clone());
@@ -173,7 +167,7 @@ pub fn apply(
     uid: &str,
     activity_id: &str,
     action: Action<'_>,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let activity = content::load(package, activity_id)?;
     let deadline = if matches!(action, Action::Settle) {
         activity.reward_end_ts
@@ -195,7 +189,7 @@ pub fn apply(
             return Err(RuleError::bad_request("重建场地尚未解锁"));
         }
         if let Some(game) = saved {
-            if game.get("stageId").and_then(Value::as_str) == Some(stage_id) {
+            if game.field_str("stageId") == Some(stage_id) {
                 return Ok(Outcome::Started);
             }
             return Err(RuleError::bad_request("请先结算正在进行的重建"));
@@ -258,11 +252,9 @@ fn settle(
     game: &Game,
     run: Option<RunState>,
     now: i64,
-) -> Result<Settlement, RuleError> {
+) -> RuleResult<Settlement> {
     let path = ["activity", TYPE, &activity.id, "monoStages", &stage.id];
-    let old_high = state
-        .get_i64(&[path[0], path[1], path[2], path[3], path[4], "highScore"])
-        .unwrap_or(0);
+    let old_high = state.get_i64_or_zero(&[path[0], path[1], path[2], path[3], path[4], "highScore"]);
     let score = game.score();
     let old_status = stage_status(state, &activity.id, &stage.id);
     let passed = score >= stage.task_required_amount;
@@ -289,7 +281,7 @@ fn settle(
     })
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, RuleError> {
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> RuleResult<T> {
     serde_json::from_value(value)
         .map_err(|error| RuleError::internal(format!("重建存档结构无效: {error}")))
 }

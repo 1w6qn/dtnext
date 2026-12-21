@@ -1,10 +1,6 @@
 // 客户端按 unlock 键判断解锁。尚未确认是否限制时间窗或只允许一种键，兼容变体键和原 storyId。
 
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 pub const STORY_VARIANT_FIELD: &str = "StoryVariantData";
@@ -21,10 +17,7 @@ pub fn performance_story_ids(package: Option<&Package>) -> Vec<String> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(key) = entry.str("Key") else {
             continue;
         };
@@ -51,7 +44,7 @@ pub fn start_story(
     state: &mut PlayerState,
     package: Option<&Package>,
     story_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let id = story_id.trim();
     RuleError::reject_if(id.is_empty(), "未知演出剧情：(空)")?;
     if !performance_story_ids(package)

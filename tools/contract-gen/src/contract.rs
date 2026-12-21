@@ -174,14 +174,6 @@ impl SurfaceKind {
             other => bail!("unsupported service-code match kind: {other}"),
         }
     }
-    fn rust(self) -> &'static str {
-        match self {
-            Self::Exact => "MatchKind::Exact",
-            Self::Segment => "MatchKind::Segment",
-            Self::Loose => "MatchKind::Loose",
-            Self::Missing => "MatchKind::Missing",
-        }
-    }
 }
 
 struct SurfaceRow {
@@ -341,19 +333,9 @@ impl RespKind {
             other => bail!("unsupported response field kind: {other}"),
         })
     }
-
-    fn rust_type(self) -> &'static str {
-        match self {
-            RespKind::I64 => "i64",
-            RespKind::Bool => "bool",
-            RespKind::Json => "&[u8]",
-            RespKind::OptionalJson => "Option<&[u8]>",
-            RespKind::Delta => "&[u8]",
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum GenBodyMode {
     Lenient,
     NullableObject,
@@ -405,32 +387,6 @@ impl FieldTy {
             "json" => Ok(Self::Json),
             "bool" => Ok(Self::Bool),
             other => bail!("unsupported body field type: {other}"),
-        }
-    }
-    fn rust_type(self, optional: bool) -> &'static str {
-        let base = match self {
-            Self::Str | Self::StrOrNumber | Self::StrOrInteger => "String",
-            Self::NullableStr => "Option<String>",
-            Self::I64 => "i64",
-            Self::I64List => "Vec<i64>",
-            Self::StringList => "Vec<String>",
-            Self::I64Items => "Vec<Option<i64>>",
-            Self::StringItems => "Vec<Option<String>>",
-            Self::Json => "serde_json::Value",
-            Self::Bool => "bool",
-        };
-        if !optional {
-            return base;
-        }
-        match self {
-            Self::Str | Self::NullableStr | Self::StrOrNumber | Self::StrOrInteger => "Option<String>",
-            Self::I64 => "Option<i64>",
-            Self::I64List => "Option<Vec<i64>>",
-            Self::StringList => "Option<Vec<String>>",
-            Self::I64Items => "Option<Vec<Option<i64>>>",
-            Self::StringItems => "Option<Vec<Option<String>>>",
-            Self::Json => "serde_json::Value",
-            Self::Bool => "Option<bool>",
         }
     }
     fn as_str(self) -> &'static str {
@@ -611,12 +567,6 @@ impl Method {
             other => bail!("unsupported HTTP method: {other}"),
         }
     }
-    fn rust(self) -> &'static str {
-        match self {
-            Method::Get => "Method::Get",
-            Method::Post => "Method::Post",
-        }
-    }
     fn as_str(self) -> &'static str {
         match self {
             Method::Get => "GET",
@@ -639,13 +589,6 @@ impl Envelope {
             "delta" => Ok(Envelope::Delta),
             "init" => Ok(Envelope::Init),
             other => bail!("unsupported envelope kind: {other}"),
-        }
-    }
-    fn rust(self) -> &'static str {
-        match self {
-            Envelope::Plain => "EnvelopeKind::Plain",
-            Envelope::Delta => "EnvelopeKind::Delta",
-            Envelope::Init => "EnvelopeKind::Init",
         }
     }
     fn as_str(self) -> &'static str {

@@ -1,11 +1,9 @@
-use dtnext_data::Package;
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::{
     buy_cash_good, buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_gp_good,
     buy_gp_good_with_ticket, buy_skin_good, buy_store_good, BuyOutcome,
 };
-use crate::{GachaTables, PlayerEdit, RuleError, RuleOptionExt, ShopListKind, ShopTables};
+use crate::{GachaTables, PlayerEdit, ShopListKind, ShopTables};
 
 #[derive(Debug, Clone)]
 pub enum ShopPurchase {
@@ -35,7 +33,7 @@ impl ShopPurchase {
     pub fn check_goods<E>(&self, mut check: impl FnMut(&str) -> Result<(), E>) -> Result<(), E> {
         match self {
             Self::FurniGroup { goods, .. } => {
-                for row in goods.as_array().into_iter().flatten() {
+                for row in goods.array_items() {
                     if let Some(id) = row["id"].as_str() {
                         check(id)?;
                     }
@@ -67,7 +65,7 @@ pub fn purchase_shop_good(
     inputs: ShopInputs<'_>,
     now: i64,
     purchase: &ShopPurchase,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let state = player.state;
     let before = (!matches!(purchase, ShopPurchase::Cash {..} | ShopPurchase::Gp {..}
         | ShopPurchase::GpWithTicket {..})).then(|| state.fork());

@@ -1,19 +1,15 @@
 use dtnext_rules_core::backflow::{pack_offer, PackOffer};
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE as CHAR_TABLE, CHARS_CONTAINER as CHAR_CONTAINER};
-use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::{merge_item, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{
     ITEM_TABLE, ITEMS_CONTAINER as ITEM_CONTAINER, GACHA_TABLE, GACHA_CLASS,
 };
 use dtnext_rules_core::item::{is_consumable_type, Resource};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use crate::calendar::civil_from_days;
 use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
 use super::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 mod purchase;
 mod transaction;
@@ -32,7 +28,7 @@ pub struct BuyOutcome {
 }
 
 impl BuyOutcome {
-    pub fn require_accepted(self) -> Result<Self, RuleError> {
+    pub fn require_accepted(self) -> RuleResult<Self> {
         if self.accepted {
             Ok(self)
         } else {
@@ -88,7 +84,7 @@ fn charge(
     now: i64,
     currency: &Currency,
     amount: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if amount <= 0 {
         return Ok(true);
     }
@@ -144,7 +140,7 @@ fn good_item(good: &Value) -> Option<(String, String, i64)> {
     Some((id, ty, count))
 }
 
-fn positive_count(count: i64) -> Result<i64, RuleError> {
+fn positive_count(count: i64) -> RuleResult<i64> {
     if count <= 0 || count > i64::from(i32::MAX) {
         return Err(RuleError::bad_request(format!("非法购买数量：{count}")));
     }
@@ -167,12 +163,7 @@ fn exceeds_avail(
         .is_none_or(|total| total > avail)
 }
 
-fn record_purchase(
-    state: &mut PlayerState,
-    store: &str,
-    good_id: &str,
-    count: i64,
-) -> Result<(), RuleError> {
+fn record_purchase(state: &mut PlayerState, store: &str, good_id: &str, count: i64) -> RuleResult {
     // 只写 info 叶子，整店写成 Raw 会阻断 progressInfo 等子路径。
     let mut node = state.get(&["shop", store]).unwrap_or_else(|| json!({}));
     if !node.is_object() {
@@ -214,7 +205,7 @@ fn gp_purchase_count(state: &mut PlayerState, sub: &str, good_id: &str) -> i64 {
         return 0;
     };
     let mut best = 0;
-    for entry in info.as_array().into_iter().flatten() {
+    for entry in info.array_items() {
         if field_str(entry, "id") == Some(good_id) {
             best = best.max(field_i64(entry, "count").unwrap_or(0));
         }
@@ -229,7 +220,7 @@ pub(super) fn gp_purchase_limit_reached(
         && gp_purchase_count(state, sub, good_id) >= limit)
 }
 
-fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> Result<(), RuleError> {
+fn record_gp_purchase(state: &mut PlayerState, sub: &str, good_id: &str) -> RuleResult {
     let mut node = state.get(&["shop", "GP", sub]).unwrap_or_else(|| json!({}));
     if !node.is_object() {
         node = json!({});
@@ -293,7 +284,7 @@ fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
 }
 
 pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<RewardBundle> {
-    let Some(items) = pack.get("items").and_then(Value::as_array) else {
+    let Some(items) = pack.field_array("items") else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(items.len());
@@ -348,7 +339,7 @@ fn month_index(now: i64) -> i64 {
 }
 
 /// PRTS 采购凭证区仅月度模组数据块每月恢复 4 次兑换，Perm 和 Temp 不定期轮换。
-fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> {
+fn reset_es_month_purchases(state: &mut PlayerState) -> RuleResult<bool> {
     let Some(info) = state.get(&["shop", "ES", "info"]).filter(Value::is_array) else {
         return Ok(false);
     };
@@ -356,9 +347,7 @@ fn reset_es_month_purchases(state: &mut PlayerState) -> Result<bool, RuleError> 
     let kept: Vec<Value> = list
         .iter()
         .filter(|entry| {
-            !entry
-                .get("id")
-                .and_then(Value::as_str)
+            !entry.field_str("id")
                 .is_some_and(|id| id.starts_with("ES_xShdShopMonth"))
         })
         .cloned()
@@ -385,10 +374,10 @@ fn reset_voucher_month(
     tables: &ShopTables,
     kind: ShopListKind,
     month: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let store = store_key(kind);
     let table = tables.table(kind);
-    let Some(goods) = table.get("goodList").and_then(Value::as_array) else {
+    let Some(goods) = table.field_array("goodList") else {
         return Ok(());
     };
     let mut materials = Vec::new();
@@ -435,7 +424,7 @@ pub fn refresh_monthly_shop(
     state: &mut PlayerState,
     tables: &ShopTables,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let month = month_index(now);
     let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]);
     if stored == Some(month) {
@@ -469,7 +458,7 @@ fn buy_store_good(
     kind: ShopListKind,
     good_id: &str,
     count: i64,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let ShopInputs { package, shop: tables, gacha, voucher, .. } = *inputs;
     let count = positive_count(count)?;
     if matches!(
@@ -594,15 +583,13 @@ fn buy_store_good(
     };
     if kind == ShopListKind::Low {
         let group_id = field_str(&good, "groupId").or_internal("资质凭证商品缺少分组")?;
-        let threshold = table
-            .get("groupsInfo")
-            .and_then(Value::as_array)
+        let threshold = table.field_array("groupsInfo")
             .and_then(|groups| {
                 groups
                     .iter()
                     .find(|group| field_str(group, "groupId") == Some(group_id))
             }).and_then(|group| field_i64(group, "lggThreshold")).or_internal("资质凭证分组缺少消费门槛")?;
-        if state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) < threshold {
+        if state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]) < threshold {
             return Ok(BuyOutcome::rejected());
         }
     }
@@ -663,15 +650,13 @@ fn buy_store_good(
         return Ok(BuyOutcome::rejected());
     };
     if kind == ShopListKind::Low {
-        let previous = state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0);
+        let previous = state.get_i64_or_zero(&["shop", "LS", "lggCostTotal"]);
         let total = previous
             .checked_add(checked_product(price, count)?)
             .filter(|value| *value <= i64::from(i32::MAX)).or_internal("资质凭证累计消费超出 Int32")?;
         state.set_i64(&["shop", "LS", "lggCostTotal"], total)?;
         if let Some(group) =
-            table
-                .get("groupsInfo")
-                .and_then(Value::as_array)
+            table.field_array("groupsInfo")
                 .and_then(|groups| {
                     groups
                         .iter()
@@ -752,7 +737,7 @@ fn grant_single_shop_reward(
     voucher: Option<&crate::VoucherTable>,
     now: i64,
     reward: RewardBundle,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     if reward.item_type != "CHAR" {
         return Ok(BuyOutcome::accepted(super::shop_items::grant_rewards_with_voucher(
             state, package, voucher, now, &[reward],
@@ -766,9 +751,7 @@ fn grant_single_shop_reward(
     }
     let expected = reward.count as usize;
     let granted = crate::grant::grant_rewards_with_chars(state, package, now, &[reward])?;
-    if granted.reward_items.len() != expected {
-        return Err(RuleError::internal("incomplete shop character reward"));
-    }
+    RuleError::internal_if(granted.reward_items.len() != expected, "incomplete shop character reward")?;
     let mut outcome = BuyOutcome::accepted(granted.items);
     outcome.reward_items = granted.reward_items;
     Ok(outcome)
@@ -787,15 +770,13 @@ fn settle_flat_good(
     avail: i64,
     currency: &Currency,
     item: (&str, &str, i64),
-) -> Result<Option<BuyOutcome>, RuleError> {
+) -> RuleResult<Option<BuyOutcome>> {
     if exceeds_avail(state, store, good_id, count, avail) {
         return Ok(None);
     }
     let total = checked_product(unit_price, count)?;
     let qty = checked_product(item.2, count)?;
-    if qty <= 0 || qty > i64::from(i32::MAX) {
-        return Err(RuleError::internal("商品奖励数量无效或超出 Int32"));
-    }
+    RuleError::internal_if(qty <= 0 || qty > i64::from(i32::MAX), "商品奖励数量无效或超出 Int32")?;
     let outcome = atomic_purchase(state, |candidate| {
         if !charge(candidate, package, now, currency, total)? {
             return Ok(BuyOutcome::rejected());
@@ -818,7 +799,7 @@ fn record_voucher_mission(
     now: i64,
     store: &str,
     cost: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(pkg) = package.filter(|_| cost > 0) {
         if matches!(store, "LS" | "HS" | "ES") {
             dtnext_rules_core::mission::on_shop_purchase(state, pkg, now, store, 0)?;
@@ -836,7 +817,7 @@ fn apply_social_extras(
     count: i64,
     price: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let node = state.get(&["shop", "SOCIAL"]).unwrap_or_else(|| json!({}));
     let map = node.as_object().cloned().unwrap_or_default();
     let cost = map.get("costSocialPoint").and_then(value_i64).unwrap_or(0);
@@ -845,9 +826,7 @@ fn apply_social_extras(
         json!(cost.saturating_add(price)),
     )?;
     if item_ty == "CHAR" {
-        let mut purchases = map
-            .get("charPurchase")
-            .and_then(Value::as_object)
+        let mut purchases = map.field_object("charPurchase")
             .cloned()
             .unwrap_or_default();
         let cur = purchases.get(item_id).and_then(value_i64).unwrap_or(0);
@@ -872,7 +851,7 @@ fn buy_progress_tier(
     table: &Value,
     kind: ShopListKind,
     progress_good_id: &str,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let store = store_key(kind);
     let Some(tiers) = table
         .get("progressGoodList")
@@ -948,12 +927,12 @@ pub(super) fn buy_cash_good(
     tables: &ShopTables,
     good_id: &str,
     free_cash: bool,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     if !free_cash {
         return Ok(BuyOutcome::rejected());
     }
     let table = tables.table(ShopListKind::Cash);
-    let Some(list) = table.get("goodList").and_then(Value::as_array) else {
+    let Some(list) = table.field_array("goodList") else {
         return Ok(BuyOutcome::rejected());
     };
     let good = list
@@ -1013,14 +992,12 @@ fn purchased_contains(state: &mut PlayerState, store: &str, good_id: &str) -> bo
     let Some(info) = state.get(&["shop", store, "info"]).filter(Value::is_array) else {
         return false;
     };
-    info.as_array()
-        .into_iter()
-        .flatten()
+    info.array_items()
         .any(|entry| field_str(entry, "id") == Some(good_id))
 }
 
 /// 家具币与源石均须使用客户端明确选择的计价方式，零价表示该方式不可用。
-fn furniture_price(good: &Value, cost_type: Option<&str>) -> Result<(Currency, i64), RuleError> {
+fn furniture_price(good: &Value, cost_type: Option<&str>) -> RuleResult<(Currency, i64)> {
     let (currency, key) = match cost_type {
         Some("COIN_FURN") => (Currency::item(FURNI_COIN, Some("MATERIAL")), "priceCoin"),
         Some("DIAMOND") => (Currency::item(DIAMOND, Some("DIAMOND")), "priceDia"),
@@ -1042,7 +1019,7 @@ fn buy_furni_good(
     good_id: &str,
     buy_count: i64,
     cost_type: Option<&str>,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let buy_count = positive_count(buy_count)?;
     let Some(good) = find_good_list_good(tables.table(ShopListKind::Furni), "goods", good_id)
     else {
@@ -1081,14 +1058,12 @@ fn buy_furni_group(
     group_id: Option<&str>,
     goods: &Value,
     cost_type: Option<&str>,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let Some(goods) = goods.as_array().filter(|goods| !goods.is_empty()) else {
         return Ok(BuyOutcome::rejected());
     };
     let table = tables.table(ShopListKind::Furni);
-    let Some(group) = table
-        .get("groups")
-        .and_then(Value::as_array)
+    let Some(group) = table.field_array("groups")
         .and_then(|groups| {
             groups.iter().find(|group| {
                 field_str(group, "packageId") == group_id.filter(|id| !id.is_empty())
@@ -1100,7 +1075,7 @@ fn buy_furni_group(
     if !good_window_open(group, now) {
         return Ok(BuyOutcome::rejected());
     }
-    let Some(members) = group.get("goodList").and_then(Value::as_array) else {
+    let Some(members) = group.field_array("goodList") else {
         return Ok(BuyOutcome::rejected());
     };
     let mut counts = std::collections::BTreeMap::<String, i64>::new();
@@ -1176,7 +1151,7 @@ fn buy_skin_good(
     now: i64,
     tables: &ShopTables,
     good_id: &str,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let table = tables.table(ShopListKind::Skin);
     let Some(good) = find_good_list_good(table, "goodList", good_id) else {
         return Ok(BuyOutcome::rejected());
@@ -1189,9 +1164,7 @@ fn buy_skin_good(
     };
     let price =
         field_i64(&good, "price").or_internal("皮肤商品缺少价格")?;
-    if price <= 0 {
-        return Err(RuleError::internal("皮肤商品价格无效"));
-    }
+    RuleError::internal_if(price <= 0, "皮肤商品价格无效")?;
     if !skin_exists(package, &skin_id) {
         return Ok(BuyOutcome::rejected());
     }
@@ -1250,7 +1223,7 @@ pub fn review_skin_voucher_detail(
 pub fn redeem_review_skin(
     state: &mut PlayerState, package: Option<&Package>, tables: &ShopTables, now: i64,
     skin_id: &str, inst_id: Option<i64>,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     atomic_purchase(state, |state| {
         let permitted = review_skin_voucher_detail(package, tables, now)
             .and_then(|value| value["itemList"].as_array().cloned())
@@ -1270,7 +1243,7 @@ pub fn redeem_review_skin(
 }
 
 pub(super) fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
-    state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0
+    state.get_i64_or_zero(&["skin", "characterSkins", id]) > 0
 }
 
 fn blindbox_options<'a>(package: &Package, row: &'a Value) -> Option<Vec<(&'a str, u64)>> {
@@ -1308,16 +1281,15 @@ pub(crate) fn blindbox_open(package: Option<&Package>, row: &Value, now: i64) ->
 fn buy_gacha_skin_good(
     state: &mut PlayerState, package: Option<&Package>, tables: &ShopTables,
     now: i64, good_id: &str, seed: u64,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
-    let mut rows = tables.table(ShopListKind::Skin).get("gachaGoodList")
-        .and_then(Value::as_array).into_iter().flatten()
+    let mut rows = tables.table(ShopListKind::Skin).field_array("gachaGoodList").into_iter().flatten()
         .filter(|row| row["goodId"].as_str() == Some(good_id));
     let Some(row) = rows.next().filter(|row| rows.next().is_none() && blindbox_open(Some(package), row, now))
     else {
         return Ok(BuyOutcome::rejected());
     };
-    let cap = row["count"].as_i64().unwrap_or_default();
+    let cap = row["count"].i64_or_zero();
     if exceeds_avail(state, "SKIN", good_id, 1, cap)
         || review_skin_voucher_detail(Some(package), tables, now).is_none()
     {
@@ -1336,7 +1308,7 @@ fn buy_gacha_skin_good(
         (Some(id.to_owned()), RewardBundle::new(id, 1, "CHAR_SKIN"))
     };
     if !charge(state, Some(package), now, &Currency::item("4003", Some("DIAMOND_SHD")),
-        row["price"].as_i64().unwrap_or_default())? {
+        row["price"].i64_or_zero())? {
         return Ok(BuyOutcome::rejected());
     }
     let items = grant_rewards(state, Some(package), now, &[reward])?;
@@ -1370,7 +1342,7 @@ pub(super) fn diamond_level_gp_price(pack: &Value, sub: &str) -> Option<i64> {
 }
 
 pub(super) fn is_free_gp(pack: &Value) -> bool {
-    pack.get("price").and_then(Value::as_i64) == Some(0)
+    pack.field_i64("price") == Some(0)
         && field_i64(pack, "availCount").is_some_and(|count| count > 0)
 }
 
@@ -1381,7 +1353,7 @@ pub(super) fn buy_gp_good(
     tables: &ShopTables,
     good_id: &str,
     paid_or_developer: bool,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     crate::shop::refresh_gp_shop(state, tables, now)?;
     let gp = tables.table(ShopListKind::Gp);
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
@@ -1447,11 +1419,9 @@ fn buy_gp_good_with_ticket(
     tables: &ShopTables,
     good_id: &str,
     ticket_id: &str,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     crate::shop::refresh_gp_shop(state, tables, now)?;
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包未加载，无法校验组合包票券"));
-    };
+    let package = package.or_internal("内容包未加载，无法校验组合包票券")?;
     let gp = tables.table(ShopListKind::Gp);
     let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
         return Ok(BuyOutcome::rejected());
@@ -1502,7 +1472,7 @@ pub fn decompose_potential_item(
     now: i64,
     classic: bool,
     char_inst_ids: &[String],
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     atomic_purchase(state, |state| {
         let Some(converters) = potential_converters(package, classic) else {
             return Ok(BuyOutcome::rejected());
@@ -1512,23 +1482,19 @@ pub fn decompose_potential_item(
         let mut costs: Vec<(String, i64)> = Vec::new();
         let mut rewards: Vec<RewardBundle> = Vec::new();
         for inst_id in char_inst_ids {
-            let Some(char_id) = state.get_str(&["troop", "chars", inst_id.as_str(), "charId"])
-            else {
-                return Err(RuleError::bad_request("干员实例不存在"));
-            };
+            let char_id = state.get_str(&["troop", "chars", inst_id.as_str(), "charId"])
+                .or_bad_request("干员实例不存在")?;
             let Some(char) = package.record(CHAR_TABLE, CHAR_CONTAINER, &char_id) else {
                 continue;
             };
             let max_potential = char
                 .i64("MaxPotentialLevel").filter(|maximum| *maximum > 0).or_internal("干员潜能配置缺失")?;
-            if state
-                .get_i64(&["troop", "chars", inst_id.as_str(), "potentialRank"])
-                .unwrap_or(0)
+            if state.get_i64_or_zero(&["troop", "chars", inst_id.as_str(), "potentialRank"])
                 < max_potential
             {
                 return Err(RuleError::bad_request("只能兑换满潜能干员多余的信物"));
             }
-            let rarity = char.i64("Rarity").unwrap_or(0); // 一星的 FlatBuffers 默认槽位可缺省。
+            let rarity = char.i64_or_zero("Rarity"); // 一星的 FlatBuffers 默认槽位可缺省。
             let field = if classic {
                 "ClassicPotentialItemId"
             } else {
@@ -1580,7 +1546,7 @@ fn potential_converters(
     let mut out = std::collections::BTreeMap::new();
     for index in 0..list.len() {
         let entry = list.table(index)?;
-        let rarity = entry.i64("Key").unwrap_or(0); // FlatBuffers 默认 Key=0 可不存槽位。
+        let rarity = entry.i64_or_zero("Key"); // FlatBuffers 默认 Key=0 可不存槽位。
         let bundle = entry.table("Value")?;
         let id = bundle.str("Id")?.to_string();
         let count = bundle.i64("Count").unwrap_or(1);
@@ -1600,7 +1566,7 @@ pub fn use_voucher_skin(
     skin_id_hint: Option<&str>,
     item_id_hint: Option<&str>,
     inst_id: Option<i64>,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     if item_id_hint == Some(REVIEW_SKIN_VOUCHER) {
         return match skin_id_hint {
             Some(id) if good_id == id || good_id.strip_prefix("SS_") == Some(id) =>
@@ -1625,9 +1591,7 @@ pub fn use_voucher_skin(
         if !good_window_open(&good, now) {
             return Ok(BuyOutcome::rejected());
         }
-        let redeem = good
-            .get("isRedeem")
-            .and_then(Value::as_bool)
+        let redeem = good.field_bool("isRedeem")
             .unwrap_or(false);
         if !redeem {
             return Ok(BuyOutcome::rejected());
@@ -1654,7 +1618,7 @@ pub fn use_voucher_skin(
             return Ok(BuyOutcome::rejected());
         }
         let owned_path = ["skin", "characterSkins", skin_id.as_str()];
-        if state.get_i64(&owned_path).unwrap_or(0) > 0 {
+        if state.get_i64_or_zero(&owned_path) > 0 {
             return Ok(BuyOutcome::rejected());
         }
         if skin_id_hint.is_some_and(|hint| hint != skin_id) {
@@ -1676,8 +1640,8 @@ pub fn use_voucher_skin(
 
 pub(super) fn atomic_purchase(
     state: &mut PlayerState,
-    apply: impl FnOnce(&mut PlayerState) -> Result<BuyOutcome, RuleError>,
-) -> Result<BuyOutcome, RuleError> {
+    apply: impl FnOnce(&mut PlayerState) -> RuleResult<BuyOutcome>,
+) -> RuleResult<BuyOutcome> {
     let mut next = state.fork();
     let outcome = apply(&mut next)?;
     if outcome.accepted {
@@ -1686,9 +1650,7 @@ pub(super) fn atomic_purchase(
     Ok(outcome)
 }
 
-fn checked_product(price: i64, count: i64) -> Result<i64, RuleError> {
-    if price < 0 || count <= 0 {
-        return Err(RuleError::internal("商品价格或数量无效"));
-    }
+fn checked_product(price: i64, count: i64) -> RuleResult<i64> {
+    RuleError::internal_if(price < 0 || count <= 0, "商品价格或数量无效")?;
     price.checked_mul(count).or_bad_request("购买总额溢出")
 }

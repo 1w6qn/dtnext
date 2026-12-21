@@ -1,10 +1,7 @@
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
 use super::{assistance, is_dispersed, training_rooms, wisdom_points, wisdom_profession, WISDOM_CAP};
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::RuleError;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use dtnext_rules_core::prelude::*;
 
 const ENABLED: &[&str] = &["building", "trainingWisdomSince"];
 
@@ -12,11 +9,7 @@ pub fn training_wisdom_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, ENABLED).is_some()
 }
 
-pub fn enable_training_wisdom(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn enable_training_wisdom(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     ext_set_i64(state, ENABLED, now)?;
     // 旧存档的房间积分只能归到启用时可确认的协助员，不倒推完训资格。
     for (slot, room) in training_rooms(state).into_iter().flatten() {
@@ -41,7 +34,7 @@ pub(super) fn points(state: &mut PlayerState, trainer: i64) -> i64 {
     ext_get_i64(state, &["building", "trainingWisdom", &trainer.to_string()]).unwrap_or(0)
 }
 
-fn set_points(state: &mut PlayerState, trainer: i64, points: i64) -> Result<(), RuleError> {
+fn set_points(state: &mut PlayerState, trainer: i64, points: i64) -> RuleResult {
     ext_set_i64(state, &["building", "trainingWisdom", &trainer.to_string()], points)?;
     Ok(())
 }
@@ -57,7 +50,7 @@ fn plan_path(slot: &str) -> [&str; 3] {
     ["building", "trainingWisdomPlan", slot]
 }
 
-pub(super) fn cancel_plan(state: &mut PlayerState, slot: &str) -> Result<(), RuleError> {
+pub(super) fn cancel_plan(state: &mut PlayerState, slot: &str) -> RuleResult {
     ext_remove(state, &plan_path(slot))?;
     Ok(())
 }
@@ -69,7 +62,7 @@ pub(super) fn start_plan(
     room: &Value,
     trainee: i64,
     level: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let eligible = assistance::pair(state, slot, room).filter(|(trainer, student)| {
         *student == trainee
             && !is_dispersed(state, *trainer)
@@ -104,7 +97,7 @@ pub(super) fn validate_plan(
     package: &Package,
     slot: &str,
     room: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(plan) = ext_get(state, &plan_path(slot)) {
         if super::trainee_state(room) != super::SEAT_TRAINING || qualified(state, package, slot, room, &plan).is_none() {
             cancel_plan(state, slot)?;
@@ -119,7 +112,7 @@ pub(crate) fn settle_assistance(
     package: &Package,
     slot: &str,
     room: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !training_wisdom_enabled(state) {
         return Ok(());
     }
@@ -139,7 +132,7 @@ pub(super) fn consume(
     slot: &str,
     room: &Value,
     trainer: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     set_points(state, trainer, 0)?;
     project(state, package, slot, room)
 }
@@ -149,7 +142,7 @@ pub(super) fn project(
     package: &Package,
     slot: &str,
     room: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let trainer = seated_trainer(state, package, slot, room);
     if trainer.is_none() && room["buff"]["reduceTimeBd"].is_null() {
         return Ok(());

@@ -1,10 +1,7 @@
 // 中枢等级决定无人机兑换币种，容量按自然充能结算后的库存判断。
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{BUILDING_ROOT_CLASS, BUILDING_TABLE};
-use dtnext_state::PlayerState;
-
-use crate::RuleError;
 
 const DEFAULT_AP_TO_LABOR_RATIO: i64 = 2;
 const DEFAULT_AP_TO_LABOR_UNLOCK_LEVEL: i64 = 4;
@@ -70,8 +67,8 @@ fn control_level(state: &mut PlayerState) -> i64 {
             .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
             .unwrap_or_default();
         if room == "CONTROL" {
-            let target = state.get_i64(&["building", "roomSlots", &slot, "level"]).unwrap_or(0);
-            let status = state.get_i64(&["building", "roomSlots", &slot, "state"]).unwrap_or_default();
+            let target = state.get_i64_or_zero(&["building", "roomSlots", &slot, "level"]);
+            let status = state.get_i64_or_zero(&["building", "roomSlots", &slot, "state"]);
             level = level.max(crate::construction::completed_slot_level(status, target));
         }
     }
@@ -92,7 +89,7 @@ pub fn buy_labor_at(
     now: i64,
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
-) -> Result<BuyLaborOutcome, RuleError> {
+) -> RuleResult<BuyLaborOutcome> {
     crate::construction::apply_timed_change(
         state,
         package,
@@ -108,7 +105,7 @@ fn buy_labor_inner(
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
     now: i64,
-) -> Result<BuyLaborOutcome, RuleError> {
+) -> RuleResult<BuyLaborOutcome> {
     let constants = load_constants(package);
     let Some(value) = state.get(&["building", "status", "labor"]) else {
         return Ok(BuyLaborOutcome {
@@ -183,7 +180,7 @@ fn buy_labor_inner(
         });
     }
 
-    let diamonds = state.get_i64(&["status", "androidDiamond"]).unwrap_or(0);
+    let diamonds = state.get_i64_or_zero(&["status", "androidDiamond"]);
     if diamonds < count {
         return Ok(BuyLaborOutcome {
             reject: Some(BuyLaborReject::NotEnoughResource),

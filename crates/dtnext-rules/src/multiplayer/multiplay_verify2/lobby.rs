@@ -1,12 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt, ext};
-
+use crate::ext;
 use super::super::{
     multiplay_battle::{MULTI_RECEIPT, recent_partner},
     multiplay_squad,
@@ -25,7 +20,7 @@ pub(super) fn set_squads(
     package: &Package,
     data: &Content,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut seen = BTreeSet::new();
     let mut squads = json!({});
     for (key, field, limit) in [
@@ -65,7 +60,7 @@ pub(super) fn admission(
     now: i64,
     action: Action,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if banned(state, now) {
         return Ok(json!({"result": 2}));
     }
@@ -125,7 +120,7 @@ pub(super) fn admission(
     if action == Action::StartMatch {
         let option = &args["option"];
         let modes = option["modeList"].as_array().or_bad_request("缺少匹配项目")?;
-        let mentor = option["beMentor"].as_i64().unwrap_or(0);
+        let mentor = option["beMentor"].i64_or_zero();
         if modes.is_empty()
             || modes.iter().any(|mode| {
                 mode.as_str()
@@ -175,9 +170,7 @@ pub(super) fn banned(state: &mut PlayerState, now: i64) -> bool {
     state
         .get(&[ROOT[0], ROOT[1], ROOT[2], "globalBan"])
         .is_some_and(|value| value == true)
-        || state
-            .get_i64(&[MATCH[0], MATCH[1], MATCH[2], MATCH[3], "bannedUntilTs"])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&[MATCH[0], MATCH[1], MATCH[2], MATCH[3], "bannedUntilTs"])
             > now
 }
 
@@ -203,7 +196,7 @@ pub(super) fn report(
     data: &Content,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (scene, partner) = recent_partner(state, &[EXT, MULTI_RECEIPT], args)?;
     let reasons = args["reasons"]
         .as_array()

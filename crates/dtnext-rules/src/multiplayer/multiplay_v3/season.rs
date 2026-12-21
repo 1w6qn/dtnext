@@ -1,12 +1,8 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
 use super::content::{self, Season, ACTIVITY_TYPE};
-use crate::{RuleError, RuleOptionExt};
 
-pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(super) fn check_entry(state: &mut PlayerState) -> RuleResult {
     RuleError::reject_if(!entry_unlocked(state), "促融共竞需要通关主线 3-8")?;
     Ok(())
 }
@@ -15,11 +11,7 @@ fn entry_unlocked(state: &mut PlayerState) -> bool {
     stage_cleared(state, crate::team_quest::MAIN_ENTRY)
 }
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !entry_unlocked(state) {
         return Ok(());
     }
@@ -33,7 +25,7 @@ pub(super) fn refresh(
     Ok(())
 }
 
-pub(super) fn ensure(state: &mut PlayerState, season: &Season) -> Result<(), RuleError> {
+pub(super) fn ensure(state: &mut PlayerState, season: &Season) -> RuleResult {
     let path = ["activity", ACTIVITY_TYPE, season.id.as_str()];
     let defaults = default_state(season)?;
     match state.get(&path) {
@@ -51,7 +43,7 @@ fn update_missing(
     path: &[&str],
     current: &Map<String, Value>,
     defaults: Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Value::Object(defaults) = defaults else {
         return Ok(());
     };
@@ -71,11 +63,8 @@ fn update_missing(
     Ok(())
 }
 
-fn default_state(season: &Season) -> Result<Value, RuleError> {
-    let basic_buff = season.data["SquadEffectList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+fn default_state(season: &Season) -> RuleResult<Value> {
+    let basic_buff = season.data["SquadEffectList"].array_items()
         .min_by_key(|effect| effect["SortId"].as_i64().unwrap_or(i64::MAX))
         .and_then(|effect| effect["Id"].as_str()).or_internal("缺少共竞初始比赛风格")?;
     let titles = season.data["ConstData"]["TrainPartnerTitleList"]
@@ -104,10 +93,7 @@ fn default_state(season: &Season) -> Result<Value, RuleError> {
         .flat_map(Map::keys)
         .map(|key| (key.clone(), json!({ "commit": false, "slot": photo_slots })))
         .collect();
-    let squads: Map<String, Value> = season.data["SquadInfoList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let squads: Map<String, Value> = season.data["SquadInfoList"].array_items()
         .filter_map(|record| {
             let mode = record["ModeType"].as_str()?;
             Some((
@@ -136,11 +122,7 @@ fn default_state(season: &Season) -> Result<Value, RuleError> {
     }))
 }
 
-pub(super) fn refresh_daily(
-    state: &mut PlayerState,
-    season: &Season,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh_daily(state: &mut PlayerState, season: &Season, now: i64) -> RuleResult {
     let id = season.id.as_str();
     let day = crate::reset::game_day_key(now);
     let path = ["dnExt", "multiplayV3", id, "dailyDay"];

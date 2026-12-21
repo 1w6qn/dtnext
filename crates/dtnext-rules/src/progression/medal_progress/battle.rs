@@ -1,11 +1,5 @@
 use std::collections::HashSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::RuleError;
-
+use dtnext_rules_core::prelude::*;
 use super::activity_medals::battle::{
     BATTLE_MEDAL_TEMPLATES, CUMULATIVE_BATTLE_TEMPLATES, SingleAward, battle_event, cumulative_battle_delta,
 };
@@ -40,7 +34,7 @@ pub fn record_battle_stats(
     now: i64,
     started_at: i64,
     stats: &BattleMedalStats<'_>,
-) -> Result<BattleMedalOutcome, RuleError> {
+) -> RuleResult<BattleMedalOutcome> {
     let mut out = BattleMedalOutcome::default();
     let Some(event) = battle_event(stats, pkg, started_at, now) else {
         return Ok(out);

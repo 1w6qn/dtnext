@@ -1,18 +1,13 @@
 // 目标保障仅改变已抽中星级内的候选，不提高该星级概率。next5 含义未确认，一次性五星记录仅存于 dnExt。
 
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use super::{
     avail_chars, char_rarity, gacha_pity_scope, static_up_list, GachaTables, PoolInfo, FIVE_STAR,
     SIX_STAR,
 };
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 const LEDGER_ROOT: &str = "guaranteesV3";
 const LOCAL_SOURCE: &str = "local_v3";
@@ -39,7 +34,7 @@ impl Ledger {
         self.history != "unknown"
     }
 
-    fn validate(&self, pool: &PoolInfo) -> Result<(), RuleError> {
+    fn validate(&self, pool: &PoolInfo) -> RuleResult {
         if self.version != 3
             || self.source != LOCAL_SOURCE
             || self.rule_type != pool.rule_type
@@ -68,14 +63,14 @@ fn read_bool(state: &mut PlayerState, path: &[&str]) -> Option<bool> {
     state.get(path).and_then(|value| value.as_bool())
 }
 
-fn store(state: &mut PlayerState, pool: &PoolInfo, ledger: &Ledger) -> Result<(), RuleError> {
+fn store(state: &mut PlayerState, pool: &PoolInfo, ledger: &Ledger) -> RuleResult {
     let value = serde_json::to_value(ledger)
         .map_err(|error| RuleError::internal(format!("目标保障账本编码失败：{error}")))?;
     ext_set(state, &["gacha", LEDGER_ROOT, &pool.pool_id], value)?;
     Ok(())
 }
 
-fn existing(state: &mut PlayerState, pool: &PoolInfo) -> Result<Option<Ledger>, RuleError> {
+fn existing(state: &mut PlayerState, pool: &PoolInfo) -> RuleResult<Option<Ledger>> {
     let Some(value) = ext_get(state, &["gacha", LEDGER_ROOT, &pool.pool_id]) else {
         return Ok(None);
     };
@@ -86,11 +81,7 @@ fn existing(state: &mut PlayerState, pool: &PoolInfo) -> Result<Option<Ledger>, 
 }
 
 /// 必须在本次 write_pity 之前调用，避免把刚写出的 cnt=1 误当作旧档计数。
-fn initialize(
-    state: &mut PlayerState,
-    tables: &GachaTables,
-    pool: &PoolInfo,
-) -> Result<Ledger, RuleError> {
+fn initialize(state: &mut PlayerState, tables: &GachaTables, pool: &PoolInfo) -> RuleResult<Ledger> {
     if let Some(ledger) = existing(state, pool)? {
         return Ok(ledger);
     }
@@ -131,18 +122,14 @@ fn initialize(
             &["gacha", "single", &pool.pool_id, "singleEnsureUse"],
         );
         if let (Some(misses), Some(used)) = (misses, used) {
-            if misses < 0 {
-                return Err(RuleError::internal("定向选调连续计数无效"));
-            }
+            RuleError::internal_if(misses < 0, "定向选调连续计数无效")?;
             ledger.history = "official_single".to_string();
             ledger.single_misses = misses;
             ledger.single_used = used;
         }
     } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") {
         if let Some(sixes) = state.get_i64(&["gacha", "attain", &pool.pool_id, "attain6Count"]) {
-            if sixes < 0 {
-                return Err(RuleError::internal("首六星保障计数无效"));
-            }
+            RuleError::internal_if(sixes < 0, "首六星保障计数无效")?;
             ledger.history = "official_attain".to_string();
             ledger.attain_sixes = sixes;
         }
@@ -155,8 +142,8 @@ fn initialize(
 fn plain_text(value: &Value, out: &mut String) {
     match value {
         Value::Array(items) => items.iter().for_each(|value| plain_text(value, out)),
-        Value::Object(item) if item.get("gachaObject").and_then(Value::as_str) == Some("TEXT") => {
-            if let Some(text) = item.get("param").and_then(Value::as_str) {
+        Value::Object(item) if item.field_str("gachaObject") == Some("TEXT") => {
+            if let Some(text) = item.field_str("param") {
                 let mut in_tag = false;
                 for ch in text.chars() {
                     match ch {
@@ -173,7 +160,7 @@ fn plain_text(value: &Value, out: &mut String) {
     }
 }
 
-fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> Result<String, RuleError> {
+fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<String> {
     let detail = tables.detail(&pool.pool_id).or_internal("卡池缺少本池保障详情，不能使用通用池回退")?;
     let mut text = String::new();
     if let Some(list) = detail.get("gachaObjList") {
@@ -193,7 +180,7 @@ pub(super) fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i
     })
 }
 
-fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> Result<i64, RuleError> {
+fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> RuleResult<i64> {
     if let Some(rule) = tables.generated_single_rules.get(&pool.pool_id) {
         return Ok(rule.threshold);
     }
@@ -222,10 +209,8 @@ fn up_ids(package: &Package, tables: &GachaTables, pool: &PoolInfo, rank: i64) -
     valid_ids(package, static_up_list(tables, &pool.pool_id, rank), rank)
 }
 
-fn nonempty(ids: Vec<String>) -> Result<Option<Vec<String>>, RuleError> {
-    if ids.is_empty() {
-        return Err(RuleError::internal("卡池保障目标为空或稀有度不符"));
-    }
+fn nonempty(ids: Vec<String>) -> RuleResult<Option<Vec<String>>> {
+    RuleError::internal_if(ids.is_empty(), "卡池保障目标为空或稀有度不符")?;
     Ok(Some(ids))
 }
 
@@ -241,7 +226,7 @@ pub(super) fn candidates(
     pool: &PoolInfo,
     rank: i64,
     pity_scope: &str,
-) -> Result<Option<Vec<String>>, RuleError> {
+) -> RuleResult<Option<Vec<String>>> {
     if !matches!(
         pool.rule_type.as_str(),
         "SINGLE" | "ATTAIN" | "CLASSIC_ATTAIN" | "LINKAGE"
@@ -268,9 +253,7 @@ pub(super) fn candidates(
             return nonempty(up_ids(package, tables, pool, SIX_STAR));
         }
     } else if matches!(pool.rule_type.as_str(), "ATTAIN" | "CLASSIC_ATTAIN") {
-        if pool.attain_rare_6_num != 1 {
-            return Err(RuleError::internal("首六星保障次数配置尚未核验"));
-        }
+        RuleError::internal_if(pool.attain_rare_6_num != 1, "首六星保障次数配置尚未核验")?;
         if rank == SIX_STAR && ledger.known() && ledger.attain_sixes < pool.attain_rare_6_num {
             let detail = tables.detail(&pool.pool_id).or_internal("首六星保障缺少本池候选")?;
             let all = valid_ids(package, avail_chars(detail, SIX_STAR), SIX_STAR);
@@ -281,9 +264,9 @@ pub(super) fn candidates(
                     characters
                         .into_iter()
                         .filter_map(|(id, value)| {
-                            let obtained = value.get("count").and_then(Value::as_i64).unwrap_or(0)
+                            let obtained = value.field_i64("count").unwrap_or(0)
                                 > 0
-                                || value.get("charInstId").and_then(Value::as_i64).unwrap_or(0) > 0;
+                                || value.field_i64("charInstId").unwrap_or(0) > 0;
                             obtained.then_some(id)
                         })
                         .collect()
@@ -292,9 +275,7 @@ pub(super) fn candidates(
             // 图鉴记录表示“曾获得过”；在队实例也能证明已持有，避免不完整导入档误算未持有。
             if let Some(Value::Object(characters)) = state.get(&["troop", "chars"]) {
                 owned.extend(characters.values().filter_map(|character| {
-                    character
-                        .get("charId")
-                        .and_then(Value::as_str)
+                    character.field_str("charId")
                         .map(str::to_string)
                 }));
             }
@@ -334,7 +315,7 @@ pub(super) fn finish(
     char_id: &str,
     now: i64,
     pity_scope: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !matches!(
         pool.rule_type.as_str(),
         "SINGLE" | "ATTAIN" | "CLASSIC_ATTAIN" | "LINKAGE"
@@ -344,9 +325,7 @@ pub(super) fn finish(
     if skip_generated_single(tables, pool, pity_scope) {
         return Ok(());
     }
-    if now < 0 {
-        return Err(RuleError::internal("寻访目标保障业务时间无效"));
-    }
+    RuleError::internal_if(now < 0, "寻访目标保障业务时间无效")?;
     let rank = char_rarity(package, char_id).or_internal("寻访目标保障收到未知干员")?;
     let mut ledger =
         existing(state, pool)?.or_internal("寻访目标保障缺少抽前初始化")?;
@@ -357,9 +336,7 @@ pub(super) fn finish(
     if pool.rule_type == "SINGLE" && ledger.known() {
         let threshold = single_threshold(tables, pool)?;
         let up = up_ids(package, tables, pool, SIX_STAR);
-        if up.is_empty() {
-            return Err(RuleError::internal("定向选调缺少目标六星"));
-        }
+        RuleError::internal_if(up.is_empty(), "定向选调缺少目标六星")?;
         if !ledger.single_used {
             if rank == SIX_STAR && up.iter().any(|id| id == char_id) {
                 // 提前自然获得 UP 只重置连续未中计数；达门槛后才消费一次保障。

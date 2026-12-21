@@ -1,6 +1,6 @@
 use super::{battle, economy, flag, Action, Context};
 use anyhow::{anyhow, ensure, Context as _, Result};
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
 use std::sync::LazyLock;
 
 mod events;
@@ -42,10 +42,7 @@ pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Resul
 
 pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
     let squad_count = number(&ctx.data["basicConst"]["totalSquadCnt"]).clamp(0, 32) as usize;
-    let achievements: Map<String, Value> = ctx.data["achievementData"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let achievements: Map<String, Value> = ctx.data["achievementData"].object_entries()
         .filter_map(|(id, _)| {
             MAIN_LAYOUT["achievementTargets"][id]
                 .as_i64()
@@ -230,10 +227,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
     if !guide {
         story::initialize(ctx)?;
         record_days(ctx, 1);
-        let initial_count = ctx.save["main"]["map"]["node"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        let initial_count = ctx.save["main"]["map"]["node"].object_entries()
             .filter(|(_, node)| number(&node["state"]) > 0)
             .count() as i64;
         record_opened_nodes(ctx, initial_count);
@@ -243,10 +237,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
         json!({"path":"sandboxV2Track","payload":{"topicId":ctx.topic,"trackType":9,"extraInfos":[]}}),
     ];
     push.extend(
-        ctx.save["main"]["map"]["zone"]
-            .as_object()
-            .into_iter()
-            .flatten()
+        ctx.save["main"]["map"]["zone"].object_entries()
             .filter(|(_, row)| flag(&row["state"]))
             .map(|(zone, _)| zone_push(ctx.topic, zone)),
     );
@@ -414,10 +405,7 @@ fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
         }
     }
     ctx.save["troop"]["squad"] = previous["troop"]["squad"].clone();
-    let refunded = previous["tech"]["unlock"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let refunded = previous["tech"]["unlock"].array_items()
         .filter_map(Value::as_str)
         .map(|id| report::tech_cost(&ctx.data["developmentData"][id]))
         .sum::<i64>();
@@ -572,10 +560,7 @@ fn trim_archives(ctx: &mut Context<'_>) {
         snapshots.retain(|id, _| {
             id.parse::<i64>().is_ok_and(|day| {
                 day == daily
-                    || ctx.save["archive"]["save"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
+                    || ctx.save["archive"]["save"].array_items()
                         .any(|archive| number(&archive["day"]) == day)
             })
         });
@@ -735,7 +720,7 @@ fn ensure_active(ctx: &Context<'_>) -> Result<()> {
 }
 
 fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or_default()
+    value.i64_or_zero()
 }
 
 fn zone_push(topic: &str, zone: &str) -> Value {

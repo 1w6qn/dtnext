@@ -6,7 +6,7 @@ pub fn on_boost_potential(
     state: &mut PlayerState,
     pkg: &Package,
     target_rank: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let attained_potential = target_rank.saturating_add(1);
     add_progress_where(state, pkg, MissionTemplate::BoostPotential, 1, &|meta| {
         param_at(meta, 0) == "1" && attained_potential >= int_or(param_at(meta, 2), 1)
@@ -17,7 +17,7 @@ pub fn on_squad_formation(
     state: &mut PlayerState,
     pkg: &Package,
     slots: &[Option<SquadSlot>],
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     MissionExecutor::new(state, pkg).apply(MissionTemplate::SquadFormation, |state, meta| {
         squad_formation_matches(state, pkg, slots, meta).then_some(ProgressUpdate::Increment(1))
     })
@@ -59,24 +59,24 @@ fn slot_profession(state: &mut PlayerState, pkg: &Package, slot: &SquadSlot) -> 
     char_profession(pkg, selected)
 }
 
-pub fn on_change_squad_name(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_change_squad_name(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress_branch(state, pkg, MissionTemplate::ChangeSquadName, "0", 1)
 }
 
-pub fn on_edit_business_card(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_edit_business_card(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress_branch(state, pkg, MissionTemplate::EditBusinessCard, "0", 1)
 }
 
-pub fn on_set_building_assist(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_set_building_assist(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress_branch(state, pkg, MissionTemplate::SetBuildingAssist, "0", 1)
 }
 
-pub fn on_send_clue(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+pub fn on_send_clue(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     Ok(add_progress_branch(state, pkg, MissionTemplate::SendClue, "0", 1)?
         + advance_collection_branch(state, pkg, now, "SendClue", "0", 1)?)
 }
 
-pub fn on_visit_building(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_visit_building(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress_branch(state, pkg, MissionTemplate::VisitBuilding, "0", 1)
 }
 
@@ -84,7 +84,7 @@ pub fn on_recover_char_base_ap(
     state: &mut PlayerState,
     pkg: &Package,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if count <= 0 {
         return Ok(0);
     }
@@ -97,7 +97,7 @@ pub fn add_progress_branch(
     template: MissionTemplate,
     branch: &str,
     delta: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     add_progress_where(state, pkg, template, delta, &|meta| {
         param_at(meta, 0) == branch
     })
@@ -110,18 +110,18 @@ pub fn advance_collection_branch(
     template: &str,
     branch: &str,
     delta: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     collection::advance(state, pkg, now, template, delta, |params| {
         params.first().is_some_and(|param| param == branch)
     })
 }
 
 /// 新手任务要求「使用公开招募」；日周常要求「完成」，停止招募不会推进。
-pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     progress_recruit(state, pkg, false)
 }
 
-pub fn on_recruit_accelerated(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_recruit_accelerated(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress_branch(state, pkg, MissionTemplate::BoostNormalGacha, "0", 1)
 }
 
@@ -130,7 +130,7 @@ pub fn on_recruit_finished(
     pkg: &Package,
     now: i64,
     periodic_pending: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if periodic_pending {
         progress_recruit(state, pkg, true)?;
     }
@@ -144,11 +144,7 @@ pub fn on_recruit_finished(
     Ok(())
 }
 
-fn progress_recruit(
-    state: &mut PlayerState,
-    pkg: &Package,
-    periodic: bool,
-) -> Result<usize, RuleError> {
+fn progress_recruit(state: &mut PlayerState, pkg: &Package, periodic: bool) -> RuleResult<usize> {
     add_progress_where(state, pkg, MissionTemplate::NormalGacha, 1, &|meta| {
         param_at(meta, 0) == "0"
             && matches!(meta.ty.as_str(), "DAILY" | WEEKLY_MISSION_TYPE) == periodic
@@ -161,7 +157,7 @@ pub fn on_shop_purchase(
     now: i64,
     shop_type: &str,
     social_point: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = 0;
     match shop_type {
         "LS" | "HS" | "ES" => {
@@ -204,9 +200,7 @@ pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
             .as_deref()
             != Some("DORMITORY")
             || state.get_i64(&["building", "roomSlots", &slot, "state"]) != Some(2)
-            || state
-                .get_i64(&["building", "roomSlots", &slot, "level"])
-                .unwrap_or(0)
+            || state.get_i64_or_zero(&["building", "roomSlots", &slot, "level"])
                 < 1
         {
             continue;
@@ -225,11 +219,7 @@ pub fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
 }
 
 /// 同一宿舍可反复保存，进度须按已建成宿舍的快照计算。
-pub fn on_diy_comfort(
-    state: &mut PlayerState,
-    pkg: &Package,
-    _comfort: i64,
-) -> Result<usize, RuleError> {
+pub fn on_diy_comfort(state: &mut PlayerState, pkg: &Package, _comfort: i64) -> RuleResult<usize> {
     MissionExecutor::new(state, pkg).apply(MissionTemplate::DiyComfort, |state, meta| {
         Some(ProgressUpdate::Maximum(diy_comfort_value(state, meta)))
     })
@@ -241,7 +231,7 @@ pub fn on_manufacture_settle(
     now: i64,
     gained: &[(String, i64)],
     total: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = 0;
     if total > 0 {
         touched += add_progress_branch(state, pkg, MissionTemplate::ManufactureItem, "1", total)?;
@@ -276,7 +266,7 @@ pub fn on_delivery_order(
     now: i64,
     delivery_item_id: &str,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if count <= 0 {
         return Ok(0);
     }
@@ -293,7 +283,7 @@ pub fn on_workshop_synthesis(
     pkg: &Package,
     item_id: &str,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if count <= 0 {
         return Ok(0);
     }
@@ -306,7 +296,7 @@ pub fn on_upgrade_skill(
     state: &mut PlayerState,
     pkg: &Package,
     target_level: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = add_progress_branch(state, pkg, MissionTemplate::UpgradeSkill, "0", 1)?;
     if target_level <= 0 {
         return Ok(touched);
@@ -321,7 +311,7 @@ pub fn on_receive_social_point(
     state: &mut PlayerState,
     pkg: &Package,
     points: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if points <= 0 {
         return Ok(0);
     }
@@ -335,7 +325,7 @@ pub fn on_gain_intimacy(
     pkg: &Package,
     now: i64,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if count <= 0 {
         return Ok(0);
     }
@@ -347,7 +337,7 @@ pub fn on_upgrade_specialization(
     state: &mut PlayerState,
     pkg: &Package,
     level: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut touched = add_progress_branch(state, pkg, MissionTemplate::UpgradeSpecialization, "0", 1)?;
     if level > 0 {
         touched += add_progress_where(state, pkg, MissionTemplate::UpgradeSpecialization, 1, &|meta| {
@@ -357,32 +347,24 @@ pub fn on_upgrade_specialization(
     Ok(touched)
 }
 
-pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress(state, pkg, MissionTemplate::AccelerateOrder, 1)
 }
 
-pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<usize> {
     Ok(add_progress(state, pkg, MissionTemplate::StartInfoShare, 1)?
         + advance_collection_branch(state, pkg, now, "StartInfoShare", "1", 1)?)
 }
 
-pub fn on_workshop_ex_bonus(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub fn on_workshop_ex_bonus(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress(state, pkg, MissionTemplate::WorkshopExBonus, 1)
 }
 
-pub fn on_complete_break_reward(
-    state: &mut PlayerState,
-    pkg: &Package,
-) -> Result<usize, RuleError> {
+pub fn on_complete_break_reward(state: &mut PlayerState, pkg: &Package) -> RuleResult<usize> {
     add_progress(state, pkg, MissionTemplate::CompleteBreakReward, 1)
 }
 
-pub fn on_act3d0_draw(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    count: i64,
-) -> Result<(), RuleError> {
+pub fn on_act3d0_draw(state: &mut PlayerState, pkg: &Package, now: i64, count: i64) -> RuleResult {
     act3d0_daily::advance(state, pkg, now, "Act3d0Gacha", count, &|_| true)?;
     Ok(())
 }
@@ -392,7 +374,7 @@ pub fn on_collection_dorm_entry(
     pkg: &Package,
     now: i64,
     count: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     advance_collection_branch(state, pkg, now, "RecoverCharBaseAp", "0", count)
 }
 
@@ -402,7 +384,7 @@ pub fn on_collection_char_training(
     now: i64,
     gold: i64,
     exp: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     advance_collection_branch(state, pkg, now, "CostGoldPlus", "0", gold)?;
     advance_collection_branch(state, pkg, now, "UpgradeChar", "2", exp)?;
     Ok(())
@@ -413,7 +395,7 @@ pub fn on_act3d0_obsidian_gain(
     pkg: &Package,
     now: i64,
     count: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     act3d0_daily::advance(state, pkg, now, "Act3d0GainPoint", count, &|_| true)?;
     Ok(())
 }

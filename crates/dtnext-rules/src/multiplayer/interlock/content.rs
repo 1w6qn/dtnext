@@ -1,9 +1,7 @@
 pub(super) use dtnext_data::record::rows;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 pub(super) use dtnext_rules_core::activity::stage_state as rank;
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use dtnext_state::PlayerState;
-
 use super::ID;
 use crate::activities::shared::stages::unlocked_stage;
 use dtnext_rules_core::stage::StandardBattleStage;
@@ -112,12 +110,12 @@ impl<'a> Activity<'a> {
             .find_by_str("Key", stage)?
             .list("Value")?;
         let row =
-            rows(Some(progress)).find(|row| row.i64("KillCnt").unwrap_or(0) == count as i64)?;
+            rows(Some(progress)).find(|row| row.i64_or_zero("KillCnt") == count as i64)?;
         Some(Progress {
-            ap: row.i64("ApCost").unwrap_or(0),
-            favor: row.i64("Favor").unwrap_or(0),
-            exp: row.i64("Exp").unwrap_or(0),
-            gold: row.i64("Gold").unwrap_or(0),
+            ap: row.i64_or_zero("ApCost"),
+            favor: row.i64_or_zero("Favor"),
+            exp: row.i64_or_zero("Exp"),
+            gold: row.i64_or_zero("Gold"),
         })
     }
 

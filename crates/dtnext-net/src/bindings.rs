@@ -44,6 +44,35 @@ macro_rules! player_commands {
 }
 pub(crate) use player_commands;
 
+macro_rules! scoped_commands {
+    ($family:ident($req:ident) { $key:ident: $value:expr, $op:ident } {
+        $($name:ident: $input:ident => $command:expr;)+
+    }) => {
+        $crate::bindings::player_commands! {
+            $($name($req: request::$input) => $family { $key: $value, $op: $command };)+
+        }
+    };
+}
+pub(crate) use scoped_commands;
+
+macro_rules! json_commands {
+    ($kind:ident $target:ident; $(
+        $name:ident($input:ident) => $action:expr, { $($wire:literal: $field:ident),+ $(,)? };
+    )+) => {$(
+        pub(crate) async fn $name(ctx: PostContext<'_>, req: request::$input) -> PlayerResponse {
+            $crate::bindings::json_commands!(@$kind ctx, $target, $action,
+                serde_json::json!({ $($wire: req.$field),+ }))
+        }
+    )+};
+    (@operation $ctx:ident, $op:ident, $action:expr, $args:expr) => {
+        $ctx.player().execute($op { action: $action, args: $args }).await
+    };
+    (@call $ctx:ident, $call:ident, $action:expr, $args:expr) => {
+        $call(&$ctx, $ctx.clock.server_time_seconds(), $action, $args).await
+    };
+}
+pub(crate) use json_commands;
+
 impl PlayerContext<'_> {
     pub(crate) async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
         let result = self.shard.execute(self.uid, self.now, operation).await;

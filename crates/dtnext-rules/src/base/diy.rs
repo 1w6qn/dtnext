@@ -2,8 +2,7 @@
 
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use anyhow::Result;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::furniture::FurnitureIndex;
 pub(crate) use dtnext_rules_base::diy::{clamp_dorm_comfort, completed_dorm_level, effective_dorm_comfort};
 
@@ -46,8 +45,8 @@ pub fn change_diy_solution(
     let mut others = BTreeMap::<String, i64>::new();
     let mut previous = BTreeMap::<String, i64>::new();
     let mut found = false;
-    for slots in rooms.as_object().into_iter().flat_map(|rooms| rooms.values()) {
-        for (slot, room) in slots.as_object().into_iter().flatten() {
+    for slots in rooms.object_values() {
+        for (slot, room) in slots.object_entries() {
             if slot == room_slot_id { found = true; }
             if let Some(counts) = room.get("diySolution").and_then(solution_counts) {
                 let target = if slot == room_slot_id { &mut previous } else { &mut others };
@@ -59,8 +58,8 @@ pub fn change_diy_solution(
     // count 是持有总数，inUse 与真实布置共同约束跨房间占用；同房间原有家具可复用。
     for (id, count) in &wanted {
         if !furniture.contains(id) { return Ok(rejected()); }
-        let owned = state.get_i64(&["building", "furniture", id, "count"]).unwrap_or(0);
-        let in_use = state.get_i64(&["building", "furniture", id, "inUse"]).unwrap_or(0);
+        let owned = state.get_i64_or_zero(&["building", "furniture", id, "count"]);
+        let in_use = state.get_i64_or_zero(&["building", "furniture", id, "inUse"]);
         let elsewhere = others.get(id).copied().unwrap_or(0)
             .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));
         if *count > owned.saturating_sub(elsewhere).max(0) { return Ok(rejected()); }
@@ -86,9 +85,7 @@ pub fn change_diy_solution_at(
     let room_type = state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]);
     let changes_comfort = room_type.as_deref() == Some("DORMITORY")
         && room_slot_id != "slot_36"
-        && state
-            .get_i64(&["building", "rooms", "DORMITORY", room_slot_id, "comfort"])
-            .unwrap_or(0)
+        && state.get_i64_or_zero(&["building", "rooms", "DORMITORY", room_slot_id, "comfort"])
             != clamp_dorm_comfort(
                 package,
                 completed_dorm_level(state, room_slot_id),
@@ -160,7 +157,7 @@ pub fn reproject_dorm_comfort(
     furniture: &FurnitureIndex,
     package: Option<&dtnext_data::Package>,
     slot: &str,
-) -> Result<(), crate::RuleError> {
+) -> RuleResult {
     let (Some(package), Some(level)) = (package, completed_dorm_level(state, slot)) else {
         return Ok(());
     };

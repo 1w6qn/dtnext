@@ -1,12 +1,9 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::retro;
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
-use serde_json::{json, Value};
-
+use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use dtnext_rules_core::squad::squad_char_stats;
 use dtnext_rules_core::stage::resolve_stage;
-
 use super::super::stage::ap_protect_period;
 use super::{
     BattleStartOptions, FrozenActivities, ObsidianBattleEntry, StandardBattleStage, StartWrites,
@@ -19,7 +16,6 @@ use crate::activities::shared::sidestory::SideStory;
 use crate::activities::shared::stages::{resolve_player_stage_at, stage_from_record, stage_record_at};
 use crate::activity_checkin::year5;
 use crate::ext::ext_set;
-use crate::RuleError;
 
 pub(super) fn quest_record<'a>(
     package: &'a Package,
@@ -59,7 +55,7 @@ impl Entry {
         requested: &str,
         options: &BattleStartOptions<'_>,
         interlock_stage: Option<StandardBattleStage>,
-    ) -> Result<Option<(StandardBattleStage, Self)>, RuleError> {
+    ) -> RuleResult<Option<(StandardBattleStage, Self)>> {
         if options.is_retro
             && snow_mountain::stage_belongs(requested)
             && !snow_mountain::retro_stage(package, requested, now)
@@ -141,7 +137,7 @@ impl Entry {
         stage: &str,
         options: &BattleStartOptions<'_>,
         activities: Option<FrozenActivities>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if options.is_retro {
             ext_set(state, &["battle", PENDING_BATTLE, "isRetro"], json!(true))?;
         }
@@ -229,7 +225,7 @@ pub(super) fn ap_protection(
 }
 
 /// 基础凭证会覆盖 pendingBattle，护送任务和门票必须在它之后写入。
-pub(super) fn save_and_pay(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), RuleError> {
+pub(super) fn save_and_pay(state: &mut PlayerState, writes: &StartWrites<'_>) -> RuleResult {
     if let Some(task) = writes.escort_task {
         ext_set(state, &["battle", PENDING_BATTLE, "escortTask"], json!(task))?;
     }

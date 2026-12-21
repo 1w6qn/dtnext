@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
     activity::window::ActivityPeriod,
     medal::{MEDAL_CONTAINER, MEDAL_TABLE},
@@ -8,9 +7,8 @@ use dtnext_rules_core::{
     str_list,
     tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE},
 };
-use dtnext_state::PlayerState;
 
-use crate::{medal::reward_medal_v2, medal_progress::refresh_medals, RuleError};
+use crate::{medal::reward_medal_v2, medal_progress::refresh_medals};
 
 type ActivityLinks = BTreeMap<String, BTreeSet<String>>;
 
@@ -23,9 +21,9 @@ fn activity_links(package: &Package) -> ActivityLinks {
         return BTreeMap::new();
     };
     let mut links = BTreeMap::<String, BTreeSet<String>>::new();
-    for ty in (0..types.len()).filter_map(|i| types.table(i)).filter_map(|row| row.table("Value")) {
+    for ty in types.records().filter_map(|row| row.table("Value")) {
         let Some(groups) = ty.list("GroupData") else { continue };
-        for group in (0..groups.len()).filter_map(|i| groups.table(i)) {
+        for group in groups.records() {
             let activity_ids = str_list(&group, "LinkedActIds");
             for medal in str_list(&group, "MedalId") {
                 links.entry(medal).or_default().extend(activity_ids.iter().cloned());
@@ -60,9 +58,9 @@ fn visible_and_available(
         });
     }
     if let Some(ranges) = definition.list("ExpireTimes").filter(|ranges| ranges.len() > 0) {
-        return (0..ranges.len()).filter_map(|i| ranges.table(i)).any(|range| {
-            let start = range.i64("Start").unwrap_or(0);
-            let end = range.i64("End").unwrap_or(0);
+        return ranges.records().any(|range| {
+            let start = range.i64_or_zero("Start");
+            let end = range.i64_or_zero("End");
             (start <= 0 || start <= now) && (end <= 0 || now <= end)
                 && (start > 0 || end > 0)
         });
@@ -74,12 +72,12 @@ fn sole_safe_reward_group(package: &Package, definition: Record<'_>) -> Option<S
     let groups = definition.list("MedalRewardGroup")?;
     if groups.len() != 1 { return None; }
     let group = groups.table(0)?;
-    let id = group.str("GroupId").filter(|id| !id.is_empty())?;
+    let id = group.nonempty_str("GroupId")?;
     let items = group.list("ItemList")?;
     if items.len() == 0 { return None; }
     for i in 0..items.len() {
         let item = items.table(i)?;
-        item.str("Id").filter(|item_id| !item_id.is_empty())?;
+        item.nonempty_str("Id")?;
         item.i64("Count").filter(|&count| count > 0)?;
         package.enum_name(ITEM_TYPE_ENUM, item.i64("Type")?)?;
     }
@@ -92,7 +90,7 @@ fn run_ordinary_recruitments(
     now: i64,
     first_count: i64,
     target: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use dtnext_rules_core::tables::{GACHA_CLASS, GACHA_TABLE};
     use dtnext_state::WalletCurrency;
 
@@ -136,7 +134,7 @@ fn complete_reward_bearing_recruitment_medals(
     ids: &[String],
     links: &ActivityLinks,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     use dtnext_rules_core::medal::counter_value;
 
     const MAX_TEMPLATE_RECRUITMENTS: i64 = 1_000;
@@ -156,7 +154,7 @@ fn complete_reward_bearing_recruitment_medals(
 }
 
 // 只合并已证实的勋章条目。临时计数、待推送项和其他状态不进入模板。
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(ids) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) else { return Ok(()); };
     let links = activity_links(package);
     let mut draft = state.fork();
@@ -229,12 +227,12 @@ fn public_medal_index(package: &Package) -> PublicMedalIndex {
         .root_record(MEDAL_TABLE, "clz_Torappu_MedalData")
         .and_then(|root| root.list("MedalTypeData"))
     else { return index };
-    for entry in (0..types.len()).filter_map(|i| types.table(i)) {
-        if let Some(category) = entry.str("Key").filter(|category| !category.is_empty()) {
+    for entry in types.records() {
+        if let Some(category) = entry.nonempty_str("Key") {
             index.categories.insert(category.to_owned());
         }
         let Some(groups) = entry.table("Value").and_then(|row| row.list("GroupData")) else { continue };
-        for group in (0..groups.len()).filter_map(|i| groups.table(i)) {
+        for group in groups.records() {
             let Some(published) = group.i64("GroupGetTime").filter(|&time| time > 0) else { continue };
             for medal in str_list(&group, "MedalId") {
                 index.group_dates.entry(medal)
@@ -291,7 +289,7 @@ fn historically_collectible(
     {
         return false;
     }
-    let display = definition.i64("DisplayTime").unwrap_or(0);
+    let display = definition.i64_or_zero("DisplayTime");
     let group_date = public.group_dates.get(id).copied().unwrap_or(0);
     if display > now || group_date > now { return false; }
     if category != "activityMedal" { return true; }
@@ -301,9 +299,9 @@ fn historically_collectible(
     // 旧活动可能缺少 ActivityBasicInfo，已发布的组或已过的期限也能证明曾经公开。
     if display > 0 || group_date > 0 { return true; }
     definition.list("ExpireTimes").is_some_and(|ranges| {
-        (0..ranges.len()).filter_map(|i| ranges.table(i)).any(|range| {
-            let start = range.i64("Start").unwrap_or(0);
-            let end = range.i64("End").unwrap_or(0);
+        ranges.records().any(|range| {
+            let start = range.i64_or_zero("Start");
+            let end = range.i64_or_zero("End");
             (0 < start && start <= now) || (0 < end && end <= now)
         })
     })
@@ -311,7 +309,7 @@ fn historically_collectible(
 
 fn seed_public_collection(
     state: &mut PlayerState, package: &Package, ids: &[String], links: &ActivityLinks, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let public = public_medal_index(package);
     let mut pending: Vec<_> = ids.iter().filter_map(|id| {
         let def = package.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?;
@@ -321,13 +319,13 @@ fn seed_public_collection(
         }
         historically_collectible(package, id, def, links, &public, now)
             .then(|| (id, str_list(&def, "PreMedalIdList")))
-    }).filter(|(id, _)| state.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0).collect();
+    }).filter(|(id, _)| state.get_i64_or_zero(&["medal", "medals", id, "fts"]) <= 0).collect();
     let mut granted = 0;
     loop {
         let mut remaining = Vec::new();
         let mut added = false;
         for (id, pre) in pending {
-            if pre.iter().any(|id| state.get_i64(&["medal", "medals", id, "fts"]).unwrap_or(0) <= 0) {
+            if pre.iter().any(|id| state.get_i64_or_zero(&["medal", "medals", id, "fts"]) <= 0) {
                 remaining.push((id, pre));
                 continue;
             }

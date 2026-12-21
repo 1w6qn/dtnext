@@ -1,10 +1,10 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::ext::{ext_get, ext_set};
 
 const FAMILY: &str = "CHECKIN_VS";
 
-fn config<'a>(package: &'a Package, id: &str) -> Result<Record<'a>, RuleError> {
+fn config<'a>(package: &'a Package, id: &str) -> RuleResult<Record<'a>> {
     detail(package, "VersusCheckInData", id).or_bad_request("活动没有签到对决配置")
 }
 
@@ -18,10 +18,10 @@ pub(super) fn refresh(
     now: i64,
     id: &str,
     totals: Option<&BTreeMap<String, i64>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (start, end) = checkin_window(package, id, now)?;
     let config = config(package, id)?;
-    let days = config.i64("VersusTotalDays").unwrap_or(0);
+    let days = config.i64_or_zero("VersusTotalDays");
     let today = game_day_key(now);
     let day = today - game_day_key(start) + 1;
     let mut activity = activity_state(state, FAMILY, id)?;
@@ -75,7 +75,7 @@ pub(super) fn sign(
     id: &str,
     taste_choice: Option<i64>,
     totals: Option<&BTreeMap<String, i64>>,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, FAMILY)?;
     let choice = taste_choice
         .filter(|choice| matches!(choice, 0..=2)).or_bad_request("tasteChoice 必须为 0、1 或 2")?;

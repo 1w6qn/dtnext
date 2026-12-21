@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use super::story::THEME;
 
@@ -58,7 +58,7 @@ pub(in crate::rlv2) fn enqueue(
     state: &mut PlayerState,
     origin: &Value,
     choice: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let family = choice
         .strip_prefix("choice_").and_then(|id| id.strip_suffix("_1")).or_internal("失与得选项缺少事件族")?;
     if origin["content"]["scene"]["id"].as_str() != Some(format!("scene_{family}_enter").as_str()) {
@@ -82,7 +82,7 @@ pub(in crate::rlv2) fn resolve(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     let mut player = current["player"].take();
     let pending = player["pending"].as_array_mut().or_bad_request("当前不在失与得")?;
@@ -155,7 +155,7 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
 
 pub(in crate::rlv2) fn choice_condition(current: &Value, choice: &str) -> Option<bool> {
     let (_, step) = exchange_step(choice, "choice_")?;
-    let level = current["module"]["chaos"]["level"].as_i64().unwrap_or(0);
+    let level = current["module"]["chaos"]["level"].i64_or_zero();
     match step {
         "3" | "4" | "7" | "8" | "10" | "11" => Some(level >= 3),
         "12" => Some((5..=6).contains(&level)),

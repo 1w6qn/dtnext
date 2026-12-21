@@ -1,10 +1,5 @@
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
-use serde_json::json;
-
-use crate::{RuleError, RuleOptionExt};
-
 use super::content::{cups, entries, rows, Cup, TABLE};
 use super::{entry_open, TrapUnlock, TYPE};
 
@@ -16,7 +11,7 @@ pub(super) fn refresh(
     state: &mut PlayerState,
     package: &Package,
     cup: &Cup<'_>,
-) -> Result<Vec<TrapUnlock>, RuleError> {
+) -> RuleResult<Vec<TrapUnlock>> {
     let Some(config) = config(package, cup.trap_domain) else {
         return Ok(Vec::new());
     };
@@ -29,14 +24,14 @@ pub(super) fn refresh(
     let traps = next["traps"].as_object_mut().or_internal("阵地足球训练效果存档无效")?;
     let mut unlocked = traps
         .values()
-        .any(|row| row["count"].as_i64().unwrap_or(0) > 0);
+        .any(|row| row["count"].i64_or_zero() > 0);
     let missions = package
         .record(TABLE, "ActivityTrapMissions", cup.trap_domain)
         .and_then(|row| row.list("TrapMissions"));
     let mut unlocks = Vec::new();
 
     for (stage_id, stage) in cup.stages() {
-        let Some(id) = stage.str("UnlockBuffId").filter(|id| !id.is_empty()) else {
+        let Some(id) = stage.nonempty_str("UnlockBuffId") else {
             continue;
         };
         if !stage_cleared(state, stage_id)
@@ -106,9 +101,7 @@ pub(crate) fn valid_squad(
     squad.iter().enumerate().all(|(index, id)| {
         !squad[..index].contains(id)
             && entries(config.list("TemplateTraps")).any(|(key, _)| key == id)
-            && state
-                .get_i64(&["templateTrap", "domains", domain, "traps", id, "count"])
-                .unwrap_or(0)
+            && state.get_i64_or_zero(&["templateTrap", "domains", domain, "traps", id, "count"])
                 > 0
     })
 }

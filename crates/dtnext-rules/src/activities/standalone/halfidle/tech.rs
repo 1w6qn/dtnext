@@ -1,10 +1,7 @@
 use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{entries, strings, Content, Progress};
-use crate::{RuleError, RuleOptionExt};
 
 const UNRESTRICTED_ASSIST: &str = "node_4_5";
 const ASSIST_SLOT_NODES: [&str; 3] = ["node_4_1", "node_4_2", UNRESTRICTED_ASSIST];
@@ -21,7 +18,7 @@ impl Tech {
     }
 }
 
-pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> Result<usize, RuleError> {
+pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> RuleResult<usize> {
     let base = content
         .constants
         .i64("AssistBaseNum")
@@ -33,7 +30,7 @@ pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> Result<usize, 
     Ok((base as usize + bonus).min(4))
 }
 
-pub(super) fn sync_assists(progress: &mut Progress, content: &Content<'_>) -> Result<(), RuleError> {
+pub(super) fn sync_assists(progress: &mut Progress, content: &Content<'_>) -> RuleResult {
     let slots = assist_slots(&progress.tech, content)?;
     if progress.troop.assist.len() < slots {
         progress.troop.assist.resize(slots, Value::Null);
@@ -56,7 +53,7 @@ pub(super) fn unlock(
     progress: &mut Progress,
     content: &Content<'_>,
     node: &str,
-) -> Result<(Value, BTreeMap<String, i64>), RuleError> {
+) -> RuleResult<(Value, BTreeMap<String, i64>)> {
     let config = content.detail.dict_record("TechTreeData", node).or_bad_request("营建策略节点不存在")?;
     RuleError::reject_if(progress.tech.has(node), "营建策略节点已点亮")?;
     if strings(config.list("PrevNodeId")).any(|id| !progress.tech.has(id)) {
@@ -66,10 +63,8 @@ pub(super) fn unlock(
         .constants
         .str("TechCostItemId")
         .and_then(|id| content.item_key(id)).or_internal("次生预案缺少营建策略消耗道具")?;
-    let cost = config.i64("TokenCost").unwrap_or_default();
-    if cost < 0 {
-        return Err(RuleError::internal("次生预案营建策略消耗配置无效"));
-    }
+    let cost = config.i64_or_zero("TokenCost");
+    RuleError::internal_if(cost < 0, "次生预案营建策略消耗配置无效")?;
     let stock = progress
         .inventory
         .get(cost_key)

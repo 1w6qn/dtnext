@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use super::{
     fnv1a, pick_stage, pick_weighted, stage_pool, weighted_stage, FloorConfig, Rng, RunMapConfig,
     BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID, EMPTY_GLADE,
@@ -7,9 +6,7 @@ use super::{
     SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::{Package, Record};
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
 
 mod data;
 
@@ -128,7 +125,7 @@ pub fn generate_rogue6_floor(
     seed: u64,
     config: Option<&RunMapConfig>,
     options: Rogue6FloorOptions,
-) -> Result<Rogue6Floor, RuleError> {
+) -> RuleResult<Rogue6Floor> {
     if !(1..=6).contains(&floor) {
         return Err(RuleError::bad_request(format!("黑流树海非法层号：{floor}")));
     }
@@ -342,7 +339,7 @@ fn build_floor(
     rules: &FloorConfig,
     options: Rogue6FloorOptions,
     template: &Rogue6Construction,
-) -> Result<Rogue6Floor, RuleError> {
+) -> RuleResult<Rogue6Floor> {
     let floor = ix + 1;
     let layout = Layout::new(template);
     if !layout.adjacent.contains_key(&template.start)
@@ -395,9 +392,7 @@ fn build_floor(
         let mut rng = Rng::new(seed, "fate");
         let mut candidates = allocation.free.keys().copied().collect::<Vec<_>>();
         let mut selected = Vec::with_capacity(3);
-        if candidates.len() < 3 {
-            return Err(RuleError::internal("黑流树海第五层没有足够的命运所指位置"));
-        }
+        RuleError::internal_if(candidates.len() < 3, "黑流树海第五层没有足够的命运所指位置")?;
         for _ in 0..3 {
             let node = candidates.swap_remove(rng.below(candidates.len()));
             allocation.place(node, STORY);
@@ -528,7 +523,7 @@ fn append_sunset_island(
     (main_cols, main_rows): (usize, usize),
     duels: &[String],
     projected: &mut Map<String, Value>,
-) -> Result<(String, Vec<String>), RuleError> {
+) -> RuleResult<(String, Vec<String>)> {
     let ix = floor - 3;
     let mut rng = Rng::new(seed, "sunset-island");
     let templates = data::SUNSET[ix];
@@ -612,7 +607,7 @@ fn boss_stage(
     floor: usize,
     seed: u64,
     options: Rogue6FloorOptions,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     // ro6_b_* 的编号不是层号；熄日的 _b 变体由生命蓝图指定。
     let stages = stage_pool(detail, "ro6_b_");
     let base = match floor {

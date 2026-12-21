@@ -1,9 +1,5 @@
 use std::collections::BTreeMap;
-
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 /// 官服实测副手报告日内冻结。cur 只累计，跨过 04:00 后以结束日界为键写入 days。
 const ASSIST_REPORT_CUR: [&str; 3] = ["building", "assistReport", "cur"];
@@ -20,7 +16,7 @@ fn assist_report_advance(
     state: &mut PlayerState,
     now: i64,
     previous_roster: Option<&[(i64, f64)]>,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let boundary = crate::reset::latest_game_day_start(now);
     let start = crate::ext::ext_get_i64(state, &["building", "assistReport", "cur", "dayStart"]);
     if let Some(start) = start.filter(|start| *start < boundary) {
@@ -79,15 +75,15 @@ pub(crate) fn assist_report_add_manufacture(
     item_id: &str,
     count: i64,
     seconds: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if count <= 0 {
         return Ok(());
     }
     assist_report_advance(state, now, None)?;
     let path = ["building", "assistReport", "cur", "manufacture", item_id];
     let previous = crate::ext_get(state, &path).unwrap_or_default();
-    let count_total = count + previous["count"].as_i64().unwrap_or(0);
-    let time_total = seconds.max(0) + previous["time"].as_i64().unwrap_or(0);
+    let count_total = count + previous["count"].i64_or_zero();
+    let time_total = seconds.max(0) + previous["time"].i64_or_zero();
     let value = json!({ "count": count_total, "time": time_total });
     crate::ext_set(state, &path, value)?;
     Ok(())
@@ -97,7 +93,7 @@ pub(crate) fn assist_report_add_trading(
     state: &mut PlayerState,
     now: i64,
     totals: BTreeMap<&str, (i64, i64)>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if totals.is_empty() {
         return Ok(());
     }
@@ -105,8 +101,8 @@ pub(crate) fn assist_report_add_trading(
     for (item_id, (count, orders)) in totals {
         let path = ["building", "assistReport", "cur", "trading", item_id];
         let previous = crate::ext_get(state, &path).unwrap_or_default();
-        let count_total = count.saturating_add(previous["count"].as_i64().unwrap_or(0));
-        let order_total = orders.saturating_add(previous["order"].as_i64().unwrap_or(0));
+        let count_total = count.saturating_add(previous["count"].i64_or_zero());
+        let order_total = orders.saturating_add(previous["order"].i64_or_zero());
         let value = json!({ "count": count_total, "order": order_total });
         crate::ext_set(state, &path, value)?;
     }
@@ -140,7 +136,7 @@ pub fn assist_report_record_favor(
     now: i64,
     before: &[(i64, f64)],
     after: &[(i64, f64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     assist_report_advance(state, now, None)?;
     assist_report_write_favor(state, before, after)
 }
@@ -150,7 +146,7 @@ pub fn assist_report_record_assist_change(
     state: &mut PlayerState,
     now: i64,
     before: &[(i64, f64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     assist_report_advance(state, now, Some(before))?;
     let after = assist_report_favor_for(state, before.iter().map(|&(id, _)| id));
     assist_report_write_favor(state, before, &after)
@@ -160,7 +156,7 @@ fn assist_report_write_favor(
     state: &mut PlayerState,
     before: &[(i64, f64)],
     after: &[(i64, f64)],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
         let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
@@ -235,11 +231,7 @@ fn assist_report_closed_favor(
     }
 }
 
-pub fn assist_report_read(
-    state: &mut PlayerState,
-    now: i64,
-    max_favor: i64,
-) -> Result<Vec<Value>, RuleError> {
+pub fn assist_report_read(state: &mut PlayerState, now: i64, max_favor: i64) -> RuleResult<Vec<Value>> {
     let boundary = assist_report_advance(state, now, None)?;
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in 0..ASSIST_REPORT_DAY_SPAN {

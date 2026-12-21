@@ -1,15 +1,10 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use dtnext_rules_core::tables::{RETRO_STAGE_LIST, RETRO_TABLE};
-use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
-use serde_json::Value;
-
+use dtnext_state::{DungeonStageEntry, DungeonStageField};
 use dtnext_rules_core::stage::COMPLETE_STATE;
-use crate::{RuleError, RuleOptionExt};
 
-pub(super) fn seed_stage_access(
-    state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn seed_stage_access(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let main_stages = package.keys(STAGE_TABLE, STAGES_CONTAINER).or_internal("测试账号缺少关卡表索引")?;
     let mut latest_main = None;
     for (table, container, ids) in [
@@ -32,7 +27,7 @@ pub(super) fn seed_stage_access(
             {
                 continue;
             }
-            let progress = stage.i64("SlProgress").unwrap_or(0);
+            let progress = stage.i64_or_zero("SlProgress");
             if table == STAGE_TABLE && progress > 0 {
                 let candidate = (progress, id.clone());
                 if latest_main

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::dyn_act::require_dyn_act_config;
 use dtnext_rules_core::stage::{StandardBattleStage, STAGE_TABLE};
@@ -9,13 +8,9 @@ use dtnext_rules_core::mission::{
     activity_missions_for_group, write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
     MissionDef,
 };
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::Value;
-
 use crate::grant::grant_activity_rewards;
 use crate::mission::{ActivityClaim, MissionOutcome};
-use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub const ID: &str = "act1mainlinebp";
 const KIND: &str = "MAINLINE_BP";
@@ -110,7 +105,7 @@ struct HonorReward {
 }
 
 impl Content {
-    fn load(package: &Package) -> Result<Self, RuleError> {
+    fn load(package: &Package) -> RuleResult<Self> {
         serde_json::from_value(require_dyn_act_config(package, ID)?)
             .map_err(|error| RuleError::internal(format!("战备支援内容配置无效：{error}")))
     }
@@ -121,7 +116,7 @@ impl Content {
             .find(|period| (period.start_time..=period.end_time).contains(&now))
     }
 
-    fn missions(&self, package: &Package, period: &Period) -> Result<Vec<MissionDef>, RuleError> {
+    fn missions(&self, package: &Package, period: &Period) -> RuleResult<Vec<MissionDef>> {
         let mut groups: Vec<_> = self.mission_group_map.values().collect();
         groups.sort_by_key(|group| group.sort_id);
         let mut definitions: BTreeMap<_, _> = activity_missions_for_group(package, ID)
@@ -191,7 +186,7 @@ fn mission_path(id: &str) -> [&str; 5] {
     ["mission", "missions", "ACTIVITY", id, "state"]
 }
 
-fn refresh_missions(state: &mut PlayerState, missions: &[MissionDef]) -> Result<(), RuleError> {
+fn refresh_missions(state: &mut PlayerState, missions: &[MissionDef]) -> RuleResult {
     for mission in missions {
         if state.get_i64(&mission_path(&mission.id)) == Some(MISSION_STATE_CLAIMED) {
             continue;
@@ -225,17 +220,13 @@ fn reward_state(state: &mut PlayerState, id: &str) -> Option<i64> {
     state.get_i64(&["activity", KIND, ID, "rewardState", id])
 }
 
-fn set_reward_state(state: &mut PlayerState, id: &str, value: i64) -> Result<(), RuleError> {
+fn set_reward_state(state: &mut PlayerState, id: &str, value: i64) -> RuleResult {
     state.set_i64(&["activity", KIND, ID, "rewardState", id], value)?;
     Ok(())
 }
 
-fn refresh_milestones(
-    state: &mut PlayerState,
-    content: &Content,
-    period: &Period,
-) -> Result<(), RuleError> {
-    let points = state.get_i64(&path("milestonePoints")).unwrap_or(0);
+fn refresh_milestones(state: &mut PlayerState, content: &Content, period: &Period) -> RuleResult {
+    let points = state.get_i64_or_zero(&path("milestonePoints"));
     let buff = if period.can_get_buff {
         point_buff(state, content)
     } else {
@@ -270,15 +261,15 @@ fn refresh_milestones(
     Ok(())
 }
 
-fn add_points(state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
+fn add_points(state: &mut PlayerState, count: i64) -> RuleResult {
     for key in ["milestonePoints", "unconfirmedInfPoints"] {
-        let total = state.get_i64(&path(key)).unwrap_or(0);
+        let total = state.get_i64_or_zero(&path(key));
         state.set_i64(&path(key), total.saturating_add(count))?;
     }
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !active(package, now) {
         if ended(package, now) {
             if let Some(activity) = state.get(ACTIVITY_PATH) {
@@ -297,7 +288,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     refresh_milestones(state, &content, period)
 }
 
-fn restore_activity(state: &mut PlayerState) -> Result<(), RuleError> {
+fn restore_activity(state: &mut PlayerState) -> RuleResult {
     if state.get(ACTIVITY_PATH).is_none() {
         if let Some(activity) = state.get(ARCHIVE_PATH) {
             state.set_value(ACTIVITY_PATH, activity)?;
@@ -312,7 +303,7 @@ pub(crate) fn on_story_clear(
     package: &Package,
     now: i64,
     stage: &StandardBattleStage,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if stage.zone_id.starts_with("main_") {
         refresh(state, package, now)?;
     }
@@ -357,7 +348,7 @@ pub(crate) fn settle_battle(
     stage: &StandardBattleStage,
     ap: i64,
     three_stars: bool,
-) -> Result<BattleBonus, RuleError> {
+) -> RuleResult<BattleBonus> {
     if !(stage.zone_id.starts_with("main_") || stage.zone_id.starts_with("weekly_"))
         || !active(package, started_at)
     {
@@ -413,7 +404,7 @@ pub(crate) fn claim_missions(
     package: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     RuleError::reject_if(!active(package, now), "战备支援已关闭")?;
     let content = Content::load(package)?;
     let period = content.period(now).or_bad_request("战备支援未开放")?;
@@ -469,7 +460,7 @@ fn grant(
     now: i64,
     content: &Content,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     if rewards
         .iter()
         .any(|row| row.id.is_empty() || row.count <= 0 || row.item_type == "NONE")
@@ -503,7 +494,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     claim: Claim<'_>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     RuleError::reject_if(activity_id != ID || !active(package, now), "战备支援未开放")?;
     let content = Content::load(package)?;
     let period = content.period(now).or_bad_request("战备支援未开放")?;
@@ -543,7 +534,7 @@ fn collect_honor_rewards(
     cycle: &[HonorReward],
     count: i64,
     rewards: &mut Vec<RewardBundle>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if count == 0 {
         return Ok(());
     }
@@ -556,11 +547,9 @@ fn collect_honor_rewards(
         return Err(RuleError::internal("战备支援荣耀奖励周期无效"));
     }
     let cycle_len = cycle.len() as i64;
-    let start = state
-        .get_i64(&path("nextRewardIndex"))
-        .unwrap_or(0)
+    let start = state.get_i64_or_zero(&path("nextRewardIndex"))
         .rem_euclid(cycle_len);
-    let points = state.get_i64(&path("unconfirmedInfPoints")).unwrap_or(0);
+    let points = state.get_i64_or_zero(&path("unconfirmedInfPoints"));
     let full_cycles = count.div_euclid(cycle_len);
     let tail = count.rem_euclid(cycle_len);
     let mut cost = 0i64;

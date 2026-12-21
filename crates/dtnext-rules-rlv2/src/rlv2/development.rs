@@ -1,9 +1,6 @@
-use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use super::{buff_unlocked, current_theme, RLV2_TABLE};
-use crate::{RuleError, RuleOptionExt};
 
 const THEME: &str = "rogue_6";
 
@@ -56,7 +53,7 @@ pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Ve
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
-    let Some(enroll) = node.str("EnrollId").filter(|id| !id.is_empty()) else {
+    let Some(enroll) = node.nonempty_str("EnrollId") else {
         return true;
     };
     pkg.record(RLV2_TABLE, "Details", theme)
@@ -283,7 +280,7 @@ fn load_jiyuan_settlement(pkg: &Package) -> Result<Option<JiyuanSettlement>, Str
 
 pub(crate) fn jiyuan_settlement_percent(
     pkg: &Package, unlocked: Option<&Value>, grade: i64,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let rules = pkg.cached_projection(|| load_jiyuan_settlement(pkg));
     let policy = rules.as_ref().as_ref().map_err(|error| {
         RuleError::internal(format!("界园常规结算配置无效，已保留对局：{error}"))
@@ -408,7 +405,7 @@ pub(super) fn seed_template_growth(
     pkg: &Package,
     theme: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(list) = theme_developments(pkg, theme) else { return Ok(()); };
     let path = ["rlv2", "outer", theme, "buff"];
     let Some(before) = state.get(&path).filter(Value::is_object) else { return Ok(()); };
@@ -425,7 +422,7 @@ pub(super) fn seed_template_growth(
         for &(id, cost) in &ids {
             let buff = draft.get(&path).unwrap_or_default();
             if buff_unlocked(buff.get("unlocked"), id) { continue; }
-            let owned = buff["pointOwned"].as_i64().unwrap_or(0);
+            let owned = buff["pointOwned"].i64_or_zero();
             let mut attempt = draft.fork();
             // Top up only the cost of this node. A gated node never consumes
             // or leaves a balance; already-owned points are not discarded.
@@ -451,13 +448,11 @@ pub fn unlock_buff(
     theme: &str,
     buff_id: &str,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz_mechanics::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
-    let Some(list) = theme_developments(pkg, theme) else {
-        return Err(RuleError::internal("集成战略局外成长内容缺失"));
-    };
+    let list = theme_developments(pkg, theme).or_internal("集成战略局外成长内容缺失")?;
     let Some((id, node)) = nodes(list).find(|(id, _)| *id == buff_id) else {
         return Ok(false);
     };
@@ -473,7 +468,7 @@ pub fn unlock_buff(
         .filter(|unlocked| unlocked.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let owned = buff.get("pointOwned").and_then(Value::as_i64).unwrap_or(0);
+    let owned = buff.field_i64("pointOwned").unwrap_or(0);
     if buff_unlocked(Some(&unlocked), id) || owned < cost {
         return Ok(false);
     }
@@ -486,9 +481,7 @@ pub fn unlock_buff(
     if !front_reached(&node, &unlocked, true, require_all) {
         return Ok(false);
     }
-    let total_cost = buff
-        .get("pointCost")
-        .and_then(Value::as_i64)
+    let total_cost = buff.field_i64("pointCost")
         .unwrap_or(0).checked_add(cost).or_internal("集成战略成长点累计消耗超出范围")?;
     unlocked[id] = json!(1);
     unlock_difficulty_links(list, &mut unlocked);
@@ -528,9 +521,7 @@ pub fn unlock_buff(
         if band_gate(band)
             .or_else(|| variant_gate(band))
             .is_some_and(|gate| buff_unlocked(Some(&unlocked), gate))
-            && state
-                .get_i64(&["rlv2", "outer", THEME, "collect", "band", band, "state"])
-                .unwrap_or(0)
+            && state.get_i64_or_zero(&["rlv2", "outer", THEME, "collect", "band", band, "state"])
                 == 0
         {
             state.set_value(

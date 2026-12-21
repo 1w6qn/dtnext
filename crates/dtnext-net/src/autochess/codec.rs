@@ -132,38 +132,6 @@ impl<'a> Reader<'a> {
         Ok(*bytes)
     }
 
-    pub fn read_u8(&mut self) -> io::Result<u8> {
-        Ok(self.read_array::<1>()?[0])
-    }
-
-    pub fn read_i8(&mut self) -> io::Result<i8> {
-        Ok(i8::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_u16(&mut self) -> io::Result<u16> {
-        Ok(u16::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_i16(&mut self) -> io::Result<i16> {
-        Ok(i16::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_u32(&mut self) -> io::Result<u32> {
-        Ok(u32::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_i32(&mut self) -> io::Result<i32> {
-        Ok(i32::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_u64(&mut self) -> io::Result<u64> {
-        Ok(u64::from_be_bytes(self.read_array()?))
-    }
-
-    pub fn read_i64(&mut self) -> io::Result<i64> {
-        Ok(i64::from_be_bytes(self.read_array()?))
-    }
-
     pub fn read_bool(&mut self) -> io::Result<bool> {
         Ok(self.read_u8()? != 0)
     }
@@ -208,39 +176,6 @@ impl Writer {
     pub fn write_bytes(&mut self, bytes: &[u8]) -> &mut Self {
         self.bytes.extend_from_slice(bytes);
         self
-    }
-
-    pub fn write_u8(&mut self, value: u8) -> &mut Self {
-        self.bytes.push(value);
-        self
-    }
-
-    pub fn write_i8(&mut self, value: i8) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_u16(&mut self, value: u16) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_i16(&mut self, value: i16) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_u32(&mut self, value: u32) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_i32(&mut self, value: i32) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_u64(&mut self, value: u64) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
-    }
-
-    pub fn write_i64(&mut self, value: i64) -> &mut Self {
-        self.write_bytes(&value.to_be_bytes())
     }
 
     pub fn write_bool(&mut self, value: bool) -> &mut Self {
@@ -292,6 +227,197 @@ impl Writer {
         Ok(self)
     }
 }
+
+pub(crate) trait ReadField<'a>: Sized {
+    fn read(reader: &mut Reader<'a>, legacy: bool) -> io::Result<Self>;
+}
+
+pub(crate) trait WriteField {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()>;
+
+    fn encode_fields(&self, legacy: bool) -> io::Result<Vec<u8>> {
+        let mut writer = Writer::new();
+        self.put(&mut writer, legacy)?;
+        Ok(writer.into_inner())
+    }
+}
+
+macro_rules! integers {
+    ($($ty:ty => $read:ident, $write:ident;)+) => {
+        impl Reader<'_> {
+            $(pub fn $read(&mut self) -> io::Result<$ty> {
+                Ok(<$ty>::from_be_bytes(self.read_array()?))
+            })+
+        }
+
+        impl Writer {
+            $(pub fn $write(&mut self, value: $ty) -> &mut Self {
+                self.write_bytes(&value.to_be_bytes())
+            })+
+        }
+
+        $(
+            impl<'a> ReadField<'a> for $ty {
+                fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
+                    reader.$read()
+                }
+            }
+
+            impl WriteField for $ty {
+                fn put(&self, writer: &mut Writer, _: bool) -> io::Result<()> {
+                    writer.$write(*self);
+                    Ok(())
+                }
+            }
+        )+
+    };
+}
+
+integers! {
+    u8 => read_u8, write_u8;
+    i8 => read_i8, write_i8;
+    u16 => read_u16, write_u16;
+    i16 => read_i16, write_i16;
+    u32 => read_u32, write_u32;
+    i32 => read_i32, write_i32;
+    u64 => read_u64, write_u64;
+    i64 => read_i64, write_i64;
+}
+
+impl<'a> ReadField<'a> for bool {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
+        reader.read_bool()
+    }
+}
+
+impl<'a> ReadField<'a> for &'a str {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
+        reader.read_string2()
+    }
+}
+
+impl<'a> ReadField<'a> for String {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
+        reader.read_string2().map(str::to_owned)
+    }
+}
+
+impl<'a, T: ReadField<'a>> ReadField<'a> for Vec<T> {
+    fn read(reader: &mut Reader<'a>, legacy: bool) -> io::Result<Self> {
+        reader.read_list2(|reader| T::read(reader, legacy))
+    }
+}
+
+impl WriteField for bool {
+    fn put(&self, writer: &mut Writer, _: bool) -> io::Result<()> {
+        writer.write_bool(*self);
+        Ok(())
+    }
+}
+
+impl WriteField for str {
+    fn put(&self, writer: &mut Writer, _: bool) -> io::Result<()> {
+        writer.write_string2(self).map(|_| ())
+    }
+}
+
+impl WriteField for String {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()> {
+        self.as_str().put(writer, legacy)
+    }
+}
+
+impl<T: WriteField + ?Sized> WriteField for &T {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()> {
+        (*self).put(writer, legacy)
+    }
+}
+
+impl<T: WriteField> WriteField for [T] {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()> {
+        writer.write_list2(self, |out, value| value.put(out, legacy))?;
+        Ok(())
+    }
+}
+
+impl<T: WriteField> WriteField for Vec<T> {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()> {
+        self.as_slice().put(writer, legacy)
+    }
+}
+
+impl<T: WriteField> WriteField for Option<T> {
+    fn put(&self, writer: &mut Writer, legacy: bool) -> io::Result<()> {
+        writer.write_nullable(self.as_ref(), |out, value| value.put(out, legacy))?;
+        Ok(())
+    }
+}
+
+// 字段按声明顺序写入。字符串、列表、可空值均沿用原生协议的 u16 前缀。
+macro_rules! wire_records {
+    ($($(#[$meta:meta])* struct $name:ident $(<$lt:lifetime>)? {
+        $($(#[$flag:ident])* $field:ident: $ty:ty,)+
+    })+) => {$(
+        $(#[$meta])*
+        pub struct $name $(<$lt>)? {
+            $(pub $field: $ty,)+
+        }
+
+        impl $(<$lt>)? WriteField for $name $(<$lt>)? {
+            fn put(&self, out: &mut Writer, legacy: bool) -> io::Result<()> {
+                $(wire_records!(@field out, legacy, self.$field $(, $flag)*);)+
+                Ok(())
+            }
+        }
+    )+};
+    (@field $out:ident, $legacy:ident, $value:expr, current $(, $flag:ident)*) => {
+        if !$legacy {
+            wire_records!(@field $out, $legacy, $value $(, $flag)*);
+        }
+    };
+    (@field $out:ident, $legacy:ident, $value:expr, seat) => {
+        $out.write_u8(wire_player_index($value, $legacy));
+    };
+    (@field $out:ident, $legacy:ident, $value:expr, signed_seat) => {
+        $out.write_i8(wire_signed_player_index($value, $legacy));
+    };
+    (@field $out:ident, $legacy:ident, $value:expr, byte) => {
+        $out.write_u8($value as u8);
+    };
+    (@field $out:ident, $legacy:ident, $value:expr) => {
+        $value.put($out, $legacy)?;
+    };
+}
+pub(crate) use wire_records;
+
+// 未知消息交给各频道处理，已知消息必须恰好读完整个正文。
+macro_rules! wire_requests {
+    ($(#[$meta:meta])* enum $name:ident $(<$lt:lifetime>)? {
+        $($id:pat => $variant:ident $({ $($field:ident: $ty:ty),+ $(,)? })?,)+
+        $(; $fallback:ident)?
+    }) => {
+        $(#[$meta])*
+        pub enum $name $(<$lt>)? {
+            $($variant $({ $($field: $ty),+ })?,)+
+            $($fallback,)?
+        }
+
+        impl $(<$lt>)? $name $(<$lt>)? {
+            fn parse(id: u32, body: & $( $lt )? [u8], legacy: bool) -> io::Result<Option<Self>> {
+                let mut reader = Reader::new(body);
+                let request = match id {
+                    $($id => Self::$variant $({
+                        $($field: $crate::autochess::codec::ReadField::read(&mut reader, legacy)?),+
+                    })?,)+
+                    _ => return Ok(None),
+                };
+                reader.finish()?;
+                Ok(Some(request))
+            }
+        }
+    };
+}
+pub(crate) use wire_requests;
 
 pub fn encode_chat(uid: &str, emoji_group: &str, emoji_id: &str) -> io::Result<Vec<u8>> {
     let mut writer = Writer::new();
@@ -379,17 +505,41 @@ impl SceneInfo<'_> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoundEnemyInfo<'a> {
-    pub enemy_type: u8,
-    pub enemy_key: &'a str,
-    pub action_index: u8,
-    pub count: u8,
-    pub round: u8,
+wire_records! {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct RoundEnemyInfo<'a> {
+        enemy_type: u8,
+        enemy_key: &'a str,
+        action_index: u8,
+        count: u8,
+        round: u8,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct ChessPosition {
+        instance_id: i32,
+        position: i32,
+        direction: u8,
+        chess_type: u8,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct CharacterBattleStatus {
+        instance_id: i32,
+        hp_ratio: u8,
+        sp_ratio: u8,
+        #[current] respawn_ratio: u8,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct BattleStepAction {
+        #[byte] operation: BattleStepOperation,
+        params: Vec<i32>,
+    }
 }
 
-impl<'a> RoundEnemyInfo<'a> {
-    fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
+impl<'a> ReadField<'a> for RoundEnemyInfo<'a> {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
         Ok(Self {
             enemy_type: reader.read_u8()?,
             enemy_key: reader.read_string2()?,
@@ -400,16 +550,8 @@ impl<'a> RoundEnemyInfo<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChessPosition {
-    pub instance_id: i32,
-    pub position: i32,
-    pub direction: u8,
-    pub chess_type: u8,
-}
-
-impl ChessPosition {
-    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+impl<'a> ReadField<'a> for ChessPosition {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
         Ok(Self {
             instance_id: reader.read_i32()?,
             position: reader.read_i32()?,
@@ -426,8 +568,8 @@ pub struct BattleKill {
     pub damage_source: u8,
 }
 
-impl BattleKill {
-    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+impl<'a> ReadField<'a> for BattleKill {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
         Ok(Self {
             enemy_instance_id: reader.read_i32()?,
             attacker_instance_id: reader.read_i32()?,
@@ -436,16 +578,8 @@ impl BattleKill {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CharacterBattleStatus {
-    pub instance_id: i32,
-    pub hp_ratio: u8,
-    pub sp_ratio: u8,
-    pub respawn_ratio: u8,
-}
-
-impl CharacterBattleStatus {
-    fn read(reader: &mut Reader<'_>, legacy_season: bool) -> io::Result<Self> {
+impl<'a> ReadField<'a> for CharacterBattleStatus {
+    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             instance_id: reader.read_i32()?,
             hp_ratio: reader.read_u8()?,
@@ -496,14 +630,8 @@ impl TryFrom<u8> for BattleStepOperation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BattleStepAction {
-    pub operation: BattleStepOperation,
-    pub params: Vec<i32>,
-}
-
-impl BattleStepAction {
-    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+impl<'a> ReadField<'a> for BattleStepAction {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
         Ok(Self {
             operation: BattleStepOperation::try_from(reader.read_u8()?)?,
             params: reader.read_list2(Reader::read_i32)?,
@@ -519,8 +647,8 @@ pub struct BattleBondChange {
     pub total_count: i16,
 }
 
-impl BattleBondChange {
-    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+impl<'a> ReadField<'a> for BattleBondChange {
+    fn read(reader: &mut Reader<'a>, _: bool) -> io::Result<Self> {
         Ok(Self {
             temporary: reader.read_bool()?,
             bond_identifier: reader.read_u8()?,
@@ -539,7 +667,7 @@ pub struct HelpBattleEnemy<'a> {
     pub special: bool,
 }
 
-impl<'a> HelpBattleEnemy<'a> {
+impl<'a> ReadField<'a> for HelpBattleEnemy<'a> {
     fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             owner_index: reader.read_u8()?,
@@ -559,7 +687,7 @@ pub struct HelpBattleKill<'a> {
     pub damage_source: u8,
 }
 
-impl<'a> HelpBattleKill<'a> {
+impl<'a> ReadField<'a> for HelpBattleKill<'a> {
     fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             killer_index: reader.read_u8()?,
@@ -570,91 +698,72 @@ impl<'a> HelpBattleKill<'a> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BattleRequest<'a> {
-    LoadingReady {
-        round_enemies: Vec<RoundEnemyInfo<'a>>,
-    },
-    PreparationReady {
-        ready_type: u8,
-    },
-    SelfBattleFinish {
-        round: u8,
-        from_rejoin: bool,
-        escaped_instance_ids: Vec<i32>,
-        escaped_token_instance_ids: Vec<i32>,
-        killed: Vec<BattleKill>,
-        characters: Vec<CharacterBattleStatus>,
-    },
-    HelpBattleFinish {
-        round: u8,
-        from_rejoin: bool,
-        escaped: Vec<HelpBattleEnemy<'a>>,
-        killed: Vec<HelpBattleKill<'a>>,
-    },
-    ShopRefresh,
-    ShopBuy {
-        request_id: i32,
-        slot_id: u8,
-        is_special: bool,
-    },
-    ShopFrozen {
-        is_frozen: bool,
-    },
-    ShopUpgrade,
-    UseEquip {
-        char_chess_instance_id: i32,
-        equip_chess_instance_id: i32,
-        is_change_equip: bool,
-        unload_instance_id: i32,
-    },
-    DestroyChess {
-        instance_id: i32,
-        chess_type: u8,
-    },
-    ChangePosition {
-        deploy_count: u8,
-        positions: Vec<ChessPosition>,
-    },
-    SpecialPreparationPick {
-        slot_id: u8,
-    },
-    SelfChoicePick {
-        slot_id: u8,
-    },
-    AddBondLayers {
-        source_instance_id: i32,
-        request_sequence: i16,
-        changes: Vec<BattleBondChange>,
-    },
-    BossActions {
-        sequence: i32,
-        player_index: u8,
-        actions: Vec<BattleStepAction>,
-    },
-    BossHistory {
-        sequence: i32,
-    },
-    UseMagic {
-        instance_id: i32,
-        deploy_count: u8,
-        positions: Vec<ChessPosition>,
-    },
-    UsePlayerSkill {
-        target_type: u8,
-        params: Vec<i32>,
-    },
-    Observe {
-        player_index: u8,
-    },
-    CancelObserve,
-    Chat {
-        emoji_group: &'a str,
-        emoji_id: &'a str,
-    },
-    Pause,
-    Resume,
-    Quit,
+wire_requests! {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum BattleRequest<'a> {
+        message_id::BATTLE_LOADING_READY_UP => LoadingReady { round_enemies: Vec<RoundEnemyInfo<'a>> },
+        message_id::BATTLE_PREPARATION_READY_UP => PreparationReady { ready_type: u8 },
+        message_id::BATTLE_SELF_FINISH_UP => SelfBattleFinish {
+            round: u8,
+            from_rejoin: bool,
+            escaped_instance_ids: Vec<i32>,
+            escaped_token_instance_ids: Vec<i32>,
+            killed: Vec<BattleKill>,
+            characters: Vec<CharacterBattleStatus>,
+        },
+        message_id::BATTLE_HELP_FINISH_UP => HelpBattleFinish {
+            round: u8,
+            from_rejoin: bool,
+            escaped: Vec<HelpBattleEnemy<'a>>,
+            killed: Vec<HelpBattleKill<'a>>,
+        },
+        message_id::BATTLE_SHOP_REFRESH_UP => ShopRefresh,
+        // OnWrite 0x2937c20 narrows slotId to a byte despite its int field.
+        message_id::BATTLE_SHOP_BUY_UP => ShopBuy {
+            request_id: i32,
+            slot_id: u8,
+            is_special: bool,
+        },
+        message_id::BATTLE_SHOP_FROZEN_UP => ShopFrozen { is_frozen: bool },
+        message_id::BATTLE_SHOP_UPGRADE_UP => ShopUpgrade,
+        message_id::BATTLE_USE_EQUIP_UP => UseEquip {
+            char_chess_instance_id: i32,
+            equip_chess_instance_id: i32,
+            is_change_equip: bool,
+            unload_instance_id: i32,
+        },
+        message_id::BATTLE_DESTROY_CHESS_UP => DestroyChess { instance_id: i32, chess_type: u8 },
+        // OnWrite 0x2935df0 also narrows deployCount to one byte.
+        message_id::BATTLE_CHANGE_POSITION_UP => ChangePosition {
+            deploy_count: u8,
+            positions: Vec<ChessPosition>,
+        },
+        message_id::BATTLE_SPECIAL_PREPARATION_PICK_UP => SpecialPreparationPick { slot_id: u8 },
+        message_id::BATTLE_SELF_CHOICE_PICK_UP => SelfChoicePick { slot_id: u8 },
+        message_id::BATTLE_ADD_BOND_LAYERS_UP => AddBondLayers {
+            source_instance_id: i32,
+            request_sequence: i16,
+            changes: Vec<BattleBondChange>,
+        },
+        message_id::BATTLE_BOSS_ACTION_UP => BossActions {
+            sequence: i32,
+            player_index: u8,
+            actions: Vec<BattleStepAction>,
+        },
+        message_id::BATTLE_BOSS_HISTORY_UP => BossHistory { sequence: i32 },
+        message_id::BATTLE_USE_MAGIC_UP => UseMagic {
+            instance_id: i32,
+            deploy_count: u8,
+            positions: Vec<ChessPosition>,
+        },
+        message_id::BATTLE_USE_PLAYER_SKILL_UP => UsePlayerSkill { target_type: u8, params: Vec<i32> },
+        message_id::BATTLE_OBSERVE_UP => Observe { player_index: u8 },
+        message_id::BATTLE_CANCEL_OBSERVE_UP => CancelObserve,
+        message_id::BATTLE_CHAT_UP => Chat { emoji_group: &'a str, emoji_id: &'a str },
+        message_id::BATTLE_PAUSE_UP => Pause,
+        message_id::BATTLE_RESUME_UP => Resume,
+        message_id::BATTLE_QUIT_UP => Quit,
+    }
 }
 
 impl<'a> BattleRequest<'a> {
@@ -664,99 +773,7 @@ impl<'a> BattleRequest<'a> {
         body: &'a [u8],
         legacy_season: bool,
     ) -> io::Result<Option<Self>> {
-        let mut reader = Reader::new(body);
-        let request = match message_id {
-            message_id::BATTLE_LOADING_READY_UP => Self::LoadingReady {
-                round_enemies: reader.read_list2(RoundEnemyInfo::read)?,
-            },
-            message_id::BATTLE_PREPARATION_READY_UP => Self::PreparationReady {
-                ready_type: reader.read_u8()?,
-            },
-            message_id::BATTLE_SELF_FINISH_UP => Self::SelfBattleFinish {
-                round: reader.read_u8()?,
-                from_rejoin: reader.read_bool()?,
-                escaped_instance_ids: reader.read_list2(Reader::read_i32)?,
-                escaped_token_instance_ids: reader.read_list2(Reader::read_i32)?,
-                killed: reader.read_list2(BattleKill::read)?,
-                characters: reader
-                    .read_list2(|reader| CharacterBattleStatus::read(reader, legacy_season))?,
-            },
-            message_id::BATTLE_HELP_FINISH_UP => Self::HelpBattleFinish {
-                round: reader.read_u8()?,
-                from_rejoin: reader.read_bool()?,
-                escaped: reader
-                    .read_list2(|reader| HelpBattleEnemy::read(reader, legacy_season))?,
-                killed: reader.read_list2(|reader| HelpBattleKill::read(reader, legacy_season))?,
-            },
-            message_id::BATTLE_SHOP_REFRESH_UP => Self::ShopRefresh,
-            // OnWrite 0x2937c20 narrows slotId to a byte despite its int field.
-            message_id::BATTLE_SHOP_BUY_UP => Self::ShopBuy {
-                request_id: reader.read_i32()?,
-                slot_id: reader.read_u8()?,
-                is_special: reader.read_bool()?,
-            },
-            message_id::BATTLE_SHOP_FROZEN_UP => Self::ShopFrozen {
-                is_frozen: reader.read_bool()?,
-            },
-            message_id::BATTLE_SHOP_UPGRADE_UP => Self::ShopUpgrade,
-            message_id::BATTLE_USE_EQUIP_UP => Self::UseEquip {
-                char_chess_instance_id: reader.read_i32()?,
-                equip_chess_instance_id: reader.read_i32()?,
-                is_change_equip: reader.read_bool()?,
-                unload_instance_id: reader.read_i32()?,
-            },
-            message_id::BATTLE_DESTROY_CHESS_UP => Self::DestroyChess {
-                instance_id: reader.read_i32()?,
-                chess_type: reader.read_u8()?,
-            },
-            // OnWrite 0x2935df0 also narrows deployCount to one byte.
-            message_id::BATTLE_CHANGE_POSITION_UP => Self::ChangePosition {
-                deploy_count: reader.read_u8()?,
-                positions: reader.read_list2(ChessPosition::read)?,
-            },
-            message_id::BATTLE_SPECIAL_PREPARATION_PICK_UP => Self::SpecialPreparationPick {
-                slot_id: reader.read_u8()?,
-            },
-            message_id::BATTLE_SELF_CHOICE_PICK_UP => Self::SelfChoicePick {
-                slot_id: reader.read_u8()?,
-            },
-            message_id::BATTLE_ADD_BOND_LAYERS_UP => Self::AddBondLayers {
-                source_instance_id: reader.read_i32()?,
-                request_sequence: reader.read_i16()?,
-                changes: reader.read_list2(BattleBondChange::read)?,
-            },
-            message_id::BATTLE_BOSS_ACTION_UP => Self::BossActions {
-                sequence: reader.read_i32()?,
-                player_index: reader.read_u8()?,
-                actions: reader.read_list2(BattleStepAction::read)?,
-            },
-            message_id::BATTLE_BOSS_HISTORY_UP => Self::BossHistory {
-                sequence: reader.read_i32()?,
-            },
-            message_id::BATTLE_USE_MAGIC_UP => Self::UseMagic {
-                instance_id: reader.read_i32()?,
-                deploy_count: reader.read_u8()?,
-                positions: reader.read_list2(ChessPosition::read)?,
-            },
-            message_id::BATTLE_USE_PLAYER_SKILL_UP => Self::UsePlayerSkill {
-                target_type: reader.read_u8()?,
-                params: reader.read_list2(Reader::read_i32)?,
-            },
-            message_id::BATTLE_OBSERVE_UP => Self::Observe {
-                player_index: reader.read_u8()?,
-            },
-            message_id::BATTLE_CANCEL_OBSERVE_UP => Self::CancelObserve,
-            message_id::BATTLE_CHAT_UP => Self::Chat {
-                emoji_group: reader.read_string2()?,
-                emoji_id: reader.read_string2()?,
-            },
-            message_id::BATTLE_PAUSE_UP => Self::Pause,
-            message_id::BATTLE_RESUME_UP => Self::Resume,
-            message_id::BATTLE_QUIT_UP => Self::Quit,
-            _ => return Ok(None),
-        };
-        reader.finish()?;
-        Ok(Some(request))
+        Self::parse(message_id, body, legacy_season)
     }
 }
 

@@ -1,8 +1,5 @@
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::ext::{ext_get, ext_set};
-use crate::RuleError;
 
 pub(super) fn build(
     score_current: &[i64; 6],
@@ -52,11 +49,7 @@ pub(super) fn build(
     json!({"simple": simple, "detail": detail})
 }
 
-pub(super) fn record(
-    state: &mut PlayerState,
-    season_id: &str,
-    snapshot: Value,
-) -> Result<(), RuleError> {
+pub(super) fn record(state: &mut PlayerState, season_id: &str, snapshot: Value) -> RuleResult {
     ext_set(state, &["crisis", "v2Snapshots", season_id], snapshot)?;
     Ok(())
 }

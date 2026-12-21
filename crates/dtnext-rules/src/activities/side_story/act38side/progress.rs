@@ -1,11 +1,7 @@
 use std::collections::BTreeMap;
-
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use super::{battle, content::Schedule, sync_currency, PlateSlot, ACTIVITY_TYPE};
-use crate::RuleError;
 
 const LOCKED: i64 = 0;
 const OPEN: i64 = 1;
@@ -39,7 +35,7 @@ impl<'a> FireworkProgress<'a> {
         schedules: &BTreeMap<String, Schedule>,
         now: i64,
         unlocked: bool,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let puzzles = ["activity", ACTIVITY_TYPE, self.edition, PUZZLES];
         let edition = &puzzles[..3];
         if self.state.get(edition).is_none_or(|value| value.is_null()) {
@@ -84,12 +80,7 @@ impl<'a> FireworkProgress<'a> {
         }
     }
 
-    pub fn reveal(
-        &mut self,
-        puzzle: &str,
-        mut shown: RevealedHints,
-        slot: &PlateSlot,
-    ) -> Result<(), RuleError> {
+    pub fn reveal(&mut self, puzzle: &str, mut shown: RevealedHints, slot: &PlateSlot) -> RuleResult {
         shown.rows.push(json!(slot));
         self.state.set_value(
             &puzzle_field(self.edition, puzzle, HINTS),
@@ -104,7 +95,7 @@ impl<'a> FireworkProgress<'a> {
             == Some(COMPLETE)
     }
 
-    pub fn complete(&mut self, puzzle: &str) -> Result<(), RuleError> {
+    pub fn complete(&mut self, puzzle: &str) -> RuleResult {
         self.state
             .set_value(&puzzle_field(self.edition, puzzle, HINTS), json!([]))?;
         self.state

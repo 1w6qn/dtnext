@@ -3,7 +3,7 @@
 use std::io;
 
 use super::codec::{
-    BattleStepAction, CharacterBattleStatus, ChessPosition, RoundEnemyInfo, Writer,
+    wire_records, BattleStepAction, CharacterBattleStatus, ChessPosition, RoundEnemyInfo, WriteField, Writer,
 };
 
 // Persistent room seats are zero-based. The regulation client reserves
@@ -63,171 +63,303 @@ pub enum PurchaseResult {
     Failed = 1,
 }
 
-#[derive(Debug, Clone)]
-pub struct BattleSnapshot<'a> {
-    pub mode_id: &'a str,
-    pub stage_id: &'a str,
-    pub boss_id: &'a str,
-    pub hidden_boss_id: &'a str,
-    pub stage_seed: i32,
-    pub player_index: u8,
-    pub banned_bonds: &'a [&'a str],
-    pub players: &'a [StaticPlayer<'a>],
-    pub scene: &'a SceneStatus<'a>,
-    pub enemy_types: &'a [&'a str],
-}
-
-impl BattleSnapshot<'_> {
-    pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        writer.write_string2(self.mode_id)?;
-        writer.write_string2(self.stage_id)?;
-        writer.write_string2(self.boss_id)?;
-        writer.write_string2(self.hidden_boss_id)?;
-        writer
-            .write_i32(self.stage_seed)
-            .write_u8(wire_player_index(self.player_index, legacy_season));
-        writer.write_strings(self.banned_bonds)?;
-        writer.write_list2(self.players, |writer, player| {
-            player.write(writer, legacy_season)
-        })?;
-        self.scene.write(&mut writer, legacy_season)?;
-        if !legacy_season {
-            writer.write_strings(self.enemy_types)?;
-        }
-        Ok(writer.into_inner())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StaticPlayer<'a> {
-    pub uid: &'a str,
-    pub index: i8,
-    pub squad: &'a [SquadSlot<'a>],
-    pub band_id: &'a str,
-    pub card: PlayerCard<'a>,
-    pub skin_id: &'a str,
-    pub banned_units: Vec<BannedUnit<'a>>,
-}
-
-impl StaticPlayer<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_string2(self.uid)?.write_i8(wire_signed_player_index(self.index, legacy_season));
-        writer.write_list2(self.squad, |writer, slot| slot.write(writer, legacy_season))?;
-        writer.write_string2(self.band_id)?;
-        self.card.write(writer)?;
-        if legacy_season {
-            return Ok(());
-        }
-        writer.write_string2(self.skin_id)?;
-        writer.write_list2(&self.banned_units, |writer, unit| unit.write(writer))?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct PlayerCard<'a> {
-    pub nick_name: &'a str,
-    pub nick_number: &'a str,
-    pub avatar_type: &'a str,
-    pub avatar_id: &'a str,
-    pub secretary: &'a str,
-    pub secretary_skin_id: &'a str,
-    pub secretary_skin_special: bool,
-    pub level: i32,
-    pub name_card_skin: &'a str,
-    pub name_card_template: u8,
-}
-
-impl PlayerCard<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_string2(self.nick_name)?;
-        writer.write_string2(self.nick_number)?;
-        writer.write_string2(self.avatar_type)?;
-        writer.write_string2(self.avatar_id)?;
-        writer.write_string2(self.secretary)?;
-        writer.write_string2(self.secretary_skin_id)?;
-        writer
-            .write_bool(self.secretary_skin_special)
-            .write_i32(self.level);
-        writer
-            .write_string2(self.name_card_skin)?
-            .write_u8(self.name_card_template);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SquadSlot<'a> {
-    pub chess_id: &'a str,
-    pub char_id: &'a str,
-    pub template_id: &'a str,
-    pub cultivate_effect_id: &'a str,
-    pub current_equip: &'a str,
-    pub skin_id: &'a str,
-    pub chess_type: u8,
-    pub potential_rank: i8,
-    pub skill_index: i8,
-    pub bonds: &'a [&'a str],
-    pub banned: bool,
-}
-
-impl SquadSlot<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_string2(self.chess_id)?;
-        writer.write_string2(self.char_id)?;
-        if !legacy_season {
-            writer.write_string2(self.template_id)?;
-        }
-        writer.write_string2(self.cultivate_effect_id)?;
-        writer.write_string2(self.current_equip)?;
-        writer.write_string2(self.skin_id)?;
-        writer
-            .write_u8(self.chess_type)
-            .write_i8(self.potential_rank)
-            .write_i8(self.skill_index);
-        writer.write_strings(self.bonds)?;
-        if !legacy_season {
-            writer.write_bool(self.banned);
-        }
-        Ok(())
-    }
-}
-
-// 组队选项与战斗静态玩家使用同一 BannedUnit 线格式。
 pub use super::team_protocol::BannedUnit;
 
-#[derive(Debug, Clone, Default)]
-pub struct RuntimePlayer {
-    pub player_index: u8,
-    pub finished: bool,
-    pub connection_state: u8,
-    pub shop_level: u8,
-    pub hp: i16,
-    pub state: PlayerState,
-    pub streak: u8,
-    pub hp_not_changed_streak: u8,
-    pub hp_changed_streak: u8,
-    pub boss_damage: i32,
-}
+wire_records! {
+    #[derive(Debug, Clone)]
+    struct BattleSnapshot<'a> {
+        mode_id: &'a str,
+        stage_id: &'a str,
+        boss_id: &'a str,
+        hidden_boss_id: &'a str,
+        stage_seed: i32,
+        #[seat] player_index: u8,
+        banned_bonds: &'a [&'a str],
+        players: &'a [StaticPlayer<'a>],
+        scene: &'a SceneStatus<'a>,
+        #[current] enemy_types: &'a [&'a str],
+    }
 
-impl RuntimePlayer {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer
-            .write_u8(wire_player_index(self.player_index, legacy_season))
-            .write_bool(self.finished)
-            .write_u8(self.connection_state)
-            .write_u8(self.shop_level)
-            .write_i16(self.hp)
-            .write_u8(self.state as u8);
-        if !legacy_season {
-            writer
-                .write_u8(self.streak)
-                .write_u8(self.hp_not_changed_streak)
-                .write_u8(self.hp_changed_streak)
-                .write_i32(self.boss_damage);
-        }
-        Ok(())
+    #[derive(Debug, Clone, Default)]
+    struct StaticPlayer<'a> {
+        uid: &'a str,
+        #[signed_seat] index: i8,
+        squad: &'a [SquadSlot<'a>],
+        band_id: &'a str,
+        card: PlayerCard<'a>,
+        #[current] skin_id: &'a str,
+        #[current] banned_units: Vec<BannedUnit<'a>>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct PlayerCard<'a> {
+        nick_name: &'a str,
+        nick_number: &'a str,
+        avatar_type: &'a str,
+        avatar_id: &'a str,
+        secretary: &'a str,
+        secretary_skin_id: &'a str,
+        secretary_skin_special: bool,
+        level: i32,
+        name_card_skin: &'a str,
+        name_card_template: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SquadSlot<'a> {
+        chess_id: &'a str,
+        char_id: &'a str,
+        #[current] template_id: &'a str,
+        cultivate_effect_id: &'a str,
+        current_equip: &'a str,
+        skin_id: &'a str,
+        chess_type: u8,
+        potential_rank: i8,
+        skill_index: i8,
+        bonds: &'a [&'a str],
+        #[current] banned: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct RuntimePlayer {
+        #[seat] player_index: u8,
+        finished: bool,
+        connection_state: u8,
+        shop_level: u8,
+        hp: i16,
+        #[byte] state: PlayerState,
+        #[current] streak: u8,
+        #[current] hp_not_changed_streak: u8,
+        #[current] hp_changed_streak: u8,
+        #[current] boss_damage: i32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct PreparationStatus<'a> {
+        #[seat] player_index: u8,
+        hp: i16,
+        round: u8,
+        store: Store<'a>,
+        characters: &'a [CharacterChess<'a>],
+        equipment: &'a [ItemChess],
+        traps: &'a [ItemChess],
+        positions: &'a [ChessPosition],
+        bonds: &'a [ChessBond],
+        self_choice: Option<SelfChoice<'a>>,
+        max_deployment: u8,
+        effect_enemies: &'a [EffectEnemy<'a>],
+        gained_chess: &'a [ChessCount],
+        coin_cost: u8,
+        #[current] effect_progress: &'a [EffectProgress<'a>],
+        #[current] effects: &'a [SpecialEffect<'a>],
+        #[current] player_skill: PlayerSkill<'a>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct Store<'a> {
+        level: u8,
+        coin: u8,
+        upgrade_price: u8,
+        refresh_price: u8,
+        goods_type: u8,
+        free_refreshes: i8,
+        special_refresh: bool,
+        goods: &'a [StoreGood],
+        refresh_sequence: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct StoreGood {
+        slot_id: u8,
+        price: u8,
+        chess_identifier: i16,
+        frozen: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct CharacterChess<'a> {
+        instance_id: i32,
+        equipment_ids: &'a [i32],
+        chess_identifier: i16,
+        #[current] bond_max_add: i16,
+        #[current] sell_price: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct ItemChess {
+        instance_id: i32,
+        chess_identifier: i16,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BoardStatus<'a> {
+        #[seat] player_index: u8,
+        positions: &'a [ChessPosition],
+        bonds: &'a [ChessBond],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SelfChoice<'a> {
+        options: &'a [PreparationSlot<'a>],
+        id: &'a str,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SpecialPreparation<'a> {
+        options: &'a [PreparationSlot<'a>],
+        players: &'a [PreparationPick],
+        id: &'a str,
+        deadline: i64,
+        queue_index: i8,
+        #[current] cooperative: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct PreparationSlot<'a> {
+        unit_id: &'a str,
+        slot_id: u8,
+        price: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct PreparationPick {
+        #[seat] player_index: u8,
+        choice: i8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct EffectEnemy<'a> {
+        effect_instance_id: i32,
+        enemy_id: &'a str,
+        count: u8,
+        #[current] fixed_position: i32,
+        #[current] coin: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct ChessCount {
+        chess_identifier: i16,
+        count: u8,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct EffectProgress<'a> {
+        instance_id: i32,
+        instance_type: u8,
+        tag: &'a str,
+        values: Vec<i32>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SpecialEffect<'a> {
+        id: &'a str,
+        parameter: i32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct PlayerSkill<'a> {
+        id: &'a str,
+        active: bool,
+        cost: u8,
+        used_count: u8,
+        limit: u8,
+        available_round: u8,
+        unlock_progress: i32,
+        unlock_target: i32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SelfBattle<'a> {
+        #[current] #[seat] player_index: u8,
+        enemies: &'a [BattleEnemy<'a>],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BattleEnemy<'a> {
+        enemy_id: &'a str,
+        action_index: i8,
+        #[current] effect_instance_id: i32,
+        instance_ids: &'a [i32],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct HelpBattle<'a> {
+        escaped_enemies: &'a [EscapedEnemy<'a>],
+        players: &'a [HelpBattlePlayer<'a>],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct EscapedEnemy<'a> {
+        #[seat] owner_index: u8,
+        enemy_id: &'a str,
+        instance_id: i32,
+        token: bool,
+        #[current] special: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BattleDeployment<'a> {
+        #[seat] player_index: u8,
+        characters: &'a [CharacterChess<'a>],
+        equipment: &'a [ItemChess],
+        traps: &'a [ItemChess],
+        positions: &'a [ChessPosition],
+        bonds: &'a [ChessBond],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct HelpBattlePlayer<'a> {
+        deployment: BattleDeployment<'a>,
+        character_statuses: &'a [CharacterBattleStatus],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BossRound<'a> {
+        hidden: bool,
+        boss_id: &'a str,
+        hp: i16,
+        groups: &'a [BossGroup<'a>],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BossBattle<'a> {
+        group: u8,
+        hp: i32,
+        enemy_count: i16,
+        enemies: &'a [BossEnemy<'a>],
+        players: &'a [BattleDeployment<'a>],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BossEnemy<'a> {
+        group: u8,
+        enemy: BattleEnemy<'a>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct LastBattleResult {
+        #[seat] player_index: u8,
+        hp_cost: i16,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct SettleStatus<'a> {
+        success: bool,
+        boss_records: &'a [BossSettleRecord<'a>],
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BossSettleRecord<'a> {
+        boss_id: &'a str,
+        dead: bool,
+        hidden: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct BattleStep<'a> {
+        sequence: i32,
+        duration: i32,
+        actions: &'a [BattleStepAction],
     }
 }
 
@@ -251,212 +383,37 @@ pub struct SceneStatus<'a> {
     pub global_effects: &'a [SpecialEffect<'a>],
 }
 
-impl SceneStatus<'_> {
-    pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        self.write(&mut writer, legacy_season)?;
-        Ok(writer.into_inner())
-    }
-
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer
-            .write_i8(wire_signed_player_index(self.observer_index, legacy_season))
+impl WriteField for SceneStatus<'_> {
+    fn put(&self, out: &mut Writer, legacy: bool) -> io::Result<()> {
+        out.write_i8(wire_signed_player_index(self.observer_index, legacy))
             .write_u8(self.phase as u8)
             .write_u8(self.round)
             .write_i64(self.deadline);
-        writer.write_list2(self.players, |writer, player| {
-            player.write(writer, legacy_season)
-        })?;
-        writer.write_list2(self.round_enemies, |writer, enemy| {
-            writer.write_u8(enemy.enemy_type);
-            writer
-                .write_string2(enemy.enemy_key)?
-                .write_u8(enemy.action_index)
-                .write_u8(enemy.count)
-                .write_u8(enemy.round);
-            Ok(())
-        })?;
-        writer.write_nullable(self.special_preparation, |writer, detail| {
-            detail.write(writer, legacy_season)
-        })?;
-        if legacy_season {
-            let observed = self
-                .preparation
-                .iter()
-                .find(|detail| detail.player_index == self.legacy_preparation_index);
-            writer.write_nullable(observed, |writer, detail| detail.write(writer, true))?;
+        self.players.put(out, legacy)?;
+        self.round_enemies.put(out, legacy)?;
+        self.special_preparation.put(out, legacy)?;
+        if legacy {
+            self.preparation.iter()
+                .find(|detail| detail.player_index == self.legacy_preparation_index)
+                .put(out, legacy)?;
         } else {
-            writer.write_list2(self.preparation, |writer, detail| {
-                detail.write(writer, false)
-            })?;
+            self.preparation.put(out, legacy)?;
         }
-        writer.write_nullable(self.boss_round, |writer, detail| detail.write(writer, legacy_season))?;
-        writer.write_nullable(self.self_battle, |writer, detail| {
-            detail.write(writer, legacy_season)
-        })?;
-        writer.write_nullable(self.help_battle, |writer, detail| {
-            detail.write(writer, legacy_season)
-        })?;
-        writer.write_nullable(self.boss_battle, |writer, detail| {
-            detail.write(writer, legacy_season)
-        })?;
-        if legacy_season {
-            // The season view has no authoritative scene-wide effect instances to publish.
-            writer.write_u16(0);
+        self.boss_round.put(out, legacy)?;
+        self.self_battle.put(out, legacy)?;
+        self.help_battle.put(out, legacy)?;
+        self.boss_battle.put(out, legacy)?;
+        if legacy {
+            // 赛季协议没有可下发的全局效果实例。
+            out.write_u16(0);
         }
-        writer.write_list2(self.last_results, |writer, result| {
-            writer
-                .write_u8(wire_player_index(result.player_index, legacy_season))
-                .write_i16(result.hp_cost);
-            Ok(())
-        })?;
-        writer.write_nullable(self.settle, |writer, detail| detail.write(writer))?;
-        if !legacy_season {
-            writer.write_list2(self.global_effects, |writer, effect| effect.write(writer))?;
+        self.last_results.put(out, legacy)?;
+        self.settle.put(out, legacy)?;
+        if !legacy {
+            self.global_effects.put(out, legacy)?;
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct PreparationStatus<'a> {
-    pub player_index: u8,
-    pub hp: i16,
-    pub round: u8,
-    pub store: Store<'a>,
-    pub characters: &'a [CharacterChess<'a>],
-    pub equipment: &'a [ItemChess],
-    pub traps: &'a [ItemChess],
-    pub positions: &'a [ChessPosition],
-    pub bonds: &'a [ChessBond],
-    pub self_choice: Option<SelfChoice<'a>>,
-    pub max_deployment: u8,
-    pub effect_enemies: &'a [EffectEnemy<'a>],
-    pub gained_chess: &'a [ChessCount],
-    pub coin_cost: u8,
-    pub effect_progress: &'a [EffectProgress<'a>],
-    pub effects: &'a [SpecialEffect<'a>],
-    pub player_skill: PlayerSkill<'a>,
-}
-
-impl PreparationStatus<'_> {
-    pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        self.write(&mut writer, legacy_season)?;
-        Ok(writer.into_inner())
-    }
-
-    pub fn encode_purchase_response(
-        request_id: i32,
-        code: PurchaseResult,
-        status: Option<&Self>,
-        legacy_season: bool,
-    ) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        writer.write_i32(request_id).write_u8(code as u8);
-        writer.write_nullable(status, |writer, detail| detail.write(writer, legacy_season))?;
-        Ok(writer.into_inner())
-    }
-
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer
-            .write_u8(wire_player_index(self.player_index, legacy_season))
-            .write_i16(self.hp)
-            .write_u8(self.round);
-        self.store.write(writer)?;
-        write_board(
-            writer,
-            self.characters,
-            self.equipment,
-            self.traps,
-            self.positions,
-            self.bonds,
-            legacy_season,
-        )?;
-        writer.write_nullable(self.self_choice.as_ref(), |writer, choice| {
-            writer.write_list2(choice.options, |writer, slot| slot.write(writer))?;
-            writer.write_string2(choice.id)?;
-            Ok(())
-        })?;
-        writer.write_u8(self.max_deployment);
-        writer.write_list2(self.effect_enemies, |writer, enemy| {
-            enemy.write(writer, legacy_season)
-        })?;
-        writer.write_list2(self.gained_chess, |writer, gained| {
-            writer
-                .write_i16(gained.chess_identifier)
-                .write_u8(gained.count);
-            Ok(())
-        })?;
-        writer.write_u8(self.coin_cost);
-        if legacy_season {
-            return Ok(());
-        }
-        writer.write_list2(self.effect_progress, |writer, progress| {
-            progress.write(writer)
-        })?;
-        writer.write_list2(self.effects, |writer, effect| effect.write(writer))?;
-        self.player_skill.write(writer)
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Store<'a> {
-    pub level: u8,
-    pub coin: u8,
-    pub upgrade_price: u8,
-    pub refresh_price: u8,
-    pub goods_type: u8,
-    pub free_refreshes: i8,
-    pub special_refresh: bool,
-    pub goods: &'a [StoreGood],
-    pub refresh_sequence: u8,
-}
-
-impl Store<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer
-            .write_u8(self.level)
-            .write_u8(self.coin)
-            .write_u8(self.upgrade_price)
-            .write_u8(self.refresh_price)
-            .write_u8(self.goods_type)
-            .write_i8(self.free_refreshes)
-            .write_bool(self.special_refresh);
-        writer.write_list2(self.goods, |writer, good| {
-            writer
-                .write_u8(good.slot_id)
-                .write_u8(good.price)
-                .write_i16(good.chess_identifier)
-                .write_bool(good.frozen);
-            Ok(())
-        })?;
-        writer.write_u8(self.refresh_sequence);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct StoreGood {
-    pub slot_id: u8,
-    pub price: u8,
-    pub chess_identifier: i16,
-    pub frozen: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct CharacterChess<'a> {
-    pub instance_id: i32,
-    pub equipment_ids: &'a [i32],
-    pub chess_identifier: i16,
-    pub bond_max_add: i16,
-    pub sell_price: u8,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ItemChess {
-    pub instance_id: i32,
-    pub chess_identifier: i16,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -468,310 +425,15 @@ pub struct ChessBond {
     pub character_count: u8,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BoardStatus<'a> {
-    pub player_index: u8,
-    pub positions: &'a [ChessPosition],
-    pub bonds: &'a [ChessBond],
-}
-
-impl BoardStatus<'_> {
-    pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        writer.write_u8(wire_player_index(self.player_index, legacy_season));
-        write_positions(&mut writer, self.positions, self.bonds, legacy_season)?;
-        Ok(writer.into_inner())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SelfChoice<'a> {
-    pub options: &'a [PreparationSlot<'a>],
-    pub id: &'a str,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SpecialPreparation<'a> {
-    pub options: &'a [PreparationSlot<'a>],
-    pub players: &'a [PreparationPick],
-    pub id: &'a str,
-    pub deadline: i64,
-    pub queue_index: i8,
-    pub cooperative: bool,
-}
-
-impl SpecialPreparation<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_list2(self.options, |writer, option| option.write(writer))?;
-        writer.write_list2(self.players, |writer, player| {
-            player.write(writer, legacy_season);
-            Ok(())
-        })?;
-        writer
-            .write_string2(self.id)?
-            .write_i64(self.deadline)
-            .write_i8(self.queue_index);
-        if !legacy_season {
-            writer.write_bool(self.cooperative);
+impl WriteField for ChessBond {
+    fn put(&self, out: &mut Writer, legacy: bool) -> io::Result<()> {
+        out.write_bool(self.active);
+        if legacy {
+            out.write_i16(self.persistent_stacks.saturating_add(self.temporary_stacks));
+        } else {
+            out.write_i16(self.persistent_stacks).write_i16(self.temporary_stacks);
         }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct PreparationSlot<'a> {
-    pub unit_id: &'a str,
-    pub slot_id: u8,
-    pub price: u8,
-}
-
-impl PreparationSlot<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer
-            .write_string2(self.unit_id)?
-            .write_u8(self.slot_id)
-            .write_u8(self.price);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct PreparationPick {
-    pub player_index: u8,
-    pub choice: i8,
-}
-
-impl PreparationPick {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) {
-        writer.write_u8(wire_player_index(self.player_index, legacy_season)).write_i8(self.choice);
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct EffectEnemy<'a> {
-    pub effect_instance_id: i32,
-    pub enemy_id: &'a str,
-    pub count: u8,
-    pub fixed_position: i32,
-    pub coin: u8,
-}
-
-impl EffectEnemy<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_i32(self.effect_instance_id);
-        writer.write_string2(self.enemy_id)?.write_u8(self.count);
-        if !legacy_season {
-            writer.write_i32(self.fixed_position).write_u8(self.coin);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ChessCount {
-    pub chess_identifier: i16,
-    pub count: u8,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct EffectProgress<'a> {
-    pub instance_id: i32,
-    pub instance_type: u8,
-    pub tag: &'a str,
-    pub values: Vec<i32>,
-}
-
-impl EffectProgress<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer
-            .write_i32(self.instance_id)
-            .write_u8(self.instance_type);
-        writer.write_string2(self.tag)?;
-        write_ints(writer, &self.values)
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SpecialEffect<'a> {
-    pub id: &'a str,
-    pub parameter: i32,
-}
-
-impl SpecialEffect<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_string2(self.id)?.write_i32(self.parameter);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct PlayerSkill<'a> {
-    pub id: &'a str,
-    pub active: bool,
-    pub cost: u8,
-    pub used_count: u8,
-    pub limit: u8,
-    pub available_round: u8,
-    pub unlock_progress: i32,
-    pub unlock_target: i32,
-}
-
-impl PlayerSkill<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer
-            .write_string2(self.id)?
-            .write_bool(self.active)
-            .write_u8(self.cost)
-            .write_u8(self.used_count)
-            .write_u8(self.limit)
-            .write_u8(self.available_round)
-            .write_i32(self.unlock_progress)
-            .write_i32(self.unlock_target);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SelfBattle<'a> {
-    pub player_index: u8,
-    pub enemies: &'a [BattleEnemy<'a>],
-}
-
-impl SelfBattle<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        if !legacy_season {
-            writer.write_u8(wire_player_index(self.player_index, legacy_season));
-        }
-        writer.write_list2(self.enemies, |writer, enemy| {
-            enemy.write(writer, legacy_season)
-        })?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct BattleEnemy<'a> {
-    pub enemy_id: &'a str,
-    pub action_index: i8,
-    pub effect_instance_id: i32,
-    pub instance_ids: &'a [i32],
-}
-
-impl BattleEnemy<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer
-            .write_string2(self.enemy_id)?
-            .write_i8(self.action_index);
-        if !legacy_season {
-            writer.write_i32(self.effect_instance_id);
-        }
-        write_ints(writer, self.instance_ids)
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct HelpBattle<'a> {
-    pub escaped_enemies: &'a [EscapedEnemy<'a>],
-    pub players: &'a [HelpBattlePlayer<'a>],
-}
-
-impl HelpBattle<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_list2(self.escaped_enemies, |writer, enemy| {
-            writer.write_u8(wire_player_index(enemy.owner_index, legacy_season));
-            writer
-                .write_string2(enemy.enemy_id)?
-                .write_i32(enemy.instance_id)
-                .write_bool(enemy.token);
-            if !legacy_season {
-                writer.write_bool(enemy.special);
-            }
-            Ok(())
-        })?;
-        writer.write_list2(self.players, |writer, player| {
-            player.write(writer, legacy_season)
-        })?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct EscapedEnemy<'a> {
-    pub owner_index: u8,
-    pub enemy_id: &'a str,
-    pub instance_id: i32,
-    pub token: bool,
-    pub special: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct BattleDeployment<'a> {
-    pub player_index: u8,
-    pub characters: &'a [CharacterChess<'a>],
-    pub equipment: &'a [ItemChess],
-    pub traps: &'a [ItemChess],
-    pub positions: &'a [ChessPosition],
-    pub bonds: &'a [ChessBond],
-}
-
-impl BattleDeployment<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_u8(wire_player_index(self.player_index, legacy_season));
-        write_board(
-            writer,
-            self.characters,
-            self.equipment,
-            self.traps,
-            self.positions,
-            self.bonds,
-            legacy_season,
-        )
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct HelpBattlePlayer<'a> {
-    pub deployment: BattleDeployment<'a>,
-    pub character_statuses: &'a [CharacterBattleStatus],
-}
-
-impl HelpBattlePlayer<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        self.deployment.write(writer, legacy_season)?;
-        writer.write_list2(self.character_statuses, |writer, status| {
-            writer
-                .write_i32(status.instance_id)
-                .write_u8(status.hp_ratio)
-                .write_u8(status.sp_ratio);
-            if !legacy_season {
-                writer.write_u8(status.respawn_ratio);
-            }
-            Ok(())
-        })?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct BossRound<'a> {
-    pub hidden: bool,
-    pub boss_id: &'a str,
-    pub hp: i16,
-    pub groups: &'a [BossGroup<'a>],
-}
-
-impl BossRound<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_bool(self.hidden);
-        writer.write_string2(self.boss_id)?.write_i16(self.hp);
-        writer.write_list2(self.groups, |writer, group| {
-            writer.write_u8(group.group);
-            writer.write_list2(group.players, |writer, player| {
-                writer.write_u8(wire_player_index(*player, legacy_season));
-                Ok(())
-            })?;
-            Ok(())
-        })?;
+        out.write_u8(self.bond_identifier).write_u8(self.character_count);
         Ok(())
     }
 }
@@ -782,108 +444,54 @@ pub struct BossGroup<'a> {
     pub players: &'a [u8],
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BossBattle<'a> {
-    pub group: u8,
-    pub hp: i32,
-    pub enemy_count: i16,
-    pub enemies: &'a [BossEnemy<'a>],
-    pub players: &'a [BattleDeployment<'a>],
-}
-
-impl BossBattle<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer
-            .write_u8(self.group)
-            .write_i32(self.hp)
-            .write_i16(self.enemy_count);
-        writer.write_list2(self.enemies, |writer, entry| {
-            writer.write_u8(entry.group);
-            entry.enemy.write(writer, legacy_season)
-        })?;
-        writer.write_list2(self.players, |writer, player| {
-            player.write(writer, legacy_season)
-        })?;
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct BossEnemy<'a> {
-    pub group: u8,
-    pub enemy: BattleEnemy<'a>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct LastBattleResult {
-    pub player_index: u8,
-    pub hp_cost: i16,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SettleStatus<'a> {
-    pub success: bool,
-    pub boss_records: &'a [BossSettleRecord<'a>],
-}
-
-impl SettleStatus<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_bool(self.success);
-        writer.write_list2(self.boss_records, |writer, result| {
-            writer
-                .write_string2(result.boss_id)?
-                .write_bool(result.dead)
-                .write_bool(result.hidden);
+impl WriteField for BossGroup<'_> {
+    fn put(&self, out: &mut Writer, legacy: bool) -> io::Result<()> {
+        out.write_u8(self.group).write_list2(self.players, |out, &player| {
+            out.write_u8(wire_player_index(player, legacy));
             Ok(())
         })?;
         Ok(())
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BossSettleRecord<'a> {
-    pub boss_id: &'a str,
-    pub dead: bool,
-    pub hidden: bool,
+macro_rules! battle_payloads {
+    ($($name:ident),+) => {$(
+        impl $name<'_> {
+            pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
+                self.encode_fields(legacy_season)
+            }
+        }
+    )+};
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BattleStep<'a> {
-    pub sequence: i32,
-    pub duration: i32,
-    pub actions: &'a [BattleStepAction],
+battle_payloads!(BattleSnapshot, SceneStatus, PreparationStatus, BoardStatus);
+
+impl PreparationStatus<'_> {
+    pub fn encode_purchase_response(
+        request_id: i32,
+        code: PurchaseResult,
+        status: Option<&Self>,
+        legacy_season: bool,
+    ) -> io::Result<Vec<u8>> {
+        let mut writer = Writer::new();
+        writer.write_i32(request_id).write_u8(code as u8);
+        status.put(&mut writer, legacy_season)?;
+        Ok(writer.into_inner())
+    }
 }
 
 impl BattleStep<'_> {
     pub fn encode(&self) -> io::Result<Vec<u8>> {
-        let mut writer = Writer::new();
-        self.write(&mut writer)?;
-        Ok(writer.into_inner())
-    }
-
-    /// AutoChessBattleStepData.Read, RVA 0x214a400.
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_i32(self.sequence).write_i32(self.duration);
-        writer.write_list2(self.actions, |writer, action| {
-            writer.write_u8(action.operation as u8);
-            write_ints(writer, &action.params)
-        })?;
-        Ok(())
+        self.encode_fields(false)
     }
 }
 
 pub fn encode_battle_history(steps: &[BattleStep<'_>]) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_list2(steps, |writer, step| step.write(writer))?;
-    Ok(writer.into_inner())
+    steps.encode_fields(false)
 }
 
 pub fn encode_player_status(players: &[RuntimePlayer], legacy_season: bool) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_list2(players, |writer, player| {
-        player.write(writer, legacy_season)
-    })?;
-    Ok(writer.into_inner())
+    players.encode_fields(legacy_season)
 }
 
 /// AutoChessChatData.Read, RVA 0x214a9a0.
@@ -900,110 +508,36 @@ pub fn encode_special_preparation_pick(
     legacy_season: bool,
 ) -> Vec<u8> {
     let mut writer = Writer::new();
-    pick.write(&mut writer, legacy_season);
+    writer.write_u8(wire_player_index(pick.player_index, legacy_season)).write_i8(pick.choice);
     writer.write_i64(deadline).write_i8(queue_index);
     writer.into_inner()
 }
 
-fn write_board(
-    writer: &mut Writer,
-    characters: &[CharacterChess<'_>],
-    equipment: &[ItemChess],
-    traps: &[ItemChess],
-    positions: &[ChessPosition],
-    bonds: &[ChessBond],
-    legacy_season: bool,
-) -> io::Result<()> {
-    writer.write_list2(characters, |writer, chess| {
-        writer.write_i32(chess.instance_id);
-        write_ints(writer, chess.equipment_ids)?;
-        writer.write_i16(chess.chess_identifier);
-        if !legacy_season {
-            writer
-                .write_i16(chess.bond_max_add)
-                .write_u8(chess.sell_price);
-        }
-        Ok(())
-    })?;
-    for items in [equipment, traps] {
-        writer.write_list2(items, |writer, chess| {
-            writer
-                .write_i32(chess.instance_id)
-                .write_i16(chess.chess_identifier);
-            Ok(())
-        })?;
-    }
-    write_positions(writer, positions, bonds, legacy_season)
-}
-
-fn write_positions(
-    writer: &mut Writer,
-    positions: &[ChessPosition],
-    bonds: &[ChessBond],
-    legacy_season: bool,
-) -> io::Result<()> {
-    writer.write_list2(positions, |writer, position| {
-        writer
-            .write_i32(position.instance_id)
-            .write_i32(position.position)
-            .write_u8(position.direction)
-            .write_u8(position.chess_type);
-        Ok(())
-    })?;
-    writer.write_list2(bonds, |writer, bond| {
-        writer.write_bool(bond.active);
-        if legacy_season {
-            writer.write_i16(bond.persistent_stacks.saturating_add(bond.temporary_stacks));
-        } else {
-            writer
-                .write_i16(bond.persistent_stacks)
-                .write_i16(bond.temporary_stacks);
-        }
-        writer
-            .write_u8(bond.bond_identifier)
-            .write_u8(bond.character_count);
-        Ok(())
-    })?;
-    Ok(())
-}
-
 // PC 2.8.01 AutoChessBroadcast.Read (0x214c110): the two managed int
 // fields are byte and signed short on the wire, then the two standard lists.
+fn broadcast(seat: u8, code: i16, strings: &[&str], ints: &[i32]) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_u8(wire_player_index(seat, false)).write_i16(code);
+    writer.write_strings(strings)?;
+    ints.put(&mut writer, false)?;
+    Ok(writer.into_inner())
+}
+
 pub(super) fn encode_beacon_gift(
     recipient: u8, code: i16, chess_id: &str, sender: u8,
 ) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_u8(wire_player_index(recipient, false)).write_i16(code);
-    writer.write_strings(&[chess_id])?;
-    write_ints(&mut writer, &[i32::from(wire_player_index(sender, false))])?;
-    Ok(writer.into_inner())
+    broadcast(recipient, code, &[chess_id], &[i32::from(wire_player_index(sender, false))])
 }
 
 pub(super) fn encode_table_scene_notice(seat: u8, code: i16, ints: &[i32]) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_u8(wire_player_index(seat, false)).write_i16(code);
-    writer.write_strings(&[])?;
-    write_ints(&mut writer, ints)?;
-    Ok(writer.into_inner())
+    broadcast(seat, code, &[], ints)
 }
 
 pub(super) fn encode_golden_char(
     seat: u8, code: i16, chess_identifier: i32, positions: &[i32],
 ) -> io::Result<Vec<u8>> {
-    let mut writer = Writer::new();
-    writer.write_u8(wire_player_index(seat, false)).write_i16(code);
-    writer.write_strings(&[])?;
     // GoldenChar uses the upgraded piece identifier, its kept tile, then the
     // consumed tiles (PC 2.8.01 _EmmitChessUpgradeEffect). These are not instance IDs.
     let ints: Vec<_> = std::iter::once(chess_identifier).chain(positions.iter().copied()).collect();
-    write_ints(&mut writer, &ints)?;
-    Ok(writer.into_inner())
-}
-
-fn write_ints(writer: &mut Writer, ints: &[i32]) -> io::Result<()> {
-    writer.write_list2(ints, |writer, value| {
-        writer.write_i32(*value);
-        Ok(())
-    })?;
-    Ok(())
+    broadcast(seat, code, &[], &ints)
 }

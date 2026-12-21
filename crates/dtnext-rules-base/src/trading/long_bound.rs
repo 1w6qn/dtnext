@@ -191,7 +191,7 @@ fn boxed_visit_mint_cap(
 }
 
 fn possible_warmup_headstart(state: &mut PlayerState, key: &str, start: i64) -> i64 {
-    let saved = state.get_i64(&["building", "chars", key, "warmupSec"]).unwrap_or(0).max(0);
+    let saved = state.get_i64_or_zero(&["building", "chars", key, "warmupSec"]).max(0);
     let anchor = state.get_i64(&["building", "chars", key, "warmupTs"]).unwrap_or(start);
     saved.saturating_add(start.saturating_sub(anchor).max(0))
 }

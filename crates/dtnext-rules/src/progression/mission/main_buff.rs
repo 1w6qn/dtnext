@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 use dtnext_rules_core::stage::StandardBattleStage;
 
@@ -38,7 +37,7 @@ fn in_window(row: Record<'_>, end_field: &str, now: i64) -> bool {
 fn records<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
     row.list(field)
         .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+        .flat_map(|list| list.records())
 }
 
 fn content(package: &Package) -> Option<Record<'_>> {
@@ -66,7 +65,7 @@ fn featured_operators(period: Record<'_>) -> &'static [&'static str] {
     }
 }
 
-fn sync_entry(state: &mut PlayerState, detail: Record<'_>, now: i64) -> Result<(), RuleError> {
+fn sync_entry(state: &mut PlayerState, detail: Record<'_>, now: i64) -> RuleResult {
     let operators = period(detail, now).map_or(&[][..], featured_operators);
     state.set_value(FAVOR_LIST, json!(operators))?;
     if !state.contains(GROUP) {
@@ -82,11 +81,11 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
     })
 }
 
-fn detail_required(package: &Package) -> Result<Record<'_>, RuleError> {
+fn detail_required(package: &Package) -> RuleResult<Record<'_>> {
     content(package).or_internal("第十二章战备支援缺少活动内容")
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(basic) = basic(package) else {
         return Ok(());
     };
@@ -110,7 +109,7 @@ pub(crate) fn on_clear(
     package: &Package,
     now: i64,
     stage: &StandardBattleStage,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !stage.zone_id.starts_with("main_") && !stage.zone_id.starts_with("weekly_") {
         return Ok(false);
     }
@@ -123,7 +122,7 @@ fn refresh_mission(
     state: &mut PlayerState,
     package: &Package,
     mission: &MissionDef,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &mission.ty, &mission.id) == MISSION_STATE_CLAIMED {
         return Ok(false);
     }
@@ -156,7 +155,7 @@ pub(super) fn claim(
     package: &Package,
     now: i64,
     claim: ActivityClaim<'_>,
-) -> Result<MissionOutcome, RuleError> {
+) -> RuleResult<MissionOutcome> {
     let mut out = MissionOutcome::default();
     if matches!(claim, ActivityClaim::Group(_))
         || !basic(package).is_some_and(|row| in_window(row, "RewardEndTime", now))
@@ -177,7 +176,7 @@ pub(super) fn claim_one(
     mission: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !basic(package).is_some_and(|row| in_window(row, "RewardEndTime", now))
         || !activity_reward_window_open(state, package, now, mission, group)
     {

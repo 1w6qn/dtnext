@@ -1,21 +1,15 @@
 pub(crate) use dtnext_rules_core::equipment as catalog;
 
 use std::collections::BTreeMap;
-
 use catalog::EquipInfo;
-
 use dtnext_data::record::strings;
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     char_i64, char_object, cost_items, costs_affordable, pay_costs, set_profile_value,
     template_unlocked, CharCostItem, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
 };
 use dtnext_rules_core::special_operator::is_special_operator;
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
 use crate::char_ops::merge_costs;
-use crate::{RuleError, RuleOptionExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipOutcome {
@@ -152,7 +146,7 @@ fn apply_equipment(
     template_id: Option<&str>,
     equip_id: &str,
     action: EquipAction,
-) -> Result<EquipOutcome, RuleError> {
+) -> RuleResult<EquipOutcome> {
     let package = package.or_internal("内容包缺失，无法校验模组表")?;
     let Some((info, record)) = catalog::lookup(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
@@ -169,7 +163,7 @@ fn apply_equipment(
         EquipAction::Unlock { now } => (now, None),
         EquipAction::Upgrade { now, level } => (now, Some(level)),
         EquipAction::Select => {
-            if !unlocked || profile.get("currentEquip").and_then(Value::as_str) == Some(equip_id) {
+            if !unlocked || profile.field_str("currentEquip") == Some(equip_id) {
                 return Ok(EquipOutcome::empty(char_inst_id));
             }
             set_profile_value(
@@ -214,7 +208,7 @@ fn apply_equipment(
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     entry.insert("hide".into(), Value::from(0));
-    let mut equip = profile.get("equip").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut equip = profile.field_object("equip").cloned().unwrap_or_default();
     equip.insert(equip_id.to_owned(), Value::Object(entry));
     set_profile_value(state, char_inst_id, &operator, template, "equip", Value::Object(equip))?;
     pay_costs(state, package, now, &costs)?;
@@ -233,7 +227,7 @@ pub fn unlock_equipment(
     char_inst_id: i64,
     template_id: Option<&str>,
     equip_id: &str,
-) -> Result<EquipOutcome, RuleError> {
+) -> RuleResult<EquipOutcome> {
     apply_equipment(
         state, package, char_inst_id, template_id, equip_id, EquipAction::Unlock { now },
     )
@@ -247,7 +241,7 @@ pub fn upgrade_equipment(
     template_id: Option<&str>,
     equip_id: &str,
     target_level: i64,
-) -> Result<EquipOutcome, RuleError> {
+) -> RuleResult<EquipOutcome> {
     apply_equipment(
         state, package, char_inst_id, template_id, equip_id,
         EquipAction::Upgrade { now, level: target_level },
@@ -260,7 +254,7 @@ pub fn set_equipment(
     char_inst_id: i64,
     template_id: Option<&str>,
     equip_id: &str,
-) -> Result<EquipOutcome, RuleError> {
+) -> RuleResult<EquipOutcome> {
     apply_equipment(
         state, package, char_inst_id, template_id, equip_id, EquipAction::Select,
     )
@@ -272,7 +266,7 @@ pub(crate) fn upgrade_targets(
     operator: &Map<String, Value>,
     active: &str,
 ) -> Vec<(String, i64, Vec<CharCostItem>, Vec<String>)> {
-    let Some(base) = operator.get("charId").and_then(Value::as_str) else {
+    let Some(base) = operator.field_str("charId") else {
         return vec![];
     };
     let mut out = Vec::new();

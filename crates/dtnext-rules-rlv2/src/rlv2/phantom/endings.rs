@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_1";
@@ -81,7 +82,7 @@ pub(in crate::rlv2) fn event_battle(choice: &str, now: i64, event_index: &str) -
 fn clear(outer: &Value, ending: &str) -> bool {
     let recorded = outer.pointer("/record/bandCnt").and_then(Value::as_object)
         .into_iter().flat_map(Map::values)
-        .any(|row| row[ending].as_i64().unwrap_or(0) > 0);
+        .any(|row| row[ending].i64_or_zero() > 0);
     let archived = outer.pointer("/record/history").and_then(Value::as_array)
         .into_iter().flatten()
         .any(|row| row["ending"].as_str() == Some(ending)
@@ -96,7 +97,7 @@ pub(in crate::rlv2) fn scene(
     node_type: i64,
     node_index: &str,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Option<&'static str>, RuleError> {
+) -> RuleResult<Option<&'static str>> {
     if node_type != 32 || !(1..=5).contains(&zone) {
         return Ok(None);
     }
@@ -212,8 +213,8 @@ pub(crate) fn settle(
     brief: &Value,
     record: &Value,
     success: bool,
-) -> Result<(), RuleError> {
-    let mode = brief["mode"].as_str().unwrap_or_default();
+) -> RuleResult {
+    let mode = brief["mode"].str_or_empty();
     if !matches!(mode, "NORMAL" | "EASY" | "HARD") {
         return Ok(());
     }
@@ -223,10 +224,8 @@ pub(crate) fn settle(
     if mode == "EASY" {
         return Ok(());
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return Err(RuleError::internal("古堡主题内容缺失"));
-    };
-    let grade = if mode == "HARD" { 4 } else { brief["modeGrade"].as_i64().unwrap_or(0) };
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("古堡主题内容缺失")?;
+    let grade = if mode == "HARD" { 4 } else { brief["modeGrade"].i64_or_zero() };
     let ending = brief["ending"].as_str().filter(|id| ENDINGS.contains(id));
     if success {
         if let Some(ending) = ending {
@@ -244,9 +243,9 @@ pub(crate) fn settle(
             if row.i64("ModeDifficulty") != Some(mode_id("NORMAL")) {
                 continue;
             }
-            let id = row.i64("Grade").unwrap_or(0);
+            let id = row.i64_or_zero("Grade");
             let entry = &mut outer["collect"]["modeGrade"]["NORMAL"][id.to_string()];
-            let status = entry["state"].as_i64().unwrap_or(0);
+            let status = entry["state"].i64_or_zero();
             let next = if success && id <= grade {
                 2
             } else if id <= 3 || (success && id == grade.saturating_add(1)) {
@@ -257,7 +256,7 @@ pub(crate) fn settle(
             entry["state"] = json!(status.max(next));
         }
     }
-    for id in record["relicList"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for id in record["relicList"].array_items().filter_map(Value::as_str) {
         if roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC") {
             outer["collect"]["relic"][id] = json!({"state":2,"progress":[]});
         }
@@ -267,7 +266,7 @@ pub(crate) fn settle(
         (SCARF, clear(outer, ENDINGS[1])),
         (DANCE, ENDINGS.iter().any(|ending| clear(outer, ending))),
     ] {
-        if unlocked && outer["collect"]["relic"][id]["state"].as_i64().unwrap_or(0) == 0 {
+        if unlocked && outer["collect"]["relic"][id]["state"].i64_or_zero() == 0 {
             outer["collect"]["relic"][id] = json!({"state":1,"progress":[]});
         }
     }
@@ -281,8 +280,8 @@ fn unlock_bands(
     brief: &Value,
     record: &Value,
     success: bool,
-) -> Result<(), RuleError> {
-    let mut total = |name: &str| -> Result<i64, RuleError> {
+) -> RuleResult {
+    let mut total = |name: &str| -> RuleResult<i64> {
         let path = ["rlv2", "progress", THEME, name];
         let added = crate::ext::ext_get_i64(state, &["rlv2", "run", name]).unwrap_or(0);
         let new = crate::ext::ext_get_i64(state, &path).unwrap_or(0).saturating_add(added);
@@ -291,8 +290,8 @@ fn unlock_bands(
     };
     let reached_4 = current.pointer("/map/zones/4").is_some();
     let hp = brief.pointer("/endProperty/hp").and_then(Value::as_i64).unwrap_or(0);
-    let profession = |id: &str| record["cntRecruitProfession"][id].as_i64().unwrap_or(0);
-    let count = record["cntRecruitChar"].as_i64().unwrap_or(0);
+    let profession = |id: &str| record["cntRecruitProfession"][id].i64_or_zero();
+    let count = record["cntRecruitChar"].i64_or_zero();
     for (id, unlocked) in [
         (2, reached_4),
         (3, total("goldGained")? >= 200),
@@ -306,7 +305,7 @@ fn unlock_bands(
     ] {
         if unlocked {
             let entry = &mut outer["collect"]["band"][format!("rogue_1_band_{id}")];
-            if entry["state"].as_i64().unwrap_or(0) == 0 {
+            if entry["state"].i64_or_zero() == 0 {
                 *entry = json!({"state":1,"progress":null});
             }
         }

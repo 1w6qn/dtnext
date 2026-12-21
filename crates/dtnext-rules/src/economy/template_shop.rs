@@ -19,22 +19,18 @@ pub use act38side::refresh_firework_exchange;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{act13d5, act25side as lone_trail, stage_cleared};
 use dtnext_rules_core::activity::story_collection::{self, ShopAccess};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_rules_core::tables::{
     DISPLAY_META_CLASS, DISPLAY_META_TABLE, ACTIVITY_TABLE, ACTIVITY_CLASS,
 };
-use dtnext_rules_core::reward::{matching_replication_items, replication_entries, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::reward::{matching_replication_items, replication_entries};
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::activities::shared::sidestory::SideStory;
-use crate::{ConfigBlobs, PlayerEdit, RuleError, RuleOptionExt};
+use crate::{ConfigBlobs, PlayerEdit};
 
 mod casimir;
 
@@ -56,7 +52,7 @@ pub struct TemplateShopTables {
 }
 
 impl TemplateShopTables {
-    pub fn from_source(src: &ConfigBlobs) -> Result<Self, RuleError> {
+    pub fn from_source(src: &ConfigBlobs) -> RuleResult<Self> {
         let Some(bytes) = src.get(FILE_TEMPLATE_SHOP) else {
             return Ok(Self::default());
         };
@@ -195,35 +191,33 @@ impl TemplateShopTables {
         let entry = entry.as_object()?;
         let mut spent = 0i64;
         for group in shop["shopGroup"].as_object()?.values() {
-            for (id, good) in group["shopGood"].as_object().into_iter().flatten() {
-                let price = good["price"].as_i64().unwrap_or(0).max(0);
+            for (id, good) in group["shopGood"].object_entries() {
+                let price = good["price"].i64_or_zero().max(0);
                 spent = spent.saturating_add(price.saturating_mul(bought_count(entry, id).max(0)));
             }
-            for (id, tiers) in group["progressGoods"].as_object().into_iter().flatten() {
+            for (id, tiers) in group["progressGoods"].object_entries() {
                 let (order, consumed) = progress_state(entry, id);
-                for tier in tiers.as_array().into_iter().flatten() {
+                for tier in tiers.array_items() {
                     if tier["order"].as_i64().is_some_and(|value| value < order || (value == order && consumed == 1)) {
-                        spent = spent.saturating_add(tier["price"].as_i64().unwrap_or(0).max(0));
+                        spent = spent.saturating_add(tier["price"].i64_or_zero().max(0));
                     }
                 }
             }
         }
         Some(ceiling.saturating_sub(spent)
-            .saturating_sub(entry.get("coin").and_then(Value::as_i64).unwrap_or(0).max(0)).max(0))
+            .saturating_sub(entry.field_i64("coin").unwrap_or(0).max(0)).max(0))
     }
 
     /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
-    pub fn get_good_list(&self, shop_id: &str, now: i64) -> Result<GoodListOutcome, RuleError> {
+    pub fn get_good_list(&self, shop_id: &str, now: i64) -> RuleResult<GoodListOutcome> {
         let mut data = self
             .shops
             .get(shop_id).cloned().or_bad_request("未知模板商店")?;
         // 原生用此值显示下一次扩充倒计时；没有未来分组时与已抓取响应一样为 -1。
-        let next_sync_time = data
-            .get("shopGroup")
-            .and_then(Value::as_object)
+        let next_sync_time = data.field_object("shopGroup")
             .into_iter()
             .flat_map(|groups| groups.values())
-            .filter_map(|group| group.get("startTime").and_then(Value::as_i64))
+            .filter_map(|group| group.field_i64("startTime"))
             .filter(|start| *start > now)
             .min()
             .unwrap_or(NEXT_SYNC_TIME);
@@ -279,9 +273,7 @@ fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
         Some(Value::Array(items)) => {
             let mut out = Map::new();
             for (index, item) in items.iter().enumerate() {
-                let key = item
-                    .get("progressGoodId")
-                    .and_then(Value::as_str)
+                let key = item.field_str("progressGoodId")
                     .map(str::to_string)
                     .unwrap_or_else(|| index.to_string());
                 let tiers = item
@@ -299,7 +291,7 @@ fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
 
 fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
-    let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
+    let normalized_id = raw.field_str("shopId").unwrap_or(shop_id);
     shop.insert("shopId".to_string(), json!(normalized_id));
     for field in ["shopName", "type", "iconColorCodes", "buttonColorCodes", "dtnextAct9d0Wallet", "dtnextAct9d0ProgressCharacter", "dtnextAct9d0DirectFurniture"] {
         if let Some(value) = raw.get(field) {
@@ -328,9 +320,7 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
         .enumerate()
     {
         let mut normalized = Map::new();
-        let group_key = group
-            .get("shopGroupId")
-            .and_then(Value::as_str)
+        let group_key = group.field_str("shopGroupId")
             .map(str::to_string)
             .unwrap_or_else(|| {
                 if fallback_id.is_empty() {
@@ -421,7 +411,7 @@ pub fn purchase_template_shop_good(
     tables: &TemplateShopTables,
     now: i64,
     purchase: &TemplateShopPurchase,
-) -> Result<BuyOutcome, RuleError> {
+) -> RuleResult<BuyOutcome> {
     tables.buy_good(player.state, package, now, purchase, None)
 }
 
@@ -433,7 +423,7 @@ impl TemplateShopTables {
         now: i64,
         purchase: &TemplateShopPurchase,
         mut preview: Option<&mut preview::Quote>,
-    ) -> Result<BuyOutcome, RuleError> {
+    ) -> RuleResult<BuyOutcome> {
         let shop_id = purchase.shop_id.as_str();
         let good_id = purchase.good_id.as_str();
         let count = purchase.count;
@@ -605,13 +595,10 @@ impl TemplateShopTables {
         } else {
             mirrors = coin_mirrors(state, package, shop_id, now);
             let coin = entry
-                .get("coin")
-                .and_then(Value::as_i64).filter(|coin| *coin >= 0).or_internal("模板商店余额无效")?;
+                .field_i64("coin").filter(|coin| *coin >= 0).or_internal("模板商店余额无效")?;
             for path in &mirrors {
                 let path: Vec<&str> = path.iter().map(String::as_str).collect();
-                if state.get_i64(&path) != Some(coin) {
-                    return Err(RuleError::internal("模板商店与活动余额不一致"));
-                }
+                RuleError::internal_if(state.get_i64(&path) != Some(coin), "模板商店与活动余额不一致")?;
             }
             coin
         };
@@ -620,15 +607,13 @@ impl TemplateShopTables {
             view.balance = Some(coin);
             view.status = "条件未满足";
         }
-        let (price, progress, bought) = match good.get("goodType").and_then(Value::as_str) {
+        let (price, progress, bought) = match good.field_str("goodType") {
             Some("PROGRESS") => {
                 // 原生阶梯详情每次只购买一档；info 不记录阶梯次数。
                 if count != 1 {
                     return Err(purchase_rejected());
                 }
-                let progress_id = good
-                    .get("progressGoodId")
-                    .and_then(Value::as_str)
+                let progress_id = good.field_str("progressGoodId")
                     .filter(|id| !id.is_empty()).or_internal("模板商店阶梯 id 缺失")?;
                 let tiers = group
                     .get("progressGoods")
@@ -639,8 +624,8 @@ impl TemplateShopTables {
                     .get("progressInfo")
                     .and_then(|map| map.get(progress_id))
                     .is_some_and(|record| {
-                        record.get("order").and_then(Value::as_i64).is_none()
-                            || record.get("count").and_then(Value::as_i64).is_none()
+                        record.field_i64("order").is_none()
+                            || record.field_i64("count").is_none()
                     })
                 {
                     return Err(RuleError::internal("模板商店阶梯存档无效"));
@@ -664,18 +649,14 @@ impl TemplateShopTables {
                 // 按显式 order 查找，不依赖数组顺序或普通商品购买记录。
                 let mut orders = std::collections::BTreeSet::new();
                 for tier in tiers {
-                    let order = tier
-                        .get("order")
-                        .and_then(Value::as_i64)
+                    let order = tier.field_i64("order")
                         .filter(|order| (1..=i64::from(i32::MAX)).contains(order))
                         .or_internal("模板商店阶梯顺序无效")?;
-                    if !orders.insert(order) {
-                        return Err(RuleError::internal("模板商店阶梯顺序重复"));
-                    }
+                    RuleError::internal_if(!orders.insert(order), "模板商店阶梯顺序重复")?;
                 }
                 let Some(tier) = tiers
                     .iter()
-                    .find(|tier| tier.get("order").and_then(Value::as_i64) == Some(order))
+                    .find(|tier| tier.field_i64("order") == Some(order))
                 else {
                     return Err(purchase_rejected());
                 };
@@ -717,8 +698,7 @@ impl TemplateShopTables {
                 else {
                     return Err(purchase_rejected());
                 };
-                let avail = good
-                    .get("availCount").and_then(Value::as_i64).or_internal("模板商店限购配置缺失")?;
+                let avail = good.field_i64("availCount").or_internal("模板商店限购配置缺失")?;
                 if avail > 0 && total > avail {
                     return Err(purchase_rejected());
                 }
@@ -749,9 +729,7 @@ impl TemplateShopTables {
                         && reward.id == act38side::PERFUMER_SKIN))
                     && reward.item_type == "CHAR_SKIN";
                 if unique_skin && (count != 1
-                        || state
-                            .get_i64(&["skin", "characterSkins", &reward.id])
-                            .unwrap_or_default()
+                        || state.get_i64_or_zero(&["skin", "characterSkins", &reward.id])
                             > 0)
                 {
                     if let Some(view) = preview.as_deref_mut() { view.status = "已经拥有"; }
@@ -968,7 +946,7 @@ impl TemplateShopTables {
         furniture: &RewardBundle,
         bought: i64,
         amount: i64,
-    ) -> Result<Option<(i64, RewardBundle)>, RuleError> {
+    ) -> RuleResult<Option<(i64, RewardBundle)>> {
         let Some(history) = root.get(ACT12_ORIGINAL_SHOP_ID).and_then(Value::as_object) else {
             return Ok(None);
         };
@@ -979,12 +957,12 @@ impl TemplateShopTables {
             .and_then(Value::as_object).or_internal("多索雷斯假日原版商店目录缺失")?;
         let original = groups
             .values()
-            .filter_map(|group| group.get("shopGood").and_then(Value::as_object))
+            .filter_map(|group| group.field_object("shopGood"))
             .flat_map(|goods| goods.iter())
             .find_map(|(good_id, good)| {
                 let item = good.get("item")?;
-                (item.get("id").and_then(Value::as_str) == Some(furniture.id.as_str())
-                    && item.get("type").and_then(Value::as_str) == Some("FURN"))
+                (item.field_str("id") == Some(furniture.id.as_str())
+                    && item.field_str("type") == Some("FURN"))
                 .then_some((good_id, item))
             });
         let Some((good_id, original_item)) = original else {
@@ -1032,9 +1010,7 @@ fn replication_voucher(package: &Package, token: Record<'_>) -> Option<RewardBun
 fn find_good<'a>(shop: &'a Value, good_id: &str) -> Option<(&'a str, &'a Value, &'a Value)> {
     let groups = shop.get("shopGroup")?.as_object()?;
     for (group_id, group) in groups {
-        let good = group
-            .get("shopGood")
-            .and_then(Value::as_object)
+        let good = group.field_object("shopGood")
             .and_then(|goods| goods.get(good_id));
         if let Some(good) = good {
             return Some((group_id.as_str(), group, good));
@@ -1068,22 +1044,19 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
     let root = package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let list = root.list("BasicInfo")?;
     let mut windows: HashMap<String, Vec<ShopWindow>> = HashMap::new();
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(value) = entry.table("Value") else {
             continue;
         };
-        let Some(shop_id) = value.str("TemplateShopId").filter(|id| !id.is_empty()) else {
+        let Some(shop_id) = value.nonempty_str("TemplateShopId") else {
             continue;
         };
-        let start = value.i64("StartTime").unwrap_or(0);
+        let start = value.i64_or_zero("StartTime");
         if start <= 0 {
             continue;
         }
-        let end = match value.i64("RewardEndTime").unwrap_or(0) {
-            0 => value.i64("EndTime").unwrap_or(0),
+        let end = match value.i64_or_zero("RewardEndTime") {
+            0 => value.i64_or_zero("EndTime"),
             end => end,
         };
         windows
@@ -1127,8 +1100,8 @@ fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -
                 .any(|window| now >= window.start && (window.end <= 0 || now <= window.end));
         }
     }
-    let start = shop.get("startTime").and_then(Value::as_i64).unwrap_or(0);
-    let end = shop.get("endTime").and_then(Value::as_i64).unwrap_or(-1);
+    let start = shop.field_i64("startTime").unwrap_or(0);
+    let end = shop.field_i64("endTime").unwrap_or(-1);
     if start > 0 && now < start {
         return false;
     }
@@ -1200,27 +1173,23 @@ fn coin_mirrors(
 
 /// 组开放后仍须买完 preGroup，对应 lockDesc 的「购买完前一阶段解锁新奖励」。
 fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now: i64) -> bool {
-    let Some(groups) = shop.get("shopGroup").and_then(Value::as_object) else {
+    let Some(groups) = shop.field_object("shopGroup") else {
         return false;
     };
     let Some(group) = groups.get(group_id) else {
         return false;
     };
-    if let Some(start) = group.get("startTime").and_then(Value::as_i64) {
+    if let Some(start) = group.field_i64("startTime") {
         if start > 0 && now < start {
             return false;
         }
     }
-    if group
-        .get("endTime")
-        .and_then(Value::as_i64)
+    if group.field_i64("endTime")
         .is_some_and(|end| end > 0 && now > end)
     {
         return false;
     }
-    let Some(pre) = group
-        .get("preGroup")
-        .and_then(Value::as_str)
+    let Some(pre) = group.field_str("preGroup")
         .filter(|id| !id.is_empty())
     else {
         return true;
@@ -1233,16 +1202,14 @@ fn group_unlocked(entry: &Map<String, Value>, shop: &Value, group_id: &str, now:
 
 /// NORMAL 需买满正限额，PROGRESS 需停在最大 order 且 count=1。
 fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
-    let Some(goods) = group.get("shopGood").and_then(Value::as_object) else {
+    let Some(goods) = group.field_object("shopGood") else {
         return false;
     };
-    let tiers = group.get("progressGoods").and_then(Value::as_object);
+    let tiers = group.field_object("progressGoods");
     for (good_id, good) in goods {
-        let progress_id = good
-            .get("progressGoodId")
-            .and_then(Value::as_str)
+        let progress_id = good.field_str("progressGoodId")
             .unwrap_or("");
-        let is_progress = good.get("goodType").and_then(Value::as_str) == Some("PROGRESS")
+        let is_progress = good.field_str("goodType") == Some("PROGRESS")
             && !progress_id.is_empty();
         if is_progress {
             let last_order = tiers
@@ -1251,7 +1218,7 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
                 .and_then(|tiers| {
                     tiers
                         .iter()
-                        .filter_map(|tier| tier.get("order").and_then(Value::as_i64))
+                        .filter_map(|tier| tier.field_i64("order"))
                         .max()
                 })
                 .unwrap_or(0);
@@ -1263,7 +1230,7 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
                 return false;
             }
         } else {
-            let avail = good.get("availCount").and_then(Value::as_i64).unwrap_or(0);
+            let avail = good.field_i64("availCount").unwrap_or(0);
             if avail > 0 && bought_count(entry, good_id) < avail {
                 return false;
             }
@@ -1273,13 +1240,11 @@ fn group_purchased_out(entry: &Map<String, Value>, group: &Value) -> bool {
 }
 
 fn bought_count(entry: &Map<String, Value>, good_id: &str) -> i64 {
-    entry
-        .get("info")
-        .and_then(Value::as_array)
+    entry.field_array("info")
         .and_then(|list| {
             list.iter()
-                .find(|record| record.get("id").and_then(Value::as_str) == Some(good_id))
-                .and_then(|record| record.get("count").and_then(Value::as_i64))
+                .find(|record| record.field_str("id") == Some(good_id))
+                .and_then(|record| record.field_i64("count"))
         })
         .unwrap_or(0)
 }
@@ -1289,7 +1254,7 @@ fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
         return;
     };
     for record in list.iter_mut() {
-        if record.get("id").and_then(Value::as_str) != Some(good_id) {
+        if record.field_str("id") != Some(good_id) {
             continue;
         }
         if let Value::Object(map) = record {
@@ -1301,9 +1266,7 @@ fn record_bought(entry: &mut Map<String, Value>, good_id: &str, total: i64) {
 }
 
 fn progress_state(entry: &Map<String, Value>, progress_id: &str) -> (i64, i64) {
-    let record = entry
-        .get("progressInfo")
-        .and_then(Value::as_object)
+    let record = entry.field_object("progressInfo")
         .and_then(|map| map.get(progress_id));
     let order = record
         .and_then(|record| record.get("order"))
@@ -1327,10 +1290,8 @@ fn store_progress(entry: &mut Map<String, Value>, progress_id: &str, order: i64,
 }
 
 /// 商品数值缺失或为负属于配置错误，不能降为免费商品。
-fn configured_price(value: &Value) -> Result<i64, RuleError> {
-    value
-        .get("price")
-        .and_then(Value::as_i64).filter(|price| *price >= 0).or_internal("模板商店价格缺失或无效")
+fn configured_price(value: &Value) -> RuleResult<i64> {
+    value.field_i64("price").filter(|price| *price >= 0).or_internal("模板商店价格缺失或无效")
 }
 
 /// The local catalog may only extend normal stock with evidence-backed FBO
@@ -1381,7 +1342,7 @@ fn local_act9d0_good_supported(
         Some("PROGRESS") => {
             let Some(character) = shop["dtnextAct9d0ProgressCharacter"].as_str()
                 .and_then(|id| package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)) else { return false; };
-            let Some(potential) = character.str("PotentialItemId").filter(|id| !id.is_empty()) else { return false; };
+            let Some(potential) = character.nonempty_str("PotentialItemId") else { return false; };
             let Some(max) = character.i64("MaxPotentialLevel").filter(|n| *n > 0) else { return false; };
             let Some(tiers) = good["progressGoodId"].as_str()
                 .and_then(|id| group["progressGoods"][id].as_array()) else { return false; };
@@ -1399,15 +1360,10 @@ fn local_act9d0_good_supported(
     }
 }
 
-fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
-    let id = item
-        .get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).or_internal("模板商店物品 id 缺失")?;
-    let ty = item
-        .get("type")
-        .and_then(Value::as_str).filter(|ty| !ty.is_empty()).or_internal("模板商店物品类型缺失")?;
-    let count = item
-        .get("count")
-        .and_then(Value::as_i64)
+fn item_bundle(item: &Value) -> RuleResult<RewardBundle> {
+    let id = item.field_str("id").filter(|id| !id.is_empty()).or_internal("模板商店物品 id 缺失")?;
+    let ty = item.field_str("type").filter(|ty| !ty.is_empty()).or_internal("模板商店物品类型缺失")?;
+    let count = item.field_i64("count")
         .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
         .or_internal("模板商店物品数量缺失或无效")?;
     Ok(RewardBundle::new(id, count, ty))
@@ -1418,7 +1374,7 @@ pub(crate) fn grant_template_rewards(
     package: Option<&Package>,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut items = Vec::new();
     for reward in rewards {
         if reward.item_type == "CHAR" {

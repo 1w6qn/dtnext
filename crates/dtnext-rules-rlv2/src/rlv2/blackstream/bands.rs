@@ -1,16 +1,11 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::super::{EV_STORY, has_relic};
 use super::super::recruit_effects::HopeProfession;
 use super::super::{
     RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
     rng_below, rng_chance, seed,
 };
-use crate::{RuleError, RuleOptionExt};
 use dtnext_rules_core::character::{GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, record_profession};
 use crate::ext::{ext_get, ext_get_i64, ext_get_str, ext_set, ext_set_i64};
@@ -352,7 +347,7 @@ pub(in crate::rlv2) fn command_recovery(
             match (buff.key.as_str(), buff_text(&buff, "id")) {
                 ("battle_extra_reward", Some("rogue_6_hp")) => {
                     let hp = &mut property["hp"];
-                    let before = hp["current"].as_i64().unwrap_or(0);
+                    let before = hp["current"].i64_or_zero();
                     let max = hp["max"].as_i64().unwrap_or(before);
                     let after = before
                         .saturating_add(buff.num("count").unwrap_or_default() as i64)
@@ -361,7 +356,7 @@ pub(in crate::rlv2) fn command_recovery(
                     earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + after - before);
                 }
                 ("battle_extra_drop", Some("rogue_6_shield")) => {
-                    let before = property["shield"].as_i64().unwrap_or(0);
+                    let before = property["shield"].i64_or_zero();
                     if before < buff.num("has_less").unwrap_or_default() as i64 {
                         let amount = buff.num("count").unwrap_or_default() as i64;
                         property["shield"] = json!(before.saturating_add(amount));
@@ -455,7 +450,7 @@ pub(in crate::rlv2) fn on_enter_floor(
     zone: i64,
     recalled: bool,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !is_rl06(current)
         || !(1000..=1005).contains(&zone)
         || (!has_relic(current, CHESSBOX) && !has_relic(current, TREAD))
@@ -540,7 +535,7 @@ pub(in crate::rlv2) fn on_zone_revealed(
     player: &mut Value,
     zone: i64,
     map: &Value,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     if !is_rl06(current) || !(1000..=1005).contains(&zone) || !has_relic(current, TREAD) {
         return Ok(0);
     }
@@ -611,7 +606,7 @@ pub(in crate::rlv2) fn record_geology_nodes(
     pkg: &Package,
     current: &Value,
     kinds: impl IntoIterator<Item = i64>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_rl06(current) || !has_relic(current, GEOLOGY_NOTES) {
         return Ok(());
     }

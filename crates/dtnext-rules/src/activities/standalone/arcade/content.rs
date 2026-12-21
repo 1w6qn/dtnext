@@ -1,10 +1,7 @@
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::item_type_name;
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
-
 use crate::activities::shared::tables::dictionary;
-use crate::{RuleError, RuleOptionExt};
 
 pub(super) const TYPE: &str = "ARCADE";
 
@@ -143,7 +140,7 @@ pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'
     crate::activities::shared::tables::detail_entries(package, "TypeActArcadeData")
 }
 
-pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
+pub(super) fn load(package: &Package, id: &str) -> RuleResult<Activity> {
     let schedule =
         schedule(package, id).or_bad_request("未知的视相博物馆活动")?;
     let config = details(package)
@@ -244,7 +241,7 @@ fn read_stage(row: Record<'_>) -> Option<Stage> {
 }
 
 fn read_badge(id: &str, row: Record<'_>) -> Option<Badge> {
-    let badge_type = row.i64("BadgeType").unwrap_or(0); // COMMON 是 FlatBuffers 默认值。
+    let badge_type = row.i64_or_zero("BadgeType"); // COMMON 是 FlatBuffers 默认值。
     let mut tiers: Vec<_> = dictionary(row, "Tiers")
         .map(|(tier_id, row)| {
             // 这两期的活动表将珐琅解锁条件保存在 UnlockDesc 中，RuneData 存放解锁后的增益。
@@ -277,9 +274,7 @@ fn read_badge(id: &str, row: Record<'_>) -> Option<Badge> {
     tiers.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
     Some(Badge {
         id: id.to_owned(),
-        zone_id: row
-            .str("ScoreZone")
-            .filter(|zone| !zone.is_empty())
+        zone_id: row.nonempty_str("ScoreZone")
             .map(str::to_owned),
         tiers: tiers.into_iter().map(|(_, tier)| tier).collect(),
     })

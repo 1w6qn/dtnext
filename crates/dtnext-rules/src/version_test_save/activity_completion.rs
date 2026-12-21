@@ -1,4 +1,4 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
     activity::act9d0::basic,
     mission::{
@@ -6,12 +6,10 @@ use dtnext_rules_core::{
         group_unlocked, set_node, stage_state,
     },
 };
-use dtnext_state::PlayerState;
-use serde_json::Value;
 
-use crate::{RuleError, RuleOptionExt, act9d0, autochess, mission};
+use crate::{act9d0, autochess, mission};
 
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut draft = state.fork();
     seed_regulation(&mut draft, package, now)?;
     seed_side_stories(&mut draft, package, now)?;
@@ -19,7 +17,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     Ok(())
 }
 
-fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn seed_regulation(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(data) = autochess::AutoChessData::load(package) else {
         return Ok(());
     };
@@ -106,7 +104,7 @@ fn seed_released_special_terminal_themes(
     package: &Package,
     data: &autochess::AutoChessData,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if data.is_legacy() {
         return Ok(());
     }
@@ -171,11 +169,7 @@ mod terminal_theme_fixture_tests {
     }
 }
 
-fn seed_side_stories(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn seed_side_stories(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for edition in act9d0::active_ids(package, now, true).filter(|id| !act9d0::custom_edition(id)) {
         if !act9d0::rewarding(package, edition, now) || !act9d0::entered(state, package, edition) {
             continue;

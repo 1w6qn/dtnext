@@ -1,12 +1,9 @@
 use super::{Activity, Battle, Finish, TYPE, rows};
-use crate::{RuleError, RuleOptionExt};
-use dtnext_data::Record;
-use dtnext_state::PlayerState;
-use serde_json::json;
+use dtnext_rules_core::prelude::*;
 use std::collections::BTreeSet;
 
 fn sort_id(record: Record<'_>) -> i64 {
-    record.i64("SortId").unwrap_or(0)
+    record.i64_or_zero("SortId")
 }
 
 pub(super) fn areas(activity: Activity<'_>) -> Vec<(&str, Record<'_>)> {
@@ -19,7 +16,7 @@ pub(super) fn open_area(
     state: &mut PlayerState,
     activity: Activity<'_>,
     area: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let path = ["activity", TYPE, activity.id, "areas", area];
     if state.contains(&path) {
         return Ok(false);
@@ -46,7 +43,7 @@ fn ratings<'a>(
 
 fn rating_at_cost(activity: Activity<'_>, stage_id: &str, cost: i64) -> Option<i64> {
     ratings(activity, stage_id)
-        .filter(|row| cost <= row.i64("CostUpLimit").unwrap_or(0))
+        .filter(|row| cost <= row.i64_or_zero("CostUpLimit"))
         .filter_map(|row| row.i64("RatingLevel"))
         .max()
 }
@@ -57,13 +54,10 @@ pub(super) fn start_rating(
     stage_id: &str,
     buffs: &[String],
     now: i64,
-) -> Result<Option<i64>, RuleError> {
-    let Some(area) = activity
+) -> RuleResult<Option<i64>> {
+    let area = activity
         .entry("StageInfoData", stage_id)
-        .and_then(|row| row.str("AreaId"))
-    else {
-        return Err(RuleError::bad_request("拟构战场关卡不存在"));
-    };
+        .and_then(|row| row.str("AreaId")).or_bad_request("拟构战场关卡不存在")?;
     if !state.contains(&["activity", TYPE, activity.id, "areas", area])
         && !areas(activity)
             .first()
@@ -87,7 +81,7 @@ pub(super) fn start_rating(
             .or_bad_request("战备增益不存在或未开放")?;
         let group = effect.str("EffectGroupId").zip(effect.i64("Row")).or_internal("战备增益缺少分组配置")?;
         RuleError::reject_if(!used.insert(group), "同一分支的战备增益不可叠加")?;
-        cost = cost.saturating_add(effect.i64("Cost").unwrap_or(0));
+        cost = cost.saturating_add(effect.i64_or_zero("Cost"));
     }
     rating_at_cost(activity, stage_id, cost).map(Some).or_bad_request("战备增益超出区域拟真度上限")
 }
@@ -98,7 +92,7 @@ fn improve_stage(
     area: &str,
     stage_id: &str,
     rating: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let path = [
         "activity",
         TYPE,
@@ -109,7 +103,7 @@ fn improve_stage(
         stage_id,
         "rating",
     ];
-    let previous = state.get_i64(&path).unwrap_or(0);
+    let previous = state.get_i64_or_zero(&path);
     if rating <= previous {
         return Ok(0);
     }
@@ -136,7 +130,7 @@ pub(super) fn settle(
     battle: &Battle,
     passed: bool,
     outcome: &mut Finish,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let stage_id = battle.stage_id.as_str();
     let (area, stage) = activity
         .entry("StageInfoData", stage_id)

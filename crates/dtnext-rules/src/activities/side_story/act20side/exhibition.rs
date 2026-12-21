@@ -1,14 +1,8 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, seq::SliceRandom, Rng};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::activities::missions::{record_act20side, Act20sideEvent};
-use crate::{RewardBundle, RuleError, RuleOptionExt};
-
 use super::{
     content, empty_car, installed, items_response, owned, require_workshop, validate_car, EXT,
     PART, SLOTS, TYPE,
@@ -54,9 +48,7 @@ pub fn exhibition_profile(
                 | "assistCharList"
         )
     });
-    let assist_slot = card
-        .get("assistCharList")
-        .and_then(Value::as_array)
+    let assist_slot = card.field_array("assistCharList")
         .map_or(0, |agents| {
             agents
                 .iter()
@@ -75,7 +67,7 @@ pub fn receive_exhibition_vote(
     id: &str,
     now: i64,
     voted_at: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !content::edition_open(package, id, voted_at, false) || !has_joined(state, id) {
         return Ok(());
     }
@@ -89,14 +81,14 @@ pub fn receive_exhibition_vote(
     Ok(())
 }
 
-fn increment_hot_value(state: &mut PlayerState, id: &str, key: &str) -> Result<(), RuleError> {
+fn increment_hot_value(state: &mut PlayerState, id: &str, key: &str) -> RuleResult {
     let path = ["activity", TYPE, id, "hotValue", key];
-    let value = state.get_i64(&path).unwrap_or_default();
+    let value = state.get_i64_or_zero(&path);
     state.set_i64(&path, value.saturating_add(1).clamp(0, i64::from(i32::MAX)))?;
     Ok(())
 }
 
-pub(super) fn refresh_day(state: &mut PlayerState, id: &str, now: i64) -> Result<(), RuleError> {
+pub(super) fn refresh_day(state: &mut PlayerState, id: &str, now: i64) -> RuleResult {
     let day = crate::reset::latest_game_day_start(now);
     let day_path = [EXT, id, "judgeDay"];
     let previous = ext_get_i64(state, &day_path);
@@ -129,7 +121,7 @@ pub(super) fn judge(
     id: &str,
     rng: &mut StdRng,
     candidates: Vec<Value>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_workshop(state, package, now, id, false)?;
     refresh_day(state, id, now)?;
     let current = current(state, id);
@@ -194,7 +186,7 @@ pub(super) fn pick(
     picked: i64,
     rng: &mut StdRng,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_workshop(state, package, now, id, false)?;
     refresh_day(state, id, now)?;
     let current = current(state, id);
@@ -247,7 +239,7 @@ pub(super) fn pick(
 }
 
 fn real_candidate_uid(candidate: &Value) -> Option<&str> {
-    if candidate.get("isNpc").and_then(Value::as_bool) != Some(false) {
+    if candidate.field_bool("isNpc") != Some(false) {
         return None;
     }
     candidate

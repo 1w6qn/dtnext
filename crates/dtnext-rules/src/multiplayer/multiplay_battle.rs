@@ -1,11 +1,8 @@
-use crate::RuleOptionExt;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::{
     reward::RewardBundle,
     stage::{STAGES_CONTAINER, STAGE_TABLE},
 };
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
@@ -21,7 +18,7 @@ pub(super) fn next_battle_id(
     state: &mut PlayerState,
     namespace: &str,
     uid: &str,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let path = [namespace, "sequence"];
     let sequence = ext_get_i64(state, &path)
         .unwrap_or(0).checked_add(1).or_internal("促融共竞战斗序号超限")?;
@@ -29,16 +26,13 @@ pub(super) fn next_battle_id(
     Ok(format!("{namespace}:{uid}:{sequence}"))
 }
 
-pub(super) fn increment(state: &mut PlayerState, path: &[&str]) -> Result<(), RuleError> {
-    let count = state.get_i64(path).unwrap_or(0).saturating_add(1);
+pub(super) fn increment(state: &mut PlayerState, path: &[&str]) -> RuleResult {
+    let count = state.get_i64_or_zero(path).saturating_add(1);
     state.set_i64(path, count)?;
     Ok(())
 }
 
-pub(super) fn claimed_milestones(
-    state: &mut PlayerState,
-    path: &[&str],
-) -> Result<Vec<String>, RuleError> {
+pub(super) fn claimed_milestones(state: &mut PlayerState, path: &[&str]) -> RuleResult<Vec<String>> {
     let Some(claimed) = state.get(path) else {
         return Ok(Vec::new());
     };
@@ -51,7 +45,7 @@ pub(super) fn grant_first_clear(
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     let Some(count) = package
         .record(STAGE_TABLE, STAGES_CONTAINER, stage)
         .and_then(|row| row.i64("DiamondOnceDrop"))
@@ -70,7 +64,7 @@ pub(super) fn grant_first_clear(
     }))
 }
 
-pub(super) fn string<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
+pub(super) fn string<'a>(args: &'a Value, name: &str) -> RuleResult<&'a str> {
     args.get(name)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
@@ -81,7 +75,7 @@ pub(super) fn recent_partner(
     state: &mut PlayerState,
     receipt_path: &[&str],
     args: &Value,
-) -> Result<(String, String), RuleError> {
+) -> RuleResult<(String, String)> {
     let receipt = ext_get(state, receipt_path)
         .filter(|row| {
             args["sceneId"]
@@ -100,7 +94,7 @@ pub(super) fn cached_multi_response(
     pending: Option<&Value>,
     scene: Option<&str>,
     attach_to: Option<&str>,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let Some(receipt) = ext_get(state, receipt_path)
         .filter(|row| scene.map_or_else(|| pending.is_none(), |id| row["sceneId"] == id))
     else {
@@ -160,7 +154,7 @@ pub(super) fn save_training_response(
     mut pending: Value,
     settlement: Value,
     first_clear: Option<GrantedItem>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let first_clear_rewards = first_clear.as_slice();
     let response = json!({
         "result": 0, "data": settlement, "rewards": [], "unusualRewards": [],

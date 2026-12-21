@@ -1,11 +1,6 @@
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use dtnext_rules_core::random::SeededRng;
-use crate::{RuleError, RuleOptionExt};
-
 use super::random::{pool_index, pool_pick_indices, rng_below};
 use super::{
     has_relic, blackstream_relics, blackstream_story, buff_unlocked, caerula_archive,
@@ -36,7 +31,7 @@ fn choice_row(id: &str, value: Record<'_>) -> ChoiceRow {
     let display = value.table("DisplayData");
     ChoiceRow {
         id: id.to_owned(),
-        ty: value.i64("Type").unwrap_or(0),
+        ty: value.i64_or_zero("Type"),
         next_scene: value.str("NextSceneId").unwrap_or_default().to_owned(),
         func_icon: display.and_then(|row| row.str("FuncIconId")).unwrap_or_default().to_owned(),
         item_id: display.and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
@@ -102,9 +97,7 @@ pub(super) fn scene_choice_available(
     match choice.id.as_str() {
         "choice_ro6_normal3_2" => return scrap::has_instance(current, "rogue_6_scrap_G_01"),
         "choice_ro6_normal5_1" => {
-            return current["module"]["gridZone"]["stepRemain"]
-                .as_i64()
-                .unwrap_or(0)
+            return current["module"]["gridZone"]["stepRemain"].i64_or_zero()
                 >= 3;
         }
         "choice_ro6_normal5_3" => {
@@ -167,7 +160,7 @@ pub(super) fn scene_choice_available(
                 .is_some_and(|relics| {
                     relics
                         .values()
-                        .any(|relic| relic.get("id").and_then(Value::as_str) == Some(&item_id))
+                        .any(|relic| relic.field_str("id") == Some(&item_id))
                 })
             || scrap::has_instance(current, &item_id);
     }
@@ -189,8 +182,8 @@ pub(super) fn scene_choice_available(
 
 pub(super) fn available_hope(player: &Value) -> i64 {
     let hope = &player["property"]["population"];
-    hope["max"].as_i64().unwrap_or(0)
-        .saturating_sub(hope["cost"].as_i64().unwrap_or(0))
+    hope["max"].i64_or_zero()
+        .saturating_sub(hope["cost"].i64_or_zero())
         .max(0)
 }
 
@@ -226,7 +219,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
             continue;
         }
         let balance = if context.starts_with("票券") && current["game"]["theme"].as_str() == Some("rogue_5") {
-            current["inventory"]["consumable"]["rogue_5_divinationkit"].as_i64().unwrap_or(0)
+            current["inventory"]["consumable"]["rogue_5_divinationkit"].i64_or_zero()
         } else if context.starts_with("烛火") && current["game"]["theme"].as_str() == Some("rogue_5") {
             player["cursor"]["zone"].as_i64()
                 .and_then(|zone| current.pointer(&format!("/module/sky/zones/{zone}/ap")))
@@ -276,7 +269,7 @@ pub(super) fn choice_costs_affordable(current: &Value, player: &Value, descripti
                     fragments
                         .values()
                         .filter(|fragment| {
-                            fragment.get("used").and_then(Value::as_bool) != Some(true)
+                            fragment.field_bool("used") != Some(true)
                         })
                         .count() as i64
                 })
@@ -338,18 +331,15 @@ pub(super) fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<Str
         return out;
     };
     let prefix = format!("{theme}_");
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(key) = entry.str("Key") else {
             continue;
         };
         let Some(value) = entry.table("Value") else {
             continue;
         };
-        let ty = value.i64("Type").unwrap_or(0);
-        let rarity = value.i64("Rarity").unwrap_or(0);
+        let ty = value.i64_or_zero("Type");
+        let rarity = value.i64_or_zero("Rarity");
         let matched = match kind {
             "relic" => {
                 ty == 9
@@ -404,10 +394,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     let Some(list) = detail.list("ChoiceScenes") else {
         return all;
     };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(key) = entry.str("Key") else {
             continue;
         };
@@ -567,7 +554,7 @@ pub(super) fn build_scene_content(
     now: i64,
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if theme == "rogue_2" && node_type == caerula_commission::NODE {
         return Ok(caerula_commission::offer(detail, player, now, event_index));
     }

@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::push;
 use super::super::*;
 
@@ -85,15 +85,9 @@ pub(in crate::rlv2) fn show_choice(
         "choice_ro6_wish_6" | "choice_ro6_wish_7" | "choice_ro6_wish_11" => {
             has_relic(current, "rogue_6_relic_legacy_113")
         }
-        "choice_ro6_end1_1" => !current["map"]["zones"]["1004"]["nodes"]
-            .as_object()
-            .into_iter()
-            .flat_map(|nodes| nodes.values())
+        "choice_ro6_end1_1" => !current["map"]["zones"]["1004"]["nodes"].object_values()
             .any(|node| {
-                node["attach"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                node["attach"].array_items()
                     .any(|id| id.as_str() == Some("rogue_6_bubble_03"))
             }),
         _ => true,
@@ -138,10 +132,7 @@ pub(in crate::rlv2) fn filter_options(
                 .as_str()
                 .is_some_and(|id| id.ends_with("_enter"))
         {
-            let count = current["module"]["scrap"]["inventory"]
-                .as_object()
-                .into_iter()
-                .flat_map(|items| items.values())
+            let count = current["module"]["scrap"]["inventory"].object_values()
                 .filter(|item| {
                     item["id"]
                         .as_str()
@@ -221,17 +212,14 @@ pub(in crate::rlv2) fn register_island(
     state: &mut PlayerState,
     zone: &str,
     nodes: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     crate::ext::ext_set(state, &[ISLANDS, &[zone]].concat(), json!(nodes))?;
     Ok(())
 }
 
 pub(in crate::rlv2) fn is_island(state: &mut PlayerState, zone: &str, node: &str) -> bool {
     crate::ext::ext_get(state, &[ISLANDS, &[zone]].concat()).is_some_and(|nodes| {
-        nodes
-            .as_array()
-            .into_iter()
-            .flatten()
+        nodes.array_items()
             .any(|entry| entry.as_str() == Some(node))
     })
 }
@@ -382,12 +370,10 @@ pub(in crate::rlv2) fn allowed(current: &Value, choice: &str) -> bool {
         }
         "choice_ro6_end2_5" => has(PACT),
         "choice_ro6_final1_8" | "choice_ro6_final1_10" => {
-            current["player"]["property"]["gold"].as_i64().unwrap_or(0) >= 10
+            current["player"]["property"]["gold"].i64_or_zero() >= 10
         }
         "choice_ro6_revive_1" => {
-            current["player"]["property"]["hp"]["max"]
-                .as_i64()
-                .unwrap_or(0)
+            current["player"]["property"]["hp"]["max"].i64_or_zero()
                 >= 2
         }
         "choice_ro6_scout_1" | "choice_ro6_scout_3" => {
@@ -447,10 +433,8 @@ pub(in crate::rlv2) fn queue_battle(
     detail: &Record<'_>,
     stage: &str,
     seq: i64,
-) -> Result<Value, RuleError> {
-    if detail.dict_record("Stages", stage).is_none() {
-        return Err(RuleError::internal("命运节点关卡不在内容包中"));
-    }
+) -> RuleResult<Value> {
+    RuleError::internal_if(detail.dict_record("Stages", stage).is_none(), "命运节点关卡不在内容包中")?;
     let CursorNode { zone_key: zone, index: node, .. } =
         cursor_node(current).or_internal("命运节点位置缺失")?;
     let map_node = &mut current["map"]["zones"][&zone]["nodes"][&node];
@@ -503,7 +487,7 @@ pub(in crate::rlv2) fn resolve(
     next: &str,
     reward: &str,
     preview: Option<&str>,
-) -> Result<StoryChange, RuleError> {
+) -> RuleResult<StoryChange> {
     RuleError::reject_if(!allowed(current, choice), "不满足命运节点的选项条件")?;
     let mut out = StoryChange {
         events: Vec::new(),
@@ -517,7 +501,7 @@ pub(in crate::rlv2) fn resolve(
             .and_then(|items| {
                 items
                     .iter()
-                    .find(|(_, item)| item.get("id").and_then(Value::as_str) == Some(cost))
+                    .find(|(_, item)| item.field_str("id") == Some(cost))
             }).map(|(slot, _)| slot.clone()).or_bad_request("缺少仪式所需收藏品")?;
         current["inventory"]["relic"]
             .as_object_mut()
@@ -565,7 +549,7 @@ pub(in crate::rlv2) fn resolve(
                 }
             }
             "choice_ro6_chimera2_1" => {
-                let gold = player["property"]["gold"].as_i64().unwrap_or(0).max(0);
+                let gold = player["property"]["gold"].i64_or_zero().max(0);
                 add_property_i64(player, "gold", -gold);
                 run_counter_add(state, &["goldSpent"], gold);
                 out.pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, reward, now)?);
@@ -598,7 +582,7 @@ pub(in crate::rlv2) fn resolve(
                 if crate::ext::ext_get_i64(state, EXPLORER) != Some(1) || has_relic(current, OMEN) {
                     return Err(RuleError::bad_request("当前没有走散的探险者可救援"));
                 }
-                let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
+                let maximum = player["property"]["hp"]["max"].i64_or_zero();
                 add_hp(player, "max", -(maximum / 2));
                 clamp_hp_current(player);
                 out.pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, OMEN, now)?);
@@ -675,7 +659,7 @@ fn reward_relic(
     now: i64,
     salt: &str,
     premium: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let pool = if premium { "pool_treasure" } else { "node_story_curiosity_and_death" };
     if let Some(id) = super::super::blackstream_relics::draw(state, detail, current, pool, now, salt, 1)
         .pop().or_else(|| super::super::blackstream_relics::fallback(current))
@@ -687,7 +671,7 @@ fn reward_relic(
     Ok(())
 }
 
-pub(in crate::rlv2) fn battle_started(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn battle_started(state: &mut PlayerState) -> RuleResult {
     crate::ext::ext_remove(state, BATTLE)?;
     Ok(())
 }

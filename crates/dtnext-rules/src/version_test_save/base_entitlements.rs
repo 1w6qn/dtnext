@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-
+use dtnext_rules_core::prelude::*;
 use crate::{reset::{game_day_key, game_day_start_from_key, game_week_start_day}, social_credit, social_ops, RuleError};
 
 const MINIMUM_BASE_DAYS: i64 = 3;
@@ -16,7 +14,7 @@ pub(super) fn scenario_start(now: i64) -> i64 {
 }
 
 // 按已过的基建日逐日结算，确保信用与日标记来自同一套规则。
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<i64, RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<i64> {
     let fail = |reason: &str| RuleError::internal(format!("Template base credit: {reason}"));
     let start = scenario_start(now);
     let Some(registered) = state.get_i64(&["status", "registerTs"]) else {
@@ -29,7 +27,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
     let Some(rooms) = draft.get(&["building","roomSlots"]) else {
         return Err(fail("missing rooms"));
     };
-    let dorms: Vec<_> = rooms.as_object().into_iter().flatten()
+    let dorms: Vec<_> = rooms.object_entries()
         .filter(|(_,room)| room["roomId"]=="DORMITORY").collect();
     if dorms.len()!=4 || dorms.iter().any(|(_,room)| room["state"]!=2
         || room["completeConstructTime"].as_i64().is_none_or(|ts|ts>start)) {

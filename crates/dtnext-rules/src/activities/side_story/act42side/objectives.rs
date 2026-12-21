@@ -1,8 +1,6 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::char_profession;
 use dtnext_rules_core::medal::stat_number;
-use serde_json::Value;
-
 
 pub(super) fn matches(package: &Package, task: &str, stats: &Value, own: &[String]) -> bool {
     let extra = &stats["extraBattleInfo"];
@@ -23,7 +21,7 @@ pub(super) fn matches(package: &Package, task: &str, stats: &Value, own: &[Strin
 }
 
 fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) -> bool {
-    stats.as_array().into_iter().flatten().any(|row| {
+    stats.array_items().any(|row| {
         let key = &row["Key"];
         let Some(id) = key["charId"].as_str() else {
             return false;
@@ -36,10 +34,7 @@ fn deployed(package: &Package, stats: &Value, own: &[String], profession: &str) 
 }
 
 fn simple_count(stats: &Value, label: &str, target: Option<&str>) -> i64 {
-    stats
-        .as_object()
-        .into_iter()
-        .flatten()
+    stats.object_entries()
         .filter_map(|(key, value)| {
             let mut parts = key.split(',');
             let (Some("SIMPLE"), Some(id), Some(stat), None) =

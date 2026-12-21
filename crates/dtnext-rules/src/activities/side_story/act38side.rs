@@ -18,15 +18,10 @@ pub(crate) use content::{
 };
 
 use std::collections::{BTreeMap, HashSet};
-
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-
 use crate::grant::grant_activity_rewards;
-use crate::{GrantedItem, PlayerEdit, RuleError, RuleOptionExt};
-
+use crate::PlayerEdit;
 use content::{Activity, Plates};
 use progress::FireworkProgress;
 
@@ -108,8 +103,8 @@ pub struct Cell {
 impl Cell {
     fn read(record: Record<'_>) -> Option<Self> {
         Some(Self {
-            row: i32::try_from(record.i64("Row").unwrap_or(0)).ok()?,
-            col: i32::try_from(record.i64("Col").unwrap_or(0)).ok()?,
+            row: i32::try_from(record.i64_or_zero("Row")).ok()?,
+            col: i32::try_from(record.i64_or_zero("Col")).ok()?,
         })
     }
 }
@@ -148,7 +143,7 @@ struct Board {
 }
 
 impl Board {
-    fn submitted(&self, solution: &[PlateSlot]) -> Result<Vec<usize>, RuleError> {
+    fn submitted(&self, solution: &[PlateSlot]) -> RuleResult<Vec<usize>> {
         RuleError::reject_if(solution.len() > self.slots, "烟花设计超出槽位上限")?;
         let mut indices = Vec::with_capacity(solution.len());
         for piece in solution {
@@ -229,7 +224,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Unlocks, RuleError> {
+) -> RuleResult<Unlocks> {
     if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage_belongs(stage))
         || !entry_unlocked(state)
     {
@@ -256,7 +251,7 @@ fn open_commission(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(Activity, Plates), RuleError> {
+) -> RuleResult<(Activity, Plates)> {
     let mut current = None;
     for activity in content::activities(package, now) {
         let activity = activity?;
@@ -278,7 +273,7 @@ pub fn get_info(
     package: &Package,
     now: i64,
     command: GetInfo,
-) -> Result<PuzzleInfo, RuleError> {
+) -> RuleResult<PuzzleInfo> {
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let reward = activity.puzzle_reward();
@@ -316,7 +311,7 @@ fn submitted_board(
     now: i64,
     puzzle_id: &str,
     solution: &[PlateSlot],
-) -> Result<(Board, Vec<usize>), RuleError> {
+) -> RuleResult<(Board, Vec<usize>)> {
     RuleError::reject_if(now > activity.end, "烟花委托已截止")?;
     let schedule = activity
         .puzzles
@@ -331,7 +326,7 @@ pub fn use_hint(
     package: &Package,
     now: i64,
     command: UseHint,
-) -> Result<PlateSlot, RuleError> {
+) -> RuleResult<PlateSlot> {
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;
@@ -353,7 +348,7 @@ pub fn complete_puzzle(
     package: &Package,
     now: i64,
     command: CompletePuzzle,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;

@@ -1,13 +1,10 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::act25side::content::{self, ENTRY_STAGE, ORIGINAL, RERUN};
 use crate::act25side::replicate_furniture;
 use dtnext_rules_core::activity::act25side::{ORIGINAL_COIN, RERUN_COIN};
 
-pub fn refresh_lone_trail(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_lone_trail(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let Some(edition) = content::edition_at(pkg, now, true) else {
         return Ok(());
     };
@@ -32,7 +29,7 @@ pub(crate) fn record_lone_trail_battle(
     started_at: i64,
     stage: &str,
     rank: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !content::stage_belongs(stage) || rank < 2 {
         return Ok(());
     }
@@ -72,10 +69,8 @@ pub(crate) fn claim_rewards(
     state: &mut PlayerState,
     pkg: &Package,
     meta: &MissionDef,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    if meta.rewards.is_empty() {
-        return Err(RuleError::internal("孤星指令目录缺少奖励定义"));
-    }
+) -> RuleResult<Vec<RewardBundle>> {
+    RuleError::internal_if(meta.rewards.is_empty(), "孤星指令目录缺少奖励定义")?;
     let mut result = Vec::new();
     for reward in &meta.rewards {
         // 活动任务沿用历史类型编号，依据两个发行版本的同项奖励还原实际类型。

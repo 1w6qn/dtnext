@@ -1,13 +1,10 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
     RuleError,
 };
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
-pub(crate) fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, RuleError> {
+pub(crate) fn text<'a>(v: &'a Value, k: &str) -> RuleResult<&'a str> {
     v.get(k)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
@@ -20,7 +17,7 @@ pub(crate) fn queue(
     kind: &str,
     now: i64,
     payload: Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     ext_set(
         state,
         &["socialOutbox", id],
@@ -28,7 +25,7 @@ pub(crate) fn queue(
     )?;
     Ok(())
 }
-pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> RuleResult {
     let current_day = crate::reset::game_day_key(now);
     if ext_get(state,&["meetingBoard","receiptPruneDay"]).and_then(|v| v.as_i64()) != Some(current_day) {
         if let Some(Value::Object(mut receipts)) = ext_get(state,&["socialReceipts"]) {
@@ -50,7 +47,7 @@ pub(crate) fn apply_sender(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if matches!(action, "gift" | "visit") {
         crate::social_credit::refresh_daily(state, package, now)?;
     }
@@ -69,9 +66,7 @@ pub(crate) fn apply_sender(
             state.set_value(&["status", "uid"], json!(uid))?;
             let constants = crate::clue::load_clue_constants(package);
             let manual = args["manual"].as_bool().or_bad_request("缺少线索赠送方式")?;
-            let id = match args
-                .get("clueId")
-                .and_then(Value::as_str)
+            let id = match args.field_str("clueId")
                 .filter(|s| !s.is_empty())
             {
                 Some(id) => id.to_string(),
@@ -153,9 +148,7 @@ pub(crate) fn apply_sender(
             let event = text(args, "event")?;
             crate::social_credit::record_assist_use(state, package, now, event)?;
             ext_set(state, &["socialAssistLastBattle"], json!(event))?;
-            if let Some(target) = args
-                .get("target")
-                .and_then(Value::as_str)
+            if let Some(target) = args.field_str("target")
                 .filter(|s| !s.is_empty() && *s != uid)
             {
                 queue(

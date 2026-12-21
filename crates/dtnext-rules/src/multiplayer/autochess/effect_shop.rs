@@ -1,11 +1,9 @@
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::super::economy::{sample_special_offers, CharacterMerge, Economy, ShopGood};
 use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
-use crate::{RuleError, RuleOptionExt};
 
 #[path = "garrison_pools.rs"]
 mod garrison_pools;
@@ -30,7 +28,7 @@ impl EffectState {
         economy: &mut Economy,
         action: &str,
         args: &Value,
-    ) -> Result<Option<CharacterMerge>, RuleError> {
+    ) -> RuleResult<Option<CharacterMerge>> {
         self.operate_economy_with_beacon(context, economy, action, args, false)
     }
 
@@ -45,7 +43,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.operate_economy_with_beacon(context, economy, "useEquip", args, true)?;
         Ok(())
     }
@@ -57,7 +55,7 @@ impl EffectState {
         action: &str,
         args: &Value,
         team_beacon: bool,
-    ) -> Result<Option<CharacterMerge>, RuleError> {
+    ) -> RuleResult<Option<CharacterMerge>> {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.settle_shop_bonds(context, &mut next)?;
@@ -119,7 +117,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         before: &Economy,
         after: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.retry_reward_characters(context, after)?;
         self.retain_character_targets(after);
         self.on_new_characters(context, before, after)?;
@@ -131,7 +129,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         // 下一次休整操作可能让盟约失活，不能等到开战才记录解锁和蚀刻章所用的峰值。
         if !context.data.is_legacy() {
             economy.record_bond_peaks();
@@ -209,7 +207,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         before: &Economy,
         after: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let gained: Vec<_> = after
             .characters
             .values()
@@ -231,7 +229,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         args: &Value,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let Some(buff) = self.directive_buffs(context)
             .find(|row| row.key == "sell_char_swap_shop_char")
         else {
@@ -256,7 +254,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         chess: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_cnt_shop_up_discount")
         {
@@ -280,7 +278,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         self.strategy_upgrade_progress = 0;
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "shop_up_bond_refresh_once")
@@ -305,7 +303,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         good: &ShopGood,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "buy_bond_char_cnt_gain_equip")
         {
@@ -332,7 +330,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "refresh_shop_count_gain_coin_bond_char_chess")
         {
@@ -353,7 +351,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for buff in self.directive_buffs(context)
             .filter(|row| row.key == "gain_bond_char_per_round")
         {
@@ -376,7 +374,7 @@ impl EffectState {
         economy: &mut Economy,
         bond: &str,
         count: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.grant_faction_recruits(context, &mut next, bond, count)?;
@@ -393,7 +391,7 @@ impl EffectState {
         economy: &mut Economy,
         bond: &str,
         count: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut pool = economy.reward_candidates(context, economy.shop_level)?;
         pool.retain(|good| economy.intrinsic.has_bond(context.season, &good.chess_id, bond));
         self.grant_random_recruits(context, economy, &pool, count)
@@ -405,7 +403,7 @@ impl EffectState {
         economy: &mut Economy,
         pool: &[ShopGood],
         count: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for _ in 0..count {
             let Some(id) = economy.draw_reward_character(context, pool)? else {
                 break;
@@ -420,7 +418,7 @@ impl EffectState {
         season: &Value,
         economy: &mut Economy,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !economy.equipment_available(season, chess_id) {
             return Ok(());
         }
@@ -432,7 +430,7 @@ impl EffectState {
         season: &Value,
         economy: &mut Economy,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !economy.try_receive_equipment(season, chess_id, 0)? {
             economy.reserve_equipment_reward(chess_id);
             self.overflow_rewards.push(chess_id.to_owned());
@@ -452,7 +450,7 @@ impl EffectState {
         economy: &mut Economy,
         pool_id: &str,
         count: u8,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let (common, rare) = garrison_pools::equipment_cards(season, pool_id)?;
         for _ in 0..count {
             let pools = if !rare.is_empty() && economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
@@ -477,7 +475,7 @@ impl EffectState {
         economy: &mut Economy,
         pool_id: &str,
         count: u8,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let members = garrison_pools::character_members(pool_id)?;
         let mut pool = economy.reward_candidates(context, 6)?;
         pool.retain(|good| {
@@ -494,7 +492,7 @@ impl EffectState {
         economy: &mut Economy,
         source: i32,
         excluded: Option<&str>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let population = economy
             .bonds
             .values()
@@ -542,7 +540,7 @@ impl EffectState {
         economy: &mut Economy,
         tier: i32,
         source: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut pool = economy.reward_candidates(context, tier)?;
         pool.retain(|option| {
             character_tier(context.season, &option.chess_id).ok() == Some(tier)
@@ -558,7 +556,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         chess_id: &str,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let mut next = economy.clone();
         if !next.try_grant_character(context, chess_id)? {
             return Ok(false);
@@ -576,7 +574,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         chess_id: &str,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if !economy.try_grant_character(context, chess_id)? {
             economy.overflow_character_rewards.push_back(chess_id.to_owned());
         }
@@ -595,7 +593,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         // 每次只释放当前这一份，其他待领干员仍占库存，满仓重排的项留到下次。
         for _ in 0..economy.overflow_character_rewards.len() {
             let Some(id) = economy.overflow_character_rewards.pop_front() else { break };
@@ -608,7 +606,7 @@ impl EffectState {
         &mut self,
         season: &Value,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         for id in std::mem::take(&mut self.overflow_rewards) {
             // 待领份额转入装备区，即使其他席位买入旧货架商品导致超额，也无需再抽库存。
             economy.release_equipment_reward(&id);
@@ -623,7 +621,7 @@ impl EffectState {
         band_id: &str,
         economy: &Economy,
         purchased: &ShopGood,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let band_id = self.directive_band(season, band_id);
         for buff in band_buffs(season, band_id).filter(|row| row.key == "round_buy_bond_char_price")
         {
@@ -643,16 +641,14 @@ impl EffectState {
         economy: &mut Economy,
         args: &Value,
         team_beacon: bool,
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         let Some(inst_id) = argument(args, "equipChessInstId") else {
             return Ok(false);
         };
         let Some(item) = economy.equipment.get(&inst_id) else {
             return Ok(false);
         };
-        let item_effect = context.season["trapChessDataDict"][&item.chess_id]["effectId"]
-            .as_str()
-            .unwrap_or("");
+        let item_effect = context.season["trapChessDataDict"][&item.chess_id]["effectId"].str_or_empty();
         let regulation = !context.data.is_legacy();
         let Some(effect) = buffs(context.season, item_effect).find(|row| {
             matches!(
@@ -842,23 +838,20 @@ impl EffectState {
     }
 }
 
-fn special_count(effect: &super::Buff<'_>, key: &str) -> Result<u8, RuleError> {
+fn special_count(effect: &super::Buff<'_>, key: &str) -> RuleResult<u8> {
     u8::try_from(effect.number(key)?)
         .ok().filter(|count| (1..=16).contains(count))
         .ok_or_else(|| effect.invalid_parameter(key))
 }
 
-fn consumable_count(effect: &super::Buff<'_>) -> Result<usize, RuleError> {
+fn consumable_count(effect: &super::Buff<'_>) -> RuleResult<usize> {
     usize::try_from(effect.number("count")?)
         .ok()
         .filter(|count| (1..=16).contains(count))
         .ok_or_else(|| effect.invalid_parameter("count"))
 }
 
-pub(super) fn character_prices<'a>(
-    season: &'a Value,
-    chess_id: &str,
-) -> Result<&'a Value, RuleError> {
+pub(super) fn character_prices<'a>(season: &'a Value, chess_id: &str) -> RuleResult<&'a Value> {
     let tier = character_tier(season, chess_id)?;
     let golden = season["charChessDataDict"][chess_id]["isGolden"].as_bool();
     season["shopCharChessInfoData"][tier.to_string()]
@@ -870,7 +863,7 @@ pub(super) fn character_prices<'a>(
         }).or_internal("缺少卫戍协议干员商品价格")
 }
 
-pub(super) fn character_tier(season: &Value, chess_id: &str) -> Result<i32, RuleError> {
+pub(super) fn character_tier(season: &Value, chess_id: &str) -> RuleResult<i32> {
     let normal = season["chessNormalIdLookupDict"][chess_id]
         .as_str()
         .unwrap_or(chess_id);
@@ -884,7 +877,7 @@ pub(super) fn reward_tier(pool: &str) -> Option<i32> {
         .filter(|tier| (1..=6).contains(tier))
 }
 
-fn positive(buff: &super::Buff<'_>, key: &str) -> Result<i32, RuleError> {
+fn positive(buff: &super::Buff<'_>, key: &str) -> RuleResult<i32> {
     let value = buff.number(key)?;
     if value <= 0 {
         return Err(buff.invalid_parameter(key));
@@ -892,7 +885,7 @@ fn positive(buff: &super::Buff<'_>, key: &str) -> Result<i32, RuleError> {
     Ok(value)
 }
 
-fn integer(value: &Value) -> Result<i32, RuleError> {
+fn integer(value: &Value) -> RuleResult<i32> {
     value
         .as_i64().and_then(|v| i32::try_from(v).ok()).or_internal("卫戍协议调度价格或等阶无效")
 }

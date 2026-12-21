@@ -7,18 +7,13 @@ use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{List, Package, Record};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use self::content::{Group, Source};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{stage_cleared, stage_state};
 use crate::grant::grant_rewards_with_chars;
-use crate::{RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act17side";
 pub(crate) const REISSUE: &str = "act17sre";
@@ -118,10 +113,7 @@ pub(crate) fn score_shop_activity(package: &Package, now: i64) -> Option<&'stati
         .find(|id| ActivityPeriod::Claim.is_open(package, id, now))
 }
 
-pub(crate) fn grant_compass(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_compass(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let Some(group) = compass_group(&reward.id) else {
         return Ok(false);
     };
@@ -142,16 +134,16 @@ fn shop_id(group: &str) -> &'static str {
 fn flag(state: &mut PlayerState, path: &[&str]) -> bool {
     match state.get(path) {
         Some(Value::Bool(value)) => value,
-        Some(Value::Number(value)) => value.as_i64().unwrap_or_default() > 0,
+        Some(Value::Number(value)) => value.as_i64().unwrap_or(0) > 0,
         _ => false,
     }
 }
 
 fn step(state: &mut PlayerState, part: &str, id: &str) -> i64 {
-    state.get_i64(&[SAVE, part, id]).unwrap_or_default()
+    state.get_i64_or_zero(&[SAVE, part, id])
 }
 
-fn advance(state: &mut PlayerState, part: &str, id: &str, value: i64) -> Result<(), RuleError> {
+fn advance(state: &mut PlayerState, part: &str, id: &str, value: i64) -> RuleResult {
     if step(state, part, id) < value {
         state.set_i64(&[SAVE, part, id], value)?;
     }
@@ -167,7 +159,7 @@ fn list_strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {
 fn options(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
     row.list("OptionList")
         .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)))
+        .flat_map(|list| list.records())
 }
 
 fn available(state: &mut PlayerState, group: &Group<'_>, now: i64, rewards: bool) -> bool {
@@ -203,9 +195,7 @@ fn zone_ready(
     zone: &str,
 ) -> bool {
     group.zone_open(package, zone, now)
-        && group.zones[zone]
-            .str("UnlockPlaceId")
-            .filter(|id| !id.is_empty())
+        && group.zones[zone].nonempty_str("UnlockPlaceId")
             .is_none_or(|place| {
                 group.nodes.iter().any(|(&id, row)| {
                     row.str("PlaceId") == Some(place)
@@ -250,8 +240,7 @@ fn node_unlockable(
         .values()
         .filter(|rule| rule.str("FocusNodeId") == Some(node));
     let ready = |state: &mut PlayerState, rule: &Record<'_>| {
-        rule.str("NodeId")
-            .filter(|id| !id.is_empty())
+        rule.nonempty_str("NodeId")
             .is_none_or(|id| cleared_node(state, group, id))
     };
     if let Some(rule) = incoming.next() {
@@ -263,10 +252,10 @@ fn node_unlockable(
         .values()
         .filter(|candidate| {
             candidate.str("PlaceId") == row.str("PlaceId")
-                && candidate.i64("SortId").unwrap_or_default()
-                    < row.i64("SortId").unwrap_or_default()
+                && candidate.i64_or_zero("SortId")
+                    < row.i64_or_zero("SortId")
         })
-        .max_by_key(|candidate| candidate.i64("SortId").unwrap_or_default())
+        .max_by_key(|candidate| candidate.i64_or_zero("SortId"))
     {
         return rule
             .str("NodeId")
@@ -316,7 +305,7 @@ fn mirror_node_ready(
     node: &str,
     row: Record<'_>,
 ) -> bool {
-    let rank = row.i64("SortId").unwrap_or_default();
+    let rank = row.i64_or_zero("SortId");
     if rank >= 45 {
         return match rank {
             45 => {
@@ -364,7 +353,7 @@ fn mirror_node_ready(
     }
 }
 
-fn place_zone<'a>(group: &Group<'a>, place: &str) -> Result<&'a str, RuleError> {
+fn place_zone<'a>(group: &Group<'a>, place: &str) -> RuleResult<&'a str> {
     group
         .places
         .get(place).and_then(|row| row.str("ZoneId")).or_bad_request("愚人号地点不存在")
@@ -377,7 +366,7 @@ fn require_node(
     now: i64,
     place: &str,
     node: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = place_zone(group, place)?;
     let row = group
         .nodes
@@ -452,18 +441,18 @@ fn missions_ready(
     list_strings(row.list("MissionIdList")).all(|id| mission_ready(state, package, group, id))
 }
 
-fn complete_node(state: &mut PlayerState, node: &str) -> Result<(), RuleError> {
+fn complete_node(state: &mut PlayerState, node: &str) -> RuleResult {
     advance(state, "nodes", node, DONE)
 }
 
-fn refresh_logs(state: &mut PlayerState, group: &Group<'_>) -> Result<(), RuleError> {
+fn refresh_logs(state: &mut PlayerState, group: &Group<'_>) -> RuleResult {
     let mut chapters: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (&id, row) in &group.archives {
-        let Some(chapter) = row.str("ChapterId").filter(|value| !value.is_empty()) else {
+        let Some(chapter) = row.nonempty_str("ChapterId") else {
             continue;
         };
         let target = row.str("NodeId").unwrap_or_default();
-        let unlocked = match row.i64("UnlockCondition").unwrap_or_default() {
+        let unlocked = match row.i64_or_zero("UnlockCondition") {
             0 => true,
             1 => stage_state(state, target) >= row.i64("StageParam").unwrap_or(1),
             2 => cleared_node(state, group, target),
@@ -497,7 +486,7 @@ fn refresh_group(
     package: &Package,
     group: &Group<'_>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if matches!(group.source, Source::Activity { .. }) {
         let path = ["activity", TYPE, group.id];
         if !flag(state, &["activity", TYPE, group.id, "isOpen"]) {
@@ -595,7 +584,7 @@ fn refresh_group(
     refresh_logs(state, group)
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(group) = current_group(state, package, now)? else {
         return Ok(());
     };
@@ -607,7 +596,7 @@ fn current_group<'a>(
     state: &mut PlayerState,
     package: &'a Package,
     now: i64,
-) -> Result<Option<Group<'a>>, RuleError> {
+) -> RuleResult<Option<Group<'a>>> {
     if !stage_cleared(state, "main_01-10") {
         return Ok(None);
     }
@@ -637,12 +626,7 @@ fn choice_open(state: &mut PlayerState, option: Record<'_>) -> bool {
     }
 }
 
-fn select_choice(
-    state: &mut PlayerState,
-    group: &Group<'_>,
-    node: &str,
-    index: usize,
-) -> Result<(), RuleError> {
+fn select_choice(state: &mut PlayerState, group: &Group<'_>, node: &str, index: usize) -> RuleResult {
     let row = *group
         .choices
         .get(node).or_bad_request("愚人号抉择不存在")?;
@@ -676,7 +660,7 @@ fn read_event(
     place: Option<&str>,
     node: Option<&str>,
     event: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     RuleError::reject_if(!group.events.contains_key(event), "愚人号事件不存在")?;
     if step(state, "events", event) >= READ {
         return Ok(());
@@ -741,8 +725,7 @@ pub(crate) fn convert_repeat_reward(
     else {
         return unchanged();
     };
-    let Some((item, token)) = (0..list.len())
-        .filter_map(|i| list.table(i))
+    let Some((item, token)) = list.records()
         .find_map(|entry| {
             let item = entry.table("Item")?;
             (item.str("Id") == Some(reward.id.as_str())).then_some(())?;
@@ -752,9 +735,7 @@ pub(crate) fn convert_repeat_reward(
         return unchanged();
     };
     let owned = if reward.item_type == "FURN" {
-        state
-            .get_i64(&["building", "furniture", &reward.id, "count"])
-            .unwrap_or_default()
+        state.get_i64_or_zero(&["building", "furniture", &reward.id, "count"])
     } else {
         i64::from(flag(state, &["skin", "characterSkins", &reward.id]))
     };
@@ -782,7 +763,7 @@ fn open_treasure(
     place: &str,
     node: &str,
     treasure: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let row = *group.treasures.get(node).or_bad_request("愚人号宝箱与节点不匹配")?;
     let treasure = Treasure::from_row(group.id, row)
         .filter(|entry| entry.id == treasure).or_bad_request("愚人号宝箱与节点不匹配")?;
@@ -823,7 +804,7 @@ pub fn apply(
     now: i64,
     group_id: &str,
     action: Action,
-) -> Result<Outcome, RuleError> {
+) -> RuleResult<Outcome> {
     let group = Group::load(package, group_id)?.or_bad_request("愚人号入口不存在")?;
     let claiming = matches!(action, Action::Treasure { .. });
     let advances_medals = matches!(
@@ -898,9 +879,7 @@ pub fn apply(
             {
                 return Err(RuleError::bad_request("小帮手组件尚未解锁"));
             }
-            if state
-                .get_i64(&[SAVE, "techTrees", &tech, "state"])
-                .unwrap_or_default()
+            if state.get_i64_or_zero(&[SAVE, "techTrees", &tech, "state"])
                 == 0
             {
                 state.set_value(
@@ -914,9 +893,7 @@ pub fn apply(
             let row = group
                 .tech_trees
                 .get(tech.as_str()).or_bad_request("小帮手组件不存在")?;
-            let progress = state
-                .get_i64(&[SAVE, "techTrees", &tech, "state"])
-                .unwrap_or_default();
+            let progress = state.get_i64_or_zero(&[SAVE, "techTrees", &tech, "state"]);
             RuleError::reject_if(progress < AVAILABLE, "小帮手组件尚未解锁")?;
             if progress == AVAILABLE {
                 let branch = row.str("DefaultBranchId").or_internal("小帮手缺少默认配置")?;

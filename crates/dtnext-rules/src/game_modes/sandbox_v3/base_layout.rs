@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{ensure, Context as _, Result};
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::{list, number};
 
 type Cell = [i64; 2];
@@ -98,10 +96,7 @@ pub(super) fn trap_id<'a>(data: &'a Value, id: &str) -> Option<&'a str> {
 
 pub(super) fn deployed(data: &Value, base: &Value, item: &str) -> i64 {
     let family = trap_id(data, item);
-    base["building"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    base["building"].object_entries()
         .filter(|(id, _)| *id == item || family.is_some() && trap_id(data, id) == family)
         .map(|(_, placements)| list(placements).len() as i64)
         .sum()
@@ -231,7 +226,7 @@ impl<'a> Board<'a> {
             buildings: Vec::new(),
             occupied: BTreeMap::new(),
         };
-        for (id, positions) in base["building"].as_object().into_iter().flatten() {
+        for (id, positions) in base["building"].object_entries() {
             for entry in list(positions) {
                 let pos = parse_cell(&entry["pos"]).context("基地建筑坐标无效")?;
                 let building = Building::new(data, id, pos, number(&entry["dir"]))?;

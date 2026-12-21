@@ -1,10 +1,7 @@
 // PRTS「四月辑录」2025 的评价星可跨场累积，只有目标明确要求通关时才核对战斗结果。
 
-use dtnext_data::Package;
-use serde_json::{Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{dict, entry, fun_data};
-use crate::{RuleError, RuleOptionExt};
 
 fn count(value: &Value) -> Option<i64> {
     value
@@ -60,21 +57,18 @@ pub(super) fn earned(
     complete: i64,
     elapsed_ms: i64,
     stats: &Value,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let data = fun_data(package)?.table("Act6FunData").or_internal("缺少 Act6FunData")?;
     let additions = dict(data, "StageAdditionMap", stage).or_internal("缺少侧视关卡附加定义")?;
     let targets = entry(data, "StageAchievementMap", stage)
         .and_then(|item| item.list("Value")).or_internal("缺少侧视关卡成就定义")?;
-    let extra = stats.get("extraBattleInfo").and_then(Value::as_object);
+    let extra = stats.field_object("extraBattleInfo");
     let coin = coin_count(stats);
     let passed = (2..=3).contains(&complete);
     let threshold = additions.i64("FeverCoinNum").filter(|value| *value > 0);
     let mut earned = Vec::new();
 
-    for index in 0..targets.len() {
-        let Some(target) = targets.table(index) else {
-            continue;
-        };
+    for target in targets.records() {
         let Some(id) = target.str("AchievementId") else {
             continue;
         };

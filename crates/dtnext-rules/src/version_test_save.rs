@@ -1,15 +1,11 @@
 //! 由当前内容表构造独立测试服的初始存档；不借用玩家数据或发放真实购买凭证。
 
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{
     GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, patch_default_skin, CHARACTER_TABLE,
     CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, load_max_favor,
 };
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_TABLE, UNIEQUIP_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
-use crate::{RuleError, RuleOptionExt};
 
 mod activity_completion;
 mod advanced_completion;
@@ -55,11 +51,8 @@ fn profile(
 ) -> Value {
     let mut skills = Vec::new();
     if let Some(list) = def.list("Skills") {
-        for index in 0..list.len() {
-            let Some(skill) = list.table(index) else {
-                continue;
-            };
-            let Some(id) = skill.str("SkillId").filter(|id| !id.is_empty()) else {
+        for skill in list.records() {
+            let Some(id) = skill.nonempty_str("SkillId") else {
                 continue;
             };
             let field = if skill.table("InitialUnlockCond").is_some() {
@@ -101,8 +94,8 @@ fn profile(
         let unlocked = visible
             && grade
                 >= (
-                    row.i64("UnlockEvolvePhase").unwrap_or(0),
-                    row.i64("UnlockLevel").unwrap_or(0),
+                    row.i64_or_zero("UnlockEvolvePhase"),
+                    row.i64_or_zero("UnlockLevel"),
                 );
         let level = if unlocked {
             row.list("ItemCost")
@@ -137,7 +130,7 @@ fn profile(
     json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
 }
 
-fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, RuleError> {
+fn maxed_roster(package: &Package, now: i64) -> RuleResult<Vec<(String, Value)>> {
     let mut keys = package.keys(CHARACTER_TABLE, CHARS_CONTAINER).or_internal("测试账号缺少干员表索引")?;
     keys.sort();
     let mut modules = std::collections::BTreeMap::<String, Vec<String>>::new();
@@ -149,12 +142,10 @@ fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, Rul
         let Some(row) = package.record(UNIEQUIP_TABLE, "EquipDict", &id) else {
             continue;
         };
-        let Some(base) = row.str("CharId").filter(|base| !base.is_empty()) else {
+        let Some(base) = row.nonempty_str("CharId") else {
             continue;
         };
-        let template = row
-            .str("TmplId")
-            .filter(|id| !id.is_empty())
+        let template = row.nonempty_str("TmplId")
             .unwrap_or(base);
         modules.entry(template.to_owned()).or_default().push(id);
     }
@@ -236,9 +227,7 @@ fn maxed_roster(package: &Package, now: i64) -> Result<Vec<(String, Value)>, Rul
         }
         roster.push((id, operator));
     }
-    if roster.is_empty() {
-        return Err(RuleError::internal("测试账号没有可获取干员"));
-    }
+    RuleError::internal_if(roster.is_empty(), "测试账号没有可获取干员")?;
     Ok(roster)
 }
 
@@ -250,20 +239,20 @@ pub enum SaveTemplate {
 
 pub fn save_template(
     kind: SaveTemplate, package: Option<&Package>, now: i64,
-) -> Result<PlayerState, RuleError> {
+) -> RuleResult<PlayerState> {
     save_template_with_shop(kind, package, None, now)
 }
 
 pub fn save_template_with_shop(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>, now: i64,
-) -> Result<PlayerState, RuleError> {
+) -> RuleResult<PlayerState> {
     save_template_with_shop_tables(kind, package, shop, None, now)
 }
 
 pub fn save_template_with_shop_tables(
     kind: SaveTemplate, package: Option<&Package>, shop: Option<&crate::ShopTables>,
     event_shop: Option<&crate::TemplateShopTables>, now: i64,
-) -> Result<PlayerState, RuleError> {
+) -> RuleResult<PlayerState> {
     let mut state = match kind {
         SaveTemplate::NewPlayer => {
             let mut state = PlayerState::default_minimal();
@@ -281,7 +270,7 @@ pub fn save_template_with_shop_tables(
 fn maxed_seed(
     package: &Package, shop: Option<&crate::ShopTables>,
     event_shop: Option<&crate::TemplateShopTables>, now: i64,
-) -> Result<PlayerState, RuleError> {
+) -> RuleResult<PlayerState> {
     let base_ready_at = base_entitlements::scenario_start(now);
     let registered_at = standard_completion::registration_start(base_ready_at);
     let mut chars = Map::new();
@@ -366,7 +355,7 @@ mod ordinary_default_equip_tests {
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with real CN 2.7.91 or 2.8.01 data"]
-    fn maxed_test_roster_keeps_special_records_without_equipping_them() -> Result<(), RuleError> {
+    fn maxed_test_roster_keeps_special_records_without_equipping_them() -> RuleResult {
         use dtnext_rules_core::character::SKIN_TABLE;
 
         let path = std::env::var_os("DTNEXT_REGRESSION_PACKAGE")

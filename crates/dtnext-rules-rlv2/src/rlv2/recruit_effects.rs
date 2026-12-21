@@ -1,18 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::RARITY_ENUM;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::RuleError;
 use dtnext_rules_core::character::{
     CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, PATCH_INFOS_CONTAINER,
     record_profession,
 };
 use crate::ext::{ext_get, ext_set};
 use dtnext_rules_core::random::SeededRng;
-
 use super::{RelicBuff, relic_buffs, rng_below, rng_chance, seed};
 
 const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
@@ -23,7 +17,7 @@ pub(super) fn hope_pricing_revision(state: &mut PlayerState) -> i64 {
     crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0)
 }
 
-pub fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn enable_hope_pricing(state: &mut PlayerState) -> RuleResult {
     crate::ext::ext_set_i64(state, HOPE_REVISION, 3).map(|_| ())
 }
 
@@ -82,7 +76,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     band: &str,
-) -> Result<BTreeSet<String>, RuleError> {
+) -> RuleResult<BTreeSet<String>> {
     if !caerula_tactical_band(band) {
         return Ok(BTreeSet::new());
     }
@@ -122,9 +116,7 @@ pub(super) fn freeze_caerula_tactical_upgrades(
         .into_iter()
         .map(|(class, ids)| (class, ids.into_iter().collect()))
         .collect();
-    let start = state
-        .get_i64(&["rlv2", "current", "game", "start"])
-        .unwrap_or_default();
+    let start = state.get_i64_or_zero(&["rlv2", "current", "game", "start"]);
     let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
     let mut upgraded = BTreeSet::new();
     // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
@@ -161,14 +153,11 @@ pub(super) fn caerula_tactical_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
-) -> Result<BTreeSet<String>, RuleError> {
+) -> RuleResult<BTreeSet<String>> {
     if current["game"]["theme"].as_str() != Some("rogue_2") {
         return Ok(BTreeSet::new());
     }
-    let band = current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|slots| slots.values())
+    let band = current["inventory"]["relic"].object_values()
         .filter(|slot| slot["used"].as_bool() != Some(true))
         .filter_map(|slot| slot["id"].as_str())
         .find(|id| caerula_tactical_band(id));
@@ -233,10 +222,10 @@ pub(super) fn candidate_effects(
     let mut rng = SeededRng::new(deterministic_seed);
 
     for (slot_id, instance) in slots {
-        if instance.get("used").and_then(Value::as_bool) == Some(true) {
+        if instance.field_bool("used") == Some(true) {
             continue;
         }
-        let Some(relic_id) = instance.get("id").and_then(Value::as_str) else {
+        let Some(relic_id) = instance.field_str("id") else {
             continue;
         };
         if !relic_id.starts_with(theme) {

@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 pub fn dice_choice(
@@ -6,7 +6,7 @@ pub fn dice_choice(
     pkg: &crate::Context<'_>,
     now: i64,
     choice: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
@@ -17,21 +17,14 @@ pub fn dice_choice(
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
     let mut event = pending.first().filter(|event| event["type"] == "DICE").cloned()
         .or_bad_request("当前没有待处理的骰子事件")?;
-    let event_index = event
-        .get("index")
-        .and_then(Value::as_str)
+    let event_index = event.field_str("index")
         .unwrap_or_default()
         .to_string();
-    let Some(mut dice) = event
+    let mut dice = event
         .get("content")
         .and_then(|content| content.get("dice"))
-        .cloned()
-    else {
-        return Err(RuleError::bad_request("骰子事件内容缺失"));
-    };
-    let Some(old_result) = dice.get("result").cloned() else {
-        return Err(RuleError::bad_request("骰子结果缺失"));
-    };
+        .cloned().or_bad_request("骰子事件内容缺失")?;
+    let old_result = dice.get("result").cloned().or_bad_request("骰子结果缺失")?;
     match choice {
         "LEAVE" => {
             if theme == "rogue_2" {
@@ -40,7 +33,7 @@ pub fn dice_choice(
             let module_before = current.get("module").cloned();
             let troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
             if theme == "rogue_2" && dice["_isSancheck"].as_bool() != Some(true) {
-                let highest = dice["_history"].as_array().into_iter().flatten()
+                let highest = dice["_history"].array_items()
                     .chain(std::iter::once(&old_result)).filter_map(|result| result["diceRoll"].as_i64()).max().unwrap_or(0);
                 super::caerula_commission::rolled(&mut player, highest);
             }
@@ -52,14 +45,12 @@ pub fn dice_choice(
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(state, &mut current, mutation)?;
             }
-            if let Some(virtues) = old_result.get("virtue").and_then(Value::as_array) {
+            if let Some(virtues) = old_result.field_array("virtue") {
                 let mut buff = current
                     .get("buff")
                     .cloned()
                     .unwrap_or_else(|| json!({ "tmpHP": 0, "capsule": null, "squadBuff": [] }));
-                let mut squad = buff
-                    .get("squadBuff")
-                    .and_then(Value::as_array)
+                let mut squad = buff.field_array("squadBuff")
                     .cloned()
                     .unwrap_or_default();
                 for virtue in virtues.iter().filter_map(Value::as_str) {
@@ -76,9 +67,7 @@ pub fn dice_choice(
                 buff["squadBuff"] = Value::Array(squad);
                 current["buff"] = buff;
             }
-            let rewards = old_result
-                .get("reward")
-                .and_then(Value::as_array)
+            let rewards = old_result.field_array("reward")
                 .cloned()
                 .unwrap_or_default();
             let mut pushes = Vec::new();
@@ -101,8 +90,8 @@ pub fn dice_choice(
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = common::pending_events(&player);
             if let Some(pos) = pending.iter().position(|event| {
-                event.get("index").and_then(Value::as_str) == Some(event_index.as_str())
-                    && event.get("type").and_then(Value::as_str) == Some("DICE")
+                event.field_str("index") == Some(event_index.as_str())
+                    && event.field_str("type") == Some("DICE")
             }) {
                 pending.remove(pos);
             }
@@ -123,7 +112,7 @@ pub fn dice_choice(
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
                 if let Some(shop_event_index) = shop_event_index {
-                    let roll = old_result["diceRoll"].as_i64().unwrap_or_default();
+                    let roll = old_result["diceRoll"].i64_or_zero();
                     if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
                         pkg,
@@ -140,7 +129,7 @@ pub fn dice_choice(
                                 roll, now, &refresh_target, pool_config.as_ref());
                         }
                         if let Some(shop_event) = pending.iter_mut().find(|event| {
-                            event.get("index").and_then(Value::as_str)
+                            event.field_str("index")
                                 == Some(refresh_target.as_str())
                         }) {
                             if let Some(shop) = shop_content(shop_event) {
@@ -194,7 +183,7 @@ pub fn dice_choice(
             Ok(pushes)
         }
         "REROLL" => {
-            let reroll_count = dice.get("rerollCount").and_then(Value::as_i64).unwrap_or(0);
+            let reroll_count = dice.field_i64("rerollCount").unwrap_or(0);
             RuleError::reject_if(reroll_count <= 0, "当前骰子没有可重投次数")?;
             let mut module = current.get("module").cloned().unwrap_or_else(|| json!({}));
             let dice_count = module
@@ -206,9 +195,7 @@ pub fn dice_choice(
                 crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
             }).flatten();
             RuleError::reject_if(dice_count <= 0, "骰子数量不足，无法重投")?;
-            let mut history = dice
-                .get("_history")
-                .and_then(Value::as_array)
+            let mut history = dice.field_array("_history")
                 .cloned()
                 .unwrap_or_default();
             history.push(old_result.clone());
@@ -225,7 +212,7 @@ pub fn dice_choice(
                 pool_config.as_ref(),
             );
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
-                let roll = new_result["diceRoll"].as_i64().unwrap_or(0);
+                let roll = new_result["diceRoll"].i64_or_zero();
                 new_result["reward"] = json!(super::caerula_combat::wish_rewards(state, &detail, &current, chosen, roll, now, &event_index));
             }
             dice["result"] = new_result;
@@ -264,14 +251,10 @@ fn apply_dice_mutation(
     state: &mut PlayerState,
     current: &mut Value,
     mutation: &Value,
-) -> Result<bool, RuleError> {
-    let mutation_id = mutation
-        .get("id")
-        .and_then(Value::as_str)
+) -> RuleResult<bool> {
+    let mutation_id = mutation.field_str("id")
         .unwrap_or_default();
-    let chars = mutation
-        .get("chars")
-        .and_then(Value::as_array)
+    let chars = mutation.field_array("chars")
         .cloned()
         .unwrap_or_default();
     if mutation_id.is_empty() || chars.is_empty() {
@@ -281,7 +264,7 @@ fn apply_dice_mutation(
         .get("troop")
         .cloned()
         .unwrap_or_else(|| json!({ "chars": {} }));
-    let Some(mut troop_chars) = troop.get("chars").and_then(Value::as_object).cloned() else {
+    let Some(mut troop_chars) = troop.field_object("chars").cloned() else {
         return Ok(false);
     };
     let mut gained = Vec::new();
@@ -320,10 +303,7 @@ pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 
     if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
         if let Some(dice) = module.table("Dice") {
             if let Some(rows) = dice.list("Dice") {
-                for i in 0..rows.len() {
-                    let Some(row) = rows.table(i) else {
-                        continue;
-                    };
+                for row in rows.records() {
                     if row.str("Key") != Some(dice_id) {
                         continue;
                     }
@@ -354,15 +334,12 @@ pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<Str
     let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
     let ranges = module.table("SanCheck")?.list("SanRanges")?;
     let mut best: Option<(i64, String)> = None;
-    for i in 0..ranges.len() {
-        let Some(row) = ranges.table(i) else {
-            continue;
-        };
+    for row in ranges.records() {
         let Some(group) = row.str("DiceGroupId") else {
             continue;
         };
         // 内容包把 SanMax=0 这一档编码成 null（enum 默认值不落盘），按 0 处理。
-        let max_san = row.i64("SanMax").unwrap_or(0);
+        let max_san = row.i64_or_zero("SanMax");
         if max_san < san {
             continue;
         }
@@ -392,10 +369,7 @@ pub(super) fn challenge_group(current: &Value, group: &str) -> Option<String> {
 pub(super) fn group_for_choice(pkg: &Package, theme: &str, choice: &str) -> Option<String> {
     let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
     let choices = module.table("Dice")?.list("DiceChoices")?;
-    for i in 0..choices.len() {
-        let Some(row) = choices.table(i) else {
-            continue;
-        };
+    for row in choices.records() {
         if row.str("Key") == Some(choice) {
             return row.str("Value").map(str::to_string);
         }
@@ -407,9 +381,7 @@ pub(super) fn free_reroll_available(unlocked: Option<&Value>, player: &Value) ->
     if !buff_unlocked(unlocked, DICE_REROLL_BUFF) {
         return false;
     }
-    !player
-        .get("diceRerollUsed")
-        .and_then(Value::as_bool)
+    !player.field_bool("diceRerollUsed")
         .unwrap_or(false)
 }
 
@@ -434,11 +406,7 @@ fn mutation_candidates(current: &Value) -> Vec<String> {
     };
     let mut out = Vec::new();
     for (inst_id, character) in chars {
-        let busy = character
-            .get("charBuff")
-            .and_then(Value::as_array)
-            .map(|buffs| !buffs.is_empty())
-            .unwrap_or(false);
+        let busy = character.field_array("charBuff").is_some_and(|buffs| !buffs.is_empty());
         if !busy {
             out.push(inst_id.clone());
         }
@@ -451,10 +419,7 @@ fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for i in 0..rows.len() {
-        let Some(row) = rows.table(i) else {
-            continue;
-        };
+    for row in rows.records() {
         let (Some(key), Some(value)) = (row.str("Key"), row.table("Value")) else {
             continue;
         };
@@ -472,10 +437,7 @@ fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String>
     let prefix = format!("{theme}_virtue_");
     let enhanced = matches!(super::caerula_modes::investigation(current), Some(5..=8));
     let mut out = Vec::new();
-    for i in 0..rows.len() {
-        let Some(row) = rows.table(i) else {
-            continue;
-        };
+    for row in rows.records() {
         if let Some(key) = row.str("Key") {
             if key.strip_prefix(&prefix).and_then(|n| n.parse::<u8>().ok())
                 .is_some_and(|n| if enhanced { (8..=14).contains(&n) } else { (1..=7).contains(&n) }) {
@@ -492,7 +454,7 @@ pub(super) fn grant_immediate_mutation(
     current: &mut Value,
     now: i64,
     source: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let theme = super::caerula_story::THEME;
     let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
     let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &mutation_pool(detail), 1);
@@ -535,10 +497,7 @@ pub(super) fn roll_dice_result(
     if let Some(module) = pkg.record(RLV2_TABLE, RLV2_MODULES, theme) {
         if let Some(dice) = module.table("Dice") {
             if let Some(rows) = dice.list("DiceEvents") {
-                for i in 0..rows.len() {
-                    let Some(row) = rows.table(i) else {
-                        continue;
-                    };
+                for row in rows.records() {
                     let Some(value) = row.table("Value") else {
                         continue;
                     };
@@ -548,9 +507,9 @@ pub(super) fn roll_dice_result(
                     let Some(event_id) = value.str("DiceEventId") else {
                         continue;
                     };
-                    let point_max = value.i64("DicePointMax").unwrap_or(0);
+                    let point_max = value.i64_or_zero("DicePointMax");
                     let class = value.i64("DiceResultClass").unwrap_or(2);
-                    let show = value.i64("ShowType").unwrap_or(0);
+                    let show = value.i64_or_zero("ShowType");
                     if point_max >= roll
                         && best
                             .as_ref()
@@ -586,7 +545,7 @@ pub(super) fn roll_dice_result(
             let mut pool = mutation_pool(detail);
             let mutation_range = match super::caerula_modes::investigation(current) {
                 Some(number @ 1..=4) => (number + 4)..=(number + 4),
-                _ if current["game"]["equivalentGrade"].as_i64().unwrap_or(0) >= 17 => 13..=18,
+                _ if current["game"]["equivalentGrade"].i64_or_zero() >= 17 => 13..=18,
                 _ => 1..=4,
             };
             pool.retain(|id| id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()).is_some_and(|n| mutation_range.contains(&n)));
@@ -636,14 +595,10 @@ fn dice_reroll_result(
     old_result: &Value,
     pool_config: Option<&RunPoolConfig>,
 ) -> Value {
-    let old_event = old_result
-        .get("diceEventId")
-        .and_then(Value::as_str)
+    let old_event = old_result.field_str("diceEventId")
         .unwrap_or_default()
         .to_string();
-    let mut group = old_result
-        .get("diceRuleGroupId")
-        .and_then(Value::as_str)
+    let mut group = old_result.field_str("diceRuleGroupId")
         .unwrap_or_default()
         .to_string();
     if group.is_empty() {
@@ -652,10 +607,7 @@ fn dice_reroll_result(
                 .table("Dice")
                 .and_then(|dice| dice.list("DiceEvents"))
             {
-                for i in 0..rows.len() {
-                    let Some(row) = rows.table(i) else {
-                        continue;
-                    };
+                for row in rows.records() {
                     let Some(value) = row.table("Value") else {
                         continue;
                     };

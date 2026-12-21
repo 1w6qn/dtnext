@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_4";
@@ -38,7 +38,7 @@ pub(in crate::rlv2) fn initialise(current: &mut Value) {
     }
 }
 
-pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     if state
         .get(&["rlv2", "current", "game"])
         .and_then(|game| challenge_id(&game))
@@ -66,9 +66,9 @@ pub(in crate::rlv2) fn tasks(
     pkg: &Package,
     current: &Value,
     ending: Option<&str>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("深入探索内容缺失")?;
-    let predefined = current["game"]["predefined"].as_str().unwrap_or_default();
+    let predefined = current["game"]["predefined"].str_or_empty();
     let challenge = detail.dict_record("Challenges", predefined).or_bad_request("深入探索条目无效")?;
     let missions = challenge.records("ChallengeTasks").filter_map(|row| row.table("Value"))
         .filter_map(|task| {
@@ -98,7 +98,7 @@ fn task_value(
             .map(|id| read(state, &["enemyKills", id]))
             .sum::<i64>()
     };
-    let trace = current["player"]["trace"].as_array().into_iter().flatten();
+    let trace = current["player"]["trace"].array_items();
     let zones = &current["map"]["zones"];
     match tmpl {
         "CERTAIN_ZONE_ENTER" => {
@@ -275,7 +275,7 @@ pub(in crate::rlv2) fn configure_floor(
     };
     if challenge == 1 && (1..=5).contains(&floor) {
         for (index, node) in nodes {
-            let kind = node["type"].as_i64().unwrap_or(0);
+            let kind = node["type"].i64_or_zero();
             if let Some(stage) =
                 choose_stage(&detail, kind, 6 - floor, seed, index).filter(|_| battle(kind))
             {
@@ -316,7 +316,7 @@ pub(in crate::rlv2) fn configure_floor(
     }
     let mut columns = ordered.into_values().collect::<Vec<_>>();
     for column in &mut columns {
-        column.sort_by_key(|node| node["pos"]["y"].as_i64().unwrap_or_default());
+        column.sort_by_key(|node| node["pos"]["y"].i64_or_zero());
     }
     if !rewrite_columns(&mut columns, challenge, floor) {
         return;
@@ -327,7 +327,7 @@ pub(in crate::rlv2) fn configure_floor(
     for (x, column) in columns.into_iter().enumerate() {
         for (y, mut node) in column.into_iter().enumerate() {
             let index = (x * 100 + y).to_string();
-            let kind = node["type"].as_i64().unwrap_or_default();
+            let kind = node["type"].i64_or_zero();
             node["index"] = json!(index);
             node["pos"] = json!({"x":x,"y":y});
             let next_height = heights.get(x + 1).copied().unwrap_or_default();
@@ -360,7 +360,7 @@ pub(in crate::rlv2) fn after_node(
     player: &mut Value,
     node_type: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let items: &[(&str, i64)] = match id(current) {
         Some(3) if node_type == SACRIFICE => &[
             ("rogue_4_population", 3),

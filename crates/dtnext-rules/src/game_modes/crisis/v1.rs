@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use dtnext_rules_core::activity::stage_cleared;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -33,19 +32,19 @@ impl TryFrom<i64> for StageKind {
     }
 }
 
-fn season_data(tables: &CrisisTables) -> Result<(&Value, &Value, &str), RuleError> {
+fn season_data(tables: &CrisisTables) -> RuleResult<(&Value, &Value, &str)> {
     let data = tables.v1_data().or_bad_request("危机合约 V1 赛季目录缺失")?;
     let season = &data["seasonInfo"][0];
     Ok((data, season, json_str(season, "seasonId")))
 }
 
-fn check_season(requested: &str, current: &str) -> Result<(), RuleError> {
+fn check_season(requested: &str, current: &str) -> RuleResult {
     RuleError::reject_if(current.is_empty(), "危机合约 V1 当前仅开放训练场")?;
     RuleError::reject_if(!requested.is_empty() && requested != current, "危机合约 V1 赛季不属于当前目录")?;
     Ok(())
 }
 
-pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(super) fn check_entry(state: &mut PlayerState) -> RuleResult {
     RuleError::reject_if(!stage_cleared(state, "main_02-10"), "危机合约 V1 需要先通关主线 2-10")?;
     Ok(())
 }
@@ -259,7 +258,7 @@ pub fn v1_get_info(
     package: Option<&Package>,
     tables: &CrisisTables,
     now: i64,
-) -> Result<CrisisV1Info, RuleError> {
+) -> RuleResult<CrisisV1Info> {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     let mut root = read_crisis(state);
@@ -298,7 +297,7 @@ fn selection<'a>(
     now: i64,
     stage_id: &str,
     kind: StageKind,
-) -> Result<Selection<'a>, RuleError> {
+) -> RuleResult<Selection<'a>> {
     let stage = catalog::stage(data, season, stage_id, kind)
         .or_bad_request("危机合约 V1 关卡与类型不匹配")?;
     if kind != StageKind::Training && !tables.v1_rules.battle_open(now) {
@@ -397,7 +396,7 @@ pub fn v1_battle_start_live(
     battle_id: &str,
     stage_type: Option<i64>,
     start_ts: Option<i64>,
-) -> Result<CrisisBattleStart, RuleError> {
+) -> RuleResult<CrisisBattleStart> {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     RuleError::reject_if(start_ts.is_some_and(|ts| ts < 0), "危机合约 V1 开战时间非法")?;
@@ -445,11 +444,7 @@ pub fn v1_battle_start_live(
             _ => {
                 let map_id = json_str(selection.stage, "mapId");
                 let confirmed = json_i64(&root["map"][map_id], "confirmed").clamp(0, 3);
-                if points > confirmed {
-                    return Err(RuleError::bad_request(
-                        "危机合约 V1 合约超过当前地图开放等级",
-                    ));
-                }
+                RuleError::reject_if(points > confirmed, "危机合约 V1 合约超过当前地图开放等级")?;
             }
         }
         used_benefit |= points == 0;
@@ -509,7 +504,7 @@ pub fn v1_battle_finish_live(
     tables: &CrisisTables,
     now: i64,
     battle_data: &str,
-) -> Result<CrisisV1Finish, RuleError> {
+) -> RuleResult<CrisisV1Finish> {
     let previous = ext_get(state, &["crisis", "v1Finished"]);
     if let Some(receipt) = previous.as_ref() {
         let login_time = json_i64(receipt, "loginTime");
@@ -654,7 +649,7 @@ pub fn v1_unlock_rune_live(
     requested: &str,
     stage_id: Option<&str>,
     rune_ids: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let (data, season, season_id) = season_data(tables)?;
     check_entry(state)?;
     check_season(requested, season_id)?;

@@ -1,13 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{RuleError, RuleOptionExt};
-
 use super::{wire_bool, Activity, Mode, ModeKind, EXT, TYPE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +67,7 @@ impl ResultData {
     }
 }
 
-fn number(row: &Value, key: &str) -> Result<i64, RuleError> {
+fn number(row: &Value, key: &str) -> RuleResult<i64> {
     row.get(key)
         .and_then(Value::as_i64)
         .ok_or_else(invalid_result)
@@ -83,7 +77,7 @@ fn invalid_result() -> RuleError {
     RuleError::bad_request("争锋频道结算数据无效")
 }
 
-fn integer_multiplier(row: Record<'_>, field: &str) -> Result<i64, RuleError> {
+fn integer_multiplier(row: Record<'_>, field: &str) -> RuleResult<i64> {
     row.f32(field)
         .filter(|value| value.is_finite() && *value >= 0.0)
         .map(|value| (f64::from(value) * 1000.0).round() as i64).or_internal("争锋频道缺少贡献积分倍率")
@@ -112,7 +106,7 @@ fn settled_money(before: i64, stake: i64, multiplier: i64, won: bool, max: i64) 
     }
 }
 
-pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> Result<ResultData, RuleError> {
+pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> RuleResult<ResultData> {
     let rounds = args
         .pointer("/settle/roundList")
         .and_then(Value::as_array)
@@ -155,7 +149,7 @@ pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resu
             0
         };
         let all_in = (mode.can_all_in[i] || money <= stake) && all_in_score == after;
-        match (normal, all_in, round.get("choice").and_then(Value::as_i64)) {
+        match (normal, all_in, round.field_i64("choice")) {
             (false, false, _) => return Err(invalid_result()),
             (_, true, Some(2)) | (false, true, _) => {
                 forced_all_in_win |= won && money < stake;
@@ -173,9 +167,7 @@ pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resu
     let mut seen = HashSet::new();
     let mut self_seen = false;
     for entry in rank_list {
-        let reported_id = entry
-            .get("id")
-            .and_then(Value::as_str)
+        let reported_id = entry.field_str("id")
             .ok_or_else(invalid_result)?;
         let own = entry.get("isPlayer").is_some_and(wire_bool);
         let score = number(entry, "money")?;
@@ -226,10 +218,8 @@ pub(super) fn single_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resu
     })
 }
 
-pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<ResultData, RuleError> {
-    let list = args
-        .get("rankList")
-        .and_then(Value::as_array)
+pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> RuleResult<ResultData> {
+    let list = args.field_array("rankList")
         .ok_or_else(invalid_result)?;
     let rounds = number(args, "round")?;
     let correct = number(args, "correct")?;
@@ -261,9 +251,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
         ModeKind::Stand => mode.max_rounds,
     };
     for entry in list {
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
+        let id = entry.field_str("id")
             .filter(|s| !s.is_empty())
             .ok_or_else(invalid_result)?;
         let rank = number(entry, "rank")?;
@@ -288,9 +276,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
     ranks.sort_by(|a, b| (a.rank, &a.id).cmp(&(b.rank, &b.id)));
     let choices = match mode.kind {
         ModeKind::Operation => {
-            let choices = args
-                .get("choices")
-                .and_then(Value::as_array)
+            let choices = args.field_array("choices")
                 .ok_or_else(invalid_result)?;
             if choices.len() != rounds as usize {
                 return Err(invalid_result());
@@ -313,11 +299,7 @@ pub(super) fn multi_result(mode: &Mode, uid: &str, args: &Value) -> Result<Resul
     })
 }
 
-fn contribution(
-    activity: Activity<'_>,
-    mode: &Mode,
-    result: &ResultData,
-) -> Result<i64, RuleError> {
+fn contribution(activity: Activity<'_>, mode: &Mode, result: &ResultData) -> RuleResult<i64> {
     let scores = activity
         .basic_scores().filter(|scores| !scores.is_empty()).or_internal("争锋频道缺少基础贡献积分")?;
     let base = |i: usize| {
@@ -402,7 +384,7 @@ pub(super) fn apply(
     mode: &Mode,
     progress: &ResultData,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let own = progress
         .ranks
         .iter()
@@ -416,7 +398,7 @@ pub(super) fn apply(
         &mode.mode_id,
         "highScore",
     ];
-    let previous = state.get_i64(&score_path).unwrap_or(0);
+    let previous = state.get_i64_or_zero(&score_path);
     let (score, improved) = match mode.kind {
         ModeKind::Operation => (own.score, own.score > previous),
         ModeKind::Stand => (own.rank, previous == 0 || own.rank < previous),
@@ -439,9 +421,7 @@ pub(super) fn apply(
         .filter(|value| *value > 0).or_internal("争锋频道缺少每日活跃奖励")?;
     let daily_path = ["activity", TYPE, activity.id, "dailyMission"];
     let old_daily = state.get(&daily_path).unwrap_or(Value::Null);
-    let previous_process = old_daily
-        .get("process")
-        .and_then(Value::as_i64)
+    let previous_process = old_daily.field_i64("process")
         .unwrap_or(0)
         .clamp(0, target);
     let claimed = old_daily.get("state").is_some_and(wire_bool);
@@ -460,7 +440,7 @@ pub(super) fn apply(
         .max()
         .unwrap_or(0);
     let point_path = ["activity", TYPE, activity.id, "milestone", "point"];
-    let prev_point = state.get_i64(&point_path).unwrap_or(0);
+    let prev_point = state.get_i64_or_zero(&point_path);
     let gained = bp
         .saturating_add(reward)
         .min(max_points.saturating_sub(prev_point).max(0));

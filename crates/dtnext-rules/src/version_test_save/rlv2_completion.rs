@@ -1,12 +1,9 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::RLV2_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::{RuleError, rlv2};
+use crate::rlv2;
 
 // 样本上限只决定初始进度，不代表购买等级或完成过对局。
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let mut draft = state.fork();
     let mut themes = package.keys(RLV2_TABLE, "Topics").unwrap_or_default();
     themes.sort_unstable();
@@ -39,7 +36,7 @@ pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Resu
                 row.i64("TokenNum")
                     .is_some_and(|token| (0..=cap).contains(&token))
             })
-            .filter_map(|row| row.str("Id").filter(|id| !id.is_empty()).map(str::to_owned))
+            .filter_map(|row| row.nonempty_str("Id").map(str::to_owned))
             .collect();
         ids.sort_unstable();
         ids.dedup();

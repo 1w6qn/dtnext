@@ -1,17 +1,12 @@
 // 回顾组与 status.flags 可能是 Raw 叶子，须整体读写。
 
 use std::collections::BTreeSet;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::{april_fool, stage_state, window::ActivityPeriod};
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_ENUM, ACTIVITY_TABLE, HANDBOOK_TABLE};
-use dtnext_rules_core::reward::{merge_items, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::reward::merge_items;
 use crate::grant::grant_rewards;
 use crate::retro::{RestoreRewardOutcome, grant_restore_reward, restore_already_owned};
-use crate::{GrantedItem, RuleError};
 
 pub const STORY_REVIEW_TABLE: &str = "story_review_table";
 pub const REVIEWS_CONTAINER: &str = "StoryReviews";
@@ -29,7 +24,7 @@ fn empty_review() -> Value {
 
 /// The native archive track point and AVG controller read these dictionaries
 /// even when the player has never unlocked a chapter or seen the fast-play tip.
-pub fn ensure_initialized(state: &mut PlayerState) -> Result<bool, RuleError> {
+pub fn ensure_initialized(state: &mut PlayerState) -> RuleResult<bool> {
     let existing = state.get(&["storyreview"]);
     let mut review = match existing {
         None | Some(Value::Null) => return write_review(state, empty_review()),
@@ -69,7 +64,7 @@ fn groups_mut(review: &mut Value) -> &mut Map<String, Value> {
         .expect("groups just ensured")
 }
 
-fn write_review(state: &mut PlayerState, review: Value) -> Result<bool, RuleError> {
+fn write_review(state: &mut PlayerState, review: Value) -> RuleResult<bool> {
     Ok(state.set_value(&["storyreview"], review)?)
 }
 
@@ -87,10 +82,7 @@ fn package_story<'a>(
         let Some(list) = record.list("InfoUnlockDatas") else {
             continue;
         };
-        for index in 0..list.len() {
-            let Some(entry) = list.table(index) else {
-                continue;
-            };
+        for entry in list.records() {
             if entry.str("StoryId") == Some(story_id) {
                 return Some((group_id, record, entry));
             }
@@ -111,7 +103,7 @@ fn story_review_entry_type<'a>(group: &Record<'_>, package: &'a Package) -> Opti
     // FlatBuffers 会省略默认枚举值；密录的 EntryType 正是这种情形。
     package.enum_name(
         "enum__Torappu_StoryReviewEntryType",
-        group.i64("EntryType").unwrap_or_default(),
+        group.i64_or_zero("EntryType"),
     )
 }
 
@@ -127,7 +119,7 @@ fn chapter_archive_available(group: &Record<'_>, package: &Package, now: i64) ->
     group
         .i64("StartShowTime")
         .filter(|start| *start > 0)
-        .unwrap_or_else(|| group.i64("StartTime").unwrap_or(0))
+        .unwrap_or_else(|| group.i64_or_zero("StartTime"))
         <= now
         && group
             .i64("EndShowTime")
@@ -153,7 +145,7 @@ fn review_group_available(
     now: i64,
 ) -> bool {
     if !is_story_collection(group, package) {
-        return group.i64("StartTime").unwrap_or(0) <= now;
+        return group.i64_or_zero("StartTime") <= now;
     }
     if collection_archive_open(group_id, group, now) {
         return true;
@@ -185,7 +177,7 @@ fn story_is_unlocked(groups: &Map<String, Value>, group_id: &str, story_id: &str
         .is_some_and(|stories| {
             stories
                 .iter()
-                .any(|story| story.get("id").and_then(Value::as_str) == Some(story_id))
+                .any(|story| story.field_str("id") == Some(story_id))
         })
 }
 
@@ -204,10 +196,7 @@ fn character_story_unlocked(
         let Some(groups) = character.list("HandbookAvgList") else {
             continue;
         };
-        for index in 0..groups.len() {
-            let Some(group) = groups.table(index) else {
-                continue;
-            };
+        for group in groups.records() {
             if group.str("StorySetId") == Some(group_id) {
                 return Some(
                     !group.i64("StoryGetTime").is_some_and(|start| start > now)
@@ -223,7 +212,7 @@ fn character_story_unlocked(
 /// StoryReviewInfoClientData 的 RequiredStages 是 PlayerStageState 的闭区间；StageCount 是
 /// 所需满足的条件条数，不是关卡星数。未玩过的关卡状态按 UNLOCKED(0) 处理。
 fn story_stage_conditions_met(state: &mut PlayerState, story: &Record<'_>) -> bool {
-    let needed = story.i64("StageCount").unwrap_or(0).max(0) as usize;
+    let needed = story.i64_or_zero("StageCount").max(0) as usize;
     if needed == 0 {
         return true;
     }
@@ -231,16 +220,13 @@ fn story_stage_conditions_met(state: &mut PlayerState, story: &Record<'_>) -> bo
         return false;
     };
     let mut matched = 0;
-    for index in 0..conditions.len() {
-        let Some(condition) = conditions.table(index) else {
-            continue;
-        };
-        let Some(stage_id) = condition.str("StageId").filter(|id| !id.is_empty()) else {
+    for condition in conditions.records() {
+        let Some(stage_id) = condition.nonempty_str("StageId") else {
             continue;
         };
         let current = stage_state(state, stage_id);
-        let min = condition.i64("MinState").unwrap_or(0);
-        let max = condition.i64("MaxState").unwrap_or(0);
+        let min = condition.i64_or_zero("MinState");
+        let max = condition.i64_or_zero("MaxState");
         if min <= current && current <= max {
             matched += 1;
             if matched >= needed {
@@ -279,11 +265,11 @@ fn story_can_seed(
         }
         let kind = package.enum_name(
             STORY_REVIEW_UNLOCK_ENUM,
-            story.i64("UnLockType").unwrap_or(0),
+            story.i64_or_zero("UnLockType"),
         );
         match kind {
             Some("STAGE_CLEAR") => {
-                if story.i64("StageCount").unwrap_or(0) == 0 {
+                if story.i64_or_zero("StageCount") == 0 {
                     if let Some(unlocked) = character_story_unlocked(state, package, group_id, now) {
                         return unlocked;
                     }
@@ -296,7 +282,7 @@ fn story_can_seed(
             // USE_ITEM 只能通过扣碎片或已有解锁记录进入；未知解锁类型同样不补建。
             _ => return false,
         }
-        let Some(dependence) = story.str("StoryDependence").filter(|id| !id.is_empty()) else {
+        let Some(dependence) = story.nonempty_str("StoryDependence") else {
             return true;
         };
         // V080 主线中有按自己关卡条件独立开放的条目，StoryDependence 指向自身。
@@ -341,7 +327,7 @@ fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64)
     };
     if stories
         .iter()
-        .any(|story| story.get("id").and_then(Value::as_str) == Some(story_id))
+        .any(|story| story.field_str("id") == Some(story_id))
     {
         return false;
     }
@@ -352,7 +338,7 @@ fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64)
 // 新档模板完成剧情后，回顾条目仍须保持未读。
 pub(crate) fn seed_authored_template_plot(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
         return Ok(false);
     };
@@ -390,7 +376,7 @@ pub(crate) fn seed_authored_template_plot(
     {
         return Ok(false);
     }
-    let Some(script) = plot.str("StoryTxt").filter(|s| !s.is_empty()) else { return Ok(false); };
+    let Some(script) = plot.nonempty_str("StoryTxt") else { return Ok(false); };
     let Some(authored) = package.record(STORY_TABLE, STORIES_CONTAINER, script) else {
         return Ok(false);
     };
@@ -438,7 +424,7 @@ pub(crate) fn settle_template_collection_archives(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut ids = package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default();
     ids.sort_unstable();
     for group_id in ids {
@@ -453,7 +439,7 @@ pub(crate) fn settle_template_collection_archives(
         }
         if let Some(stories) = group.list("InfoUnlockDatas") {
             for row in stories.records() {
-                let Some(id) = row.str("StoryId").filter(|id| !id.is_empty()) else { continue; };
+                let Some(id) = row.nonempty_str("StoryId") else { continue; };
                 // Archived mini-activities advertise only StoryCanShow;
                 // the exchange itself is what makes the story enterable.
                 if row.i64("StoryCanShow") != Some(1) {
@@ -494,7 +480,7 @@ pub(crate) fn settle_template_collection_archives(
 
 pub(crate) fn settle_open_archive_rewards(
     state: &mut PlayerState, package: &Package, now: i64,
-) -> Result<(usize, usize), RuleError> {
+) -> RuleResult<(usize, usize)> {
     let ids = state.object_keys(&["storyreview", "groups"]).unwrap_or_default();
     let mut groups = 0;
     let mut trials_claimed = 0;
@@ -518,7 +504,7 @@ pub(crate) fn settle_open_archive_rewards(
 
 pub(crate) fn read_template_archive_once(
     state: &mut PlayerState, package: &Package, now: i64, group_id: &str, story_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let already_read = state.get(&["storyreview", "groups", group_id, "stories"])
         .as_ref().and_then(Value::as_array).is_some_and(|rows| rows.iter().any(|row| {
             row["id"].as_str() == Some(story_id) && row["rc"].as_i64().is_some_and(|count| count > 0)
@@ -534,7 +520,7 @@ fn settle_story_medals(
     package: &Package,
     now: i64,
     group: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let medals = crate::medal_progress::settle_story_group_medals(state, package, now, group)?;
     crate::system_push::enqueue_medals(state, medals.finished_ids)
 }
@@ -545,7 +531,7 @@ pub(crate) fn unlock_collection_story(
     now: i64,
     group_id: &str,
     story_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(definition) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
         return Ok(false);
     };
@@ -573,7 +559,7 @@ pub(crate) fn record_completed_activity_plot(
     now: i64,
     stage_id: &str,
     stage: &Record<'_>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if now <= 0 || stage.bool("IsStoryOnly") != Some(true) {
         return Ok(false);
     }
@@ -582,7 +568,7 @@ pub(crate) fn record_completed_activity_plot(
     let Some((group_id, _)) = stage_id.split_once('_') else {
         return Ok(false);
     };
-    let Some(code) = stage.str("Code").filter(|code| !code.is_empty()) else {
+    let Some(code) = stage.nonempty_str("Code") else {
         return Ok(false);
     };
     let Some(chapter) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
@@ -600,7 +586,7 @@ pub(crate) fn record_completed_activity_plot(
     let Some(rows) = chapter.list("InfoUnlockDatas") else {
         return Ok(false);
     };
-    let mut matches = (0..rows.len()).filter_map(|i| rows.table(i)).filter(|story| {
+    let mut matches = rows.records().filter(|story| {
         story.str("StoryCode") == Some(code)
             && story.str("StoryGroup") == Some(group_id)
             && story.i64("StoryCanEnter") == Some(1)
@@ -621,10 +607,10 @@ pub(crate) fn record_completed_activity_plot(
     if matches.next().is_some() || !story_stage_conditions_met(state, &story) {
         return Ok(false);
     }
-    let Some(story_id) = story.str("StoryId").filter(|id| !id.is_empty()) else {
+    let Some(story_id) = story.nonempty_str("StoryId") else {
         return Ok(false);
     };
-    let Some(story_txt) = story.str("StoryTxt").filter(|id| !id.is_empty()) else {
+    let Some(story_txt) = story.nonempty_str("StoryTxt") else {
         return Ok(false);
     };
     let Some(authored) = package.record(STORY_TABLE, STORIES_CONTAINER, story_txt) else {
@@ -687,10 +673,7 @@ fn trial_group<'a>(package: &'a Package, group_id: &str) -> Option<Record<'a>> {
     let root = package.root_record(STORY_REVIEW_META_TABLE, STORY_REVIEW_META_ROOT_CLASS)?;
     let trial = root.table(MINI_ACT_TRIAL_DATA)?;
     let map = trial.list(MINI_ACT_TRIAL_MAP)?;
-    for index in 0..map.len() {
-        let Some(entry) = map.table(index) else {
-            continue;
-        };
+    for entry in map.records() {
         if entry.str("Key") != Some(group_id) {
             continue;
         }
@@ -699,7 +682,7 @@ fn trial_group<'a>(package: &'a Package, group_id: &str) -> Option<Record<'a>> {
     None
 }
 
-pub fn mark_story_acce_known(state: &mut PlayerState) -> Result<bool, RuleError> {
+pub fn mark_story_acce_known(state: &mut PlayerState) -> RuleResult<bool> {
     let mut review = review_value(state);
     let root = review
         .as_object_mut()
@@ -711,9 +694,7 @@ pub fn mark_story_acce_known(state: &mut PlayerState) -> Result<bool, RuleError>
         .get_mut("tags")
         .and_then(Value::as_object_mut)
         .expect("tags just ensured");
-    let already = tags
-        .get("knownStoryAcceleration")
-        .and_then(Value::as_i64)
+    let already = tags.field_i64("knownStoryAcceleration")
         .unwrap_or(0);
     if already == 1 {
         return Ok(false);
@@ -728,7 +709,7 @@ pub fn read_story(
     package: Option<&Package>,
     now: i64,
     story_id: &str,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     if let Some((id @ "act45side", _)) = story_id.split_once('_') {
         if package
             .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, id))
@@ -763,13 +744,11 @@ pub fn read_story(
                     let Some(object) = story.as_object_mut() else {
                         continue;
                     };
-                    if object.get("id").and_then(Value::as_str) != Some(story_id) {
+                    if object.field_str("id") != Some(story_id) {
                         continue;
                     }
                     // 客户端 rc/readCount 是 int；异常存档不应造成溢出或返回越界整数。
-                    let count = object
-                        .get("rc")
-                        .and_then(Value::as_i64)
+                    let count = object.field_i64("rc")
                         .unwrap_or(0)
                         .clamp(0, i32::MAX as i64)
                         .saturating_add(1)
@@ -829,14 +808,11 @@ struct CoinStory {
 fn coin_story(package: &Package, group_id: &str, story_id: &str) -> Option<CoinStory> {
     let record = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id)?;
     let list = record.list("InfoUnlockDatas")?;
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         if entry.str("StoryId") != Some(story_id) {
             continue;
         }
-        let unlock_type = entry.i64("UnLockType").unwrap_or(0);
+        let unlock_type = entry.i64_or_zero("UnLockType");
         if package
             .enum_name(STORY_REVIEW_UNLOCK_ENUM, unlock_type)
             .unwrap_or("STAGE_CLEAR")
@@ -844,9 +820,7 @@ fn coin_story(package: &Package, group_id: &str, story_id: &str) -> Option<CoinS
         {
             return None;
         }
-        let item_id = entry
-            .str("CostItemId")
-            .filter(|id| !id.is_empty())
+        let item_id = entry.nonempty_str("CostItemId")
             .unwrap_or(STORY_REVIEW_COIN)
             .to_string();
         let count = entry.i64("CostItemCount").unwrap_or(1).max(1);
@@ -861,10 +835,8 @@ pub fn unlock_story_by_coin(
     package: Option<&Package>,
     now: i64,
     story_id: &str,
-) -> Result<Option<i64>, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包未加载，无法校验剧情解锁条件"));
-    };
+) -> RuleResult<Option<i64>> {
+    let package = package.or_internal("内容包未加载，无法校验剧情解锁条件")?;
     let mut review = review_value(state);
     let Some((group_key, group_def, _)) = package_story(package, story_id) else {
         return Ok(None);
@@ -888,7 +860,7 @@ pub fn unlock_story_by_coin(
         };
         if stories
             .iter()
-            .any(|story| story.get("id").and_then(Value::as_str) == Some(story_id))
+            .any(|story| story.field_str("id") == Some(story_id))
         {
             return Ok(None);
         }
@@ -906,23 +878,17 @@ pub fn reward_group(
     package: Option<&Package>,
     now: i64,
     group_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut review = review_value(state);
     let groups = groups_mut(&mut review);
     let Some(Value::Object(group)) = groups.get_mut(group_id) else {
         return Ok(Vec::new());
     };
-    let claimed = group
-        .get("rts")
-        .and_then(Value::as_i64)
-        .map(|value| value > 0)
-        .unwrap_or(false);
+    let claimed = group.field_i64("rts").is_some_and(|value| value > 0);
     if claimed {
         return Ok(Vec::new());
     }
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包未加载，无法发放剧情回顾奖励"));
-    };
+    let package = package.or_internal("内容包未加载，无法发放剧情回顾奖励")?;
     let Some(definition) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
         return Ok(Vec::new());
     };
@@ -934,12 +900,10 @@ pub fn reward_group(
     let Some(required) = definition.list("InfoUnlockDatas") else {
         return Ok(Vec::new());
     };
-    let unlocked: BTreeSet<&str> = group
-        .get("stories")
-        .and_then(Value::as_array)
+    let unlocked: BTreeSet<&str> = group.field_array("stories")
         .into_iter()
         .flatten()
-        .filter_map(|story| story.get("id").and_then(Value::as_str))
+        .filter_map(|story| story.field_str("id"))
         .collect();
     for index in 0..required.len() {
         let Some(story_id) = required.table(index).and_then(|story| story.str("StoryId")) else {
@@ -965,7 +929,7 @@ pub fn trail_reward(
     now: i64,
     group_id: &str,
     reward_ids: &[String],
-) -> Result<RestoreRewardOutcome, RuleError> {
+) -> RuleResult<RestoreRewardOutcome> {
     let Some(package) = package else {
         return Ok(RestoreRewardOutcome::default());
     };
@@ -1003,19 +967,14 @@ pub fn trail_reward(
             // 不能先发奖再发现无法登记，否则同一奖励可以重复领取。
             Some(_) => return Err(RuleError::internal("剧情回顾试玩领取记录不是数组")),
         };
-        let unlocked: BTreeSet<&str> = group
-            .get("stories")
-            .and_then(Value::as_array)
+        let unlocked: BTreeSet<&str> = group.field_array("stories")
             .into_iter()
             .flatten()
-            .filter_map(|story| story.get("id").and_then(Value::as_str))
+            .filter_map(|story| story.field_str("id"))
             .filter(|id| configured.contains(id))
             .collect();
         let mut requested = BTreeSet::new();
-        for index in 0..reward_defs.len() {
-            let Some(reward) = reward_defs.table(index) else {
-                continue;
-            };
+        for reward in reward_defs.records() {
             let Some(trial_id) = reward.str("TrialRewardId") else {
                 continue;
             };
@@ -1073,14 +1032,14 @@ fn story_condition_met(
     condition: &Record<'_>,
     flags: &Map<String, Value>,
 ) -> bool {
-    let progress = state.get_i64(&["status", "progress"]).unwrap_or(0);
-    let min = condition.i64("MinProgress").unwrap_or(0);
-    let max = condition.i64("MaxProgress").unwrap_or(0);
+    let progress = state.get_i64_or_zero(&["status", "progress"]);
+    let min = condition.i64_or_zero("MinProgress");
+    let max = condition.i64_or_zero("MaxProgress");
     if (min >= 0 && progress < min) || (max >= 0 && progress > max) {
         return false;
     }
-    if state.get_i64(&["status", "level"]).unwrap_or(0)
-        < condition.i64("MinPlayerLevel").unwrap_or(0)
+    if state.get_i64_or_zero(&["status", "level"])
+        < condition.i64_or_zero("MinPlayerLevel")
     {
         return false;
     }
@@ -1106,12 +1065,12 @@ fn story_condition_met(
             let Some(stage) = stages.table(index) else {
                 return false;
             };
-            let Some(id) = stage.str("StageId").filter(|id| !id.is_empty()) else {
+            let Some(id) = stage.nonempty_str("StageId") else {
                 return false;
             };
             let current = stage_state(state, id);
-            if current < stage.i64("MinState").unwrap_or(0)
-                || current > stage.i64("MaxState").unwrap_or(0)
+            if current < stage.i64_or_zero("MinState")
+                || current > stage.i64_or_zero("MaxState")
             {
                 return false;
             }
@@ -1157,19 +1116,15 @@ pub fn finish_story(
     package: Option<&Package>,
     now: i64,
     story_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包未加载，无法校验剧情"));
-    };
+) -> RuleResult<Vec<GrantedItem>> {
+    let package = package.or_internal("内容包未加载，无法校验剧情")?;
     let Some(story) = package.record(STORY_TABLE, STORIES_CONTAINER, story_id) else {
         return Err(RuleError::bad_request(format!("未知剧情：{story_id}")));
     };
     let mut flags = state
         .get(&["status", "flags"])
         .unwrap_or_else(|| Value::Object(Map::new()));
-    let Some(map) = flags.as_object_mut() else {
-        return Err(RuleError::internal("剧情完成标记不是对象"));
-    };
+    let map = flags.as_object_mut().or_internal("剧情完成标记不是对象")?;
     if map.get(story_id).and_then(Value::as_i64).unwrap_or(0) > 0
         || story.bool("Disabled").unwrap_or(false)
         || !story.bool("NeedCommit").unwrap_or(false)
@@ -1195,7 +1150,7 @@ pub fn finish_story(
         .map(|list| RewardBundle::from_list(package, list))
         .unwrap_or_default();
     let items = grant_rewards(state, Some(package), now, &rewards)?;
-    let progress = state.get_i64(&["status", "progress"]).unwrap_or(0);
+    let progress = state.get_i64_or_zero(&["status", "progress"]);
     if let Some(target) = story.i64("SetProgress").filter(|target| *target > progress) {
         state.set_i64(&["status", "progress"], target)?;
     }

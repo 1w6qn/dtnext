@@ -1,5 +1,5 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
-
 use super::super::caerula_progress::{THEME, display, run_development};
 
 pub(in crate::rlv2) fn grade(current: &Value) -> i64 {
@@ -8,7 +8,7 @@ pub(in crate::rlv2) fn grade(current: &Value) -> i64 {
     {
         return 0;
     }
-    current["game"]["modeGrade"].as_i64().unwrap_or(0)
+    current["game"]["modeGrade"].i64_or_zero()
 }
 
 pub(in crate::rlv2) fn opening(
@@ -16,7 +16,7 @@ pub(in crate::rlv2) fn opening(
     pkg: &crate::Context<'_>,
     current: &mut Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let grade = grade(current);
     let mut pushes = Vec::new();
     let light = 100 - 15 * (i64::from(grade >= 6) + i64::from(grade >= 10));
@@ -42,7 +42,7 @@ pub(in crate::rlv2) fn enter_floor(
     current: &mut Value,
     zone: i64,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     super::super::caerula_progress::note_zone(state, current, zone)?;
     let mut module = current["module"].take();
     grant_floor_dice(pkg, current, &mut module);
@@ -93,7 +93,7 @@ pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: 
         .map(|n| n as i64)
         .sum();
     if dice > 0 {
-        let before = module["dice"]["count"].as_i64().unwrap_or(0);
+        let before = module["dice"]["count"].i64_or_zero();
         module["dice"]["count"] = json!(before.saturating_add(dice));
     }
 }
@@ -270,10 +270,7 @@ pub(in crate::rlv2) fn band_buffs<'a>(
     pkg: &'a Package,
     current: &'a Value,
 ) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
+    current["inventory"]["relic"].object_values()
         .filter_map(|instance| instance["id"].as_str())
         .filter(|id| id.starts_with("rogue_2_band_"))
         .flat_map(move |id| relic_buffs(pkg, THEME, id).unwrap_or_default())
@@ -283,10 +280,7 @@ pub(in crate::rlv2) fn held_buffs<'a>(
     pkg: &'a Package,
     current: &'a Value,
 ) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
+    current["inventory"]["relic"].object_values()
         .filter_map(|instance| instance["id"].as_str())
         .flat_map(move |id| relic_buffs(pkg, THEME, id).unwrap_or_default())
 }

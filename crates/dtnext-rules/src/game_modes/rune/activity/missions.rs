@@ -1,17 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use dtnext_rules_core::mission::{
     write_mission_node, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
 use super::{balance, check_entry, currency_bundle, is_unlocked, set_balance};
 use super::{COIN_ID, DAY_SECONDS, PT_ID};
 use crate::mission::ActivityClaim;
 use crate::rune::{Rotation, Stage, StageKind, Tables, ACTIVITY_ID, LAST_BATTLE_DAY};
-use crate::{RuleError, RuleOptionExt};
 
 const BUCKET: &str = "ACTIVITY";
 const PERMANENT_GROUP: &str = "archive:beta:missions:season";
@@ -279,9 +275,7 @@ fn add_tiers(
 }
 
 fn mission_state(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&["mission", "missions", BUCKET, id, "state"])
-        .unwrap_or(0)
+    state.get_i64_or_zero(&["mission", "missions", BUCKET, id, "state"])
 }
 
 fn mission_value(state: &mut PlayerState, id: &str) -> i64 {
@@ -298,7 +292,7 @@ fn available(state: &mut PlayerState, mission: &Mission) -> bool {
         .is_none_or(|id| mission_state(state, id) == MISSION_STATE_CLAIMED)
 }
 
-fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> Result<(), RuleError> {
+fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> RuleResult {
     if mission_state(state, &mission.id) == MISSION_STATE_CLAIMED {
         return Ok(());
     }
@@ -321,7 +315,7 @@ fn write_progress(state: &mut PlayerState, mission: &Mission, value: i64) -> Res
     Ok(())
 }
 
-pub(super) fn refresh(state: &mut PlayerState, tables: &Tables, day: u8) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, tables: &Tables, day: u8) -> RuleResult {
     for mission in tables
         .economy
         .missions
@@ -346,7 +340,7 @@ pub(in crate::game_modes::rune) fn advance_battle(
     state: &mut PlayerState,
     tables: &Tables,
     progress: BattleProgress<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for mission in tables
         .economy
         .missions
@@ -375,7 +369,7 @@ pub(super) fn record_unlock(
     tables: &Tables,
     stage: &Stage,
     day: u8,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let count = stage
         .runes
         .iter()
@@ -395,7 +389,7 @@ pub fn claim(
     state: &mut PlayerState,
     tables: &Tables,
     claim: ActivityClaim<'_>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let day = tables.battle_day()?;
     check_entry(state, ACTIVITY_ID)?;
     let active: Vec<_> = tables

@@ -43,8 +43,6 @@ pub fn effective_dorm_comfort(
     package: Option<&dtnext_data::Package>,
     slot: &str,
 ) -> i64 {
-    let stored = state
-        .get_i64(&["building", "rooms", "DORMITORY", slot, "comfort"])
-        .unwrap_or(0);
+    let stored = state.get_i64_or_zero(&["building", "rooms", "DORMITORY", slot, "comfort"]);
     clamp_dorm_comfort(package, completed_dorm_level(state, slot), stored)
 }

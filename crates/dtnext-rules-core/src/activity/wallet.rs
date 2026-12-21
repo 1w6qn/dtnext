@@ -1,7 +1,4 @@
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
-use crate::RuleError;
+use crate::prelude::*;
 
 pub enum ActivityMirror {
     Always,
@@ -24,7 +21,7 @@ pub struct ActivityWallet<'a> {
 }
 
 impl ActivityWallet<'_> {
-    pub fn credit(&self, state: &mut PlayerState, added: i64) -> Result<(), RuleError> {
+    pub fn credit(&self, state: &mut PlayerState, added: i64) -> RuleResult {
         let shop_coin = ["tshop", self.shop, "coin"];
         let activity = state.get_i64(&self.activity_coin);
         let inventory = state.inventory_count(self.token).max(0);
@@ -73,11 +70,7 @@ impl ActivityWallet<'_> {
         Ok(())
     }
 
-    fn fill_shop_fields(
-        &self,
-        state: &mut PlayerState,
-        repair_null: bool,
-    ) -> Result<(), RuleError> {
+    fn fill_shop_fields(&self, state: &mut PlayerState, repair_null: bool) -> RuleResult {
         for (field, default) in [("info", json!([])), ("progressInfo", json!({}))] {
             let path = ["tshop", self.shop, field];
             if !state.contains(&path) || (repair_null && state.get(&path) == Some(Value::Null)) {

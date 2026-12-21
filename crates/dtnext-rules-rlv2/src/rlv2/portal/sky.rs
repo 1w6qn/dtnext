@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use crate::rlv2::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -191,15 +191,13 @@ fn layout_kinds(
     columns: i64,
     challenge: &str,
     rng: &mut SeededRng,
-) -> Result<BTreeMap<i64, NodeKind>, RuleError> {
+) -> RuleResult<BTreeMap<i64, NodeKind>> {
     let (start_x, start_y) = layout.origin();
     let width = match layout {
         Layout::Feishi if challenge != "rogue_5_challenge_04" => columns,
         _ => 5,
     };
-    if width < start_x {
-        return Err(RuleError::internal("岁兽残识列数不符合内容包配置"));
-    }
+    RuleError::internal_if(width < start_x, "岁兽残识列数不符合内容包配置")?;
 
     let mut kinds = BTreeMap::new();
     let mut drop = BTreeSet::new();
@@ -283,7 +281,7 @@ fn layout_kinds(
     Ok(kinds)
 }
 
-fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> Result<i64, RuleError> {
+fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> RuleResult<i64> {
     let mut max_key = 8_i64;
     for zones in [sky.get("zones"), current.pointer("/map/zones")]
         .into_iter()
@@ -338,7 +336,7 @@ fn make_zones(
     detail: &Record<'_>,
     subtypes: &BTreeMap<String, Vec<i64>>,
     rng: &mut SeededRng,
-) -> Result<(Value, Value, Value), RuleError> {
+) -> RuleResult<(Value, Value, Value)> {
     let kinds = layout_kinds(layout, columns, challenge, rng)?;
     let (start_x, start_y) = layout.origin();
     let origin = start_x * 100 + start_y;
@@ -467,7 +465,7 @@ fn revealed(zone: &Value) -> i64 {
     zone["nodes"].as_object().map_or(0, |nodes| {
         nodes.values().filter(|node| {
             node["type"].as_i64() != Some(ORIGIN.value)
-                && node["state"].as_i64().unwrap_or_default() != 0
+                && node["state"].i64_or_zero() != 0
         }).count() as i64
     })
 }
@@ -557,18 +555,18 @@ pub(in crate::rlv2) fn choice_condition(
     let (condition, number) = choice.description.split_once("<@ro5.get>")?;
     let threshold = number.split_once("</>")?.0.parse::<i64>().ok()?;
     let resource = if condition.contains("源石锭") {
-        player["property"]["gold"].as_i64().unwrap_or_default()
+        player["property"]["gold"].i64_or_zero()
     } else if condition.contains("希望") {
         scene::available_hope(player)
     } else if condition.contains("票券") {
-        current["inventory"]["consumable"]["rogue_5_divinationkit"].as_i64().unwrap_or_default()
+        current["inventory"]["consumable"]["rogue_5_divinationkit"].i64_or_zero()
     } else if condition.contains("烛火") {
         return player["cursor"]["zone"].as_i64().filter(|zone| is_zone(current, *zone))
             .map(|zone| ap(current, zone) <= threshold);
     } else if condition.contains("生命值上限") {
-        player["property"]["hp"]["max"].as_i64().unwrap_or_default()
+        player["property"]["hp"]["max"].i64_or_zero()
     } else if condition.contains("生命值") {
-        player["property"]["hp"]["current"].as_i64().unwrap_or_default()
+        player["property"]["hp"]["current"].i64_or_zero()
     } else {
         return None;
     };
@@ -595,7 +593,7 @@ pub(in crate::rlv2) fn record_trade(
     state: &mut PlayerState,
     choice: &str,
     description: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(suffix) = choice.strip_prefix("choice_ro5_marketsp_").filter(|_| description.starts_with("仅一次")) {
         crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "marketTrades", suffix], 1)?;
     }
@@ -647,7 +645,7 @@ fn reveal_feature(pkg: &Package, item: &str, zone: &mut Value, rng: &mut SeededR
 
 pub(in crate::rlv2) fn reveal_current_shops(
     state: &mut PlayerState, pkg: &Package, current: &mut Value, player: &Value, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(key) = player["cursor"]["zone"].as_i64() else { return Ok(()) };
     let Some(zone) = current.pointer_mut(&zone_path(key)) else { return Ok(()) };
     let id = jiyuan_mechanics::SHUTTLE;
@@ -673,7 +671,7 @@ fn apply_entry_buffs(
     ap_item: &str,
     zone: &mut Value,
     rng: &mut SeededRng,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let relics: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
         .into_iter().flat_map(|all| all.values())
         .filter_map(|relic| relic["id"].as_str()).collect();
@@ -718,7 +716,7 @@ pub(in crate::rlv2) fn enter(
     player: &mut Value,
     choice: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_5") {
         return Err(RuleError::bad_request("岁兽残识仅适用于岁的界园志异"));
     }
@@ -754,7 +752,7 @@ pub(in crate::rlv2) fn enter(
         _ => {
             let columns = constants.and_then(|record| record.i64("SkyMaxColumns")).unwrap_or(7);
             let subtypes = sky_subtypes(pkg, &module);
-            let challenge = current["game"]["predefined"].as_str().unwrap_or_default();
+            let challenge = current["game"]["predefined"].str_or_empty();
             let (zone, map, meta) = make_zones(zone_id, zone_key, layout, columns, challenge, detail, &subtypes, &mut rng)?;
             current["map"]["zones"][&key] = map;
             crate::ext::ext_set(state, &meta_path, meta.clone())?;
@@ -791,7 +789,7 @@ fn ap(current: &Value, zone: i64) -> i64 {
     current.pointer(&format!("{}/ap", zone_path(zone))).and_then(Value::as_i64).unwrap_or_default()
 }
 
-pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i64) -> Result<bool, RuleError> {
+pub(in crate::rlv2) fn change_ap(current: &mut Value, player: &Value, amount: i64) -> RuleResult<bool> {
     let Some(zone) = player.pointer("/cursor/zone").and_then(Value::as_i64)
         .filter(|zone| is_zone(current, *zone))
     else {
@@ -809,13 +807,13 @@ pub(in crate::rlv2) fn visit(
     zone: i64,
     index: &str,
     can_retry: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_zone(current, zone) {
         return Ok(());
     }
     let path = format!("{}/nodes/{index}", zone_path(zone));
     let node = current.pointer(&path).or_bad_request("岁兽残识节点不存在")?;
-    let kind = node["type"].as_i64().unwrap_or_default();
+    let kind = node["type"].i64_or_zero();
     if node["state"].as_i64() != Some(SKY_UNLOCK) || kind == ORIGIN.value {
         return Err(RuleError::bad_request("岁兽残识节点当前不可进入"));
     }
@@ -836,10 +834,7 @@ pub(in crate::rlv2) fn visit(
     Ok(())
 }
 
-pub(in crate::rlv2) fn leave_trial(
-    state: &mut PlayerState,
-    player: &mut Value,
-) -> Result<bool, RuleError> {
+pub(in crate::rlv2) fn leave_trial(state: &mut PlayerState, player: &mut Value) -> RuleResult<bool> {
     let path = ["rlv2", "run", "sky", "trialFrom"];
     let Some(position) = crate::ext::ext_get(state, &path) else {
         return Ok(false);
@@ -863,12 +858,12 @@ pub(in crate::rlv2) fn finish(
     zone: i64,
     index: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let path = zone_path(zone);
     let Some(node) = current.pointer_mut(&format!("{path}/nodes/{index}")) else {
         return Ok(Vec::new());
     };
-    let kind = node["type"].as_i64().unwrap_or_default();
+    let kind = node["type"].i64_or_zero();
     let newly_completed = node["state"].as_i64() == Some(SKY_UNLOCK) && !is_repeatable(kind);
     if newly_completed {
         node["state"] = json!(SKY_CLOSE);
@@ -910,7 +905,7 @@ fn node_completion_rewards(
     zone_path: &str,
     completed: NodeKind,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let held: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
         .into_iter().flat_map(|slots| slots.values())
         .filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
@@ -978,7 +973,7 @@ pub(in crate::rlv2) fn leave_if_exhausted(
     current: &mut Value,
     player: &mut Value,
     zone: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if ap(current, zone) > 0 {
         return Ok(false);
     }
@@ -990,7 +985,7 @@ pub(in crate::rlv2) fn leave(
     current: &mut Value,
     player: &mut Value,
     zone: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if !is_zone(current, zone) {
         return Ok(false);
     }
@@ -1007,7 +1002,7 @@ pub(in crate::rlv2) fn battle_rewards(
     current: &Value,
     now: i64,
     battle_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let random = seed(now, "rogue_5", &format!("sky-battle|{battle_id}"));
     let reward = |index: usize, id: &str, amount: i64| {
         json!({"index":index,"done":0,"items":[{"id":id,"count":amount,"sub":0}]})

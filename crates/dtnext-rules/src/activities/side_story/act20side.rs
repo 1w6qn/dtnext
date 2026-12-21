@@ -7,12 +7,8 @@ pub(crate) use exhibition::VOTE_EVENT_KIND;
 pub use exhibition::{exhibition_profile, receive_exhibition_vote};
 
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use serde_json::{json, Value};
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::stages::resolve_stage_at;
@@ -20,7 +16,6 @@ use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::stage::stage_conditions_satisfied;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::activities::missions::{record_act20side, refresh_act20side, Act20sideEvent};
-use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub(crate) const ORIGINAL: &str = "act20side";
 pub(crate) const RERUN: &str = "act20sre";
@@ -85,7 +80,7 @@ pub fn execute(
     command: Act20SideCommand,
     seed: u64,
     uid: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let mut rng = StdRng::seed_from_u64(seed);
     match command {
         Act20SideCommand::BattleCar { car } => {
@@ -204,7 +199,7 @@ fn require_workshop(
     now: i64,
     id: &str,
     rewards: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !content::edition_open(package, id, now, rewards) || !workshop_unlocked(state, package) {
         return Err(RuleError::bad_request("理想城后院工坊尚未开放"));
     }
@@ -212,11 +207,7 @@ fn require_workshop(
     Ok(())
 }
 
-fn require_retro_workshop(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+fn require_retro_workshop(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !content::retro_open(package, now)
         || !retro_unlocked(state)
         || !workshop_unlocked(state, package)
@@ -231,7 +222,7 @@ pub(crate) fn notify_workshop_unlock(
     package: &Package,
     stage: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let gate = content::car_constants(package).and_then(|row| row.str("CarItemUnlockStageId"));
     if gate == Some(stage) && workshop_unlocked(state, package)
         && (active_id(package, now).is_some()
@@ -242,11 +233,7 @@ pub(crate) fn notify_workshop_unlock(
     Ok(())
 }
 
-pub(crate) fn refresh_workshop(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn refresh_workshop(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if let Some(id) = active_id(package, now) {
         initialize(state, package, id)?;
     } else if content::retro_open(package, now)
@@ -258,7 +245,7 @@ pub(crate) fn refresh_workshop(
     Ok(())
 }
 
-fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult {
     let path = ["activity", TYPE, id];
     if state.get(&path).is_none_or(|v| v.is_null()) {
         if id == RERUN && state.contains(&["activity", TYPE, ORIGINAL]) {
@@ -308,11 +295,7 @@ fn empty_car() -> Value {
     )
 }
 
-fn validate_car(
-    state: &mut PlayerState,
-    package: &Package,
-    input: &Value,
-) -> Result<Value, RuleError> {
+fn validate_car(state: &mut PlayerState, package: &Package, input: &Value) -> RuleResult<Value> {
     let input = input.as_object().or_bad_request("无效的自走车配置")?;
     let mut car = empty_car();
     let mut equipped = BTreeMap::new();
@@ -348,18 +331,16 @@ pub(crate) fn installed(car: &Value) -> Vec<String> {
 }
 
 fn owned(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get_i64(&["car", "accessories", id, "num"])
-        .unwrap_or_default()
+    state.get_i64_or_zero(&["car", "accessories", id, "num"])
         .max(0)
 }
 
-fn set_owned(state: &mut PlayerState, id: &str, count: i64) -> Result<(), RuleError> {
+fn set_owned(state: &mut PlayerState, id: &str, count: i64) -> RuleResult {
     state.set_value(&["car", "accessories", id], json!({"id": id, "num": count}))?;
     Ok(())
 }
 
-fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> RuleResult {
     if ext_get_i64(state, &[EXT, "retroStocked"]) == Some(1) {
         return Ok(());
     }
@@ -379,7 +360,7 @@ fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> Result<(), Ru
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for id in [ORIGINAL, RERUN] {
         if content::edition_open(package, id, now, true)
             && stage_cleared(state, "main_01-10")
@@ -429,7 +410,7 @@ pub(crate) fn grant_item(
     package: Option<&Package>,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if reward.item_type == PART {
         let package = package.or_internal("缺少自走车装备表")?;
         if !content::equipment(package).any(|(id, _)| id == reward.id) {
@@ -461,9 +442,7 @@ pub(crate) fn grant_item(
     ShopCoin::new(shop, ["activity", TYPE, id, "actBase", "actCoin"])
         .credit_mirrors(state, reward.count)?;
     let point_path = ["activity", TYPE, id, "actBase", "milestone", "point"];
-    let points = state
-        .get_i64(&point_path)
-        .unwrap_or_default()
+    let points = state.get_i64_or_zero(&point_path)
         .saturating_add(reward.count);
     state.set_i64(&point_path, points)?;
     Ok(true)
@@ -475,7 +454,7 @@ fn claim_packs(
     now: i64,
     id: &str,
     rng: &mut StdRng,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_workshop(state, package, now, id, true)?;
     let interval = content::car_constants(package)
         .and_then(|row| row.i64("MileStoneBaseInterval"))
@@ -485,11 +464,9 @@ fn claim_packs(
     } else {
         interval
     };
-    let point = state
-        .get_i64(&["activity", TYPE, id, "actBase", "milestone", "point"])
-        .unwrap_or_default();
+    let point = state.get_i64_or_zero(&["activity", TYPE, id, "actBase", "milestone", "point"]);
     let claimed_path = ["activity", TYPE, id, "actBase", "milestone", "got"];
-    let claimed = state.get_i64(&claimed_path).unwrap_or_default().max(0);
+    let claimed = state.get_i64_or_zero(&claimed_path).max(0);
     let count = (point / interval - claimed).clamp(0, 1000);
     if count == 0 {
         return Ok(json!({"items": []}));
@@ -497,9 +474,7 @@ fn claim_packs(
     let pool: Vec<_> = content::equipment(package)
         .filter_map(|(id, row)| content::random_part(&row).then_some(id))
         .collect();
-    if pool.is_empty() {
-        return Err(RuleError::internal("自走车补充包没有可抽取装备"));
-    }
+    RuleError::internal_if(pool.is_empty(), "自走车补充包没有可抽取装备")?;
     let rewards: Vec<_> = (0..count)
         .map(|_| RewardBundle::new(pool[rng.gen_range(0..pool.len())], 1, PART))
         .collect();
@@ -515,12 +490,7 @@ fn claim_packs(
     Ok(items_response(&items))
 }
 
-fn recycle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    id: &str,
-) -> Result<Value, RuleError> {
+fn recycle(state: &mut PlayerState, package: &Package, now: i64, id: &str) -> RuleResult<Value> {
     require_workshop(state, package, now, id, true)?;
     let mut gold: i64 = 0;
     for (id, row) in content::equipment(package) {
@@ -549,6 +519,6 @@ pub(crate) fn replicate_furniture(
     state: &mut PlayerState,
     package: &Package,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     dtnext_rules_core::reward::replicate_furniture(state, package, RERUN, reward)
 }

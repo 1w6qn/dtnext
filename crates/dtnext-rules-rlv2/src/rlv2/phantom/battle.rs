@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 const THEME: &str = "rogue_1";
@@ -78,7 +79,7 @@ pub(in crate::rlv2) fn move_resources(
     player: &mut Value,
     zone: i64,
     battle: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let zone = zone.to_string();
     let kind = if battle { "BAT" } else { "NOBAT" };
     for buff in active_buffs(pkg, current).filter(|buff| buff.key == "node_into_cost") {
@@ -89,7 +90,7 @@ pub(in crate::rlv2) fn move_resources(
         match buff.text("id").as_deref() {
             Some("rogue_1_hp") => lose_hp(player, count),
             Some("rogue_1_gold") => {
-                let cost = count.min(player["property"]["gold"].as_i64().unwrap_or(0).max(0));
+                let cost = count.min(player["property"]["gold"].i64_or_zero().max(0));
                 add_property_i64(player, "gold", -cost);
                 run_counter_add(state, &["goldSpent"], cost);
             }
@@ -99,7 +100,7 @@ pub(in crate::rlv2) fn move_resources(
     let mut gold = 0;
     if zone_has(current, &zone, "variation_5") {
         if crate::ext::ext_get_i64(state, GOLD_ON_ENTRY).is_none() {
-            let amount = player["property"]["gold"].as_i64().unwrap_or(0);
+            let amount = player["property"]["gold"].i64_or_zero();
             crate::ext::ext_set_i64(state, GOLD_ON_ENTRY, amount)?;
         }
         gold += 1;
@@ -118,9 +119,9 @@ pub(in crate::rlv2) fn move_resources(
     Ok(())
 }
 
-pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -> RuleResult {
     if let Some(limit) = crate::ext::ext_get_i64(state, GOLD_ON_ENTRY) {
-        let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+        let gold = player["property"]["gold"].i64_or_zero();
         player["property"]["gold"] = json!(gold.min(limit));
         crate::ext::ext_remove(state, GOLD_ON_ENTRY)?;
     }
@@ -129,7 +130,7 @@ pub(in crate::rlv2) fn cross_zone(state: &mut PlayerState, player: &mut Value) -
 
 fn active_buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
     let theme = current["game"]["theme"].as_str().unwrap_or(THEME);
-    current["inventory"]["relic"].as_object().into_iter().flat_map(Map::values)
+    current["inventory"]["relic"].object_values()
         .filter(|row| row["used"].as_bool() != Some(true))
         .filter_map(|row| row["id"].as_str())
         .flat_map(move |id| relic_buffs(pkg, theme, id).into_iter().flatten())
@@ -245,7 +246,7 @@ pub(in crate::rlv2) fn start(
     now: i64,
 ) {
     let capsule = drama_id(current);
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
+    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let row = stage_row(detail, stage);
     let elite = row.as_ref().and_then(|row| row.i64("IsElite")) == Some(1);
     let active = matches!(capsule, 1..=3 | 6 | 14..=16 | 19)
@@ -361,9 +362,9 @@ pub(in crate::rlv2) fn finish(
     battle: &Value,
     outcome: &BattleOutcome,
     victory: bool,
-) -> Result<BattleEffects, RuleError> {
+) -> RuleResult<BattleEffects> {
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
+    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let capsule = if current["buff"]["capsule"]["active"].as_bool() == Some(true) {
         let capsule = drama_id(&current);
         if matches!(capsule, 1..=3 | 6..=8 | 14..=16 | 19..=21) {
@@ -383,9 +384,9 @@ pub(in crate::rlv2) fn finish(
         return Ok(effects);
     }
     if let Some(left) = outcome.phantom.hp_left {
-        let current_hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
-        let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
-        let temp_hp = current["buff"]["tmpHP"].as_i64().unwrap_or(0).max(0);
+        let current_hp = player["property"]["hp"]["current"].i64_or_zero();
+        let shield = player["property"]["shield"].i64_or_zero().max(0);
+        let temp_hp = current["buff"]["tmpHP"].i64_or_zero().max(0);
         let surviving_permanent = left.min(current_hp.saturating_add(shield));
         let loss = current_hp
             .saturating_add(shield)
@@ -403,13 +404,13 @@ pub(in crate::rlv2) fn finish(
             add_hp(player, "current", -effects.hp_loss);
             effects.lethal = effects.hp_loss >= current_hp;
             if zone_has(&current, &zone, "variation_18") {
-                let gold = player["property"]["gold"].as_i64().unwrap_or(0).max(0);
+                let gold = player["property"]["gold"].i64_or_zero().max(0);
                 add_property_i64(player, "gold", -effects.hp_loss.min(gold));
             }
         }
     }
     if victory && !effects.lethal {
-        let spawned = battle["goldTrapCnt"].as_i64().unwrap_or(0).max(0);
+        let spawned = battle["goldTrapCnt"].i64_or_zero().max(0);
         effects.boxes = spawned.saturating_sub(outcome.phantom.boxes_taken).max(0);
         run_counter_add(state, &["protectBox"], effects.boxes);
         if capsule == 14 {
@@ -483,9 +484,9 @@ pub(in crate::rlv2) fn battle_rewards(
     node_type: i64,
     zone_end: bool,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
-    let stage = snapshot["stage"].as_str().unwrap_or_default();
-    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+) -> RuleResult<Vec<Value>> {
+    let stage = snapshot["stage"].str_or_empty();
+    let battle_id = snapshot["battleId"].str_or_empty();
     let zone = snapshot["zone"].as_i64().unwrap_or(1);
     let zone_key = zone.to_string();
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
@@ -575,7 +576,7 @@ fn roll_capsule(
     rng: &mut SeededRng,
 ) -> Option<String> {
     let row = stage_row(detail, stage)?;
-    let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
+    let grade = current["game"]["modeGrade"].i64_or_zero();
     let scarlet = grade >= SCARLET_GRADE && elite;
     let chance = if scarlet {
         row.f32("RedCapsuleProb")?
@@ -600,7 +601,7 @@ fn roll_capsule(
                     "{}",
                     edge["x"].as_i64().unwrap_or(-1) * 100 + edge["y"].as_i64().unwrap_or(-1)
                 );
-                if target != snapshot["node"].as_str().unwrap_or_default()
+                if target != snapshot["node"].str_or_empty()
                     && reachable.insert(target.clone())
                 {
                     mask |= nodes
@@ -637,15 +638,12 @@ pub(in crate::rlv2) fn random_relic(
 ) -> Option<String> {
     let rows = detail.list("Items")?;
     let mut pool = Vec::new();
-    for index in 0..rows.len() {
-        let Some(row) = rows.table(index) else {
-            continue;
-        };
+    for row in rows.records() {
         let (Some(id), Some(item)) = (row.str("Key"), row.table("Value")) else {
             continue;
         };
         if item.i64("Type") != Some(9)
-            || !(2..=4).contains(&item.i64("Rarity").unwrap_or(0))
+            || !(2..=4).contains(&item.i64_or_zero("Rarity"))
             || (rare && item.i64("Rarity") != Some(4))
             || id.contains("_boss_")
             || super::super::phantom_endings::route_item(id)
@@ -671,7 +669,7 @@ pub(in crate::rlv2) fn record_collection(
     branch: &str,
     list: &str,
     id: &str,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     state.set_value(
         &["rlv2", "outer", THEME, "collect", branch, id],
         json!({"state": 2, "progress": null}),
@@ -696,7 +694,7 @@ pub(in crate::rlv2) fn enter_shop(
     shop: &mut Value,
     now: i64,
     event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let event_id = format!("e_{event}");
     let capsule = drama_id(current);
     if matches!(capsule, 4 | 11 | 17 | 24) {
@@ -723,7 +721,7 @@ fn reprice(
             24 => 10 + rng_below(&mut rng, 141) as i64,
             _ => 100,
         };
-        if good["priceId"].as_str() != Some(gold.as_str()) || good["count"].as_i64().unwrap_or(0) <= 0 {
+        if good["priceId"].as_str() != Some(gold.as_str()) || good["count"].i64_or_zero() <= 0 {
             continue;
         }
         let Some(base) = good["origCost"].as_i64() else { continue };
@@ -746,14 +744,14 @@ pub(in crate::rlv2) fn shop_purchase(
     shop: &mut Value,
     event: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(mut status) = crate::ext::ext_get(state, SHOP_DRAMA)
         .filter(|status| status["event"].as_str() == Some(event))
     else {
         reprice(pkg, detail, current, shop, 0, now, event, 0);
         return Ok(());
     };
-    let bought = status["bought"].as_i64().unwrap_or(0) + 1;
+    let bought = status["bought"].i64_or_zero() + 1;
     status["bought"] = json!(bought);
     crate::ext::ext_set(state, SHOP_DRAMA, status)?;
     let capsule = drama_id(current);
@@ -781,7 +779,7 @@ pub(in crate::rlv2) fn leave_shop(
     state: &mut PlayerState,
     current: &mut Value,
     event: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if crate::ext::ext_get(state, SHOP_DRAMA)
         .is_some_and(|status| status["event"].as_str() == Some(event))
     {
@@ -800,7 +798,7 @@ pub(in crate::rlv2) fn node_enter(
     node_type: i64,
     now: i64,
     event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let capsule = drama_id(current);
     let mut player = current["player"].clone();
     move_resources(state, pkg, current, &mut player, zone, false)?;
@@ -835,7 +833,7 @@ pub(in crate::rlv2) fn node_enter(
         }
         (16, 25) => {
             let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(1);
-            let gold = player["property"]["gold"].as_i64().unwrap_or(0);
+            let gold = player["property"]["gold"].i64_or_zero();
             lose_hp(&mut player, hp / 2);
             add_property_i64(&mut player, "gold", -gold / 2);
             retain = true;

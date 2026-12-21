@@ -1,16 +1,11 @@
 // PRTS「全息作战矩阵」规定基础指标强制生效但不计分，批次开放后常驻。
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_confirmed_bundle;
-use crate::{RuleError, RuleOptionExt};
 
 pub const CRISIS_V2_TABLE: &str = "crisis_v2_table";
 pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
@@ -89,7 +84,7 @@ struct RecalRune {
 }
 
 impl RecalStage {
-    fn selection(&self, runes: &[String]) -> Result<(Vec<String>, i64), RuleError> {
+    fn selection(&self, runes: &[String]) -> RuleResult<(Vec<String>, i64)> {
         let mut selected = BTreeSet::new();
         let mut groups = BTreeSet::new();
         let mut essential_groups = BTreeSet::new();
@@ -122,7 +117,7 @@ impl RecalStage {
         Ok((normalized, score))
     }
 
-    pub(crate) fn maximum_valid_score(&self) -> Result<i64, RuleError> {
+    pub(crate) fn maximum_valid_score(&self) -> RuleResult<i64> {
         let mut selected = Vec::new();
         let mut groups = BTreeMap::<&str, (&str, &RecalRune)>::new();
         for (id, rune) in &self.runes {
@@ -199,8 +194,8 @@ impl RecalRuneTables {
             return tables;
         };
         if let Some(consts) = shared.table("ConstData") {
-            tables.junior_reward_medals = consts.i64("JuniorRewardMedalCount").unwrap_or(0);
-            tables.senior_reward_medals = consts.i64("SeniorRewardMedalCount").unwrap_or(0);
+            tables.junior_reward_medals = consts.i64_or_zero("JuniorRewardMedalCount");
+            tables.senior_reward_medals = consts.i64_or_zero("SeniorRewardMedalCount");
             if let Some(levels) = consts.list("UnlockLevelIds") {
                 tables.unlock_level_ids = dtnext_data::record::strings(Some(levels))
                     .filter(|id| !id.is_empty())
@@ -229,11 +224,9 @@ impl RecalRuneTables {
                     runes.insert(
                         rune_id,
                         RecalRune {
-                            score: rune.i64("Score").unwrap_or(0),
+                            score: rune.i64_or_zero("Score"),
                             essential: rune.bool("Essential").unwrap_or(false),
-                            group: rune
-                                .str("ExclusiveGroupId")
-                                .filter(|id| !id.is_empty())
+                            group: rune.nonempty_str("ExclusiveGroupId")
                                 .map(str::to_owned),
                         },
                     );
@@ -242,13 +235,13 @@ impl RecalRuneTables {
                     stage_id.clone(),
                     RecalStage {
                         stage_id,
-                        junior_medal_score: stage.i64("JuniorMedalScore").unwrap_or(0),
-                        senior_medal_score: stage.i64("SeniorMedalScore").unwrap_or(0),
+                        junior_medal_score: stage.i64_or_zero("JuniorMedalScore"),
+                        senior_medal_score: stage.i64_or_zero("SeniorMedalScore"),
                         runes,
                     },
                 );
             }
-            let resource_start_ts = season.i64("StartTs").unwrap_or(0);
+            let resource_start_ts = season.i64_or_zero("StartTs");
             let start_ts = opening.as_ref().map_or(resource_start_ts, |policy| {
                 policy.effective_start(&season_id, resource_start_ts)
             });
@@ -279,7 +272,7 @@ impl RecalRuneTables {
         state: &mut PlayerState,
         season_id: &str,
         now: i64,
-    ) -> Result<&RecalSeason, RuleError> {
+    ) -> RuleResult<&RecalSeason> {
         let season = self
             .season(season_id)
             .ok_or_else(|| RuleError::bad_request(format!("未知重构符文批次：{season_id}")))?;
@@ -315,7 +308,7 @@ impl RecalRuneTables {
     }
 
     /// 客户端需要玩家分区和关卡条目才能显示全息作战矩阵批次。
-    pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> RuleResult {
         let mut seasons = self
             .seasons
             .values()
@@ -348,10 +341,7 @@ fn dict_entries<'a>(record: &Record<'a>, field: &str) -> Vec<(String, Record<'a>
         return Vec::new();
     };
     let mut out = Vec::new();
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         let key = entry.str("Key").unwrap_or("").to_string();
         let Some(value) = entry.table("Value") else {
             continue;
@@ -364,7 +354,7 @@ fn dict_entries<'a>(record: &Record<'a>, field: &str) -> Vec<(String, Record<'a>
 fn reward_bundle(record: &Record<'_>, field: &str, package: &Package) -> Option<RewardBundle> {
     let item = record.table(field)?;
     let id = item.str("Id").unwrap_or("").to_string();
-    let count = item.i64("Count").unwrap_or(0);
+    let count = item.i64_or_zero("Count");
     if id.is_empty() || count <= 0 {
         return None;
     }
@@ -383,7 +373,7 @@ fn read_root(state: &mut PlayerState) -> Value {
     }
 }
 
-fn store_root(state: &mut PlayerState, root: &Value) -> Result<bool, RuleError> {
+fn store_root(state: &mut PlayerState, root: &Value) -> RuleResult<bool> {
     Ok(state.set_value(&[ROOT], root)?)
 }
 
@@ -423,29 +413,23 @@ fn reward_claimed(root: &Value, season_id: &str, key: &str) -> bool {
         == Some(1)
 }
 
-fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<String>), RuleError> {
+fn pending_context(state: &mut PlayerState) -> RuleResult<(String, String, Vec<String>)> {
     let missing = || RuleError::bad_request("重构符文战斗上下文缺失或赛季/关卡不在数据表中");
     let Some(pending) =
         ext_get(state, &["recalRune", PENDING_BATTLE]).filter(|value| value.is_object())
     else {
         return Err(missing());
     };
-    let season_id = pending
-        .get("seasonId")
-        .and_then(Value::as_str)
+    let season_id = pending.field_str("seasonId")
         .unwrap_or("")
         .to_string();
-    let stage_id = pending
-        .get("stageId")
-        .and_then(Value::as_str)
+    let stage_id = pending.field_str("stageId")
         .unwrap_or("")
         .to_string();
     if season_id.is_empty() || stage_id.is_empty() {
         return Err(missing());
     }
-    let runes = pending
-        .get("runes")
-        .and_then(Value::as_array)
+    let runes = pending.field_array("runes")
         .map(|list| {
             list.iter()
                 .filter_map(Value::as_str)
@@ -490,7 +474,7 @@ pub fn battle_start(
     stage_id: &str,
     runes: &[String],
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let season_id = season_id.trim();
     let stage_id = stage_id.trim();
     let season = tables.playable_season(state, season_id, now)?;
@@ -507,7 +491,7 @@ fn write_pending(
     stage_id: &str,
     runes: &[String],
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     ext_set(
         state,
         &["recalRune", PENDING_BATTLE],
@@ -528,7 +512,7 @@ pub fn battle_finish(
     login_time: i64,
     data: Option<&str>,
     now: i64,
-) -> Result<RecalBattleFinish, RuleError> {
+) -> RuleResult<RecalBattleFinish> {
     let (season_id, stage_id, runes) = pending_context(state)?;
     let season = tables
         .season(&season_id)
@@ -572,14 +556,14 @@ fn apply_finish(
     score: i64,
     runes: &[String],
     hp: i64,
-) -> Result<RecalBattleFinish, RuleError> {
+) -> RuleResult<RecalBattleFinish> {
     let mut root = read_root(state);
     ext_remove(state, &["recalRune", PENDING_BATTLE])?;
     let state_value = if completed { 1 } else { 0 };
     let mut new_record = false;
     let entry = ensure_stage_entry(&mut root, season_id, stage_id);
     if completed {
-        let old_record = entry.get("record").and_then(Value::as_i64).unwrap_or(0);
+        let old_record = entry.field_i64("record").unwrap_or(0);
         entry["state"] = json!(1);
         if score > old_record {
             entry["record"] = json!(score);
@@ -614,7 +598,7 @@ fn earned_season_medals(root: &Value, season: &RecalSeason, senior: bool) -> i64
     let mut earned = 0i64;
     for (stage_id, stage) in season.stages() {
         let entry = &root["seasons"][&season.season_id]["stage"][stage_id];
-        let record = entry.get("record").and_then(Value::as_i64).unwrap_or(0);
+        let record = entry.field_i64("record").unwrap_or(0);
         let threshold = if senior {
             stage.senior_medal_score
         } else {
@@ -631,7 +615,7 @@ pub(crate) fn settle_earned_season_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let tables = RecalRuneTables::load(package);
     let root = read_root(state);
     let mut staged = state.fork();
@@ -663,7 +647,7 @@ pub fn gain_season_reward(
     now: i64,
     season_id: &str,
     reward_type: i64,
-) -> Result<RecalSeasonReward, RuleError> {
+) -> RuleResult<RecalSeasonReward> {
     let season_id = season_id.trim();
     let senior = match reward_type {
         0 => false,
@@ -695,9 +679,7 @@ pub fn gain_season_reward(
             "重构符文赛季奖励未达成：已获 {earned} / 需 {need} 枚奖章"
         )));
     }
-    let Some(reward) = season.reward(senior).cloned() else {
-        return Err(RuleError::internal("重构符文赛季奖励配置缺失"));
-    };
+    let reward = season.reward(senior).cloned().or_internal("重构符文赛季奖励配置缺失")?;
     let seasons = ensure_obj_child(&mut root, "seasons");
     let season_value = ensure_obj_child(seasons, season_id);
     let reward_value = ensure_obj_child(season_value, "reward");

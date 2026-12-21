@@ -2,7 +2,7 @@
 
 use std::io;
 
-use super::codec::{Frame, Reader, SceneInfo, Writer};
+use super::codec::{wire_records, wire_requests, Frame, Reader, SceneInfo, WriteField, Writer};
 
 pub mod message_id {
     pub const LEAVE_UP: u32 = 603;
@@ -88,239 +88,105 @@ impl TeamStatus<'_> {
         }
         writer.write_strings(&self.monster_keys)?;
         writer.write_string2(self.boss_id)?;
-        writer.write_list2(&self.players, |writer, player| {
-            player.write(writer, self.banned_bonds.is_some())
-        })?;
+        self.players.put(&mut writer, self.banned_bonds.is_some())?;
         self.scene.write(&mut writer)?;
-        self.strategy_decision_brief.write(&mut writer)?;
+        self.strategy_decision_brief.put(&mut writer, false)?;
         if self.banned_bonds.is_none() {
             writer.write_string2(self.stage_id)?;
         }
-        Ok(Frame {
-            message_id: message_id::STATUS_DN,
-            body: writer.into_inner(),
-        })
+        Ok(writer.into_frame(message_id::STATUS_DN))
     }
 }
 
-pub struct PlayerStatus<'a> {
-    pub uid: &'a str,
-    pub nick_name: &'a str,
-    pub nick_number: &'a str,
-    /// ReadStr2Enum accepts the names NONE, ASSISTANT, ICON, and DEFAULT.
-    pub avatar_type: &'a str,
-    pub avatar_id: &'a str,
-    pub secretary: &'a str,
-    pub secretary_skin_id: &'a str,
-    pub secretary_skin_sp: bool,
-    pub name_card_skin_id: &'a str,
-    pub name_card_skin_template: i8,
-    pub title: Vec<&'a str>,
-    pub strategy: &'a str,
-    pub level: i32,
-    pub state: i8,
-    pub connection_state: i8,
-    pub joint_ts: i32,
-    pub medal_count: i32,
-    pub gs_channel: u8,
-    pub current_option_id: i8,
-    pub banned_options: Vec<BannedOption<'a>>,
-    pub diy_chess_identifiers: Vec<i16>,
-}
-
-impl PlayerStatus<'_> {
-    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_string2(self.uid)?;
-        writer.write_string2(self.nick_name)?;
-        writer.write_string2(self.nick_number)?;
-        writer.write_string2(self.avatar_type)?;
-        writer.write_string2(self.avatar_id)?;
-        writer.write_string2(self.secretary)?;
-        writer.write_string2(self.secretary_skin_id)?;
-        writer.write_bool(self.secretary_skin_sp);
-        writer.write_string2(self.name_card_skin_id)?;
-        writer.write_i8(self.name_card_skin_template);
-        writer.write_strings(&self.title)?;
-        writer.write_string2(self.strategy)?;
-        writer
-            .write_i32(self.level)
-            .write_i8(self.state)
-            .write_i8(self.connection_state)
-            .write_i32(self.joint_ts)
-            .write_i32(self.medal_count)
-            .write_u8(self.gs_channel);
-        if legacy_season {
-            return Ok(());
-        }
-        writer.write_i8(self.current_option_id);
-        writer.write_list2(&self.banned_options, |writer, option| option.write(writer))?;
-        write_identifiers(writer, &self.diy_chess_identifiers)
+wire_records! {
+    struct PlayerStatus<'a> {
+        uid: &'a str,
+        nick_name: &'a str,
+        nick_number: &'a str,
+        // ReadStr2Enum accepts the names NONE, ASSISTANT, ICON, and DEFAULT.
+        avatar_type: &'a str,
+        avatar_id: &'a str,
+        secretary: &'a str,
+        secretary_skin_id: &'a str,
+        secretary_skin_sp: bool,
+        name_card_skin_id: &'a str,
+        name_card_skin_template: i8,
+        title: Vec<&'a str>,
+        strategy: &'a str,
+        level: i32,
+        state: i8,
+        connection_state: i8,
+        joint_ts: i32,
+        medal_count: i32,
+        gs_channel: u8,
+        #[current] current_option_id: i8,
+        #[current] banned_options: Vec<BannedOption<'a>>,
+        #[current] diy_chess_identifiers: Vec<i16>,
     }
-}
 
-pub struct BannedOption<'a> {
-    pub option_id: i8,
-    pub banned_units: Vec<BannedUnit<'a>>,
-}
-
-impl BannedOption<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_i8(self.option_id);
-        writer.write_list2(&self.banned_units, |writer, unit| unit.write(writer))?;
-        Ok(())
+    struct BannedOption<'a> {
+        option_id: i8,
+        banned_units: Vec<BannedUnit<'a>>,
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BannedUnit<'a> {
-    pub bond_id: &'a str,
-    pub chess_identifiers: Vec<i16>,
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct BannedUnit<'a> {
+        bond_id: &'a str,
+        chess_identifiers: Vec<i16>,
+    }
+
+    struct StrategyDecisionBrief<'a> {
+        round_finish_ts: i64,
+        can_skip: bool,
+        current_uid: &'a str,
+        choices: Vec<StrategyChoice<'a>>,
+    }
+
+    struct StrategyChoice<'a> {
+        uid: &'a str,
+        strategy: &'a str,
+        pass_count: i32,
+    }
 }
 
 impl BannedUnit<'_> {
     pub fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_string2(self.bond_id)?;
-        write_identifiers(writer, &self.chess_identifiers)
+        self.put(writer, false)
     }
 }
 
-pub struct StrategyDecisionBrief<'a> {
-    pub round_finish_ts: i64,
-    pub can_skip: bool,
-    pub current_uid: &'a str,
-    pub choices: Vec<StrategyChoice<'a>>,
-}
-
-impl StrategyDecisionBrief<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer
-            .write_i64(self.round_finish_ts)
-            .write_bool(self.can_skip);
-        writer.write_string2(self.current_uid)?;
-        writer.write_list2(&self.choices, |writer, choice| choice.write(writer))?;
-        Ok(())
+wire_requests! {
+    enum TeamRequest<'a> {
+        message_id::LEAVE_UP => Leave,
+        message_id::CHAT_UP => Chat { emoji_group: &'a str, emoji_id: &'a str },
+        message_id::KICK_UP => Kick { uid: &'a str },
+        message_id::READY_IN_ROOM_UP => ReadyInRoom { ready: bool },
+        message_id::ENEMY_ASSIGN_READY_UP => EnemyAssignReady { ready: bool },
+        message_id::CHOOSE_STRATEGY_UP => ChooseStrategy { skip: bool, strategy: &'a str },
+        message_id::START_MATCH_UP => StartMatch,
+        message_id::BACK_TEAM_UP => BackTeam,
+        message_id::CHANGE_MODE_UP => ChangeMode { mode_id: &'a str },
+        message_id::CHANGE_MATCH_OPTION_UP => ChangeMatchOption { option: u8 },
+        message_id::GET_NAME_CARD_UP => GetNameCard { request_id: i32, uid: &'a str },
+        message_id::CANCEL_MATCH_UP => CancelMatch,
+        message_id::CHANGE_MATCH_FLAG_UP => ChangeMatchFlag { match_flag: bool },
+        message_id::CHANGE_BOND_GROUP_UP => ChangeBondGroup { option_id: i8 },
+        message_id::DIY_CHOOSE_READY_UP => DiyChooseReady { selected_identifiers: Vec<i16> },
+        message_id::DIY_CHOOSE_REVOKE_UP => DiyChooseRevoke,
     }
-}
-
-pub struct StrategyChoice<'a> {
-    pub uid: &'a str,
-    pub strategy: &'a str,
-    pub pass_count: i32,
-}
-
-impl StrategyChoice<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
-        writer.write_string2(self.uid)?;
-        writer.write_string2(self.strategy)?;
-        writer.write_i32(self.pass_count);
-        Ok(())
-    }
-}
-
-pub enum TeamRequest<'a> {
-    Leave,
-    Chat {
-        emoji_group: &'a str,
-        emoji_id: &'a str,
-    },
-    Kick {
-        uid: &'a str,
-    },
-    ReadyInRoom {
-        ready: bool,
-    },
-    EnemyAssignReady {
-        ready: bool,
-    },
-    ChooseStrategy {
-        skip: bool,
-        strategy: &'a str,
-    },
-    StartMatch,
-    BackTeam,
-    ChangeMode {
-        mode_id: &'a str,
-    },
-    ChangeMatchOption {
-        option: u8,
-    },
-    GetNameCard {
-        request_id: i32,
-        uid: &'a str,
-    },
-    CancelMatch,
-    ChangeMatchFlag {
-        match_flag: bool,
-    },
-    ChangeBondGroup {
-        option_id: i8,
-    },
-    DiyChooseReady {
-        selected_identifiers: Vec<i16>,
-    },
-    DiyChooseRevoke,
 }
 
 impl<'a> TeamRequest<'a> {
     /// IRRP adds a prefix only to GetNameCard. Unknown IDs return None.
     pub fn decode(message_id: u32, body: &'a [u8]) -> io::Result<Option<Self>> {
-        let mut reader = Reader::new(body);
-        let request = match message_id {
-            message_id::LEAVE_UP => Self::Leave,
-            message_id::CHAT_UP => Self::Chat {
-                emoji_group: reader.read_string2()?,
-                emoji_id: reader.read_string2()?,
-            },
-            message_id::KICK_UP => Self::Kick {
-                uid: reader.read_string2()?,
-            },
-            message_id::READY_IN_ROOM_UP => Self::ReadyInRoom {
-                ready: reader.read_bool()?,
-            },
-            message_id::ENEMY_ASSIGN_READY_UP => Self::EnemyAssignReady {
-                ready: reader.read_bool()?,
-            },
-            message_id::CHOOSE_STRATEGY_UP => Self::ChooseStrategy {
-                skip: reader.read_bool()?,
-                strategy: reader.read_string2()?,
-            },
-            message_id::START_MATCH_UP => Self::StartMatch,
-            message_id::BACK_TEAM_UP => Self::BackTeam,
-            message_id::CHANGE_MODE_UP => Self::ChangeMode {
-                mode_id: reader.read_string2()?,
-            },
-            message_id::CHANGE_MATCH_OPTION_UP => Self::ChangeMatchOption {
-                option: reader.read_u8()?,
-            },
-            message_id::GET_NAME_CARD_UP => Self::GetNameCard {
-                request_id: reader.read_i32()?,
-                uid: reader.read_string2()?,
-            },
-            message_id::CANCEL_MATCH_UP => Self::CancelMatch,
-            message_id::CHANGE_MATCH_FLAG_UP => Self::ChangeMatchFlag {
-                match_flag: reader.read_bool()?,
-            },
-            message_id::CHANGE_BOND_GROUP_UP => Self::ChangeBondGroup {
-                option_id: reader.read_i8()?,
-            },
-            message_id::DIY_CHOOSE_READY_UP => Self::DiyChooseReady {
-                selected_identifiers: reader.read_list2(|reader| reader.read_i16())?,
-            },
-            message_id::DIY_CHOOSE_REVOKE_UP => Self::DiyChooseRevoke,
-            _ => return Ok(None),
-        };
-        reader.finish()?;
-        Ok(Some(request))
+        Self::parse(message_id, body, false)
     }
 }
 
 pub fn name_card(request_id: i32, json: &str) -> io::Result<Frame> {
     let mut writer = Writer::new();
     writer.write_i32(request_id).write_string2(json)?;
-    Ok(Frame {
-        message_id: message_id::GET_NAME_CARD_DN,
-        body: writer.into_inner(),
-    })
+    Ok(writer.into_frame(message_id::GET_NAME_CARD_DN))
 }
 
 pub fn departure(kick_reason: Option<i8>) -> Frame {
@@ -329,17 +195,6 @@ pub fn departure(kick_reason: Option<i8>) -> Frame {
             message_id: message_id::KICK_DN,
             body: vec![reason as u8],
         },
-        None => Frame {
-            message_id: message_id::LEAVE_DN,
-            body: Vec::new(),
-        },
+        None => Frame::empty(message_id::LEAVE_DN),
     }
-}
-
-fn write_identifiers(writer: &mut Writer, identifiers: &[i16]) -> io::Result<()> {
-    writer.write_list2(identifiers, |writer, identifier| {
-        writer.write_i16(*identifier);
-        Ok(())
-    })?;
-    Ok(())
 }

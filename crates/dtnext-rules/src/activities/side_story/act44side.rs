@@ -5,12 +5,7 @@ mod game;
 pub(crate) use dtnext_rules_core::activity::stage_cleared as passed;
 use crate::activities::shared::medals::ActivityScope;
 use crate::medal_progress::settle_activity_medals;
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::milestone;
 use crate::activities::shared::window::ActivityPeriod;
@@ -55,7 +50,7 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage_belongs(stage)) {
         return Ok(None);
     }
@@ -77,7 +72,7 @@ fn initialize(
     id: &str,
     activity: &Activity,
     defer_push: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let open_path = ["activity", TYPE, id, "outerOpen"];
     let previous = state.get(&open_path).and_then(|value| {
         value.as_bool().or_else(|| value.as_i64().map(|flag| flag == 1))
@@ -86,9 +81,7 @@ fn initialize(
     let should_open =
         was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry_stage));
     let tokens = currency_count(state, id, &activity.token_id, "informantPt");
-    let day = state
-        .get_i64(&["activity", TYPE, id, "businessDay"])
-        .unwrap_or(0);
+    let day = state.get_i64_or_zero(&["activity", TYPE, id, "businessDay"]);
     for (key, default) in [
         ("businessDay", json!(0)),
         ("isNew", json!(day == 0)),
@@ -127,7 +120,7 @@ pub fn apply(
     now: i64,
     activity_id: &str,
     action: Action,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity = content::load(package, activity_id)?;
     RuleError::reject_if(!activity.window.allows(ActivityPeriod::Play, now), "相谈室当前未营业")?;
     RuleError::reject_if(!passed(state, MAIN_ENTRY), "请先通关主线 1-10")?;
@@ -139,7 +132,7 @@ pub fn apply(
     let game_path = ["activity", TYPE, activity_id, "game"];
     let saved = state.get(&game_path).filter(|value| !value.is_null());
     let day_path = ["activity", TYPE, activity_id, "businessDay"];
-    let day = state.get_i64(&day_path).unwrap_or(0);
+    let day = state.get_i64_or_zero(&day_path);
     let training = day == 0;
     let rng_path = ["act44side", activity_id, "rng"];
     let mut rng = ext_get(state, &rng_path)
@@ -191,7 +184,7 @@ pub fn apply(
                     game.advance(&activity, requested, training, &mut rng)?;
                     if previous != RESULT && game.state == RESULT {
                         let path = ["activity", TYPE, activity_id, "milestone", "point"];
-                        let points = state.get_i64(&path).unwrap_or(0);
+                        let points = state.get_i64_or_zero(&path);
                         state.set_i64(&path, points.saturating_add(game.income()))?;
                         settle_activity_medals(state, package, now, ActivityScope::Informant)?;
                     }
@@ -222,7 +215,7 @@ fn seed(state: &mut PlayerState, activity_id: &str, day: i64, now: i64) -> u64 {
     )
 }
 
-fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<(), RuleError> {
+fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> RuleResult {
     let tokens = currency_count(state, id, &activity.token_id, "informantPt");
     RuleError::reject_if(tokens < activity.token_cost, "闲言碎语不足")?;
     let remaining = tokens - activity.token_cost;
@@ -271,10 +264,7 @@ pub(crate) fn currency_balance(
         .max(0)
 }
 
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_currency(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     let item = reward.id.as_str();
     for id in [ORIGINAL, RERUN] {
         if let Some((shop, coin)) = shop_currency(id).filter(|(_, coin)| *coin == item) {
@@ -300,7 +290,7 @@ pub(crate) fn replicate_reward(
     package: &Package,
     activity_id: &str,
     reward: &RewardBundle,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     if activity_id == RERUN && reward.item_type == "FURN" {
         dtnext_rules_core::reward::replicate_furniture(state, package, activity_id, reward)
     } else {
@@ -319,7 +309,7 @@ pub fn claim(
     now: i64,
     activity_id: &str,
     milestone_id: Option<&str>,
-) -> Result<Claim, RuleError> {
+) -> RuleResult<Claim> {
     let activity = content::load(package, activity_id)?;
     if !activity.window.allows(ActivityPeriod::Claim, now) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("成交回馈未开放"));

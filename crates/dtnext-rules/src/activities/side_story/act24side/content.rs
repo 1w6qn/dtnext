@@ -1,13 +1,9 @@
-use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::{List, Package, Record};
-
+use dtnext_data::List;
 use dtnext_rules_core::reward::ITEM_TYPE_ENUM as ITEM_TYPE;
 use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::tables::ACTIVITY_TABLE as TABLE;
-use crate::{RuleError, RuleOptionExt};
-
 use super::COLLAB_SEQUEL;
 
 pub(super) const TYPE: &str = "TYPE_ACT24SIDE";
@@ -123,7 +119,7 @@ pub(super) fn stage_open(
     Some((start..=end).contains(&now))
 }
 
-pub(super) fn load<'a>(package: &'a Package, id: &str) -> Result<Activity<'a>, RuleError> {
+pub(super) fn load<'a>(package: &'a Package, id: &str) -> RuleResult<Activity<'a>> {
     let window = window(package, id).or_bad_request("未知的狩猎活动")?;
     detail(package, id)
         .and_then(|row| read_activity(package, window, row))
@@ -171,7 +167,7 @@ fn read_activity<'a>(
         let drops = entry.table("Value")?.list("DisplayDetailRewards")?;
         rows(drops).map(|drop| read_drop(package, drop?)).collect()
     })?;
-    let meal_day_limit = constants.i64("MealDayTimesLimit").unwrap_or_default();
+    let meal_day_limit = constants.i64_or_zero("MealDayTimesLimit");
     if tools.is_empty()
         || (meal_day_limit > 0 && meals.is_empty())
         || melding_prices.is_empty()
@@ -189,9 +185,7 @@ fn read_activity<'a>(
                     .collect()
             });
     let hunt_entries = read_hunt_entries(row)?;
-    let hunt_reward = match constants
-        .i64("HunterGuideRewardItemCount")
-        .unwrap_or_default()
+    let hunt_reward = match constants.i64_or_zero("HunterGuideRewardItemCount")
     {
         0 => None,
         count if count > 0 => Some(RewardBundle::new(
@@ -284,7 +278,7 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         "UNLIMITED" => false,
         _ => return None,
     };
-    let total_count = row.i64("TotalCount").unwrap_or_default();
+    let total_count = row.i64_or_zero("TotalCount");
     if row.str("GachaBoxId") != Some(box_id) || total_count < 0 || (limited && total_count == 0) {
         return None;
     }
@@ -298,7 +292,7 @@ fn read_good<'a>(package: &'a Package, box_id: &str, row: Record<'a>) -> Option<
         ),
         total_count,
         limited,
-        weight: row.i64("Weight").unwrap_or_default(),
+        weight: row.i64_or_zero("Weight"),
     })
 }
 
@@ -314,7 +308,7 @@ fn read_drop<'a>(package: &'a Package, row: Record<'a>) -> Option<Drop<'a>> {
         kind,
         occurrence: package.enum_name(
             "enum__Torappu_OccPer",
-            row.i64("OccPercent").unwrap_or_default(),
+            row.i64_or_zero("OccPercent"),
         )?,
     })
 }

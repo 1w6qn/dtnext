@@ -253,25 +253,13 @@ const CONTROL_STATIC_SKILL_SCOPE: &[&str] = &["building", "controlStaticSkillSco
 pub const CONTROL_FACTION_ROSTER: ActivationFlag =
     ActivationFlag(&["building", "controlFactionRosterSince"]);
 
-pub fn control_training_scope_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, CONTROL_TRAINING_SCOPE).is_some()
-}
-
-pub fn enable_control_training_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !control_training_scope_enabled(state) {
-        crate::ext::ext_set_i64(state, CONTROL_TRAINING_SCOPE, now)?;
-    }
-    Ok(())
-}
+activation_switch!(CONTROL_TRAINING_SCOPE, control_training_scope_enabled, enable_control_training_scope);
 
 pub fn control_static_skill_scope_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_STATIC_SKILL_SCOPE).is_some()
 }
 
-pub fn enable_control_static_skill_scope(
-    state: &mut PlayerState,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn enable_control_static_skill_scope(state: &mut PlayerState, now: i64) -> RuleResult {
     if !control_static_skill_scope_enabled(state) {
         crate::ext::ext_set_i64(state, CONTROL_STATIC_SKILL_SCOPE, now)?;
     }
@@ -655,18 +643,12 @@ pub(super) fn char_in_faction(package: &Package, char_id: &str, kind: FactionKin
             if term.eq_ignore_ascii_case("sp") {
                 return rec.bool("IsSpChar").unwrap_or(false);
             }
-            rec.str("GroupId")
-                .map(|group| group.eq_ignore_ascii_case(term))
-                .unwrap_or(false)
+            rec.str("GroupId").is_some_and(|group| group.eq_ignore_ascii_case(term))
         }
         FactionKind::Tag => rec
-            .str("TeamId")
-            .map(|team| team.eq_ignore_ascii_case(term))
-            .unwrap_or(false),
+            .str("TeamId").is_some_and(|team| team.eq_ignore_ascii_case(term)),
         FactionKind::Nation => rec
-            .str("NationId")
-            .map(|nation| nation.eq_ignore_ascii_case(term))
-            .unwrap_or(false),
+            .str("NationId").is_some_and(|nation| nation.eq_ignore_ascii_case(term)),
     }
 }
 
@@ -962,7 +944,7 @@ pub(super) fn write_control_projection(
     state: &mut PlayerState,
     slot_id: &str,
     projection: &ControlProjection,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let slot_key = slot_id.to_string();
     let base = ["building", "rooms", "CONTROL", slot_key.as_str(), "buff"];
     let mut written = 0_usize;
@@ -1004,7 +986,7 @@ pub(super) fn write_control_projection(
     Ok(written)
 }
 
-fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> Result<usize, RuleError> {
+fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> RuleResult<usize> {
     if let Some(current) = state.get(path).and_then(|stored| stored.as_f64()) {
         if (current - value).abs() < 1e-9 {
             return Ok(0);
@@ -1016,7 +998,7 @@ fn write_f64_count(state: &mut PlayerState, path: &[&str], value: f64) -> Result
         .map_err(|err| RuleError::internal(err.to_string()))
 }
 
-pub(super) fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result<usize, RuleError> {
+pub(super) fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> RuleResult<usize> {
     if state.get_i64(path) == Some(value) {
         return Ok(0);
     }

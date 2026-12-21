@@ -1,7 +1,8 @@
+use dtnext_rules_core::prelude::*;
 use super::*;
 use crate::default_activity as event;
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if event::rewarding(package, now) && event::entered(state) {
         update_group(state, package, event::playing(package, now), None)?;
     }
@@ -12,7 +13,7 @@ pub(crate) fn record_battle(
     state: &mut PlayerState,
     package: &Package,
     battle: &BattleMissionCtx,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if matches!(battle.complete_state, 2 | 3) && !battle.is_practice {
         update_group(state, package, true, Some(battle))?;
     }
@@ -24,7 +25,7 @@ fn update_group(
     package: &Package,
     playing: bool,
     battle: Option<&BattleMissionCtx>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some((group, missions)) = activity_missions(package, event::ID) else {
         return Ok(());
     };

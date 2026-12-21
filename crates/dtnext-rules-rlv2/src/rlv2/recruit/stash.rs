@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
@@ -21,7 +20,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     current: &mut Value,
     zone: i64,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
         return Ok(false);
     };
@@ -29,15 +28,13 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
         return Ok(false);
     }
     let inventory = &current["inventory"];
-    let Some(relics) = inventory.get("relic").and_then(Value::as_object) else {
+    let Some(relics) = inventory.field_object("relic") else {
         return Ok(false);
     };
     let mut entries: Vec<_> = relics.iter().collect();
     entries.sort_by(|left, right| left.0.cmp(right.0));
     let limit = crate::rlv2::training_effects::stash_limit(detail, theme, inventory, 0).max(0) as usize;
-    let mut stash = inventory
-        .get("stashRecruit")
-        .and_then(Value::as_array)
+    let mut stash = inventory.field_array("stashRecruit")
         .cloned()
         .unwrap_or_default();
     if stash.len() >= limit {
@@ -106,7 +103,7 @@ pub(in crate::rlv2) fn reward_stashed_recruit_on_floor(
     Ok(changed)
 }
 
-fn stashed_ticket_id<'a>(detail: &Record<'a>, ticket_id: &str) -> Result<Option<&'a str>, RuleError> {
+fn stashed_ticket_id<'a>(detail: &Record<'a>, ticket_id: &str) -> RuleResult<Option<&'a str>> {
     let Some(entry) = detail.list("StashableTickets")
         .and_then(|rows| rows.find_by_str("Key", ticket_id))
     else {
@@ -129,7 +126,7 @@ pub fn stash_recruit_ticket(
     state: &mut PlayerState,
     pkg: &Package,
     ticket_index: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     change_ticket(state, |state, current| {
         let theme = ticket_theme(current)?;
         let detail = common::theme_detail(pkg, theme)?;
@@ -169,7 +166,7 @@ pub fn use_stashed_ticket(
     pkg: &Package,
     now: i64,
     id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     change_ticket(state, |state, current| {
         let theme = ticket_theme(current)?;
         let detail = common::theme_detail(pkg, theme)?;

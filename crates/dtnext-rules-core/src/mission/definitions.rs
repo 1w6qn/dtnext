@@ -46,15 +46,15 @@ pub struct PeriodRewardDef {
 }
 
 pub(super) fn mission_type<'a>(pkg: &'a Package, rec: &Record<'_>) -> &'a str {
-    pkg.enum_name(MISSION_TYPE_ENUM, rec.i64("Type").unwrap_or(0)).unwrap_or("NONE")
+    pkg.enum_name(MISSION_TYPE_ENUM, rec.i64_or_zero("Type")).unwrap_or("NONE")
 }
 
 pub fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
     rec.records("Rewards")
         .filter_map(|item| {
-            let id = item.str("Id").filter(|id| !id.is_empty())?;
+            let id = item.nonempty_str("Id")?;
             let count = item.i64("Count").filter(|&count| count > 0)?;
-            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0)).unwrap_or("NONE");
+            let ty = pkg.enum_name(ITEM_TYPE_ENUM, item.i64_or_zero("Type")).unwrap_or("NONE");
             Some(RewardBundle::new(id, count, ty))
         })
         .collect()
@@ -83,7 +83,7 @@ pub fn meta_from_record(
         unlock_condition: rec.str("UnlockCondition").unwrap_or("").to_string(),
         unlock_param: str_list(rec, "UnlockParam"),
         mission_group: rec.str("MissionGroup").unwrap_or("").to_string(),
-        periodical_point: rec.i64("PeriodicalPoint").unwrap_or(0),
+        periodical_point: rec.i64_or_zero("PeriodicalPoint"),
         have_sub_mission_to_unlock: rec.bool("HaveSubMissionToUnlock").unwrap_or(false),
         count_end_ts: rec.i64("CountEndTs").unwrap_or(-1),
         rewards: Vec::new(),
@@ -118,10 +118,10 @@ impl PeriodRewardDef {
         Self {
             id,
             is_weekly,
-            cost: rec.i64("PeriodicalPointCost").unwrap_or(0),
+            cost: rec.i64_or_zero("PeriodicalPointCost"),
             group_id: rec.str("GroupId").unwrap_or_default().to_owned(),
-            begin: rec.i64("BeginTime").unwrap_or(0),
-            end: rec.i64("EndTime").unwrap_or(0),
+            begin: rec.i64_or_zero("BeginTime"),
+            end: rec.i64_or_zero("EndTime"),
             rewards: rewards_of(pkg, rec),
         }
     }
@@ -148,8 +148,8 @@ fn daily_period_groups(pkg: &Package, now: i64) -> Option<(&str, &str)> {
     let weekday = weekday_from_game_day(game_day_key(now));
     let mut next_period = None;
     for period in root.records("DailyMissionPeriodInfo") {
-        let start = period.i64("StartTime").unwrap_or(0);
-        let end = period.i64("EndTime").unwrap_or(0);
+        let start = period.i64_or_zero("StartTime");
+        let end = period.i64_or_zero("EndTime");
         if (start..=end).contains(&now) {
             if let Some(groups) = daily_groups_for_weekday(period, weekday) {
                 return Some(groups);
@@ -190,8 +190,8 @@ pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
         .flatten()
         .filter_map(|key| {
             let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", &key)?;
-            let begin = rec.i64("BeginTime").unwrap_or(0);
-            let end = rec.i64("EndTime").unwrap_or(0);
+            let begin = rec.i64_or_zero("BeginTime");
+            let end = rec.i64_or_zero("EndTime");
             (begin..=end).contains(&now).then_some((begin, rec.str("GroupId")?))
         })
         .min_by_key(|(begin, _)| std::cmp::Reverse(*begin))
@@ -261,7 +261,7 @@ pub fn period_rewards_for_group(
         if group.is_empty() && is_weekly && !(def.begin..=def.end).contains(&now) {
             continue;
         }
-        let sort = rec.i64("SortIndex").unwrap_or(0);
+        let sort = rec.i64_or_zero("SortIndex");
         out.push((sort, def));
     }
     if !is_weekly && group == act3d0_daily::REWARD_GROUP {

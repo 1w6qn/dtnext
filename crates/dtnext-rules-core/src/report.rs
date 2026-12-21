@@ -4,14 +4,13 @@ use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use crate::prelude::*;
 
 /// 原生 AES-128-CBC 密钥前缀；loginTime 必须使用该玩法认可的开战快照。
 const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 
 pub fn login_time_of(state: &mut PlayerState) -> i64 {
-    state.get_i64(&["pushFlags", "status"]).unwrap_or(0)
+    state.get_i64_or_zero(&["pushFlags", "status"])
 }
 
 pub fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, ()> {
@@ -138,19 +137,13 @@ pub fn empty_battle_finish() -> Value {
 }
 
 pub fn report_fields(report: &Value) -> (String, i64, i64) {
-    let battle_id = report
-        .get("battleId")
-        .and_then(Value::as_str)
+    let battle_id = report.field_str("battleId")
         .unwrap_or("")
         .to_string();
-    let complete_state = report
-        .get("completeState")
-        .and_then(Value::as_i64)
+    let complete_state = report.field_i64("completeState")
         .unwrap_or(0);
     // checkKilledCnt 是校验标志（真实战报中击杀 41 时仍为 1），不是击杀数量。
-    let kills = report
-        .get("killCnt")
-        .and_then(Value::as_i64)
+    let kills = report.field_i64("killCnt")
         .or_else(|| {
             report
                 .get("battleData")

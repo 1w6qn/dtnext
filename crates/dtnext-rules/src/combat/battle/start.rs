@@ -13,7 +13,7 @@ fn apply_start(
     ap_debit: i64,
     settlement_policy: policy::Settlement,
     stage_entry: Option<DungeonStageEntry<'_>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(mut entry) = stage_entry {
         let start_times = entry.get(DungeonStageField::StartTimes) + 1;
         entry.set(DungeonStageField::StartTimes, start_times);
@@ -84,7 +84,7 @@ pub fn paradox_battle_start(
     stage_id: &str,
     squad: &Value,
     battle_id: &str,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     battle_start_checked(
         state, package, now, stage_id, Some(char_id), &BattleStartOptions::default(),
@@ -101,7 +101,7 @@ pub fn battle_start(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     quest_start(state, package, now, stage_id, options, squad, battle_id, ApMode::Standard)
 }
@@ -116,7 +116,7 @@ pub fn six_star_battle_start(
     squad: &Value,
     battle_id: &str,
     tags: &[String],
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     if options.use_practice_ticket || options.is_replay
         || !crate::six_star::valid_simulation_selection(package, stage, tags)
@@ -145,7 +145,7 @@ pub(super) fn quest_start(
     squad: &Value,
     battle_id: &str,
     ap_mode: ApMode,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let stage_id = stage_id.trim();
     if options.is_replay && load_battle_replay(state, stage_id).is_empty() {
         return Ok(StandardBattleStartOutcome::rejected());
@@ -182,7 +182,7 @@ pub(crate) fn start_interlock(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let stage_id = stage.stage_id.clone();
     let record = stage_record_at(package, &stage_id, now);
     if (options.use_practice_ticket && record.and_then(|row| row.bool("CanPractice")) != Some(true))
@@ -205,7 +205,7 @@ pub fn campaign_battle_start(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let Some(package) = package else { return Ok(StandardBattleStartOutcome::rejected()); };
     let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
         return Ok(StandardBattleStartOutcome::rejected());
@@ -306,7 +306,7 @@ fn battle_start_checked(
     battle_id: &str,
     interlock_stage: Option<StandardBattleStage>,
     ap_mode: ApMode,
-) -> Result<StandardBattleStartOutcome, RuleError> {
+) -> RuleResult<StandardBattleStartOutcome> {
     let use_practice_ticket = options.use_practice_ticket;
     let is_interlock = interlock_stage.is_some();
     let requested = stage_id.trim();
@@ -361,7 +361,7 @@ fn battle_start_checked(
         stage.practice_ticket_cost.max(0)
     };
     if use_practice_ticket && practice_cost > 0 {
-        let held = state.get_i64(&["status", "practiceTicket"]).unwrap_or(0);
+        let held = state.get_i64_or_zero(&["status", "practiceTicket"]);
         if held < practice_cost {
             return Ok(StandardBattleStartOutcome::rejected());
         }

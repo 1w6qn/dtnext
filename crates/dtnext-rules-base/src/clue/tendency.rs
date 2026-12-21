@@ -5,11 +5,8 @@ use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::ext::{ext_get_i64, ext_get_str, ext_read, ext_remove, ext_set, ext_set_i64, ext_write};
-use crate::RuleError;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 const ENABLED: &[&str] = &["clue", "tendencySince"];
@@ -147,16 +144,16 @@ pub fn enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, ENABLED).is_some()
 }
 
-pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub fn enable(state: &mut PlayerState, now: i64) -> RuleResult {
     ext_set_i64(state, ENABLED, now)?;
     Ok(())
 }
 
-fn read_runs(state: &mut PlayerState) -> Result<Runs, RuleError> {
+fn read_runs(state: &mut PlayerState) -> RuleResult<Runs> {
     Ok(ext_read(state, RUNS)?.unwrap_or_default())
 }
 
-fn write_runs(state: &mut PlayerState, runs: &Runs) -> Result<(), RuleError> {
+fn write_runs(state: &mut PlayerState, runs: &Runs) -> RuleResult {
     if runs.is_empty() {
         ext_remove(state, RUNS)?;
     } else {
@@ -196,7 +193,7 @@ pub(crate) fn reconcile(
     rooms: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(since) = ext_get_i64(state, ENABLED).filter(|since| *since <= now) else {
         return Ok(());
     };
@@ -249,9 +246,7 @@ fn workers(state: &mut PlayerState, package: &Package, room: &str, slot: &str) -
             let level = state
                 .get_i64(&["troop", "chars", &key, "level"])
                 .unwrap_or(1);
-            let phase = state
-                .get_i64(&["troop", "chars", &key, "evolvePhase"])
-                .unwrap_or(0);
+            let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
             let buffs = active_buffs_with_slot_selection(
                 package, &char_id, level, phase, room, false, true,
             );
@@ -284,7 +279,7 @@ fn all_workers(state: &mut PlayerState, package: &Package, room: &str) -> Vec<Wo
     out
 }
 
-fn contact_runs(state: &mut PlayerState, slot: &str) -> Result<Option<Runs>, RuleError> {
+fn contact_runs(state: &mut PlayerState, slot: &str) -> RuleResult<Option<Runs>> {
     if !enabled(state) {
         return Ok(None);
     }
@@ -296,7 +291,7 @@ fn contact_runs(state: &mut PlayerState, slot: &str) -> Result<Option<Runs>, Rul
     Ok(records.then_some(runs))
 }
 
-pub(crate) fn records_contacts(state: &mut PlayerState, slot: &str) -> Result<bool, RuleError> {
+pub(crate) fn records_contacts(state: &mut PlayerState, slot: &str) -> RuleResult<bool> {
     Ok(contact_runs(state, slot)?.is_some())
 }
 
@@ -305,7 +300,7 @@ pub(crate) fn record_contacts(
     package: &Package,
     slot: &str,
     gained: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(mut runs) = contact_runs(state, slot)? else {
         return Ok(());
     };
@@ -326,7 +321,7 @@ fn named_faction<'a>(package: &'a Package, desc: &str) -> Option<&'a str> {
     (0..clues.len())
         .filter_map(|index| {
             let row = clues.table(index)?;
-            let name = row.str("ClueName").filter(|name| !name.is_empty())?;
+            let name = row.nonempty_str("ClueName")?;
             desc.contains(name)
                 .then_some((name.len(), row.str("ClueType")?))
         })
@@ -368,7 +363,7 @@ fn choose(
     (now, calendar): (i64, i64),
     (seed_time, salt): (i64, u64),
     guaranteed: Option<&str>,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let meeting = workers(state, package, "MEETING", slot);
     let control = all_workers(state, package, "CONTROL");
     let offices = all_workers(state, package, "HIRE");
@@ -569,7 +564,7 @@ pub(super) fn complete(
     (seed_time, salt): (i64, u64),
     guaranteed: Option<&str>,
     (held, full): (bool, bool),
-) -> Result<Option<String>, RuleError> {
+) -> RuleResult<Option<String>> {
     let key = ["clue", "heldFaction", slot];
     if held {
         if let Some(faction) =

@@ -1,4 +1,3 @@
-use crate::RuleOptionExt;
 use super::*;
 
 const VISITS: &[&str] = &["rlv2", "run", "relicVisitKinds"];
@@ -107,7 +106,7 @@ pub(in crate::rlv2) fn prepare_nodes(
             .is_some_and(|zones| zones.split(',').any(|id| id == zone_id));
         let types = effect.text("force_clear_node_types").unwrap_or_default();
         for node in nodes.values_mut() {
-            if reveal_all || matches_node(pkg, node["type"].as_i64().unwrap_or(0), &types) {
+            if reveal_all || matches_node(pkg, node["type"].i64_or_zero(), &types) {
                 node["visibility"] = json!(0);
             }
         }
@@ -150,7 +149,7 @@ pub(in crate::rlv2) fn enter_floor(
     player: &mut Value,
     zone_id: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     let mut pushes = Vec::new();
     for (slot, id, effect) in active_entries(pkg, current, "zone_into_reward") {
@@ -188,7 +187,7 @@ pub(in crate::rlv2) fn record_visit_kinds(
     state: &mut PlayerState,
     pkg: &Package,
     kinds: impl IntoIterator<Item = i64>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut visited = crate::ext::ext_read::<BTreeSet<i64>>(state, VISITS)?.unwrap_or_default();
     let before = visited.len();
     visited.extend(kinds.into_iter().filter_map(|kind| {
@@ -239,7 +238,7 @@ pub(in crate::rlv2) fn shop_visit(
     node: &str,
     kind: i64,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let effects = active_entries(pkg, current, "layer_node_in");
     if effects.is_empty() {
         return Ok(Vec::new());
@@ -283,8 +282,8 @@ pub(in crate::rlv2) fn finish_cache(
     player: &mut Value,
     now: i64,
     pushes: &mut Vec<Value>,
-) -> Result<bool, RuleError> {
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
+) -> RuleResult<bool> {
+    let zone = player["cursor"]["zone"].i64_or_zero().to_string();
     let position = &player["cursor"]["position"];
     let Some((x, y)) = position["x"].as_i64().zip(position["y"].as_i64()) else {
         return Ok(false);
@@ -296,10 +295,7 @@ pub(in crate::rlv2) fn finish_cache(
     }
     let map_node = &current["map"]["zones"][&zone]["nodes"][&id];
     if map_node["fts"].is_null()
-        || !map_node["attach"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        || !map_node["attach"].array_items()
             .any(|tag| tag.as_str() == Some(CACHE))
     {
         return Ok(false);
@@ -329,7 +325,7 @@ fn layer_reward(
     layer: i64,
     trigger: &str,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("黑流树海主题缺失")?;
     for (index, effect) in relic_buffs(pkg, THEME, id)
@@ -371,7 +367,7 @@ pub(in crate::rlv2) fn start_hunt_layers(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let effects = active_entries(pkg, current, "layer_zone_end_battle");
     let mut changed = false;
     for (slot, _, effect) in effects
@@ -402,7 +398,7 @@ pub(in crate::rlv2) fn battle_layers(
     hunt: bool,
     kills: i64,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut pushes = Vec::new();
     if victory {
         for (slot, id, effect) in active_entries(pkg, current, "layer_pass_stage") {
@@ -491,7 +487,7 @@ pub(in crate::rlv2) fn battle_drops(
     now: i64,
     rewards: &mut Vec<Value>,
 ) {
-    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+    let battle_id = snapshot["battleId"].str_or_empty();
     let relic_count: usize = buffs(pkg, current, "battle_extra_relic")
         .iter()
         .map(|effect| positive(effect, "count") as usize)

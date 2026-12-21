@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::super::economy::{Character, Economy, ShopGood};
 use super::effect_shop::character_tier;
 use super::{
@@ -11,7 +9,6 @@ use super::{
     PlayerSkillStatus,
 };
 use super::super::special_preparation::{BattleTactic, PreparationSlot};
-use crate::{RuleError, RuleOptionExt};
 
 const NO_TARGET: u8 = 0;
 const COMMON_CHESS: u8 = 1;
@@ -56,7 +53,7 @@ impl EffectState {
         &mut self,
         context: &EffectContext<'_>,
         economy: &Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = context.season;
         let Some(effect) = band_buffs(season, context.band_id)
             .find(|buff| buff.key == "gain_band_skill_from_pool_in_prep")
@@ -69,7 +66,7 @@ impl EffectState {
 
     pub(super) fn open_die_choice(
         &mut self, context: &EffectContext<'_>, economy: &Economy, id: &str, inst_id: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         RuleError::reject_if(self.directive_choice.is_some(), "请先完成当前卫戍协议指令选择")?;
         self.open_skill_choice(context, economy, id, 3, Some(inst_id))
     }
@@ -77,7 +74,7 @@ impl EffectState {
     fn open_skill_choice(
         &mut self, context: &EffectContext<'_>, economy: &Economy, id: &str,
         count: usize, die: Option<i32>,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = context.season;
         let choice = &season["effectChoiceInfoDict"][id];
         if choice["choiceEventId"] != id || choice["choiceType"] != 5 {
@@ -147,7 +144,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         args: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let slot = args["slotId"]
             .as_u64().and_then(|n| u8::try_from(n).ok()).or_bad_request("无效的卫戍协议指令槽位")?;
         let choice = self
@@ -303,7 +300,7 @@ impl EffectState {
         economy: &mut Economy,
         target_type: u8,
         params: &[i32],
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let status = self.skill_status(
             context.season,
             context.band_id,
@@ -373,7 +370,7 @@ impl EffectState {
         target_type: u8,
         params: &[i32],
         hp_lost: i64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let status = self.skill_status(
             context.season,
             context.band_id,
@@ -405,7 +402,7 @@ impl EffectState {
         economy: &mut Economy,
         target_type: u8,
         params: &[i32],
-    ) -> Result<(String, i32, u8), RuleError> {
+    ) -> RuleResult<(String, i32, u8)> {
         let status = self.skill_status(
             context.season,
             context.band_id,
@@ -444,7 +441,7 @@ impl EffectState {
         id: &str,
         effect: &Buff<'_>,
         rng: &mut StdRng,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         match effect.key {
             "skill_gain_gold_cd_by_gold" => {
                 let min = effect.number("mingold")?;
@@ -536,7 +533,7 @@ impl EffectState {
         skill_id: &str,
         character: &Character,
         rng: &mut StdRng,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         match effect.key {
             "skill_sell_char_bond_layer" => {
                 let tier = character_tier(context.season, &character.chess_id)?;
@@ -680,7 +677,7 @@ impl EffectState {
         effect: &Buff<'_>,
         parameter: i32,
         target_type: BattleSkillTarget,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let id = effect.text("tag")?;
         if season["effectInfoDataDict"][id]["effectId"] != id {
             return Err(effect.invalid_parameter("tag"));
@@ -703,7 +700,7 @@ impl EffectState {
         economy: &mut Economy,
         effect: &Buff<'_>,
         slot: i32,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let good = economy.goods.get(&slot).ok_or_else(unavailable)?;
         let item = &season["trapChessDataDict"][&good.chess_id];
         // V3_1 uses zero duration for the shop's consumable equipment.
@@ -740,7 +737,7 @@ impl EffectState {
         band_id: &str,
         round: u8,
         economy: &Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let id = self.directive_id(season, band_id, round, economy);
         for effect in buffs(season, id)
             .filter(|effect| effect.key == "skill_cost_round_grow_reset_on_use")
@@ -756,7 +753,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &Economy,
         purchased: &ShopGood,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = context.season;
         let id = self.directive_id(season, context.band_id, context.round, economy);
         for effect in buffs(season, id)
@@ -770,11 +767,7 @@ impl EffectState {
         Ok(())
     }
 
-    fn spend_skill(
-        &mut self,
-        economy: &mut Economy,
-        status: &PlayerSkillStatus<'_>,
-    ) -> Result<(), RuleError> {
+    fn spend_skill(&mut self, economy: &mut Economy, status: &PlayerSkillStatus<'_>) -> RuleResult {
         let cost = i32::from(status.cost);
         economy.spend(cost)?;
         self.round_coin_cost = self.round_coin_cost.saturating_add(cost);
@@ -803,7 +796,7 @@ fn preferred_refresh(
     economy: &Economy,
     effect: &Buff<'_>,
     rng: &mut StdRng,
-) -> Result<Vec<ShopGood>, RuleError> {
+) -> RuleResult<Vec<ShopGood>> {
     let tier = if effect.key == "skill_refresh_shop_high_tier" {
         economy
             .shop_level
@@ -848,7 +841,7 @@ fn replace_shop_character(
     effect: &Buff<'_>,
     slot: i32,
     rng: &mut StdRng,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let original = economy.goods.get(&slot).ok_or_else(unavailable)?;
     if i32::from(original.chess_type) != CHAR {
         return Err(unavailable());
@@ -915,7 +908,7 @@ fn active_skill<'a>(season: &'a Value, id: &str) -> Option<Buff<'a>> {
     })
 }
 
-fn check_available(economy: &Economy, status: &PlayerSkillStatus<'_>) -> Result<(), RuleError> {
+fn check_available(economy: &Economy, status: &PlayerSkillStatus<'_>) -> RuleResult {
     if !status.active || economy.coin < i32::from(status.cost) {
         return Err(unavailable());
     }

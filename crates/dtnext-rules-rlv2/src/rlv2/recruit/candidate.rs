@@ -23,7 +23,7 @@ pub(super) fn amiya_ticket_form<'a>(
 
 pub(super) fn project_amiya_ticket_form(pkg: &Package, source: &Value, form: &str) -> Option<Value> {
     let mut source = source.as_object()?.clone();
-    let mut templates = source.get("tmpl").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut templates = source.field_object("tmpl").cloned().unwrap_or_default();
     for id in [AMIYA, form] {
         if !templates.get(id).is_some_and(Value::is_object) {
             let template = dtnext_rules_core::character::initial_template_profile(pkg, &source, AMIYA, id)?;
@@ -104,7 +104,7 @@ fn cap_skill_profile(
         let Some(skill) = skill.as_object_mut() else {
             continue;
         };
-        let skill_id = skill.get("skillId").and_then(Value::as_str);
+        let skill_id = skill.field_str("skillId");
         let matches = |row: &Record<'_>| row.str("SkillId") == skill_id;
         let row = available.table(index).filter(matches).or_else(|| {
             available.records().find(matches)
@@ -129,8 +129,8 @@ fn cap_skill_profile(
         .and_then(|id| pkg.record(UNIEQUIP_TABLE, "EquipDict", id))
     {
         let required = (
-            equip.i64("UnlockEvolvePhase").unwrap_or(0),
-            equip.i64("UnlockLevel").unwrap_or(0),
+            equip.i64_or_zero("UnlockEvolvePhase"),
+            equip.i64_or_zero("UnlockLevel"),
         );
         if effective_level < required {
             profile["currentEquip"] = Value::Null;
@@ -215,7 +215,7 @@ pub(super) fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64,
     }
     if current["game"]["theme"].as_str() == Some("rogue_3")
         && current["game"]["mode"].as_str() == Some("NORMAL")
-        && current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 6
+        && current["game"]["modeGrade"].i64_or_zero() >= 6
     {
         return i64::from(rarity >= 3);
     }
@@ -223,8 +223,8 @@ pub(super) fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64,
         0
     } else if current["game"]["theme"] == "rogue_1" {
         i64::from(current["game"]["mode"] == "NORMAL"
-            && current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 9
-            && current["player"]["cursor"]["zone"].as_i64().unwrap_or(0) >= 4
+            && current["game"]["modeGrade"].i64_or_zero() >= 9
+            && current["player"]["cursor"]["zone"].i64_or_zero() >= 4
             && rarity == 5)
     } else {
         crate::rlv2::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity)
@@ -368,13 +368,11 @@ pub(in crate::rlv2) fn build_recruit_candidate(
     population: i64,
     max_levels: &[Vec<i64>],
 ) -> Value {
-    let source_evolve = source
-        .get("evolvePhase")
-        .and_then(Value::as_i64)
+    let source_evolve = source.field_i64("evolvePhase")
         .unwrap_or(0);
     let mut evolve_phase = source_evolve;
-    let mut level = source.get("level").and_then(Value::as_i64).unwrap_or(1);
-    let mut exp = source.get("exp").and_then(Value::as_i64).unwrap_or(0);
+    let mut level = source.field_i64("level").unwrap_or(1);
+    let mut exp = source.field_i64("exp").unwrap_or(0);
     // 官服 res1049 的候选 26 显示，首次招募精二干员时降为精一满级。
     if source_evolve == 2 {
         evolve_phase = 1;
@@ -464,7 +462,7 @@ pub(super) fn temporary_chance(pkg: &Package, current: &Value, theme: &str) -> f
     } else {
         0.10
     };
-    let multiplier = current["inventory"]["relic"].as_object().into_iter().flatten()
+    let multiplier = current["inventory"]["relic"].object_entries()
         .filter(|(_, item)| item["used"] != true)
         .filter_map(|(_, item)| item["id"].as_str())
         .flat_map(|id| relic_buffs(pkg, theme, id).unwrap_or_default())

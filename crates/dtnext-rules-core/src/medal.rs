@@ -1,9 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-use crate::{RuleError, str_list};
+use crate::prelude::*;
+use crate::str_list;
 
 pub mod act38side;
 pub mod act44side;
@@ -65,7 +63,7 @@ pub fn stat_number(value: Option<&Value>) -> i64 {
 }
 
 /// 事件直接写入 `fts` 后，下一次刷新无法识别首次达成，需保留事件供集齐章结算。
-pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) -> Result<(), RuleError> {
+pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) -> RuleResult {
     if medal_ids.is_empty() {
         return Ok(());
     }
@@ -79,7 +77,7 @@ pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) -> R
     Ok(())
 }
 
-pub fn pending_finished(state: &mut PlayerState) -> Result<HashSet<String>, RuleError> {
+pub fn pending_finished(state: &mut PlayerState) -> RuleResult<HashSet<String>> {
     Ok(crate::ext::ext_read(state, PENDING_FINISHED_PATH)?.unwrap_or_default())
 }
 
@@ -120,9 +118,7 @@ pub fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_dat
 }
 
 pub fn activity_template_shop<'a>(pkg: &'a Package, activity_id: &str) -> Option<&'a str> {
-    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
-        .str("TemplateShopId")
-        .filter(|shop| !shop.is_empty())
+    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?.nonempty_str("TemplateShopId")
 }
 
 #[derive(Clone, Copy)]
@@ -158,7 +154,7 @@ pub fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
     }
 }
 
-pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), RuleError> {
+pub fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> RuleResult {
     if state.contains(&["medal", "medals", medal_id]) {
         return Ok(());
     }
@@ -181,7 +177,7 @@ pub fn settle_collection_medals(
     pkg: &Package,
     now: i64,
     finished_ids: &[String],
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let defs = medal_defs(pkg, now);
     let seeds = finished_ids.iter().cloned().collect();
     settle_collection_defs(state, &defs, now, seeds)
@@ -192,7 +188,7 @@ pub fn settle_collection_defs(
     defs: &[MedalDef],
     now: i64,
     mut newly_finished: HashSet<String>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut finished = Vec::new();
     if newly_finished.is_empty() {
         return Ok(finished);
@@ -268,7 +264,7 @@ pub fn apply_derived(
     derived: Derived,
     newly_finished: &mut HashSet<String>,
     out: &mut MedalRefresh,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let medal_id = &def.id;
     let current = match entry {
         Some(SavedMedal::Missing) => None,
@@ -324,7 +320,7 @@ pub fn finish_refresh(
     newly_finished: HashSet<String>,
     full: bool,
     mut out: MedalRefresh,
-) -> Result<MedalRefresh, RuleError> {
+) -> RuleResult<MedalRefresh> {
     // 官服 stage_complete_02 样本中，仅有历史前置时未补发集齐章。
     let mut event_finished: Vec<String> = if !full {
         newly_finished.iter().cloned().collect()
@@ -349,11 +345,7 @@ pub fn finish_refresh(
     Ok(out)
 }
 
-pub fn settle_manufacture_medals(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn settle_manufacture_medals(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let defs = medal_defs(package, now);
     let consumption = activity_consumption::Targets::for_package(package);
     let mut matching = defs.iter().filter(|def| {

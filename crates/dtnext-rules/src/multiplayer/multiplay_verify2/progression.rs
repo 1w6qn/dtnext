@@ -1,13 +1,7 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Value, json};
-
+use dtnext_rules_core::prelude::*;
 use super::super::multiplay_battle::claimed_milestones;
-use crate::{ext, grant::grant_rewards_with_chars, GrantedItem, RuleError};
-
+use crate::{ext, grant::grant_rewards_with_chars};
 use super::{
     EXT, ID, ROOT,
     content::{self, Content},
@@ -17,7 +11,7 @@ const POINT: [&str; 5] = [ROOT[0], ROOT[1], ROOT[2], "milestone", "point"];
 const GOT: [&str; 5] = [ROOT[0], ROOT[1], ROOT[2], "milestone", "got"];
 const DAILY: [&str; 4] = [ROOT[0], ROOT[1], ROOT[2], "dailyMission"];
 
-pub(super) fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub(super) fn refresh_daily(state: &mut PlayerState, now: i64) -> RuleResult {
     let key = [EXT, "dailyDay"];
     let day = crate::reset::game_day_key(now);
     match ext::ext_get_i64(state, &key) {
@@ -32,8 +26,8 @@ pub(super) fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<(), Rul
     Ok(())
 }
 
-fn add_points(state: &mut PlayerState, data: &Content, points: i64) -> Result<i64, RuleError> {
-    let old = state.get_i64(&POINT).unwrap_or(0).max(0);
+fn add_points(state: &mut PlayerState, data: &Content, points: i64) -> RuleResult<i64> {
+    let old = state.get_i64_or_zero(&POINT).max(0);
     let cap = data
         .mile_stone_list
         .iter()
@@ -52,7 +46,7 @@ pub(crate) fn grant_points(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+) -> RuleResult<Option<Vec<GrantedItem>>> {
     if reward.id != "act2vmulti_token_cap" || !super::is_activity(package, ID) {
         return Ok(None);
     }
@@ -87,9 +81,9 @@ pub(super) fn stage_rewards<'a>(
     stars: i64,
     random_stage: bool,
     gave_up: bool,
-) -> Result<StageAward<'a>, RuleError> {
+) -> RuleResult<StageAward<'a>> {
     let state_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "state"];
-    let daily = random_stage && !gave_up && state.get_i64(&state_path).unwrap_or(0) == 0;
+    let daily = random_stage && !gave_up && state.get_i64_or_zero(&state_path) == 0;
     let mut award = StageAward {
         has_daily_process: daily && stars > 0,
         ..StageAward::default()
@@ -113,9 +107,7 @@ pub(super) fn stage_rewards<'a>(
         .sum::<i64>();
     if daily && reward.daily_mission_point > 0 {
         let process_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "process"];
-        let progress = state
-            .get_i64(&process_path)
-            .unwrap_or(0)
+        let progress = state.get_i64_or_zero(&process_path)
             .saturating_add(reward.daily_mission_point)
             .min(constants.daily_mission_param);
         state.set_i64(&process_path, progress)?;
@@ -140,8 +132,8 @@ pub(super) fn claim(
     data: &Content,
     now: i64,
     id: Option<&str>,
-) -> Result<Claim, RuleError> {
-    let point = state.get_i64(&POINT).unwrap_or(0);
+) -> RuleResult<Claim> {
+    let point = state.get_i64_or_zero(&POINT);
     let mut got = claimed_milestones(state, &GOT)?;
     let known: BTreeSet<_> = got.iter().map(String::as_str).collect();
     let rows: Vec<_> = data

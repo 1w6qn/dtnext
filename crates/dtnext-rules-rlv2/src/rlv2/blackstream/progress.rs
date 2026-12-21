@@ -1,3 +1,4 @@
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -23,7 +24,7 @@ pub(in crate::rlv2) fn check_entry(
     detail: &Record<'_>,
     grade: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let outer = saved_records(state);
     let unlocked = grade == 0
         || highest_clear(&outer).is_some_and(|cleared| grade <= cleared.saturating_add(1))
@@ -42,7 +43,7 @@ fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
         if !common::enrollment_open(detail, row.str("EnrollId"), now) {
             continue;
         }
-        let before = entry["state"].as_i64().unwrap_or(0);
+        let before = entry["state"].i64_or_zero();
         let unlocked = grade == 0 || clear.is_some_and(|max| grade <= max.saturating_add(1));
         let status = if clear.is_some_and(|max| grade <= max) {
             2
@@ -56,7 +57,7 @@ fn sync_grades(outer: &mut Value, detail: &Record<'_>, now: i64) {
 }
 
 fn unlocked_band(outer: &Value, id: &str) -> bool {
-    outer["collect"]["band"][id]["state"].as_i64().unwrap_or(0) > 0
+    outer["collect"]["band"][id]["state"].i64_or_zero() > 0
 }
 
 pub(in crate::rlv2) fn conditional_band(id: &str) -> bool {
@@ -94,17 +95,17 @@ pub fn ending_clears(
     if mode == "NORMAL" {
         // 分队记录是持久的通关事实，也覆盖导入账号。
         let mut counts = BTreeMap::<String, i64>::new();
-        for (band, entries) in outer["record"]["bandCnt"].as_object().into_iter().flatten() {
-            for (id, n) in entries.as_object().into_iter().flatten() {
+        for (band, entries) in outer["record"]["bandCnt"].object_entries() {
+            for (id, n) in entries.object_entries() {
                 if !id.starts_with("ro6_ending_") {
                     continue;
                 }
                 let total = counts.entry(id.clone()).or_default();
-                *total = total.saturating_add(n.as_i64().unwrap_or(0).max(0));
+                *total = total.saturating_add(n.i64_or_zero().max(0));
                 let row = clears.entry(id.clone()).or_default();
                 row.grade = row
                     .grade
-                    .max(outer["record"]["bandGrade"][band][id].as_i64().unwrap_or(0));
+                    .max(outer["record"]["bandGrade"][band][id].i64_or_zero());
             }
         }
         for (id, count) in counts {
@@ -112,7 +113,7 @@ pub fn ending_clears(
             row.count = row.count.max(count);
         }
     }
-    for entry in outer["record"]["history"].as_array().into_iter().flatten() {
+    for entry in outer["record"]["history"].array_items() {
         if entry["result"].as_i64() != Some(1) || entry["mode"].as_str() != Some(mode) {
             continue;
         }
@@ -122,8 +123,8 @@ pub fn ending_clears(
         {
             let row = clears.entry(id.to_owned()).or_default();
             row.count = row.count.max(1);
-            row.grade = row.grade.max(entry["modeGrade"].as_i64().unwrap_or(0));
-            row.last = row.last.max(entry["endTs"].as_i64().unwrap_or(0));
+            row.grade = row.grade.max(entry["modeGrade"].i64_or_zero());
+            row.last = row.last.max(entry["endTs"].i64_or_zero());
         }
     }
     clears.retain(|_, row| row.count > 0);
@@ -160,14 +161,14 @@ fn open_clear_bands(
     }
 }
 
-fn sync_grid_zone_ids(state: &mut PlayerState) -> Result<(), RuleError> {
+fn sync_grid_zone_ids(state: &mut PlayerState) -> RuleResult {
     if state.get_str(&["rlv2", "current", "game", "theme"]).as_deref() != Some(THEME) {
         return Ok(());
     }
     let path = ["rlv2", "current", "module", "gridZone", "zones"];
     let zones = state.get(&path).unwrap_or(Value::Null);
     let map = state.get(&["rlv2", "current", "map", "zones"]).unwrap_or(Value::Null);
-    for (index, zone) in map.as_object().into_iter().flatten() {
+    for (index, zone) in map.object_entries() {
         let Some(id) = zone["id"].as_str() else { continue };
         let old = format!("zone_{index}");
         if id != old {
@@ -196,7 +197,7 @@ pub fn sync_cached(
     pkg: &Arc<Package>,
     now: i64,
     checked: &mut Option<Arc<CheckedBlackstream>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let progress = state.object_stamp(&["dnExt", "rlv2"]);
     if let Some(last) = checked.as_ref() {
         if last.package.as_ptr() == Arc::as_ptr(pkg)
@@ -238,7 +239,7 @@ pub fn sync_cached(
     Ok(())
 }
 
-pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     sync_grid_zone_ids(state)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
@@ -295,10 +296,7 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
 
 fn unlock_professions(pkg: &Package, outer: &mut Value, current: &Value) {
     let mut seen = std::collections::BTreeSet::new();
-    let professions: Vec<_> = current["troop"]["chars"]
-        .as_object()
-        .into_iter()
-        .flat_map(|chars| chars.values())
+    let professions: Vec<_> = current["troop"]["chars"].object_values()
         .filter(|ch| !matches!(ch["type"].as_str(), Some(super::super::mercenary::STATE | "MONTHLY")))
         .filter(|ch| ch["charId"].as_str().is_some_and(|id| seen.insert(id)))
         .filter_map(|ch| common::member_profession(pkg, ch))
@@ -316,9 +314,7 @@ fn unlock_professions(pkg: &Package, outer: &mut Value, current: &Value) {
         if !unlocked_band(outer, id) {
             let value = value
                 .max(
-                    outer["collect"]["band"][id]["progress"][0]
-                        .as_i64()
-                        .unwrap_or(0),
+                    outer["collect"]["band"][id]["progress"][0].i64_or_zero(),
                 )
                 .min(goal);
             outer["collect"]["band"][id] =
@@ -335,20 +331,18 @@ pub(crate) fn settle(
     brief: &Value,
     success: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(mode @ ("NORMAL" | "MONTH_TEAM")) = brief["mode"].as_str() else {
         return Ok(());
     };
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
-    let grade = brief["modeGrade"].as_i64().unwrap_or(0);
-    let band = brief["band"].as_str().unwrap_or_default();
-    let ending = brief["ending"].as_str().unwrap_or_default();
+    let grade = brief["modeGrade"].i64_or_zero();
+    let band = brief["band"].str_or_empty();
+    let ending = brief["ending"].str_or_empty();
     if success {
-        if detail.dict_record("Endings", ending).is_none() {
-            return Err(RuleError::internal("黑流树海结算缺少有效结局"));
-        }
+        RuleError::internal_if(detail.dict_record("Endings", ending).is_none(), "黑流树海结算缺少有效结局")?;
         let mut clears = ending_clears(state, outer, mode);
         let row = clears.entry(ending.to_owned()).or_default();
         row.count = row.count.saturating_add(1);
@@ -419,9 +413,9 @@ fn project_ending_archive(
     else {
         return;
     };
-    if let Some(cg) = book.str("CgId").filter(|id| !id.is_empty()) {
+    if let Some(cg) = book.nonempty_str("CgId") {
         let row = &mut outer["collect"]["pic"][cg];
-        if row.as_i64().unwrap_or(0) < 1 {
+        if row.i64_or_zero() < 1 {
             *row = json!(1);
         }
     }

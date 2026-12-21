@@ -1,11 +1,8 @@
 use crate::building_timeline::ActivationFlag;
 use super::{has_time_reduction, room_chars, trainee_inst, trainer_inst};
 use crate::ext::{ext_read, ext_remove, ext_write};
-use crate::RuleError;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const TRAINING_ASSIST: ActivationFlag = ActivationFlag(&["building", "trainingAssistSince"]);
 const QUALIFY_SECONDS: f64 = 5.0 * 3600.0;
@@ -35,16 +32,12 @@ pub(super) fn pair(state: &mut PlayerState, slot: &str, room: &Value) -> Option<
         .then_some((trainer, trainee))
 }
 
-pub(super) fn clear(state: &mut PlayerState, slot: &str) -> Result<(), RuleError> {
+pub(super) fn clear(state: &mut PlayerState, slot: &str) -> RuleResult {
     ext_remove(state, &path(slot))?;
     Ok(())
 }
 
-pub(super) fn invalidate_changed_pair(
-    state: &mut PlayerState,
-    slot: &str,
-    room: &Value,
-) -> Result<(), RuleError> {
+pub(super) fn invalidate_changed_pair(state: &mut PlayerState, slot: &str, room: &Value) -> RuleResult {
     if let Some(saved) = ext_read::<Assistance>(state, &path(slot))? {
         if pair(state, slot, room) != Some((saved.trainer, saved.trainee)) {
             clear(state, slot)?;
@@ -60,7 +53,7 @@ pub(crate) fn accrue_assistance(
     slot: &str,
     room: &Value,
     (from, through): (f64, f64),
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(enabled_at) = TRAINING_ASSIST.enabled_at(state) else {
         return Ok(());
     };
@@ -95,7 +88,7 @@ pub(super) fn consume_reduction(
     slot: &str,
     room: &Value,
     trainee: i64,
-) -> Result<f64, RuleError> {
+) -> RuleResult<f64> {
     let eligible = ext_read::<Assistance>(state, &path(slot))?.is_some_and(|saved| {
         saved.seconds >= QUALIFY_SECONDS
             && saved.trainee == trainee

@@ -89,7 +89,7 @@ pub(super) fn sandbox_progress(
                 .is_some_and(|mut nodes| nodes.any(|(_, node)| {
                     node.get_value("building").as_ref().and_then(Value::as_array).is_some_and(|list| {
                         list.iter().any(|item| {
-                            let key = item.get("key").and_then(Value::as_str).unwrap_or("");
+                            let key = item.field_str("key").unwrap_or("");
                             building_id.is_empty() || key == building_id
                         })
                     })
@@ -138,15 +138,15 @@ pub(super) fn sandbox_progress(
                         continue;
                     };
                     for animal in animals {
-                        let Some(enemies) = animal.get("enemy").and_then(Value::as_array) else {
+                        let Some(enemies) = animal.field_array("enemy") else {
                             continue;
                         };
                         for enemy in enemies {
-                            let id = enemy.get("id").and_then(Value::as_str).unwrap_or("");
+                            let id = enemy.field_str("id").unwrap_or("");
                             if !in_wanted(id) {
                                 continue;
                             }
-                            caught += enemy.get("count").and_then(Value::as_i64).unwrap_or(0);
+                            caught += enemy.field_i64("count").unwrap_or(0);
                         }
                     }
                 }
@@ -254,8 +254,8 @@ pub(super) fn sandbox_progress(
                 .and_then(Value::as_array)
                 .is_some_and(|list| {
                     list.iter().any(|item| {
-                        item.get("id").and_then(Value::as_str) == Some(quest)
-                            && item.get("state").and_then(Value::as_i64).unwrap_or(0) >= 1
+                        item.field_str("id") == Some(quest)
+                            && item.field_i64("state").unwrap_or(0) >= 1
                     })
                 });
             Some((i64::from(complete_done || pending_done), 1))
@@ -279,7 +279,7 @@ pub(super) fn sandbox_progress(
             let progress = state.get(&["dnExt", "sandboxV3", theme, "dungeonBossKills"])?;
             let count = progress.as_object()?.iter()
                 .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
-                .map(|(_, value)| value.as_i64().unwrap_or(0))
+                .map(|(_, value)| value.i64_or_zero())
                 .fold(0i64, i64::saturating_add);
             Some((count, target))
         }
@@ -377,15 +377,15 @@ pub(super) fn sandbox_progress(
                     if level < min_level {
                         continue;
                     }
-                    if entry.get("state").and_then(Value::as_i64).unwrap_or(0) >= 2 {
+                    if entry.field_i64("state").unwrap_or(0) >= 2 {
                         cleared += 1;
                     }
                 }
             }
             if let Some(counts) = state.get(&["dnExt", "sandboxV3", theme, "dungeonClears"]) {
-                let count = counts.as_object().into_iter().flatten()
+                let count = counts.object_entries()
                     .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
-                    .map(|(_, value)| value.as_i64().unwrap_or(0))
+                    .map(|(_, value)| value.i64_or_zero())
                     .fold(0i64, i64::saturating_add);
                 cleared = cleared.max(count);
             }

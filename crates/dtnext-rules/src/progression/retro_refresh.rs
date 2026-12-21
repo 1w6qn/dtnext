@@ -1,13 +1,10 @@
 // 原生 supplement=true 表示本周已补充，不能再次领取。满仓时保留机会。
 
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::{RETRO_ACT_LIST, RETRO_ROOT_CLASS, RETRO_TABLE};
-use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
-use serde_json::{json, Map, Value};
+use dtnext_state::{ObjectStamp, PartitionStamp};
 use std::sync::{Arc, Weak};
-
 use super::retro::RETRO_TRAIL_LIST;
-use crate::{RuleError, RuleOptionExt};
 
 const RETRO_TYPE: &str = "enum__Torappu_RetroType";
 const MAX_COIN: i64 = i32::MAX as i64;
@@ -38,7 +35,7 @@ struct Constants {
 }
 
 impl Constants {
-    fn load(pkg: &Package) -> Result<Self, RuleError> {
+    fn load(pkg: &Package) -> RuleResult<Self> {
         let root = pkg.root_record(RETRO_TABLE, RETRO_ROOT_CLASS).or_internal("回溯内容缺少根记录")?;
         let initial = content_count(root.i64("InitRetroCoin"), "InitRetroCoin")?;
         let per_week = content_count(root.i64("RetroCoinPerWeek"), "RetroCoinPerWeek")?;
@@ -47,11 +44,9 @@ impl Constants {
         for index in 0..levels.len() {
             let level = levels.table(index).or_internal("回溯等级上限记录损坏")?;
             // FlatBuffers 的默认 Key=0 可省略；不能用标量字典索引漏掉这一档。
-            let key = level.i64("Key").unwrap_or(0);
+            let key = level.i64_or_zero("Key");
             let cap = content_count(level.i64("Value"), "RetroCoinMaxOfLevels.Value")?;
-            if !(0..=i32::MAX as i64).contains(&key) {
-                return Err(RuleError::internal("回溯等级上限的等级非法"));
-            }
+            RuleError::internal_if(!(0..=i32::MAX as i64).contains(&key), "回溯等级上限的等级非法")?;
             caps.push((key, cap));
         }
         caps.sort_unstable_by_key(|entry| entry.0);
@@ -78,18 +73,18 @@ impl Constants {
     }
 }
 
-fn content_count(value: Option<i64>, label: &str) -> Result<i64, RuleError> {
+fn content_count(value: Option<i64>, label: &str) -> RuleResult<i64> {
     value
         .filter(|value| (0..=MAX_COIN).contains(value))
         .ok_or_else(|| RuleError::internal(format!("回溯内容数量非法：{label}")))
 }
 
-fn week(now: i64) -> Result<i64, RuleError> {
+fn week(now: i64) -> RuleResult<i64> {
     RuleError::reject_if(now < 0, "回溯刷新时间不能早于 Unix epoch")?;
     Ok(crate::reset::game_week_key(now))
 }
 
-fn partition(state: &PlayerState, key: &str) -> Result<Option<Value>, RuleError> {
+fn partition(state: &PlayerState, key: &str) -> RuleResult<Option<Value>> {
     let mut bytes = Vec::new();
     if !state.append_partition_json(key, &mut bytes) {
         return Ok(None);
@@ -99,7 +94,7 @@ fn partition(state: &PlayerState, key: &str) -> Result<Option<Value>, RuleError>
         .map_err(|_| RuleError::internal(format!("回溯相关分区 JSON 损坏：{key}")))
 }
 
-fn object(value: Option<Value>, label: &str) -> Result<Map<String, Value>, RuleError> {
+fn object(value: Option<Value>, label: &str) -> RuleResult<Map<String, Value>> {
     match value {
         None => Ok(Map::new()),
         Some(Value::Object(map)) => Ok(map),
@@ -107,7 +102,7 @@ fn object(value: Option<Value>, label: &str) -> Result<Map<String, Value>, RuleE
     }
 }
 
-fn stored_count(value: Option<&Value>, label: &str) -> Result<Option<i64>, RuleError> {
+fn stored_count(value: Option<&Value>, label: &str) -> RuleResult<Option<i64>> {
     value
         .map(|value| {
             value
@@ -118,7 +113,7 @@ fn stored_count(value: Option<&Value>, label: &str) -> Result<Option<i64>, RuleE
         .transpose()
 }
 
-fn stored_flag(value: Option<&Value>, label: &str) -> Result<Option<bool>, RuleError> {
+fn stored_flag(value: Option<&Value>, label: &str) -> RuleResult<Option<bool>> {
     value
         .map(|value| {
             value
@@ -143,7 +138,7 @@ struct RetroActivity {
 }
 
 impl RetroActivities {
-    fn load(pkg: &Package) -> Result<Self, RuleError> {
+    fn load(pkg: &Package) -> RuleResult<Self> {
         let mut ids = pkg.keys(RETRO_TABLE, RETRO_ACT_LIST).or_internal("回溯内容缺少活动清单")?;
         ids.sort_unstable();
         let mut activities = Vec::with_capacity(ids.len());
@@ -155,8 +150,8 @@ impl RetroActivities {
                 activities.push(None);
                 break;
             };
-            let start = act.i64("StartTime").unwrap_or(0);
-            let kind = pkg.enum_name(RETRO_TYPE, act.i64("Type").unwrap_or(0));
+            let start = act.i64_or_zero("StartTime");
+            let kind = pkg.enum_name(RETRO_TYPE, act.i64_or_zero("Type"));
             let valid_kind = matches!(kind, Some("SIDESTORY" | "BRANCHLINE"));
             let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
             let trail = if act.bool("HaveTrail") == Some(true) && trail_start >= 0 {
@@ -179,9 +174,7 @@ impl RetroActivities {
         }
         let rewards = (0..list.len())
             .map(|index| {
-                list.table(index)?
-                    .str("TrailRewardId")
-                    .filter(|id| !id.is_empty())
+                list.table(index)?.nonempty_str("TrailRewardId")
                     .map(str::to_owned)
             })
             .collect::<Option<Vec<_>>>()?;
@@ -209,7 +202,7 @@ impl Plan {
         self.retro_changed || self.marker_changed()
     }
 
-    fn prepare(self, state: &PlayerState, pkg: &Package, now: i64) -> Result<PlayerState, RuleError> {
+    fn prepare(self, state: &PlayerState, pkg: &Package, now: i64) -> RuleResult<PlayerState> {
         let mut prepared = state.fork();
         let marker_changed = self.marker_changed();
         if self.retro_changed {
@@ -225,7 +218,7 @@ impl Plan {
     }
 }
 
-fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
+fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<Plan> {
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
     let mut retro = object(partition(state, "retro")?, "retro")?;
@@ -279,9 +272,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             remember_open(activity.start);
             continue;
         }
-        if !activity.valid_kind {
-            return Err(RuleError::internal("回溯内容包含未知活动类型"));
-        }
+        RuleError::internal_if(!activity.valid_kind, "回溯内容包含未知活动类型")?;
         let id = &activity.id;
         if !blocks.contains_key(id) {
             blocks.insert(id.clone(), json!({"locked": true, "open": false}));
@@ -381,7 +372,7 @@ pub fn prepare_refresh(
     pkg: &Arc<Package>,
     now: i64,
     checked: &mut Option<CheckedRetro>,
-) -> Result<Option<PlayerState>, RuleError> {
+) -> RuleResult<Option<PlayerState>> {
     let retro = state.partition_stamp("retro");
     let marker = state.object_stamp(&["dnExt", "retro"]);
     let participated = state.object_stamp(&["dnExt", "act9d0", "participated"]);
@@ -435,11 +426,7 @@ pub fn prepare_refresh(
     Ok(prepared)
 }
 
-pub fn claim_on_checkin(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<RetroClaim, RuleError> {
+pub fn claim_on_checkin(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult<RetroClaim> {
     let mut plan = build_plan(state, pkg, now)?;
     let status = object(partition(state, "status")?, "status")?;
     let level = stored_count(status.get("level"), "status.level")?.unwrap_or(0);

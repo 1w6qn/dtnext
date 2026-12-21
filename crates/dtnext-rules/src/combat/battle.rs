@@ -1,11 +1,7 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::report::report_fields;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::{DungeonStageField, PlayerState};
-use serde_json::{json, Value};
-
+use dtnext_state::DungeonStageField;
 use super::stage_progress;
 pub(crate) use dtnext_rules_core::stage::stage_conditions_satisfied;
 pub use dtnext_rules_core::stage::{paradox_meta, resolve_stage, UNLOCK_RANK_ENUM};
@@ -15,7 +11,6 @@ use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::grant_rewards;
 use dtnext_rules_core::item::grant_ap;
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 mod stage;
 mod start;
@@ -161,7 +156,7 @@ impl StandardBattleFinishOutcome {
         state: &mut PlayerState,
         stage: &str,
         use_no_cost: bool,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut entry = state.dungeon_stage_entry_with_defaults(stage)?;
         if entry.get(DungeonStageField::State) == 0 {
             entry.set(DungeonStageField::State, FAIL_STATE);
@@ -332,7 +327,7 @@ fn write_paradox_addon(
     now: i64,
     meta: &ParadoxMeta,
     complete_state: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = [
         "troop",
         "addon",
@@ -385,15 +380,13 @@ pub(crate) fn grant_player_exp(
     state: &mut PlayerState,
     package: Option<&Package>,
     amount: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if amount <= 0 {
         return Ok(());
     }
     let (exp_map, ap_map) = package.map(level_maps).unwrap_or_default();
     let mut level = state.get_i64(&["status", "level"]).unwrap_or(1).max(1);
-    let mut exp = state
-        .get_i64(&["status", "exp"])
-        .unwrap_or(0)
+    let mut exp = state.get_i64_or_zero(&["status", "exp"])
         .saturating_add(amount);
     while let Some(need) = exp_map.get(level.saturating_sub(1) as usize) {
         if *need <= 0 || exp < *need {
@@ -417,7 +410,7 @@ pub fn paradox_battle_finish(
     package: Option<&Package>,
     now: i64,
     data: &str,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+) -> RuleResult<StandardBattleFinishOutcome> {
     let stage_id = ext_get(state, &["battle", PENDING_BATTLE, "stageId"]);
     if !stage_id.as_ref().and_then(Value::as_str)
         .is_some_and(|id| package.and_then(|p| paradox_meta(p, id)).is_some())
@@ -432,7 +425,7 @@ fn record_failed_encounters(
     state: &mut PlayerState,
     stage_id: &str,
     report: &Value,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let Some(enemies) = report["battleData"]["stats"]["enemyList"].as_object() else {
         return Ok(Vec::new());
     };
@@ -460,7 +453,7 @@ pub fn battle_finish(
     data: &str,
     battle_data: Option<&Value>,
     drop_patterns: Option<&drop_patterns::DropPatterns>,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+) -> RuleResult<StandardBattleFinishOutcome> {
     battle_finish_checked(state, package, now, false, battle_data, drop_patterns, &|login_time| {
         decode_finish_report(data, login_time)
     })
@@ -472,13 +465,13 @@ pub fn campaign_battle_finish(
     package: Option<&Package>,
     now: i64,
     data: &str,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+) -> RuleResult<StandardBattleFinishOutcome> {
     campaign_finish_with_decoder(state, package, now, &|login_time| {
         decode_finish_report(data, login_time)
     })
 }
 
-fn decode_finish_report(data: &str, login_time: i64) -> Result<Value, RuleError> {
+fn decode_finish_report(data: &str, login_time: i64) -> RuleResult<Value> {
     dtnext_rules_core::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))
 }
@@ -487,8 +480,8 @@ fn campaign_finish_with_decoder(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
-    decode: &dyn Fn(i64) -> Result<Value, RuleError>,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+    decode: &dyn Fn(i64) -> RuleResult<Value>,
+) -> RuleResult<StandardBattleFinishOutcome> {
     let mut draft = state.fork();
     let outcome = battle_finish_checked(&mut draft, package, now, true, None, None, decode)?;
     if outcome.applied {
@@ -510,8 +503,8 @@ fn battle_finish_checked(
     campaign_entry: bool,
     battle_data: Option<&Value>,
     drop_patterns: Option<&drop_patterns::DropPatterns>,
-    decode: &dyn Fn(i64) -> Result<Value, RuleError>,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
+    decode: &dyn Fn(i64) -> RuleResult<Value>,
+) -> RuleResult<StandardBattleFinishOutcome> {
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
         return Ok(StandardBattleFinishOutcome::rejected());
     };
@@ -873,7 +866,7 @@ fn battle_finish_checked(
                     stage_id: &stage.stage_id,
                     complete_state,
                     squad,
-                    assist_char: pending.get("assistFriend").and_then(Value::as_str),
+                    assist_char: pending.field_str("assistFriend"),
                     stats,
                 },
             )?;

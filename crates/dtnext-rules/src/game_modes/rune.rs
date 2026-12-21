@@ -1,14 +1,10 @@
 //! 2019 年初代危机合约的归档规则。活动日历由服务配置选择。
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::{bail, Context};
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
 use crate::ext::{ext_get, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 mod activity;
 mod effects;
@@ -201,26 +197,26 @@ impl Tables {
         self.day
     }
 
-    fn enabled_day(&self) -> Result<u8, RuleError> {
+    fn enabled_day(&self) -> RuleResult<u8> {
         self.day
             .or_bad_request("初代危机合约当前不可用；需显式启用历史归档日")
     }
 
-    fn battle_day(&self) -> Result<u8, RuleError> {
+    fn battle_day(&self) -> RuleResult<u8> {
         let day = self.enabled_day()?;
         RuleError::reject_if(day > LAST_BATTLE_DAY, "初代危机合约作战阶段已结束")?;
         Ok(day)
     }
 
     /// 首轮第 1、2 日共用进度，常驻关整季共用进度。
-    fn period(&self, day: u8, stage_id: &str) -> Result<&str, RuleError> {
+    fn period(&self, day: u8, stage_id: &str) -> RuleResult<&str> {
         self.periods
             .get(stage_id)
             .and_then(|periods| periods.get(&day))
             .map(String::as_str).or_bad_request("该关卡不在初代危机合约归档当日轮换中")
     }
 
-    fn selection(&self, day: u8, stage_id: &str, ids: &[String]) -> Result<Selection, RuleError> {
+    fn selection(&self, day: u8, stage_id: &str, ids: &[String]) -> RuleResult<Selection> {
         let stage = self
             .stages
             .get(stage_id)
@@ -281,7 +277,7 @@ pub struct Finish {
     pub to: i64,
 }
 
-fn archive_root(state: &mut PlayerState) -> Result<Map<String, Value>, RuleError> {
+fn archive_root(state: &mut PlayerState) -> RuleResult<Map<String, Value>> {
     match ext_get(state, &[ARCHIVE]) {
         None => Ok(Map::new()),
         Some(Value::Object(root)) => Ok(root),
@@ -295,15 +291,13 @@ pub fn battle_start(
     now: i64,
     request: StartRequest<'_>,
     battle_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let day = tables.battle_day()?;
     activity::check_entry(state, ACTIVITY_ID)?;
     let stage_id = request
         .stage_id
         .filter(|stage_id| !stage_id.is_empty()).or_bad_request("初代危机合约归档开局缺少 stageId")?;
-    if battle_id.is_empty() {
-        return Err(RuleError::internal("初代危机合约归档开局未分配 battleId"));
-    }
+    RuleError::internal_if(battle_id.is_empty(), "初代危机合约归档开局未分配 battleId")?;
     if request.is_replay || request.use_practice_ticket {
         return Err(RuleError::bad_request(
             "初代危机合约归档不支持回放或消耗演习券",
@@ -351,7 +345,7 @@ pub fn battle_start(
     refresh(state, tables)
 }
 
-fn required_str<'a>(value: &'a Value, key: &str) -> Result<&'a str, RuleError> {
+fn required_str<'a>(value: &'a Value, key: &str) -> RuleResult<&'a str> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -359,7 +353,7 @@ fn required_str<'a>(value: &'a Value, key: &str) -> Result<&'a str, RuleError> {
         .ok_or_else(|| RuleError::internal(format!("初代危机合约归档凭证缺少 {key}")))
 }
 
-fn required_i64(value: &Value, key: &str) -> Result<i64, RuleError> {
+fn required_i64(value: &Value, key: &str) -> RuleResult<i64> {
     value
         .get(key)
         .and_then(Value::as_i64)
@@ -372,7 +366,7 @@ pub fn battle_finish(
     tables: &Tables,
     now: i64,
     data: Option<&str>,
-) -> Result<Finish, RuleError> {
+) -> RuleResult<Finish> {
     tables.enabled_day()?;
     let mut root = archive_root(state)?;
     let pending = root
@@ -390,23 +384,19 @@ pub fn battle_finish(
     let selection = tables.selection(day, stage_id, &runes)?;
     let period = tables.period(day, stage_id)?;
     if required_i64(&pending, "score")? != selection.score
-        || pending.get("hasAssist").and_then(Value::as_bool) != Some(selection.has_assist)
+        || pending.field_bool("hasAssist") != Some(selection.has_assist)
     {
         return Err(RuleError::internal("初代危机合约归档凭证与目录不一致"));
     }
     let is_practice = pending
-        .get("isPractice").and_then(Value::as_bool).or_internal("初代危机合约归档凭证缺少 isPractice")?;
+        .field_bool("isPractice").or_internal("初代危机合约归档凭证缺少 isPractice")?;
     let login_time = required_i64(&pending, "loginTime")?;
     let payload = data
         .filter(|payload| !payload.is_empty()).or_bad_request("初代危机合约归档结算缺少加密 data")?;
     let report = dtnext_rules_core::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("初代危机合约归档战报解密失败"))?;
-    if report.get("battleId").and_then(Value::as_str) != Some(battle_id) {
-        return Err(RuleError::bad_request("初代危机合约归档 battleId 不符"));
-    }
-    let complete_state = report
-        .get("completeState")
-        .and_then(Value::as_i64)
+    RuleError::reject_if(report.field_str("battleId") != Some(battle_id), "初代危机合约归档 battleId 不符")?;
+    let complete_state = report.field_i64("completeState")
         .filter(|rank| (1..=3).contains(rank)).or_bad_request("初代危机合约归档 completeState 非法")?;
     // 归档沿用三星结算门槛，尝试和通关作为独立任务进度。
     let passed = complete_state == 3;
@@ -457,11 +447,7 @@ pub fn battle_finish(
     Ok(finish)
 }
 
-fn record_best(
-    root: &Map<String, Value>,
-    stage_id: &str,
-    period: &str,
-) -> Result<Option<i64>, RuleError> {
+fn record_best(root: &Map<String, Value>, stage_id: &str, period: &str) -> RuleResult<Option<i64>> {
     let Some(records) = root.get("records") else {
         return Ok(None);
     };
@@ -473,9 +459,7 @@ fn record_best(
     let Some(record) = stage.get(period) else {
         return Ok(None);
     };
-    record
-        .get("scores")
-        .and_then(Value::as_i64)
+    record.field_i64("scores")
         .filter(|score| *score >= 0).map(Some).or_internal("初代危机合约归档最高分非法")
 }
 
@@ -487,7 +471,7 @@ fn update_record(
     runes: &[String],
     battle_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let best = record_best(root, stage_id, period)?;
     let records = root.entry("records").or_insert_with(|| json!({}));
     let records = records.as_object_mut().or_internal("初代危机合约归档纪录形状非法")?;

@@ -111,7 +111,7 @@ impl HistoricalPolicy {
             return None;
         }
         let rerun_start = rerun.i64("StartTime")?;
-        let medal_group = rerun.str("MedalGroupId").filter(|group| !group.is_empty())?;
+        let medal_group = rerun.nonempty_str("MedalGroupId")?;
         // 只接受明确来自同一代币的唯一首开活动；不按命名相似度猜测期次。
         let mut originals = package
             .keys(table, basics)?

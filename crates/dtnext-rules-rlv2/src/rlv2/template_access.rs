@@ -1,5 +1,6 @@
 //! Project permanently available entry options, never clears or attempts.
 
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 fn native_entry(
@@ -27,7 +28,7 @@ fn native_entry(
 /// functions used by CreateGame. No synthetic ending, history or run is made.
 pub fn seed_template_mode_access(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut themes = state.object_keys(&["rlv2", "outer"]).unwrap_or_default();
     themes.sort_unstable();
     for theme in themes {
@@ -42,7 +43,7 @@ pub fn seed_template_mode_access(
         for mode in ["EASY", "NORMAL", "HARD", "MONTH_TEAM", "CHALLENGE"] {
             let mut grades: Vec<_> = detail.records("Difficulties").filter(|row| {
                 row.i64("ModeDifficulty") == Some(mode_id(mode)) && common::enrollment_open(&detail, row.str("EnrollId"), now)
-            }).map(|row| row.i64("Grade").unwrap_or(0)).filter(|grade| *grade >= 0).collect();
+            }).map(|row| row.i64_or_zero("Grade")).filter(|grade| *grade >= 0).collect();
             grades.sort_unstable();
             grades.dedup();
             for grade in grades {
@@ -61,13 +62,13 @@ fn seed_mode_grade(
     mode: &str,
     grade: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["rlv2", "outer", theme];
     let Some(mut projected) = state.get(&path).filter(Value::is_object) else { return Ok(()); };
     let mut accepted = Vec::new();
     let mut bands = std::collections::BTreeSet::new();
     for init in detail.records("Init").filter(|row| row.i64("ModeId") == Some(mode_id(mode))) {
-        let predefined = init.str("PredefinedId").filter(|id| !id.is_empty());
+        let predefined = init.nonempty_str("PredefinedId");
         if matches!(mode, "EASY" | "NORMAL" | "HARD") != predefined.is_none() { continue; }
         let Some(confirmed_init) = opening::find_init_row(detail, mode, grade, predefined) else { continue; };
         let args = CreateGameArgs {
@@ -103,7 +104,7 @@ fn seed_mode_grade(
         let variant = refs.iter().find(|(key, row)| key == &id && row.band_level > 0);
         let special_mastery = matches!(id.as_str(), "rogue_5_band_4" | "rogue_6_band_22");
         let native_growth = theme == "rogue_6" && (variant.is_some() || development::band_gate(&id).is_some());
-        if !special_mastery && !native_growth && projected["collect"]["band"][&id]["state"].as_i64().unwrap_or(0) == 0 {
+        if !special_mastery && !native_growth && projected["collect"]["band"][&id]["state"].i64_or_zero() == 0 {
             projected["collect"]["band"][&id] = json!({"state":1,"progress":null});
         }
     }
@@ -112,7 +113,7 @@ fn seed_mode_grade(
     } else if mode == "CHALLENGE" {
         for id in accepted {
             let row = &mut projected["challenge"]["grade"][id];
-            if row.as_i64().unwrap_or_default() < 1 { *row = json!(1); }
+            if row.i64_or_zero() < 1 { *row = json!(1); }
         }
     }
     state.set_value(&path, projected)?;
@@ -121,7 +122,7 @@ fn seed_mode_grade(
 
 fn grant_entry(outer: &mut Value, theme: &str, mode: &str, grade: i64) {
     let mode_entry = &mut outer["collect"]["mode"][mode];
-    if mode_entry["state"].as_i64().unwrap_or(0) < 1 {
+    if mode_entry["state"].i64_or_zero() < 1 {
         *mode_entry = if mode == "NORMAL" {
             json!({"state":1,"progress":null})
         } else {
@@ -132,7 +133,7 @@ fn grant_entry(outer: &mut Value, theme: &str, mode: &str, grade: i64) {
     // Caerula's normal admission requires the native value 2 for nonzero
     // difficulties. Elsewhere state >= 1 means available, not completed.
     let unlocked = if mode == "EASY" || (theme == "rogue_2" && mode == "NORMAL") || theme == "rogue_3" { 2 } else { 1 };
-    if level["state"].as_i64().unwrap_or(0) < unlocked {
+    if level["state"].i64_or_zero() < unlocked {
         *level = json!({"state":unlocked,"progress":null});
     }
 }

@@ -1,16 +1,10 @@
 use std::collections::BTreeSet;
-
 use anyhow::ensure;
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
-
 use super::{balance, check_entry, set_balance, ACTIVITY_PATH};
 use crate::grant::grant_reward;
 use crate::rune::Tables;
-use crate::{RuleError, RuleOptionExt};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
 
@@ -92,7 +86,7 @@ pub fn goods_list(
     state: &mut PlayerState,
     tables: &Tables,
     activity_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     tables.enabled_day()?;
     check_entry(state, activity_id)?;
     Ok(tables
@@ -112,7 +106,7 @@ pub fn buy_goods(
     activity_id: &str,
     good_id: &str,
     count: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     tables.enabled_day()?;
     check_entry(state, activity_id)?;
     RuleError::reject_if(!(1..=MAX_COUNT).contains(&count), "机密圣所购买数量非法")?;
@@ -122,7 +116,7 @@ pub fn buy_goods(
         .iter().find(|good| good.id == good_id).or_bad_request("机密圣所商品不存在")?;
     let [activity, kind, id] = ACTIVITY_PATH;
     let path = [activity, kind, id, "shop", "info", good_id];
-    let bought = state.get_i64(&path).unwrap_or_default();
+    let bought = state.get_i64_or_zero(&path);
     let total = bought
         .checked_add(count)
         .filter(|total| bought >= 0 && *total <= MAX_COUNT).or_bad_request("机密圣所购买数量超出上限")?;
@@ -145,9 +139,7 @@ pub fn buy_goods(
             return Err(RuleError::bad_request("已拥有该时装"));
         }
         "GOLD"
-            if state
-                .get_i64(&["status", "gold"])
-                .unwrap_or_default()
+            if state.get_i64_or_zero(&["status", "gold"])
                 .checked_add(amount)
                 .is_none() =>
         {
@@ -164,9 +156,7 @@ pub fn buy_goods(
         _ => {}
     }
     let reward = RewardBundle::new(&good.item_id, amount, &good.item_type);
-    if !grant_reward(state, package, now, &reward)? {
-        return Err(RuleError::internal("机密圣所商品发放失败"));
-    }
+    RuleError::internal_if(!grant_reward(state, package, now, &reward)?, "机密圣所商品发放失败")?;
     set_balance(state, "coin", remaining)?;
     state.set_i64(&path, total)?;
     Ok(json!({ "id": good.item_id, "type": good.item_type, "count": amount, "charGet": null }))

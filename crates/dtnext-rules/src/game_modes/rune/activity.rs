@@ -1,10 +1,7 @@
 use dtnext_rules_core::activity::stage_cleared;
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{archive_root, effects, record_best, Rotation, Rune, Stage, StageKind, Tables};
 use super::{ACTIVITY_ID, LAST_BATTLE_DAY};
-use crate::{RuleError, RuleOptionExt};
 
 mod missions;
 mod shop;
@@ -56,7 +53,7 @@ fn gate_passed(state: &mut PlayerState) -> bool {
     stage_cleared(state, "main_01-10")
 }
 
-pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
+pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> RuleResult {
     RuleError::reject_if(activity_id != ACTIVITY_ID, "未知初代危机合约活动")?;
     RuleError::reject_if(!gate_passed(state), "初代危机合约需要先通关主线 1-10")?;
     Ok(())
@@ -64,13 +61,11 @@ pub(super) fn check_entry(state: &mut PlayerState, activity_id: &str) -> Result<
 
 fn balance(state: &mut PlayerState, currency: &str) -> i64 {
     let [activity, kind, id] = ACTIVITY_PATH;
-    state.get_i64(&[activity, kind, id, currency]).unwrap_or(0)
+    state.get_i64_or_zero(&[activity, kind, id, currency])
 }
 
-fn set_balance(state: &mut PlayerState, currency: &str, quantity: i64) -> Result<(), RuleError> {
-    if !(0..=i64::from(i32::MAX)).contains(&quantity) {
-        return Err(RuleError::internal("初代危机合约货币余额超出范围"));
-    }
+fn set_balance(state: &mut PlayerState, currency: &str, quantity: i64) -> RuleResult {
+    RuleError::internal_if(!(0..=i64::from(i32::MAX)).contains(&quantity), "初代危机合约货币余额超出范围")?;
     let [activity, kind, id] = ACTIVITY_PATH;
     state.set_i64(&[activity, kind, id, currency], quantity)?;
     Ok(())
@@ -89,9 +84,7 @@ fn rune_path<'a>(stage_id: &'a str, rune_id: &'a str) -> [&'a str; 7] {
 fn is_unlocked(state: &mut PlayerState, stage: &Stage, rune: &Rune) -> bool {
     stage.kind == StageKind::Daily
         || !rune.needs_purchase
-        || state
-            .get_i64(&rune_path(&stage.stage_id, &rune.id))
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&rune_path(&stage.stage_id, &rune.id))
             & RUNE_UNLOCKED
             != 0
 }
@@ -101,7 +94,7 @@ pub(super) fn check_unlocked(
     tables: &Tables,
     stage_id: &str,
     ids: &[String],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let stage = &tables.stages[stage_id];
     if stage
         .runes
@@ -136,7 +129,7 @@ pub fn buy_rune(
     activity_id: &str,
     stage_id: &str,
     rune_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let day = tables.battle_day()?;
     check_entry(state, activity_id)?;
     let stage = tables
@@ -160,7 +153,7 @@ pub fn buy_rune(
     refresh(state, tables)
 }
 
-pub fn refresh(state: &mut PlayerState, tables: &Tables) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, tables: &Tables) -> RuleResult {
     let Some(day) = tables.day().filter(|_| gate_passed(state)) else {
         return Ok(());
     };
@@ -258,7 +251,7 @@ pub fn info(
     now: i64,
     activity_id: &str,
     _keys: &[String],
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let day = tables.enabled_day()?;
     check_entry(state, activity_id)?;
     let day_one = projected_day_one(day, now);

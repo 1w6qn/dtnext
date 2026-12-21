@@ -1,9 +1,9 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 const REWARD_ONLY: &str = "REWARD_ONLY";
 
-pub(super) fn refresh_reward_only(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub(super) fn refresh_reward_only(state: &mut PlayerState, id: &str) -> RuleResult {
     if !state.contains(&["activity", REWARD_ONLY, id]) {
         state.set_value(
             &["activity", REWARD_ONLY, id],
@@ -20,7 +20,7 @@ pub(super) fn reward_only(
     id: &str,
     pool_id: Option<&str>,
     claim: bool,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, REWARD_ONLY)?;
     activity_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
@@ -33,9 +33,7 @@ pub(super) fn reward_only(
     }
     let pool = config["rewardPoolDataDict"].get(pool_id).or_bad_request("特别招募队列不存在")?;
     let mut activity = activity_state(state, REWARD_ONLY, id)?;
-    if activity
-        .get("hit")
-        .and_then(Value::as_str)
+    if activity.field_str("hit")
         .is_some_and(|value| !value.is_empty())
     {
         return Ok(Map::new());

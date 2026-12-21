@@ -364,7 +364,7 @@ fn generate_daily(ctx: &Context<'_>, day: i64, refresh: i64) -> Result<Value> {
         let Some(profession) = row.i64("Profession") else {
             continue;
         };
-        let Some(branch) = row.str("SubProfessionId").filter(|id| !id.is_empty()) else {
+        let Some(branch) = row.nonempty_str("SubProfessionId") else {
             continue;
         };
         if matches!(profession_from_mask(ctx.package, profession), None | Some("TOKEN" | "TRAP")) {

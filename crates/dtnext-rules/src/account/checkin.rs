@@ -1,11 +1,7 @@
-use dtnext_data::{List, Package, Record};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use dtnext_rules_core::favor::{FAVOR_CLASS, FAVOR_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 pub const CHECKIN_TABLE: &str = "checkin_table";
 pub const CHECKIN_ROOT_CLASS: &str = "clz_Torappu_CheckInTable";
@@ -30,7 +26,7 @@ fn checkin_rewards(
     package: &Package,
     list: Option<List<'_>>,
     source: &str,
-) -> Result<Vec<RewardBundle>, RuleError> {
+) -> RuleResult<Vec<RewardBundle>> {
     let list = list.filter(|list| !list.is_empty())
         .ok_or_else(|| RuleError::internal(format!("{source}奖励配置缺失")))?;
     RewardBundle::try_from_list(package, list)
@@ -40,7 +36,7 @@ fn checkin_rewards(
 fn claim_record<'a>(
     map: &'a mut Map<String, Value>,
     key: &str,
-) -> Result<&'a mut Map<String, Value>, RuleError> {
+) -> RuleResult<&'a mut Map<String, Value>> {
     map.entry(key).or_insert_with(|| Value::Object(Map::new())).as_object_mut()
         .ok_or_else(|| RuleError::internal(format!("领取记录 {key} 必须是对象")))
 }
@@ -63,7 +59,7 @@ fn commit_day(
     mut prepared: PlayerState,
     map: Map<String, Value>,
     day: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     prepared.set_value(&["checkIn"], Value::Object(map))?;
     ext_set_i64(&mut prepared, REFRESH_DAY, day)?;
     *state = prepared;
@@ -84,13 +80,9 @@ pub(crate) fn subscription_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Vec<RewardBundle>, RuleError> {
-    let start = state
-        .get_i64(&["status", "monthlySubscriptionStartTime"])
-        .unwrap_or(0);
-    let end = state
-        .get_i64(&["status", "monthlySubscriptionEndTime"])
-        .unwrap_or(0);
+) -> RuleResult<Vec<RewardBundle>> {
+    let start = state.get_i64_or_zero(&["status", "monthlySubscriptionStartTime"]);
+    let end = state.get_i64_or_zero(&["status", "monthlySubscriptionEndTime"]);
     if start <= 0 || end <= 0 || now < start || now > end {
         return Ok(Vec::new());
     }
@@ -101,8 +93,8 @@ pub(crate) fn subscription_rewards(
         .record_list(CHECKIN_TABLE, CHECKIN_MONTHLY_SUB, current_id)
         .or_internal("签到内容缺少月卡奖励列表")?;
     for group in groups.records() {
-        let start = group.i64("StartTime").unwrap_or(0);
-        let end = group.i64("EndTime").unwrap_or(0);
+        let start = group.i64_or_zero("StartTime");
+        let end = group.i64_or_zero("EndTime");
         if (start..=end).contains(&now) {
             return checkin_rewards(package, group.list("Items"), "当前月卡");
         }
@@ -122,12 +114,12 @@ fn prepare_day(
     package: &Package,
     now: i64,
     group_id: &str,
-) -> Result<(Map<String, Value>, i64, bool), RuleError> {
+) -> RuleResult<(Map<String, Value>, i64, bool)> {
     let mut map = read_partition(state);
     let stored_day = refresh_day(state);
     let day = crate::reset::game_day_key(now);
     RuleError::reject_if(stored_day.is_some_and(|stored| stored > day), "签到时间早于已记录的游戏日")?;
-    let stored_group = map.get("checkInGroupId").and_then(Value::as_str);
+    let stored_group = map.field_str("checkInGroupId");
     let new_group = stored_group != Some(group_id);
     if new_group {
         // 防止时钟回拨后重复领取上个月的奖励。
@@ -151,11 +143,7 @@ fn prepare_day(
     Ok((map, day, new_group || stored_day != Some(day)))
 }
 
-pub fn refresh_daily(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some((group_id, _)) = current_group(package, now) else {
         return Ok(());
     };
@@ -170,11 +158,7 @@ pub fn refresh_daily(
     Ok(())
 }
 
-pub fn check_in(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<CheckInOutcome, RuleError> {
+pub fn check_in(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<CheckInOutcome> {
     let (group_id, group) = current_group(package, now)
         .or_internal("签到内容未覆盖当前时间，请更新内容包")?;
     let (mut map, day, changed) = prepare_day(state, package, now, &group_id)?;
@@ -194,7 +178,7 @@ pub fn check_in(
     let reward = usize::try_from(index).ok()
         .and_then(|index| group.list("Items")?.table(index))
         .and_then(|item| {
-            let id = item.str("ItemId").filter(|id| !id.is_empty())?;
+            let id = item.nonempty_str("ItemId")?;
             let count = item.i64("Count").filter(|count| *count > 0)?;
             let ty = package.enum_name(ITEM_TYPE_ENUM, item.i64("ItemType")?).filter(|ty| *ty != "NONE")?;
             Some(RewardBundle::new(id, count, ty))
@@ -210,9 +194,7 @@ pub fn check_in(
 
     let mut prepared = state.fork();
     let sign_in = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
-    if sign_in.is_empty() {
-        return Err(RuleError::internal("签到奖励未实际发放"));
-    }
+    RuleError::internal_if(sign_in.is_empty(), "签到奖励未实际发放")?;
     let subscription_items = crate::grant_rewards(&mut prepared, Some(package), now, &subscription)?;
     crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
     commit_day(state, prepared, map, day)?;
@@ -228,7 +210,7 @@ pub fn long_term_check_in_reward(
     package: &Package,
     now: i64,
     group_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let group_id = group_id.trim();
     RuleError::reject_if(group_id.is_empty(), "缺少累计签到档位")?;
     let Some(data) = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)
@@ -244,8 +226,8 @@ pub fn long_term_check_in_reward(
     if starts.into_iter().flatten().any(|start| start > 0 && now < start) {
         return Ok(Vec::new());
     }
-    let need_level = group.i64("Level").unwrap_or(0).max(0);
-    let need_days = group.i64("Days").unwrap_or(0).max(0);
+    let need_level = group.i64_or_zero("Level").max(0);
+    let need_days = group.i64_or_zero("Days").max(0);
     let level = state.get_i64(&["status", "level"]).unwrap_or(1);
     let mut map = read_partition(state);
     if level < need_level || int_of(&map, "showCount").max(0) < need_days {
@@ -258,9 +240,7 @@ pub fn long_term_check_in_reward(
     let rewards = checkin_rewards(package, group.list("RewardList"), "累计签到")?;
     let mut prepared = state.fork();
     let items = crate::grant_rewards(&mut prepared, Some(package), now, &rewards)?;
-    if items.is_empty() {
-        return Err(RuleError::internal("累计签到奖励未实际发放"));
-    }
+    RuleError::internal_if(items.is_empty(), "累计签到奖励未实际发放")?;
     record.insert(group_id.to_string(), Value::from(1));
     prepared.set_value(&["checkIn"], Value::Object(map))?;
     *state = prepared;
@@ -272,13 +252,13 @@ pub fn team_collection_reward(
     package: &Package,
     now: i64,
     reward_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let Some(mission) = package.record(HANDBOOK_INFO_TABLE, TEAM_MISSION_CONTAINER, reward_id)
     else {
         return Ok(Vec::new());
     };
     let need = mission.i64("FavorPoint").or_internal("团队收集任务缺少信赖要求")?;
-    let power_id = mission.str("PowerId").filter(|id| !id.is_empty()).or_internal("团队收集任务缺少阵营")?;
+    let power_id = mission.nonempty_str("PowerId").or_internal("团队收集任务缺少阵营")?;
     let item = mission.table("Item").or_internal("团队收集奖励配置缺失")?;
     let reward = RewardBundle::try_from_record(package, item, |id| !id.is_empty())
         .map_err(|_| RuleError::internal("团队收集奖励配置无效"))?;
@@ -299,9 +279,7 @@ pub fn team_collection_reward(
 
     let mut prepared = state.fork();
     let items = crate::grant_rewards(&mut prepared, Some(package), now, &[reward])?;
-    if items.is_empty() {
-        return Err(RuleError::internal("团队收集奖励未实际发放"));
-    }
+    RuleError::internal_if(items.is_empty(), "团队收集奖励未实际发放")?;
     team.insert(reward_id.to_string(), Value::from(1));
     prepared.set_value(&["collectionReward"], Value::Object(collection))?;
     *state = prepared;

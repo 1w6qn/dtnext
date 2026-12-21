@@ -1,13 +1,12 @@
 // 好友关系取自请求者快照，目标玩家仅提供可公开的名片字段。
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use crate::reset::game_day_key;
-use dtnext_data::{record::strings, Package};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::record::strings;
 use dtnext_rules_core::character::char_object;
-use dtnext_state::{ObjectRow, PlayerState};
+use dtnext_state::ObjectRow;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
 
 /// 从请求者快照提取的关系上下文；可跨分片传递，不包含私有分区或完整线索对象。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -109,7 +108,7 @@ pub fn social_profile_for(
     profile
 }
 
-pub fn set_friend_private(state: &mut PlayerState, enabled: bool) -> Result<bool, crate::RuleError> {
+pub fn set_friend_private(state: &mut PlayerState, enabled: bool) -> RuleResult<bool> {
     Ok(state.set_value(&["setting", "friendPrivate"], json!(enabled))?)
 }
 
@@ -132,7 +131,7 @@ pub fn social_profile_with_package(
     state: &mut PlayerState, uid: &str, package: Option<&Package>,
 ) -> Value {
     let name_card = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
-    let skin_selected = name_card["skin"]["selected"].as_str().unwrap_or_default();
+    let skin_selected = name_card["skin"]["selected"].str_or_empty();
     let skin_templates = name_card["skin"].get("tmpl").cloned().unwrap_or_else(|| json!({}));
     let birthday = if profile_bool(state, &["nameCardStyle", "misc", "showBirthday"]) {
         state.get(&["status", "birthday"])
@@ -198,7 +197,7 @@ fn visit_layout(solution: &Value, meeting: bool) -> Value {
         }
     }
     for key in ["carpet", "other"] {
-        let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
+        let items = solution[key].array_items().filter_map(|item| {
             let id = item["id"].as_str()?;
             let pos = item["coordinate"].as_object()?;
             // 会客室按整格布置且包含朝向，宿舍与私人房间允许小数坐标。
@@ -326,7 +325,7 @@ fn text(state: &mut PlayerState, path: &[&str]) -> String {
 }
 
 fn int(state: &mut PlayerState, path: &[&str]) -> i64 {
-    state.get_i64(path).unwrap_or(0)
+    state.get_i64_or_zero(path)
 }
 
 /// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
@@ -339,7 +338,7 @@ fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value
     for (slot, entry) in entries.into_iter().take(unlocked).enumerate() {
         let Some(inst_id) = entry["charInstId"].as_i64() else { continue };
         let Some(mut char) = char_object(state, inst_id) else { continue };
-        let Some(base) = char.get("charId").and_then(Value::as_str) else { continue };
+        let Some(base) = char.field_str("charId") else { continue };
         // 转职前发布的基础职业仍使用顶层助战选项，但技能、皮肤和模组进度已迁到 tmpl。
         let simple = entry["currentTmpl"].as_str().is_none_or(str::is_empty);
         let base_profile = char.get("tmpl")
@@ -455,9 +454,7 @@ fn medal_board(state: &mut PlayerState) -> Value {
     let Some(Value::Object(board)) = state.get(&["social", "medalBoard"]) else {
         return json!({ "type": "EMPTY", "custom": null, "template": null });
     };
-    let board_type = board
-        .get("type")
-        .and_then(Value::as_str)
+    let board_type = board.field_str("type")
         .unwrap_or("EMPTY")
         .to_string();
     if board_type == "CUSTOM" {

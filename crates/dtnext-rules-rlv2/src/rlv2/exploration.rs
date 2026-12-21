@@ -1,8 +1,8 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::*;
 
 /// 开局前置事件可单独消费，处理后仍处于 INIT。实际进层时才生成地图与游标。
-pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> Result<Vec<Value>, RuleError> {
+pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64) -> RuleResult<Vec<Value>> {
     let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::finish_event(state, pkg, now);
@@ -56,7 +56,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
     }
     let consumed = pending.len() as i64;
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
-    let mode_grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
+    let mode_grade = current["game"]["modeGrade"].i64_or_zero();
     let map_seed = seed(now, &theme, &mode_grade.to_string());
     let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({}));
@@ -143,7 +143,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64)
 }
 
 /// 官服的预测确认响应包含未变化的 record 和 map，只需修改 player。
-pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn confirm_predict(state: &mut PlayerState) -> RuleResult {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
     let mut pending = common::pending_events(&player);
@@ -158,7 +158,7 @@ pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
 }
 
 /// 官服确认结局变化时保留 pending、cursor 和 trace。
-pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
+pub fn read_ending_change(state: &mut PlayerState) -> RuleResult<bool> {
     let mut player = common::require_player(state)?;
     common::ensure_active(&player)?;
     if player["chgEnding"].as_bool() != Some(true) {
@@ -178,7 +178,7 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
 }
 
 /// zoneReward 是已入包奖励的展示队列，确认时不能重复发奖。
-pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<bool, RuleError> {
+pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> RuleResult<bool> {
     RuleError::reject_if(item_type.is_empty(), "区域奖励类型不能为空")?;
     common::ensure_active(&common::require_player(state)?)?;
     state.remove_value_with_delta(&["rlv2", "current", "player", "zoneReward", item_type])
@@ -214,7 +214,7 @@ pub fn reroll_node(
     pkg: &Package,
     now: i64,
     node_index: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let theme = common::require_theme(state)?;
     if theme == "rogue_5" && !node_index.is_empty() {
         return super::jiyuan_copper::reroll_node(state, pkg, node_index);
@@ -231,10 +231,8 @@ pub fn reroll_node(
     let Some(player) = current.get("player") else {
         return Ok(false);
     };
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE")
-        || player
-            .get("pending")
-            .and_then(Value::as_array)
+    if player.field_str("state") != Some("WAIT_MOVE")
+        || player.field_array("pending")
             .is_some_and(|pending| !pending.is_empty())
     {
         return Ok(false);
@@ -246,28 +244,26 @@ pub fn reroll_node(
         return Ok(false);
     };
     let Some((zone_key, map_zone)) = zones.iter().find(|(key, value)| {
-        key.as_str() == zone.to_string() || value.get("index").and_then(Value::as_i64) == Some(zone)
+        key.as_str() == zone.to_string() || value.field_i64("index") == Some(zone)
     }) else {
         return Ok(false);
     };
-    let Some(zone_id) = map_zone.get("id").and_then(Value::as_str) else {
+    let Some(zone_id) = map_zone.field_str("id") else {
         return Ok(false);
     };
     let Some(mut node) = map_zone.pointer(&format!("/nodes/{node_index}")).cloned() else {
         return Ok(false);
     };
-    let Some(current_type) = node.get("type").and_then(Value::as_i64) else {
+    let Some(current_type) = node.field_i64("type") else {
         return Ok(false);
     };
     if matches!(current_type, 4 | 8_192 | 32_768 | 65_536 | 131_072) || node["fts"].is_i64() {
         return Ok(false);
     }
-    let Some(refresh) = node.get("refresh").and_then(Value::as_object) else {
+    let Some(refresh) = node.field_object("refresh") else {
         return Ok(false);
     };
-    let used_count = refresh
-        .get("usedCount")
-        .and_then(Value::as_i64)
+    let used_count = refresh.field_i64("usedCount")
         .unwrap_or(0)
         .max(0);
     let base = i64::from(super::sarkaz_challenge::id(&current) != Some(5));
@@ -297,8 +293,8 @@ pub fn reroll_node(
             .map(|map| {
                 map.iter()
                     .filter(|(_, row)| {
-                        row.get("id").and_then(Value::as_str) == Some(cost_item_id.as_str())
-                            && row.get("used").and_then(Value::as_bool) != Some(true)
+                        row.field_str("id") == Some(cost_item_id.as_str())
+                            && row.field_bool("used") != Some(true)
                     })
                     .map(|(slot, _)| slot.clone())
                     .collect()
@@ -388,7 +384,7 @@ pub fn reroll_node(
             "consumable",
             cost_item_id.as_str(),
         ];
-        let have = state.get_i64(&path).unwrap_or(0);
+        let have = state.get_i64_or_zero(&path);
         state.set_i64(&path, (have - consumable_debit).max(0))?;
     }
     let mut current = super::sarkaz_mechanics::current(state)?;
@@ -404,12 +400,7 @@ pub fn reroll_node(
 }
 
 /// 战斗节点走 moveAndBattleStart，普通移动不能触发战斗。
-pub fn move_to(
-    state: &mut PlayerState,
-    pkg: &crate::Context<'_>,
-    now: i64,
-    to: &Value,
-) -> Result<(), RuleError> {
+pub fn move_to(state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, to: &Value) -> RuleResult {
     match current_theme(state).as_deref() {
         Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
         Some("rogue_2" | "rogue_3" | "rogue_5" | super::sarkaz_mechanics::THEME) => {
@@ -435,38 +426,27 @@ pub(super) fn move_to_event(
     pkg: &crate::Context<'_>,
     now: i64,
     to: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let mut current = common::require_current(state)?;
     {
-        let Some(player) = current.get("player") else {
-            return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-        };
-        if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
-            return Err(RuleError::bad_request("当前不处于可移动状态"));
-        }
-        let busy = player
-            .get("pending")
-            .and_then(Value::as_array)
-            .map(|pending| !pending.is_empty())
-            .unwrap_or(false);
+        let player = current.get("player").or_bad_request("当前没有进行中的集成战略对局")?;
+        RuleError::reject_if(player.field_str("state") != Some("WAIT_MOVE"), "当前不处于可移动状态")?;
+        let busy = player.field_array("pending").is_some_and(|pending| !pending.is_empty());
         RuleError::reject_if(busy, "当前还有未处理的事件")?;
     }
     let (zone, from) = {
-        let Some(cursor) = current
+        let cursor = current
             .get("player")
-            .and_then(|player| player.get("cursor"))
-        else {
-            return Err(RuleError::bad_request("当前不在地图层"));
-        };
-        let zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(0);
+            .and_then(|player| player.get("cursor")).or_bad_request("当前不在地图层")?;
+        let zone = cursor.field_i64("zone").unwrap_or(0);
         RuleError::reject_if(zone <= 0, "当前不在地图层")?;
         (zone, cursor.get("position").cloned().unwrap_or(Value::Null))
     };
     let (Some(x), Some(y)) = (
-        to.get("x").and_then(Value::as_i64),
-        to.get("y").and_then(Value::as_i64),
+        to.field_i64("x"),
+        to.field_i64("y"),
     ) else {
         return Err(RuleError::bad_request("目标坐标不完整"));
     };
@@ -501,9 +481,9 @@ pub(super) fn move_to_event(
     let target = nodes.get(&node_index).cloned().or_bad_request("目标节点不存在")?;
     // 迷雾节点以服务端私有 shadow 的真实类型判定（公开 type=256 无信息量）。
     let truth = truth_node(state, &zone_key, &node_index);
-    let public_type = target.get("type").and_then(Value::as_i64).unwrap_or(0);
+    let public_type = target.field_i64("type").unwrap_or(0);
     let node_type = truth.as_ref().map(|(ty, _)| *ty).unwrap_or(public_type);
-    let hidden_battle = target.get("visibility").and_then(Value::as_i64) == Some(HIDE_BATTLE);
+    let hidden_battle = target.field_i64("visibility") == Some(HIDE_BATTLE);
     if node_type & 0b111 != 0 || public_type & 0b111 != 0
         || (hidden_battle && !is_portal_zone && !(theme == "rogue_6" && node_type == 262_144))
     {
@@ -782,12 +762,8 @@ pub(super) fn move_to_event(
         })
     };
     {
-        let Some(player) = current.get_mut("player") else {
-            return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-        };
-        let mut trace = player
-            .get("trace")
-            .and_then(Value::as_array)
+        let player = current.get_mut("player").or_bad_request("当前没有进行中的集成战略对局")?;
+        let mut trace = player.field_array("trace")
             .cloned()
             .unwrap_or_default();
         if let Some((_, position)) = &portal_entry {
@@ -845,7 +821,7 @@ pub(super) fn move_to_event(
             node["type"] = json!(node_type);
         }
     }
-    if theme == "rogue_3" && target["fts"].as_i64().unwrap_or(0) == 0
+    if theme == "rogue_3" && target["fts"].i64_or_zero() == 0
         && super::sami_totem::grant_node_rewards(state, pkg, &detail, &mut current, &target, now)?
     {
         for part in ["inventory", "buff"] {
@@ -960,12 +936,12 @@ pub(super) fn check_reachable(
     y: i64,
     entry_x: i64,
     vertical: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     match from {
         Value::Object(position) => {
             let (Some(cx), Some(cy)) = (
-                position.get("x").and_then(Value::as_i64),
-                position.get("y").and_then(Value::as_i64),
+                position.field_i64("x"),
+                position.field_i64("y"),
             ) else {
                 return Err(RuleError::bad_request("当前位置无效"));
             };
@@ -978,16 +954,14 @@ pub(super) fn check_reachable(
             if vertical && cx == x && cy.abs_diff(y) == 1 {
                 return Ok(false);
             }
-            let next = current_node
-                .get("next")
-                .and_then(Value::as_array)
+            let next = current_node.field_array("next")
                 .cloned()
                 .unwrap_or_default();
             for edge in &next {
-                if edge.get("x").and_then(Value::as_i64) == Some(x)
-                    && edge.get("y").and_then(Value::as_i64) == Some(y)
+                if edge.field_i64("x") == Some(x)
+                    && edge.field_i64("y") == Some(y)
                 {
-                    return Ok(edge.get("key").and_then(Value::as_bool).unwrap_or(false));
+                    return Ok(edge.field_bool("key").unwrap_or(false));
                 }
             }
             Err(RuleError::bad_request("目标节点不可达"))
@@ -999,7 +973,7 @@ pub(super) fn check_reachable(
     }
 }
 
-pub(super) fn clear_run_context(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(super) fn clear_run_context(state: &mut PlayerState) -> RuleResult {
     for key in ["truth", "battle", "shopRefresh", "portal", "run"] {
         crate::ext::ext_remove(state, &["rlv2", key])?;
     }
@@ -1020,7 +994,7 @@ pub(super) fn generate_run_zone(
     theme: &str,
     zone: i64,
     seed: u64,
-) -> Result<(Value, Option<Value>), RuleError> {
+) -> RuleResult<(Value, Option<Value>)> {
     generate_run_zone_inner(state, pkg, theme, zone, seed, false)
 }
 
@@ -1029,7 +1003,7 @@ pub(super) fn return_to_castle_floor(
     pkg: &Package,
     zone: i64,
     seed: u64,
-) -> Result<(Value, Option<Value>), RuleError> {
+) -> RuleResult<(Value, Option<Value>)> {
     generate_run_zone_inner(state, pkg, "rogue_1", zone, seed, true)
 }
 
@@ -1040,7 +1014,7 @@ fn generate_run_zone_inner(
     zone: i64,
     seed: u64,
     returning: bool,
-) -> Result<(Value, Option<Value>), RuleError> {
+) -> RuleResult<(Value, Option<Value>)> {
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .as_ref()
         .map(|snapshot| crate::rlv2::map::RunMapConfig::from_snapshot(theme, snapshot))
@@ -1108,10 +1082,8 @@ pub(super) fn truth_node(
 ) -> Option<(i64, Option<String>)> {
     let zone = truth_zone(state, zone_key)?;
     let node = zone.get("nodes")?.get(node_index)?;
-    let ty = node.get("type").and_then(Value::as_i64)?;
-    let stage = node
-        .get("stage")
-        .and_then(Value::as_str)
+    let ty = node.field_i64("type")?;
+    let stage = node.field_str("stage")
         .map(str::to_string);
     Some((ty, stage))
 }
@@ -1159,7 +1131,7 @@ pub(super) fn node_pos_x(node: &Value) -> Option<i64> {
 fn visited_columns(nodes: &Map<String, Value>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
     for node in nodes.values() {
-        if node.get("fts").and_then(Value::as_i64).unwrap_or(0) > 0 {
+        if node.field_i64("fts").unwrap_or(0) > 0 {
             if let Some(x) = node_pos_x(node) {
                 if !out.contains(&x) {
                     out.push(x);
@@ -1173,11 +1145,11 @@ fn visited_columns(nodes: &Map<String, Value>) -> Vec<i64> {
 /// 层内 BOSS 列：shadow 真实 type 含 BATTLE_BOSS（官方任意时刻 BOSS 列可见）。
 fn boss_columns(truth: &Value) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
-    let Some(nodes) = truth.get("nodes").and_then(Value::as_object) else {
+    let Some(nodes) = truth.field_object("nodes") else {
         return out;
     };
     for (index, node) in nodes {
-        let ty = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+        let ty = node.field_i64("type").unwrap_or(0);
         if ty & 0b100 == 0 {
             continue;
         }
@@ -1198,7 +1170,7 @@ pub(super) fn recompute_fog(
     map: &mut Value,
     visible_columns: &[i64],
     cursor: Option<&Value>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let is_portal_zone = map
         .get("zones")
         .and_then(|zones| zones.get(zone_key))
@@ -1212,15 +1184,13 @@ pub(super) fn recompute_fog(
         let Some(zone) = map.get_mut("zones").and_then(|zones| zones.get_mut(zone_key)) else {
             return Ok(false);
         };
-        let position = zone["nodes"].as_object().into_iter().flat_map(Map::values)
+        let position = zone["nodes"].object_values()
             .filter(|node| node.get("fts").is_some())
-            .max_by_key(|node| (node["fts"].as_i64().unwrap_or(0), node_pos_x(node)))
+            .max_by_key(|node| (node["fts"].i64_or_zero(), node_pos_x(node)))
             .and_then(|node| node.get("pos")).cloned();
         return Ok(crate::rlv2::map::refresh_castle_fog(zone, &truth, position.as_ref()));
     }
-    let truth_nodes = truth
-        .get("nodes")
-        .and_then(Value::as_object)
+    let truth_nodes = truth.field_object("nodes")
         .cloned()
         .unwrap_or_default();
     let Some(nodes) = map
@@ -1246,7 +1216,7 @@ pub(super) fn recompute_fog(
         let real_ty = truth_node
             .and_then(|value| value.get("type"))
             .and_then(Value::as_i64)
-            .unwrap_or_else(|| node.get("type").and_then(Value::as_i64).unwrap_or(0));
+            .unwrap_or_else(|| node.field_i64("type").unwrap_or(0));
         let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x)
             || truth_node.and_then(|node| node["totemVisible"].as_bool()).unwrap_or(false);
         if visible {
@@ -1298,7 +1268,7 @@ fn reveal_entry_layer(
     zone_key: &str,
     map: &mut Value,
     vision: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(nodes) = map
         .get("zones")
         .and_then(|zones| zones.get(zone_key))
@@ -1313,10 +1283,7 @@ fn reveal_entry_layer(
     recompute_fog(state, zone_key, map, &visible, None)
 }
 
-pub(super) fn refresh_cursor_fog(
-    state: &mut PlayerState,
-    current: &mut Value,
-) -> Result<(), RuleError> {
+pub(super) fn refresh_cursor_fog(state: &mut PlayerState, current: &mut Value) -> RuleResult {
     let Some(zone) = current
         .get("player")
         .and_then(|player| player.get("cursor"))
@@ -1369,7 +1336,7 @@ pub(super) fn spend_route_key(
     theme: &str,
     detail: &Record<'_>,
     current: &mut Value,
-) -> Result<Option<RouteKeySpend>, RuleError> {
+) -> RuleResult<Option<RouteKeySpend>> {
     let game_const = detail.table("GameConst");
     let item_id = game_const
         .as_ref()

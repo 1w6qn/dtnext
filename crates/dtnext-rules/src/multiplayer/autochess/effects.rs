@@ -1,14 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
+use dtnext_rules_core::prelude::*;
 use super::economy::{BondStatus, Character, Economy, ShopGood};
 use super::special_preparation::BattleTactic;
 #[cfg(test)]
 use super::AutoChessData;
-use crate::{RuleError, RuleOptionExt};
 
 const MAX_BOND_LAYERS: i32 = 999;
 const MAX_COIN: i32 = u8::MAX as i32;
@@ -17,7 +14,7 @@ const FIXED_ROUND_REWARD: &str = "preparation_start_gain_chess_from_round";
 pub(super) fn fixed_strategy_characters<'a>(
     season: &'a Value,
     band_id: &str,
-) -> impl Iterator<Item = Result<&'a str, RuleError>> {
+) -> impl Iterator<Item = RuleResult<&'a str>> {
     band_buffs(season, band_id)
         .filter(|buff| buff.key == FIXED_ROUND_REWARD)
         .filter_map(|buff| match buff.text("type") {
@@ -135,7 +132,7 @@ impl EffectState {
         band_id: &str,
         round: u8,
         mut base_income: i32,
-    ) -> Result<i32, RuleError> {
+    ) -> RuleResult<i32> {
         let band_id = self.directive_band(season, band_id);
         for buff in band_buffs(season, band_id).filter(|row| row.key == "give_coin_in_round") {
             if buff.number("round")? == i32::from(round) {
@@ -164,10 +161,8 @@ impl EffectState {
         Ok(income)
     }
 
-    pub fn credit_next_round(&mut self, coin: i32) -> Result<(), RuleError> {
-        if coin < 0 {
-            return Err(RuleError::internal("卫戍协议下回合资金奖励无效"));
-        }
+    pub fn credit_next_round(&mut self, coin: i32) -> RuleResult {
+        RuleError::internal_if(coin < 0, "卫戍协议下回合资金奖励无效")?;
         self.next_coin = self.next_coin.saturating_add(coin).min(MAX_COIN);
         Ok(())
     }
@@ -180,7 +175,7 @@ impl EffectState {
         &mut self,
         context: EffectContext<'_>,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut prepared = economy.clone();
         let mut effects = self.clone();
         let season = context.season;
@@ -221,9 +216,7 @@ impl EffectState {
             }
             let pool = buff.text("pool")?;
             let tier = effect_shop::reward_tier(pool).or_internal("卫戍协议干员奖励池无效")?;
-            if kind != "char" || count <= 0 {
-                return Err(RuleError::internal("卫戍协议回合奖励无效"));
-            }
+            RuleError::internal_if(kind != "char" || count <= 0, "卫戍协议回合奖励无效")?;
             let mut candidates = prepared.reward_candidates(&context, tier)?;
             candidates.retain(|good| effect_shop::character_tier(season, &good.chess_id).ok() == Some(tier));
             effects.grant_random_recruits(&context, &mut prepared, &candidates, count)?;
@@ -251,7 +244,7 @@ impl EffectState {
         band_id: &str,
         economy: &mut Economy,
         round: u8,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let band_id = self.directive_band(season, band_id);
         let mut carry = 0;
         for buff in band_buffs(season, band_id).filter(|row| row.key == "coin_carry_over") {
@@ -269,7 +262,7 @@ impl EffectState {
             let mut layers = 0;
             for item in carrier.equip_inst_ids.iter().filter_map(|id| economy.equipment.get(id)) {
                 if let Some(effect) = buffs(season,
-                    season["trapChessDataDict"][&item.chess_id]["effectId"].as_str().unwrap_or(""))
+                    season["trapChessDataDict"][&item.chess_id]["effectId"].str_or_empty())
                     .find(|effect| effect.key == "prep_end_act_bond")
                 {
                     layers += effect.number("count")?;
@@ -352,7 +345,7 @@ impl EffectState {
         Ok(())
     }
 
-    pub fn finish_battle(&self, season: &Value, economy: &mut Economy) -> Result<(), RuleError> {
+    pub fn finish_battle(&self, season: &Value, economy: &mut Economy) -> RuleResult {
         let mut bonds = economy.bonds.clone();
         garrison::convert_temporary_bonds(season, economy, &mut bonds)?;
         economy.bonds = bonds;
@@ -364,7 +357,7 @@ impl EffectState {
         season: &Value,
         economy: &mut Economy,
         characters: &Value,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let mut bonds = economy.bonds.clone();
         garrison::record_survivor_bonds(season, economy, &mut bonds, characters)?;
         economy.bonds = bonds;
@@ -383,7 +376,7 @@ impl EffectState {
         band_id: &str,
         round: u8,
         economy: &mut Economy,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let band_id = self.directive_band(season, band_id);
         let refreshes = self.round_refreshes.saturating_add(1);
         let mut coin = economy.coin;
@@ -413,7 +406,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &Economy,
         purchased: &ShopGood,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         let season = context.season;
         let band_id = self.directive_band(season, context.band_id);
         let mut purchased_coin = self.purchase_bonus_coin;
@@ -437,7 +430,7 @@ impl EffectState {
         source: i32,
         sequence: i16,
         changes: &[BondLayerChange],
-    ) -> Result<bool, RuleError> {
+    ) -> RuleResult<bool> {
         RuleError::reject_if(sequence <= 0 || changes.is_empty(), "卫戍协议盟约回报序号或内容无效")?;
         let receipt = BondReceipt {
             source,
@@ -473,7 +466,7 @@ pub(super) fn apply_bond_changes(
     bonds: &mut BTreeMap<String, BondStatus>,
     source: i32,
     changes: &[BondLayerChange],
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !economy.characters.contains_key(&source) {
         return Err(invalid_bond());
     }
@@ -520,7 +513,7 @@ fn add_activated_bond_layer(season: &Value, id: &str, status: &mut BondStatus, l
 fn characters_by_tier<'a>(
     season: &Value,
     economy: &'a Economy,
-) -> Result<BTreeMap<i64, Vec<&'a Character>>, RuleError> {
+) -> RuleResult<BTreeMap<i64, Vec<&'a Character>>> {
     let mut by_tier = BTreeMap::<i64, Vec<&Character>>::new();
     for unit in economy.characters.values() {
         if !economy.is_deployed(unit.inst_id) {
@@ -536,11 +529,7 @@ fn characters_by_tier<'a>(
     Ok(by_tier)
 }
 
-fn shop_level_effect<'a>(
-    season: &'a Value,
-    band_id: &str,
-    level: i32,
-) -> Result<&'a str, RuleError> {
+fn shop_level_effect<'a>(season: &'a Value, band_id: &str, level: i32) -> RuleResult<&'a str> {
     let mut effect = band_effect(season, band_id);
     let mut seen = BTreeSet::new();
     while seen.insert(effect) {
@@ -563,17 +552,15 @@ fn shop_level_effect<'a>(
 }
 
 fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
-    let original = season["bondInfoDict"][bond_id]["effectId"]
-        .as_str()
-        .unwrap_or("");
+    let original = season["bondInfoDict"][bond_id]["effectId"].str_or_empty();
     band_buffs(season, band_id)
         .filter(|row| row.key == "auto_chess_effect_replace")
         .find_map(|row| row.parameter(original)?.get("valueStr")?.as_str())
         .unwrap_or(original)
 }
 
-pub(super) fn harmony_bonus(season: &Value) -> Result<i32, RuleError> {
-    let effect = season["bondInfoDict"]["maniShip"]["effectId"].as_str().unwrap_or("");
+pub(super) fn harmony_bonus(season: &Value) -> RuleResult<i32> {
+    let effect = season["bondInfoDict"]["maniShip"]["effectId"].str_or_empty();
     buffs(season, effect)
         .find(|buff| buff.key == "other_bond_add_trigger_cnt").or_internal("缺少卫戍协议调和人数加成")?
         .number("count")
@@ -585,7 +572,7 @@ pub(super) struct MiracleRefresh {
     pub free_basis_points: usize,
 }
 
-pub(super) fn miracle_refresh(season: &Value, economy: &Economy) -> Result<MiracleRefresh, RuleError> {
+pub(super) fn miracle_refresh(season: &Value, economy: &Economy) -> RuleResult<MiracleRefresh> {
     let mut refresh = MiracleRefresh::default();
     let id = "miraShip";
     let Some(bond) = economy.bonds.get(id).filter(|bond| bond.is_active) else {
@@ -621,15 +608,10 @@ pub(super) fn is_round_projection(season: &Value, chess_id: &str) -> bool {
 }
 
 fn band_effect<'a>(season: &'a Value, band_id: &str) -> &'a str {
-    season["bandDataListDict"][band_id]["effectId"]
-        .as_str()
-        .unwrap_or("")
+    season["bandDataListDict"][band_id]["effectId"].str_or_empty()
 }
 
-pub(super) fn round_promotion_bonus(
-    season: &Value,
-    band_id: &str,
-) -> Result<Option<(u8, u8)>, RuleError> {
+pub(super) fn round_promotion_bonus(season: &Value, band_id: &str) -> RuleResult<Option<(u8, u8)>> {
     let Some(effect) = band_buffs(season, band_id)
         .find(|effect| effect.key == "promote_char_extra_award")
     else {
@@ -643,10 +625,7 @@ pub(super) fn round_promotion_bonus(
     Ok(Some((positive("n")?, positive("count")?)))
 }
 
-pub(super) fn round_equipment_bonus(
-    season: &Value,
-    band_id: &str,
-) -> Result<Option<(u8, u8)>, RuleError> {
+pub(super) fn round_equipment_bonus(season: &Value, band_id: &str) -> RuleResult<Option<(u8, u8)>> {
     let Some(buff) =
         band_buffs(season, band_id).find(|buff| buff.key == "promote_equip_extra_award")
     else {
@@ -688,7 +667,7 @@ impl<'a> MysteryCustomer<'a> {
         round: u8,
         seed: i32,
         waves: impl DoubleEndedIterator<Item = (usize, &'b str)> + Clone,
-    ) -> Result<(Vec<(usize, &'a str)>, u8), RuleError> {
+    ) -> RuleResult<(Vec<(usize, &'a str)>, u8)> {
         let buff = self.buff;
         if i32::from(round) < buff.number("round")? {
             return Ok((Vec::new(), 0));
@@ -738,10 +717,7 @@ fn band_buffs<'a>(season: &'a Value, band_id: &str) -> impl Iterator<Item = Buff
 }
 
 fn buffs<'a>(season: &'a Value, effect_id: &str) -> impl Iterator<Item = Buff<'a>> {
-    season["effectBuffInfoDataDict"][effect_id]
-        .as_array()
-        .into_iter()
-        .flatten()
+    season["effectBuffInfoDataDict"][effect_id].array_items()
         .filter_map(|row| {
             Some(Buff {
                 key: row["key"].as_str()?,
@@ -764,7 +740,7 @@ impl<'a> Buff<'a> {
             .find(|row| row["key"].as_str() == Some(key))
     }
 
-    fn number(&self, key: &str) -> Result<i32, RuleError> {
+    fn number(&self, key: &str) -> RuleResult<i32> {
         self.parameter(key)
             .and_then(|row| row["value"].as_f64())
             .filter(|value| {
@@ -776,7 +752,7 @@ impl<'a> Buff<'a> {
             .ok_or_else(|| self.invalid_parameter(key))
     }
 
-    fn text(&self, key: &str) -> Result<&'a str, RuleError> {
+    fn text(&self, key: &str) -> RuleResult<&'a str> {
         self.parameter(key)
             .and_then(|row| row["valueStr"].as_str())
             .filter(|value| !value.is_empty())
@@ -791,7 +767,7 @@ impl<'a> Buff<'a> {
     }
 }
 
-pub(super) fn add_coin(coin: i32, adjustment: i32) -> Result<i32, RuleError> {
+pub(super) fn add_coin(coin: i32, adjustment: i32) -> RuleResult<i32> {
     coin.checked_add(adjustment)
         .filter(|value| *value >= 0).map(|value| value.min(MAX_COIN)).or_internal("无效的卫戍协议资金效果")
 }

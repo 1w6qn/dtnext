@@ -2,16 +2,11 @@
 //! 刷新时间、上限和副手顺序依据 PRTS《信赖值》r430483 与《控制中枢》r448307。
 
 use std::collections::{HashMap, HashSet};
-
 use anyhow::Result;
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 pub use dtnext_rules_core::character::{load_max_favor, DEFAULT_MAX_FAVOR};
 use dtnext_rules_core::tables::BUILDING_TABLE;
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::RuleError;
 
 const FAVOR_PER_GAIN_DIVISOR: f64 = 60.0;
 
@@ -28,7 +23,7 @@ pub fn favor_bubbles_enabled(state: &mut PlayerState) -> bool {
 }
 
 /// 游标从 now - 1 起算，使恰逢 04:00 或 16:00 的首次同步能生成当次气泡。
-pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> RuleResult {
     ext_set_i64(state, BUBBLES, now.saturating_sub(1)).map(|_| ())
 }
 
@@ -429,9 +424,7 @@ fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
         .unwrap_or_default();
     let mut owners = Vec::new();
     for slot in slots {
-        let comfort = state
-            .get_i64(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"])
-            .unwrap_or(0);
+        let comfort = state.get_i64_or_zero(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"]);
         let Some(Value::Array(list)) = state.get(&["building", "rooms", "PRIVATE", &slot, "owners"])
         else {
             continue;
@@ -458,8 +451,7 @@ fn dorm_comfort(state: &mut PlayerState, package: &Package) -> (i64, HashMap<i64
     let mut floors = HashMap::new();
     for slot in slots {
         let comfort = state
-            .get_i64(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
-            .unwrap_or(0)
+            .get_i64_or_zero(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
             .max(0);
         total += comfort;
         if let Some(&rank) = ranks.get(&slot) {
@@ -485,7 +477,7 @@ pub fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
             (storey.i64("Type") == Some(1) || id.starts_with('B')).then(|| (
                 id,
                 storey.i64("UnlockControlLevel").unwrap_or(i64::MAX),
-                storey.i64("YOffset").unwrap_or(0),
+                storey.i64_or_zero("YOffset"),
             ))
         })
         .collect::<Vec<_>>();

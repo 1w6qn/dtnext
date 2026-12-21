@@ -1,8 +1,4 @@
-use crate::RuleOptionExt;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::{
     ext::{ext_get, ext_remove, ext_set},
     GrantedItem, RuleError,
@@ -24,7 +20,7 @@ pub(super) fn start(
     now: i64,
     args: &Value,
     training: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let blocked = || json!({"result":1,"battleId":""});
     let (pending_key, scene, partner) = if training {
         (GUIDE_PENDING, "", "")
@@ -81,7 +77,7 @@ pub(super) fn start(
     Ok(json!({"result":0,"battleId":battle_id}))
 }
 
-fn stage_mode<'a>(data: &'a Content, stage: &str) -> Result<(&'a str, &'a Mode), RuleError> {
+fn stage_mode<'a>(data: &'a Content, stage: &str) -> RuleResult<(&'a str, &'a Mode)> {
     let entry = data
         .map_datas
         .get(stage).or_bad_request("未知的促融共竞关卡")?;
@@ -97,7 +93,7 @@ pub(super) fn finish_training(
     data: &Content,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let encrypted = string(args, "data")?;
     let receipt_path = [EXT, GUIDE_RECEIPT];
     if let Some(response) =
@@ -157,7 +153,7 @@ pub(super) fn finish_multi(
     now: i64,
     args: &Value,
     action: super::Action,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let scene = args["sceneId"].as_str();
     let pending_path = [EXT, MULTI_PENDING];
     let receipt_path = [EXT, MULTI_RECEIPT];
@@ -235,7 +231,7 @@ pub(super) fn finish_multi(
     Ok(response)
 }
 
-fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> Result<Value, RuleError> {
+fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> RuleResult<Value> {
     let window =
         content::window(package).or_bad_request("罗德岛促融共竞未开放")?;
     pending
@@ -248,7 +244,7 @@ fn pending_finish(pending: Option<Value>, package: &Package, now: i64) -> Result
         }).or_bad_request("没有待结算的促融共竞比赛")
 }
 
-fn save_stage(state: &mut PlayerState, stage: &str, score: i64) -> Result<(), RuleError> {
+fn save_stage(state: &mut PlayerState, stage: &str, score: i64) -> RuleResult {
     state.set_i64(&[ROOT[0], ROOT[1], ROOT[2], "stage", stage, "score"], score)?;
     increment(
         state,
@@ -262,7 +258,7 @@ fn first_clear(
     now: i64,
     stage: &str,
     complete: bool,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     let cleared = [EXT, "firstClear", stage];
     if !complete || ext_get(state, &cleared) == Some(Value::Bool(true)) {
         return Ok(None);
@@ -289,7 +285,7 @@ struct Score {
 }
 
 impl Score {
-    fn read(data: &Content, mode: &Mode, result: &Value, gave_up: bool) -> Result<Self, RuleError> {
+    fn read(data: &Content, mode: &Mode, result: &Value, gave_up: bool) -> RuleResult<Self> {
         let bad_result = || RuleError::bad_request("无效的促融共竞项目成绩");
         let (score, detail) = match mode.project {
             Project::Normal => {
@@ -301,7 +297,7 @@ impl Score {
                         .filter(|targets| targets.len() <= 3)
                         .ok_or_else(bad_result)?
                 };
-                let fail = result["fail"].as_i64().unwrap_or(0);
+                let fail = result["fail"].i64_or_zero();
                 let mut progress = Vec::with_capacity(3);
                 let mut completed = 0;
                 for target in targets {
@@ -404,7 +400,7 @@ impl Score {
     }
 }
 
-fn goal_value(value: &Value) -> Result<i64, RuleError> {
+fn goal_value(value: &Value) -> RuleResult<i64> {
     value
         .as_i64()
         .filter(|value| (0..=i64::from(i32::MAX)).contains(value)).or_bad_request("无效的促融共竞进球数")

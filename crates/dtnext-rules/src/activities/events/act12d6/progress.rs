@@ -1,16 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{Value, json};
-
 use super::{ID, STABLE};
-use crate::{RuleError, RuleOptionExt};
 
 const FAMILY: &str = "ROGUELIKE";
 const ACTIVITY: &[&str] = &["activity", FAMILY, ID];
@@ -80,11 +74,7 @@ pub(super) fn entered(state: &mut PlayerState, now: i64) -> bool {
     stage_cleared(state, main_stage) && (full_unlock(now) || stage_cleared(state, event_stage))
 }
 
-pub(super) fn refresh(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !rewarding(package, now) {
         if let Some(visible) = state.get(ACTIVITY) {
             if visible.is_object() {
@@ -123,8 +113,8 @@ pub(super) fn refresh(
     Ok(())
 }
 
-pub(super) fn start(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    let last = state.get_i64(LAST_TS).unwrap_or_default();
+pub(super) fn start(state: &mut PlayerState, now: i64) -> RuleResult {
+    let last = state.get_i64_or_zero(LAST_TS);
     RuleError::reject_if(now < last.saturating_add(history().re_open_cool_down), "请等待灰蕈迷境开局冷却结束")?;
     state.set_i64(LAST_TS, now)?;
     Ok(())
@@ -135,7 +125,7 @@ pub(super) fn settle(
     score: i64,
     unlock_relic_count: i64,
     now: i64,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let table = history();
     let score = score.clamp(0, i64::from(i32::MAX));
     let bonus_relics = if full_unlock(now) {
@@ -157,7 +147,7 @@ pub(super) fn settle(
             unlock_relic_milestone_token,
         ),
     ] {
-        let balance = state.get_i64(path).unwrap_or_default();
+        let balance = state.get_i64_or_zero(path);
         let new_balance = balance.saturating_add(earned).saturating_add(bonus);
         state.set_i64(path, new_balance.clamp(0, i64::from(i32::MAX)))?;
     }
@@ -170,18 +160,18 @@ pub(super) fn settle(
     }))
 }
 
-pub(super) fn upgrade(state: &mut PlayerState, buff_id: &str) -> Result<Value, RuleError> {
+pub(super) fn upgrade(state: &mut PlayerState, buff_id: &str) -> RuleResult<Value> {
     let costs = history()
         .out_buff_costs
         .get(buff_id).or_bad_request("灰蕈迷境强化项目不存在")?;
     let level_path = [STABLE[0], STABLE[1], "outBuff", buff_id];
-    let level = state.get_i64(&level_path).unwrap_or_default();
+    let level = state.get_i64_or_zero(&level_path);
     let next_level = usize::try_from(level.saturating_add(1))
         .ok()
         .filter(|level| *level > 0)
         .filter(|level| *level < costs.len()).or_bad_request("灰蕈迷境强化已达最高等级或等级无效")?;
     let cost = costs[next_level];
-    let balance = state.get_i64(BUFF_TOKEN).unwrap_or_default();
+    let balance = state.get_i64_or_zero(BUFF_TOKEN);
     RuleError::reject_if(balance < cost, "灰蕈迷境蘑菇不足")?;
 
     state.set_i64(&level_path, next_level as i64)?;
@@ -195,9 +185,9 @@ pub(super) fn claim(
     package: &Package,
     now: i64,
     mid: Option<&str>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let table = history();
-    let token = state.get_i64(MILESTONE_TOKEN).unwrap_or_default();
+    let token = state.get_i64_or_zero(MILESTONE_TOKEN);
     if let Some(mid) = mid {
         let milestone = table
             .milestone

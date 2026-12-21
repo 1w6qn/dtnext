@@ -9,6 +9,7 @@ pub mod favor;
 pub mod item;
 pub mod medal;
 pub mod mission;
+pub mod prelude;
 pub mod random;
 pub mod report;
 pub mod reset;
@@ -21,6 +22,8 @@ pub mod tables;
 /// 启动时装配的单个配置分区，键已去掉分区前缀。
 pub type ConfigBlobs = std::collections::BTreeMap<String, Vec<u8>>;
 
+pub type RuleResult<T = ()> = Result<T, RuleError>;
+
 #[derive(Debug, Clone)]
 pub enum RuleError {
     BadRequest(String),
@@ -28,11 +31,12 @@ pub enum RuleError {
 }
 
 impl RuleError {
-    pub fn reject_if(condition: bool, message: &str) -> Result<(), Self> {
-        if condition {
-            return Err(Self::bad_request(message));
-        }
-        Ok(())
+    pub fn reject_if(condition: bool, message: &str) -> RuleResult {
+        (!condition).then_some(()).or_bad_request(message)
+    }
+
+    pub fn internal_if(condition: bool, message: &str) -> RuleResult {
+        (!condition).then_some(()).or_internal(message)
     }
 
     pub fn bad_request(msg: impl Into<String>) -> Self {
@@ -73,16 +77,16 @@ impl std::fmt::Display for RuleError {
 impl std::error::Error for RuleError {}
 
 pub trait RuleOptionExt<T> {
-    fn or_bad_request(self, message: &str) -> Result<T, RuleError>;
-    fn or_internal(self, message: &str) -> Result<T, RuleError>;
+    fn or_bad_request(self, message: &str) -> RuleResult<T>;
+    fn or_internal(self, message: &str) -> RuleResult<T>;
 }
 
 impl<T> RuleOptionExt<T> for Option<T> {
-    fn or_bad_request(self, message: &str) -> Result<T, RuleError> {
+    fn or_bad_request(self, message: &str) -> RuleResult<T> {
         self.ok_or_else(|| RuleError::bad_request(message))
     }
 
-    fn or_internal(self, message: &str) -> Result<T, RuleError> {
+    fn or_internal(self, message: &str) -> RuleResult<T> {
         self.ok_or_else(|| RuleError::internal(message))
     }
 }

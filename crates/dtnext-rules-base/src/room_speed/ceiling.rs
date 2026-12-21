@@ -453,9 +453,7 @@ pub fn manufacture_speed_ceiling(
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         let skills =
             |room| active_buffs_with_slot_selection(package, &id, level, phase, room, false, true);
         if locked.contains(&inst) {

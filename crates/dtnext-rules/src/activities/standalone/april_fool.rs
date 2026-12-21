@@ -6,21 +6,18 @@ mod battles;
 use dtnext_rules_core::activity::april_fool::{archive_open_since_2021, family_open, featured, FAMILIES};
 use dtnext_rules_core::activity::window::ActivityPeriod;
 use dtnext_rules_core::character::{SKINS_CONTAINER, SKIN_TABLE};
-use dtnext_rules_core::reward::{ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::ITEM_TYPE_ENUM;
 use dtnext_rules_core::tables::{
     ACTIVITY_CLASS, ACTIVITY_TABLE, BUILDING_ROOT_CLASS, BUILDING_TABLE,
     ITEMS_CONTAINER, ITEM_TABLE,
 };
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
-use crate::{RuleError, RuleOptionExt};
 
 const RAP_STAGE: &str = "act17d7_01";
 
-pub(crate) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
+pub(crate) fn fun_data(package: &Package) -> RuleResult<Record<'_>> {
     package
         .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
         .and_then(|root| root.table("ActFunData")).or_internal("内容包缺少愚人节活动定义")
@@ -34,7 +31,7 @@ pub(crate) fn dict<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Rec
     entry(record, field, key)?.table("Value")
 }
 
-pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, RuleError> {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> RuleResult<&'a str> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -42,7 +39,7 @@ pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, RuleError
         .ok_or_else(|| RuleError::bad_request(format!("{key} 必须是非空字符串")))
 }
 
-pub(crate) fn integer(value: &Value, key: &str) -> Result<i64, RuleError> {
+pub(crate) fn integer(value: &Value, key: &str) -> RuleResult<i64> {
     value
         .get(key)
         .and_then(Value::as_i64)
@@ -61,7 +58,7 @@ fn stage_field(family: &str) -> &str {
     }
 }
 
-fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> RuleResult {
     let value = match family {
         "act3fun" | "act7fun" => json!({"stages":{}}),
         "act4fun" => return act4::initialize(state, package),
@@ -78,10 +75,7 @@ fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Resul
     let stages = fun_data(package)?.list("Stages").or_internal("内容包缺少愚人节关卡")?;
     let prefix = format!("{family}_");
     let field = stage_field(family);
-    for index in 0..stages.len() {
-        let Some(item) = stages.table(index) else {
-            continue;
-        };
+    for item in stages.records() {
         let Some(id) = item.str("Key").filter(|id| id.starts_with(&prefix)) else {
             continue;
         };
@@ -124,7 +118,7 @@ fn unlocked(
     family: &str,
     stage_id: &str,
     stage: Record<'_>,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     match family {
         "act5fun" => return battles::bet_unlocked(state, package, stage_id),
         "act6fun" => {
@@ -153,7 +147,7 @@ fn unlocked(
     }))
 }
 
-fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> Result<bool, RuleError> {
+fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> RuleResult<bool> {
     let data = fun_data(package)?.table("Act7FunData").or_internal("缺少 Act7FunData")?;
     let stages = data.list("StageAdditionMap").or_internal("黑色博士坠落缺少关卡表")?;
     if dict(data, "StageAdditionMap", id).is_none() {
@@ -181,7 +175,7 @@ pub(crate) fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64
     })
 }
 
-pub(crate) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(crate) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     for family in FAMILIES {
         if featured(package, family, now) {
             state.set_value(&["activity", "APRIL_FOOL", family, "isOpen"], Value::Bool(true))?;
@@ -203,7 +197,7 @@ pub fn execute(
     action: &str,
     args: &Value,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     RuleError::reject_if(!FAMILIES.contains(&family) || !args.is_object(), "无效的愚人节请求")?;
     let package = package.or_internal("内容包未加载")?;
     let reward = matches!(action, "recvReward" | "recvMission");
@@ -228,7 +222,7 @@ fn start(
     family: &str,
     args: &Value,
     battle_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = text(args, "stageId")?;
     let stage = dict(fun_data(package)?, "Stages", id)
         .filter(|_| id.starts_with(&format!("{family}_"))).or_bad_request("关卡不属于此愚人节活动")?;
@@ -240,9 +234,7 @@ fn start(
             "battleId":battle_id,"family":family,"stageId":id,"loginTime":login
         }),
     )?;
-    let seq = state
-        .get_i64(&["dnExt", "aprilFool", "sequence"])
-        .unwrap_or(0);
+    let seq = state.get_i64_or_zero(&["dnExt", "aprilFool", "sequence"]);
     state.set_i64(
         &["dnExt", "aprilFool", "sequence"],
         seq.checked_add(1).or_internal("愚人节战斗序号耗尽")?,
@@ -266,13 +258,13 @@ fn finish(
     now: i64,
     family: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let data = text(args, "data")?;
     let battle_data = args
         .get("battleData").filter(|value| value.is_object()).or_bad_request("battleData 必须是对象")?;
     let pending = state
         .get(&["dnExt", "aprilFool", "pending"])
-        .filter(|v| v.get("family").and_then(Value::as_str) == Some(family))
+        .filter(|v| v.field_str("family") == Some(family))
         .or_bad_request("没有对应活动的待结算战斗")?;
     let battle_id = text(&pending, "battleId")?;
     let stage_id = text(&pending, "stageId")?;
@@ -280,9 +272,7 @@ fn finish(
     let mut report = dtnext_rules_core::report::decrypt_battle_data(data, login)
         .map_err(|_| RuleError::bad_request("无法解密愚人节战报"))?;
     if text(&report, "battleId")? != battle_id
-        || report
-            .get("stageId")
-            .and_then(Value::as_str)
+        || report.field_str("stageId")
             .is_some_and(|id| id != stage_id)
     {
         return Err(RuleError::bad_request("战报与开战凭证不符"));
@@ -294,7 +284,7 @@ fn finish(
         report["battleData"] = json!({});
     }
     if report["battleData"]["completeTime"].is_null() {
-        if let Some(elapsed) = battle_data.get("completeTime").and_then(Value::as_i64) {
+        if let Some(elapsed) = battle_data.field_i64("completeTime") {
             report["battleData"]["completeTime"] = json!(elapsed);
         }
     }
@@ -347,7 +337,7 @@ pub(crate) fn grant(
     package: &Package,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     for reward in rewards {
         // 家具和头像不属于 ItemTable.Items，不能用普通物品索引把合法首通奖励拒掉。
         let known = match reward.item_type.as_str() {
@@ -368,9 +358,7 @@ pub(crate) fn grant(
                     == Some(reward.item_type.as_str())
             }
         };
-        if reward.count <= 0 || !known {
-            return Err(RuleError::internal("愚人节奖励定义无效"));
-        }
+        RuleError::internal_if(reward.count <= 0 || !known, "愚人节奖励定义无效")?;
     }
     let normal: Vec<_> = rewards
         .iter()

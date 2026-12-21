@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::sarkaz_mechanics::{self, THEME};
 use super::super::*;
 
@@ -20,7 +20,7 @@ pub fn seed_template_sarkaz_node_upgrades(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     const OUTER: &[&str] = &["rlv2", "outer", THEME, "collect"];
     const UPGRADES: &[&str] = &["rlv2", "outer", THEME, "collect", "nodeUpgrade"];
     if !common::topic_open(state, pkg, THEME, now)
@@ -31,9 +31,7 @@ pub fn seed_template_sarkaz_node_upgrades(
     }
     let Some(rows) = types(pkg) else { return Ok(()) };
     let mut seeded = state.get(UPGRADES).unwrap_or_else(|| json!({}));
-    if !seeded.is_object() {
-        return Err(RuleError::internal("Invalid Sarkaz impression collection"));
-    }
+    RuleError::internal_if(!seeded.is_object(), "Invalid Sarkaz impression collection")?;
     for (ty, _) in TYPES {
         let invalid = || RuleError::internal(format!("Invalid Sarkaz permanent node upgrades: {ty}"));
         let row = sarkaz_mechanics::dict_entry(rows, ty).ok_or_else(invalid)?;
@@ -59,10 +57,7 @@ pub fn seed_template_sarkaz_node_upgrades(
 }
 
 fn permanent(upgrades: &Value, ty: &str) -> Vec<Value> {
-    upgrades[ty]["unlockList"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    upgrades[ty]["unlockList"].array_items()
         .filter(|id| id.as_str().is_some_and(|id| id.starts_with("node_update_")))
         .cloned()
         .collect()
@@ -83,7 +78,7 @@ pub(in crate::rlv2) fn initialise(
     pkg: &Package,
     current: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(rows) = types(pkg) else {
         return Ok(());
     };
@@ -135,7 +130,7 @@ fn next_node_has_type(current: &Value, ty: &str) -> bool {
         return false;
     };
     let cursor = &current["player"]["cursor"];
-    let zone = cursor["zone"].as_i64().unwrap_or(0).to_string();
+    let zone = cursor["zone"].i64_or_zero().to_string();
     let Some(nodes) = current["map"]["zones"][&zone]["nodes"].as_object() else {
         return false;
     };
@@ -165,7 +160,7 @@ pub fn upgrade_node(
     pkg: &Package,
     now: i64,
     ty: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = sarkaz_mechanics::current(state)?;
     if current["game"]["mode"].as_str() != Some("NORMAL")
         || current["player"]["state"].as_str() != Some("WAIT_MOVE")
@@ -211,7 +206,7 @@ pub fn upgrade_node(
     sarkaz_mechanics::consume_item(
         &mut current,
         option.str("CostItemId").unwrap_or(sarkaz_mechanics::IDEA),
-        option.i64("CostItemCount").unwrap_or(0),
+        option.i64_or_zero("CostItemCount"),
     )?;
     active.push(json!(id));
     if is_permanent {
@@ -252,7 +247,7 @@ pub(in crate::rlv2) fn on_enter(
     current: &mut Value,
     node_type: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some((ty, _)) = TYPES.into_iter().find(|(_, node)| *node == node_type) else {
         return Ok(());
     };
@@ -358,7 +353,7 @@ mod template_upgrade_tests {
 
     #[test]
     #[ignore = "requires DTNEXT_REGRESSION_PACKAGE with CN 2.8.01 e79 resources"]
-    fn permanent_impressions_use_native_outer_and_run_projection() -> Result<(), RuleError> {
+    fn permanent_impressions_use_native_outer_and_run_projection() -> RuleResult {
         let package = Package::open(std::env::var_os("DTNEXT_REGRESSION_PACKAGE").expect("e79 package"))?;
         let now = 1_797_650_000;
         let mut ordinary = PlayerState::default_minimal();

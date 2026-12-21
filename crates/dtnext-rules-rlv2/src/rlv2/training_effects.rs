@@ -1,5 +1,6 @@
 //! 特勤精通在开局冻结；战斗型由客户端原生 master 解析，系统型由服务端兑现。
 
+use dtnext_rules_core::prelude::*;
 use super::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 
@@ -16,11 +17,7 @@ fn operator(theme: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn snapshot(
-    state: &mut PlayerState,
-    pkg: &Package,
-    theme: &str,
-) -> Result<(), RuleError> {
+pub(super) fn snapshot(state: &mut PlayerState, pkg: &Package, theme: &str) -> RuleResult {
     let Some(id) = operator(theme) else {
         return Ok(());
     };
@@ -103,7 +100,7 @@ pub(super) fn hope_cost(
     } else {
         "master_mcnist_1"
     };
-    let level = frozen(state, theme)["levels"][master].as_i64().unwrap_or(0);
+    let level = frozen(state, theme)["levels"][master].i64_or_zero();
     if !(1..=3).contains(&level) {
         return base;
     }
@@ -152,7 +149,7 @@ pub(super) fn after_recruit(
     result: &Value,
     now: i64,
     pushes: &mut Vec<Value>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(theme) = current["game"]["theme"].as_str().map(str::to_owned) else {
         return Ok(());
     };
@@ -168,7 +165,7 @@ pub(super) fn after_recruit(
     } else {
         "master_mcnist_4"
     };
-    let level = levels["levels"][master].as_i64().unwrap_or(0);
+    let level = levels["levels"][master].i64_or_zero();
     if !(1..=3).contains(&level) {
         return Ok(());
     }
@@ -196,7 +193,7 @@ pub(super) fn after_recruit(
         } else if theme == "rogue_6" && effect.key == want {
             if effect
                 .num("upgrade_phase")
-                .is_some_and(|phase| result["upgradePhase"].as_i64().unwrap_or(0) < phase as i64)
+                .is_some_and(|phase| result["upgradePhase"].i64_or_zero() < phase as i64)
             {
                 continue;
             }
@@ -251,7 +248,7 @@ fn recruit_free(
     troop: &mut Value,
     id: &str,
     temporary_aid: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(chars) = troop["chars"].as_object_mut() else {
         return Ok(());
     };
@@ -312,7 +309,7 @@ pub(super) fn apply_band(
     theme: &str,
     band: &str,
     troop: &mut Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     for buff in relic_buffs(pkg, theme, band).unwrap_or_default() {
         if buff.key != "immediate_recruit" {
             continue;
@@ -327,11 +324,7 @@ pub(super) fn apply_band(
     Ok(())
 }
 
-pub(super) fn first_floor(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &mut Value,
-) -> Result<(), RuleError> {
+pub(super) fn first_floor(state: &mut PlayerState, pkg: &Package, current: &mut Value) -> RuleResult {
     if frozen(state, "rogue_6")["levels"][EMERGENCY_MASTERY].as_i64() == Some(1) {
         recruit_free(state, pkg, "rogue_6", &mut current["troop"], MCNIST, true)?;
     }
@@ -344,9 +337,7 @@ pub(super) fn choice_available(state: &mut PlayerState, id: &str) -> bool {
         "choice_ro5_double5_7" | "choice_ro5_double5b_3" => 2,
         _ => return true,
     };
-    frozen(state, "rogue_5")["levels"]["master_radian_1"]
-        .as_i64()
-        .unwrap_or(0)
+    frozen(state, "rogue_5")["levels"]["master_radian_1"].i64_or_zero()
         >= min
 }
 
@@ -391,9 +382,7 @@ pub(super) fn battle_runes(
     if theme != "rogue_5" || !super::mercenary::in_troop(&current, RADIAN, false) {
         return runes;
     }
-    let level = frozen(state, theme)["levels"]["master_radian_5"]
-        .as_i64()
-        .unwrap_or(0);
+    let level = frozen(state, theme)["levels"]["master_radian_5"].i64_or_zero();
     if !(1..=3).contains(&level) {
         return runes;
     }
@@ -442,8 +431,6 @@ pub(super) fn sky_bonus(state: &mut PlayerState, current: &Value) -> (i64, bool)
     {
         return (0, false);
     }
-    let level = frozen(state, "rogue_5")["levels"]["master_radian_4"]
-        .as_i64()
-        .unwrap_or(0);
+    let level = frozen(state, "rogue_5")["levels"]["master_radian_4"].i64_or_zero();
     (i64::from(level >= 2), level >= 3)
 }

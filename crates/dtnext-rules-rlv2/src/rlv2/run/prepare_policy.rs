@@ -1,10 +1,6 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use serde::Deserialize;
-
-use crate::RuleError;
-
 use super::super::{opening::find_init_row, RLV2_DETAILS, RLV2_TABLE};
 
 const NAME: &str = "rlv2-prepare-abandon";
@@ -83,7 +79,7 @@ fn load(package: &Package) -> NormalPreparationPolicy {
     NormalPreparationPolicy { audited, allow }
 }
 
-pub(super) fn can_cancel_normal(package: &Package, theme: &str) -> Result<bool, RuleError> {
+pub(super) fn can_cancel_normal(package: &Package, theme: &str) -> RuleResult<bool> {
     let policy = package.cached_projection(|| load(package));
     if !policy.audited.contains(theme) {
         return Ok(false);

@@ -1,8 +1,5 @@
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{season, AutoChessData};
-use crate::{RuleError, RuleOptionExt};
 
 pub fn execute(
     state: &mut PlayerState,
@@ -13,7 +10,7 @@ pub fn execute(
     args: &Value,
     room: Option<&str>,
     in_room: bool,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let active = data.active_version(now).is_some_and(|(id, _)| id == activity);
     let phase_now = args["phaseNow"].as_i64().unwrap_or(now);
     let path = ["invite", "ACTIVITY", activity];
@@ -25,9 +22,9 @@ pub fn execute(
         .unwrap_or(120);
     inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > phase_now));
     let mut result = 0;
-    let unavailable = |state: &mut PlayerState| -> Result<bool, RuleError> {
+    let unavailable = |state: &mut PlayerState| -> RuleResult<bool> {
         Ok(in_room || season::check_entry(state, activity).is_err()
-            || state.get_i64(&season::state_path(activity, &["match", "bannedUntilTs"])).unwrap_or(0) > phase_now
+            || state.get_i64_or_zero(&season::state_path(activity, &["match", "bannedUntilTs"])) > phase_now
             || super::simulation::solo_blocks_invite(state, data, activity, now)?)
     };
     match action {
@@ -41,13 +38,13 @@ pub fn execute(
                 return Ok(2);
             }
             let from = sender(args)?;
-            let cooldown = data.shared["constData"]["invitationSendCd"].as_i64().unwrap_or(0);
+            let cooldown = data.shared["constData"]["invitationSendCd"].i64_or_zero();
             let cooldown_path = ["dnExt", "autochess", "inviteSendAt", activity, from];
             if state.get_i64(&cooldown_path).is_some_and(|ts| ts.saturating_add(cooldown) > phase_now) {
                 return Ok(1);
             }
             let counter = ["dnExt", "autochess", "inviteIndex", activity];
-            let index = state.get_i64(&counter).unwrap_or(0).checked_add(1)
+            let index = state.get_i64_or_zero(&counter).checked_add(1)
                 .filter(|&index| index <= i64::from(i32::MAX)).or_internal("卫戍协议邀请序号超限")?;
             inbox.retain(|row| row["uid"] != from);
             if inbox.len() >= 50 {
@@ -78,7 +75,7 @@ pub fn execute(
     Ok(result)
 }
 
-fn accept(args: &Value) -> Result<bool, RuleError> {
+fn accept(args: &Value) -> RuleResult<bool> {
     match args["operate"].as_i64() {
         Some(0) => Ok(false),
         Some(1) => Ok(true),
@@ -86,6 +83,6 @@ fn accept(args: &Value) -> Result<bool, RuleError> {
     }
 }
 
-fn sender(args: &Value) -> Result<&str, RuleError> {
+fn sender(args: &Value) -> RuleResult<&str> {
     args["fromUid"].as_str().filter(|sender| !sender.is_empty()).or_bad_request("缺少卫戍协议邀请者")
 }

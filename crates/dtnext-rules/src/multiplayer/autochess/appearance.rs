@@ -1,9 +1,5 @@
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::data::AutoChessData;
-use crate::{RuleError, RuleOptionExt};
 
 pub fn execute(
     state: &mut PlayerState,
@@ -12,26 +8,18 @@ pub fn execute(
     now: i64,
     action: &str,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     if !matches!(action, "chooseSkin" | "chooseSkinVoice") {
         return Err(RuleError::bad_request(
             "unknown AutoChess appearance action",
         ));
     }
-    let skin_id = args
-        .get("skinId")
-        .and_then(Value::as_str).filter(|id| !id.is_empty()).or_bad_request("invalid skinId")?;
+    let skin_id = args.field_str("skinId").filter(|id| !id.is_empty()).or_bad_request("invalid skinId")?;
     let skins = data
-        .shared
-        .get("skinDataDict").and_then(Value::as_object).or_internal("missing AutoChess skin catalogue")?;
+        .shared.field_object("skinDataDict").or_internal("missing AutoChess skin catalogue")?;
     let skin = skins.get(skin_id).filter(|skin| skin.is_object()).or_bad_request("unknown AutoChess skin")?;
-    let starts = skin
-        .get("skinStartTime").and_then(Value::as_i64).or_internal("missing AutoChess skin start time")?;
-    if now < starts {
-        return Err(RuleError::bad_request(
-            "AutoChess skin is not available yet",
-        ));
-    }
+    let starts = skin.field_i64("skinStartTime").or_internal("missing AutoChess skin start time")?;
+    RuleError::reject_if(now < starts, "AutoChess skin is not available yet")?;
     let default_skin = data
         .shared
         .pointer("/skinConsts/defaultAutoChessSkinId")
@@ -41,8 +29,7 @@ pub fn execute(
         None if skin_id == default_skin => json!({"unlockTs": 0, "voiceLan": 0}),
         _ => return Err(RuleError::bad_request("AutoChess skin is not owned")),
     };
-    let unlock_ts = owned
-        .get("unlockTs").and_then(Value::as_i64).or_internal("invalid AutoChess skin ownership")?;
+    let unlock_ts = owned.field_i64("unlockTs").or_internal("invalid AutoChess skin ownership")?;
     RuleError::reject_if(unlock_ts < 0 || unlock_ts > now, "AutoChess skin is not unlocked")?;
     if action == "chooseSkin" {
         state.set_value(&["autochessPerm", "skinSelect"], json!(skin_id))?;

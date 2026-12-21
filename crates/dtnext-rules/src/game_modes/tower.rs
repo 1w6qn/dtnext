@@ -8,21 +8,17 @@ pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_gam
 use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
 
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::calendar::{civil_from_days, days_from_civil};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::{merge_item, GrantedItem, RewardBundle, RewardDecodeError};
+use dtnext_rules_core::reward::{merge_item, RewardDecodeError};
 use dtnext_rules_core::tables::{TOWER_TABLE, UNIEQUIP_TABLE};
 use dtnext_rules_core::item::{grant, Resource};
-use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
 use dtnext_rules_core::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::{RuleError, RuleOptionExt};
 
 const TOWER_CLASS: &str = "clz_Torappu_ClimbTowerTable";
 const TOWERS: &str = "Towers";
@@ -271,7 +267,7 @@ fn char_power_ids(package: Option<&Package>, char_id: &str) -> Vec<String> {
 
 fn is_training_tower(package: Option<&Package>, tower_id: &str) -> bool {
     // TRAINING 是 FlatBuffer 枚举的默认值，零值字段可以省略。
-    tower_record(package, tower_id).is_some_and(|record| record.i64("TowerType").unwrap_or(0) == 0)
+    tower_record(package, tower_id).is_some_and(|record| record.i64_or_zero("TowerType") == 0)
 }
 
 #[derive(Debug, Clone)]
@@ -311,8 +307,8 @@ fn season_infos(package: &Package) -> TowerSeasons {
             .collect();
         out.push(Arc::new(SeasonInfo {
             id: key,
-            start: record.i64("StartTs").unwrap_or(0),
-            end: record.i64("EndTs").unwrap_or(0),
+            start: record.i64_or_zero("StartTs"),
+            end: record.i64_or_zero("EndTs"),
             towers: str_list(&record, "Towers"),
             replicated_towers: str_list(&record, "ReplicatedTowers"),
             cards: str_list(&record, "SeasonCards"),
@@ -405,10 +401,7 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         let Some(value) = entry.table("Value") else {
             continue;
         };
@@ -420,12 +413,12 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
         if item_id.is_empty() {
             continue;
         }
-        let min = value.i64("MinCount").unwrap_or(0).max(0);
+        let min = value.i64_or_zero("MinCount").max(0);
         // 现行表给定固定掉落。未提供正下界时沿用展示上界。
         let count = if min > 0 {
             min
         } else {
-            value.i64("MaxCount").unwrap_or(0).max(0)
+            value.i64_or_zero("MaxCount").max(0)
         };
         out.push(LevelDrop { item_id, count });
     }
@@ -510,7 +503,7 @@ fn accumulate_level_drops(
     root: &Value,
     package: Option<&Package>,
     level_id: &str,
-) -> Result<Vec<TallyDrop>, RuleError> {
+) -> RuleResult<Vec<TallyDrop>> {
     let detail = detail_const(package);
     let mut tally = PeriodTally::new(&detail, root, current_tally(state, root));
     let out = level_drops(package, level_id)
@@ -530,7 +523,7 @@ fn settle_tally(
     package: Option<&Package>,
     root: &mut Value,
     now: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let detail = detail_const(package);
     let (low, high) = current_tally(state, root);
     if let Some(current) = root["current"].as_object_mut() {
@@ -700,7 +693,7 @@ fn read_tower(state: &mut PlayerState) -> Value {
     ensure_tower_value(root)
 }
 
-fn store_tower(state: &mut PlayerState, root: Value) -> Result<bool, RuleError> {
+fn store_tower(state: &mut PlayerState, root: Value) -> RuleResult<bool> {
     let mut root = root;
     let legacy_reward = root["current"].get("reward").cloned();
     if let Some(reward) = legacy_reward {
@@ -733,7 +726,7 @@ fn current_state(root: &Value) -> &str {
         .unwrap_or(STATE_NONE)
 }
 
-fn require_state(root: &Value, expected: &str) -> Result<(), RuleError> {
+fn require_state(root: &Value, expected: &str) -> RuleResult {
     let state = current_state(root);
     if state == expected {
         return Ok(());
@@ -784,12 +777,9 @@ fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailCon
         return cleared;
     }
     let chars = state.get(&["troop", "chars"]).unwrap_or_default();
-    let unlocked = chars
-        .as_object()
-        .into_iter()
-        .flat_map(Map::values)
+    let unlocked = chars.object_values()
         .filter(|char| {
-            let templates = char["tmpl"].as_object().into_iter().flat_map(Map::values);
+            let templates = char["tmpl"].object_values();
             std::iter::once(*char).chain(templates).any(|form| {
                 form["equip"].as_object().is_some_and(|equip| {
                     equip.iter().any(|(id, item)| {
@@ -807,15 +797,11 @@ fn tower_unlocked(state: &mut PlayerState, package: &Package, detail: &DetailCon
 }
 
 fn training_completed(root: &Value, tower: &str) -> bool {
-    root["outer"]["training"][tower].as_i64().unwrap_or(0) > 0
+    root["outer"]["training"][tower].i64_or_zero() > 0
         || root["outer"]["training"][tower].as_bool() == Some(true)
 }
 
-pub(crate) fn seed_maxed_unlocks(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn seed_maxed_unlocks(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let pkg = Some(package);
     let Some(mut ids) = package.keys(TOWER_TABLE, TOWERS) else {
         return Ok(());
@@ -859,7 +845,7 @@ pub fn create_game(
     tower: &str,
     is_hard: bool,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let mut root = read_tower(state);
     let Some(pkg) = package else {
         return Ok(false);
@@ -873,9 +859,7 @@ pub fn create_game(
     }
     let training = is_training_tower(package, tower);
     if training {
-        if area
-            .str("PreTowerId")
-            .filter(|id| !id.is_empty())
+        if area.nonempty_str("PreTowerId")
             .is_some_and(|id| !training_completed(&root, id))
         {
             return Ok(false);
@@ -926,7 +910,7 @@ pub fn init_god_card(
     package: Option<&Package>,
     god_card_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut root = read_tower(state);
     let season = ensure_period(state, package, &mut root, now)?;
     require_state(&root, "INIT_GOD_CARD")?;
@@ -955,17 +939,13 @@ pub fn init_game(
     strategy: &str,
     tactical: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
     require_state(&root, "INIT_BUFF")?;
     RuleError::reject_if(!matches!(strategy, "NONE" | "OPTIMIZE"), "未知干员调配策略")?;
     let pkg = package.or_internal("缺少保全派驻内容包")?;
-    let Some(map) = tactical.as_object() else {
-        return Err(RuleError::bad_request(
-            "tactical 必须是职业到战术 buff 的对象",
-        ));
-    };
+    let map = tactical.as_object().or_bad_request("tactical 必须是职业到战术 buff 的对象")?;
     let can_use_b = at_i64(&root["outer"], "hasTowerPass") > 0;
     let mut normalized = empty_tactical();
     for id in pkg.keys(TOWER_TABLE, TACTICAL_BUFFS).into_iter().flatten() {
@@ -1012,7 +992,7 @@ pub fn battle_start(
     stage_id: &str,
     battle_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
     require_state(&root, "STANDBY")?;
@@ -1054,7 +1034,7 @@ fn layer_passed(layer: &Value) -> bool {
     at_bool(layer, "pass") || at_i64(layer, "pass") == 1
 }
 
-fn mark_failed_attempt(state: &mut PlayerState) -> Result<(), RuleError> {
+fn mark_failed_attempt(state: &mut PlayerState) -> RuleResult {
     let failures = crate::ext::ext_get_i64(state, &["tower", RUN_FAILURES]).unwrap_or(0);
     ext_set(
         state,
@@ -1071,7 +1051,7 @@ pub fn battle_finish(
     data: &str,
     seed: u64,
     now: i64,
-) -> Result<BattleFinishOutcome, RuleError> {
+) -> RuleResult<BattleFinishOutcome> {
     let pending = ext_get(state, &["tower", PENDING_BATTLE])
         .filter(|pending| !at_str(pending, "battleId").is_empty()).or_bad_request("缺少保全派驻战斗凭证")?;
     let login_time = pending["loginTime"].as_i64().unwrap_or(login_time);
@@ -1187,7 +1167,7 @@ pub fn choose_sub_god_card(
     package: Option<&Package>,
     sub_god_card_id: &str,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut root = read_tower(state);
     ensure_period(state, package, &mut root, now)?;
     require_state(&root, "SUB_GOD_CARD_RECRUIT")?;

@@ -95,124 +95,52 @@ pub(crate) async fn survey_start_survey(
     )
 }
 
-pub(crate) async fn april_fool_act3_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act3FunBattleStartRequst,
-) -> PlayerResponse {
-    april_fool(ctx, "act3fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+macro_rules! april_fool_battles {
+    ($($family:literal => $start:ident($begin:ident), $finish:ident($end:ident);)+) => {
+        crate::bindings::player_commands! {
+            $(
+                $start(req: request::$begin) => april_fool(
+                    $family, "battleStart", serde_json::json!({"stageId": req.stage_id}),
+                );
+                $finish(req: request::$end) => april_fool(
+                    $family, "battleFinish",
+                    serde_json::json!({"data": req.data, "battleData": req.battle_data}),
+                );
+            )+
+        }
+    };
 }
 
-pub(crate) async fn april_fool_act3_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act3FunBattleFinishRequest,
-) -> PlayerResponse {
-    finish_april_fool_battle(ctx, "act3fun", req.data, req.battle_data).await
+april_fool_battles! {
+    "act3fun" => april_fool_act3_battle_start(Act3FunBattleStartRequst),
+        april_fool_act3_battle_finish(Act3FunBattleFinishRequest);
+    "act4fun" => april_fool_act4_battle_start(Act4FunBattleStartRequst),
+        april_fool_act4_battle_finish(Act4FunBattleFinishRequest);
+    "act5fun" => april_fool_act5_battle_start(Act5FunBattleStartRequst),
+        april_fool_act5_battle_finish(Act5FunBattleFinishRequest);
+    "act6fun" => april_fool_act6_battle_start(Act6FunBattleStartRequest),
+        april_fool_act6_battle_finish(Act6FunBattleFinishRequest);
+    "act7fun" => april_fool_act7_battle_start(Act7FunBattleStartRequst),
+        april_fool_act7_battle_finish(Act7FunBattleFinishRequest);
 }
 
-pub(crate) async fn april_fool_act4_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act4FunBattleStartRequst,
-) -> PlayerResponse {
-    april_fool(ctx, "act4fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+crate::bindings::player_commands! {
+    april_fool_act6_recv_reward(req: request::Act6FunReceiveRewardsRequest) =>
+        april_fool("act6fun", "recvReward", serde_json::json!({"rewardId": req.reward_id}));
+    april_fool_act4_live_settle(req: request::Act4FunLiveSettleRequest) =>
+        april_fool("act4fun", "liveSettle", serde_json::json!({"liveId": req.live_id, "process": req.process}));
+    april_fool_act4_recv_mission(_: request::Act4FunReceiveMissionRequest) =>
+        april_fool("act4fun", "recvMission", serde_json::json!({}));
 }
 
-pub(crate) async fn april_fool_act4_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act4FunBattleFinishRequest,
-) -> PlayerResponse {
-    finish_april_fool_battle(ctx, "act4fun", req.data, req.battle_data).await
-}
-
-pub(crate) async fn april_fool_act5_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act5FunBattleStartRequst,
-) -> PlayerResponse {
-    april_fool(ctx, "act5fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
-}
-
-pub(crate) async fn april_fool_act5_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act5FunBattleFinishRequest,
-) -> PlayerResponse {
-    finish_april_fool_battle(ctx, "act5fun", req.data, req.battle_data).await
-}
-
-pub(crate) async fn april_fool_act6_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act6FunBattleStartRequest,
-) -> PlayerResponse {
-    april_fool(ctx, "act6fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
-}
-
-pub(crate) async fn april_fool_act6_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act6FunBattleFinishRequest,
-) -> PlayerResponse {
-    finish_april_fool_battle(ctx, "act6fun", req.data, req.battle_data).await
-}
-
-pub(crate) async fn april_fool_act7_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act7FunBattleStartRequst,
-) -> PlayerResponse {
-    april_fool(ctx, "act7fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
-}
-
-pub(crate) async fn april_fool_act7_battle_finish(
-    ctx: PostContext<'_>,
-    req: request::Act7FunBattleFinishRequest,
-) -> PlayerResponse {
-    finish_april_fool_battle(ctx, "act7fun", req.data, req.battle_data).await
-}
-
-pub(crate) async fn april_fool_act6_recv_reward(
-    ctx: PostContext<'_>,
-    req: request::Act6FunReceiveRewardsRequest,
-) -> PlayerResponse {
-    april_fool(ctx, "act6fun", "recvReward", serde_json::json!({"rewardId": req.reward_id})).await
-}
-
-pub(crate) async fn april_fool_act4_live_settle(
-    ctx: PostContext<'_>,
-    req: request::Act4FunLiveSettleRequest,
-) -> PlayerResponse {
-    april_fool(
-        ctx,
-        "act4fun",
-        "liveSettle",
-        serde_json::json!({"liveId": req.live_id, "process": req.process}),
-    )
-    .await
-}
-
-pub(crate) async fn april_fool_act4_recv_mission(
-    ctx: PostContext<'_>,
-    _: request::Act4FunReceiveMissionRequest,
-) -> PlayerResponse {
-    april_fool(ctx, "act4fun", "recvMission", serde_json::json!({})).await
-}
-
-async fn finish_april_fool_battle(
-    ctx: PostContext<'_>,
-    family: &str,
-    data: String,
-    battle_data: serde_json::Value,
-) -> PlayerResponse {
-    april_fool(ctx, family, "battleFinish", serde_json::json!({"data": data, "battleData": battle_data}))
-        .await
-}
-
-async fn april_fool(
-    ctx: PostContext<'_>,
+fn april_fool(
     family: &str,
     action: &str,
     args: serde_json::Value,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::AprilFoolCommand {
-            family: family.to_owned(),
-            action: action.to_owned(),
-            args,
-        })
-        .await
+) -> player_ops::activity::AprilFoolCommand {
+    player_ops::activity::AprilFoolCommand {
+        family: family.to_owned(),
+        action: action.to_owned(),
+        args,
+    }
 }

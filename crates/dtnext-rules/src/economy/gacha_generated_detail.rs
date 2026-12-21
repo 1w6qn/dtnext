@@ -1,6 +1,4 @@
-use dtnext_data::Package;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use super::{
     avail_chars, char_rarity, dynamic_value, string_list, PoolInfo, SelectionRank, CHARACTER_TABLE,
     CHARS_CONTAINER, FIVE_STAR, GACHA_TABLE, SIX_STAR, SPECIFIED_SIX,
@@ -28,7 +26,7 @@ pub(super) fn matches_specified_six(package: &Package, id: &str, detail: &Value)
     actual == expected
         && string_list(super::per_char_entry(detail, SIX_STAR).and_then(|row| row.get("charIdList")))
             .iter().all(|id| expected.contains(id))
-        && detail["weightUpCharInfoList"].as_array().into_iter().flatten()
+        && detail["weightUpCharInfoList"].array_items()
             .filter(|row| row["rarityRank"] == SIX_STAR)
             .all(|row| row["charId"].as_str().is_some_and(|id| expected.iter().any(|s| s == id)))
 }
@@ -221,7 +219,7 @@ pub(super) fn add_verified_single_group(
     }
     let (Some(up), Some(objects)) = (
         detail.pointer("/upCharInfo/perCharList").and_then(Value::as_array),
-        detail.get("gachaObjList").and_then(Value::as_array),
+        detail.field_array("gachaObjList"),
     ) else {
         return false;
     };

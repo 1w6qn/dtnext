@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_4";
@@ -107,8 +107,8 @@ fn weight_changes(pkg: &Package, current: &Value) -> [i64; 4] {
 }
 
 fn effective_weight(row: &Record<'_>, changes: &[i64; 4]) -> i64 {
-    let kind = row.i64("Type").unwrap_or(0) as usize;
-    (row.i64("Weight").unwrap_or(0) + changes.get(kind).copied().unwrap_or(0)).max(0)
+    let kind = row.i64_or_zero("Type") as usize;
+    (row.i64_or_zero("Weight") + changes.get(kind).copied().unwrap_or(0)).max(0)
 }
 
 pub(in crate::rlv2) fn refresh_fragment_weights(pkg: &Package, current: &mut Value) {
@@ -129,7 +129,7 @@ pub(in crate::rlv2) fn add_fragment(
     current: &mut Value,
     id: &str,
     now: i64,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let row = definition(pkg, id).or_bad_request("未知思绪")?;
     let weight = effective_weight(&row, &weight_changes(pkg, current));
     let slots = current
@@ -149,7 +149,7 @@ pub(in crate::rlv2) fn add_fragment(
     Ok(index)
 }
 
-fn active<'a>(current: &'a Value, index: &str) -> Result<&'a Value, RuleError> {
+fn active<'a>(current: &'a Value, index: &str) -> RuleResult<&'a Value> {
     current
         .pointer(SLOT)
         .and_then(|slots| slots.get(index))
@@ -164,7 +164,7 @@ fn consume<'a>(current: &mut Value, indices: impl IntoIterator<Item = &'a str>) 
     update_weight(current);
 }
 
-pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) -> RuleResult {
     if amount <= 0 {
         return Ok(());
     }
@@ -185,14 +185,14 @@ pub(in crate::rlv2) fn consume_item(current: &mut Value, id: &str, amount: i64) 
     Ok(())
 }
 
-pub(in crate::rlv2) fn current(state: &mut PlayerState) -> Result<Value, RuleError> {
+pub(in crate::rlv2) fn current(state: &mut PlayerState) -> RuleResult<Value> {
     state
         .get(&["rlv2", "current"])
         .filter(|current| current["game"]["theme"].as_str() == Some(THEME))
         .or_bad_request("当前没有萨卡兹的无终奇语对局")
 }
 
-fn check_pack_access(current: &Value) -> Result<(), RuleError> {
+fn check_pack_access(current: &Value) -> RuleResult {
     if current["player"]["state"].as_str() == Some("WAIT_MOVE") {
         Ok(())
     } else {
@@ -205,7 +205,7 @@ pub fn lose_fragment(
     _pkg: &Package,
     _now: i64,
     index: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     check_pack_access(&current)?;
     active(&current, index)?;
@@ -223,10 +223,7 @@ pub(in crate::rlv2) fn buff_amount(pkg: &Package, current: &Value, key: &str, en
 }
 
 pub(in crate::rlv2) fn buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|relics| relics.values())
+    current["inventory"]["relic"].object_values()
         .filter_map(|relic| relic["id"].as_str())
         .filter_map(|id| relic_buffs(pkg, THEME, id))
         .flatten()
@@ -237,7 +234,7 @@ pub fn use_inspiration(
     pkg: &Package,
     _now: i64,
     index: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     check_pack_access(&current)?;
     let slot = active(&current, index)?;
@@ -278,7 +275,7 @@ pub(in crate::rlv2) fn tinman_recruit_hope_delta(theme: &str, source: &Value) ->
     if theme != THEME || source["charId"].as_str() != Some(TINMAN) {
         return 0;
     }
-    match source["evolvePhase"].as_i64().unwrap_or(0) {
+    match source["evolvePhase"].i64_or_zero() {
         1 | 2 => -2,
         _ => -1,
     }
@@ -309,14 +306,14 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
                 .and_then(|row| row.i64("Rarity"))
                 .unwrap_or(0)
                 .clamp(0, 5) as usize;
-            let phase = char["evolvePhase"].as_i64().unwrap_or(0);
+            let phase = char["evolvePhase"].i64_or_zero();
             let mut weight = if phase == 2 {
                 [2, 2, 2, 4, 5, 6][tier]
             } else {
                 [2, 2, 2, 2, 3, 4][tier]
             };
             if tinman_talent && id == TINMAN {
-                weight += tinman_carry_bonus(phase, char["potentialRank"].as_i64().unwrap_or(0));
+                weight += tinman_carry_bonus(phase, char["potentialRank"].i64_or_zero());
             }
             weight += weight_buffs
                 .iter()
@@ -336,7 +333,7 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
 }
 
 fn carry_weight(carried: &Value, weights: &Value) -> i64 {
-    carried.as_array().into_iter().flatten()
+    carried.array_items()
         .filter_map(Value::as_str)
         .filter_map(|id| weights[id].as_i64())
         .sum()
@@ -353,7 +350,7 @@ fn weight_state(current: &Value) -> u8 {
     }
 }
 
-pub(in crate::rlv2) fn check_move(current: &Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn check_move(current: &Value) -> RuleResult {
     if weight_state(current) == 2 {
         Err(RuleError::bad_request("思维负荷超过阻滞点"))
     } else {
@@ -363,9 +360,7 @@ pub(in crate::rlv2) fn check_move(current: &Value) -> Result<(), RuleError> {
 
 pub(in crate::rlv2) fn move_cost(current: &mut Value) {
     if weight_state(current) == 1
-        && current["player"]["property"]["hp"]["current"]
-            .as_i64()
-            .unwrap_or(0)
+        && current["player"]["property"]["hp"]["current"].i64_or_zero()
             > 1
     {
         add_hp(&mut current["player"], "current", -1);
@@ -377,7 +372,7 @@ pub fn set_troop_carry(
     pkg: &Package,
     _now: i64,
     troop_carry: &[String],
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     check_pack_access(&current)?;
     update_troop_weights(pkg, &mut current);
@@ -417,7 +412,7 @@ pub fn set_troop_carry(
     })
 }
 
-pub(in crate::rlv2) fn refresh_troop(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn refresh_troop(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     if let Ok(mut current) = current(state) {
         update_troop_weights(pkg, &mut current);
         state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
@@ -443,7 +438,7 @@ pub(in crate::rlv2) fn open_alchemy(current: &Value, index: i64) -> Value {
     }))
 }
 
-pub(in crate::rlv2) fn write_current(state: &mut PlayerState, mut current: Value) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn write_current(state: &mut PlayerState, mut current: Value) -> RuleResult {
     for section in [
         "player",
         "map",
@@ -470,7 +465,7 @@ const EXCHANGE: &[&str] = &["rlv2", "run", "sarkaz", "exchange"];
 
 pub(in crate::rlv2) fn enqueue_exchange(
     state: &mut PlayerState, current: &Value, origin: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let seq = next_event_index(state)?;
     let event = pending_event("SACRIFICE", seq + 1, json!({
         "sacrifice":{"type":0,"priceId":"","cost":0}
@@ -483,7 +478,7 @@ pub(in crate::rlv2) fn enqueue_exchange(
 
 pub(in crate::rlv2) fn resolve_exchange(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64, choice: Option<&str>, leave: bool,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     let head = &current["player"]["pending"][0];
     let context = crate::ext::ext_get(state, EXCHANGE).filter(|context| {
@@ -540,7 +535,7 @@ pub(in crate::rlv2) fn reward_candidates(
     tier: i64,
     count: usize,
     rng: &mut SeededRng,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidates = relic_candidates(pkg, current, tier..=tier)?;
     let mut items = Vec::new();
     for _ in 0..count.min(candidates.len()) {
@@ -563,7 +558,7 @@ pub(in crate::rlv2) fn relic_candidates<'a>(
     pkg: &'a Package,
     current: &Value,
     rarities: std::ops::RangeInclusive<i64>,
-) -> Result<Vec<&'a str>, RuleError> {
+) -> RuleResult<Vec<&'a str>> {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_bad_request("缺少萨卡兹主题数据")?;
     let rows = detail.list("Items").or_bad_request("缺少主题物品表")?;
     Ok(dtnext_data::record::key_values(Some(rows))
@@ -586,7 +581,7 @@ fn alchemy_items(
     current: &Value,
     slots: [&Value; 2],
     rng: &mut SeededRng,
-) -> Result<(Vec<Value>, bool, bool), RuleError> {
+) -> RuleResult<(Vec<Value>, bool, bool)> {
     let table = table(pkg).or_bad_request("缺少思绪数据")?;
     let [first, second] = slots.map(|slot| slot["id"].as_str().or_internal("思绪编号缺失"));
     let ids = [first?, second?];
@@ -628,19 +623,17 @@ fn alchemy_items(
                 return false;
             };
             let pair = [kinds.i64(0).unwrap_or(0), kinds.i64(1).unwrap_or(0)];
-            row.i64("FragmentSquareSum").unwrap_or(0) == threshold
+            row.i64_or_zero("FragmentSquareSum") == threshold
                 && (pair == types || pair == [types[1], types[0]])
         }).or_bad_request("这两缕思绪无法解读")?;
-    let recipe = row
-        .str("OverrideRecipeId")
-        .filter(|id| !id.is_empty())
+    let recipe = row.nonempty_str("OverrideRecipeId")
         .filter(|_| {
             dtnext_data::record::strings(row.list("OverrideConditionBandIds"))
                 .any(|id| selected_items(current, id, "relic"))
         })
         .and_then(|id| dict_entry(recipes, id))
         .unwrap_or(row);
-    let rarity = recipe.i64("PoolRarity").unwrap_or(0).clamp(2, 4);
+    let rarity = recipe.i64_or_zero("PoolRarity").clamp(2, 4);
     let stabilized = super::super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_13");
     let era_fail = super::super::sarkaz_era::philosophy(current).map_or(0, |phase| [5, 10, 15][phase]);
     let failure = if stabilized { 2 } else { 5 } + era_fail;
@@ -704,7 +697,7 @@ pub fn alchemy(
     now: i64,
     leave: bool,
     indices: &[String],
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     if current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY") {
         return Err(RuleError::bad_request("当前没有去伪存真事件"));
@@ -717,7 +710,7 @@ pub fn alchemy(
             .as_array_mut()
             .expect("validated pending")
             .remove(0);
-        let event_index = event["index"].as_str().unwrap_or_default();
+        let event_index = event["index"].str_or_empty();
         let advance = advance_after_node_leave(
             state,
             pkg,
@@ -780,7 +773,7 @@ pub fn alchemy_reward(
     pkg: &crate::Context<'_>,
     now: i64,
     index: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = current(state)?;
     if current["player"]["pending"][0]["type"].as_str() != Some("ALCHEMY_REWARD") {
         return Err(RuleError::bad_request("当前没有待领取的解读结果"));
@@ -828,7 +821,7 @@ pub(in crate::rlv2) fn narrator(
     predefined: Option<&str>,
     mode: &str,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     if mode != "MONTH_TEAM" {
         return Ok(None);
     }
@@ -850,7 +843,7 @@ pub(in crate::rlv2) fn finish_narrator(
     state: &mut PlayerState,
     pkg: &Package,
     mut current: Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["rlv2", "run", "mappedCharacter"];
     let character = crate::ext::ext_get(state, &path).or_bad_request("没有待加入的讲述者")?;
     current["player"]["pending"]
@@ -869,14 +862,14 @@ pub(in crate::rlv2) fn initialise(
     current: &mut Value,
     unlocked: Option<&Value>,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     super::super::sarkaz_upgrade::initialise(state, pkg, current, now)?;
-    let mode = current["game"]["mode"].as_str().unwrap_or_default();
+    let mode = current["game"]["mode"].str_or_empty();
     if mode != "NORMAL" {
         return Ok(());
     }
     let mut active = unlocked.cloned().unwrap_or_else(|| json!({}));
-    let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
+    let grade = current["game"]["modeGrade"].i64_or_zero();
     if let Some(details) = super::super::development::theme_data(pkg, THEME) {
         for index in 1..=3 {
             let id = format!("rogue_4_difficulty_{index}");
@@ -920,7 +913,7 @@ pub(in crate::rlv2) fn on_floor(
     player: &mut Value,
     floor: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("缺少萨卡兹主题数据")?;
     super::super::sarkaz_relics::floor_rewards(state, pkg, &detail, current, player, floor, now)
 }
@@ -933,7 +926,7 @@ pub(in crate::rlv2) fn on_node(
     node_type: i64,
     now: i64,
     event: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut player = current["player"].take();
     super::super::sarkaz_relics::node_rewards(
         state, pkg, detail, current, &mut player, node_type, now, event,

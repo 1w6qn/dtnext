@@ -1,6 +1,5 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use super::super::*;
 
 const THEME: &str = "rogue_3";
@@ -18,8 +17,7 @@ fn position(value: &Value) -> Option<(i64, i64)> {
 }
 
 fn edges(node: &Value) -> impl Iterator<Item = (i64, i64)> + '_ {
-    node.get("next")
-        .and_then(Value::as_array)
+    node.field_array("next")
         .into_iter()
         .flatten()
         .filter_map(position)
@@ -61,7 +59,7 @@ fn reachable_nodes<'a>(
                 queue.push_back(next);
             }
         }
-        if Some(pos) != start && node.get("fts").and_then(Value::as_i64).unwrap_or(0) == 0 {
+        if Some(pos) != start && node.field_i64("fts").unwrap_or(0) == 0 {
             output.push((id, node, pos.0 - origin_x));
         }
     }
@@ -85,8 +83,8 @@ fn select_nodes(
     requested: &[String],
     wide: bool,
     rng_seed: u64,
-) -> Result<Vec<String>, RuleError> {
-    let nodes = zone.get("nodes").and_then(Value::as_object).or_bad_request("当前区域没有可宣告的节点")?;
+) -> RuleResult<Vec<String>> {
+    let nodes = zone.field_object("nodes").or_bad_request("当前区域没有可宣告的节点")?;
     let portal = zone["id"]
         .as_str()
         .is_some_and(|id| id.starts_with("zone_s_"));
@@ -102,8 +100,8 @@ fn select_nodes(
         .iter()
         .flat_map(|list| (0..list.len()).filter_map(|i| list.i64(i)))
         .collect();
-    let min = layout.i64("DistanceMin").unwrap_or(0);
-    let max = layout.i64("DistanceMax").unwrap_or(0);
+    let min = layout.i64_or_zero("DistanceMin");
+    let max = layout.i64_or_zero("DistanceMax");
     let vertical = layout.bool("VertPassable").unwrap_or(false);
     let only_vertical = layout.bool("OnlyForVert").unwrap_or(false);
     let candidates: Vec<String> = reachable_nodes(nodes, origin, vertical)
@@ -225,7 +223,7 @@ pub fn use_totem(
     now: i64,
     pieces: &[String],
     requested: &[String],
-) -> Result<UseTotemOutcome, RuleError> {
+) -> RuleResult<UseTotemOutcome> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前对局不支持密文宣告")?;
     let [first, second] = pieces else {
         return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
@@ -246,7 +244,7 @@ pub fn use_totem(
             entry["index"].as_str() == Some(index) && !entry["used"].as_bool().unwrap_or(false)
         })?;
         let id = entry["id"].as_str()?;
-        let affix = entry["affix"].as_str().unwrap_or("");
+        let affix = entry["affix"].str_or_empty();
         Some((
             slot,
             id.strip_prefix(TOTEM_PREFIX)?,
@@ -256,16 +254,16 @@ pub fn use_totem(
     };
     let mut layout = piece(first).or_bad_request("密文板不存在或已使用")?;
     let mut cause = piece(second).or_bad_request("密文板不存在或已使用")?;
-    if layout.3.i64("Pos").unwrap_or(0) == 1 {
+    if layout.3.i64_or_zero("Pos") == 1 {
         std::mem::swap(&mut layout, &mut cause);
     }
-    if layout.3.i64("Pos").unwrap_or(0) != 0 || cause.3.i64("Pos") != Some(1) {
+    if layout.3.i64_or_zero("Pos") != 0 || cause.3.i64("Pos") != Some(1) {
         return Err(RuleError::bad_request("密文宣告需要一块布局和一块本因"));
     }
     let boss = layout.1 == "boss2_a" && cause.1 == "boss2_b";
     RuleError::reject_if(!boss && (layout.1 == "boss2_a" || cause.1 == "boss2_b"), "伤痕只能与空无组合")?;
-    let layout_color = layout.3.i64("Color").unwrap_or(0);
-    let cause_color = cause.3.i64("Color").unwrap_or(0);
+    let layout_color = layout.3.i64_or_zero("Color");
+    let cause_color = cause.3.i64_or_zero("Color");
     let synergy = boss || layout_color == 4 || (layout_color > 0 && layout_color == cause_color);
     let affixes = [layout.2, cause.2];
     let has_affix = |id| affixes.contains(&id);
@@ -273,7 +271,7 @@ pub fn use_totem(
     let zone = current["player"]["cursor"]["zone"].as_i64().or_bad_request("当前没有进行中的探索区域")?;
     let zone_key = zone.to_string();
     let zone_data = current["map"]["zones"].get(&zone_key).or_bad_request("当前探索区域不存在")?;
-    let zone_id = zone_data["id"].as_str().unwrap_or_default().to_owned();
+    let zone_id = zone_data["id"].str_or_empty().to_owned();
     let portal = zone_id.starts_with("zone_s_");
     let origin =
         position(&current["player"]["cursor"]["position"]).or_else(|| portal.then_some((0, 0)));
@@ -376,7 +374,7 @@ pub fn use_totem(
         add_hp(player, "current", 2);
     }
     if heal_affix {
-        let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
+        let maximum = player["property"]["hp"]["max"].i64_or_zero();
         add_hp(player, "current", maximum.saturating_add(3) / 4);
     }
     let node_count = targets.len() as i64;
@@ -409,10 +407,7 @@ pub fn use_totem(
 }
 
 fn effect_buffs<'a>(pkg: &'a Package, node: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
-    node["attach"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    node["attach"].array_items()
         .filter_map(Value::as_str)
         .filter_map(|id| relic_buffs(pkg, THEME, id))
         .flatten()
@@ -457,7 +452,7 @@ pub(in crate::rlv2) fn battle_temp_chars(
     .filter(|id| !super::super::mercenary::in_troop(current, id, false))
     .filter_map(|id| super::super::mercenary::character(pkg, id, next_id))
     .collect::<Vec<_>>();
-    let mut rng = SeededRng::new(seed(now, THEME, node["index"].as_str().unwrap_or_default()));
+    let mut rng = SeededRng::new(seed(now, THEME, node["index"].str_or_empty()));
     let index = rng_below(&mut rng, candidates.len());
     candidates
         .into_iter()
@@ -473,9 +468,7 @@ pub(in crate::rlv2) fn battle_temp_chars(
 
 pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, node: &Value) -> Vec<Value> {
     let mut unique_fixtures = BTreeSet::new();
-    let shield = current["player"]["property"]["shield"]
-        .as_i64()
-        .unwrap_or(0)
+    let shield = current["player"]["property"]["shield"].i64_or_zero()
         .max(0);
     effect_buffs(pkg, node).filter_map(|buff| {
         let scale = match buff.key.as_str() {
@@ -506,7 +499,7 @@ pub(in crate::rlv2) fn scale_node_reward(pkg: &Package, node: &Value, item: &str
 }
 
 pub(in crate::rlv2) fn node_effect_rewards(pkg: &Package, node: &Value, now: i64) -> Vec<Value> {
-    let mut rng = SeededRng::new(seed(now, THEME, node["index"].as_str().unwrap_or_default()));
+    let mut rng = SeededRng::new(seed(now, THEME, node["index"].str_or_empty()));
     effect_buffs(pkg, node)
         .filter(|buff| buff.key == "totem_effect_reward")
         .filter_map(|buff| {
@@ -543,7 +536,7 @@ pub(in crate::rlv2) fn grant_node_rewards(
     current: &mut Value,
     node: &Value,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let rewards = node_effect_rewards(pkg, node, now);
     if rewards.is_empty() {
         return Ok(false);
@@ -557,9 +550,6 @@ pub(in crate::rlv2) fn grant_node_rewards(
 }
 
 pub(in crate::rlv2) fn has_effect(node: &Value, id: &str) -> bool {
-    node["attach"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    node["attach"].array_items()
         .any(|mark| mark.as_str() == Some(id))
 }

@@ -33,7 +33,7 @@ pub(crate) fn trade_control_ceiling(
         let path = |field| ["troop", "chars", key.as_str(), field];
         let id = state.get_str(&path("charId"))?;
         let level = state.get_i64(&path("level")).unwrap_or(1);
-        let phase = state.get_i64(&path("evolvePhase")).unwrap_or(0);
+        let phase = state.get_i64_or_zero(&path("evolvePhase"));
         let mut local = 0.0;
         let mut gain = [0.0_f64; 3];
         for buff in
@@ -315,9 +315,7 @@ pub(crate) fn manufacture_control_ceiling(
         let level = state
             .get_i64(&["troop", "chars", &key, "level"])
             .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", &key, "evolvePhase"])
-            .unwrap_or(0);
+        let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
         let buffs =
             active_buffs_with_slot_selection(package, &id, level, phase, "CONTROL", false, true);
         if !buffs.is_empty() {

@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
-
-use crate::{random, RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
+use crate::random;
 
 pub(super) struct Good {
     pub id: String,
@@ -128,7 +127,7 @@ impl Market {
             .filter(|id| !id.is_empty())
     }
 
-    pub fn check_next_day(&self) -> Result<(), RuleError> {
+    pub fn check_next_day(&self) -> RuleResult {
         if matches!(self.state, Phase::BeforeSale | Phase::AfterSettle) {
             return Ok(());
         }
@@ -149,7 +148,7 @@ impl Market {
         business_day: i64,
         inquiries: i64,
         seed: u64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         if self.state == Phase::Purchase {
             return Ok(());
         }
@@ -197,7 +196,7 @@ impl Market {
         good_id: &str,
         shop_id: &str,
         seed: u64,
-    ) -> Result<(), RuleError> {
+    ) -> RuleResult {
         RuleError::reject_if(self.state != Phase::Purchase, "当前无法打探进货策略")?;
         let good = offer
             .goods
@@ -238,12 +237,7 @@ impl Market {
         Ok(())
     }
 
-    pub fn purchase(
-        &mut self,
-        offer: &Offer<'_>,
-        strategy_ids: &[i64],
-        seed: u64,
-    ) -> Result<(), RuleError> {
+    pub fn purchase(&mut self, offer: &Offer<'_>, strategy_ids: &[i64], seed: u64) -> RuleResult {
         let [drink, food, souvenir] = strategy_ids else {
             return Err(RuleError::bad_request("请选择三种商品的进货策略"));
         };
@@ -296,7 +290,7 @@ impl Market {
         Ok(())
     }
 
-    pub fn inquire_sell(&mut self, offer: &Offer<'_>, seed: u64) -> Result<(), RuleError> {
+    pub fn inquire_sell(&mut self, offer: &Offer<'_>, seed: u64) -> RuleResult {
         RuleError::reject_if(self.state != Phase::Sell, "当前无法打探售价")?;
         let sale = matching_sale(self.sale.as_mut(), offer)?;
         let good = sale.current_good(offer)?;
@@ -341,7 +335,7 @@ impl Market {
         Ok(())
     }
 
-    pub fn sell(&mut self, offer: &Offer<'_>, price: i64, seed: u64) -> Result<(), RuleError> {
+    pub fn sell(&mut self, offer: &Offer<'_>, price: i64, seed: u64) -> RuleResult {
         let sale = matching_sale(self.sale.as_mut(), offer)?;
         if matches!(self.state, Phase::BeforeSettle | Phase::AfterSettle)
             && sale
@@ -410,7 +404,7 @@ impl Market {
                         .max(0),
                 ))
             })
-            .collect::<Result<Vec<_>, RuleError>>()?;
+            .collect::<RuleResult<Vec<_>>>()?;
         let turnovers: Vec<_> = prices
             .iter()
             .zip(&counts)
@@ -443,7 +437,7 @@ impl Market {
         Ok(())
     }
 
-    pub fn settle(&mut self, offer: &Offer<'_>) -> Result<Option<i64>, RuleError> {
+    pub fn settle(&mut self, offer: &Offer<'_>) -> RuleResult<Option<i64>> {
         if self.state == Phase::AfterSettle {
             return Ok(None);
         }
@@ -499,7 +493,7 @@ impl Market {
         Ok(Some(profit))
     }
 
-    fn sale_mut(&mut self, offer: &Offer<'_>) -> Result<&mut Sale, RuleError> {
+    fn sale_mut(&mut self, offer: &Offer<'_>) -> RuleResult<&mut Sale> {
         matching_sale(self.sale.as_mut(), offer)
     }
 }
@@ -586,7 +580,7 @@ impl Quotes {
 }
 
 impl Inquiries {
-    fn spend(&mut self) -> Result<(), RuleError> {
+    fn spend(&mut self) -> RuleResult {
         RuleError::reject_if(self.cur <= 0, "今日打探次数已用尽")?;
         self.cur -= 1;
         Ok(())
@@ -594,7 +588,7 @@ impl Inquiries {
 }
 
 impl Sale {
-    fn buyers(&self, good: &Good) -> Result<i64, RuleError> {
+    fn buyers(&self, good: &Good) -> RuleResult<i64> {
         self.buyers
             .get(&good.id)
             .copied()
@@ -602,7 +596,7 @@ impl Sale {
             .ok_or_else(invalid_sale)
     }
 
-    fn current_good<'a>(&self, offer: &Offer<'a>) -> Result<&'a Good, RuleError> {
+    fn current_good<'a>(&self, offer: &Offer<'a>) -> RuleResult<&'a Good> {
         self.state_sell
             .checked_sub(1)
             .and_then(|index| offer.goods.get(index).copied())
@@ -610,10 +604,7 @@ impl Sale {
     }
 }
 
-fn matching_sale<'a>(
-    sale: Option<&'a mut Sale>,
-    offer: &Offer<'_>,
-) -> Result<&'a mut Sale, RuleError> {
+fn matching_sale<'a>(sale: Option<&'a mut Sale>, offer: &Offer<'_>) -> RuleResult<&'a mut Sale> {
     sale.filter(|sale| sale.group_id == offer.group_id)
         .ok_or_else(invalid_sale)
 }

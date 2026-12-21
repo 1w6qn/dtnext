@@ -3,15 +3,13 @@ use crate::server::{bad_request, PostContext};
 use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act24Side, Act24SideCommand};
 
-crate::bindings::player_commands! {
-    eat(req: request::Act24SideEatRequest) => Act24Side {
-        activity_id: req.activity_id,
-        command: Act24SideCommand::Eat { meal: req.meal },
-    };
-    set_tool(req: request::Act24SideSetToolRequest) => Act24Side {
-        activity_id: req.activity_id,
-        command: Act24SideCommand::SetTool { tools: req.tools },
-    };
+crate::bindings::scoped_commands! {
+    Act24Side(req) { activity_id: req.activity_id, command } {
+        eat: Act24SideEatRequest => Act24SideCommand::Eat { meal: req.meal };
+        set_tool: Act24SideSetToolRequest => Act24SideCommand::SetTool { tools: req.tools };
+        get_hunt_collect_rewards: Act24sideGetHuntWikiRewardRequest =>
+            Act24SideCommand::GetHuntCollectRewards;
+    }
 }
 
 pub(crate) async fn alchemy(
@@ -27,13 +25,6 @@ pub(crate) async fn alchemy(
             command: Act24SideCommand::Alchemy { gacha_box: req.gacha_box, items },
         })
         .await
-}
-
-crate::bindings::player_commands! {
-    get_hunt_collect_rewards(req: request::Act24sideGetHuntWikiRewardRequest) => Act24Side {
-        activity_id: req.activity_id,
-        command: Act24SideCommand::GetHuntCollectRewards,
-    };
 }
 
 pub(crate) async fn battle_start(

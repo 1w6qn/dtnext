@@ -29,7 +29,7 @@ pub(super) fn write_room_ap_cost(
     slots: &[(String, String, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut changed = 0;
     let scoped_manufacture = package.filter(|_| crate::building_skills::SKILL_DATA_FIXES.enabled(state));
     let scoped_trade_mood = crate::trading::LONG_ORDER_MOOD.enabled(state);

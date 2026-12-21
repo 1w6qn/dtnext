@@ -1,8 +1,4 @@
-use crate::RuleOptionExt;
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     GrantedItem, RuleError,
@@ -20,7 +16,7 @@ pub(super) fn start(
     now: i64,
     args: &Value,
     guide: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = season.id.as_str();
     let blocked = || json!({"result":1,"battleId":""});
     let key = if guide { GUIDE_PENDING } else { MULTI_PENDING };
@@ -77,7 +73,7 @@ fn update_stage(
     id: &str,
     stage: &str,
     update: impl FnOnce(&mut Value),
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = ["activity", FAMILY, id, "stage", stage];
     let mut stage = match state.get(&path) {
         Some(record @ Value::Object(_)) => record,
@@ -95,7 +91,7 @@ pub(super) fn finish_guide(
     season: &Season,
     now: i64,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let id = season.id.as_str();
     let encrypted = args["data"].as_str().or_bad_request("缺少促融共竞训练战报")?;
     let receipt_path = [EXT, id, GUIDE_RECEIPT];
@@ -163,7 +159,7 @@ pub(super) fn finish_multi<'a>(
     now: i64,
     args: &'a Value,
     action: super::Action,
-) -> Result<(Value, Option<&'a str>), RuleError> {
+) -> RuleResult<(Value, Option<&'a str>)> {
     let id = season.id.as_str();
     let pending_path = [EXT, id, MULTI_PENDING];
     let receipt_path = [EXT, id, MULTI_RECEIPT];
@@ -314,13 +310,7 @@ pub(super) fn finish_multi<'a>(
     Ok((response, Some(scene)))
 }
 
-fn save_stage(
-    state: &mut PlayerState,
-    id: &str,
-    stage: &str,
-    stars: i64,
-    score: i64,
-) -> Result<(), RuleError> {
+fn save_stage(state: &mut PlayerState, id: &str, stage: &str, stars: i64, score: i64) -> RuleResult {
     update_stage(state, id, stage, |entry| {
         entry["star"] = json!(number(entry, "star").max(stars));
         entry["exScore"] = json!(number(entry, "exScore").max(score));
@@ -335,7 +325,7 @@ fn first_clear(
     stage: &str,
     previous: i64,
     stars: i64,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     if previous < 3 && stars >= 3 {
         multiplay_battle::grant_first_clear(state, package, now, stage)
     } else {
@@ -390,7 +380,7 @@ fn read_result(
     old_star: i64,
     old_score: i64,
     give_up: bool,
-) -> Result<ResultData, RuleError> {
+) -> RuleResult<ResultData> {
     RuleError::reject_if(!data.is_object() && !give_up, "促融共竞战报缺少项目结果")?;
     let mut result = ResultData {
         stars: 0,
@@ -434,7 +424,7 @@ fn read_result(
                 json!({"failTip":fail>=2,"targets":targets,"newStar":result.stars>old_star});
         }
         "FOOTBALL" => {
-            let [mine, other] = [0, 1].map(|i| data["goal"][i].as_i64().unwrap_or(0).max(0));
+            let [mine, other] = [0, 1].map(|i| data["goal"][i].i64_or_zero().max(0));
             result.goals = mine;
             result.score = mine.saturating_sub(other).max(0);
             result.stars = attained(result.score, [1, 2, 4]);

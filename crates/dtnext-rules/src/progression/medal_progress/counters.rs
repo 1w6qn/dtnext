@@ -13,7 +13,7 @@ pub(crate) fn record_sandbox_v2_catch(
     topic: &str,
     item: &str,
     count: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let path = &["medal", "sandboxV2Catches", topic, item];
     let total = ext::ext_read::<i64>(state, path)?.unwrap_or(0).saturating_add(count);
     ext::ext_set_i64(state, path, total)?;
@@ -25,7 +25,7 @@ pub(crate) fn record_rlv2_weather_clear(
     pkg: &Package,
     now: i64,
     theme: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let template = "Rlv2KillWeather";
     bump_counter(state, &format!("{template}|{theme}"), 1);
     settle_event_counter_medals(state, pkg, now, template)?;
@@ -63,7 +63,7 @@ pub(crate) fn record_rebuild_clear(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let template = activity::act46side::MEDAL_TEMPLATE;
     let key = format!("{template}|{activity_id}");
     bump_counter(state, &key, 1);
@@ -75,7 +75,7 @@ pub(crate) fn record_full_potential_overflow(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let template = "FullPotentialOverflow";
     let next = counter_value(state, template).saturating_add(1);
     ext::ext_set_i64(state, &["medal", "counters", template], next)?;

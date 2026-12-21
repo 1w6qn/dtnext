@@ -29,125 +29,52 @@ pub(super) async fn invite(
 
 pub(crate) use season_sync_info as sync_info;
 
-pub(crate) async fn season_sync_info(
-    ctx: PostContext<'_>,
-    request: request::ActAutoChessSyncInfoRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args =
-        json!({"actId": request.act_id, "serverAddress": ctx.state.autochess_address(ctx.host)});
-    execute(&ctx, now, "syncInfo", args).await
-}
-
-pub(crate) async fn create_team(
-    ctx: PostContext<'_>,
-    request: request::AutoChessCreateTeamRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let Some(server_address) = ctx.state.autochess_address(ctx.host) else {
-        return service_unavailable();
+crate::bindings::json_commands! {
+    call execute;
+    season_sync_info(ActAutoChessSyncInfoRequest) => "syncInfo", { "actId": act_id };
+    create_team(AutoChessCreateTeamRequest) => "createTeam", {
+        "activityId": activity_id,
+        "modeId": mode_id,
+        "matchOpt": match_opt,
+        "matchFlag": match_flag,
     };
-    let args = json!({
-        "activityId": request.activity_id,
-        "modeId": request.mode_id,
-        "matchOpt": request.match_opt,
-        "matchFlag": request.match_flag,
-        "serverAddress": server_address,
-    });
-    execute(&ctx, now, "createTeam", args).await
-}
-
-pub(crate) async fn join_team(
-    ctx: PostContext<'_>,
-    request: request::AutoChessJoinTeamRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    // 未能为加入者解析出连接地址时，不能占用席位并把房主的地址发给对方。
-    let Some(address) = ctx.state.autochess_address(ctx.host) else {
-        return service_unavailable();
-    };
-    let args = json!({
-        "activityId":request.activity_id, "teamId":request.team_id,
-        "serverAddress":address,
-    });
-    execute(&ctx, now, "joinTeam", args).await
-}
-
-pub(crate) async fn start_match(
-    ctx: PostContext<'_>,
-    request: request::AutoChessStartMatchRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let Some(address) = ctx.state.autochess_address(ctx.host) else {
-        return service_unavailable();
-    };
-    let args = json!({
-        "activityId":request.activity_id, "option":request.option, "serverAddress":address,
-    });
-    execute(&ctx, now, "startMatch", args).await
-}
-
-pub(crate) async fn query_match(
-    ctx: PostContext<'_>,
-    request: request::AutoChessQueryMatchRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId":request.activity_id, "needLeave":request.need_leave,
-        "serverAddress":ctx.state.autochess_address(ctx.host)});
-    execute(&ctx, now, "queryMatch", args).await
-}
-
-pub(crate) async fn get_scene_info(
-    ctx: PostContext<'_>,
-    request: request::ActAutoChessGetSceneInfoRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    // A persisted room address may belong to another instance after a restart.
-    let Some(address) = ctx.state.autochess_address(ctx.host) else {
-        return service_unavailable();
-    };
-    let args = json!({
-        "actId": request.act_id,
-        "gameId": request.game_id,
-        "serverAddress": address,
-    });
-    execute(&ctx, now, "getSceneInfo", args).await
-}
-
-pub(crate) async fn quit_game(
-    ctx: PostContext<'_>,
-    request: request::AutoChessQuitGameRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "gameId": request.game_id});
-    execute(&ctx, now, "quitGame", args).await
-}
-
-pub(crate) async fn quit_single_game(
-    ctx: PostContext<'_>,
-    request: request::AutoChessQuitSingleGameRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-    execute(&ctx, now, "quitSingleGame", args).await
-}
-
-pub(crate) async fn set_chess_pool_deploy(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSetChessPoolDeployRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"actId": request.act_id, "chessPool": request.chess_pool});
-    execute(&ctx, now, "setChessPoolDeploy", args).await
-}
-
-pub(crate) async fn set_chess_pool_diy_char(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSetChessPoolDiyCharRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"actId": request.act_id, "diyChessPool": request.diy_chess_pool});
-    execute(&ctx, now, "setChessPoolDiyChar", args).await
+    join_team(AutoChessJoinTeamRequest) => "joinTeam", { "activityId": activity_id, "teamId": team_id };
+    start_match(AutoChessStartMatchRequest) => "startMatch",
+        { "activityId": activity_id, "option": option };
+    query_match(AutoChessQueryMatchRequest) => "queryMatch",
+        { "activityId": activity_id, "needLeave": need_leave };
+    get_scene_info(ActAutoChessGetSceneInfoRequest) => "getSceneInfo",
+        { "actId": act_id, "gameId": game_id };
+    quit_game(AutoChessQuitGameRequest) => "quitGame", { "activityId": activity_id, "gameId": game_id };
+    quit_single_game(AutoChessQuitSingleGameRequest) => "quitSingleGame",
+        { "activityId": activity_id, "sceneId": scene_id };
+    set_chess_pool_deploy(AutoChessSetChessPoolDeployRequest) => "setChessPoolDeploy",
+        { "actId": act_id, "chessPool": chess_pool };
+    set_chess_pool_diy_char(AutoChessSetChessPoolDiyCharRequest) => "setChessPoolDiyChar",
+        { "actId": act_id, "diyChessPool": diy_chess_pool };
+    remove_chess_pool_char(AutoChessRemoveChessPoolCharRequest) => "removeChessPoolChar",
+        { "actId": act_id, "chessId": chess_id };
+    start_guide_battle(AutoChessTrainingBattleStartRequest) => "startGuideBattle",
+        { "activityId": activity_id, "stageId": stage_id };
+    finish_guide_battle(AutoChessTrainingBattleFinishRequest) => "finishGuideBattle",
+        { "activityId": activity_id, "data": data, "battleData": battle_data };
+    multi_battle_start(AutoChessMultiBattleStartRequest) => "multiBattleStart",
+        { "activityId": activity_id, "sceneId": scene_id };
+    multi_battle_finish(AutoChessMultiBattleFinishRequest) => "multiBattleFinish",
+        { "activityId": activity_id, "sceneId": scene_id, "data": data, "battleData": battle_data };
+    settle_game(AutoChessSettleGameRequest) => "settleGame",
+        { "activityId": activity_id, "quitBattle": quit_battle };
+    settle_like(AutoChessSettleLikeRequest) => "settleLike", { "activityId": activity_id, "uid": uid };
+    season_report(ActivityReportPlayerRequest) => "report",
+        { "activityId": activity_id, "uid": uid, "reasons": reasons };
+    get_good_list(TemplateGetGoodListRequest) => "getGoodList", { "shopId": shop_id };
+    buy_good(TemplateBuyGoodRequest) => "buyGood",
+        { "shopId": shop_id, "goodId": good_id, "count": count };
+    recv_accumulative_prize(TemplateRecvAccumulativePrizeRequest) => "recvAccumulativePrize",
+        { "shopId": shop_id };
+    choose_skin(AutoChessChooseSkinRequest) => "chooseSkin", { "skinId": skin_id };
+    choose_skin_voice(AutoChessChooseSkinVoiceRequest) => "chooseSkinVoice",
+        { "skinId": skin_id, "voiceLan": voice_lan };
 }
 
 pub(crate) async fn get_friend_char_assist_list(
@@ -217,139 +144,23 @@ pub(crate) async fn set_chess_pool_assist(
     execute(&ctx, now, "setChessPoolAssist", args).await
 }
 
-pub(crate) async fn remove_chess_pool_char(
-    ctx: PostContext<'_>,
-    request: request::AutoChessRemoveChessPoolCharRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"actId": request.act_id, "chessId": request.chess_id});
-    execute(&ctx, now, "removeChessPoolChar", args).await
-}
-
-pub(crate) async fn start_guide_battle(
-    ctx: PostContext<'_>,
-    request: request::AutoChessTrainingBattleStartRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "stageId": request.stage_id});
-    execute(&ctx, now, "startGuideBattle", args).await
-}
-
-pub(crate) async fn finish_guide_battle(
-    ctx: PostContext<'_>,
-    request: request::AutoChessTrainingBattleFinishRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({
-        "activityId": request.activity_id, "data": request.data, "battleData": request.battle_data,
-    });
-    execute(&ctx, now, "finishGuideBattle", args).await
-}
-
-pub(crate) async fn multi_battle_start(
-    ctx: PostContext<'_>,
-    request: request::AutoChessMultiBattleStartRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-    execute(&ctx, now, "multiBattleStart", args).await
-}
-
-pub(crate) async fn multi_battle_finish(
-    ctx: PostContext<'_>,
-    request: request::AutoChessMultiBattleFinishRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({
-        "activityId": request.activity_id,
-        "sceneId": request.scene_id,
-        "data": request.data,
-        "battleData": request.battle_data,
-    });
-    execute(&ctx, now, "multiBattleFinish", args).await
-}
-
-pub(crate) async fn settle_game(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSettleGameRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "quitBattle": request.quit_battle});
-    execute(&ctx, now, "settleGame", args).await
-}
-
-pub(crate) async fn settle_like(
-    ctx: PostContext<'_>,
-    request: request::AutoChessSettleLikeRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"activityId": request.activity_id, "uid":request.uid});
-    execute(&ctx, now, "settleLike", args).await
-}
-
-pub(crate) async fn season_report(
-    ctx: PostContext<'_>,
-    request: request::ActivityReportPlayerRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({
-        "activityId": request.activity_id, "uid": request.uid, "reasons": request.reasons,
-    });
-    execute(&ctx, now, "report", args).await
-}
-
-pub(crate) async fn get_good_list(
-    ctx: PostContext<'_>,
-    request: request::TemplateGetGoodListRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"shopId": request.shop_id});
-    execute(&ctx, now, "getGoodList", args).await
-}
-
-pub(crate) async fn buy_good(
-    ctx: PostContext<'_>,
-    request: request::TemplateBuyGoodRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args =
-        json!({"shopId": request.shop_id, "goodId": request.good_id, "count": request.count});
-    execute(&ctx, now, "buyGood", args).await
-}
-
-pub(crate) async fn recv_accumulative_prize(
-    ctx: PostContext<'_>,
-    request: request::TemplateRecvAccumulativePrizeRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"shopId": request.shop_id});
-    execute(&ctx, now, "recvAccumulativePrize", args).await
-}
-
-pub(crate) async fn choose_skin(
-    ctx: PostContext<'_>,
-    request: request::AutoChessChooseSkinRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"skinId": request.skin_id});
-    execute(&ctx, now, "chooseSkin", args).await
-}
-
-pub(crate) async fn choose_skin_voice(
-    ctx: PostContext<'_>,
-    request: request::AutoChessChooseSkinVoiceRequest,
-) -> PlayerResponse {
-    let now = ctx.clock.server_time_seconds();
-    let args = json!({"skinId": request.skin_id, "voiceLan": request.voice_lan});
-    execute(&ctx, now, "chooseSkinVoice", args).await
-}
-
 async fn execute(
     ctx: &PostContext<'_>,
     now: i64,
     action: &'static str,
     mut args: Value,
 ) -> PlayerResponse {
+    match action {
+        "syncInfo" | "queryMatch" => args["serverAddress"] = json!(ctx.state.autochess_address(ctx.host)),
+        // 组队和重连须下发本实例地址，不能沿用房主或重启前的地址。
+        "createTeam" | "joinTeam" | "startMatch" | "getSceneInfo" => {
+            let Some(address) = ctx.state.autochess_address(ctx.host) else {
+                return service_unavailable();
+            };
+            args["serverAddress"] = json!(address);
+        }
+        _ => {}
+    }
     if ctx.endpoint.path.starts_with("/activity/autochessSeason/") {
         args["legacySeason"] = json!(true);
     }

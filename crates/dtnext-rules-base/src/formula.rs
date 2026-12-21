@@ -1,9 +1,7 @@
 //! 制造站和加工站的配方共用字段。材料类型分别按枚举名和序号保存。
 
 use std::collections::HashMap;
-
-use dtnext_data::{Package, Record};
-
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::tables::BUILDING_TABLE;
 use super::formula_unlock::{RoomRequirement, StageRequirement};
 
@@ -38,12 +36,12 @@ pub fn load<C, T>(
             costs: row.records("Costs").filter_map(|bundle| {
                 Some(cost(
                     bundle.str("Id")?.to_owned(),
-                    bundle.i64("Type").unwrap_or(0),
-                    bundle.i64("Count").unwrap_or(0),
+                    bundle.i64_or_zero("Type"),
+                    bundle.i64_or_zero("Count"),
                 ))
             }).collect(),
             require_rooms: row.records("RequireRooms").map(|room| RoomRequirement {
-                room_flag: room.i64("RoomId").unwrap_or(0),
+                room_flag: room.i64_or_zero("RoomId"),
                 room_level: room.i64("RoomLevel").unwrap_or(1),
                 room_count: room.i64("RoomCount").unwrap_or(1),
             }).collect(),

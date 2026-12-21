@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::battle_reward::grant_reward_item;
 use super::super::*;
 
@@ -21,10 +21,7 @@ fn can_recover_failure_support(record: &Value) -> bool {
     if !record["legacy"].is_null() {
         return false;
     }
-    record["history"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    record["history"].array_items()
         .filter(|run| run["mode"].as_str() == Some("NORMAL"))
         .filter_map(|run| {
             let ended = run["endTs"].as_i64().filter(|ts| *ts > 0)?;
@@ -41,7 +38,7 @@ pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64
     crate::ext::ext_get_str(state, RUN_SEED)
         .and_then(|value| u64::from_str_radix(&value, 16).ok())
         .unwrap_or_else(|| {
-            let now = current["game"]["start"].as_i64().unwrap_or(0);
+            let now = current["game"]["start"].i64_or_zero();
             let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
             seed(
                 now,
@@ -53,13 +50,9 @@ pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64
 
 fn played_normal(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, PLAYED_NORMAL) == Some(1)
-        || state
-            .get_i64(&["rlv2", "outer", THEME, "buff", "score"])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&["rlv2", "outer", THEME, "buff", "score"])
             > 0
-        || state
-            .get_i64(&["rlv2", "outer", THEME, "record", "modeCnt", "NORMAL"])
-            .unwrap_or(0)
+        || state.get_i64_or_zero(&["rlv2", "outer", THEME, "record", "modeCnt", "NORMAL"])
             > 0
 }
 
@@ -81,7 +74,7 @@ pub(super) fn practitioner_unlocked(state: &mut PlayerState, outer: &Value) -> b
     practitioner_grade(outer).is_some()
         || outer["record"]["stageCnt"]
             .as_object()
-            .is_some_and(|stages| stages.values().any(|count| count.as_i64().unwrap_or(0) > 0))
+            .is_some_and(|stages| stages.values().any(|count| count.i64_or_zero() > 0))
         || played_normal(state)
 }
 
@@ -103,7 +96,7 @@ pub(crate) fn settle_normal_opening(
     outer: &mut Value,
     grade: i64,
     won: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !random_group_unlocked(state) {
         let used = current.pointer("/map/zones/1000").is_some()
             && crate::ext::ext_get(state, RECRUIT_GROUP).is_some_and(|group| {
@@ -149,7 +142,7 @@ pub(in crate::rlv2) fn check_entry(
     args: &CreateGameArgs,
     mode: &str,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     RuleError::reject_if(current_theme(state).is_some(), "请先结算当前集成战略对局")?;
     if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
         return Err(RuleError::bad_request("黑流树海尚在重新开局冷却中"));
@@ -170,7 +163,7 @@ pub(in crate::rlv2) fn check_entry(
     }
 }
 
-pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> RuleResult {
     let mut candidate = state.fork();
     if let Some(legacy) = crate::ext::ext_get(&mut candidate, OPENING_LEGACY) {
         candidate.set_value(&["rlv2", "outer", THEME, "record", "legacy"], legacy)?;
@@ -182,7 +175,7 @@ pub(in crate::rlv2) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
 
 pub(in crate::rlv2) use practitioner_character as monthly_character;
 
-pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
+pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> RuleResult<Value> {
     let mut character = mercenary::character(pkg, id, 1).or_internal("实践者养成数据缺失")?;
     character["type"] = json!("MONTHLY");
     character["potentialRank"] = json!(5);
@@ -225,7 +218,7 @@ fn pending_band_items(
 ) -> Value {
     let ids = vec_strings(init, "InitialBandRelic");
     if game["mode"].as_str() == Some("MONTH_TEAM") {
-        let opening = game["predefined"].as_str().unwrap_or_default();
+        let opening = game["predefined"].str_or_empty();
         let superseded = match opening {
             "month_team_1" | "month_team_2" | "month_team_3" | "month_team_4" => "rogue_6_band_18",
             "month_team_5" => "rogue_6_band_17",
@@ -272,7 +265,7 @@ pub(in crate::rlv2) fn prepare(
     game: &mut Value,
     pool_config: Option<&RunPoolConfig>,
     practitioner: Option<Value>,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let normal = game["mode"].as_str() == Some("NORMAL");
     let mut legacy = Vec::new();
     let mut support = false;
@@ -280,10 +273,7 @@ pub(in crate::rlv2) fn prepare(
         let record = state.get(OUTER_RECORD).unwrap_or_default();
         support = crate::ext::ext_get_i64(state, LAST_SUPPORT)
             .map_or_else(|| has_reached_zone3(&record), |n| n == 1);
-        legacy = record["legacy"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        legacy = record["legacy"].array_items()
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect();
         if crate::ext::ext_get_i64(state, FAILURE_RECORDING_REVISION) == Some(1)
@@ -298,8 +288,8 @@ pub(in crate::rlv2) fn prepare(
     }
     game["outer"] = json!({"support":support,"legacy":[]});
 
-    let mode = game["mode"].as_str().unwrap_or_default();
-    let grade = game["modeGrade"].as_i64().unwrap_or_default();
+    let mode = game["mode"].str_or_empty();
+    let grade = game["modeGrade"].i64_or_zero();
     let mut mode_relics: Vec<_> = scrap::legacy_mode_gifts(pkg, &legacy, mode, grade)
         .into_iter()
         .filter_map(|item| item["id"].as_str().map(str::to_owned))
@@ -328,9 +318,7 @@ pub(in crate::rlv2) fn prepare(
         crate::ext::ext_set(state, PRACTITIONER, character)?;
     }
     let bands = pending_band_items(state, pkg, detail, init, game);
-    if bands.as_object().is_none_or(Map::is_empty) {
-        return Err(RuleError::internal("黑流树海没有可选分队"));
-    }
+    RuleError::internal_if(bands.as_object().is_none_or(Map::is_empty), "黑流树海没有可选分队")?;
     events.push(("GAME_INIT_RELIC", "initRelic", json!({"items":bands})));
     let gifts = init_gift_items(pkg, THEME, &legacy);
     if !gifts.is_empty() {
@@ -360,9 +348,7 @@ pub(in crate::rlv2) fn prepare(
         .into_iter()
         .filter(|id| random || id != RANDOM_GROUP)
         .collect();
-    if groups.is_empty() {
-        return Err(RuleError::internal("黑流树海没有可选初始招募组合"));
-    }
+    RuleError::internal_if(groups.is_empty(), "黑流树海没有可选初始招募组合")?;
     events.push((
         "GAME_INIT_RECRUIT_SET",
         "initRecruitSet",
@@ -392,7 +378,7 @@ pub(in crate::rlv2) fn choose_support(
     choice: &str,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
-) -> Result<SelectChoiceOutcome, RuleError> {
+) -> RuleResult<SelectChoiceOutcome> {
     let mut player = current["player"].clone();
     let event = player["pending"].get_mut(0).ok_or_else(out_of_order)?;
     let field = match event["type"].as_str() {
@@ -424,20 +410,16 @@ pub(in crate::rlv2) fn choose_support(
     let mut pushes = Vec::new();
     match choice {
         "choice_ro6_startbuff_3" => {
-            RuleError::reject_if(player["property"]["gold"].as_i64().unwrap_or(0) < 6, "源石锭不足")?;
+            RuleError::reject_if(player["property"]["gold"].i64_or_zero() < 6, "源石锭不足")?;
             add_property_i64(&mut player, "gold", -6);
         }
         "choice_ro6_startbuff_4" => {
-            if player["property"]["hp"]["max"].as_i64().unwrap_or(0) <= 2 {
-                return Err(RuleError::bad_request("目标生命上限不足"));
-            }
+            RuleError::reject_if(player["property"]["hp"]["max"].i64_or_zero() <= 2, "目标生命上限不足")?;
             add_hp(&mut player, "max", -2);
             clamp_hp_current(&mut player);
         }
         "choice_ro6_startbuff_6" => {
-            if current["module"]["scrap"]["limit"].as_i64().unwrap_or(0) < 1 {
-                return Err(RuleError::bad_request("零件箱容量不足"));
-            }
+            RuleError::reject_if(current["module"]["scrap"]["limit"].i64_or_zero() < 1, "零件箱容量不足")?;
             pushes.extend(scrap::adjust_limit(&mut current, -1)?);
         }
         _ => {}
@@ -501,7 +483,7 @@ pub(in crate::rlv2) fn choose_band(
     pkg: &crate::Context<'_>,
     now: i64,
     select: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut current = state.get(&["rlv2", "current"]).ok_or_else(out_of_order)?;
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().ok_or_else(out_of_order)?;
@@ -570,7 +552,7 @@ pub(in crate::rlv2) fn finish_event(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let mut candidate = state.fork();
     let mut current = candidate
         .get(&["rlv2", "current"])
@@ -581,7 +563,7 @@ pub(in crate::rlv2) fn finish_event(
     }
     let pending = player["pending"].as_array().ok_or_else(out_of_order)?;
     let head = pending.first().ok_or_else(out_of_order)?;
-    let kind = head["type"].as_str().unwrap_or_default();
+    let kind = head["type"].str_or_empty();
     let pushes = match kind {
         "GAME_INIT_TEAM" => {
             let character =
@@ -666,7 +648,7 @@ fn enter_first_floor(
     current: &mut Value,
     mut player: Value,
     now: i64,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     let map_seed = run_seed(state, current);
     let unlocked = development::run_unlocked(state);
     let extra_ap = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"))
@@ -690,10 +672,7 @@ fn enter_first_floor(
     crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
 
     let start = &player["cursor"]["position"];
-    let mut adjacent: Vec<_> = current["map"]["zones"][zone.to_string()]["nodes"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let mut adjacent: Vec<_> = current["map"]["zones"][zone.to_string()]["nodes"].object_entries()
         .filter_map(|(id, node)| {
             let pos = &node["pos"];
             (pos["x"] == start["x"] && pos["y"] != start["y"]).then_some(id.clone())
@@ -707,12 +686,7 @@ fn enter_first_floor(
     Ok(pushes)
 }
 
-fn save(
-    state: &mut PlayerState,
-    current: &mut Value,
-    player: Value,
-    map: bool,
-) -> Result<(), RuleError> {
+fn save(state: &mut PlayerState, current: &mut Value, player: Value, map: bool) -> RuleResult {
     for section in ["inventory", "troop", "module", "record", "buff"] {
         state.set_value(&["rlv2", "current", section], current[section].take())?;
     }

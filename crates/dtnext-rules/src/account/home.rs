@@ -1,12 +1,8 @@
 // 背景和主题须有解锁时间，仅满足解锁条件不足以证明拥有。
 
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS, HANDBOOK_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::{RuleError, RuleOptionExt};
 
 const HOME_BACKGROUND_FIELD: &str = "HomeBackgroundData";
 
@@ -28,7 +24,7 @@ pub(crate) fn initialize_starter_appearance(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some((bg, theme)) = starter_appearance(package) else {
         return Ok(());
     };
@@ -52,7 +48,7 @@ pub(crate) fn initialize_backgrounds(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if now <= 0 || state.object_len(&["background", "bgs"]).is_none() {
         return Ok(());
     }
@@ -64,13 +60,13 @@ pub(crate) fn initialize_backgrounds(
         return Ok(());
     };
     let Some(limited) = (0..limits.len())
-        .map(|index| limits.table(index)?.str("Key").filter(|id| !id.is_empty()))
+        .map(|index| limits.table(index)?.nonempty_str("Key"))
         .collect::<Option<std::collections::HashSet<_>>>()
     else {
         return Ok(());
     };
     for row in rows.records() {
-        let Some(id) = row.str("BgId").filter(|id| !id.is_empty()) else {
+        let Some(id) = row.nonempty_str("BgId") else {
             continue;
         };
         if row.str("BgType") == Some("BASE")
@@ -99,15 +95,11 @@ pub fn theme_known(package: &Package, theme_id: &str) -> bool {
         .is_some()
 }
 
-pub(crate) fn appearance_package(package: Option<&Package>) -> Result<&Package, RuleError> {
+pub(crate) fn appearance_package(package: Option<&Package>) -> RuleResult<&Package> {
     package.or_internal("内容包缺失，无法校验界面配置")
 }
 
-pub(crate) fn validate_theme(
-    state: &mut PlayerState,
-    package: &Package,
-    theme_id: &str,
-) -> Result<(), RuleError> {
+pub(crate) fn validate_theme(state: &mut PlayerState, package: &Package, theme_id: &str) -> RuleResult {
     if !theme_known(package, theme_id) {
         return Err(RuleError::bad_request(format!("未知主题：{theme_id}")));
     }
@@ -121,7 +113,7 @@ pub(crate) fn validate_background(
     state: &mut PlayerState,
     package: &Package,
     bg_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !background_known(package, bg_id) {
         return Err(RuleError::bad_request(format!("未知背景：{bg_id}")));
     }
@@ -135,7 +127,7 @@ pub fn set_home_theme(
     state: &mut PlayerState,
     package: Option<&Package>,
     theme_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     validate_theme(state, appearance_package(package)?, theme_id)?;
     Ok(state.set_value(&["homeTheme", "selected"], Value::from(theme_id))?)
 }
@@ -144,12 +136,12 @@ pub fn set_background(
     state: &mut PlayerState,
     package: Option<&Package>,
     bg_id: &str,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     validate_background(state, appearance_package(package)?, bg_id)?;
     Ok(state.set_value(&["background", "selected"], Value::from(bg_id))?)
 }
 
-pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> Result<bool, RuleError> {
+pub fn set_low_power(state: &mut PlayerState, new_value: i64) -> RuleResult<bool> {
     if !(0..=1).contains(&new_value) {
         return Err(RuleError::bad_request(format!(
             "低电量模式开关只能是 0/1（收到 {new_value}）"
@@ -201,7 +193,7 @@ pub fn npc_audio_change_lan(
     package: Option<&Package>,
     char_id: &str,
     voice_lan: &str,
-) -> Result<NpcAudioOutcome, RuleError> {
+) -> RuleResult<NpcAudioOutcome> {
     let Some(package) = package.filter(|pkg| npc_audio_known(pkg, char_id)) else {
         return Ok(NpcAudioOutcome {
             changed: false,

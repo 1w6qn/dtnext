@@ -1,15 +1,11 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
-
 use crate::grant::grant_activity_rewards;
 use super::{
     TABLE, activity_seed, game_day_key, orundum_receipt,
     require_dyn_act_config, require_type, response_field,
 };
-use crate::{random::next_u64, GrantedItem, RuleError};
+use crate::random::next_u64;
 
 const GRID_WIDTH: u8 = 10;
 const BOARD_SIZE: u64 = (GRID_WIDTH as u64) * (GRID_WIDTH as u64);
@@ -39,7 +35,7 @@ struct ActivityDay {
 }
 
 impl ActivityDay {
-    fn read(package: &Package, id: &str, now: i64) -> Result<Self, RuleError> {
+    fn read(package: &Package, id: &str, now: i64) -> RuleResult<Self> {
         let basic = package
             .record(TABLE, "BasicInfo", id)
             .ok_or_else(|| RuleError::bad_request(format!("未知活动：{id}")))?;
@@ -132,7 +128,7 @@ struct Payouts {
 }
 
 impl Payouts {
-    fn read(package: &Package, id: &str, version: Version) -> Result<Self, RuleError> {
+    fn read(package: &Package, id: &str, version: Version) -> RuleResult<Self> {
         if matches!(version, Version::Original) {
             // 兔子谷的内容表仅下发规则文本，300 与 1800 为公开档位。
             return Ok(Self {
@@ -179,10 +175,7 @@ impl Payouts {
     }
 }
 
-fn stored<T: DeserializeOwned>(
-    state: &mut PlayerState,
-    path: &[&str],
-) -> Result<Option<T>, RuleError> {
+fn stored<T: DeserializeOwned>(state: &mut PlayerState, path: &[&str]) -> RuleResult<Option<T>> {
     state
         .get(path)
         .map(|value| {
@@ -198,7 +191,7 @@ fn write_progress(
     version: Version,
     id: &str,
     progress: impl Serialize,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity = serde_json::to_value(progress)?;
     state.set_value(&["activity", version.state_key(), id], activity)?;
     Ok(())
@@ -237,7 +230,7 @@ fn original_state(
     state: &mut PlayerState,
     id: &str,
     day: &ActivityDay,
-) -> Result<(OriginalState, OriginalProgress), RuleError> {
+) -> RuleResult<(OriginalState, OriginalProgress)> {
     let mut activity: OriginalState =
         stored(state, &["activity", Version::Original.state_key(), id])?.unwrap_or_default();
     let mut progress: OriginalProgress = stored(state, &["dnExt", "gridGacha", id])?
@@ -281,13 +274,13 @@ fn save_original(
     id: &str,
     activity: OriginalState,
     progress: OriginalProgress,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let private = serde_json::to_value(progress)?;
     state.set_value(&["dnExt", "gridGacha", id], private)?;
     write_progress(state, Version::Original, id, activity)
 }
 
-fn v2_state(state: &mut PlayerState, id: &str, day: &ActivityDay) -> Result<V2State, RuleError> {
+fn v2_state(state: &mut PlayerState, id: &str, day: &ActivityDay) -> RuleResult<V2State> {
     let mut activity: V2State =
         stored(state, &["activity", Version::V2.state_key(), id])?.unwrap_or_default();
     RuleError::reject_if(activity.today.index > day.index, "当前活动日早于已保存的矿区进度")?;
@@ -316,7 +309,7 @@ pub(super) fn refresh(
     now: i64,
     id: &str,
     version: Version,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let day = ActivityDay::read(package, id, now)?;
     match version {
         Version::Original => {
@@ -337,7 +330,7 @@ pub(super) fn claim(
     id: &str,
     version: Version,
     mut seed: u64,
-) -> Result<Map<String, Value>, RuleError> {
+) -> RuleResult<Map<String, Value>> {
     require_type(package, id, version.state_key())?;
     let day = ActivityDay::read(package, id, now)?;
     let grant = |state: &mut PlayerState, count| {

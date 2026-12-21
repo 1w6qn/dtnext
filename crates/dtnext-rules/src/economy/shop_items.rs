@@ -1,14 +1,10 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
-use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM, RewardBundle};
+use dtnext_rules_core::reward::{merge_item, merge_items, ITEM_TYPE_ENUM};
 use dtnext_rules_core::tables::{ITEMS_CONTAINER, ITEM_CLASS, ITEM_TABLE};
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-
 use dtnext_rules_core::item::consumable::{self, GrantSource};
-use crate::{GrantedItem, RuleError, RuleOptionExt};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
 
@@ -19,10 +15,8 @@ pub(crate) fn charge_consumable(
     item_id: &str,
     inst_id: Option<i64>,
     amount: i64,
-) -> Result<bool, RuleError> {
-    if amount < 0 || item_id.is_empty() {
-        return Err(RuleError::internal("商店消耗品扣费配置无效"));
-    }
+) -> RuleResult<bool> {
+    RuleError::internal_if(amount < 0 || item_id.is_empty(), "商店消耗品扣费配置无效")?;
     if amount == 0 {
         return Ok(true);
     }
@@ -128,7 +122,7 @@ pub(super) fn free_gift_days(
     package: &Package,
     good_id: &str,
     item_id: &str,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     const RULES: &[u8] = include_bytes!("../../../../data/rule-data/shop-free-gp-expiry.json");
     let policies = package.cached_projection(|| {
         dtnext_json::from_slice::<BTreeMap<String, FreeGiftExpiry>>(
@@ -143,8 +137,7 @@ pub(super) fn free_gift_days(
         FreeGiftExpiryBasis::ClaimedAtPlusItemTableDays => {
             let rows = package.root_record(ITEM_TABLE, ITEM_CLASS)
                 .and_then(|table| table.list("ItemTimeLimit")).or_internal("免费礼包物品期限表未加载")?;
-            let days = (0..rows.len())
-                .filter_map(|i| rows.table(i))
+            let days = rows.records()
                 .find(|row| row.str("Key") == Some(item_id))
                 .and_then(|row| row.i64("Value"))
                 .filter(|&days| days > 0).or_internal("免费礼包缺少可用的物品期限")?;
@@ -164,14 +157,12 @@ fn consumable_expiry(
     voucher: Option<&crate::VoucherTable>,
     reward: &RewardBundle,
     gift: Option<FreeGiftClaim<'_>>,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let item_type = package
         .record(ITEM_TABLE, ITEMS_CONTAINER, &reward.id)
         .and_then(|item| item.i64("ItemType"))
         .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value));
-    if item_type != Some(reward.item_type.as_str()) {
-        return Err(RuleError::internal("商店消耗品类型与内容包不一致"));
-    }
+    RuleError::internal_if(item_type != Some(reward.item_type.as_str()), "商店消耗品类型与内容包不一致")?;
     let timed_items = package.keys(ITEM_TABLE, "ItemTimeLimit").or_internal("商店物品期限索引未加载")?;
     let permanent = verified_permanent_type(&reward.id) == Some(reward.item_type.as_str())
         || (reward.item_type == "VOUCHER_PICK"
@@ -235,14 +226,12 @@ fn plan_reward(
     gift: Option<FreeGiftClaim<'_>>,
     depth: usize,
     plan: &mut Vec<PlannedReward>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if reward.id.is_empty() || !(1..=MAX_COUNT).contains(&reward.count) {
         return Err(RuleError::internal("商店奖励物品或数量配置无效"));
     }
     if reward.item_type == "UNI_COLLECTION" {
-        if depth >= 8 {
-            return Err(RuleError::internal("商店家具收藏包嵌套过深"));
-        }
+        RuleError::internal_if(depth >= 8, "商店家具收藏包嵌套过深")?;
         let package = package.or_internal("商店家具收藏包需要内容包")?;
         let contents = package
             .record(ITEM_TABLE, "UniCollectionInfo", &reward.id)
@@ -250,8 +239,7 @@ fn plan_reward(
             .filter(|list| !list.is_empty()).or_internal("商店家具收藏包内容缺失或为空")?;
         for index in 0..contents.len() {
             let nested = contents.table(index).or_internal("商店家具收藏包条目无效")?;
-            let id = nested
-                .str("Id").filter(|id| !id.is_empty()).or_internal("商店家具收藏包物品 ID 缺失")?;
+            let id = nested.nonempty_str("Id").or_internal("商店家具收藏包物品 ID 缺失")?;
             let item_type = nested
                 .i64("Type")
                 .and_then(|value| package.enum_name(ITEM_TYPE_ENUM, value))
@@ -306,7 +294,7 @@ pub(crate) fn grant_rewards(
     package: Option<&Package>,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     grant_rewards_with_voucher(state, package, None, now, rewards)
 }
 
@@ -316,7 +304,7 @@ pub(super) fn grant_rewards_with_voucher(
     voucher: Option<&crate::VoucherTable>,
     now: i64,
     rewards: &[RewardBundle],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     issue_rewards(state, package, voucher, now, rewards, None)
 }
 
@@ -326,7 +314,7 @@ pub(super) fn grant_gp_rewards(
     now: i64,
     rewards: &[RewardBundle],
     free_good: Option<&str>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let gift = free_good.map(|good_id| FreeGiftClaim { good_id, now });
     issue_rewards(state, package, None, now, rewards, gift)
 }
@@ -338,7 +326,7 @@ fn issue_rewards(
     now: i64,
     rewards: &[RewardBundle],
     gift: Option<FreeGiftClaim<'_>>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let mut plan = Vec::new();
     for reward in rewards {
         plan_reward(package, voucher, reward, gift, 0, &mut plan)?;

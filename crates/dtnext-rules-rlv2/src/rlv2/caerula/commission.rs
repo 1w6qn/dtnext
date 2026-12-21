@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use super::super::*;
 
@@ -51,7 +51,7 @@ pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq:
     let busy = matches!(player["nodeMission"]["state"].as_i64(), Some(0 | 1));
     for (choice, rarity) in [(1, 2), (2, 1), (3, 0)] {
         let mut eligible = tasks(detail)
-            .filter(|row| row.i64("TaskRarity").unwrap_or(0) == rarity)
+            .filter(|row| row.i64_or_zero("TaskRarity") == rarity)
             .filter_map(|row| row.str("TaskId"))
             .collect::<Vec<_>>();
         eligible.sort_unstable();
@@ -69,7 +69,7 @@ pub(in crate::rlv2) fn offer(detail: &Record<'_>, player: &Value, now: i64, seq:
     json!({"id":SCENE,"choices":choices,"choiceAdditional":additional})
 }
 
-pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn accept(player: &mut Value, scene: &Value, choice: &str) -> RuleResult {
     if scene["id"].as_str() != Some(SCENE) || choice == "choice_ro2_task_4" {
         return Ok(());
     }
@@ -90,9 +90,7 @@ fn advance(player: &mut Value, amount: i64) {
     }
     let task = &mut player["nodeMission"];
     let target = task["progress"][1].as_i64().unwrap_or(1);
-    let count = task["progress"][0]
-        .as_i64()
-        .unwrap_or(0)
+    let count = task["progress"][0].i64_or_zero()
         .saturating_add(amount)
         .min(target);
     task["progress"][0] = json!(count);
@@ -179,7 +177,7 @@ pub(in crate::rlv2) fn record_lineup(
     state: &mut PlayerState,
     pkg: &Package,
     squad: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(current) = state
         .get(&["rlv2", "current"])
         .filter(|current| current["game"]["theme"].as_str() == Some(THEME))
@@ -247,7 +245,7 @@ pub(in crate::rlv2) fn battle_dice(
         .and_then(|id| outcome.skill_triggers.get(id))
         .copied()
         .unwrap_or_default();
-    let available = current["module"]["dice"]["count"].as_i64().unwrap_or(0);
+    let available = current["module"]["dice"]["count"].i64_or_zero();
     let spent = deployed
         .max(triggered)
         .min(available)
@@ -415,7 +413,7 @@ pub fn node_mission(
     pkg: &Package,
     now: i64,
     action: NodeMissionAction,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     RuleError::reject_if(current_theme(state).as_deref() != Some(THEME), "当前没有水月与深蓝之树对局")?;
     let mut player = state
         .get(&["rlv2", "current", "player"])
@@ -441,7 +439,7 @@ pub fn node_mission(
             {
                 return Err(RuleError::bad_request("当前无法提交地区委托"));
             }
-            let id = player["nodeMission"]["id"].as_str().unwrap_or_default();
+            let id = player["nodeMission"]["id"].str_or_empty();
             let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).or_internal("地区委托配置缺失")?;
             let row = tasks(&detail)
                 .find(|row| row.str("TaskId") == Some(id)).or_internal("地区委托配置缺失")?;

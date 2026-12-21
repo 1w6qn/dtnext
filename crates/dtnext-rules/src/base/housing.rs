@@ -1,9 +1,6 @@
 // 私人宿舍的 owners 和干员的 privateRooms 必须双向一一对应。客户端用 -1 清空归属。
 
-use dtnext_state::PlayerState;
-use serde_json::Value;
-
-use crate::RuleError;
+use dtnext_rules_core::prelude::*;
 
 pub const PRIVATE_ROOMS: &str = "PRIVATE";
 pub const EMPTY_CHAR_INST: i64 = -1;
@@ -62,7 +59,7 @@ pub fn set_private_dorm_owner(
     state: &mut PlayerState,
     slot_id: &str,
     char_inst_id: Option<i64>,
-) -> Result<SetDormOwnerOutcome, RuleError> {
+) -> RuleResult<SetDormOwnerOutcome> {
     let private = state
         .get(&["building", "rooms", PRIVATE_ROOMS])
         .and_then(|value| value.as_object().cloned())

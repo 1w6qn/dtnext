@@ -5,117 +5,32 @@ use serde_json::Value;
 use crate::bindings::PlayerResponse;
 use crate::server::{PostContext, bad_request};
 
-pub(crate) async fn milestone(
-    ctx: PostContext<'_>,
-    req: request::Act1LockGetMilestoneRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::Claim {
-        milestone_id: Some(req.mid),
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn milestone_batch(
-    ctx: PostContext<'_>,
-    req: request::Act1LockGetMilestoneBatchRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::Claim { milestone_id: None };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn refresh_squad(
-    ctx: PostContext<'_>,
-    req: request::Act1LockRefreshSquadRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::RefreshSquad {
-        stage_id: req.stage_id,
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn set_squad(
-    ctx: PostContext<'_>,
-    req: request::Act1LockSetSquadRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::SetSquad {
-        stage_id: req.stage_id,
-        squad: req.squad,
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn set_defend(
-    ctx: PostContext<'_>,
-    req: request::Act1LockSetDefendRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::SetDefend {
-        stage_id: req.stage_id,
-        is_defend: req.is_defend,
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act1LockInterlockBattleStartRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::Start {
-        stage_id: req.stage_id,
-        use_special: req.use_special.unwrap_or_default(),
-        practice: false,
-        replay: false,
-        final_trial: false,
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
-}
-
-pub(crate) async fn final_battle_start(
-    ctx: PostContext<'_>,
-    req: request::Act1LockFinalBattleStartRequest,
-) -> PlayerResponse {
-    let command = InterlockCommand::Start {
-        stage_id: req.stage_id,
-        use_special: req.use_special.unwrap_or_default(),
-        practice: req.use_practice_ticket.unwrap_or_default(),
-        replay: req.is_replay.unwrap_or_default(),
-        final_trial: true,
-    };
-    ctx.player()
-        .execute(Interlock {
-            activity_id: req.activity_id,
-            command,
-        })
-        .await
+crate::bindings::scoped_commands! {
+    Interlock(req) { activity_id: req.activity_id, command } {
+        milestone: Act1LockGetMilestoneRequest => InterlockCommand::Claim { milestone_id: Some(req.mid) };
+        milestone_batch: Act1LockGetMilestoneBatchRequest =>
+            InterlockCommand::Claim { milestone_id: None };
+        refresh_squad: Act1LockRefreshSquadRequest =>
+            InterlockCommand::RefreshSquad { stage_id: req.stage_id };
+        set_squad: Act1LockSetSquadRequest =>
+            InterlockCommand::SetSquad { stage_id: req.stage_id, squad: req.squad };
+        set_defend: Act1LockSetDefendRequest =>
+            InterlockCommand::SetDefend { stage_id: req.stage_id, is_defend: req.is_defend };
+        battle_start: Act1LockInterlockBattleStartRequest => InterlockCommand::Start {
+            stage_id: req.stage_id,
+            use_special: req.use_special.unwrap_or_default(),
+            practice: false,
+            replay: false,
+            final_trial: false,
+        };
+        final_battle_start: Act1LockFinalBattleStartRequest => InterlockCommand::Start {
+            stage_id: req.stage_id,
+            use_special: req.use_special.unwrap_or_default(),
+            practice: req.use_practice_ticket.unwrap_or_default(),
+            replay: req.is_replay.unwrap_or_default(),
+            final_trial: true,
+        };
+    }
 }
 
 pub(crate) async fn battle_finish(

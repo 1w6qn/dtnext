@@ -1,10 +1,5 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
 use crate::grant::grant_rewards_with_chars;
-use crate::RuleError;
 
 pub(in crate::activities) struct Milestone {
     pub id: String,
@@ -29,8 +24,8 @@ pub(in crate::activities) fn grant_reached(
     rows: Vec<Milestone>,
     requested: Option<&str>,
     points: i64,
-    mut resolve_reward: impl FnMut(&mut PlayerState, &RewardBundle) -> Result<Vec<RewardBundle>, RuleError>,
-) -> Result<(Vec<String>, Vec<Value>), RuleError> {
+    mut resolve_reward: impl FnMut(&mut PlayerState, &RewardBundle) -> RuleResult<Vec<RewardBundle>>,
+) -> RuleResult<(Vec<String>, Vec<Value>)> {
     let mut milestone_list = Vec::new();
     let mut rewards = Vec::new();
     for row in rows {

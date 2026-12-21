@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use dtnext_rules_core::activity::boss_rush::{fixed_team_chars, rewarding, season, TYPE as ACTIVITY};
 use dtnext_rules_core::character::{record_profession, CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER};
 use dtnext_rules_core::medal::stat_number;
-
 use super::*;
 
 pub(crate) struct BossRushBattleMissionCtx<'a> {
@@ -24,7 +22,7 @@ pub(crate) fn refresh_boss_rush_missions(
     state: &mut PlayerState,
     pkg: &Package,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     update_missions(state, pkg, activity_id, None)
 }
 
@@ -32,7 +30,7 @@ pub(crate) fn record_boss_rush_battle(
     state: &mut PlayerState,
     pkg: &Package,
     ctx: &BossRushBattleMissionCtx<'_>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if rewarding(pkg, ctx.activity_id, ctx.started_at) {
         update_missions(state, pkg, ctx.activity_id, Some(ctx))?;
     }
@@ -44,7 +42,7 @@ fn update_missions(
     pkg: &Package,
     activity_id: &str,
     battle: Option<&BossRushBattleMissionCtx<'_>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !state.contains(&["activity", ACTIVITY, activity_id]) {
         return Ok(());
     }
@@ -75,7 +73,7 @@ fn update_mission(
     battle: Option<&BossRushBattleMissionCtx<'_>>,
     custom: &[String],
     squad: &[String],
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
     {
@@ -140,15 +138,10 @@ fn custom_chars(state: &mut PlayerState, ctx: &BossRushBattleMissionCtx<'_>) -> 
     let mut chars: Vec<_> = ctx
         .squad
         .get("slots")
-        .unwrap_or(ctx.squad)
-        .as_array()
-        .into_iter()
-        .flatten()
+        .unwrap_or(ctx.squad).array_items()
         .filter_map(|slot| {
-            let inst = slot.get("charInstId").and_then(Value::as_i64)?;
-            if let Some(id) = slot
-                .get("currentTmpl")
-                .and_then(Value::as_str)
+            let inst = slot.field_i64("charInstId")?;
+            if let Some(id) = slot.field_str("currentTmpl")
                 .filter(|id| !id.is_empty())
             {
                 return Some(id.to_owned());
@@ -165,7 +158,7 @@ fn custom_chars(state: &mut PlayerState, ctx: &BossRushBattleMissionCtx<'_>) -> 
 }
 
 fn stat_rows<'a>(stats: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    stats[key].as_array().into_iter().flatten()
+    stats[key].array_items()
 }
 
 fn char_count(stats: &Value, event: &str, accept: impl Fn(&str) -> bool) -> i64 {
@@ -190,10 +183,7 @@ fn skill_count(stats: &Value, wanted: &str) -> i64 {
 }
 
 fn extra_rows(stats: &Value) -> impl Iterator<Item = (&str, i64)> {
-    stats["extraBattleInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    stats["extraBattleInfo"].object_entries()
         .map(|(key, value)| (key.as_str(), stat_number(Some(value)).max(0)))
 }
 
@@ -225,8 +215,7 @@ fn has_power(pkg: &Package, char_id: &str, wanted: &str) -> bool {
     matches(&row)
         || row.table("MainPower").as_ref().is_some_and(matches)
         || row.list("SubPower").is_some_and(|list| {
-            (0..list.len())
-                .filter_map(|index| list.table(index))
+            list.records()
                 .any(|power| matches(&power))
         })
 }
@@ -371,7 +360,7 @@ pub(super) fn confirm_mission(
     meta: &MissionDef,
     group: &GroupDef,
     out: &mut MissionOutcome,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity_id = meta.mission_group.as_str();
     if !state.contains(&["activity", ACTIVITY, activity_id]) {
         return Ok(());

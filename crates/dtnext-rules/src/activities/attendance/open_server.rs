@@ -1,12 +1,8 @@
 // history 中的 1 表示已达成、未领取。客户端的连签 reward 是单个对象或 null，只有终奖 rewards 是数组。
 
-use dtnext_data::{Package, Record};
-use dtnext_rules_core::reward::{item_type_name, RewardBundle};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_rules_core::reward::item_type_name;
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::{GrantedItem, RuleError};
 
 pub mod v3;
 
@@ -26,12 +22,9 @@ const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 fn active_schedule_id(package: &Package, now: i64) -> Option<String> {
     let root = package.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?;
     let schedule = root.list(SCHEDULE_FIELD)?;
-    for index in 0..schedule.len() {
-        let Some(entry) = schedule.table(index) else {
-            continue;
-        };
-        let start = entry.i64("StartTs").unwrap_or(0);
-        let end = entry.i64("EndTs").unwrap_or(0);
+    for entry in schedule.records() {
+        let start = entry.i64_or_zero("StartTs");
+        let end = entry.i64_or_zero("EndTs");
         if start <= now && now <= end {
             return entry.str("Id").map(str::to_string);
         }
@@ -59,14 +52,14 @@ fn reward_at(
     if id.is_empty() {
         return None;
     }
-    let count = item.i64("Count").unwrap_or(0);
+    let count = item.i64_or_zero("Count");
     if count <= 0 {
         return None;
     }
     Some(GrantedItem {
         id,
         count,
-        ty: item_type_name(package, item.i64("ItemType").unwrap_or(0)),
+        ty: item_type_name(package, item.i64_or_zero("ItemType")),
     })
 }
 
@@ -78,7 +71,7 @@ fn read_partition(state: &mut PlayerState) -> Map<String, Value> {
 }
 
 // openServer 包含数组，可能已存为 Raw 叶子，须整体读写。
-fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> Result<(), RuleError> {
+fn write_partition(state: &mut PlayerState, map: &Map<String, Value>) -> RuleResult {
     state.set_value(&["openServer"], Value::Object(map.clone()))?;
     Ok(())
 }
@@ -121,7 +114,7 @@ fn advance_chain_login(
     state: &mut PlayerState,
     chain: &mut Map<String, Value>,
     gap_days: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let length = {
         let history = history_mut(chain, "history");
         if history.len() >= CHAIN_DAYS {
@@ -164,7 +157,7 @@ fn ensure_daily(
     map: &mut Map<String, Value>,
     package: &Package,
     now: i64,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let schedule_id = active_schedule_id(package, now);
     let active = schedule_id.is_some();
 
@@ -204,11 +197,7 @@ fn ensure_daily(
     Ok(active && stored.is_none_or(|previous| day >= previous))
 }
 
-pub fn refresh_daily(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<bool, RuleError> {
+pub fn refresh_daily(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<bool> {
     let mut prepared = state.fork();
     let mut map = read_partition(&mut prepared);
     let active = ensure_daily(&mut prepared, &mut map, package, now)?;
@@ -249,7 +238,7 @@ fn claim_reward(
     activity: &str,
     days: usize,
     index: usize,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     let mut prepared = state.fork();
     let mut map = read_partition(&mut prepared);
     let active = ensure_daily(&mut prepared, &mut map, package, now)?;
@@ -262,9 +251,7 @@ fn claim_reward(
     };
     if let Some(reward) = &reward {
         let granted = crate::grant_rewards(&mut prepared, Some(package), now, &[reward_bundle(reward)])?;
-        if granted.is_empty() {
-            return Err(RuleError::internal("开服签到奖励未发放"));
-        }
+        RuleError::internal_if(granted.is_empty(), "开服签到奖励未发放")?;
         clear_history_slot(&mut map, activity, index);
         update_availability(&mut map, activity, days, active);
     }
@@ -278,7 +265,7 @@ pub fn chain_login_reward(
     package: &Package,
     now: i64,
     index: i64,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     if index < 0 || index >= CHAIN_FINAL_INDEX as i64 {
         return Ok(None);
     }
@@ -297,7 +284,7 @@ pub fn chain_login_final_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> RuleResult<Vec<GrantedItem>> {
     let reward = claim_reward(
         state,
         package,
@@ -315,7 +302,7 @@ pub fn open_server_checkin_reward(
     package: &Package,
     now: i64,
     index: i64,
-) -> Result<Option<GrantedItem>, RuleError> {
+) -> RuleResult<Option<GrantedItem>> {
     if index < 0 || index >= CHECKIN_DAYS as i64 {
         return Ok(None);
     }

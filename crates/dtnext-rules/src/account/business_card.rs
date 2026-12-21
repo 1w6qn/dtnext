@@ -1,10 +1,5 @@
 use std::collections::HashSet;
-
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 
 pub use dtnext_rules_core::tables::{DISPLAY_META_TABLE, DISPLAY_META_CLASS};
 
@@ -20,7 +15,7 @@ pub enum NameCardKind {
     Component,
 }
 
-fn card_data(package: &Package) -> Result<Record<'_>, RuleError> {
+fn card_data(package: &Package) -> RuleResult<Record<'_>> {
     package
         .root_record(DISPLAY_META_TABLE, DISPLAY_META_CLASS)
         .and_then(|root| root.table("NameCardV2Data")).or_internal("内容包缺少名片配置")
@@ -41,11 +36,7 @@ fn card_entry<'a>(data: Record<'a>, kind: NameCardKind, id: &str) -> Option<Reco
 }
 
 // 已有分区即使为 null 也属于存档，不能重新发放初始主题。
-pub(crate) fn initialize_default(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn initialize_default(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if state.contains(&["nameCardStyle"]) {
         return Ok(());
     }
@@ -67,7 +58,7 @@ pub(crate) fn initialize_default(
     };
     // FBO 会省略零值和 false，确认内置主题还需检查解锁条件和排期均为空。
     if skin.str("Id") != Some(id)
-        || skin.i64("UnlockConditionCnt").unwrap_or_default() != 0
+        || skin.i64_or_zero("UnlockConditionCnt") != 0
         || skin.bool("IsTimeLimit").unwrap_or_default()
         || !skin.string_list("UnlockDescList").is_some_and(|list| list.is_empty())
         || !skin.list("TimeLimitInfoList").is_some_and(|list| list.is_empty())
@@ -97,7 +88,7 @@ fn boolean(value: &Value) -> Option<bool> {
     }
 }
 
-fn owned_skin<'a>(style: &Value, data: Record<'a>, id: &str) -> Result<Record<'a>, RuleError> {
+fn owned_skin<'a>(style: &Value, data: Record<'a>, id: &str) -> RuleResult<Record<'a>> {
     let skin = card_entry(data, NameCardKind::Skin, id)
         .ok_or_else(|| RuleError::bad_request(format!("未知名片皮肤：{id}")))?;
     if style
@@ -116,7 +107,7 @@ fn owned_skin<'a>(style: &Value, data: Record<'a>, id: &str) -> Result<Record<'a
 fn object_field<'a>(
     object: &'a mut Map<String, Value>,
     field: &str,
-) -> Result<&'a mut Map<String, Value>, RuleError> {
+) -> RuleResult<&'a mut Map<String, Value>> {
     if !object.contains_key(field) {
         object.insert(field.to_string(), Value::Object(Map::new()));
     }
@@ -132,7 +123,7 @@ pub fn edit_name_card(
     package: Option<&Package>,
     flag: i64,
     content: &Value,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if flag <= 0 || flag & !ALL_FLAGS != 0 {
         return Ok(false);
     }
@@ -142,9 +133,7 @@ pub fn edit_name_card(
     let package = package.or_internal("内容包未加载，无法校验名片")?;
     let data = card_data(package)?;
     let mut style = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
-    if !style.is_object() {
-        return Err(RuleError::internal("nameCardStyle 存档必须是对象"));
-    }
+    RuleError::internal_if(!style.is_object(), "nameCardStyle 存档必须是对象")?;
 
     if flag & COMPONENT_ORDER != 0 {
         let Some(Value::Array(components)) = content.get("component") else {
@@ -171,7 +160,7 @@ pub fn edit_name_card(
     }
 
     if flag & (SKIN_ID | SKIN_TMPL) != 0 {
-        let Some(id) = content.get("skinId").and_then(Value::as_str) else {
+        let Some(id) = content.field_str("skinId") else {
             return Ok(false);
         };
         if id.is_empty() {
@@ -183,7 +172,7 @@ pub fn edit_name_card(
             skin.insert("selected".to_string(), Value::String(id.to_string()));
         }
         if flag & SKIN_TMPL != 0 {
-            let Some(template) = content.get("skinTmpl").and_then(Value::as_i64) else {
+            let Some(template) = content.field_i64("skinTmpl") else {
                 return Ok(false);
             };
             let count = skin_data
@@ -196,7 +185,7 @@ pub fn edit_name_card(
     }
 
     if flag & MISC != 0 {
-        let Some(misc) = content.get("misc").and_then(Value::as_object) else {
+        let Some(misc) = content.field_object("misc") else {
             return Ok(false);
         };
         // 旧档用 0/1 表示布尔值。语义相同时保留原表示，避免无效编辑推进任务。

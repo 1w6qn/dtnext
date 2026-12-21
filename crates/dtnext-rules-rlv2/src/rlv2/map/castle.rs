@@ -22,7 +22,7 @@ pub(crate) fn generate_castle_zone(
     mode_grade: i64,
     predefined: Option<&str>,
     returning: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let (columns, tail) = match zone {
         1 => (4, SHOP),
         2 => (5, TREASURE),

@@ -6,7 +6,7 @@ fn contains_stage(meta: &MissionDef, stage_id: &str) -> bool {
 }
 
 /// 战斗结算按退款后的净消耗累计理智。
-pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> Result<usize, RuleError> {
+pub fn on_cost_ap(state: &mut PlayerState, pkg: &Package, ap: i64) -> RuleResult<usize> {
     add_progress(state, pkg, MissionTemplate::CostAp, ap)
 }
 
@@ -20,7 +20,7 @@ pub(crate) fn advance_battle(
     ctx: &BattleMissionCtx,
     main_boss_kills: impl Fn() -> i64,
     rules: &MissionRules,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let mut event = MissionExecutor::new(state, pkg).excluding(rules.external_progress);
     let mut touched = 0;
     let rank = ctx.complete_state;

@@ -1,12 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::mission::MissionDef;
-use dtnext_state::{EXT_PARTITION, PlayerState};
-use serde_json::{Value, json};
-
-use crate::RuleError;
-
+use dtnext_state::EXT_PARTITION;
 use super::{Content, EXT, ID, SAVE, entries};
 
 const PROGRESS: &str = "missionProgress";
@@ -19,7 +14,7 @@ pub(super) fn battle_event(
     boss_state: i64,
     skills: &BTreeMap<String, i64>,
     damage: &BTreeMap<String, i64>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     highest(state, "stage", stage_id, progress)?;
     if boss_state == BOSS_KILLED {
         highest(state, "boss", stage_id, progress)?;
@@ -28,22 +23,15 @@ pub(super) fn battle_event(
     add_counts(state, "damage", damage)
 }
 
-pub(super) fn gain_items(
-    state: &mut PlayerState,
-    items: &BTreeMap<String, i64>,
-) -> Result<(), RuleError> {
+pub(super) fn gain_items(state: &mut PlayerState, items: &BTreeMap<String, i64>) -> RuleResult {
     add_counts(state, "items", items)
 }
 
-pub(super) fn evolve(state: &mut PlayerState, char_id: &str, phase: i64) -> Result<(), RuleError> {
+pub(super) fn evolve(state: &mut PlayerState, char_id: &str, phase: i64) -> RuleResult {
     highest(state, "elite", char_id, phase)
 }
 
-pub(super) fn sync(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(super) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     crate::activities::missions::refresh_halfidle_missions(state, pkg, now)?;
     crate::system_push::settle_activity_medals(state, pkg, now, ID)
 }
@@ -52,27 +40,18 @@ pub(crate) fn active(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
     super::rewarding(pkg, now) && super::entered(state) && state.contains(&SAVE)
 }
 
-fn highest(
-    state: &mut PlayerState,
-    category: &str,
-    key: &str,
-    value: i64,
-) -> Result<(), RuleError> {
+fn highest(state: &mut PlayerState, category: &str, key: &str, value: i64) -> RuleResult {
     let path = [EXT_PARTITION, EXT, PROGRESS, category, key];
-    if value > state.get_i64(&path).unwrap_or(0) {
+    if value > state.get_i64_or_zero(&path) {
         state.set_i64(&path, value)?;
     }
     Ok(())
 }
 
-fn add_counts(
-    state: &mut PlayerState,
-    category: &str,
-    counts: &BTreeMap<String, i64>,
-) -> Result<(), RuleError> {
+fn add_counts(state: &mut PlayerState, category: &str, counts: &BTreeMap<String, i64>) -> RuleResult {
     for (key, value) in counts.iter().filter(|(_, value)| **value > 0) {
         let path = [EXT_PARTITION, EXT, PROGRESS, category, key.as_str()];
-        let previous = state.get_i64(&path).unwrap_or(0);
+        let previous = state.get_i64_or_zero(&path);
         state.set_i64(&path, previous.saturating_add(*value))?;
     }
     Ok(())
@@ -98,7 +77,7 @@ impl Progress {
         }
     }
 
-    pub(crate) fn save_baselines(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub(crate) fn save_baselines(&self, state: &mut PlayerState) -> RuleResult {
         if let Some(baselines) = &self.initial_baselines {
             state.set_value(
                 &[EXT_PARTITION, EXT, PROGRESS, "baselines"],
@@ -189,10 +168,7 @@ impl Progress {
     }
 
     pub(crate) fn elite_count(&self, phase: i64) -> i64 {
-        let mut reached: BTreeSet<&str> = self.recorded["elite"]
-            .as_object()
-            .into_iter()
-            .flat_map(|chars| chars.iter())
+        let mut reached: BTreeSet<&str> = self.recorded["elite"].object_entries()
             .filter_map(|(id, value)| (count(value) >= phase).then_some(id.as_str()))
             .collect();
         reached.extend(
@@ -203,10 +179,7 @@ impl Progress {
     }
 
     fn roster_elites(&self) -> impl Iterator<Item = (&str, i64)> {
-        self.client["troop"]["char"]
-            .as_object()
-            .into_iter()
-            .flat_map(|roster| roster.values())
+        self.client["troop"]["char"].object_values()
             .filter_map(|member| {
                 Some((member["charId"].as_str()?, member["evolvePhase"].as_i64()?))
             })
@@ -237,5 +210,5 @@ impl Progress {
 }
 
 fn count(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
+    value.i64_or_zero()
 }

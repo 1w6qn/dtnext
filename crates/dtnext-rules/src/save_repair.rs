@@ -3,11 +3,9 @@
 mod references;
 
 use std::sync::OnceLock;
-
 use anyhow::{bail, Context, Result};
-use dtnext_data::Package;
-use dtnext_state::{PlayerState, STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
-use serde_json::{json, Map, Value};
+use dtnext_rules_core::prelude::*;
+use dtnext_state::{STANDARD_SQUAD_COUNT, STANDARD_SQUAD_SLOTS, standard_squads};
 
 // 空字典不携带条目模板，不能用默认值生成资产、任务或通关记录。
 const DEFAULTS: &str = r#"{
@@ -119,9 +117,7 @@ fn repair_records(root: &mut Map<String, Value>) {
         .unwrap();
     chars.retain(|key, value| {
         key.parse::<i64>().is_ok_and(|id| id > 0)
-            && value
-                .get("charId")
-                .and_then(Value::as_str)
+            && value.field_str("charId")
                 .is_some_and(|id| !id.is_empty())
     });
     let character_defaults = json!({"favorPoint":0.0,"potentialRank":0,"mainSkillLvl":1,
@@ -196,13 +192,13 @@ fn repair_replay_flags(root: &mut Map<String, Value>) {
         .get("dnExt")
         .and_then(|ext| ext.pointer("/battle/replays"))
         .and_then(Value::as_object);
-    let Some(dungeon) = root.get("dungeon").and_then(Value::as_object) else {
+    let Some(dungeon) = root.field_object("dungeon") else {
         return;
     };
-    let Some(stages) = dungeon.get("stages").and_then(Value::as_object) else {
+    let Some(stages) = dungeon.field_object("stages") else {
         return;
     };
-    let legacy = dungeon.get("battleReplays").and_then(Value::as_object);
+    let legacy = dungeon.field_object("battleReplays");
     let has_replay = |map: Option<&Map<String, Value>>, id: &str| {
         map.and_then(|map| map.get(id))
             .and_then(Value::as_str)
@@ -291,9 +287,7 @@ fn repair_profile(profile: &mut Value) {
     }
     let skills = profile["skills"].as_array_mut().unwrap();
     skills.retain(|skill| {
-        skill
-            .get("skillId")
-            .and_then(Value::as_str)
+        skill.field_str("skillId")
             .is_some_and(|id| !id.is_empty())
     });
     let defaults = SKILL.get_or_init(|| {
@@ -342,7 +336,7 @@ fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<Stri
 
 fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
     use crate::char_rotation::{DEFAULT_BACKGROUND, DEFAULT_THEME};
-    let registered = root["status"]["registerTs"].as_i64().unwrap_or(0);
+    let registered = root["status"]["registerTs"].i64_or_zero();
     let unlock = registered.max(1);
 
     // These two placeholders came from the minimal seed, not from player selections.
@@ -565,7 +559,7 @@ fn plan(
         .unwrap()
         .entry("saveRepair")
         .or_insert_with(|| json!({"version":1,"originals":{}}));
-    if archive.get("version").and_then(Value::as_i64) != Some(1)
+    if archive.field_i64("version") != Some(1)
         || !archive.get("originals").is_some_and(Value::is_object)
     {
         originals.insert(
@@ -590,12 +584,10 @@ fn plan(
 /// 在加载候选态中重放；调用方必须传播错误，拒绝发布未恢复的玩家。
 pub fn replay(state: &mut PlayerState, payload: &[u8]) -> Result<()> {
     let value: Value = dtnext_json::from_slice(payload)?;
-    if value.get("version").and_then(Value::as_i64) != Some(1) {
+    if value.field_i64("version") != Some(1) {
         bail!("unsupported save repair version");
     }
-    let partitions = value
-        .get("partitions")
-        .and_then(Value::as_object)
+    let partitions = value.field_object("partitions")
         .context("missing save repair partitions")?;
     for (key, value) in partitions {
         // 单个顶层键路径始终非空，不经过损坏子树的惰性解析；保留其它重放脏位。

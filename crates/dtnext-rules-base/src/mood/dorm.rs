@@ -501,16 +501,7 @@ impl DormTeamRate {
 
 const DORM_LOCK_ENABLED: &[&str] = &["building", "dormSingleLockAt"];
 
-pub fn dorm_lock_enabled(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some()
-}
-
-pub fn enable_dorm_lock(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !dorm_lock_enabled(state) {
-        crate::ext::ext_set_i64(state, DORM_LOCK_ENABLED, now)?;
-    }
-    Ok(())
-}
+activation_switch!(DORM_LOCK_ENABLED, dorm_lock_enabled, enable_dorm_lock);
 
 fn lock_dorm_single_target(
     state: &mut PlayerState,
@@ -518,7 +509,7 @@ fn lock_dorm_single_target(
     owners: &[i64],
     eligible: impl Fn(i64) -> bool,
     fallback: Option<i64>,
-) -> Result<Option<i64>, RuleError> {
+) -> RuleResult<Option<i64>> {
     let path = ["building", "dormSingleLock", slot];
     let seats = state
         .get(&["building", "roomSlots", slot, "charInstIds"])
@@ -578,7 +569,7 @@ pub(super) fn write_dorm_projection(
     slot_id: &str,
     dorm: &DormInfo,
     control_global: f64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let slot_key = slot_id.to_string();
     let base = [
         "building",
@@ -614,7 +605,7 @@ pub fn apply_dorm_mood_exchange(
     state: &mut PlayerState,
     package: Option<&Package>,
     room_slot_id: &str,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     let Some(package) = package else {
         return Ok(0);
     };
@@ -642,7 +633,7 @@ pub fn exchange_dorm_pair(
     inst: i64,
     prev: i64,
     highest_per_slot: bool,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if inst <= 0 || prev <= 0 {
         return Ok(false);
     }
@@ -655,7 +646,7 @@ pub fn exchange_dorm_pair(
         return Ok(false);
     };
     let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
-    let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+    let phase = state.get_i64_or_zero(&["troop", "chars", &key, "evolvePhase"]);
     let active = active_buffs_with_slot_selection(
         package, &char_id, level, phase, "DORMITORY", false, highest_per_slot,
     );
@@ -800,7 +791,7 @@ pub(super) fn dorm_bonuses(
     census: DormCensus<'_>,
     resource_pool: &HashMap<String, i64>,
     extra_recruit_slots: i64,
-) -> Result<HashMap<String, DormInfo>, RuleError> {
+) -> RuleResult<HashMap<String, DormInfo>> {
     let DormCensus {
         slots, char_ids, active, highest_per_slot,
         stationed, room_counts, mut entity_counts, mut meta_cache,

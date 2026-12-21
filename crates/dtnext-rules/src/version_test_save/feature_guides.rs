@@ -1,11 +1,8 @@
 use std::collections::BTreeMap;
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{RLV2_TABLE, SANDBOX_TABLE, UNIEQUIP_TABLE};
-use dtnext_state::PlayerState;
-
-use crate::{story_review, RuleError};
+use crate::story_review;
 
 const TRIGGER_ENUM: &str = "enum__Torappu_StoryData_Trigger_TriggerType";
 
@@ -28,7 +25,7 @@ impl Capabilities {
     fn read(state: &mut PlayerState, package: &Package, now: i64) -> Self {
         let mut rooms = std::collections::BTreeMap::<String, i64>::new();
         if let Some(slots) = state.get(&["building", "roomSlots"]) {
-            for slot in slots.as_object().into_iter().flat_map(|rows| rows.values()) {
+            for slot in slots.object_values() {
                 if slot["state"].as_i64() != Some(2) { continue; }
                 let Some(room) = slot["roomId"].as_str() else { continue; };
                 let Some(level) = slot["level"].as_i64().filter(|&n| n > 0) else { continue; };
@@ -38,8 +35,8 @@ impl Capabilities {
         let mut advanced_module = false;
         let mut upgraded_module = false;
         if let Some(roster) = state.get(&["troop", "chars"]) {
-            for operator in roster.as_object().into_iter().flat_map(|rows| rows.values()) {
-                for (id, owned) in operator["equip"].as_object().into_iter().flatten() {
+            for operator in roster.object_values() {
+                for (id, owned) in operator["equip"].object_entries() {
                     let (Some(level), Some(row)) = (owned["level"].as_i64(),
                         package.record(UNIEQUIP_TABLE, "EquipDict", id)) else { continue; };
                     if level < 1 || owned["hide"].as_i64() != Some(0) || owned["locked"].as_i64() != Some(0)
@@ -70,7 +67,7 @@ impl Capabilities {
         let annihilation_sweep = state.get(&["campaignsV2", "sweepMaxKills"])
             .as_ref().and_then(serde_json::Value::as_object)
             .is_some_and(|stages| stages.iter().any(|(id, score)| {
-                let earned = score.as_i64().unwrap_or_default();
+                let earned = score.i64_or_zero();
                 earned > 0 && crate::campaign::campaign_max_kills(package, id)
                     .is_ok_and(|cap| cap > 0 && earned >= cap)
             }));
@@ -238,11 +235,11 @@ fn eligible(row: &Record<'_>, id: &str, package: &Package, capabilities: &Capabi
     })
 }
 
-pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub(super) fn seed(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     settle(state, package, now).map(drop)
 }
 
-pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> Result<usize, RuleError> {
+pub(crate) fn settle(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult<usize> {
     let capabilities = Capabilities::read(state, package, now);
     let mut pending = package.keys(story_review::STORY_TABLE, story_review::STORIES_CONTAINER)
         .unwrap_or_default().into_iter().filter(|id| {

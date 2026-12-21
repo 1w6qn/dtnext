@@ -3,16 +3,11 @@
 use dtnext_rules_core::tables::{ACTIVITY_CLASS, ACTIVITY_TABLE};
 use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
-
-use dtnext_data::{List, Package};
-use dtnext_rules_core::reward::RewardBundle;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
+use dtnext_data::List;
 use serde::Serialize;
-use serde_json::{Value, json};
-
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
-use crate::RuleError;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
 use dtnext_rules_core::random::seeded_stage_drop;
 use crate::grant::grant_rewards_with_chars;
@@ -60,15 +55,12 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 
 const WALLET: ShopCoin<'static> = ShopCoin::new(SHOP, ["activity", TYPE, ID, "coin"]);
 
-pub(crate) fn sync_coin(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn sync_coin(state: &mut PlayerState) -> RuleResult {
     let amount = WALLET.balance(state);
     WALLET.write(state, amount)
 }
 
-pub(crate) fn grant_recipe(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+pub(crate) fn grant_recipe(state: &mut PlayerState, reward: &RewardBundle) -> RuleResult<bool> {
     if reward.id != COIN {
         return Ok(false);
     }
@@ -77,7 +69,7 @@ pub(crate) fn grant_recipe(
     Ok(true)
 }
 
-fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState) -> RuleResult {
     sync_coin(state)?;
     state.set_value(&["activity", TYPE, ID, "favorList"], json!(FAVOR))?;
     for field in ["enemySlot", "food"] {
@@ -89,7 +81,7 @@ fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !rewarding(package, now) || !entered(state) {
         return Ok(());
     }
@@ -110,15 +102,14 @@ struct Handbook<'a> {
 }
 
 impl<'a> Handbook<'a> {
-    fn load(package: &'a Package) -> Result<Self, RuleError> {
+    fn load(package: &'a Package) -> RuleResult<Self> {
         let missing = || RuleError::internal("小刻的吃吃涂写本配置缺失");
         let details = package
             .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
             .and_then(|root| root.table("Activity"))
             .and_then(|root| root.list("TypeAct36SideData"))
             .ok_or_else(missing)?;
-        let row = (0..details.len())
-            .filter_map(|index| details.table(index))
+        let row = details.records()
             .find(|entry| entry.str("Key") == Some(ID))
             .and_then(|entry| entry.table("Value"))
             .ok_or_else(missing)?;
@@ -146,7 +137,7 @@ impl<'a> Handbook<'a> {
             >= self.needed
     }
 
-    fn update_reward_state(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+    fn update_reward_state(&self, state: &mut PlayerState) -> RuleResult {
         if state.get_i64(REWARD_STATE) == Some(UNFINISHED) && self.complete(state) {
             state.set_i64(REWARD_STATE, FINISHED)?;
         }
@@ -155,8 +146,7 @@ impl<'a> Handbook<'a> {
 }
 
 fn keys(list: List<'_>) -> BTreeSet<&str> {
-    (0..list.len())
-        .filter_map(|index| list.table(index))
+    list.records()
         .filter_map(|row| row.str("Key"))
         .collect()
 }
@@ -174,7 +164,7 @@ pub fn claim(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<Vec<Value>, RuleError> {
+) -> RuleResult<Vec<Value>> {
     RuleError::reject_if(activity_id != ID || !rewarding(package, now) || !entered(state), "泰拉饭领奖未开放")?;
     if state.get_i64(REWARD_STATE) == Some(CLAIMED) {
         return Ok(Vec::new());
@@ -211,7 +201,7 @@ pub(crate) fn record_discoveries(
     stage: &str,
     started_at: i64,
     stats: &Value,
-) -> Result<HandbookUnlock, RuleError> {
+) -> RuleResult<HandbookUnlock> {
     if !stage_open(package, stage, started_at) {
         return Ok(HandbookUnlock::default());
     }
@@ -221,13 +211,10 @@ pub(crate) fn record_discoveries(
         .as_object()
         .into_iter()
         .flat_map(|list| list.keys().map(String::as_str));
-    let encounters = stats["enemyStats"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let encounters = stats["enemyStats"].array_items()
         .filter_map(|row| {
             (row["Key"]["counterType"].as_str() == Some("ENCOUNTER")
-                && row["Value"].as_i64().unwrap_or(0) > 0)
+                && row["Value"].i64_or_zero() > 0)
                 .then(|| row["Key"]["enemyId"].as_str())
                 .flatten()
         });
@@ -235,11 +222,8 @@ pub(crate) fn record_discoveries(
         .chain(encounters)
         .filter_map(|id| enemy_slot(&handbook.enemies, id))
         .collect();
-    let foods = stats["extraBattleInfo"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, count)| count.as_i64().unwrap_or(0) > 0)
+    let foods = stats["extraBattleInfo"].object_entries()
+        .filter(|(_, count)| count.i64_or_zero() > 0)
         .filter_map(|(key, _)| food_slot(&handbook.foods, key))
         .collect();
     let unlock = HandbookUnlock {
@@ -293,7 +277,7 @@ fn unlock_entries(
     state: &mut PlayerState,
     field: &str,
     ids: BTreeSet<&str>,
-) -> Result<Vec<String>, RuleError> {
+) -> RuleResult<Vec<String>> {
     let mut unlocked = Vec::new();
     for id in ids {
         if !discovered(state, field, id) {

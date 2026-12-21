@@ -86,7 +86,7 @@ fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
                 .map(str::to_owned)
                 .collect();
             weekly.push(WeeklyGroup {
-                start: rec.i64("StartTs").unwrap_or(0),
+                start: rec.i64_or_zero("StartTs"),
                 end: rec.i64("EndTs").unwrap_or(i64::MAX),
                 ids,
             });
@@ -108,7 +108,7 @@ pub(super) fn seed_special_operator_weekly(
     now: i64,
     reset: bool,
     owned: &HashSet<String>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if owned.is_empty() {
         return Ok(0);
     }
@@ -149,7 +149,7 @@ pub(super) fn seed_special_operator(
     state: &mut PlayerState,
     pkg: &Package,
     owned: &HashSet<String>,
-) -> Result<usize, RuleError> {
+) -> RuleResult<usize> {
     if owned.is_empty() {
         return Ok(0);
     }
@@ -169,7 +169,7 @@ pub(super) fn seed_special_operator(
 }
 
 /// 任务仅在干员已持有时开放；已确认进度不能被回算覆盖。
-pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     let owned = owned_special_operators(state, pkg);
     if owned.is_empty() { return Ok(()) }
     seed_special_operator(state, pkg, &owned)?;
@@ -200,7 +200,7 @@ pub(crate) fn special_training_completed(
     })
 }
 
-pub(crate) fn sync_special_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(crate) fn sync_special_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> RuleResult {
     let owned = owned_special_operators(state, pkg);
     seed_special_operator_weekly(state, pkg, now, false, &owned)?;
     Ok(())
@@ -208,7 +208,7 @@ pub(crate) fn sync_special_weekly(state: &mut PlayerState, pkg: &Package, now: i
 
 pub(crate) fn on_special_board_stage_clear(
     state: &mut PlayerState, pkg: &Package, stage_id: &str, now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if weekly_board_stage(pkg) == Some(stage_id) {
         sync_special_weekly(state, pkg, now)?;
     }
@@ -217,7 +217,7 @@ pub(crate) fn on_special_board_stage_clear(
 
 pub(crate) fn on_rlv2_settled(
     state: &mut PlayerState, pkg: &Package, now: i64, theme: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if owned_special_operators(state, pkg).is_empty() {
         return Ok(());
     }
@@ -243,10 +243,7 @@ pub(crate) fn on_rlv2_settled(
 pub(crate) fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
     let list = root.list(SPECIAL_OPERATOR_MISSION_FIELD)?;
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
+    for entry in list.records() {
         if entry.str("Key") == Some(mission_id) {
             let value = entry.table("Value")?;
             return Some(meta_from_record(
@@ -285,44 +282,41 @@ fn training_value(
     } else {
         (p(2), n(3))
     };
-    let buckets = totals["modes"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let buckets = totals["modes"].object_entries()
         .filter(|(key, _)| key.as_str() == mode)
-        .flat_map(|(_, rows)| rows.as_object().into_iter().flatten())
+        .flat_map(|(_, rows)| rows.object_entries())
         .filter(|(key, _)| key.parse::<i64>().is_ok_and(|grade| grade >= minimum))
         .map(|(_, row)| row);
     let detail = by_band
         .then(|| pkg.record(RLV2_TABLE, "Details", p(1)))
         .flatten();
-    let positive = |value: &Value| value.as_i64().unwrap_or(0) > 0;
+    let positive = |value: &Value| value.i64_or_zero() > 0;
     let mut bands = BTreeSet::new();
     let mut progress = 0_i64;
     for row in buckets {
-        let count = |key| row[key].as_i64().unwrap_or(0);
+        let count = |key| row[key].i64_or_zero();
         let delta = match template {
-            "Rlv2PassZoneSpec" => row["zones"][p(5)].as_i64().unwrap_or(0),
+            "Rlv2PassZoneSpec" => row["zones"][p(5)].i64_or_zero(),
             "Rlv2PassNodeSpec" => p(4)
                 .split(',')
-                .map(|ty| row["nodes"][ty].as_i64().unwrap_or(0))
+                .map(|ty| row["nodes"][ty].i64_or_zero())
                 .fold(0, i64::saturating_add),
             "Rlv2CandleTimes" => count("candleTimes"),
             "Rlv2SpZoneSteps" => count("spZoneSteps"),
             "Rlv2MoveCostAp" => count("moveAp"),
             "Rlv2MeetBandit" => count("bandits"),
-            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2GainItem" => row["items"][p(2)].as_i64().unwrap_or(0),
-            "Rlv2ShopRecycle" => row["recycles"][p(1)].as_i64().unwrap_or(0),
-            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)].as_i64().unwrap_or(0),
-            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)][p(5)].as_i64().unwrap_or(0),
+            "Rlv2RecruitSpecificChar" => row["recruits"][p(2)].i64_or_zero(),
+            "Rlv2UpgradeSpecificChar" => row["upgrades"][p(2)].i64_or_zero(),
+            "Rlv2GainItem" => row["items"][p(2)].i64_or_zero(),
+            "Rlv2ShopRecycle" => row["recycles"][p(1)].i64_or_zero(),
+            "Rlv2EliteBattleWithChar" => row["eliteWithChar"][p(4)].i64_or_zero(),
+            "Rlv2StageSimpleEventMore" => row["stageEvents"][p(4)][p(5)].i64_or_zero(),
             _ => 0,
         };
         progress = progress.saturating_add(delta);
 
-        for (ending, outcome) in row["endings"].as_object().into_iter().flatten() {
-            for (band, record) in outcome["bands"].as_object().into_iter().flatten() {
+        for (ending, outcome) in row["endings"].object_entries() {
+            for (band, record) in outcome["bands"].object_entries() {
                 if !positive(&record["count"]) {
                     continue;
                 }
@@ -355,7 +349,7 @@ fn training_value(
                         } else {
                             "maxSpBattles"
                         };
-                        if positive(&member["count"]) && member[key].as_i64().unwrap_or(0) >= n(5) {
+                        if positive(&member["count"]) && member[key].i64_or_zero() >= n(5) {
                             progress = 1;
                         }
                     }

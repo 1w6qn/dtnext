@@ -2,11 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
-
-use crate::{RuleError, RuleOptionExt};
+use dtnext_rules_core::prelude::*;
 use super::common::{self, default_ending, mode_id};
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
@@ -33,7 +29,7 @@ fn advance_buff_score(before: i64, gain: i64, cap: Option<i64>) -> i64 {
     cap.map_or(before, |cap| before.saturating_add(gain).min(cap))
 }
 
-pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn clear_current(state: &mut PlayerState) -> RuleResult {
     super::exploration::clear_run_context(state)?;
     crate::rlv2::collection::clear(state)?;
     state.set_value(
@@ -65,7 +61,7 @@ pub fn game_settle(
     state: &mut PlayerState,
     pkg: &crate::Context<'_>,
     now: i64,
-) -> Result<GameSettleOutcome, RuleError> {
+) -> RuleResult<GameSettleOutcome> {
     let mut candidate = state.fork();
     let outcome = game_settle_inner(&mut candidate, pkg, now)?;
     *state = candidate;
@@ -74,7 +70,7 @@ pub fn game_settle(
 
 fn game_settle_inner(
     state: &mut PlayerState, pkg: &crate::Context<'_>, now: i64,
-) -> Result<GameSettleOutcome, RuleError> {
+) -> RuleResult<GameSettleOutcome> {
     let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
     if current.is_null() {
         return Err(no_run());
@@ -82,10 +78,10 @@ fn game_settle_inner(
     let player = current.get("player").ok_or_else(no_run)?;
     let settle = common::pending_slice(player)
         .iter()
-        .find(|event| event.get("type").and_then(Value::as_str) == Some("GAME_SETTLE"))
+        .find(|event| event.field_str("type") == Some("GAME_SETTLE"))
         .or_bad_request("当前没有待结算的集成战略对局")?;
     let content = settle.get("content").ok_or_else(invalid)?;
-    let success = content.get("success").and_then(Value::as_i64).unwrap_or(0);
+    let success = content.field_i64("success").unwrap_or(0);
     let result = content.get("result").ok_or_else(invalid)?;
     let brief = result
         .get("brief")
@@ -99,18 +95,14 @@ fn game_settle_inner(
         .ok_or_else(invalid)?;
     let theme = current_theme(&current)
         .or_else(|| {
-            brief
-                .get("theme")
-                .and_then(Value::as_str)
+            brief.field_str("theme")
                 .map(str::to_string)
         })
         .ok_or_else(invalid)?;
-    let mode = brief
-        .get("mode")
-        .and_then(Value::as_str)
+    let mode = brief.field_str("mode")
         .unwrap_or("NORMAL")
         .to_string();
-    let mode_grade = brief.get("modeGrade").and_then(Value::as_i64).unwrap_or(0);
+    let mode_grade = brief.field_i64("modeGrade").unwrap_or(0);
 
     let outer_before = state
         .get(&["rlv2", "outer", &theme])
@@ -159,7 +151,7 @@ fn game_settle_inner(
         state, pkg, &theme, &mode, mode_grade, &record, &brief, success, &current, &outer,
         growth_score_cap,
     )?;
-    let score_i64 = score.get("score").and_then(Value::as_i64).unwrap_or(0);
+    let score_i64 = score.field_i64("score").unwrap_or(0);
     let ordinary_rewards = theme != "rogue_5" || mode == "NORMAL";
     let bp_gain = if ordinary_rewards {
         score.pointer("/bp/cnt").and_then(Value::as_i64).unwrap_or(0)
@@ -246,7 +238,7 @@ fn game_settle_inner(
             let unlocked = outer.pointer("/buff/unlocked");
             let bonus = [21, 58, 62, 63, 64].into_iter().filter(|i| {
                 unlocked.and_then(|rows| rows.get(format!("rogue_6_outbuff_{i}")))
-                    .is_some_and(|value| value.as_i64().unwrap_or(0) > 0 || value.as_bool() == Some(true))
+                    .is_some_and(|value| value.i64_or_zero() > 0 || value.as_bool() == Some(true))
             }).count() as i64 * 5;
             super::trader::credit_bank_bonus(&mut outer, &detail, bonus)?;
         }
@@ -480,7 +472,7 @@ fn build_score(
     current: &Value,
     outer: &Value,
     growth_score_cap: Option<i64>,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     let rl06 = theme == "rogue_6";
     // 换层后到首个节点前，trace 尚未包含已进入的新层。
     let passed = crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
@@ -498,9 +490,7 @@ fn build_score(
         ZONE_SCORES
     };
     let zone_score = table[zone_tier];
-    let steps = if record
-        .get("cntArrivedNode")
-        .and_then(Value::as_i64)
+    let steps = if record.field_i64("cntArrivedNode")
         .is_some()
     {
         record_i64(record, "cntArrivedNode")
@@ -640,14 +630,11 @@ fn find_difficulty_row<'a>(
     mode: i64,
     mode_grade: i64,
 ) -> Option<Record<'a>> {
-    for index in 0..rows.len() {
-        let Some(row) = rows.table(index) else {
-            continue;
-        };
+    for row in rows.records() {
         if row.i64("ModeDifficulty") != Some(mode) {
             continue;
         }
-        if row.i64("Grade").unwrap_or(0) != mode_grade {
+        if row.i64_or_zero("Grade") != mode_grade {
             continue;
         }
         return Some(row);
@@ -684,7 +671,7 @@ fn exchange_score_path(current: &Value) -> Option<&'static [&'static str]> {
 
 pub(super) fn start_exchange_score(
     state: &mut PlayerState, pkg: &Package, current: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(path) = exchange_score_path(current) {
         crate::ext::ext_set(state, path, json!({
             "package": pkg.content_hash, "lost": {},
@@ -702,7 +689,7 @@ fn exchange_score(state: &mut PlayerState, pkg: &Package, path: &[&str]) -> Opti
 
 pub(super) fn mark_traded_relic(
     state: &mut PlayerState, pkg: &Package, current: &Value, id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(path) = exchange_score_path(current) else { return Ok(()); };
     let Some(mut score) = exchange_score(state, pkg, path) else { return Ok(()); };
     if score["lost"].get(id).is_none() {
@@ -716,7 +703,7 @@ fn lost_traded_relic_count(state: &mut PlayerState, pkg: &Package, current: &Val
     let Some(path) = exchange_score_path(current) else { return 0; };
     let Some(score) = exchange_score(state, pkg, path) else { return 0; };
     let held = current["inventory"]["relic"].as_object();
-    score["lost"].as_object().into_iter().flatten()
+    score["lost"].object_entries()
         .filter(|(id, flag)| flag.as_bool() == Some(true) && !held.is_some_and(|entries| {
             entries.values().any(|item| item["id"].as_str() == Some(id.as_str()))
         }))
@@ -767,11 +754,7 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-pub(super) fn record_opening(
-    state: &mut PlayerState,
-    inventory: &Value,
-    group: &str,
-) -> Result<(), RuleError> {
+pub(super) fn record_opening(state: &mut PlayerState, inventory: &Value, group: &str) -> RuleResult {
     let (_, relics) = relic_and_band(inventory);
     crate::ext::ext_set(state, &["rlv2", "run", "initialRecruitGroup"], json!(group))?;
     crate::ext::ext_set(state, &["rlv2", "run", "initial", "relics"], json!(relics))?;
@@ -784,7 +767,7 @@ pub(super) fn record_recruit(
     ticket: &Value,
     result: &Value,
     cost: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current["game"]["theme"] == "rogue_2" {
         return Ok(());
     }
@@ -815,7 +798,7 @@ fn build_detail_str(
     theme: &str,
     brief: &Value,
     record: &Value,
-) -> Result<String, RuleError> {
+) -> RuleResult<String> {
     let troop_chars = record
         .get("troopChars")
         .cloned()
@@ -854,25 +837,21 @@ fn build_detail_str(
                 "upgrades": initial["upgrades"].as_array().map(Vec::as_slice).unwrap_or_default(),
             }),
         );
-        let success = brief.get("success").and_then(Value::as_i64).unwrap_or(0);
-        let end_zone = brief
-            .get("endZoneId")
-            .and_then(Value::as_str)
+        let success = brief.field_i64("success").unwrap_or(0);
+        let end_zone = brief.field_str("endZoneId")
             .unwrap_or_default();
         let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
         let mut zones = Vec::new();
         for zone in trace_zone_order(trace) {
             let base = record_zone(map, zone);
-            let zone_id = base
-                .get("zoneId")
-                .and_then(Value::as_str)
+            let zone_id = base.field_str("zoneId")
                 .unwrap_or_default()
                 .to_string();
             let pass = end_zone.is_empty() || zone_id != end_zone;
             let entries: Vec<_> = trace
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| entry.get("zone").and_then(Value::as_i64) == Some(zone))
+                .filter(|(_, entry)| entry.field_i64("zone") == Some(zone))
                 .collect();
             let last = entries.len().saturating_sub(1);
             let steps: Vec<Value> = entries
@@ -1022,7 +1001,7 @@ pub struct SettleSummary {
 }
 
 impl SettleSummary {
-    pub(crate) fn event(&self, state: &mut PlayerState, index: i64) -> Result<Value, RuleError> {
+    pub(crate) fn event(&self, state: &mut PlayerState, index: i64) -> RuleResult<Value> {
         let detail = build_detail_str(state, &self.theme, &self.brief, &self.record)?;
         let success = &self.brief["success"];
         Ok(json!({
@@ -1038,7 +1017,7 @@ impl SettleSummary {
     }
 
     /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。
-    pub(crate) fn save_brief(self, state: &mut PlayerState) -> Result<(), RuleError> {
+    pub(crate) fn save_brief(self, state: &mut PlayerState) -> RuleResult {
         state.set_value(&["rlv2", "current", "record"], json!({"brief": self.brief}))?;
         Ok(())
     }
@@ -1050,16 +1029,14 @@ pub fn build_summary(
     pkg: &Package,
     now: i64,
     success: i64,
-) -> Result<SettleSummary, RuleError> {
+) -> RuleResult<SettleSummary> {
     let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
     let theme = current_theme(&current).ok_or_else(invalid)?;
     let game = current.get("game").cloned().unwrap_or_else(|| json!({}));
     let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let property = player.get("property").cloned().unwrap_or_else(|| json!({}));
     let cursor = player.get("cursor").cloned().unwrap_or_else(|| json!({}));
-    let trace = player
-        .get("trace")
-        .and_then(Value::as_array)
+    let trace = player.field_array("trace")
         .cloned()
         .unwrap_or_default();
     let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
@@ -1080,12 +1057,12 @@ pub fn build_summary(
     let cnt_upgrade_char = run_counter(state, &["rlv2", "run", "upgradeChar"]);
     let cnt_protect_box = run_counter(state, &["rlv2", "run", "protectBox"]);
 
-    let level = property.get("level").and_then(Value::as_i64).unwrap_or(0);
+    let level = property.field_i64("level").unwrap_or(0);
     let hp = property
         .pointer("/hp/current")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
+    let gold = property.field_i64("gold").unwrap_or(0);
     let population_cost = property
         .pointer("/population/cost")
         .and_then(Value::as_i64)
@@ -1097,9 +1074,7 @@ pub fn build_summary(
     // 六组抓包中有五组完美战数与 conPerfectBattle 不符，旧档缺失局内计数时只能近似。
     let perfect_battle = crate::ext::ext_get_i64(state, &["rlv2", "run", "perfectBattle"])
         .unwrap_or_else(|| {
-            property
-                .get("conPerfectBattle")
-                .and_then(Value::as_i64)
+            property.field_i64("conPerfectBattle")
                 .unwrap_or(0)
         });
 
@@ -1136,8 +1111,8 @@ pub fn build_summary(
     let mut cnt_recruit_assist = 0i64;
     let mut cnt_recruit_npc = 0i64;
     let mut cnt_recruit_profession = Map::new();
-    for item in troop["chars"].as_object().into_iter().flat_map(|chars| chars.values()) {
-        match item.get("type").and_then(Value::as_str).unwrap_or("NORMAL") {
+    for item in troop["chars"].object_values() {
+        match item.field_str("type").unwrap_or("NORMAL") {
             "FREE" => cnt_recruit_free += 1,
             "ASSIST" => cnt_recruit_assist += 1,
             "THIRD" | "THIRD_LOW" => cnt_recruit_npc += 1,
@@ -1175,9 +1150,7 @@ pub fn build_summary(
             .and_then(|stage| crate::rlv2::blackstream::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
             .or_internal("黑流树海胜利结算没有结局关卡")?;
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).or_internal("黑流树海主题缺失")?;
-        if detail.dict_record("Endings", actual).is_none() {
-            return Err(RuleError::internal("黑流树海结局不在内容包中"));
-        }
+        RuleError::internal_if(detail.dict_record("Endings", actual).is_none(), "黑流树海结局不在内容包中")?;
         actual.to_owned()
     } else if success == 1 && theme == "rogue_2" {
         let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
@@ -1190,27 +1163,21 @@ pub fn build_summary(
             .and_then(|stage| crate::rlv2::sami::story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
             .or_internal("萨米胜利结算没有结局关卡")?.to_owned()
     } else if success == 1 {
-        player
-            .get("toEnding")
-            .and_then(Value::as_str)
+        player.field_str("toEnding")
             .filter(|ending| !ending.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| default_ending(&theme))
     } else {
         String::new()
     };
-    let mode = game
-        .get("mode")
-        .and_then(Value::as_str)
+    let mode = game.field_str("mode")
         .unwrap_or("NORMAL")
         .to_string();
-    let mode_grade = game.get("modeGrade").and_then(Value::as_i64).unwrap_or(0);
-    let start_ts = game
-        .get("start")
-        .and_then(Value::as_i64)
+    let mode_grade = game.field_i64("modeGrade").unwrap_or(0);
+    let start_ts = game.field_i64("start")
         .filter(|start| *start > 0)
         .unwrap_or(now);
-    let cursor_zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(1);
+    let cursor_zone = cursor.field_i64("zone").unwrap_or(1);
     let ended_zone = if theme == "rogue_2" && success == 1 {
         zone_order.last().copied().or(battle_zone)
     } else {
@@ -1369,7 +1336,7 @@ pub fn build_settle_outer(
     });
     let mut unlocked = Vec::new();
     for field in ["relic", "activeTool"] {
-        for (id, row) in outer_after["collect"][field].as_object().into_iter().flatten() {
+        for (id, row) in outer_after["collect"][field].object_entries() {
             if (id.starts_with("rogue_2_")
                 || field == "relic" && (id.starts_with("rogue_4_") || id.starts_with("rogue_5_")))
                 && row["state"].as_i64() == Some(2)
@@ -1390,7 +1357,7 @@ pub fn build_settle_outer(
         let unlocked = rows
             .iter()
             .filter_map(|(id, item)| {
-                let attained = |item: &Value| item.get("state").and_then(Value::as_i64) == Some(2);
+                let attained = |item: &Value| item.field_i64("state") == Some(2);
                 (attained(item) && !previous.and_then(|rows| rows.get(id)).is_some_and(attained))
                     .then_some(id)
             })
@@ -1442,7 +1409,7 @@ fn slot_ids(object: Option<&Value>) -> Vec<String> {
     slots.sort_by_key(|key| slot_number(key));
     slots
         .into_iter()
-        .filter_map(|slot| map[slot].get("id").and_then(Value::as_str))
+        .filter_map(|slot| map[slot].field_str("id"))
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect()
@@ -1452,7 +1419,7 @@ fn slot_id_list(object: Option<&Value>) -> Vec<String> {
     match object {
         Some(Value::Array(items)) => items
             .iter()
-            .filter_map(|item| item.get("id").and_then(Value::as_str))
+            .filter_map(|item| item.field_str("id"))
             .map(str::to_string)
             .collect(),
         other => slot_ids(other),
@@ -1467,7 +1434,7 @@ fn relic_and_band(inventory: &Value) -> (String, Vec<String>) {
         let mut slots: Vec<&String> = map.keys().collect();
         slots.sort_by_key(|key| slot_number(key));
         for slot in slots {
-            let Some(id) = map[slot].get("id").and_then(Value::as_str) else {
+            let Some(id) = map[slot].field_str("id") else {
                 continue;
             };
             if band.is_empty() && id.split('_').any(|seg| seg == "band") {
@@ -1489,7 +1456,7 @@ fn is_band_relic(id: &str) -> bool {
 fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
     let mut order = Vec::new();
     for entry in trace {
-        if let Some(zone) = entry.get("zone").and_then(Value::as_i64) {
+        if let Some(zone) = entry.field_i64("zone") {
             if !order.contains(&zone) {
                 order.push(zone);
             }
@@ -1499,7 +1466,7 @@ fn trace_zone_order(trace: &[Value]) -> Vec<i64> {
 }
 
 fn trace_node<'a>(map: &'a Value, entry: &Value) -> Option<&'a Value> {
-    let zone = entry.get("zone").and_then(Value::as_i64)?;
+    let zone = entry.field_i64("zone")?;
     let x = entry
         .pointer("/position/x")
         .and_then(Value::as_i64)
@@ -1542,7 +1509,7 @@ fn record_zone(map: &Value, zone: i64) -> Value {
 }
 
 fn collect_troop_chars(troop: &Value) -> Vec<Value> {
-    let Some(chars) = troop.get("chars").and_then(Value::as_object) else {
+    let Some(chars) = troop.field_object("chars") else {
         return Vec::new();
     };
     let mut slots: Vec<&String> = chars.keys().collect();
@@ -1608,7 +1575,7 @@ fn node_mission_map(player: &Value) -> Value {
         return json!({});
     };
     if let (Some(id), Some(state)) = (
-        mission.get("id").and_then(Value::as_str),
+        mission.field_str("id"),
         mission.get("state"),
     ) {
         let mut map = Map::new();
@@ -1624,14 +1591,14 @@ fn node_mission_map(player: &Value) -> Value {
 /// rogue_2 charBuff：编队干员身上的 mutation 列表（charBuff 数组）按编队序去重
 /// （264 抓包 record.charBuff=["rogue_2_mutation_2"]，706 为空）。
 fn char_buff_list(troop: &Value) -> Vec<String> {
-    let Some(chars) = troop.get("chars").and_then(Value::as_object) else {
+    let Some(chars) = troop.field_object("chars") else {
         return Vec::new();
     };
     let mut slots: Vec<&String> = chars.keys().collect();
     slots.sort_by_key(|key| slot_number(key));
     let mut out: Vec<String> = Vec::new();
     for slot in slots {
-        let Some(buffs) = chars[slot].get("charBuff").and_then(Value::as_array) else {
+        let Some(buffs) = chars[slot].field_array("charBuff") else {
             continue;
         };
         for buff in buffs {

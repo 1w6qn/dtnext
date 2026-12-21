@@ -1,15 +1,10 @@
 use std::{borrow::Cow, sync::OnceLock};
-
-use dtnext_data::{Package, Record};
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{json, Value};
-
 use crate::activities::shared::window::ActivityPeriod;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage, resolve_stage, stage_conditions_satisfied};
-use crate::{GrantedItem, RewardBundle, RuleError, RuleOptionExt};
 
 pub const ID: &str = "1stact";
 pub const MAIN_ENTRY: &str = "main_01-10";
@@ -34,7 +29,7 @@ const HX_STAGES: [&str; 6] = [
 
 fn basic(package: &Package) -> Option<Record<'_>> {
     let record = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID)?;
-    let activity_type = record.i64("Type").unwrap_or_default();
+    let activity_type = record.i64_or_zero("Type");
     (package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, activity_type) == Some("DEFAULT"))
         .then_some(record)
 }
@@ -106,7 +101,7 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
             || (playing(package, now) && seedable_stages(state, package, now).next().is_some()))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     if !rewarding(package, now) {
         if let Some(value) = state.get(&PLAYER) {
             state.set_value(&HISTORY, value)?;
@@ -143,7 +138,7 @@ pub(crate) fn grant_currency(
     package: &Package,
     now: i64,
     reward: &RewardBundle,
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     if reward.id != ID || reward.item_type != "ACTIVITY_COIN" {
         return Ok(false);
     }
@@ -153,7 +148,7 @@ pub(crate) fn grant_currency(
     } else {
         ["dnExt", "defaultActivity", ID, "coin"]
     };
-    let balance = state.get_i64(&path).unwrap_or_default();
+    let balance = state.get_i64_or_zero(&path);
     let total = balance
         .saturating_add(reward.count)
         .min(i64::from(i32::MAX));
@@ -224,10 +219,10 @@ fn configured_goods(package: &Package) -> Option<Vec<ShopGood>> {
             let row = list.table(index)?;
             Some(ShopGood {
                 good_id: row.str("GoodId")?.to_owned(),
-                slot: row.i64("SlotId").unwrap_or_default(),
+                slot: row.i64_or_zero("SlotId"),
                 reward: RewardBundle::from_record(package, row.table("Item")?),
-                limit: row.i64("AvailCount").unwrap_or_default(),
-                price: row.i64("Price").unwrap_or_default(),
+                limit: row.i64_or_zero("AvailCount"),
+                price: row.i64_or_zero("Price"),
                 override_name: row.str("OverrideName").unwrap_or_default().to_owned(),
             })
         })
@@ -253,12 +248,7 @@ fn goods(package: &Package) -> Cow<'static, [ShopGood]> {
     Cow::Borrowed(goods)
 }
 
-fn check_shop(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    activity_id: &str,
-) -> Result<(), RuleError> {
+fn check_shop(state: &mut PlayerState, package: &Package, now: i64, activity_id: &str) -> RuleResult {
     RuleError::reject_if(activity_id != ID, "未知活动商店")?;
     RuleError::reject_if(!rewarding(package, now) || !entered(state), "活动商店尚未开放")?;
     Ok(())
@@ -269,7 +259,7 @@ pub fn get_shop(
     package: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     check_shop(state, package, now, activity_id)?;
     Ok(Value::Array(goods(package).iter().map(|good| json!({
         "goodId": good.good_id,
@@ -288,14 +278,12 @@ pub fn buy(
     activity_id: &str,
     good_id: &str,
     count: i64,
-) -> Result<GrantedItem, RuleError> {
+) -> RuleResult<GrantedItem> {
     check_shop(state, package, now, activity_id)?;
     RuleError::reject_if(!(1..=i64::from(i32::MAX)).contains(&count), "兑换数量无效")?;
     let goods = goods(package);
     let good = goods.iter().find(|good| good.good_id == good_id).or_bad_request("未知货品")?;
-    if good.price <= 0 || good.reward.count <= 0 {
-        return Err(RuleError::internal("活动货品内容无效"));
-    }
+    RuleError::internal_if(good.price <= 0 || good.reward.count <= 0, "活动货品内容无效")?;
     let cost = good
         .price
         .checked_mul(count).or_bad_request("兑换数量无效")?;

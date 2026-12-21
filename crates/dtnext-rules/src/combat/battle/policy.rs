@@ -1,9 +1,6 @@
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::sync::Arc;
-
-use crate::RuleError;
 
 /// Rule changes are not represented by the legacy per-stage cost/trust fields.
 #[derive(Deserialize)]
@@ -26,7 +23,7 @@ pub(super) struct AtStart {
     pub settlement: Settlement,
 }
 
-fn decode(bytes: &[u8]) -> Result<Timeline, RuleError> {
+fn decode(bytes: &[u8]) -> RuleResult<Timeline> {
     let timeline: Timeline = dtnext_json::from_slice(bytes)
         .map_err(|e| RuleError::internal(format!("invalid battle-policy rule data: {e}")))?;
     if [
@@ -52,7 +49,7 @@ fn effective_data(package: &Package) -> (&'static str, &[u8]) {
     }
 }
 
-fn timeline(package: &Package) -> Arc<Result<Timeline, RuleError>> {
+fn timeline(package: &Package) -> Arc<RuleResult<Timeline>> {
     package.cached_projection(|| decode(effective_data(package).1))
 }
 
@@ -65,7 +62,7 @@ pub fn battle_policy_diagnostics(package: &Package) -> Value {
     })
 }
 
-pub(super) fn at_start(package: &Package, timestamp: i64) -> Result<AtStart, RuleError> {
+pub(super) fn at_start(package: &Package, timestamp: i64) -> RuleResult<AtStart> {
     let timeline = timeline(package);
     let timeline = timeline.as_ref().as_ref().map_err(Clone::clone)?;
     Ok(AtStart {
@@ -81,7 +78,7 @@ pub(super) fn for_settlement(
     package: &Package,
     pending: &Value,
     started_at: i64,
-) -> Result<Settlement, RuleError> {
+) -> RuleResult<Settlement> {
     // New battles keep the start policy across restart/configuration changes.
     // Older pending entries have only the historical start timestamp.
     let Some(saved) = pending

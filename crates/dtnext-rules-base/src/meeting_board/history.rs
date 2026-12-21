@@ -4,14 +4,11 @@ use super::{
     meeting_slot, set_weekly_credit,
 };
 use crate::{
-    RuleError,
     ext::{ext_get, ext_read, ext_write},
 };
 use crate::reset::{game_day_key, game_week_key};
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const HISTORY: &[&str] = &["meetingBoard", "history"];
@@ -40,7 +37,7 @@ struct Visitor {
 
 type History = BTreeMap<i64, Week>;
 
-fn load(state: &mut PlayerState) -> Result<History, RuleError> {
+fn load(state: &mut PlayerState) -> RuleResult<History> {
     Ok(ext_read(state, HISTORY)?.unwrap_or_default())
 }
 
@@ -105,7 +102,7 @@ pub fn visit(
     ts: i64,
     uid: &str,
     card: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(slot) = meeting_slot(state) else {
         return Ok(());
     };
@@ -161,13 +158,7 @@ pub fn visit(
     Ok(())
 }
 
-pub fn emoji(
-    state: &mut PlayerState,
-    now: i64,
-    ts: i64,
-    uid: &str,
-    emoji: &str,
-) -> Result<(), RuleError> {
+pub fn emoji(state: &mut PlayerState, now: i64, ts: i64, uid: &str, emoji: &str) -> RuleResult {
     if ts > now || game_week_key(ts) != game_week_key(now) {
         return Ok(());
     }
@@ -197,7 +188,7 @@ pub(crate) fn decorate(
     pkg: Option<&Package>,
     now: i64,
     board: &mut BoardContent,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let history = load(state)?;
     if history.is_empty() {
         return Ok(());
@@ -276,7 +267,7 @@ pub(crate) fn claim(
     state: &mut PlayerState,
     pkg: Option<&Package>,
     which_week: i64,
-) -> Result<i64, RuleError> {
+) -> RuleResult<i64> {
     let mut history = load(state)?;
     let Some(row) = history.get_mut(&which_week) else {
         return Ok(0);

@@ -1,4 +1,4 @@
-use crate::RuleOptionExt;
+use dtnext_rules_core::prelude::*;
 use super::super::*;
 
 pub(in crate::rlv2) const THEME: &str = "rogue_3";
@@ -49,7 +49,7 @@ pub(in crate::rlv2) fn prepare_floor(
     floor: i64,
     now: i64,
     floor_seed: u64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let key = floor.to_string();
     let (Some(nodes), Some(truth)) = (map["zones"][&key]["nodes"].as_object_mut(), truth) else {
         return Ok(());
@@ -213,7 +213,7 @@ fn set_node(
     if let Some(fields) = node.as_object_mut() {
         fields.remove("stage");
     }
-    if node["visibility"].as_i64().unwrap_or(0) == 0 || ty == 4 {
+    if node["visibility"].i64_or_zero() == 0 || ty == 4 {
         node["type"] = json!(ty);
         node["visibility"] = json!(0);
         if let Some(stage) = stage {
@@ -225,7 +225,7 @@ fn set_node(
     }
 }
 
-fn pin(state: &mut PlayerState, zone: &str, node: &str, scene: &str) -> Result<(), RuleError> {
+fn pin(state: &mut PlayerState, zone: &str, node: &str, scene: &str) -> RuleResult {
     crate::ext::ext_set(
         state,
         &["rlv2", "run", "sami", "scenes", zone, node],
@@ -395,7 +395,7 @@ pub(in crate::rlv2) fn filter_scene(state: &mut PlayerState, current: &Value, sc
             .filter(|id| scene["choices"].get(id).is_some())
             .collect();
         if candidates.len() > 1 {
-            let start = current["game"]["start"].as_i64().unwrap_or(0);
+            let start = current["game"]["start"].i64_or_zero();
             let key = format!("portal|{family}|{}", current["player"]["cursor"]);
             let mut rng = SeededRng::new(seed(start, THEME, &key));
             let selected = rng_below(&mut rng, candidates.len());
@@ -473,7 +473,7 @@ pub(in crate::rlv2) fn consume_relic(
     state: &mut PlayerState,
     current: &mut Value,
     id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let slot = blackstream_relics::instances(current)
         .find(|(_, item)| item["id"].as_str() == Some(id))
         .map(|(slot, _)| slot.to_owned()).or_bad_request("缺少该收藏品")?;
@@ -507,9 +507,9 @@ pub(in crate::rlv2) fn select(
     current: &mut Value,
     player: &mut Value,
     choice: &str,
-) -> Result<(bool, Vec<Value>), RuleError> {
+) -> RuleResult<(bool, Vec<Value>)> {
     let mut pushes = Vec::new();
-    let zone = player["cursor"]["zone"].as_i64().unwrap_or(0);
+    let zone = player["cursor"]["zone"].i64_or_zero();
     match choice {
         "choice_ro3_scout_3" => {
             crate::ext::ext_set_i64(state, &["rlv2", "run", "sami", "roadFloor"], zone + 1)?;
@@ -523,10 +523,7 @@ pub(in crate::rlv2) fn select(
                 .or_bad_request("当前层没有首领地图")?;
             let nodes = current["map"]["zones"][&key]["nodes"]
                 .as_object_mut().or_bad_request("当前层没有首领地图")?;
-            for (index, stage) in truth["nodes"]
-                .as_object()
-                .into_iter()
-                .flatten()
+            for (index, stage) in truth["nodes"].object_entries()
                 .filter_map(|(index, node)| match node["stage"].as_str() {
                     Some("ro3_b_4") => Some((index.clone(), "ro3_b_5")),
                     Some("ro3_b_4_b") => Some((index.clone(), "ro3_b_5_b")),
@@ -562,7 +559,7 @@ pub(in crate::rlv2) fn expedition_choice(
     mut current: Value,
     choice: Option<&str>,
     leave: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let mut player = current["player"].clone();
     let pending = player["pending"].as_array_mut().or_bad_request("没有待处理的先行一步")?;
     if pending
@@ -618,7 +615,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     current: &mut Value,
     zone: i64,
     now: i64,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
         return Ok(());
     }
@@ -634,7 +631,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
         && recruit::upgrade_source(state, pkg, operator)
             .is_some_and(|op| op["evolvePhase"].as_i64() == Some(2));
     let mut rewards = vec![json!({"id":"rogue_3_vision","count":1,"instId":inst})];
-    let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
+    let grade = current["game"]["modeGrade"].i64_or_zero();
     if grade >= 6 {
         let mut rng = SeededRng::new(seed(now, THEME, &format!("scout|{zone}|{inst}")));
         rewards.push(json!({"id":"rogue_3_gold","count":2+rng_below(&mut rng,4),"instId":inst}));
@@ -650,10 +647,7 @@ pub(in crate::rlv2) fn prepare_expedition_return(
     Ok(())
 }
 
-pub(in crate::rlv2) fn confirm_expedition_return(
-    state: &mut PlayerState,
-    pkg: &Package,
-) -> Result<(), RuleError> {
+pub(in crate::rlv2) fn confirm_expedition_return(state: &mut PlayerState, pkg: &Package) -> RuleResult {
     let mut current = state.get(&["rlv2", "current"]).or_bad_request("当前没有进行中的探索")?;
     if current["troop"]["hasExpeditionReturn"].as_bool() != Some(true) {
         return Ok(());
@@ -672,7 +666,7 @@ pub(in crate::rlv2) fn confirm_expedition_return(
     }
     if let Some(rewards) = result["rewards"].as_array() {
         for reward in rewards {
-            let count = reward["count"].as_i64().unwrap_or(0);
+            let count = reward["count"].i64_or_zero();
             match reward["id"].as_str() {
                 Some("rogue_3_vision") => {
                     super::super::sami_chaos::change_vision(&mut current, pkg, count)

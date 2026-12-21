@@ -1,6 +1,7 @@
 //! dtnext-social 持有跨账号关系，玩家分片维护本账号的提醒。
 
-use dtnext_data::{Kind, Package};
+use dtnext_rules_core::prelude::*;
+use dtnext_data::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -23,7 +24,7 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         char_profession, initial_template_profile,
     };
     use dtnext_rules_core::tables::RARITY_ENUM;
-    use serde_json::{Map, Value, json};
+    use serde_json::{Map, json};
 
     let Some(package) = package else { return LocalQuestAssistCatalog::default(); };
     let display_limit = package.root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
@@ -46,7 +47,7 @@ pub fn local_quest_assist_catalog(package: Option<&Package>) -> LocalQuestAssist
         let Some(profession) = char_profession(package, &id) else { continue; };
         let grade = Map::from_iter([("evolvePhase".to_owned(), json!(1)), ("level".to_owned(), json!(level))]);
         let Some(build) = initial_template_profile(package, &grade, &id, &id) else { continue; };
-        let Some(index) = build.get("defaultSkillIndex").and_then(Value::as_i64)
+        let Some(index) = build.field_i64("defaultSkillIndex")
             .filter(|&index| index >= 0) else { continue; };
         let skin = build.get("skinId");
         let unit = json!({
@@ -206,16 +207,12 @@ impl SocialState {
 
     pub fn has_friend(&self, uid: &str, friend_uid: &str) -> bool {
         self.players
-            .get(uid)
-            .map(|player| player.friends.iter().any(|friend| friend.uid == friend_uid))
-            .unwrap_or(false)
+            .get(uid).is_some_and(|player| player.friends.iter().any(|friend| friend.uid == friend_uid))
     }
 
     pub fn has_request(&self, to: &str, from: &str) -> bool {
         self.players
-            .get(to)
-            .map(|player| player.requests.iter().any(|request| request.from == from))
-            .unwrap_or(false)
+            .get(to).is_some_and(|player| player.requests.iter().any(|request| request.from == from))
     }
 
     pub fn requests(&self, uid: &str) -> Vec<String> {

@@ -1,8 +1,4 @@
-use crate::RuleOptionExt;
 use std::collections::BTreeMap;
-
-use dtnext_data::Record;
-
 use dtnext_rules_core::character::{
     official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
 };
@@ -25,7 +21,7 @@ struct Ticket<'a> {
 }
 
 impl<'a> Ticket<'a> {
-    fn load(run: &Run<'a>, index: &str) -> Result<Self, RuleError> {
+    fn load(run: &Run<'a>, index: &str) -> RuleResult<Self> {
         let entry = &run.current["inventory"][index];
         let count = number(&entry["count"]);
         let id = entry["id"].as_str().filter(|_| count > 0).or_bad_request("招募券或进阶券不存在")?;
@@ -35,9 +31,7 @@ impl<'a> Ticket<'a> {
             Some("UPGRADE_TICKET") => (&items["upgradeTickets"][id], true),
             _ => return Err(RuleError::bad_request("该道具不能用于招募或进阶")),
         };
-        if !feature.is_object() {
-            return Err(RuleError::internal("缺少灰蕈迷境招募券配置"));
-        }
+        RuleError::internal_if(!feature.is_object(), "缺少灰蕈迷境招募券配置")?;
         Ok(Self {
             feature,
             count,
@@ -122,7 +116,7 @@ impl<'a> Rules<'a> {
         }
     }
 
-    fn cost(&self, operator: &Operator<'_>, upgrade: bool) -> Result<i64, RuleError> {
+    fn cost(&self, operator: &Operator<'_>, upgrade: bool) -> RuleResult<i64> {
         let rarity = operator.rarity.to_string();
         let field = if upgrade { "upgradePopulation" } else { "recruitPopulation" };
         let cost = self.constants["recruitPopulationTable"][&rarity][field]
@@ -215,7 +209,7 @@ impl<'a> Rules<'a> {
     }
 }
 
-fn require_recruitment(run: &Run<'_>) -> Result<(), RuleError> {
+fn require_recruitment(run: &Run<'_>) -> RuleResult {
     if !matches!(
         run.phase(),
         MOVE | FIRST_RECRUIT | SHOP | CHOICE | REWARD | BATTLE
@@ -226,10 +220,7 @@ fn require_recruitment(run: &Run<'_>) -> Result<(), RuleError> {
 }
 
 fn characters(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    value
-        .as_object()
-        .into_iter()
-        .flat_map(|chars| chars.values())
+    value.object_values()
         .filter_map(|char| Some((char["charId"].as_str()?, char)))
 }
 
@@ -247,7 +238,7 @@ pub(super) fn activate(
     state: &mut PlayerState,
     package: &Package,
     ticket_index: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_recruitment(run)?;
     let ticket = Ticket::load(run, ticket_index)?;
     if run.meta.active_ticket.as_deref() == Some(ticket_index) {
@@ -319,10 +310,7 @@ pub(super) fn activate(
             }
         }
         let mut extras = BTreeMap::new();
-        for id in ticket.feature["extraCharIds"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        for id in ticket.feature["extraCharIds"].array_items()
             .filter_map(Value::as_str)
         {
             extras.insert(id, Origin::Reserve);
@@ -406,7 +394,7 @@ pub(super) fn select(
     ticket_index: &str,
     inst_id: &str,
     upgrade_ticket: bool,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     require_recruitment(run)?;
     let ticket = Ticket::load(run, ticket_index)?;
     if run.meta.active_ticket.as_deref() != Some(ticket_index) {

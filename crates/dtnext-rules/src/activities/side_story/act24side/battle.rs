@@ -1,11 +1,6 @@
-use dtnext_data::Package;
-use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
-use dtnext_state::{DungeonStageField, PlayerState};
-use serde_json::{json, Value};
-
+use dtnext_rules_core::prelude::*;
+use dtnext_state::DungeonStageField;
 use dtnext_rules_core::stage::{COMPLETE_STATE, StandardBattleStage};
-use crate::RuleError;
-
 use super::content::{self, DropKind, RERUN, TYPE};
 use super::{entered, initialize, is_stage, meal_digested, unlocked_activity, COLLAB_SEQUEL, EXT};
 
@@ -60,7 +55,7 @@ pub fn check_battle_start(
     id: &str,
     stage: &str,
     replay: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if !is_stage(stage)
         || content::active(package, stage, now) != Some(id)
         || content::stage_open(package, id, stage, now) != Some(true)
@@ -75,9 +70,7 @@ pub fn check_battle_start(
     }
     if replay {
         let stored = state.get_str(&["dnExt", EXT, "replay", stage, "activityId"]);
-        if state
-            .get_i64(&["dungeon", "stages", stage, "hasBattleReplay"])
-            .unwrap_or_default()
+        if state.get_i64_or_zero(&["dungeon", "stages", stage, "hasBattleReplay"])
             == 0
             || (rerun_invalidates_replay(id, stage) && stored.as_deref() != Some(id))
         {
@@ -93,7 +86,7 @@ pub fn prepare_battle(
     id: &str,
     stage: &str,
     replay: bool,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let activity = content::load(package, id)?;
     let tools: Vec<_> = if activity.cannot_use_tools.contains(stage) {
         Vec::new()
@@ -121,11 +114,7 @@ pub fn prepare_battle(
     Ok(())
 }
 
-pub(crate) fn record_replay(
-    state: &mut PlayerState,
-    stage: &str,
-    pending: &Value,
-) -> Result<(), RuleError> {
+pub(crate) fn record_replay(state: &mut PlayerState, stage: &str, pending: &Value) -> RuleResult {
     if let Some(config) = pending.get("act24side") {
         state.set_value(&["dnExt", EXT, "replay", stage], config)?;
     }
@@ -136,7 +125,7 @@ fn rerun_invalidates_replay(id: &str, stage: &str) -> bool {
     id == RERUN && (stage.starts_with("act24side_ex") || stage == "act24side_s01")
 }
 
-pub(super) fn refresh_replays(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+pub(super) fn refresh_replays(state: &mut PlayerState, id: &str) -> RuleResult {
     if id != RERUN {
         return Ok(());
     }
@@ -149,9 +138,7 @@ pub(super) fn refresh_replays(state: &mut PlayerState, id: &str) -> Result<(), R
         .unwrap_or_default()
     {
         if rerun_invalidates_replay(id, &stage)
-            && state
-                .get_i64(&["dungeon", "stages", &stage, "hasBattleReplay"])
-                .unwrap_or_default()
+            && state.get_i64_or_zero(&["dungeon", "stages", &stage, "hasBattleReplay"])
                 > 0
             && state
                 .get_str(&["dnExt", EXT, "replay", &stage, "activityId"])
@@ -181,7 +168,7 @@ pub(crate) fn finish_battle(
     state: &mut PlayerState,
     package: &Package,
     battle: &Battle<'_>,
-) -> Result<BattleRewards, RuleError> {
+) -> RuleResult<BattleRewards> {
     let mut rewards = BattleRewards::default();
     if battle.rank < 2 {
         return Ok(rewards);
@@ -192,9 +179,7 @@ pub(crate) fn finish_battle(
         .iter()
         .filter(|(&tool, data)| {
             data.stage_id == Some(battle.stage)
-                && state
-                    .get_i64(&["activity", TYPE, battle.id, "tool", tool])
-                    .unwrap_or_default()
+                && state.get_i64_or_zero(&["activity", TYPE, battle.id, "tool", tool])
                     == 0
         })
         .map(|(&tool, _)| tool.to_owned())

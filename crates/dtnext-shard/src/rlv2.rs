@@ -2,16 +2,20 @@ use crate::player_ops::rlv2::Rlv2SarkazCommand;
 use dtnext_rules::rlv2::context as rogue_context;
 use dtnext_rules::rlv2::inspection::{Action, Observation};
 use super::*;
-use crate::persist::{
-    OP_RLV2_SARKAZ,
-    OP_RLV2_USE_TOTEM,
-    OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
-    OP_RLV2_SCRAP_SACRIFICE_CHOICE,
-    OP_RLV2_CLAIM_SAMPLES, OP_RLV2_PURCHASE_LEVELS, OP_RLV2_REFRESH_MONTH_MISSION, OP_RLV2_UNLOCK_BUFF,
-};
+use crate::persist::*;
 
 impl ShardWorker {
-    fn commit_observed_exploration(
+    pub(super) fn commit_rogue_request(
+        &mut self, uid: &str, now: i64, op: u16,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, op, |staged, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+            action(staged, package)
+        })
+    }
+
+    pub(super) fn commit_observed_exploration(
         &mut self, uid: &str, now: i64, op: u16, kind: Action, selected: Option<&str>,
         action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
     ) -> ShardResult {
@@ -116,93 +120,17 @@ impl ShardWorker {
         Ok(reply)
     }
 
-    pub(super) fn rlv2_choose_initial_relic(
-        &mut self,
-        uid: &str,
-        now: i64,
-        select: &str,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_CHOOSE_INITIAL_RELIC, Action::Band, None,
-            |player, package| {
-                let before = player.player.version();
-                let pushes = dtnext_rules::rlv2::choose_initial_relic(
-                    &mut player.player, &rogue_context(package), now, select,
-                )?;
-                let pushes = rlv2_optional_push_bytes(&pushes)?;
-                let changed = player.player.version() != before;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_choose_initial_relic_body(
-                    pushes.as_deref(), part.as_bytes(),
-                ))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_choose_initial_recruit_set(
-        &mut self,
-        uid: &str,
-        now: i64,
-        select: &str,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, Action::RecruitSet, Some(select),
-            |player, package| {
-                let before = player.player.version();
-                dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, package, now, select)?;
-                let changed = player.player.version() != before;
-                Ok((changed, player.delta_reply(response::rlv2_choose_initial_recruit_set_body)))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_GIVE_UP_GAME, Action::Leave, None,
-            |player, package| {
-                let outcome = dtnext_rules::rlv2::give_up_game(&mut player.player, package, now)?;
-                let changed = matches!(outcome, dtnext_rules::rlv2::GiveUpOutcome::Cleared);
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_give_up_game_body(b"\"ok\"", part.as_bytes()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_FINISH_EVENT, Action::Event, None,
-            |player, package| {
-                let version = player.player.version();
-                let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, &rogue_context(package), now)?;
-                let changed = player.player.version() != version;
-                let push_bytes = rlv2_optional_push_bytes(&pushes)?;
-                let part = player.take_delta_part();
-                Ok((
-                    changed,
-                    ShardReply::plain(response::rlv2_finish_event_body(
-                        push_bytes.as_deref(),
-                        part.as_bytes(),
-                    )),
-                ))
-            },
-        )
-    }
-
     pub(super) fn rlv2_move_and_battle_start(
         &mut self,
         uid: &str,
         now: i64,
         to: &serde_json::Value,
+        stage_id: Option<&str>,
         squad: &serde_json::Value,
     ) -> ShardResult {
+        if to.is_null() {
+            return self.rlv2_start_queued_battle(uid, now, stage_id.unwrap_or_default(), squad);
+        }
         self.commit_observed_exploration(
             uid, now, OP_RLV2_MOVE_AND_BATTLE_START, Action::EnterBattle, None,
             |player, package| {
@@ -219,7 +147,7 @@ impl ShardWorker {
         )
     }
 
-    pub(super) fn rlv2_start_queued_battle(
+    fn rlv2_start_queued_battle(
         &mut self,
         uid: &str,
         now: i64,
@@ -289,270 +217,6 @@ impl ShardWorker {
         )
     }
 
-    pub(super) fn rlv2_choose_battle_reward(
-        &mut self,
-        uid: &str,
-        now: i64,
-        index: i64,
-        sub: i64,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_CHOOSE_BATTLE_REWARD, Action::Reward, None,
-            |player, package| {
-                let (changed, pushes) = dtnext_rules::rlv2::choose_battle_reward(
-                    &mut player.player, &rogue_context(package), now, index, sub,
-                )?;
-                tracing::info!(index, sub, "rlv2 chooseBattleReward");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_choose_battle_reward_body(
-                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
-                ))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_FINISH_BATTLE_REWARD, Action::Event, None,
-            |player, package| {
-                let version = player.player.version();
-                let pushes = dtnext_rules::rlv2::finish_battle_reward(&mut player.player, &rogue_context(package), now)?;
-                let changed = player.player.version() != version;
-                tracing::info!("rlv2 finishBattleReward");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_finish_battle_reward_body(
-                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
-                ))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_move_to(
-        &mut self,
-        uid: &str,
-        now: i64,
-        to: &serde_json::Value,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_MOVE_TO, Action::Move, None,
-            |player, package| {
-                let version = player.player.version();
-                dtnext_rules::rlv2::move_to(&mut player.player, &rogue_context(package), now, to)?;
-                let changed = player.player.version() != version;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_move_to_body(None, part.as_bytes()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_SELECT_CHOICE, Action::Branch, Some(choice),
-            |player, package| {
-                let before = player.player.version();
-                let outcome = dtnext_rules::rlv2::select_choice(&mut player.player, &rogue_context(package), now, choice)?;
-                let changed = player.player.version() != before;
-                let items = serde_json::to_vec(&outcome.items)?;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_select_choice_body(
-                    &serde_json::to_vec(&outcome.push_messages)?, &items, part.as_bytes(),
-                ))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_CONFIRM_PREDICT,
-            |player, _| {
-                dtnext_rules::rlv2::confirm_predict(&mut player.player)?;
-                tracing::info!("rlv2 confirmPredict");
-                Ok(player.delta_reply(response::rlv2_confirm_predict_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_use_totem(
-        &mut self,
-        uid: &str,
-        now: i64,
-        totem_index: &[String],
-        node_index: &[String],
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            OP_RLV2_USE_TOTEM,
-            |player, package| {
-                let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
-                let outcome = dtnext_rules::rlv2::use_totem(
-                    &mut player.player, package, now, totem_index, node_index,
-                )?;
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
-                let targets = serde_json::to_vec(&outcome.targets)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_use_totem_body(
-                    &targets, part.as_bytes(), pushes.as_deref(),
-                )))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_active_recruit_ticket(
-        &mut self,
-        uid: &str,
-        now: i64,
-        id: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_ACTIVE_RECRUIT_TICKET,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let changed = dtnext_rules::rlv2::active_recruit_ticket(&mut player.player, package, now, id)?;
-                tracing::info!(id, changed, "rlv2 activeRecruitTicket");
-                Ok(player.delta_reply(response::rlv2_active_recruit_ticket_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_recruit_char(
-        &mut self,
-        uid: &str,
-        now: i64,
-        ticket_index: &str,
-        option_id: &str,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_RECRUIT_CHAR, Action::Recruit, None,
-            |player, package| {
-                let outcome = dtnext_rules::rlv2::recruit_char(
-                    &mut player.player, &rogue_context(package), now, ticket_index, option_id,
-                )?;
-                tracing::info!(ticket_index, option_id, changed = outcome.changed, "rlv2 recruitChar");
-                let chars = serde_json::to_vec(&outcome.chars)?;
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
-                let part = player.take_delta_part();
-                Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_close_recruit_ticket(
-        &mut self,
-        uid: &str,
-        now: i64,
-        id: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_CLOSE_RECRUIT_TICKET,
-            |player, _| {
-                let changed = dtnext_rules::rlv2::close_recruit_ticket(&mut player.player, id)?;
-                tracing::info!(id, changed, "rlv2 closeRecruitTicket");
-                Ok(player.delta_reply(response::rlv2_close_recruit_ticket_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_get_ticket_assist_list(
-        &mut self,
-        uid: &str,
-        now: i64,
-        ticket_index: &str,
-        profession: &str,
-        assist_list: &[serde_json::Value],
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            OP_RLV2_GET_TICKET_ASSIST_LIST,
-            |player, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::unavailable("内容包未加载，无法处理集成战略请求"))?;
-                dtnext_rules::rlv2::get_ticket_assist_list(
-                    &mut player.player,
-                    package,
-                    ticket_index,
-                    profession,
-                    assist_list,
-                )?;
-                Ok(player.delta_reply(response::rlv2_get_ticket_assist_list_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_recruit_assist_char(
-        &mut self,
-        uid: &str,
-        now: i64,
-        ticket_index: &str,
-        profession: &str,
-        assist_uid: &str,
-        assist_char_id: &str,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_RECRUIT_ASSIST_CHAR, Action::Assist, None,
-            |player, package| {
-                let outcome = dtnext_rules::rlv2::recruit_assist_char(
-                    &mut player.player, &rogue_context(package), now, ticket_index, profession, assist_uid, assist_char_id,
-                )?;
-                let chars = serde_json::to_vec(&outcome.chars)?;
-                let pushes = rlv2_optional_push_bytes(&outcome.pushes)?;
-                let part = player.take_delta_part();
-                Ok((outcome.changed, ShardReply::plain(response::rlv2_recruit_assist_char_body(&chars, part.as_bytes(), pushes.as_deref()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_stash_recruit_ticket(
-        &mut self,
-        uid: &str,
-        now: i64,
-        index: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_STASH_RECRUIT_TICKET,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                dtnext_rules::rlv2::stash_recruit_ticket(&mut player.player, package, index)?;
-                Ok(player.delta_reply(response::rlv2_stash_recruit_ticket_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_use_stashed_ticket(
-        &mut self,
-        uid: &str,
-        now: i64,
-        id: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_USE_STASHED_TICKET,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                dtnext_rules::rlv2::use_stashed_ticket(&mut player.player, package, now, id)?;
-                Ok(player.delta_reply(response::rlv2_use_stashed_ticket_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_DICE_CHOICE, Action::Dice, Some(choice),
-            |player, package| {
-                let pushes = dtnext_rules::rlv2::dice_choice(&mut player.player, &rogue_context(package), now, choice)?;
-                let pushes = rlv2_optional_push_bytes(&pushes)?;
-                tracing::info!(choice, "rlv2 diceChoice");
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_dice_choice_body(pushes.as_deref(), part.as_bytes()))))
-            },
-        )
-    }
-
     /// 委托报酬必须与清理当前局一起提交。
     pub(super) fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_observed_exploration(
@@ -583,197 +247,6 @@ impl ShardWorker {
                 Ok((true, ShardReply::plain(response::rlv2_game_settle_body(
                     &game_bytes, &outer_bytes, part.as_bytes(), push.as_deref(),
                 ))))
-            },
-        )
-    }
-    /// 商店统一动作：2.7.71 shopAction 与 2.7.91 buyGoods/leaveShop 共用。
-    pub(super) fn rlv2_shop_action(
-        &mut self,
-        uid: &str,
-        now: i64,
-        buy: &[String],
-        recycle: &[String],
-        leave: bool,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid, now, OP_RLV2_SHOP_ACTION, Action::Shop, None,
-            |player, package| {
-                let (changed, pushes) = dtnext_rules::rlv2::shop_action_with_pushes(
-                    &mut player.player, &rogue_context(package), now, buy, recycle, leave,
-                )?;
-                tracing::info!(buy = buy.len(), recycle = recycle.len(), leave, changed, "rlv2 shopAction");
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_shop_action_body(
-                    &serde_json::to_vec(&pushes)?, part.as_bytes(),
-                ))))
-            },
-        )
-    }
-
-    /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
-    pub(super) fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_REFRESH_SHOP,
-            |player, package| {
-                let changed = dtnext_rules::rlv2::refresh_shop(&mut player.player, package, now)?;
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_refresh_shop_body(None, part.as_bytes()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_bank_put(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_BANK_PUT,
-            |player, package| {
-                let changed = dtnext_rules::rlv2::bank_put(&mut player.player, package, now)?;
-                tracing::info!(changed, "rlv2 bankPut");
-                Ok((changed, player.delta_reply(response::rlv2_bank_put_body)))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_bank_withdraw(
-        &mut self,
-        uid: &str,
-        now: i64,
-        count: Option<i64>,
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_BANK_WITHDRAW,
-            |player, package| {
-                let changed = dtnext_rules::rlv2::bank_withdraw(&mut player.player, package, count)?;
-                tracing::info!(changed, count, "rlv2 bankWithdraw");
-                Ok((changed, player.delta_reply(response::rlv2_bank_withdraw_body)))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_confirm_trader_return(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_CONFIRM_TRADER_RETURN,
-            |player, _| {
-                let changed = dtnext_rules::rlv2::confirm_trader_return(&mut player.player)?;
-                tracing::info!(changed, "rlv2 confirmTraderReturn");
-                Ok((changed, player.delta_reply(response::rlv2_confirm_trader_return_body)))
-            },
-        )
-    }
-
-    /// 即使只消费展示标记，客户端也需要完整的 current.player。
-    pub(super) fn rlv2_confirm_zone_reward(
-        &mut self,
-        uid: &str,
-        now: i64,
-        item_type: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_CONFIRM_ZONE_REWARD,
-            |player, package| {
-                let before = Observation::capture(&mut player.player);
-                let changed = dtnext_rules::rlv2::confirm_zone_reward(&mut player.player, item_type)?;
-                if let Some(package) = package.filter(|_| changed) {
-                    before.record(&mut player.player, &package.content_hash, now, Action::Zone, Some(item_type))?;
-                }
-                tracing::info!(changed, item_type, "rlv2 confirmZoneReward");
-                let part = if changed {
-                    player.take_delta_part_with_forced(&[&["rlv2", "current", "player"]])
-                } else {
-                    player.take_delta_part()
-                };
-                Ok(ShardReply::plain(response::rlv2_confirm_zone_reward_body(None, part.as_bytes())))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_reroll_node(
-        &mut self,
-        uid: &str,
-        now: i64,
-        node_index: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_REROLL_NODE,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let changed = dtnext_rules::rlv2::reroll_node(&mut player.player, package, now, node_index)?;
-                tracing::info!(changed, node_index, "rlv2 rerollNode");
-                Ok(player.delta_reply(response::rlv2_reroll_node_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_shop_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_SHOP_BATTLE_START,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let changed = dtnext_rules::rlv2::shop_battle_start(&mut player.player, package, now)?;
-                tracing::info!(changed, "rlv2 shopBattleStart");
-                Ok(player.delta_reply(response::rlv2_shop_battle_start_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_node_mission(
-        &mut self,
-        uid: &str,
-        now: i64,
-        action: crate::player_ops::rlv2::NodeMissionAction,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid,
-            now,
-            crate::persist::OP_RLV2_NODE_MISSION,
-            |worker, package| {
-                let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-                dtnext_rules::rlv2::node_mission(&mut worker.player, package, now, action)?;
-                Ok(worker.delta_reply(response::rlv2_node_mission_confirm_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_read_ending_change(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_READ_ENDING_CHANGE,
-            |player, _| {
-                let changed = dtnext_rules::rlv2::read_ending_change(&mut player.player)?;
-                tracing::info!(changed, "rlv2 readEndingChange");
-                Ok(player.delta_reply(response::rlv2_read_ending_change_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: Option<&str>) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_SET_PINNED,
-            |player, package| {
-                let package = package.ok_or_else(||
-                    ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                let changed = dtnext_rules::rlv2::set_pinned(&mut player.player, package, id)?;
-                tracing::info!(changed, id = ?id, "rlv2 setPinned");
-                Ok(player.delta_reply(response::rlv2_set_pinned_body))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_choose_initial_explore_tool(
-        &mut self,
-        uid: &str,
-        now: i64,
-        select: &str,
-    ) -> ShardResult {
-        self.commit_user_request_checked(
-            uid, now, OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL,
-            |player, _| {
-                let changed = dtnext_rules::rlv2::choose_initial_explore_tool(&mut player.player, now, select)?;
-                tracing::info!(changed, select, "rlv2 chooseInitialExploreTool");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_choose_initial_explore_tool_body(None,
-                    part.as_bytes(),
-                )))
             },
         )
     }
@@ -847,137 +320,6 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn rlv2_scrap_change_vehicle(
-        &mut self,
-        uid: &str,
-        now: i64,
-        inst_id: Option<&str>,
-    ) -> ShardResult {
-        self.commit_rlv2_scrap_request(
-            uid,
-            now,
-            OP_RLV2_SCRAP_CHANGE_VEHICLE,
-            |player, package| {
-                let pushes =
-                    dtnext_rules::rlv2::scrap_change_vehicle(&mut player.player, package, inst_id)?;
-                player.json_delta_reply(&pushes, response::rlv2_scrap_change_vehicle_body)
-            },
-        )
-    }
-
-    pub(super) fn rlv2_scrap_discard(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid,
-            now,
-            OP_RLV2_SCRAP_DISCARD,
-            |player, package| {
-                let pushes =
-                    dtnext_rules::rlv2::scrap_discard(&mut player.player, &rogue_context(package), now, inst_id)?;
-                Ok((true, player.json_delta_reply(&pushes, response::rlv2_scrap_lose_scrap_body)?))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_unlock_buff(
-        &mut self,
-        uid: &str,
-        now: i64,
-        theme: &str,
-        buff: &str,
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid,
-            now,
-            OP_RLV2_UNLOCK_BUFF,
-            |player, package| {
-                let changed = dtnext_rules::rlv2::unlock_buff(&mut player.player, package, theme, buff, now)?;
-                Ok((changed, player.delta_reply(response::rlv2_unlock_buff_body)))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_refresh_month_mission(
-        &mut self, uid: &str, now: i64, theme: &str, index: i64,
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid, now, OP_RLV2_REFRESH_MONTH_MISSION,
-            |staged, package| {
-                let changed = dtnext_rules::rlv2::refresh_month_mission(&mut staged.player, package, now, theme, index)?;
-                Ok((changed, staged.delta_reply(response::rlv2_refresh_month_mission_body)))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_claim_samples(
-        &mut self, uid: &str, now: i64, theme: &str, rewards: &[String],
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(uid, now, OP_RLV2_CLAIM_SAMPLES, |player, pkg| {
-                let version = player.player.version();
-                let items = dtnext_rules::rlv2::claim_samples(&mut player.player, &rogue_context(pkg), now, theme, rewards)?;
-                let changed = version != player.player.version();
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_claim_samples_body(&serde_json::to_vec(&items)?, part.as_bytes()))))
-            })
-    }
-
-    pub(super) fn rlv2_purchase_levels(
-        &mut self, uid: &str, now: i64, theme: &str, reward: &str, cost: i64,
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(uid, now, OP_RLV2_PURCHASE_LEVELS, |player, pkg| {
-                let version = player.player.version();
-                let items = dtnext_rules::rlv2::purchase_levels(&mut player.player, &rogue_context(pkg), now, theme, reward, cost)?;
-                let changed = version != player.player.version();
-                let part = player.take_delta_part();
-                Ok((changed, ShardReply::plain(response::rlv2_purchase_levels_body(&serde_json::to_vec(&items)?, part.as_bytes()))))
-            })
-    }
-
-    pub(super) fn rlv2_scrap_identify(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
-        self.commit_rlv2_scrap_request(
-            uid,
-            now,
-            OP_RLV2_SCRAP_IDENTIFY,
-            |player, package| {
-                let outcome =
-                    dtnext_rules::rlv2::scrap_identify(&mut player.player, package, now, count)?;
-                let scrap = serde_json::to_vec(&outcome.scrap)?;
-                let legacy = serde_json::to_vec(&outcome.legacy)?;
-                let pushes = serde_json::to_vec(&outcome.push_messages)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_scrap_identify_body(
-                    &scrap,
-                    &legacy,
-                    &pushes,
-                    part.as_bytes(),
-                )))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_scrap_sacrifice_choice(
-        &mut self,
-        uid: &str,
-        now: i64,
-        choice: Option<&str>,
-        leave: bool,
-    ) -> ShardResult {
-        self.commit_rlv2_scrap_request(
-            uid,
-            now,
-            OP_RLV2_SCRAP_SACRIFICE_CHOICE,
-            |player, package| {
-                let pushes = dtnext_rules::rlv2::scrap_sacrifice_choice(
-                    &mut player.player,
-                    &rogue_context(package),
-                    now,
-                    choice,
-                    leave,
-                )?;
-                player.json_delta_reply(&pushes, response::rlv2_sacrifice_choice_body)
-            },
-        )
-    }
-
     pub(super) fn rlv2_leave_special_zone(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_user_request_checked(
             uid,
@@ -989,24 +331,6 @@ impl ShardWorker {
                 dtnext_rules::rlv2::leave_special_zone(&mut player.player, &rogue_context(package), now)?;
                 let part = player.take_delta_part();
                 attach_transition_pushes(ShardReply::plain(response::rlv2_special_zone_leave_body(None, part.as_bytes())), snapshot, &mut player.player, package)
-            },
-        )
-    }
-
-    pub(super) fn rlv2_grid_zone_move_to(
-        &mut self,
-        uid: &str,
-        now: i64,
-        route: &serde_json::Value,
-    ) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_GRID_ZONE_MOVE_TO, Action::Move, None,
-            |player, package| {
-                let pushes = dtnext_rules::rlv2::grid_move_to(&mut player.player, &rogue_context(package), now, route)?;
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_grid_zone_move_to_body(&serde_json::to_vec(&pushes)?, part.as_bytes()))))
             },
         )
     }
@@ -1049,41 +373,6 @@ impl ShardWorker {
             },
         )
     }
-
-    pub(super) fn rlv2_grid_zone_empty_step(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_observed_exploration(
-            uid,
-            now,
-            OP_RLV2_GRID_ZONE_EMPTY_STEP, Action::Move, None,
-            |player, package| {
-                let pushes = dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)?;
-                let pushes = rlv2_optional_push_bytes(&pushes)?;
-                let part = player.take_delta_part();
-                Ok((true, ShardReply::plain(response::rlv2_grid_zone_empty_step_body(part.as_bytes(), pushes.as_deref()))))
-            },
-        )
-    }
-
-    pub(super) fn rlv2_grid_zone_read_step_zero(
-        &mut self,
-        uid: &str,
-        now: i64,
-    ) -> ShardResult {
-        self.commit_rlv2_progression_request(
-            uid,
-            now,
-            OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
-            |player, package| {
-                let before = player.player.version();
-                let pushes = dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)?;
-                let pushes = rlv2_optional_push_bytes(&pushes)?;
-                let part = player.take_delta_part();
-                Ok((player.player.version() != before, ShardReply::plain(response::rlv2_grid_zone_read_step_zero_body(
-                    part.as_bytes(), pushes.as_deref(),
-                ))))
-            },
-        )
-    }
 }
 
 pub(super) fn captures_transition(op: u16) -> bool {
@@ -1120,6 +409,6 @@ pub(super) fn attach_transition_pushes(
     Ok(reply)
 }
 
-fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> serde_json::Result<Option<Vec<u8>>> {
+pub(super) fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> serde_json::Result<Option<Vec<u8>>> {
     (!pushes.is_empty()).then(|| serde_json::to_vec(pushes)).transpose()
 }

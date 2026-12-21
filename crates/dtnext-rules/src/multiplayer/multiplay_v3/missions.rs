@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
-
-use dtnext_data::Package;
+use dtnext_rules_core::prelude::*;
 use dtnext_rules_core::activity::stage_cleared;
 use dtnext_rules_core::activity::window::mission_reward_open;
 use dtnext_rules_core::ext::{ext_get_i64, ext_set_i64};
@@ -10,11 +9,7 @@ use dtnext_rules_core::mission::{
     MissionDef, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
-
 use super::{content, stage_value, EXT, FAMILY};
-use crate::RuleError;
 
 const METRICS: &str = "missionBattle";
 const BATTLE_EVENTS: &[&str] = &[
@@ -35,7 +30,7 @@ pub(super) fn refresh(
     pkg: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some((group, missions)) = activity_missions(pkg, activity_id) else {
         return Ok(());
     };
@@ -61,7 +56,7 @@ pub(super) fn record_battle(
     reverse: bool,
     won: bool,
     events: &Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let stars = stars.clamp(0, 3);
     add(state, &[EXT, activity_id, METRICS, "stars", stage_id], stars)?;
     for threshold in 1..=stars {
@@ -113,7 +108,7 @@ pub(super) fn record_battle(
     refresh(state, pkg, now, activity_id)
 }
 
-fn add(state: &mut PlayerState, path: &[&str], delta: i64) -> Result<(), RuleError> {
+fn add(state: &mut PlayerState, path: &[&str], delta: i64) -> RuleResult {
     if delta > 0 {
         let value = ext_get_i64(state, path).unwrap_or(0).saturating_add(delta);
         ext_set_i64(state, path, value)?;
@@ -121,7 +116,7 @@ fn add(state: &mut PlayerState, path: &[&str], delta: i64) -> Result<(), RuleErr
     Ok(())
 }
 
-fn raise(state: &mut PlayerState, path: &[&str], value: i64) -> Result<(), RuleError> {
+fn raise(state: &mut PlayerState, path: &[&str], value: i64) -> RuleResult {
     if value > ext_get_i64(state, path).unwrap_or(0) {
         ext_set_i64(state, path, value)?;
     }
@@ -165,7 +160,7 @@ pub(crate) fn prepare_claim(
     now: i64,
     meta: &MissionDef,
     group: &GroupDef,
-) -> Result<Option<bool>, RuleError> {
+) -> RuleResult<Option<bool>> {
     let id = meta.mission_group.as_str();
     if !state.contains(&["activity", FAMILY, id])
         || !stage_cleared(state, crate::team_quest::MAIN_ENTRY)
@@ -189,7 +184,7 @@ pub(crate) fn unlock_title(
     pkg: &Package,
     id: &str,
     mission_id: &str,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if let Some(title) = mission_title(pkg, id, mission_id) {
         let path = ["activity", FAMILY, id, "collection", "title", "unlock"];
         let mut unlocked = state
@@ -207,7 +202,7 @@ pub(crate) fn unlock_title(
     Ok(())
 }
 
-fn update_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> Result<bool, RuleError> {
+fn update_mission(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> RuleResult<bool> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED || !conditions_met(state, pkg, meta) {
         return Ok(false);
     }
@@ -236,8 +231,7 @@ fn mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, 
         "ActMultiV3FootballGoal" => (stage_totals(state, id, param(1), "goals"), target(2)?),
         "ActMultiV3PassWithMatchPos" if param(1) == "COACH" => {
             let visible = state
-                .get_i64(&["activity", FAMILY, id, "collection", "info", "mentorCnt"])
-                .unwrap_or(0);
+                .get_i64_or_zero(&["activity", FAMILY, id, "collection", "info", "mentorCnt"]);
             (total(state, "coach").max(visible), target(2)?)
         }
         "ActMultiV3PassWithReverse" => (total(state, "reverse"), target(1)?),
@@ -250,19 +244,14 @@ fn mission_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, 
             target(3)?,
         ),
         "ActMultiV3GainLike" => (
-            state
-                .get_i64(&["activity", FAMILY, id, "collection", "info", "likeCnt"])
-                .unwrap_or(0),
+            state.get_i64_or_zero(&["activity", FAMILY, id, "collection", "info", "likeCnt"]),
             target(1)?,
         ),
         "ActMultiV3GainPhoto" => {
             let photos = state
                 .get(&["activity", FAMILY, id, "collection", "photo", "template"])
                 .unwrap_or_default();
-            let visible: i64 = photos
-                .as_object()
-                .into_iter()
-                .flatten()
+            let visible: i64 = photos.object_entries()
                 .filter_map(|(_, photos)| photos.as_object())
                 .map(|photos| photos.len() as i64)
                 .sum();

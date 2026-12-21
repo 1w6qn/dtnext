@@ -1,13 +1,8 @@
 //! 首期集成战略使用独立于 rlv2 的局内状态与结算契约。
 
 use std::sync::{Arc, Mutex, OnceLock};
-
-use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_rules_core::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-
-use crate::{RuleError, RuleOptionExt};
 
 mod battle;
 mod dungeon;
@@ -143,7 +138,7 @@ impl Run<'_> {
         self.current["status"]["cursor"]["state"] = json!(phase);
     }
 
-    fn require(&self, phase: &str) -> Result<(), RuleError> {
+    fn require(&self, phase: &str) -> RuleResult {
         RuleError::reject_if(self.phase() != phase, "当前探险阶段不能执行该操作")?;
         Ok(())
     }
@@ -162,7 +157,7 @@ impl Run<'_> {
     }
 }
 
-fn content(package: &Package) -> Result<Arc<Value>, RuleError> {
+fn content(package: &Package) -> RuleResult<Arc<Value>> {
     type Tables = std::collections::BTreeMap<String, Arc<Value>>;
     static CACHE: OnceLock<Mutex<Tables>> = OnceLock::new();
     let mut cache = CACHE
@@ -196,7 +191,7 @@ fn content(package: &Package) -> Result<Arc<Value>, RuleError> {
 }
 
 fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or_default()
+    value.i64_or_zero()
 }
 
 fn inc(value: &mut Value, by: i64) {
@@ -226,7 +221,7 @@ fn save_changed<'a>(
     path: &mut Vec<&'a str>,
     old: &'a Value,
     next: &'a Value,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     if old == next {
         return Ok(());
     }
@@ -249,7 +244,7 @@ fn save_changed<'a>(
     Ok(())
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     progress::refresh(state, package, now)?;
     if let Some(current) = state.get(CURRENT) {
         if !progress::playing(package, now) {
@@ -272,7 +267,7 @@ pub fn execute(
     activity_id: &str,
     command: Command,
     nonce: &str,
-) -> Result<Value, RuleError> {
+) -> RuleResult<Value> {
     RuleError::reject_if(activity_id != ID || !progress::rewarding(package, now), "灰蕈迷境活动未开放")?;
     progress::refresh(state, package, now)?;
     match command {
@@ -314,7 +309,7 @@ pub fn execute(
                 &mut run,
                 &mode,
                 nonce,
-                state.get_i64(LAST_PASSED).unwrap_or_default(),
+                state.get_i64_or_zero(LAST_PASSED),
             )?;
             progress::start(state, now)?;
             state.remove_value(RECEIPT)?;

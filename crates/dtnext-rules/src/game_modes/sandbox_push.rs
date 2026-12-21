@@ -1,21 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use serde_json::{Value, json};
+use dtnext_rules_core::prelude::*;
 
 fn number(v: &Value) -> i64 {
-    v.as_i64().unwrap_or(0)
+    v.i64_or_zero()
 }
 fn flag(v: &Value) -> bool {
     v.as_bool().unwrap_or_else(|| number(v) > 0)
 }
 fn members(v: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    v.as_object()
-        .into_iter()
-        .flatten()
+    v.object_entries()
         .map(|(k, v)| (k.as_str(), v))
 }
 fn rows(v: &Value) -> impl Iterator<Item = &Value> {
-    v.as_array().into_iter().flatten()
+    v.array_items()
 }
 fn ids(v: &Value) -> BTreeSet<&str> {
     rows(v).filter_map(Value::as_str).collect()
@@ -217,7 +214,7 @@ pub(super) fn v2(
     let previous_game = &prev_rift["gameInfo"];
     let entering =
         game.is_object() && (!previous_game.is_object() || previous_res["instId"] != res["instId"]);
-    let target = |row: &Value, field: &str| row[field].as_str().unwrap_or_default().to_owned();
+    let target = |row: &Value, field: &str| row[field].str_or_empty().to_owned();
     if entering {
         each(
             &mut out,

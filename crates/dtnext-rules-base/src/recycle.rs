@@ -4,26 +4,13 @@ use crate::building_timeline::ActivationFlag;
 use dtnext_rules_core::tables::{BUILDING_TABLE as TABLE, BUILDING_ROOT_CLASS as BEAN};
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::building_skills::ActiveBuff;
-use dtnext_rules_core::reward::{GrantedItem, RewardBundle};
+use dtnext_rules_core::prelude::*;
 use crate::mood;
-use crate::RuleError;
-use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 const MOOD_COST_PROJECTION: &[&str] = &["building", "recycleMoodCostProjectionAt"];
 
-pub fn mood_cost_projection_enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, MOOD_COST_PROJECTION).is_some()
-}
-
-pub fn enable_mood_cost_projection(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !mood_cost_projection_enabled(state) {
-        ext_set_i64(state, MOOD_COST_PROJECTION, now)?;
-    }
-    Ok(())
-}
+activation_switch!(MOOD_COST_PROJECTION, mood_cost_projection_enabled, enable_mood_cost_projection);
 
 const ROOM: &str = "RECYCLE";
 const ACTIVE: &[&str] = &["building", "recycleEnabledAt"];
@@ -41,16 +28,7 @@ struct Phase {
     boost_unlocked: bool,
 }
 
-pub fn enabled(state: &mut PlayerState) -> bool {
-    ext_get_i64(state, ACTIVE).is_some()
-}
-
-pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    if !enabled(state) {
-        ext_set_i64(state, ACTIVE, now)?;
-    }
-    Ok(())
-}
+activation_switch!(ACTIVE, enabled, enable);
 
 fn room_path<'a>(slot: &'a str, field: &'a str) -> [&'a str; 5] {
     ["building", "rooms", ROOM, slot, field]
@@ -80,7 +58,7 @@ fn phase(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Phase
     let work = constants.i64("RecycleTimeRequirement").filter(|n| *n > 0)?;
     let capacity = constants
         .i64("RecycleBaseCapacity")?
-        .saturating_add(info.i64("RecycleCapacity").unwrap_or(0));
+        .saturating_add(info.i64_or_zero("RecycleCapacity"));
     Some(Phase {
         capacity: usize::try_from(capacity)
             .ok()
@@ -133,7 +111,7 @@ fn pool(package: &Package, now: i64) -> Option<Pool> {
             (start <= now && now <= end).then(|| Pool {
                 id,
                 extra: record.str("ExtraPoolId").unwrap_or_default().to_owned(),
-                requirement: record.i64("ExtraPoolRequirement").unwrap_or(0),
+                requirement: record.i64_or_zero("ExtraPoolRequirement"),
                 start,
                 end,
             })
@@ -146,7 +124,7 @@ pub fn refresh_pool_ids(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<BTreeMap<String, String>, RuleError> {
+) -> RuleResult<BTreeMap<String, String>> {
     let mut active = BTreeMap::new();
     if ext_get_i64(state, ACTIVE).is_none_or(|enabled_at| now < enabled_at) {
         return Ok(active);
@@ -172,7 +150,7 @@ fn draw(
     package: &Package,
     slot: &str,
     pool: &Pool,
-) -> Result<Option<Value>, RuleError> {
+) -> RuleResult<Option<Value>> {
     let serial_path = ["building", "recycle", slot, "serial"];
     let points_path = ["building", "recycle", slot, pool.id.as_str(), "extraPoints"];
     let serial = ext_get_i64(state, &serial_path)
@@ -187,8 +165,7 @@ fn draw(
     else {
         return Ok(None);
     };
-    let entries: Vec<_> = (0..entries.len())
-        .filter_map(|i| entries.table(i))
+    let entries: Vec<_> = entries.records()
         .filter_map(|item| {
             let weight = item.i64("Weight").filter(|weight| *weight > 0)?;
             let id = item.str("ItemId")?;
@@ -199,7 +176,7 @@ fn draw(
                 id,
                 count,
                 ty,
-                item.i64("ExtraPoolValueChange").unwrap_or(0),
+                item.i64_or_zero("ExtraPoolValueChange"),
             ))
         })
         .collect();
@@ -257,7 +234,7 @@ fn boost_remaining(state: &mut PlayerState, slot: &str) -> f64 {
         .max(0.0)
 }
 
-fn write_boost(state: &mut PlayerState, slot: &str, remaining: f64) -> Result<(), RuleError> {
+fn write_boost(state: &mut PlayerState, slot: &str, remaining: f64) -> RuleResult {
     ext_set(
         state,
         &["building", "recycle", slot, "exactBoost"],
@@ -277,11 +254,7 @@ fn same_completion_time(a: f64, b: f64, fixed: bool) -> bool {
 }
 
 /// 先消费区间旧速度，只在完成一份产物时抽取；满仓不消耗剩余提效时间。
-pub(crate) fn advance(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-) -> Result<(), RuleError> {
+pub(crate) fn advance(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
         return Ok(());
     };
@@ -402,7 +375,7 @@ pub(crate) fn project(
     package: &Package,
     now: i64,
     active: &HashMap<i64, Vec<ActiveBuff>>,
-) -> Result<(), RuleError> {
+) -> RuleResult {
     let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
         return Ok(());
     };
@@ -509,7 +482,7 @@ pub(crate) fn project(
     Ok(())
 }
 
-fn prepare(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn prepare(state: &mut PlayerState, package: &Package, now: i64) -> RuleResult {
     let had_clock = crate::accrue::building_clock(state).is_some();
     enable(state, now)?;
     if had_clock {
@@ -524,8 +497,8 @@ pub fn settle_with(
     package: &Package,
     now: i64,
     requested: &[String],
-    grant: impl FnOnce(&mut PlayerState, &[RewardBundle]) -> Result<Vec<GrantedItem>, RuleError>,
-) -> Result<Vec<GrantedItem>, RuleError> {
+    grant: impl FnOnce(&mut PlayerState, &[RewardBundle]) -> RuleResult<Vec<GrantedItem>>,
+) -> RuleResult<Vec<GrantedItem>> {
     let mut candidate = state.fork();
     prepare(&mut candidate, package, now)?;
     let mut rewards = Vec::new();
@@ -567,7 +540,7 @@ pub fn boost(
     now: i64,
     slot: &str,
     costs: &[RewardBundle],
-) -> Result<bool, RuleError> {
+) -> RuleResult<bool> {
     let Some(phase) = phase(state, package, slot).filter(|phase| phase.boost_unlocked) else {
         return Ok(false);
     };
@@ -577,7 +550,7 @@ pub fn boost(
     let Some(config) = config(package) else {
         return Ok(false);
     };
-    let limit = config.i64("RecycleBoostLimit").unwrap_or(0);
+    let limit = config.i64_or_zero("RecycleBoostLimit");
     let protect = config
         .i64("RecycleBoostLimitProtect")
         .unwrap_or(limit)
@@ -601,7 +574,7 @@ pub fn boost(
     }
     if quantities
         .iter()
-        .any(|(id, count)| state.get_i64(&["inventory", id]).unwrap_or(0) < *count)
+        .any(|(id, count)| state.get_i64_or_zero(&["inventory", id]) < *count)
     {
         return Ok(false);
     }
