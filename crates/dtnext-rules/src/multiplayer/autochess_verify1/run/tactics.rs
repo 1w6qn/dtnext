@@ -1,20 +1,20 @@
-use super::{Catalog, Run, text};
+use super::{text, Catalog, Run};
 use rand::seq::SliceRandom;
 
 pub(super) fn talents(run: &Run, catalog: &Catalog) -> Vec<String> {
     let exclusive = match run.round {
         3 => None,
         6 | 10 => {
-            let band = &catalog.activity["bandDataListDict"][&run.band_id];
+            let band = &catalog.activity.band_data_list_dict[&run.band_id];
             let tier = if run.round == 6 { 1 } else { 2 };
             Some(format!("{}_{tier}", text(band, "initialEffectId")))
         }
         _ => return Vec::new(),
     };
-    let candidates: Vec<_> = catalog.activity["effectInfoDataDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let candidates: Vec<_> = catalog
+        .activity
+        .effect_info_data_dict
+        .iter()
         .filter(|(id, row)| {
             if row["effectType"] != "ALLY" || run.has_talent(id) {
                 return false;
@@ -48,7 +48,7 @@ pub(super) fn enemy_tactic(run: &Run, catalog: &Catalog) -> Option<String> {
     {
         return None;
     }
-    let rows = catalog.activity["effectInfoDataDict"].as_object()?;
+    let rows = &catalog.activity.effect_info_data_dict;
     let initial = force
         .effects
         .iter()
@@ -75,7 +75,7 @@ pub(super) fn enemy_tactic(run: &Run, catalog: &Catalog) -> Option<String> {
 }
 
 fn gear_pool<'a>(catalog: &'a Catalog, effect_id: &str) -> Option<&'a str> {
-    catalog.activity["effectBuffInfoDataDict"][effect_id]
+    catalog.activity.effect_buff_info_data_dict[effect_id]
         .as_array()?
         .iter()
         .filter(|buff| buff["key"] == "acbuff_global_pool")

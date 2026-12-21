@@ -1,8 +1,8 @@
 use super::*;
 
-const NORMAL: &str = "BATTLE_NORMAL";
-const ELITE: &str = "BATTLE_ELITE";
-const BOSS: &str = "BATTLE_BOSS";
+pub(super) const NORMAL: &str = "BATTLE_NORMAL";
+pub(super) const ELITE: &str = "BATTLE_ELITE";
+pub(super) const BOSS: &str = "BATTLE_BOSS";
 const REST: &str = "REST";
 const INCIDENT: &str = "INCIDENT";
 const TREASURE: &str = "TREASURE";
@@ -18,7 +18,9 @@ pub(super) fn create(
     if !mode_data.is_object() {
         return Err(RuleError::bad_request("未知的灰蕈迷境难度"));
     }
-    let prerequisite = mode_data["unlockMode"].as_str().unwrap_or_default();
+    let prerequisite = mode_data["unlockMode"]
+        .as_str()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少解锁条件"))?;
     if !run.meta.full_unlock
         && !prerequisite.is_empty()
         && number(&run.stable["mode"][mode]["uts"]) <= 0
@@ -82,7 +84,7 @@ pub(super) fn create(
     generate_floor(run, 0)
 }
 
-pub(super) fn text(value: &Value) -> &str {
+fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
@@ -158,30 +160,26 @@ pub(super) fn gain(run: &mut Run<'_>, id: &str, count: i64) -> Result<Value, Rul
             if kind == "RELIC" {
                 inc(&mut run.current["record"]["holdRelicCount"], 1);
                 inc(&mut run.stable["relic"][id]["cnt"], 1);
-                let buffs = run.content["itemTable"]["relics"][id]["buffs"]
+                let content = run.content;
+                for buff in content["itemTable"]["relics"][id]["buffs"]
                     .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                for buff in buffs
-                    .iter()
+                    .into_iter()
+                    .flatten()
                     .filter(|buff| buff["key"] == "immediate_reward")
                 {
-                    let reward_id = text(
-                        blackboard(buff, "id")
-                            .get("valueStr")
-                            .unwrap_or(&Value::Null),
-                    );
+                    let reward_id = value_text(buff, "id");
                     let count = amount(blackboard(buff, "count"));
-                    if !reward_id.is_empty() && count > 0 {
-                        gain(run, reward_id, count)?;
-                    } else if count < 0 {
+                    if count < 0 {
                         let field = match reward_id {
                             "hp" => "hp",
                             "gold" => "gold",
                             "population" => "populationMax",
-                            _ => "squadCapacity",
+                            "squad_capacity" => "squadCapacity",
+                            _ => return Err(RuleError::internal("灰蕈迷境藏品扣除的资源无效")),
                         };
                         inc(&mut run.current["status"][field], count);
+                    } else {
+                        gain(run, reward_id, count)?;
                     }
                 }
                 if id == "relic_b4" {
@@ -216,27 +214,22 @@ fn factor(buff: &Value) -> f64 {
     blackboard(buff, "up")["value"].as_f64().unwrap_or_default()
 }
 
-fn effects<'r>(run: &'r Run<'_>, key: &str) -> Vec<&'r Value> {
+pub(super) fn relic_buffs<'r>(run: &'r Run<'_>) -> impl Iterator<Item = &'r Value> {
+    let relics: &'r Value = &run.content["itemTable"]["relics"];
     run.current["inventory"]
         .as_object()
         .into_iter()
         .flat_map(|items| items.values())
         .filter(|item| number(&item["count"]) > 0)
-        .flat_map(|item| {
-            run.content["itemTable"]["relics"][text(&item["id"])]["buffs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-        })
-        .filter(|buff| buff["key"] == key)
-        .collect()
+        .filter_map(|item| item["id"].as_str())
+        .flat_map(move |id| relics[id]["buffs"].as_array().into_iter().flatten())
 }
 
 pub(super) fn battle_earn(run: &Run<'_>, id: &str, count: i64) -> i64 {
-    let increase: f64 = effects(run, "up_reward")
-        .into_iter()
+    let increase: f64 = relic_buffs(run)
         .filter(|buff| {
-            value_text(buff, "id") == id
+            buff["key"] == "up_reward"
+                && value_text(buff, "id") == id
                 && value_text(buff, "mask")
                     .split(',')
                     .any(|mask| mask == "battle")
@@ -247,10 +240,10 @@ pub(super) fn battle_earn(run: &Run<'_>, id: &str, count: i64) -> i64 {
 }
 
 fn reward_item(run: &Run<'_>, id: String, source: &str) -> String {
-    effects(run, "change_reward")
-        .into_iter()
+    relic_buffs(run)
         .find(|effect| {
-            value_text(effect, "from") == id
+            effect["key"] == "change_reward"
+                && value_text(effect, "from") == id
                 && value_text(effect, "mask")
                     .split(',')
                     .any(|mask| mask == source)
@@ -260,12 +253,10 @@ fn reward_item(run: &Run<'_>, id: String, source: &str) -> String {
 
 fn on_enter(run: &mut Run<'_>, battle: bool) -> Result<(), RuleError> {
     let mask = if battle { "BAT" } else { "NOBAT" };
-    let rewards: Vec<_> = effects(run, "node_into_reward")
-        .into_iter()
+    let rewards: Vec<_> = relic_buffs(run)
         .filter(|effect| {
-            value_text(effect, "node")
-                .split(',')
-                .any(|value| value == mask)
+            effect["key"] == "node_into_reward"
+                && value_text(effect, "node").split(',').any(|value| value == mask)
         })
         .map(|effect| {
             (
@@ -331,9 +322,7 @@ pub(super) fn initial_reward(
     let option = run.current["initialRewards"][branch]["items"]
         .as_array()
         .and_then(|items| {
-            items.iter().position(|item| {
-                !select.is_empty() && item["id"] == select && number(&item["count"]) > 0
-            })
+            items.iter().position(|item| item["id"] == select && number(&item["count"]) > 0)
         })
         .ok_or_else(|| RuleError::bad_request("开局选项不存在"))?;
     let gained = gain(run, select, 1)?;
@@ -377,8 +366,9 @@ pub(super) fn zone(run: &Run<'_>) -> i64 {
     number(&run.current["status"]["cursor"]["zoneIndex"])
 }
 
-pub(super) fn position(run: &Run<'_>) -> Position {
-    Position::deserialize(&run.current["status"]["cursor"]["position"]).unwrap_or_default()
+pub(super) fn position(run: &Run<'_>) -> Result<Position, RuleError> {
+    Position::deserialize(&run.current["status"]["cursor"]["position"])
+        .map_err(|_| RuleError::internal("灰蕈迷境当前节点坐标无效"))
 }
 
 fn key(pos: Position) -> String {
@@ -485,16 +475,17 @@ fn generate_floor(run: &mut Run<'_>, floor: i64) -> Result<(), RuleError> {
 
 pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> Result<Value, RuleError> {
     run.require(MOVE)?;
-    let from = position(run);
+    let from = position(run)?;
+    let target = json!(to);
     let reachable = node(run, from)["next"]
         .as_array()
-        .is_some_and(|positions| positions.iter().any(|p| p == &json!(to)));
+        .is_some_and(|positions| positions.contains(&target));
     let destination = node(run, to);
-    if !reachable || destination["pos"] != json!(to) || number(&destination["fts"]) >= 0 {
+    if !reachable || destination["pos"] != target || number(&destination["fts"]) >= 0 {
         return Err(RuleError::bad_request("该灰蕈迷境节点不可到达"));
     }
     let kind = text(&destination["type"]).to_owned();
-    run.current["status"]["cursor"]["position"] = json!(to);
+    run.current["status"]["cursor"]["position"] = target;
     inc(&mut run.current["record"]["moveTimes"], 1);
     let battle = matches!(kind.as_str(), NORMAL | ELITE | BOSS);
     on_enter(run, battle)?;
@@ -505,7 +496,7 @@ pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> Result<Value, RuleErro
     inc(&mut run.meta.counters["into_node_nobattle"], 1);
     if kind == "SHOP" {
         let goods = shop(run);
-        node_mut(run, to)["shop"]["goods"] = json!(goods);
+        node_mut(run, to)["shop"]["goods"] = Value::Array(goods);
         run.set_phase(SHOP);
     } else {
         let scene = encounter(run, &kind)?;
@@ -516,7 +507,7 @@ pub(super) fn move_to(run: &mut Run<'_>, to: Position) -> Result<Value, RuleErro
 }
 
 pub(super) fn finish_node(run: &mut Run<'_>) -> Result<Value, RuleError> {
-    let pos = position(run);
+    let pos = position(run)?;
     let current = node(run, pos);
     match run.phase() {
         SHOP | REWARD => {}
@@ -548,7 +539,7 @@ pub(super) fn finish_node(run: &mut Run<'_>) -> Result<Value, RuleError> {
         } else {
             "ro_ending_1"
         };
-        super::records::end(run, Some(ending));
+        super::records::end(run, Some(ending))?;
     } else {
         generate_floor(run, floor + 1)?;
         run.set_phase(MOVE);
@@ -599,13 +590,11 @@ fn encounter(run: &mut Run<'_>, kind: &str) -> Result<Value, RuleError> {
     };
     let enter = format!("scene_{root}_enter");
     let ids: Vec<&str> = match root.as_str() {
-        "1" | "2" | "8" | "24" | "27" | "28" | "treasure" => vec!["1"],
+        "1" | "2" | "8" | "12" | "24" | "27" | "28" | "c2" | "treasure" => vec!["1"],
         "3" | "4" | "6" | "7" | "9" | "10" | "11" | "14" | "15" | "17" | "18" | "19" | "20"
         | "22" | "25" | "26" => vec!["1", "2"],
-        "5" | "13" => vec!["1", "2", "3"],
-        "12" | "c2" => vec!["1"],
+        "5" | "13" | "21" => vec!["1", "2", "3"],
         "16" => vec!["1", "2", "3", "4", "5", "6"],
-        "21" => vec!["1", "2", "3"],
         "23" => vec!["1", "5"],
         "rest" => run.choose(vec!["1", "2", "3", "4"], 3),
         "c1" => vec!["1", "7", "8"],
@@ -694,7 +683,7 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
         return Ok(vec![]);
     };
     if run.content["stages"][&reward].is_object() {
-        let pos = position(run);
+        let pos = position(run)?;
         node_mut(run, pos)["stageId"] = json!(reward);
         run.set_phase(BATTLE);
         return Ok(vec![]);
@@ -707,34 +696,26 @@ fn apply_choice(run: &mut Run<'_>, id: &str) -> Result<Vec<Value>, RuleError> {
     } else {
         Some(reward)
     };
-    actual
-        .map(|id_value| gain(run, &id_value, choice_count(id)).map(|item| vec![item]))
-        .transpose()
-        .map(Option::unwrap_or_default)
+    match actual {
+        Some(reward) => Ok(vec![gain(run, &reward, choice_count(id))?]),
+        None => Ok(vec![]),
+    }
 }
 
 pub(super) fn select_choice(run: &mut Run<'_>, choice: &str) -> Result<Value, RuleError> {
     run.require(CHOICE)?;
-    let pos = position(run);
-    let current = node(run, pos)["scenes"]
-        .as_array()
-        .and_then(|scenes| scenes.last());
-    if !current.is_some_and(|scene| scene["done"] != true && scene["choices"][choice] == true) {
-        return Err(RuleError::bad_request("当前事件选项不可用"));
-    }
+    let pos = position(run)?;
+    let current = node_mut(run, pos)["scenes"]
+        .as_array_mut()
+        .and_then(|scenes| scenes.last_mut())
+        .filter(|scene| scene["done"] != true && scene["choices"][choice] == true)
+        .ok_or_else(|| RuleError::bad_request("当前事件选项不可用"))?;
+    current["done"] = json!(true);
     let items = apply_choice(run, choice)?;
-    if let Some(scenes) = node_mut(run, pos)["scenes"].as_array_mut() {
-        if let Some(last) = scenes.last_mut() {
-            last["done"] = json!(true);
-        }
-    }
-    let selection_count = run.meta.counters["node_choice_count"][zone(run).to_string()][key(pos)]
-        [choice]
-        .as_i64()
-        .unwrap_or_default()
-        + 1;
     let floor = zone(run).to_string();
-    run.meta.counters["node_choice_count"][floor][key(pos)][choice] = json!(selection_count);
+    let count = &mut run.meta.counters["node_choice_count"][floor][key(pos)][choice];
+    inc(count, 1);
+    let selection_count = number(count);
     let max = &mut run.meta.counters["scene_choice_max"][choice];
     *max = json!(number(max).max(selection_count));
     if run.phase() != BATTLE && choice != "choice_leave" {
@@ -823,34 +804,32 @@ fn shop(run: &mut Run<'_>) -> Vec<Value> {
     items.extend(run.choose(tickets, 3));
     items.extend(["hp".to_owned(), "population".to_owned()]);
     let factor = 1.0
-        + effects(run, "shop_discount")
-            .into_iter()
-            .filter(|buff| value_text(buff, "id") == "gold")
+        + relic_buffs(run)
+            .filter(|buff| buff["key"] == "shop_discount" && value_text(buff, "id") == "gold")
             .map(factor)
             .sum::<f64>();
-    items.iter().enumerate().map(|(i, id)| {
+    items.into_iter().enumerate().map(|(i, id)| {
         let base = match id.as_str() {
             "hp" => 2,
             "population" => 3,
-            _ => number(&run.content["itemTable"]["items"][id]["value"]),
+            _ => number(&run.content["itemTable"]["items"][&id]["value"]),
         };
-            let price = (base as f64 * factor.max(0.0)).ceil() as i64;
-            let id = reward_item(run, id.clone(), "shop");
-            json!({"index":(i + 1).to_string(),"itemId":id,"count":1,"priceId":"gold","priceCount":price})
+        let price = (base as f64 * factor.max(0.0)).ceil() as i64;
+        let id = reward_item(run, id, "shop");
+        json!({"index":(i + 1).to_string(),"itemId":id,"count":1,"priceId":"gold","priceCount":price})
     }).collect()
 }
 
 pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> Result<Value, RuleError> {
     run.require(SHOP)?;
-    let pos = position(run);
-    let mut goods = node(run, pos)["shop"]["goods"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    if select.is_empty() || select.len() > goods.len() {
+    if select.is_empty() {
         return Err(RuleError::bad_request("请选择有效的商品"));
     }
-    let mut selected = Vec::new();
+    let pos = position(run)?;
+    let goods = node_mut(run, pos)["shop"]["goods"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境商店缺少商品列表"))?;
+    let mut selected = Vec::with_capacity(select.len());
     let mut cost = 0_i64;
     for index in select {
         let slot = goods
@@ -870,8 +849,13 @@ pub(super) fn buy(run: &mut Run<'_>, select: &[String]) -> Result<Value, RuleErr
     for entry in selected {
         gained.push(gain(run, text(&entry["itemId"]), number(&entry["count"]))?);
     }
-    node_mut(run, pos)["shop"]["goods"] = json!(goods);
     Ok(json!({"items":gained}))
+}
+
+fn battle_ticket(run: &mut Run<'_>, index: &str) -> Option<Value> {
+    let ticket = run.choose(ordinary_tickets(run), 1).pop()?;
+    let id = reward_item(run, ticket, "battle");
+    Some(reward(index, vec![item(&id, 1)]))
 }
 
 pub(super) fn battle_rewards(run: &mut Run<'_>, kind: &str, bonus: bool) -> Vec<Value> {
@@ -886,26 +870,13 @@ pub(super) fn battle_rewards(run: &mut Run<'_>, kind: &str, bonus: bool) -> Vec<
         "1",
         vec![item("gold", battle_earn(run, "gold", gold))],
     )];
-    let tickets = ordinary_tickets(run);
-    let ticket = run.choose(tickets, 1).pop();
-    if let Some(ticket) = ticket {
-        rewards.push(reward(
-            "2",
-            vec![item(&reward_item(run, ticket, "battle"), 1)],
-        ));
-    }
-    let extra = effects(run, "battle_extra_recruit")
-        .into_iter()
+    rewards.extend(battle_ticket(run, "2"));
+    let extra = relic_buffs(run)
+        .filter(|buff| buff["key"] == "battle_extra_recruit")
         .map(factor)
         .fold(0.0, f64::max);
     if extra > 0.0 && run.sample(100) < (extra * 100.0).round() as usize {
-        let tickets = ordinary_tickets(run);
-        if let Some(ticket) = run.choose(tickets, 1).pop() {
-            rewards.push(reward(
-                "4",
-                vec![item(&reward_item(run, ticket, "battle"), 1)],
-            ));
-        }
+        rewards.extend(battle_ticket(run, "4"));
     }
     if kind == BOSS || kind == ELITE || bonus || run.sample(3) == 0 {
         let mut options: Vec<_> = pick_relic(run, None)
@@ -928,15 +899,11 @@ pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, 
         .as_array()
         .filter(|rows| !rows.is_empty())
         .ok_or_else(|| RuleError::bad_request("请选择有效的战斗奖励"))?;
-    let pos = position(run);
-    let mut rewards = node(run, pos)["battleReward"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    if selected.len() > rewards.len() {
-        return Err(RuleError::bad_request("战斗奖励选择重复"));
-    }
-    let mut items = Vec::new();
+    let pos = position(run)?;
+    let rewards = node_mut(run, pos)["battleReward"]
+        .as_array_mut()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境节点缺少战斗奖励列表"))?;
+    let mut choices = Vec::with_capacity(selected.len());
     for row in selected {
         let index = text(&row["index"]);
         let sub = text(&row["sub"]);
@@ -953,9 +920,12 @@ pub(super) fn select_reward(run: &mut Run<'_>, select: &Value) -> Result<Value, 
                     .and_then(|items| items.values().next())
             })
             .ok_or_else(|| RuleError::bad_request("战斗奖励选项不存在"))?;
-        items.push(gain(run, text(&item["id"]), number(&item["count"]))?);
+        choices.push((text(&item["id"]).to_owned(), number(&item["count"])));
         group["done"] = json!(true);
     }
-    node_mut(run, pos)["battleReward"] = json!(rewards);
+    let items = choices
+        .into_iter()
+        .map(|(id, count)| gain(run, &id, count))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"items":items}))
 }

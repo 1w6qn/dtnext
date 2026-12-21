@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use super::{Catalog, EXT, PATH, TRAINING, number, pool, progression, text};
+use super::{number, pool, progression, text, Catalog, ShopLevel, EXT, PATH, RUN, TRAINING};
 use crate::RuleError;
 
 mod economy;
@@ -75,17 +75,8 @@ pub(super) struct Run {
     finished_reports: BTreeSet<u64>,
 }
 
-fn run_path() -> [&'static str; 3] {
-    [EXT[0], EXT[1], "run"]
-}
-
-fn game_path() -> [&'static str; 4] {
-    [PATH[0], PATH[1], PATH[2], "game"]
-}
-
-fn receipt_path() -> [&'static str; 3] {
-    [EXT[0], EXT[1], "settled"]
-}
+const GAME: &[&str] = &[PATH[0], PATH[1], PATH[2], "game"];
+const RECEIPT: &[&str] = &[EXT[0], EXT[1], "settled"];
 
 impl Run {
     fn rng(&self, purpose: u64) -> StdRng {
@@ -125,7 +116,7 @@ impl Run {
             "talentChoices": self.choices,
             "currForce": self.force(),
             "allForces": forces,
-            "rewardEnemyRound": content.constants()["bonusRound"],
+            "rewardEnemyRound": content.activity.const_data.bonus_round,
             "health": {"hp": self.hp, "shield": self.shield},
             "turn": self.round,
             "roundId": self.round_id,
@@ -138,7 +129,7 @@ impl Run {
 
     fn read(state: &mut PlayerState) -> Result<Option<Self>, RuleError> {
         state
-            .get(&run_path())
+            .get(RUN)
             .map(|run| {
                 serde_json::from_value(run)
                     .map_err(|error| RuleError::internal(format!("无效的卫戍协议存档 {error}")))
@@ -148,8 +139,8 @@ impl Run {
 
     fn write(&self, state: &mut PlayerState, content: &Catalog) -> Result<(), RuleError> {
         let stored = serde_json::to_value(self)?;
-        state.set_value(&run_path(), stored)?;
-        state.set_value(&game_path(), self.view(content))?;
+        state.set_value(RUN, stored)?;
+        state.set_value(GAME, self.view(content))?;
         Ok(())
     }
 
@@ -187,16 +178,12 @@ pub(super) fn start(
     let mut rng = StdRng::seed_from_u64(seed as u32 as u64);
     let mut stage_choices = Vec::new();
     let mut total_weight = 0_i64;
-    for (id, stage) in content.activity["stageDatasDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
-    {
+    for (id, stage) in &content.activity.stage_datas_dict {
         let allowed = stage["mode"]
             .as_array()
             .is_some_and(|modes| modes.iter().any(|id| id == mode));
         if allowed {
-            let weight = number(stage, "weight").max(0);
+            let weight = number(stage, "weight");
             if weight > 0 {
                 total_weight += weight;
                 stage_choices.push((id, total_weight));
@@ -215,11 +202,7 @@ pub(super) fn start(
 
     let mut forces = BTreeMap::new();
     let mut eligible = Vec::new();
-    for (id, force) in content.activity["forceDataListDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
-    {
+    for (id, force) in &content.activity.force_data_list_dict {
         if let Some(hp) = force["modeHpDatas"]
             .as_array()
             .into_iter()
@@ -277,7 +260,7 @@ pub(super) fn start(
         choices: Vec::new(),
         chess_pool: state
             .get(&[PATH[0], PATH[1], PATH[2], "chessPool"])
-            .unwrap_or_else(|| json!({})),
+            .ok_or_else(|| RuleError::internal("卫戍协议缺少棋池"))?,
         acquired: BTreeMap::new(),
         deployed: BTreeMap::new(),
         promotions: 0,
@@ -289,10 +272,10 @@ pub(super) fn start(
         finished_reports: BTreeSet::new(),
     };
     run.write(state, content)?;
-    state.remove_value(&receipt_path())?;
+    state.remove_value(RECEIPT)?;
     state.set_value(
         &[PATH[0], PATH[1], PATH[2], "protectTs"],
-        json!(now.saturating_add(number(content.constants(), "startCd"))),
+        json!(now.saturating_add(content.activity.const_data.start_cd)),
     )?;
     Ok(json!({}))
 }
@@ -303,15 +286,17 @@ pub(super) fn choose_band(
     now: i64,
     band_id: &str,
 ) -> Result<Value, RuleError> {
-    let mut run = Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
-    if run.band_id == band_id && !run.band_id.is_empty() {
+    let mut run =
+        Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
+    if run.band_id == band_id {
         return Ok(json!({}));
     }
-    let band = &content.activity["bandDataListDict"][band_id];
-    if run.phase != SELECT_TEAM
-        || band.is_null()
-        || (run.mode == TRAINING && band_id != "band_kalts")
-    {
+    let band = content
+        .activity
+        .band_data_list_dict
+        .get(band_id)
+        .ok_or_else(|| RuleError::bad_request("当前无法选择该卫戍策略"))?;
+    if run.phase != SELECT_TEAM || (run.mode == TRAINING && band_id != "band_kalts") {
         return Err(RuleError::bad_request("当前无法选择该卫戍策略"));
     }
     progression::check_band(state, band_id)?;
@@ -327,7 +312,7 @@ pub(super) fn choose_band(
 impl Run {
     fn begin_round(&mut self, content: &Catalog, now: i64) -> Result<(), RuleError> {
         let force_id = self.force();
-        let waves = content.activity["forceLevelDetailedDataDict"][force_id]
+        let waves = content.activity.force_level_detailed_data_dict[force_id]
             .as_array()
             .ok_or_else(|| RuleError::internal("卫戍协议敌方波次不存在"))?;
         let wave = waves
@@ -350,7 +335,7 @@ impl Run {
                 .effects
                 .retain(|effect| effect["effectId"] != "aceffect_enemy_tem");
         }
-        if self.round == number(content.constants(), "bonusRound") {
+        if self.round == content.activity.const_data.bonus_round {
             let force_id = self.force().to_owned();
             let effects = &mut self
                 .forces
@@ -373,21 +358,20 @@ impl Run {
             (_, round) => (2 + round).min(10),
         });
         let level = number(&self.store, "lv");
-        let current = shop_level(content, &self.mode, level)?;
-        self.shield = number(current, "baseShieldValue");
-        let discount = number(content.constants(), "deltaShopUpgradePrice");
+        let current = self.shop_level(content)?;
+        self.shield = current.base_shield_value;
+        let discount = content.activity.const_data.delta_shop_upgrade_price;
         if self.round == 1 {
             self.store["upgradePrice"] = json!(upgrade_price(content, &self.mode, level));
         } else {
             self.store["upgradePrice"] =
                 json!((number(&self.store, "upgradePrice") - discount).max(0));
         }
-        self.store["refreshPrice"] = json!(self.refresh_price(content));
         if self.has_talent("aceffect_ally_13") {
             self.credit(1);
         }
         if self.store["isForzen"] != true {
-            self.roll_shop(content, 0)?;
+            self.roll_shop(content, current);
         }
         self.store["isForzen"] = json!(false);
         self.buff["specialRefresh"]["cnt"] = json!(i64::from(self.band_id == "band_heyak"));
@@ -399,31 +383,16 @@ impl Run {
         Ok(())
     }
 
-    fn roll_shop(&mut self, content: &Catalog, refresh: u64) -> Result<(), RuleError> {
-        let lv = number(&self.store, "lv");
-        let level = shop_level(content, &self.mode, lv)?;
-        let mut rng = self.rng(0x1000 + refresh);
-        let chars = content.activity["charShopChessDatas"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(id, row)| {
-                let grade = number(row, "chessLevel");
-                (1..=lv).contains(&grade)
-                    && (row["isDiyChessSlot"] != true
-                        || (self.mode != TRAINING && self.chess_pool.get(*id).is_some()))
-            })
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>();
-        let items = content.activity["trapShopChessDatas"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, row)| {
-                row["hideInChessShop"] != true && (1..=lv).contains(&number(row, "itemLevel"))
-            })
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>();
+    fn shop_level<'a>(&self, content: &'a Catalog) -> Result<&'a ShopLevel, RuleError> {
+        content
+            .shop_level(&self.mode, number(&self.store, "lv"))
+            .ok_or_else(|| RuleError::internal("卫戍补给等级配置无效"))
+    }
+
+    fn roll_shop(&mut self, content: &Catalog, level: &ShopLevel) {
+        let mut rng = self.rng(0x1000 + self.refreshes);
+        let chars = self.char_candidates(content, 1, level.shop_level);
+        let items = item_candidates(content, level.shop_level, None);
         let goods = |ids: &[&str],
                      count: i64,
                      table: &Value,
@@ -445,33 +414,39 @@ impl Run {
         let discount = i64::from(self.band_id == "band_logos");
         self.store["charGoods"] = goods(
             &chars,
-            number(level, "chessCount"),
-            &content.activity["charChessDataDict"],
+            level.chess_count,
+            &content.activity.char_chess_data_dict,
             -discount,
             &mut rng,
         );
         self.store["trapGoods"] = goods(
             &items,
-            number(level, "itemCount"),
-            &content.activity["trapChessDataDict"],
+            level.item_count,
+            &content.activity.trap_chess_data_dict,
             discount,
             &mut rng,
         );
-        Ok(())
     }
 }
 
-fn shop_level<'a>(content: &'a Catalog, mode: &str, level: i64) -> Result<&'a Value, RuleError> {
-    content.activity["shopLevelDataDict"][mode]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["shopLevel"].as_i64() == Some(level))
-        .ok_or_else(|| RuleError::internal("卫戍补给等级配置无效"))
+fn item_candidates<'a>(catalog: &'a Catalog, level: i64, kind: Option<&str>) -> Vec<&'a str> {
+    catalog
+        .activity
+        .trap_shop_chess_datas
+        .iter()
+        .filter(|(_, row)| {
+            kind.is_none_or(|kind| row["itemType"] == kind)
+                && row["hideInChessShop"] != true
+                && (1..=level).contains(&number(row, "itemLevel"))
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
 }
 
 fn upgrade_price(content: &Catalog, mode: &str, level: i64) -> i64 {
-    shop_level(content, mode, level + 1).map_or(0, |row| number(row, "initialUpgradePrice"))
+    content
+        .shop_level(mode, level + 1)
+        .map_or(0, |row| row.initial_upgrade_price)
 }
 
 pub(super) fn command(
@@ -483,7 +458,8 @@ pub(super) fn command(
     args: &Value,
     battle_id: &str,
 ) -> Result<Value, RuleError> {
-    let mut run = Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
+    let mut run =
+        Run::read(state)?.ok_or_else(|| RuleError::bad_request("没有进行中的卫戍模拟"))?;
     let login_time = dtnext_rules_core::report::login_time_of(state);
     let result = match action {
         "battleStart" => {
@@ -585,14 +561,16 @@ impl Run {
             .as_array()
             .ok_or_else(|| RuleError::bad_request("缺少卫戍上场阵容"))?;
         let mut dispatch = Vec::with_capacity(raw.len());
-        let max = number(content.constants(), "maxChessCnt")
-            - number(content.constants(), "maxDeckCnt")
+        let max = content.activity.const_data.max_chess_cnt
+            - content.activity.const_data.max_deck_cnt
             + number(&self.buff, "slotAdd");
         if raw.len() as i64 > max {
             return Err(RuleError::bad_request("卫戍上场干员超出限制"));
         }
         for row in raw {
-            let inst = row.as_i64().ok_or_else(|| RuleError::bad_request("无效的卫戍上场干员"))?;
+            let inst = row
+                .as_i64()
+                .ok_or_else(|| RuleError::bad_request("无效的卫戍上场干员"))?;
             if dispatch.contains(&inst) || !self.chars().iter().any(|row| row["instId"] == inst) {
                 return Err(RuleError::bad_request("无效的卫戍上场干员"));
             }
@@ -661,18 +639,17 @@ impl Run {
         let kill_reward = self.record_kills(content, kills);
         let lost_shield = lost.min(self.shield);
         let remaining = self.shield - lost;
-        let bonus_round = self.round == number(content.constants(), "bonusRound");
+        let bonus_round = self.round == content.activity.const_data.bonus_round;
         let lost_hp = if bonus_round {
             0
         } else {
             (-remaining)
-                .clamp(0, number(content.constants(), "costPlayerHpLimit"))
+                .clamp(0, content.activity.const_data.cost_player_hp_limit)
                 .min(self.hp)
         };
         self.hp -= lost_hp;
         let force_id = self.force().to_owned();
-        let deployed = self.deployed_stats(content, package);
-        self.deployed = deployed;
+        self.deployed = self.deployed_stats(content, package);
         let mut result = if remaining > 0 {
             2
         } else {
@@ -683,9 +660,7 @@ impl Run {
             let pursue = self.forces.values().any(|force| force.hp == 0);
             let additional = i64::from(pursue) + i64::from(self.band_id == "band_glady");
             let power: i64 = self
-                .chars()
-                .iter()
-                .filter(|row| self.dispatch.contains(&number(row, "instId")))
+                .dispatched()
                 .map(|row| number(row, "damage") + additional)
                 .sum();
             let force = self
@@ -693,7 +668,7 @@ impl Run {
                 .get_mut(&force_id)
                 .ok_or_else(|| RuleError::internal("卫戍进攻方不存在"))?;
             damage =
-                (remaining * number(content.constants(), "shieldToDmgScale") + power).min(force.hp);
+                (remaining * content.activity.const_data.shield_to_dmg_scale + power).min(force.hp);
             force.hp -= damage;
             if force.hp == 0 && !pursue {
                 self.add_talent("aceffect_moneyreward", now);
@@ -733,13 +708,15 @@ impl Run {
         Ok(response)
     }
 
+    fn dispatched(&self) -> impl Iterator<Item = &Value> {
+        self.chars()
+            .iter()
+            .filter(move |row| self.dispatch.contains(&number(row, "instId")))
+    }
+
     fn deployed_stats(&self, content: &Catalog, package: &Package) -> BTreeMap<String, i64> {
         let mut tags = BTreeMap::new();
-        for row in self
-            .chars()
-            .iter()
-            .filter(|row| self.dispatch.contains(&number(row, "instId")))
-        {
+        for row in self.dispatched() {
             let (profession, faction) = self.char_tags(content, package, text(row, "chessId"));
             for tag in [profession, faction] {
                 if !tag.is_empty() {
@@ -765,7 +742,7 @@ pub(super) fn settle(
         return Err(RuleError::bad_request("无效的卫戍结算类型"));
     }
     let Some(run) = Run::read(state)? else {
-        if let Some(mut receipt) = state.get(&receipt_path()) {
+        if let Some(mut receipt) = state.get(RECEIPT) {
             receipt["pushMessage"] = json!([]);
             return Ok(receipt);
         }
@@ -792,6 +769,7 @@ pub(super) fn settle(
             .sum();
         progression::settle(
             state,
+            content,
             package,
             now,
             &progression::Outcome {
@@ -811,11 +789,7 @@ pub(super) fn settle(
     }).collect();
     let mut chars = Vec::new();
     let mut equips = Vec::new();
-    for row in run
-        .chars()
-        .iter()
-        .filter(|row| run.dispatch.contains(&number(row, "instId")))
-    {
+    for row in run.dispatched() {
         chars.push(row["chessId"].clone());
         equips.extend(
             row["equip"]
@@ -826,7 +800,7 @@ pub(super) fn settle(
         );
     }
     let reward = if progress.points > 0 {
-        json!({"id":content.constants()["milestoneId"],"type":"ACTIVITY_ITEM","count":progress.points})
+        json!({"id":content.activity.const_data.milestone_id,"type":"ACTIVITY_ITEM","count":progress.points})
     } else {
         Value::Null
     };
@@ -837,9 +811,9 @@ pub(super) fn settle(
         "normal":{"normalMilestone":progress.damage_bonus,"extraMilestone":progress.defeated_bonus,
             "dailyProcessAdd":progress.daily_process_add,"reward":reward}
     });
-    state.remove_value(&run_path())?;
-    state.set_value(&game_path(), Value::Null)?;
-    state.set_value(&receipt_path(), &result)?;
+    state.remove_value(RUN)?;
+    state.set_value(GAME, Value::Null)?;
+    state.set_value(RECEIPT, &result)?;
     if !progress.medals.is_empty() {
         result["pushMessage"] =
             json!([{"path":"medalFinish","payload":{"idList":progress.medals}}]);

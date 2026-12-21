@@ -1,14 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use dtnext_rules_core::character::{template_unlocked, CHARACTER_TABLE, CHARS_CONTAINER};
+use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use crate::{RuleError, ext, multiplay_v3::collection::valid_slot_choice};
+use crate::{RuleError, ext};
 
+use super::super::{
+    multiplay_battle::{MULTI_RECEIPT, recent_partner},
+    multiplay_squad,
+};
 use super::{
-    Action, EXT, ROOT, battle,
+    Action, EXT, ROOT,
     content::{Content, Difficulty, Project},
     stage_score,
 };
@@ -34,62 +38,25 @@ pub(super) fn set_squads(
             .ok_or_else(|| RuleError::bad_request("罗德岛促融共竞编队人数超出上限"))?;
         let mut selected = Vec::with_capacity(slots.len());
         for slot in slots {
-            let instance = slot["charInstId"]
-                .as_i64()
-                .filter(|&value| value > 0 && i32::try_from(value).is_ok())
-                .ok_or_else(|| RuleError::bad_request("无效的罗德岛促融共竞编队干员"))?;
-            let character = state
-                .get(&["troop", "chars", &instance.to_string()])
-                .filter(Value::is_object)
-                .ok_or_else(|| RuleError::bad_request("罗德岛促融共竞编队包含未拥有的干员"))?;
-            let char_id = character["charId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::bad_request("无效的罗德岛促融共竞编队干员"))?;
-            if !seen.insert(char_id.to_owned()) {
+            let member = multiplay_squad::select(state, package, slot)?;
+            if i32::try_from(member.instance).is_err() {
+                return Err(RuleError::bad_request("无效的罗德岛促融共竞编队干员"));
+            }
+            if !seen.insert(member.char_id) {
                 return Err(RuleError::bad_request("罗德岛促融共竞编队包含重复干员"));
             }
-            let template = slot["currentTmpl"].as_str().unwrap_or_default();
-            let form = if template.is_empty() {
-                &character
-            } else {
-                &character["tmpl"][template]
-            };
-            if !form.is_object()
-                || (!template.is_empty() && !template_unlocked(state, package, template))
-                || !valid_slot_choice(slot, form)
-            {
-                return Err(RuleError::bad_request(
-                    "编队所选的干员形态、技能或模组未解锁",
-                ));
-            }
             let mut templates = json!({});
-            if let Some(patches) = slot.get("tmpl").filter(|value| !value.is_null()) {
-                let patches = patches
-                    .as_object()
-                    .ok_or_else(|| RuleError::bad_request("无效的干员形态配置"))?;
+            if let Some(patches) = slot["tmpl"].as_object() {
                 for (id, choice) in patches {
-                    let owned = &character["tmpl"][id];
-                    if !choice.is_object()
-                        || !owned.is_object()
-                        || !template_unlocked(state, package, id)
-                        || !valid_slot_choice(choice, owned)
-                    {
-                        return Err(RuleError::bad_request(
-                            "编队所选的干员形态、技能或模组未解锁",
-                        ));
-                    }
-                    templates[id] = json!({"skillIndex": choice["skillIndex"], "currentEquip": choice["currentEquip"]});
+                    templates[id] = json!({"skillIndex":choice["skillIndex"], "currentEquip":choice["currentEquip"]});
                 }
             }
-            selected.push(json!({
-                "charInstId": instance, "instId": instance, "currentTmpl": template,
-                "skillIndex": slot["skillIndex"].as_i64().or_else(|| form["defaultSkillIndex"].as_i64()).unwrap_or(-1),
-                "currentEquip": slot["currentEquip"].as_str().or_else(|| form["currentEquip"].as_str()).unwrap_or_default(),
-                "tmpl": templates,
-            }));
+            let mut entry = member.value;
+            entry["instId"] = json!(member.instance);
+            entry["tmpl"] = templates;
+            selected.push(entry);
         }
-        squads[key] = json!(selected);
+        squads[key] = Value::Array(selected);
     }
     state.set_value(&SQUADS, squads)?;
     Ok(json!({}))
@@ -113,16 +80,11 @@ pub(super) fn admission(
     }
     let squads = state.get(&SQUADS).unwrap_or_default();
     let characters = state.get(&["troop", "chars"]).unwrap_or_default();
-    let roster: BTreeSet<_> = ["prefer", "backup"]
-        .into_iter()
-        .flat_map(|key| squads[key].as_array().into_iter().flatten())
-        .filter_map(|slot| slot["charInstId"].as_i64())
-        .filter_map(|instance| characters[instance.to_string()]["charId"].as_str())
-        .collect();
-    if roster.len() < constants.max_unlock_num {
-        return Err(RuleError::bad_request(
-            "请为罗德岛促融共竞配置至少 20 名干员",
-        ));
+    if multiplay_squad::selected_count(&squads, &characters).unwrap_or(0) < constants.max_unlock_num {
+        return Err(RuleError::bad_request(format!(
+            "请为罗德岛促融共竞配置至少 {} 名干员",
+            constants.max_unlock_num,
+        )));
     }
     let mut stages = BTreeMap::new();
     let mut stage_selection = BTreeMap::new();
@@ -253,7 +215,7 @@ pub(super) fn report(
     now: i64,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let (scene, partner) = battle::recent_partner(state, args)?;
+    let (scene, partner) = recent_partner(state, &[EXT, MULTI_RECEIPT], args)?;
     let reasons = args["reasons"]
         .as_array()
         .filter(|values| !values.is_empty() && values.len() <= data.const_data.report_max_num)

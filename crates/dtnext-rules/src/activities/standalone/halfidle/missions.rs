@@ -7,10 +7,8 @@ use serde_json::{Value, json};
 
 use crate::RuleError;
 
-use super::{Content, ID, entries};
+use super::{Content, EXT, ID, SAVE, entries};
 
-const CLIENT_STATE: &[&str] = &["activity", "HALFIDLE_VERIFY1", ID];
-const FAMILY: &str = "halfidle";
 const PROGRESS: &str = "missionProgress";
 const BOSS_KILLED: i64 = 2;
 
@@ -22,9 +20,9 @@ pub(super) fn battle_event(
     skills: &BTreeMap<String, i64>,
     damage: &BTreeMap<String, i64>,
 ) -> Result<(), RuleError> {
-    highest(state, "stage", stage_id, progress.clamp(0, 100))?;
+    highest(state, "stage", stage_id, progress)?;
     if boss_state == BOSS_KILLED {
-        highest(state, "boss", stage_id, progress.clamp(0, 100))?;
+        highest(state, "boss", stage_id, progress)?;
     }
     add_counts(state, "skills", skills)?;
     add_counts(state, "damage", damage)
@@ -51,7 +49,7 @@ pub(super) fn sync(
 }
 
 pub(crate) fn active(state: &mut PlayerState, pkg: &Package, now: i64) -> bool {
-    super::rewarding(pkg, now) && super::entered(state) && state.contains(CLIENT_STATE)
+    super::rewarding(pkg, now) && super::entered(state) && state.contains(&SAVE)
 }
 
 fn highest(
@@ -60,7 +58,7 @@ fn highest(
     key: &str,
     value: i64,
 ) -> Result<(), RuleError> {
-    let path = [EXT_PARTITION, FAMILY, PROGRESS, category, key];
+    let path = [EXT_PARTITION, EXT, PROGRESS, category, key];
     if value > state.get_i64(&path).unwrap_or(0) {
         state.set_i64(&path, value)?;
     }
@@ -73,7 +71,7 @@ fn add_counts(
     counts: &BTreeMap<String, i64>,
 ) -> Result<(), RuleError> {
     for (key, value) in counts.iter().filter(|(_, value)| **value > 0) {
-        let path = [EXT_PARTITION, FAMILY, PROGRESS, category, key.as_str()];
+        let path = [EXT_PARTITION, EXT, PROGRESS, category, key.as_str()];
         let previous = state.get_i64(&path).unwrap_or(0);
         state.set_i64(&path, previous.saturating_add(*value))?;
     }
@@ -83,38 +81,28 @@ fn add_counts(
 pub(crate) struct Progress {
     client: Value,
     recorded: Value,
-    baselines: BTreeMap<String, i64>,
-    seed_baselines: bool,
+    initial_baselines: Option<BTreeMap<String, i64>>,
 }
 
 impl Progress {
     pub(crate) fn read(state: &mut PlayerState) -> Self {
-        let client = state.get(CLIENT_STATE).unwrap_or_default();
+        let client = state.get(&SAVE).unwrap_or_default();
         let recorded = state
-            .get(&[EXT_PARTITION, FAMILY, PROGRESS])
+            .get(&[EXT_PARTITION, EXT, PROGRESS])
             .unwrap_or_default();
-        let seed_baselines = recorded.get("baselines").is_none();
-        let baselines = recorded["baselines"]
-            .as_object()
-            .into_iter()
-            .flat_map(|map| {
-                map.iter()
-                    .filter_map(|(key, value)| Some((key.clone(), value.as_i64()?)))
-            })
-            .collect();
+        let initial_baselines = recorded.get("baselines").is_none().then(BTreeMap::new);
         Self {
             client,
             recorded,
-            baselines,
-            seed_baselines,
+            initial_baselines,
         }
     }
 
     pub(crate) fn save_baselines(&self, state: &mut PlayerState) -> Result<(), RuleError> {
-        if self.seed_baselines {
+        if let Some(baselines) = &self.initial_baselines {
             state.set_value(
-                &[EXT_PARTITION, FAMILY, PROGRESS, "baselines"],
-                json!(self.baselines),
+                &[EXT_PARTITION, EXT, PROGRESS, "baselines"],
+                json!(baselines),
             )?;
             for (id, phase) in self.roster_elites() {
                 evolve(state, id, phase)?;
@@ -176,14 +164,15 @@ impl Progress {
 
     fn with_baseline(&mut self, meta: &MissionDef, previous: i64, total: i64) -> i64 {
         // 官服导入档保留任务节点，但不会携带分职业、分物品的私服累计计数。
-        if self.seed_baselines && previous > 0 {
-            self.baselines.insert(meta.id.clone(), previous);
-        }
-        self.baselines
-            .get(&meta.id)
-            .copied()
-            .unwrap_or(0)
-            .saturating_add(total)
+        let baseline = if let Some(baselines) = &mut self.initial_baselines {
+            if previous > 0 {
+                baselines.insert(meta.id.clone(), previous);
+            }
+            baselines.get(&meta.id).copied().unwrap_or(0)
+        } else {
+            count(&self.recorded["baselines"][&meta.id])
+        };
+        baseline.saturating_add(total)
     }
 
     fn stage_progress(&self, stage_id: &str, needs_boss: bool) -> i64 {

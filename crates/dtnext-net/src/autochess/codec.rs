@@ -351,7 +351,19 @@ impl Heartbeat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) const MAX_STATS_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(crate) fn read_battle_stats(reader: impl std::io::Read) -> Option<serde_json::Value> {
+    use std::io::Read;
+    let mut decoded = Vec::new();
+    reader.take(MAX_STATS_BYTES + 1).read_to_end(&mut decoded).ok()?;
+    if decoded.len() as u64 > MAX_STATS_BYTES {
+        return None;
+    }
+    dtnext_json::from_slice(&decoded).ok()
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct SceneInfo<'a> {
     pub scene_id: &'a str,
     pub address: &'a str,

@@ -5,19 +5,20 @@ use dtnext_rules_core::character::{char_profession, CHAR_PATCH_TABLE, PATCH_CHAR
 use dtnext_rules_core::report::{
     login_time_of, marked_cheat, match_stage_report, merge_activity_battle_stats, report_fields,
 };
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_rules_core::reward::RewardBundle;
+use dtnext_rules_core::stage::{
+    stage_conditions_satisfied, unlock_activity_stages, COMPLETE_STATE, FAIL_STATE, STAGES_CONTAINER,
+    STAGE_TABLE,
+};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    credit, entries, item_list, missions, production, roster, rows, strings,
+    credit, entries, item_list, missions, production, roster, strings,
     Content, Progress, Settlement, EXT,
 };
-use dtnext_rules_core::stage::{COMPLETE_STATE, FAIL_STATE, stage_conditions_satisfied};
 use crate::activities::shared::stages::resolve_stage_at;
-use dtnext_rules_core::stage::unlock_activity_stages;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::RuleError;
 
@@ -92,18 +93,17 @@ pub(super) fn start(
     let mut operators = BTreeMap::new();
     let mut forms = BTreeSet::new();
     if tutorial {
-        let predefined: BTreeSet<_> =
-            strings(content.constants.list("PredefinedCharIds")).collect();
-        forms.extend(predefined.iter().map(|id| (*id).to_owned()));
+        forms.extend(strings(content.constants.list("PredefinedCharIds")).map(str::to_owned));
         operators.extend(
             progress
                 .troop
                 .chars
                 .iter()
-                .filter(|(_, operator)| predefined.contains(operator.char_id.as_str()))
+                .filter(|(_, operator)| forms.contains(&operator.char_id))
                 .map(|(id, operator)| (id.clone(), operator.char_id.clone())),
         );
     } else {
+        let owned = roster::owned(state);
         let mut selected = BTreeSet::new();
         for slot in dtnext_rules_core::squad::parse_slots(slots)?.into_iter().flatten() {
             let id = slot.char_inst_id.to_string();
@@ -111,29 +111,23 @@ pub(super) fn start(
                 .troop
                 .chars
                 .get(&id)
-                .filter(|operator| roster::can_deploy(state, progress, operator))
+                .filter(|operator| roster::can_deploy(&owned, progress, operator))
                 .ok_or_else(|| RuleError::bad_request("编队包含未加入战备的干员"))?;
             if !selected.insert(operator.char_id.as_str()) {
                 return Err(RuleError::bad_request("战备编队包含重复干员"));
             }
-            let form = match slot.current_tmpl {
-                Some(form) if form == operator.char_id => form,
-                Some(form)
-                    if operator.char_id == "char_002_amiya"
-                        && operator.evolve_phase == 2
-                        && package
-                            .record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &form)
-                            .is_some()
-                        && matches!(form.as_str(), "char_1001_amiya2" | "char_1037_amiya3")
-                        && dtnext_rules_core::character::template_unlocked(state, package, &form) =>
+            if let Some(form) = slot.current_tmpl.filter(|form| form != &operator.char_id) {
+                if operator.char_id != "char_002_amiya"
+                    || operator.evolve_phase != 2
+                    || !matches!(form.as_str(), "char_1001_amiya2" | "char_1037_amiya3")
+                    || package.record(CHAR_PATCH_TABLE, PATCH_CHARS_CONTAINER, &form).is_none()
+                    || !dtnext_rules_core::character::template_unlocked(state, package, &form)
                 {
-                    form
+                    return Err(RuleError::bad_request("战备干员升变形态不可用"));
                 }
-                Some(_) => return Err(RuleError::bad_request("战备干员升变形态不可用")),
-                None => operator.char_id.clone(),
-            };
+                forms.insert(form);
+            }
             forms.insert(operator.char_id.clone());
-            forms.insert(form);
             operators.insert(id, operator.char_id.clone());
         }
         if operators.is_empty() {
@@ -164,7 +158,9 @@ fn validate_traps(
     traps: &[String],
 ) -> Result<(), RuleError> {
     let invalid = || RuleError::bad_request("支点生产模块编队不合法");
-    let max = content.constants.i64("MaxDeckCardNum").unwrap_or(0).max(0) as usize;
+    let max = content.constants.i64("MaxDeckCardNum")
+        .and_then(|limit| usize::try_from(limit).ok())
+        .ok_or_else(|| RuleError::internal("缺少有效的支点生产模块编队上限"))?;
     let selected: BTreeSet<_> = traps.iter().map(String::as_str).collect();
     if traps.len() > max || selected.len() != traps.len() {
         return Err(invalid());
@@ -172,15 +168,15 @@ fn validate_traps(
     let special: BTreeSet<_> = strings(content.constants.list("UnlockSpecialPlot")).collect();
     let mut counts: BTreeMap<i64, i64> = BTreeMap::new();
     for id in selected {
-        let kind = entries(content.detail.list("PlotData"))
-            .find_map(|(key, plot)| (key == id).then(|| plot.i64("PlotType")).flatten())
+        let kind = content.detail.dict_record("PlotData", id)
+            .and_then(|plot| plot.i64("PlotType"))
             .filter(|_| special.contains(id) || progress.troop.trap.iter().any(|plot| plot == id))
             .ok_or_else(invalid)?;
         *counts.entry(kind).or_default() += 1;
     }
-    for kind in rows(content.detail.list("PlotTypeData")).filter_map(|row| row.table("Value")) {
-        let Some(limits) = rows(kind.list("PlotSquadLimit"))
-            .find(|row| row.str("Key") == Some(stage))
+    for kind in content.detail.records("PlotTypeData").filter_map(|row| row.table("Value")) {
+        let Some(limits) = kind.list("PlotSquadLimit")
+            .and_then(|list| list.find_by_str("Key", stage))
             .and_then(|row| row.list("Value"))
         else {
             continue;
@@ -278,8 +274,8 @@ pub(super) fn finish(
             .get_mut(id)
             .filter(|operator| battle.operators.get(id) == Some(&operator.char_id));
         if let Some(operator) = operator {
-            let cap =
-                roster::battle_level_cap(package, content, operator).unwrap_or(operator.level);
+            let cap = roster::battle_level_cap(package, content, operator)
+                .ok_or_else(|| RuleError::internal("次生预案缺少干员培训上限配置"))?;
             let new_level = (*applied).min(cap);
             if new_level > operator.level {
                 operator.level = new_level;

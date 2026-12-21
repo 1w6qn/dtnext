@@ -4,18 +4,13 @@ use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act27side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self
-            .resources
-            .package
-            .as_deref()
-            .and_then(|package| act27side::reward_edition(package, now))
-            .is_none()
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_ACT27SIDE, |state, package, now| {
-            act27side::refresh(state, package, now, None)
-        })
+        self.refresh_open_activity(
+            uid, now, persist::OP_ACT27SIDE,
+            |package, now| act27side::reward_edition(package, now).is_some(),
+            |state, package, now| {
+                act27side::refresh(state, package, now, None)
+            },
+        )
     }
 
     pub(crate) fn act27side_command(

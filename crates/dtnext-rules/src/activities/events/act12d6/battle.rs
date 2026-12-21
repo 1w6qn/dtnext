@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_rules_core::character::char_profession;
-use super::{dungeon, records, *};
+
+use super::dungeon::{BOSS, ELITE, NORMAL};
+use super::*;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,11 +27,6 @@ pub(super) struct BattleReceipt {
     response: Value,
 }
 
-fn response() -> Value {
-    json!({"result":0,"apFailReturn":0,"rewards":[],"unusualRewards":[],"additionalRewards":[],
-        "diamondMaterialRewards":[],"furnitureRewards":[]})
-}
-
 pub(super) fn start(
     run: &mut Run<'_>,
     package: &Package,
@@ -39,20 +36,16 @@ pub(super) fn start(
     battle_id: &str,
     login_time: i64,
 ) -> Result<Value, RuleError> {
-    if run.phase() == IN_BATTLE {
-        if let Some(active) = &run.meta.battle {
-            if active.position == to && active.stage == stage && active.squad == *squad {
-                return Ok(
-                    json!({"result":0,"battleId":active.id,"chestEnemy":active.chest_enemy}),
-                );
-            }
-        }
+    if let Some(active) = run.meta.battle.as_ref().filter(|active| {
+        run.phase() == IN_BATTLE && active.position == to && active.stage == stage && active.squad == *squad
+    }) {
+        return Ok(json!({"result":0,"battleId":active.id,"chestEnemy":active.chest_enemy}));
     }
     if run.phase() == MOVE {
         dungeon::move_to(run, to)?;
     }
     run.require(BATTLE)?;
-    if dungeon::position(run) != to
+    if dungeon::position(run)? != to
         || dungeon::node(run, to)["stageId"] != stage
         || !run.content["stages"][stage].is_object()
     {
@@ -60,8 +53,7 @@ pub(super) fn start(
     }
     let slots = squad["slots"]
         .as_array()
-        .filter(|slots| !slots.is_empty() && slots.len() <= 13)
-        .ok_or_else(|| RuleError::bad_request("灰蕈迷境编队为空或人数超限"))?;
+        .ok_or_else(|| RuleError::bad_request("灰蕈迷境编队缺少干员列表"))?;
     let mut selected = BTreeSet::new();
     let mut professions = BTreeMap::new();
     for slot in slots.iter().filter(|slot| !slot.is_null()) {
@@ -76,9 +68,11 @@ pub(super) fn start(
         if !operator.is_object() || !selected.insert(inst) {
             return Err(RuleError::bad_request("灰蕈迷境编队含未招募或重复的干员"));
         }
-        if let Some(profession) = char_profession(package, dungeon::text(&operator["charId"])) {
-            *professions.entry(profession).or_insert(0) += 1;
-        }
+        let profession = operator["charId"]
+            .as_str()
+            .and_then(|id| char_profession(package, id))
+            .ok_or_else(|| RuleError::internal("灰蕈迷境编队干员缺少职业数据"))?;
+        *professions.entry(profession).or_insert(0) += 1;
     }
     if selected.is_empty()
         || selected.len() as i64 > number(&run.current["status"]["squadCapacity"])
@@ -86,25 +80,10 @@ pub(super) fn start(
         return Err(RuleError::bad_request("灰蕈迷境编队不符合携带上限"));
     }
     let hp = number(&run.current["status"]["hp"]);
-    let mut bonus_hp = 0_i64;
-    for inv in run.current["inventory"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(_, item)| item)
-    {
-        let id = dungeon::text(&inv["id"]);
-        for buff in run.content["itemTable"]["relics"][id]["buffs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            if buff["key"] == "level_life_point_add" {
-                bonus_hp =
-                    bonus_hp.saturating_add(dungeon::amount(dungeon::blackboard(buff, "value")));
-            }
-        }
-    }
+    let bonus_hp = dungeon::relic_buffs(run)
+        .filter(|buff| buff["key"] == "level_life_point_add")
+        .map(|buff| dungeon::amount(dungeon::blackboard(buff, "value")))
+        .fold(0_i64, i64::saturating_add);
     let chest_enemy = if stage.starts_with("ro_t_") || stage.starts_with("ro_ev_") {
         0
     } else {
@@ -131,10 +110,8 @@ pub(super) fn start(
 }
 
 pub(super) fn abort(run: &mut Run<'_>) -> Result<(), RuleError> {
-    run.require(IN_BATTLE)?;
     run.meta.battle = None;
-    records::end(run, None);
-    Ok(())
+    records::end(run, None)
 }
 
 pub(super) fn end(
@@ -174,43 +151,37 @@ pub(super) fn end(
         stats["leftHp"]
             .as_i64()
             .unwrap_or(if won { active.hp + active.bonus_hp } else { 0 });
-    let lost = active.hp.saturating_sub(left).max(0).min(active.hp);
-    run.current["status"]["hp"] = json!(active.hp - lost);
+    let remaining = left.clamp(0, active.hp);
+    let lost = active.hp - remaining;
+    run.current["status"]["hp"] = json!(remaining);
     inc(&mut run.meta.counters["cost_hp"], lost);
     let mut chest_killed = false;
     for enemy in stats["enemyStats"].as_array().into_iter().flatten() {
         let key = &enemy["Key"];
-        if key["counterType"] != 0 && key["counterType"] != "KILL" {
+        if key["isInvalidKilled"] == true || (key["counterType"] != 0 && key["counterType"] != "KILL") {
             continue;
         }
-        if key["isInvalidKilled"] == true {
+        let Some(id) = key["enemyId"].as_str().filter(|id| !id.is_empty()) else {
             continue;
-        }
-        if let Some(id) = key["enemyId"].as_str().filter(|id| !id.is_empty()) {
-            let count = number(&enemy["Value"]);
-            if count > 0 {
-                inc(&mut run.meta.counters["enemy_kill"][id], count);
-                chest_killed |= run.content["constTable"]["mimicEnemyIds"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().any(|value| value == id));
-            }
+        };
+        let count = number(&enemy["Value"]);
+        if count > 0 {
+            inc(&mut run.meta.counters["enemy_kill"][id], count);
+            chest_killed |= run.content["constTable"]["mimicEnemyIds"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&key["enemyId"]));
         }
     }
-    if !won || active.hp - lost == 0 {
-        records::end(run, None);
+    if !won || remaining == 0 {
+        records::end(run, None)?;
     } else {
         let stage_info = &run.content["stages"][&active.stage];
-        let kind = if number(&stage_info["isBoss"]) > 0 {
-            "BATTLE_BOSS"
+        let (kind, counter) = if number(&stage_info["isBoss"]) > 0 {
+            (BOSS, "battleBossTimes")
         } else if number(&stage_info["isElite"]) > 0 {
-            "BATTLE_ELITE"
+            (ELITE, "battleEliteTimes")
         } else {
-            "BATTLE_NORMAL"
-        };
-        let counter = match kind {
-            "BATTLE_BOSS" => "battleBossTimes",
-            "BATTLE_ELITE" => "battleEliteTimes",
-            _ => "battleNormalTimes",
+            (NORMAL, "battleNormalTimes")
         };
         inc(&mut run.current["record"][counter], 1);
         inc(&mut run.meta.counters["complete_battle"], 1);
@@ -230,10 +201,11 @@ pub(super) fn end(
         let rewards = dungeon::battle_rewards(run, kind, chest_killed);
         let node = dungeon::node_mut(run, active.position);
         node["earn"] = earn;
-        node["battleReward"] = json!(rewards);
+        node["battleReward"] = Value::Array(rewards);
         run.set_phase(REWARD);
     }
-    let response = response();
+    let response = json!({"result":0,"apFailReturn":0,"rewards":[],"unusualRewards":[],"additionalRewards":[],
+        "diamondMaterialRewards":[],"furnitureRewards":[]});
     run.meta.last_battle = Some(BattleReceipt {
         id: active.id,
         login_time: active.login_time,
@@ -251,8 +223,8 @@ fn earn_experience(run: &mut Run<'_>, stage: &str, kind: &str) -> Value {
         "ro_ev_1" => 40,
         "ro_ev_2" => 24,
         _ => match kind {
-            "BATTLE_ELITE" => [12, 18, 24, 30, 38, 38][floor],
-            "BATTLE_BOSS" => [0, 0, 32, 0, 50, 50][floor],
+            ELITE => [12, 18, 24, 30, 38, 38][floor],
+            BOSS => [0, 0, 32, 0, 50, 50][floor],
             _ => [10, 12, 16, 20, 25, 25][floor],
         },
     };

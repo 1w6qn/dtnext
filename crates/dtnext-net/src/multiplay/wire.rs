@@ -2,7 +2,7 @@
 //! TCPConnection.OnTryToSend (0x172942c) writes big-endian payload length
 //! and message ID before the payload.
 
-use std::io::{self, Read};
+use std::io;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use dtnext_rules::multiplay::Squad;
@@ -13,11 +13,10 @@ use tokio::io::AsyncRead;
 
 use crate::autochess::codec::{self, Reader, Writer};
 
-pub(super) use crate::autochess::codec::Frame;
+pub(super) use crate::autochess::codec::{Frame, SceneInfo};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_ACTIONS: usize = 64;
-const MAX_STATS_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(super) enum Message {
@@ -176,15 +175,7 @@ pub(super) fn bound_action(mut raw: Vec<u8>, position: i32) -> Option<Vec<u8>> {
 
 fn decode_stats(encoded: &str) -> Option<Value> {
     let compressed = STANDARD.decode(encoded).ok()?;
-    let mut decoded = Vec::new();
-    ZlibDecoder::new(compressed.as_slice())
-        .take(MAX_STATS_BYTES + 1)
-        .read_to_end(&mut decoded)
-        .ok()?;
-    if decoded.len() as u64 > MAX_STATS_BYTES {
-        return None;
-    }
-    dtnext_json::from_slice(&decoded).ok()
+    codec::read_battle_stats(ZlibDecoder::new(compressed.as_slice()))
 }
 
 pub(super) async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<Message>> {
@@ -198,23 +189,6 @@ pub(super) fn heartbeat(body: Vec<u8>) -> Frame {
     Frame {
         message_id: 2,
         body,
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct SceneInfo<'a> {
-    pub scene_id: &'a str,
-    pub address: &'a str,
-    pub token: &'a str,
-}
-
-impl SceneInfo<'_> {
-    fn write(&self, output: &mut Writer) -> io::Result<()> {
-        output
-            .write_string2(self.scene_id)?
-            .write_string2(self.address)?
-            .write_string2(self.token)?;
-        Ok(())
     }
 }
 

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -11,18 +11,11 @@ use crate::{
     grant::grant_rewards_with_chars,
 };
 
-use super::{EXT, FAMILY, Season, battle, list, number, progression, string};
-
-pub(crate) fn valid_slot_choice(choice: &Value, owned: &Value) -> bool {
-    let valid_skill = choice.get("skillIndex").and_then(Value::as_i64).is_none_or(|index| {
-        index == -1 || usize::try_from(index).ok().and_then(|index| owned["skills"].get(index))
-            .is_some_and(|skill| matches!(skill["unlock"], Value::Bool(true)) || skill["unlock"] == 1)
-    });
-    let valid_equip = choice.get("currentEquip").and_then(Value::as_str).is_none_or(|id| {
-        id.is_empty() || owned["equip"][id]["locked"] == 0 || owned["equip"][id]["locked"] == false
-    });
-    valid_skill && valid_equip
-}
+use super::super::{
+    multiplay_battle::{MULTI_RECEIPT, recent_partner},
+    multiplay_squad,
+};
+use super::{EXT, FAMILY, Season, list, number, progression, string};
 
 pub(super) fn set_squads(
     state: &mut PlayerState,
@@ -42,81 +35,36 @@ pub(super) fn set_squads(
     {
         return Err(RuleError::bad_request("促融共竞编队人数超出上限"));
     }
-    let root = [
-        "activity",
-        FAMILY,
-        season.id.as_str(),
-        "troop",
-        "squads",
-        mode,
-    ];
-    let old = state.get(&root).unwrap_or_default();
+    let id = season.id.as_str();
+    let old = state.get(&["activity", FAMILY, id, "troop", "squads", mode]).unwrap_or_default();
+    let previous: BTreeMap<_, _> = multiplay_squad::slots(&old)
+        .filter_map(|entry| Some((entry["charInstId"].as_i64()?, entry)))
+        .collect();
     let mut seen = BTreeSet::new();
     for (key, slots) in [("prefer", prefer), ("backup", backup)] {
         let mut encoded = Vec::with_capacity(slots.len());
         for slot in slots {
-            let instance = number(slot, "charInstId");
-            let key = instance.to_string();
-            let character = state
-                .get(&["troop", "chars", &key])
-                .filter(Value::is_object)
-                .ok_or_else(|| RuleError::bad_request("促融共竞编队包含未拥有的干员"))?;
-            if instance <= 0 || !seen.insert(instance) {
-                return Err(RuleError::bad_request("促融共竞编队包含重复或无效干员"));
+            let member = multiplay_squad::select(state, package, slot)?;
+            let instance = member.instance;
+            if !seen.insert(instance) {
+                return Err(RuleError::bad_request("促融共竞编队包含重复干员"));
             }
-            let template = slot["currentTmpl"].as_str().unwrap_or_default();
-            let tmpl = if template.is_empty() {
-                &character
-            } else {
-                let form = &character["tmpl"][template];
-                if !form.is_object()
-                    || !dtnext_rules_core::character::template_unlocked(state, package, template)
-                {
-                    return Err(RuleError::bad_request("促融共竞编队干员形态未解锁"));
-                }
-                form
-            };
-            if !valid_slot_choice(slot, tmpl) {
-                return Err(RuleError::bad_request("促融共竞编队干员技能或模组未解锁"));
-            }
-            let patches = slot.get("tmpl").filter(|value| !value.is_null());
-            if patches.is_some_and(|value| !value.is_object()) {
-                return Err(RuleError::bad_request("无效的干员形态编队配置"));
-            }
-            if let Some(patches) = patches.and_then(Value::as_object) {
-                for (id, choice) in patches {
-                    let owned = &character["tmpl"][id];
-                    if !choice.is_object()
-                        || !owned.is_object()
-                        || !dtnext_rules_core::character::template_unlocked(state, package, id)
-                        || !valid_slot_choice(choice, owned)
-                    {
-                        return Err(RuleError::bad_request("促融共竞编队干员形态配置未解锁"));
-                    }
-                }
-            }
-            let previous = ["prefer", "backup"]
-                .into_iter()
-                .flat_map(|group| old[group].as_array().into_iter().flatten())
-                .find(|entry| entry["charInstId"].as_i64() == Some(instance));
-            let mut selected = json!({
-                "charInstId":instance, "currentTmpl":template,
-                "skillIndex":slot["skillIndex"].as_i64().or_else(|| tmpl["defaultSkillIndex"].as_i64()).unwrap_or(-1),
-                "currentEquip":slot["currentEquip"].as_str().or_else(|| tmpl["currentEquip"].as_str()).unwrap_or_default(),
-                "tmpl":patches.cloned().unwrap_or_else(|| previous.map_or_else(|| json!({}), |entry| entry["tmpl"].clone())),
-                "innerInstId":instance
-            });
-            if let Some(inner) = previous
+            let saved = previous.get(&instance);
+            let mut selected = member.value;
+            selected["innerInstId"] = json!(saved
                 .and_then(|entry| entry["innerInstId"].as_i64())
-                .filter(|inner| *inner > 0)
-            {
-                selected["innerInstId"] = json!(inner);
-            }
+                .filter(|&inner| inner > 0)
+                .unwrap_or(instance));
+            selected["tmpl"] = if slot["tmpl"].is_null() {
+                saved.map_or_else(|| json!({}), |entry| entry["tmpl"].clone())
+            } else {
+                slot["tmpl"].clone()
+            };
             encoded.push(selected);
         }
         state.set_value(
-            &[root[0], root[1], root[2], root[3], root[4], root[5], key],
-            json!(encoded),
+            &["activity", FAMILY, id, "troop", "squads", mode, key],
+            Value::Array(encoded),
         )?;
     }
     Ok(json!({}))
@@ -338,7 +286,7 @@ pub(super) fn commit_album(
         ],
         json!(true),
     )?;
-    let items = progression::items(&rewards);
+    let items = json!(rewards);
     ext_set(state, &[EXT, id, "albumReceipts", week], items.clone())?;
     let medals = progression::medals(state, package, season, now)?;
     crate::system_push::enqueue_medals(state, medals)?;
@@ -352,7 +300,7 @@ pub(super) fn report(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let id = season.id.as_str();
-    let (scene, partner) = battle::recent_partner(state, id, args)?;
+    let (scene, partner) = recent_partner(state, &[EXT, id, MULTI_RECEIPT], args)?;
     let reasons = list(args, "reasons")?;
     let allowed = season.data["ReportDataList"]
         .as_array()
@@ -393,7 +341,7 @@ pub(super) fn send_like(
     });
     let (scene, partner) = match recorded {
         Some(recorded) => recorded,
-        None => battle::recent_partner(state, id, args)?,
+        None => recent_partner(state, &[EXT, id, MULTI_RECEIPT], args)?,
     };
     if partner == uid {
         return Err(RuleError::bad_request("不能为自己点赞"));

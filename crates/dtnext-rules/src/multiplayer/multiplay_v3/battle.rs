@@ -1,15 +1,16 @@
 use dtnext_data::Package;
-use dtnext_rules_core::stage::{STAGES_CONTAINER, STAGE_TABLE};
 use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{
-    RuleError,
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
+    GrantedItem, RuleError,
 };
 
-use super::super::multiplay_training as training;
-use super::{EXT, FAMILY, Season, mode_unlocked, number, progression, stage_value, string};
+use super::super::multiplay_battle::{
+    self, increment, GUIDE_PENDING, GUIDE_RECEIPT, MULTI_PENDING, MULTI_RECEIPT,
+};
+use super::{mode_unlocked, number, progression, stage_value, string, Season, EXT, FAMILY};
 
 pub(super) fn start(
     state: &mut PlayerState,
@@ -20,28 +21,23 @@ pub(super) fn start(
     guide: bool,
 ) -> Result<Value, RuleError> {
     let id = season.id.as_str();
-    let key = if guide {
-        training::PENDING
-    } else {
-        "multiPending"
-    };
-    let pending = ext_get(state, &[EXT, id, key]).unwrap_or_default();
+    let blocked = || json!({"result":1,"battleId":""});
+    let key = if guide { GUIDE_PENDING } else { MULTI_PENDING };
+    let pending = ext_get(state, &[EXT, id, key]);
     let scene = if guide { "" } else { string(args, "sceneId")? };
     if !guide {
-        if pending["sceneId"] == scene {
-            return Ok(json!({"result":0,"battleId":pending["battleId"]}));
+        if let Some(pending) = pending.as_ref().filter(|row| row["sceneId"] == scene) {
+            return Ok(json!({"result":0,"battleId":string(pending, "battleId")?}));
         }
-        if ext_get(state, &[EXT, id, "multiReceipt"])
-            .is_some_and(|receipt| receipt["sceneId"] == scene)
-        {
-            return Ok(json!({"result":1,"battleId":""}));
+        if ext_get(state, &[EXT, id, MULTI_RECEIPT]).is_some_and(|row| row["sceneId"] == scene) {
+            return Ok(blocked());
         }
     }
     let Some(stage) = args["stageId"]
         .as_str()
         .filter(|stage| season.stage_open(stage, now))
     else {
-        return Ok(json!({"result":1,"battleId":""}));
+        return Ok(blocked());
     };
     let mode = string(&season.data["MapDataDict"][stage], "ModeId")?;
     let training = season.data["MapTypeDataDict"][mode]["Difficulty"] == "TRAINING";
@@ -53,17 +49,15 @@ pub(super) fn start(
                     .as_str()
                     .is_none_or(|partner| partner == uid || partner.is_empty())))
     {
-        return Ok(json!({"result":1,"battleId":""}));
+        return Ok(blocked());
     }
     let login_time = dtnext_rules_core::report::login_time_of(state);
-    if guide && pending["stageId"] == stage && pending["loginTime"].as_i64() == Some(login_time) {
-        return Ok(json!({"result":0,"battleId":pending["battleId"]}));
+    if let Some(pending) =
+        pending.filter(|row| guide && row["stageId"] == stage && row["loginTime"] == login_time)
+    {
+        return Ok(json!({"result":0,"battleId":string(&pending, "battleId")?}));
     }
-    let sequence = ext_get_i64(state, &[EXT, "sequence"])
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or_else(|| RuleError::internal("促融共竞战斗序号超限"))?;
-    let battle_id = format!("multiplayV3:{uid}:{sequence}");
+    let battle_id = multiplay_battle::next_battle_id(state, EXT, uid)?;
     let pending = json!({"battleId":battle_id,"stageId":stage,"modeId":mode,"sceneId":scene,
         "partnerUid":args["partnerUid"],"loginTime":login_time,"startTs":now,
         "mentor":args["mentor"],"reverse":args["reverse"]});
@@ -73,7 +67,6 @@ pub(super) fn start(
             entry["matchTimes"] = json!(number(entry, "matchTimes").saturating_add(1));
         }
     })?;
-    ext_set_i64(state, &[EXT, "sequence"], sequence)?;
     ext_set(state, &[EXT, id, key], pending)?;
     Ok(json!({"result":0,"battleId":battle_id}))
 }
@@ -85,9 +78,11 @@ fn update_stage(
     update: impl FnOnce(&mut Value),
 ) -> Result<(), RuleError> {
     let path = ["activity", FAMILY, id, "stage", stage];
-    let mut stage = state.get(&path).filter(Value::is_object).unwrap_or_else(
-        || json!({"star":0,"exScore":0,"matchTimes":0,"startTimes":0,"finishTimes":0}),
-    );
+    let mut stage = match state.get(&path) {
+        Some(record @ Value::Object(_)) => record,
+        Some(_) => return Err(RuleError::internal("促融共竞关卡记录无效")),
+        None => json!({"star":0,"exScore":0,"matchTimes":0,"startTimes":0,"finishTimes":0}),
+    };
     update(&mut stage);
     state.set_value(&path, stage)?;
     Ok(())
@@ -104,24 +99,30 @@ pub(super) fn finish_guide(
     let encrypted = args["data"]
         .as_str()
         .ok_or_else(|| RuleError::bad_request("缺少促融共竞训练战报"))?;
-    let receipt_path = [EXT, id, training::RECEIPT];
-    let pending_path = [EXT, id, training::PENDING];
-    if let Some(response) = training::cached_response(state, &receipt_path, encrypted) {
+    let receipt_path = [EXT, id, GUIDE_RECEIPT];
+    let pending_path = [EXT, id, GUIDE_PENDING];
+    if let Some(response) =
+        multiplay_battle::cached_training_response(state, &receipt_path, encrypted)
+    {
         return Ok(response);
     }
     let pending = ext_get(state, &pending_path)
         .ok_or_else(|| RuleError::bad_request("没有待结算的促融共竞训练"))?;
-    let report = training::matching_report(&pending, encrypted)
-        .filter(|_| now >= number(&pending, "startTs"))
+    let report = multiplay_battle::matching_report(&pending, encrypted)
+        .filter(|_| {
+            pending["startTs"]
+                .as_i64()
+                .is_some_and(|start| start <= now)
+        })
         .ok_or_else(|| RuleError::bad_request("促融共竞训练战报与开战记录不匹配"))?;
-    if training::has_cheat_flag(&report, args) {
+    if multiplay_battle::has_cheat_flag(&report, args) {
         return Err(RuleError::bad_request("促融共竞训练战报校验失败"));
     }
     let stage = string(&pending, "stageId")?;
     let mode_id = string(&pending, "modeId")?;
     let mode = &season.data["MapTypeDataDict"][mode_id];
     let mode_type = string(mode, "Mode")?;
-    let give_up = args["giveUp"].as_bool() == Some(true);
+    let give_up = args["giveUp"] == true;
     let won = !give_up && number(&report, "completeState") >= 2;
     let kind = mode_type.to_ascii_lowercase();
     let old_star = stage_value(state, id, stage, "star");
@@ -146,14 +147,17 @@ pub(super) fn finish_guide(
         &kind,
         now,
         give_up,
-        false,
-        false,
-        false,
-        false,
-        "",
-        json!({"item":[],"milestoneAdd":0,"gainDailyReward":false}),
+        None,
+        progression::BattleRewards::default(),
     );
-    training::save_response(state, &pending_path, &receipt_path, pending, data, first)
+    multiplay_battle::save_training_response(
+        state,
+        &pending_path,
+        &receipt_path,
+        pending,
+        data,
+        first,
+    )
 }
 
 pub(super) fn finish_multi<'a>(
@@ -166,24 +170,25 @@ pub(super) fn finish_multi<'a>(
     action: super::Action,
 ) -> Result<(Value, Option<&'a str>), RuleError> {
     let id = season.id.as_str();
-    let pending = ext_get(state, &[EXT, id, "multiPending"]).unwrap_or_default();
+    let pending_path = [EXT, id, MULTI_PENDING];
+    let receipt_path = [EXT, id, MULTI_RECEIPT];
+    let pending = ext_get(state, &pending_path);
     let scene = args["sceneId"].as_str();
-    if let Some(previous) = ext_get(state, &[EXT, id, "multiReceipt"]).filter(|record| {
-        scene.is_some_and(|scene| record["sceneId"] == scene)
-            || (scene.is_none() && pending.is_null())
-    }) {
-        let mut response = previous["response"].clone();
-        if action == super::Action::BattleFinish {
-            crate::system_push::attach_scene(state, id, string(&previous, "sceneId")?, &mut response)?;
-        }
+    if let Some(response) = multiplay_battle::cached_multi_response(
+        state,
+        &receipt_path,
+        pending.as_ref(),
+        scene,
+        (action == super::Action::BattleFinish).then_some(id),
+    )? {
         return Ok((response, None));
     }
-    if !scene.is_some_and(|scene| pending["sceneId"] == scene)
-        || now < number(&pending, "startTs")
-        || !args["outcome"].is_object()
-    {
-        return Err(RuleError::bad_request("促融共竞对局尚无可结算记录"));
-    }
+    let pending = pending
+        .filter(|row| row["startTs"].as_i64().is_some_and(|start| start <= now))
+        .ok_or_else(|| RuleError::bad_request("促融共竞对局尚无可结算记录"))?;
+    let scene = scene
+        .filter(|scene| pending["sceneId"] == *scene)
+        .ok_or_else(|| RuleError::bad_request("促融共竞结算与对局不符"))?;
     let outcome = &args["outcome"];
     let oprt = number(outcome, "oprt");
     let early_quit = outcome["earlyQuit"] == true;
@@ -208,27 +213,11 @@ pub(super) fn finish_multi<'a>(
         early_quit,
     )?;
     let stats = &outcome["battleStats"]["stats"];
-    let reverse = pending["reverse"].as_bool() == Some(true);
-    let mentor = pending["mentor"].as_bool() == Some(true);
-    if difficulty != "TRAINING" && !early_quit {
+    let reverse = pending["reverse"] == true;
+    let mentor = pending["mentor"] == true;
+    let completed_match = difficulty != "TRAINING" && !early_quit;
+    if completed_match {
         let (coop, share) = crate::team_quest::progress::read(state, id);
-        let collection = ["activity", FAMILY, id, "collection", "info"];
-        let finish = [
-            collection[0],
-            collection[1],
-            collection[2],
-            collection[3],
-            collection[4],
-            "finishCnt",
-        ];
-        let assisted = [
-            collection[0],
-            collection[1],
-            collection[2],
-            collection[3],
-            collection[4],
-            "mentorCnt",
-        ];
         let won = outcome["win"] == true;
         let events = &stats["extraBattleInfo"];
         for (metric, baseline, increase) in [
@@ -256,11 +245,15 @@ pub(super) fn finish_multi<'a>(
         ] {
             progression::add_stat(state, id, metric, baseline, increase)?;
         }
-        let count = state.get_i64(&finish).unwrap_or(0).saturating_add(1);
-        state.set_i64(&finish, count)?;
+        increment(
+            state,
+            &["activity", FAMILY, id, "collection", "info", "finishCnt"],
+        )?;
         if mentor {
-            let count = state.get_i64(&assisted).unwrap_or(0).saturating_add(1);
-            state.set_i64(&assisted, count)?;
+            increment(
+                state,
+                &["activity", FAMILY, id, "collection", "info", "mentorCnt"],
+            )?;
         }
     }
     if !early_quit {
@@ -273,11 +266,8 @@ pub(super) fn finish_multi<'a>(
     let mut reward =
         progression::battle_rewards(state, package, season, now, difficulty, result.stars)?;
     let first = first_clear(state, package, now, stage, old_star, result.stars)?;
-    if let Some(items) = reward["item"].as_array_mut() {
-        items.extend(first);
-    }
+    reward.item.extend(first);
     progression::buff_stars(state, season, result.stars)?;
-    let scene = scene.expect("validated scene id");
     let partner = string(&pending, "partnerUid")?;
     let photo = if result.stars == 3 {
         super::collection::record_photo(
@@ -293,7 +283,7 @@ pub(super) fn finish_multi<'a>(
     } else {
         None
     };
-    if difficulty != "TRAINING" && !early_quit {
+    if completed_match {
         super::missions::record_battle(
             state,
             package,
@@ -315,22 +305,18 @@ pub(super) fn finish_multi<'a>(
         &["activity", FAMILY, id, "scene", "lastMate"],
         json!([partner]),
     )?;
-    let data = result.response(
-        &kind,
-        now,
-        early_quit,
-        outcome["mateQuit"] == true,
-        true,
-        args["isFriend"] == true,
+    let team = TeamResult {
+        mate_quit: outcome["mateQuit"] == true,
+        friend: args["isFriend"] == true,
         reverse,
-        photo.as_deref().unwrap_or_default(),
-        reward,
-    );
+        photo,
+    };
+    let data = result.response(&kind, now, early_quit, Some(team), reward);
     let response = json!({"data":data});
     let receipt = json!({"sceneId":scene,"partnerUid":partner,"response":response});
-    ext_set(state, &[EXT, id, "multiReceipt"], receipt)?;
+    ext_set(state, &receipt_path, receipt)?;
     crate::system_push::enqueue_medals(state, medals)?;
-    ext_remove(state, &[EXT, id, "multiPending"])?;
+    ext_remove(state, &pending_path)?;
     Ok((response, Some(scene)))
 }
 
@@ -355,37 +341,12 @@ fn first_clear(
     stage: &str,
     previous: i64,
     stars: i64,
-) -> Result<Vec<Value>, RuleError> {
-    let count = package
-        .record(STAGE_TABLE, STAGES_CONTAINER, stage)
-        .and_then(|row| row.i64("DiamondOnceDrop"))
-        .unwrap_or(0);
-    if count <= 0 || previous >= 3 || stars < 3 {
-        return Ok(Vec::new());
+) -> Result<Option<GrantedItem>, RuleError> {
+    if previous < 3 && stars >= 3 {
+        multiplay_battle::grant_first_clear(state, package, now, stage)
+    } else {
+        Ok(None)
     }
-    let reward = dtnext_rules_core::reward::RewardBundle::new("4002", count, "DIAMOND");
-    crate::grant_reward(state, Some(package), now, &reward)?;
-    Ok(vec![
-        json!({"id":reward.id,"count":reward.count,"type":reward.item_type}),
-    ])
-}
-
-pub(super) fn recent_partner(
-    state: &mut PlayerState,
-    id: &str,
-    args: &Value,
-) -> Result<(String, String), RuleError> {
-    let recent = ext_get(state, &[EXT, id, "multiReceipt"])
-        .filter(|record| {
-            args["sceneId"]
-                .as_str()
-                .is_none_or(|scene| record["sceneId"] == scene)
-        })
-        .ok_or_else(|| RuleError::bad_request("没有可操作的促融共竞协作者记录"))?;
-    Ok((
-        string(&recent, "sceneId")?.to_owned(),
-        string(&recent, "partnerUid")?.to_owned(),
-    ))
 }
 
 struct ResultData {
@@ -397,24 +358,32 @@ struct ResultData {
     mode_data: Value,
 }
 
+#[derive(Default)]
+struct TeamResult {
+    mate_quit: bool,
+    friend: bool,
+    reverse: bool,
+    photo: Option<String>,
+}
+
 impl ResultData {
     fn response(
-        &self,
+        self,
         kind: &str,
         now: i64,
         withdrew: bool,
-        mate_quit: bool,
-        same_channel: bool,
-        friend: bool,
-        reverse: bool,
-        photo: &str,
-        reward: Value,
+        team: Option<TeamResult>,
+        reward: progression::BattleRewards,
     ) -> Value {
-        let mut response = json!({"result":i64::from(withdrew),"mateQuit":mate_quit,"star":self.stars,
-            "reward":reward,"sameChannel":same_channel,"isFriend":friend,"reverse":i64::from(reverse),
-            "ts":now,"newPhoto":!photo.is_empty(),"newPhotoId":photo,
-            "normal":null,"football":null,"defence":null,"raft":null});
-        response[kind] = self.mode_data.clone();
+        let same_channel = team.is_some();
+        let team = team.unwrap_or_default();
+        let mut response = json!({
+            "result":i64::from(withdrew),"mateQuit":team.mate_quit,"star":self.stars,
+            "reward":reward,"sameChannel":same_channel,"isFriend":team.friend,"reverse":i64::from(team.reverse),
+            "ts":now,"newPhoto":team.photo.is_some(),"newPhotoId":team.photo.unwrap_or_default(),
+            "normal":null,"football":null,"defence":null,"raft":null
+        });
+        response[kind] = self.mode_data;
         response
     }
 }
@@ -473,16 +442,7 @@ fn read_result(
                 json!({"failTip":fail>=2,"targets":targets,"newStar":result.stars>old_star});
         }
         "FOOTBALL" => {
-            let mine = data["goal"]
-                .get(0)
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0);
-            let other = data["goal"]
-                .get(1)
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                .max(0);
+            let [mine, other] = [0, 1].map(|i| data["goal"][i].as_i64().unwrap_or(0).max(0));
             result.goals = mine;
             result.score = mine.saturating_sub(other).max(0);
             result.stars = attained(result.score, [1, 2, 4]);

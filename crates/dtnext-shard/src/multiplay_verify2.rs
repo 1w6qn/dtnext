@@ -9,15 +9,11 @@ impl ShardWorker {
         uid: &str,
         now: i64,
     ) -> Result<(), ShardError> {
-        if !self
-            .resources
-            .package
-            .as_deref()
-            .is_some_and(|package| multiplay_verify2::reward_open(package, now))
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY_VERIFY2, multiplay_verify2::refresh)
+        self.refresh_open_activity(
+            uid, now, persist::OP_MULTIPLAY_VERIFY2,
+            multiplay_verify2::reward_open,
+            multiplay_verify2::refresh,
+        )
     }
 
     pub(super) fn multiplay_verify2_command(

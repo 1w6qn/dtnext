@@ -5,6 +5,7 @@ use dtnext_rules_core::reward::RewardBundle;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use super::super::multiplay_battle::claimed_milestones;
 use crate::{ext, grant::grant_rewards_with_chars, GrantedItem, RuleError};
 
 use super::{
@@ -71,48 +72,61 @@ pub(crate) fn grant_points(
     }))
 }
 
-pub(super) fn stage_rewards(
+#[derive(Default)]
+pub(super) struct StageAward<'a> {
+    pub reward: Option<&'a RewardBundle>,
+    pub milestone_add: i64,
+    pub complete_daily_mission: bool,
+    pub has_daily_process: bool,
+}
+
+pub(super) fn stage_rewards<'a>(
     state: &mut PlayerState,
-    data: &Content,
+    data: &'a Content,
     stage: &str,
     stars: i64,
-    daily_eligible: bool,
-) -> Result<(i64, bool), RuleError> {
+    random_stage: bool,
+    gave_up: bool,
+) -> Result<StageAward<'a>, RuleError> {
+    let state_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "state"];
+    let daily = random_stage && !gave_up && state.get_i64(&state_path).unwrap_or(0) == 0;
+    let mut award = StageAward {
+        has_daily_process: daily && stars > 0,
+        ..StageAward::default()
+    };
     let Some(reward) = data.stage_star_reward_datas.get(stage).and_then(|table| {
-        table
-            .star_reward_datas
-            .iter()
-            .find(|row| row.star_num == stars)
+        table.star_reward_datas.iter().find(|row| row.star_num == stars)
     }) else {
-        return Ok((0, false));
+        return Ok(award);
     };
     let constants = &data.const_data;
+    award.reward = reward.rewards.iter()
+        .find(|item| item.id == constants.milestone_id && item.count > 0);
+    if gave_up {
+        return Ok(award);
+    }
     let mut points = reward
         .rewards
         .iter()
         .filter(|item| item.id == constants.milestone_id)
         .map(|item| item.count)
         .sum::<i64>();
-    let mut earned_daily = false;
-    let process_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "process"];
-    let state_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "state"];
-    if daily_eligible
-        && reward.daily_mission_point > 0
-        && state.get_i64(&state_path).unwrap_or(0) == 0
-    {
+    if daily && reward.daily_mission_point > 0 {
+        let process_path = [DAILY[0], DAILY[1], DAILY[2], DAILY[3], "process"];
         let progress = state
             .get_i64(&process_path)
             .unwrap_or(0)
             .saturating_add(reward.daily_mission_point)
             .min(constants.daily_mission_param);
-        earned_daily = progress >= constants.daily_mission_param;
         state.set_i64(&process_path, progress)?;
-        if earned_daily {
+        if progress >= constants.daily_mission_param {
+            award.complete_daily_mission = true;
             points = points.saturating_add(constants.daily_mission_reward_item.count);
             state.set_i64(&state_path, 1)?;
         }
     }
-    Ok((add_points(state, data, points)?, earned_daily))
+    award.milestone_add = add_points(state, data, points)?;
+    Ok(award)
 }
 
 pub(super) struct Claim {
@@ -128,11 +142,8 @@ pub(super) fn claim(
     id: Option<&str>,
 ) -> Result<Claim, RuleError> {
     let point = state.get_i64(&POINT).unwrap_or(0);
-    let mut got = state
-        .get(&GOT)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
-    let known: BTreeSet<_> = got.iter().filter_map(Value::as_str).collect();
+    let mut got = claimed_milestones(state, &GOT)?;
+    let known: BTreeSet<_> = got.iter().map(String::as_str).collect();
     let rows: Vec<_> = data
         .mile_stone_list
         .iter()
@@ -152,9 +163,9 @@ pub(super) fn claim(
     let mut items = Vec::new();
     for reward in rows.into_iter().map(|row| &row.reward_item) {
         if reward.item_type == "NAME_CARD_SKIN" {
-            let root = ["nameCardStyle", "skin", "state", reward.id.as_str()];
-            state.set_value(&[root[0], root[1], root[2], root[3], "unlock"], json!(true))?;
-            let progress = [root[0], root[1], root[2], root[3], "progress"];
+            let id = reward.id.as_str();
+            state.set_value(&["nameCardStyle", "skin", "state", id, "unlock"], json!(true))?;
+            let progress = ["nameCardStyle", "skin", "state", id, "progress"];
             if !state.contains(&progress) {
                 state.set_value(&progress, Value::Null)?;
             }
@@ -168,7 +179,7 @@ pub(super) fn claim(
             );
         }
     }
-    got.extend(milestones.iter().map(|id| json!(id)));
+    got.extend_from_slice(&milestones);
     state.set_value(&GOT, json!(got))?;
     Ok(Claim { milestones, items })
 }

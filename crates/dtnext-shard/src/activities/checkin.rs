@@ -96,13 +96,11 @@ impl ShardWorker {
     }
 
     pub(crate) fn refresh_float_parade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        if !float_parade::has_active(&package, now) {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_FLOAT_PARADE, float_parade::refresh)
+        self.refresh_open_activity(
+            uid, now, persist::OP_FLOAT_PARADE,
+            float_parade::has_active,
+            float_parade::refresh,
+        )
     }
 
     fn checkin_totals(&self, activity_id: &str) -> Option<Counters> {

@@ -4,6 +4,7 @@ use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::super::multiplay_battle::claimed_milestones;
 use crate::{grant::grant_rewards_with_chars, GrantedItem, RuleError};
 
 use super::{FAMILY, Season, number};
@@ -11,15 +12,6 @@ use super::{FAMILY, Season, number};
 pub(super) fn rewards(value: &Value) -> Result<Vec<RewardBundle>, RuleError> {
     Vec::<RewardBundle>::deserialize(value)
         .map_err(|err| RuleError::internal(format!("无效的促融共竞奖励配置: {err}")))
-}
-
-pub(super) fn items(rewards: &[RewardBundle]) -> Value {
-    json!(
-        rewards
-            .iter()
-            .map(|item| json!({"id":item.id,"type":item.item_type,"count":item.count}))
-            .collect::<Vec<_>>()
-    )
 }
 
 pub(super) fn add_stat(
@@ -56,24 +48,21 @@ pub(super) fn add_points(
         .map(|row| number(row, "NeedPointCnt"))
         .max()
         .unwrap_or(0);
-    let path = ["activity", FAMILY, season.id.as_str(), "milestone", "point"];
+    let id = season.id.as_str();
+    let path = ["activity", FAMILY, id, "milestone", "point"];
     let old = state.get_i64(&path).unwrap_or(0);
     let point = old.saturating_add(points.max(0)).min(cap).max(old);
-    let got_path = [path[0], path[1], path[2], path[3], "got"];
-    let mut got = state
-        .get(&got_path)
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    let got_path = ["activity", FAMILY, id, "milestone", "got"];
+    let mut got = claimed_milestones(state, &got_path)?;
     let mut rewards = Vec::new();
     for row in rows {
-        let Some(id) = row["Id"].as_str() else {
-            continue;
-        };
+        let id = row["Id"].as_str().filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::internal("促融共竞热度里程碑缺少编号"))?;
         if number(row, "NeedPointCnt") > point || got.iter().any(|entry| entry == id) {
             continue;
         }
         rewards.extend(rewards_from_bundle(&row["RewardItem"])?);
-        got.push(json!(id));
+        got.push(id.to_owned());
     }
     if rewards.iter().any(|item| {
         item.item_type == "ACTIVITY_ITEM"
@@ -99,6 +88,14 @@ fn rewards_from_bundle(bundle: &Value) -> Result<Option<RewardBundle>, RuleError
         .map_err(|err| RuleError::internal(format!("无效的促融共竞里程碑奖励: {err}")))
 }
 
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BattleRewards {
+    pub item: Vec<GrantedItem>,
+    milestone_add: i64,
+    gain_daily_reward: bool,
+}
+
 pub(super) fn battle_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -106,9 +103,9 @@ pub(super) fn battle_rewards(
     now: i64,
     difficulty: &str,
     stars: i64,
-) -> Result<Value, RuleError> {
+) -> Result<BattleRewards, RuleError> {
     if difficulty == "TRAINING" || stars == 0 {
-        return Ok(json!({"item":[],"milestoneAdd":0,"gainDailyReward":false}));
+        return Ok(BattleRewards::default());
     }
     let row = season.data["DiffStarRewardDict"][difficulty]["StarRewardDatas"]
         .as_array()
@@ -119,14 +116,9 @@ pub(super) fn battle_rewards(
     let constants = &season.data["ConstData"];
     let token = super::string(constants, "MilestoneId")?;
     let mut bundles = rewards(&row["Rewards"])?;
-    let process_path = ["activity", FAMILY, season.id.as_str(), "daily", "process"];
-    let state_path = [
-        process_path[0],
-        process_path[1],
-        process_path[2],
-        process_path[3],
-        "state",
-    ];
+    let id = season.id.as_str();
+    let process_path = ["activity", FAMILY, id, "daily", "process"];
+    let state_path = ["activity", FAMILY, id, "daily", "state"];
     let threshold = number(constants, "DailyMissionParam");
     let mut gain_daily = false;
     if threshold > 0 && state.get_i64(&state_path).unwrap_or(0) == 0 {
@@ -154,9 +146,11 @@ pub(super) fn battle_rewards(
     let mut granted = grant_rewards_with_chars(state, package, now, &bundles)?.items;
     let (increase, milestone_rewards) = add_points(state, package, season, now, points)?;
     dtnext_rules_core::reward::merge_items(&mut granted, milestone_rewards);
-    Ok(
-        json!({"item":granted.iter().map(GrantedItem::to_json).collect::<Vec<_>>(),"milestoneAdd":increase,"gainDailyReward":gain_daily}),
-    )
+    Ok(BattleRewards {
+        item: granted,
+        milestone_add: increase,
+        gain_daily_reward: gain_daily,
+    })
 }
 
 pub(super) fn buff_stars(

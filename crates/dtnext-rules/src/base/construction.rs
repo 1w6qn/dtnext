@@ -1333,14 +1333,13 @@ pub fn degrade_room_with_refund(
     }
     let Some(room_id) = slot["roomId"].as_str() else { return Ok((false, Vec::new())); };
     let Some(phase) = room_phase(package, room_id, level) else { return Ok((false, Vec::new())); };
-    // 降级不能留下越界的在岗干员，也不能代替用户擅自撤班。允许尾部空位。
-    if let Some(capacity) = crate::room::room_capacity(package, room_id, level - 1) {
-        if slot["charInstIds"].as_array().into_iter().flatten()
-            .skip(capacity.max(0) as usize)
-            .any(|id| id.as_i64().is_none_or(|id| id > 0))
-        {
-            return Ok((false, Vec::new()));
-        }
+    // FlatBuffers 会省略零席位字段。降级允许尾部空位，不能自动撤下越界干员。
+    let capacity = crate::room::room_capacity(package, room_id, level - 1).unwrap_or(0);
+    if slot["charInstIds"].as_array().into_iter().flatten()
+        .skip(capacity.max(0) as usize)
+        .any(|id| id.as_i64().is_none_or(|id| id > 0))
+    {
+        return Ok((false, Vec::new()));
     }
     let outcome = degrade_room(state, Some(package), room_slot_id)?;
     if !outcome.degraded {

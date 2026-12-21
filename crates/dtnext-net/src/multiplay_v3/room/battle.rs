@@ -79,15 +79,12 @@ pub(in crate::multiplay_v3) struct Scene {
 
 impl Scene {
     pub fn new(room: &Room, now: i64) -> Self {
-        let players = room.members.iter().map(|(uid, member)| {
-            let source = if room.reverse {
-                room.members.iter().find(|(other, _)| *other != uid).map_or(member, |(_, other)| other)
-            } else {
-                member
-            };
+        let members = room.members.iter().zip(room.members.values().rev());
+        let players = members.map(|((uid, member), partner)| {
+            let source = if room.reverse { partner } else { member };
             let profile = json!({
                 "uid":uid,
-                "nickName":member.profile["nickName"].as_str().or(member.profile["nickname"].as_str()).unwrap_or(uid),
+                "nickName":member.profile["nickName"],
                 "nickNumber":member.profile["nickNumber"],
                 "avatar":member.profile["avatar"],
                 "secretary":member.profile["secretary"],
@@ -107,7 +104,7 @@ impl Scene {
                 pending: Vec::new(),
                 pending_bytes: 0,
                 settlement: None,
-                        delivery: Delivery::Idle,
+                delivery: Delivery::Idle,
             })
         }).collect();
         Self {

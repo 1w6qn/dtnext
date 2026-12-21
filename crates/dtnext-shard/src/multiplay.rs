@@ -6,10 +6,11 @@ use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn refresh_multiplay(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.is_none() || !multiplay::reward_window_open(now) {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY, multiplay::refresh)
+        self.refresh_open_activity(
+            uid, now, persist::OP_MULTIPLAY,
+            |_, now| multiplay::reward_window_open(now),
+            multiplay::refresh,
+        )
     }
 
     pub(super) fn multiplay_command(

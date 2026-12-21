@@ -1,11 +1,11 @@
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use tokio::io::AsyncRead;
 
 use super::room::{Card, Member, Room, Scene};
-use crate::autochess::codec::{self, Frame, Reader, Writer};
+use crate::autochess::codec::{self, Frame, Reader, SceneInfo, Writer};
 
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_MOVES: usize = 64;
@@ -94,20 +94,11 @@ fn decode_stats(text: &str) -> Option<Value> {
     if archive.len() != 1 {
         return None;
     }
-    const MAX_STATS_BYTES: u64 = 2 * 1024 * 1024;
     let stats = archive.by_index(0).ok()?;
-    if stats.size() > MAX_STATS_BYTES {
+    if stats.size() > codec::MAX_STATS_BYTES {
         return None;
     }
-    let mut decoded = Vec::new();
-    stats
-        .take(MAX_STATS_BYTES + 1)
-        .read_to_end(&mut decoded)
-        .ok()?;
-    if decoded.len() as u64 > MAX_STATS_BYTES {
-        return None;
-    }
-    dtnext_json::from_slice(&decoded).ok()
+    codec::read_battle_stats(stats)
 }
 
 impl Message {
@@ -275,8 +266,8 @@ pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
     }
     let members = room.members.iter().collect::<Vec<_>>();
     out.write_list2(&members, |out, (uid, member)| {
-        if verify2 { write_verify2_member(out, uid, member, room) }
-        else { write_member(out, uid, member, room, room.member_state_for(viewer, uid, member)) }
+        let state = room.member_state_for(viewer, uid, member);
+        write_member(out, uid, member, room, state)
     })?;
     write_scene_ticket(&mut out, room, viewer)?;
     let turn = room.turn.as_deref().unwrap_or_default();
@@ -298,96 +289,76 @@ fn write_member(
     out: &mut Writer, uid: &str, member: &Member, room: &Room, state: u8,
 ) -> io::Result<()> {
     let profile = &member.profile;
+    let verify2 = room.verify2();
     out.write_string2(uid)?
         .write_i8(member.position)
-        .write_string2(
-            profile["nickName"]
-                .as_str()
-                .or(profile["nickname"].as_str())
-                .unwrap_or(uid),
-        )?
+        .write_string2(string(profile, "nickName"))?
         .write_string2(string(&profile["avatar"], "type"))?
         .write_string2(string(&profile["avatar"], "id"))?
         .write_string2(string(profile, "secretary"))?
-        .write_string2(string(profile, "secretarySkinId"))?
-        .write_bool(boolean(profile, "secretarySkinSp"))
-        .write_string2(string(profile, "nameCardSkinId"))?
-        .write_u8(u8::try_from(number_field(profile, "nameCardSkinTmpl")).unwrap_or(0));
-    let titles: Vec<_> = profile["title"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .take(2)
-        .collect();
-    out.write_list2(&titles, |out, title| out.write_string2(title).map(|_| ()))?;
+        .write_string2(string(profile, "secretarySkinId"))?;
+    if !verify2 {
+        out.write_bool(boolean(profile, "secretarySkinSp"))
+            .write_string2(string(profile, "nameCardSkinId"))?
+            .write_u8(u8::try_from(number_field(profile, "nameCardSkinTmpl")).unwrap_or(0));
+        let titles: Vec<_> = profile["title"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(2)
+            .collect();
+        out.write_strings(&titles)?;
+    }
     out.write_bool(room.mentor_uid == uid)
-        .write_i32(number_field(profile, "level"))
-        .write_bool(member.likes)
-        .write_u8(state)
-        .write_bool(member.seat.is_none())
-        .write_bool(true);
-    out.write_list2(&member.prefer, write_basic_card)?
-        .write_list2(&member.backup, write_basic_card)?
-        .write_string2(&member.buff)?
-        .write_list2(&member.prefer, |out, card| {
+        .write_i32(number_field(profile, "level"));
+    if !verify2 {
+        out.write_bool(member.likes);
+    }
+    out.write_u8(state).write_bool(member.seat.is_none());
+    if !verify2 {
+        out.write_bool(true)
+            .write_list2(&member.prefer, write_basic_card)?
+            .write_list2(&member.backup, write_basic_card)?
+            .write_string2(&member.buff)?;
+    }
+    for cards in [&member.prefer, &member.backup] {
+        out.write_list2(cards, |out, card| {
             out.write_i32(card.id);
-            Ok(())
-        })?
-        .write_list2(&member.backup, |out, card| {
-            out.write_i32(card.id);
-            Ok(())
-        })?
-        .write_u16(0)
-        .write_list2(&member.temporary, |out, card| {
-            out.write_string2(&card.char_id)?.write_i32(card.id);
             Ok(())
         })?;
-    out.write_list2(&member.selected, write_slot)?;
-    Ok(())
-}
-
-fn write_verify2_member(out: &mut Writer, uid: &str, member: &Member, room: &Room) -> io::Result<()> {
-    let profile = &member.profile;
-    out.write_string2(uid)?
-        .write_i8(member.position)
-        .write_string2(profile["nickName"].as_str().or(profile["nickname"].as_str()).unwrap_or(uid))?
-        .write_string2(string(&profile["avatar"], "type"))?
-        .write_string2(string(&profile["avatar"], "id"))?
-        .write_string2(string(profile, "secretary"))?
-        .write_string2(string(profile, "secretarySkinId"))?
-        .write_bool(room.mentor_uid == uid)
-        .write_i32(number_field(profile, "level"))
-        .write_u8(member.state.min(7))
-        .write_bool(member.seat.is_none());
-    let card_ids = |out: &mut Writer, card: &Card| {
-        out.write_i32(card.id);
-        Ok(())
-    };
-    out.write_list2(&member.prefer, card_ids)?
-        .write_list2(&member.backup, card_ids)?
-        .write_list2(&member.backup_overlap, |out, id| { out.write_i32(*id); Ok(()) })?
-        .write_list2(&member.temporary, |out, card| {
-            out.write_string2(&card.char_id)?.write_i32(card.id);
+    }
+    if verify2 {
+        out.write_list2(&member.backup_overlap, |out, id| {
+            out.write_i32(*id);
             Ok(())
-        })?
-        .write_list2(&member.selected, write_verify2_slot)?;
+        })?;
+    } else {
+        out.write_u16(0);
+    }
+    out.write_list2(&member.temporary, |out, card| {
+        out.write_string2(&card.char_id)?.write_i32(card.id);
+        Ok(())
+    })?;
+    out.write_list2(&member.selected, |out, card| write_slot(out, card, verify2))?;
     Ok(())
 }
 
-fn write_verify2_slot(out: &mut Writer, card: &Card) -> io::Result<()> {
-    out.write_i32(card.id)
-        .write_string2(&card.char_id)?
-        .write_i32(card.level).write_i32(card.phase)
-        .write_i32(card.favor).write_i32(card.potential)
-        .write_i32(card.skill).write_i32(card.main_skill_level).write_i32(card.specialize())
-        .write_string2(&card.skin)?.write_string2(&card.equip)?
-        .write_i32(card.equip_level()).write_string2(&card.template)?;
+fn write_identity(out: &mut Writer, card: &Card, verify2: bool) -> io::Result<()> {
+    out.write_i32(card.id);
+    if !verify2 {
+        out.write_i32(card.inst_id);
+    }
+    out.write_string2(&card.char_id)?
+        .write_i32(card.level)
+        .write_i32(card.phase)
+        .write_i32(card.favor)
+        .write_i32(card.potential);
     Ok(())
 }
 
 fn write_basic_card(out: &mut Writer, card: &Card) -> io::Result<()> {
-    card.identity(out)?;
+    write_identity(out, card, false)?;
     out.write_string2(&card.template)?
         .write_i32(card.main_skill_level);
     out.write_list2(&card.skills, |out, (unlock, spec)| {
@@ -408,8 +379,8 @@ fn write_basic_card(out: &mut Writer, card: &Card) -> io::Result<()> {
     Ok(())
 }
 
-fn write_slot(out: &mut Writer, card: &Card) -> io::Result<()> {
-    card.identity(out)?;
+fn write_slot(out: &mut Writer, card: &Card, verify2: bool) -> io::Result<()> {
+    write_identity(out, card, verify2)?;
     out.write_i32(card.skill)
         .write_i32(card.main_skill_level)
         .write_i32(card.specialize())
@@ -421,19 +392,15 @@ fn write_slot(out: &mut Writer, card: &Card) -> io::Result<()> {
 }
 
 fn write_scene_ticket(out: &mut Writer, room: &Room, viewer: &str) -> io::Result<()> {
-    let ticket = room
-        .active_scene()
-        .and_then(|scene| scene.players.get(viewer).map(|player| (scene, player)));
-    if let Some((scene, player)) = ticket {
-        out.write_string2(&scene.id)?
-            .write_string2(&room.address)?
-            .write_string2(&player.token)?;
-    } else {
-        out.write_string2("")?
-            .write_string2("")?
-            .write_string2("")?;
-    }
-    Ok(())
+    let ticket = room.active_scene().and_then(|scene| {
+        let player = scene.players.get(viewer)?;
+        Some(SceneInfo {
+            scene_id: &scene.id,
+            address: &room.address,
+            token: &player.token,
+        })
+    });
+    ticket.unwrap_or_default().write(out)
 }
 
 pub(super) fn scene_ticket(room: &Room, viewer: &str) -> io::Result<Frame> {
@@ -480,19 +447,16 @@ pub(super) fn scene_join(scene: &Scene, viewer: &str, now: i64) -> io::Result<Fr
     )?;
     let players = scene.players.iter().collect::<Vec<_>>();
     out.write_list2(&players, |out, (uid, player)| {
-        out.write_string2(uid)?;
+        out.write_string2(uid)?.write_i8(player.position);
         if scene.verify2 {
-            out.write_i8(player.position)
-                .write_string2(string(&player.profile, "nickName"))?
-                .write_i32(number_field(&player.profile, "level"))
-                .write_list2(&player.cards, write_verify2_slot)?
-                .write_i32(0);
-        } else {
-            out.write_i8(player.position)
-                .write_list2(&player.cards, write_slot)?
-                .write_string2(&player.buff)?
-                .write_i32(0);
+            out.write_string2(string(&player.profile, "nickName"))?
+                .write_i32(number_field(&player.profile, "level"));
         }
+        out.write_list2(&player.cards, |out, card| write_slot(out, card, scene.verify2))?;
+        if !scene.verify2 {
+            out.write_string2(&player.buff)?;
+        }
+        out.write_i32(0);
         Ok(())
     })?;
     Ok(out.into_frame(102))

@@ -9,9 +9,6 @@ use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn refresh_multiplay_v3(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(());
-        }
         self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY_V3, multiplay_v3::refresh)
     }
 

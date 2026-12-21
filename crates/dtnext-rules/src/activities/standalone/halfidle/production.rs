@@ -66,12 +66,9 @@ pub(super) fn accrue(
     }
 
     let next_tick = production.refresh_ts.saturating_add(tick);
-    if stop < next_tick {
-        clock.add_time(&production.rate, stop - clock.cursor);
-    } else {
-        clock.add_time(&production.rate, next_tick - clock.cursor);
-        let full_ticks = (stop - next_tick) / tick;
-        clock.add_time(&production.rate, full_ticks * tick);
+    if stop >= next_tick {
+        let completed = stop - (stop - next_tick) % tick;
+        clock.add_time(&production.rate, completed - clock.cursor);
         for (id, amount) in std::mem::take(&mut clock.partial) {
             let amount = amount.saturating_add(clock.remainder.remove(&id).unwrap_or(0));
             let cap = clock
@@ -90,9 +87,10 @@ pub(super) fn accrue(
             }
         }
         clock.interval_rates.clear();
-        production.refresh_ts = next_tick + full_ticks * tick;
-        clock.add_time(&production.rate, stop - production.refresh_ts);
+        production.refresh_ts = completed;
+        clock.cursor = completed;
     }
+    clock.add_time(&production.rate, stop - clock.cursor);
     clock.cursor = stop;
     ext_set(state, &[EXT, "productionClock"], serde_json::to_value(&clock)?)?;
     Ok(())
@@ -115,23 +113,19 @@ impl ProductionClock {
 pub(super) fn sync_rate(content: &Content<'_>, progress: &mut Progress) {
     let rates = &mut progress.production.rate;
     rates.values_mut().for_each(|rate| *rate = 0);
-    for stage in strings(content.constants.list("NormalStageIds")) {
-        if let Some(rate) = progress
-            .stage
-            .get(stage)
-            .and_then(|stage| stage.rate.as_ref())
-        {
-            for (id, value) in rate {
-                let total = rates.entry(id.clone()).or_default();
-                *total = total.saturating_add(*value).min(i32::MAX.into());
-            }
+    for rate in strings(content.constants.list("NormalStageIds"))
+        .filter_map(|stage| progress.stage.get(stage)?.rate.as_ref())
+    {
+        for (id, value) in rate {
+            let total = rates.entry(id.clone()).or_default();
+            *total = total.saturating_add(*value).min(i32::MAX.into());
         }
     }
-    for row in rows(content.constants.list("ProductMaxEfficiencyDict")) {
-        if let (Some(id), Some(max)) = (row.str("Key"), row.i64("Value")) {
-            if let Some(rate) = rates.get_mut(id) {
-                *rate = (*rate).min(max.max(0));
-            }
+    for (id, max) in rows(content.constants.list("ProductMaxEfficiencyDict"))
+        .filter_map(|row| Some((row.str("Key")?, row.i64("Value")?)))
+    {
+        if let Some(rate) = rates.get_mut(id) {
+            *rate = (*rate).min(max.max(0));
         }
     }
 }

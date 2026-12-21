@@ -18,13 +18,10 @@ impl ShardWorker {
     }
 
     pub(crate) fn refresh_story_collections(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if !self.resources.package.as_deref().is_some_and(|package| {
-            dtnext_rules::story_collection::has_open_rewards(package, now)
-        }) {
-            return Ok(());
-        }
-        self.commit_activity_refresh(
-            uid, now, persist::OP_STORY_COLLECTION, dtnext_rules::story_collection::refresh,
+        self.refresh_open_activity(
+            uid, now, persist::OP_STORY_COLLECTION,
+            dtnext_rules::story_collection::has_open_rewards,
+            dtnext_rules::story_collection::refresh,
         )
     }
 

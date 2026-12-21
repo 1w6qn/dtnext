@@ -2,7 +2,7 @@ use crate::player_ops::activity::ActivityMissionClaim;
 use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, main_buff, mission_only};
 
 use crate::{
-    anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult,
+    persist, response, ShardError, ShardReply, ShardResult,
     ShardWorker,
 };
 
@@ -39,15 +39,11 @@ impl ShardWorker {
     }
 
     pub(crate) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        if !mission_only::reward_open(&package, now)
-            && !mission_only::has_entry(&mut self.player_mut(uid).map_err(anyhow_to_shard)?.player)
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_ACTIVITY_MISSION, mission_only::refresh)
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_ACTIVITY_MISSION,
+            |state, package, now| mission_only::reward_open(package, now) || mission_only::has_entry(state),
+            mission_only::refresh,
+        )
     }
 
     pub(crate) fn confirm_activity_mission(

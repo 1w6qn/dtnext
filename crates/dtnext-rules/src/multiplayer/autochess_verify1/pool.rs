@@ -3,14 +3,14 @@ use std::collections::BTreeSet;
 use dtnext_data::Package;
 use dtnext_rules_core::tables::UNIEQUIP_TABLE;
 use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
-use super::{Catalog, FAMILY, ID, number, required_text, text};
-use crate::RuleError;
+use super::{number, required_text, text, Catalog, FAMILY, ID};
 use crate::autochess::chess_pool::{
-    Roster, cultivate_effect, definition, ordinal, profile, roster, skill_at_level,
-    template_matches,
+    cultivate_effect, definition, ordinal, profile, roster, skill_at_level, template_matches,
+    Roster,
 };
+use crate::RuleError;
 
 const PATH: &[&str] = &["activity", FAMILY, ID, "chessPool"];
 const OWN: i64 = 0;
@@ -20,18 +20,12 @@ const DIY: i64 = 3;
 
 type Cards = Map<String, Value>;
 
-fn rows(catalog: &Catalog) -> Result<&Cards, RuleError> {
-    catalog.activity["charShopChessDatas"]
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍协议棋子目录无效"))
-}
-
 fn kind(card: &Value) -> Option<i64> {
     card["type"].as_i64()
 }
 
 pub(super) fn character<'a>(catalog: &'a Catalog, card: &'a Value) -> Option<(&'a str, &'a str)> {
-    let rows = &catalog.activity["charShopChessDatas"];
+    let rows = &catalog.activity.char_shop_chess_datas;
     let row = rows.get(text(card, "chessId"))?;
     let (id, template) = match kind(card)? {
         OWN | ASSIST => (text(row, "charId"), text(row, "tmplId")),
@@ -54,7 +48,7 @@ fn battle_skill(package: &Package, catalog: &Catalog, slot: &Value, index: i64) 
     let Some((id, template)) = character(catalog, slot) else {
         return false;
     };
-    let settings = &catalog.activity["charChessDataDict"][text(slot, "chessId")]["status"];
+    let settings = &catalog.activity.char_chess_data_dict[text(slot, "chessId")]["status"];
     let Some(phase) = ordinal(&settings["evolvePhase"], "PHASE_") else {
         return false;
     };
@@ -98,33 +92,28 @@ fn populate_player_card(
         character(catalog, slot).ok_or_else(|| RuleError::internal("卫戍协议棋子缺少干员定义"))?;
     let current = profile(operator, template)
         .ok_or_else(|| RuleError::internal("卫戍协议棋子缺少干员配置"))?;
-    let row = &catalog.activity["charShopChessDatas"][text(slot, "chessId")];
+    let row = &catalog.activity.char_shop_chess_datas[text(slot, "chessId")];
     let skill = previous
         .and_then(|old| old["skillIndex"].as_i64())
         .filter(|index| battle_skill(package, catalog, slot, *index))
         .unwrap_or_else(|| number(row, "defaultSkillIndex"));
     let equip = previous
         .map(|old| text(old, "currentEquip"))
-        .filter(|equip| equip_available(package, id, template, current, equip))
-        .unwrap_or_else(|| text(row, "defaultUniEquipId"));
-    let equip = if equip_available(package, id, template, current, equip) {
-        equip
-    } else {
-        ""
-    };
+        .into_iter()
+        .chain([text(row, "defaultUniEquipId")])
+        .find(|equip| equip_available(package, id, template, current, equip))
+        .unwrap_or_default();
     let equip = Value::from(equip);
     slot["skillIndex"] = json!(skill);
     slot["currentEquip"] = equip;
     slot["potentialRank"] = json!(number(operator, "potentialRank").clamp(0, 5));
     slot["cultivateEffect"] = json!(cultivate_effect(
-        &catalog.activity["cultivateEffectList"],
+        &catalog.activity.cultivate_effect_list,
         operator
     )?);
-    slot["skin"] = json!(
-        current["skinId"]
-            .as_str()
-            .unwrap_or_else(|| text(current, "skin"))
-    );
+    slot["skin"] = json!(current["skinId"]
+        .as_str()
+        .unwrap_or_else(|| text(current, "skin")));
     Ok(())
 }
 
@@ -172,11 +161,11 @@ fn diy_card(
     origin: &str,
     previous: Option<&Value>,
 ) -> Result<Value, RuleError> {
-    let rarity = &catalog.activity["diyChessSlotDataDict"][chess_id]["charRarity"];
+    let rarity = &catalog.activity.diy_chess_slot_data_dict[chess_id]["charRarity"];
     let required_rarity = ordinal(rarity, "TIER_")
         .map(|value| if rarity.is_string() { value - 1 } else { value })
         .ok_or_else(|| RuleError::bad_request("卫戍协议甄选棋位无效"))?;
-    let rows = rows(catalog)?;
+    let rows = &catalog.activity.char_shop_chess_datas;
     let row = &rows[chess_id];
     if id.is_empty() || rows.values().any(|row| text(row, "charId") == id) {
         return Err(RuleError::bad_request("该干员不能加入甄选编队"));
@@ -185,7 +174,9 @@ fn diy_card(
     slot["diyChar"] = json!(id);
     slot["diyOrigChessId"] = json!(origin);
     if origin.is_empty() {
-        let operator = owned.get(id).ok_or_else(|| RuleError::bad_request("未拥有甄选干员"))?;
+        let operator = owned
+            .get(id)
+            .ok_or_else(|| RuleError::bad_request("未拥有甄选干员"))?;
         if definition(package, id, "").and_then(|row| row.i64("Rarity")) != Some(required_rarity) {
             return Err(RuleError::bad_request("卫戍协议甄选干员星级不符"));
         }
@@ -225,7 +216,7 @@ fn reconciled(
     previous: &Cards,
 ) -> Result<Cards, RuleError> {
     let mut cards = Cards::new();
-    for (chess_id, row) in rows(catalog)? {
+    for (chess_id, row) in &catalog.activity.char_shop_chess_datas {
         let old = previous.get(chess_id);
         let slot = if row["isDiyChessSlot"] == true {
             let Some(old) = old.filter(|slot| kind(slot) == Some(DIY)) else {
@@ -256,13 +247,13 @@ pub(super) fn refresh(
     state: &mut PlayerState,
     package: &Package,
     catalog: &Catalog,
-) -> Result<(Vec<String>, Vec<String>), RuleError> {
+) -> Result<Vec<String>, RuleError> {
     let previous = saved_cards(state);
     let owned = roster(state)?;
     let cards = reconciled(package, catalog, &owned, &previous)?;
     let mut changed = Vec::new();
     let mut diy_changed = Vec::new();
-    for (id, row) in rows(catalog)? {
+    for (id, row) in &catalog.activity.char_shop_chess_datas {
         if cards.get(id) != previous.get(id) {
             if row["isDiyChessSlot"] == true {
                 diy_changed.push(id.clone());
@@ -272,15 +263,8 @@ pub(super) fn refresh(
         }
     }
     save_cards(state, &previous, cards)?;
-    Ok((changed, diy_changed))
-}
-
-fn nullable_text<'a>(request: &'a Value, key: &str) -> Result<&'a str, RuleError> {
-    match request.get(key) {
-        None | Some(Value::Null) => Ok(""),
-        Some(Value::String(value)) => Ok(value),
-        _ => Err(RuleError::bad_request(format!("卫戍协议 {key} 无效"))),
-    }
+    changed.extend(diy_changed);
+    Ok(changed)
 }
 
 fn deploy(
@@ -293,14 +277,15 @@ fn deploy(
     let index = request["skillIndex"]
         .as_i64()
         .ok_or_else(|| RuleError::bad_request("卫戍协议技能无效"))?;
-    let equip = nullable_text(request, "currentEquip")?;
+    let equip = text(request, "currentEquip");
     if matches!(kind(slot), Some(BACKUP | ASSIST)) || !text(slot, "diyOrigChessId").is_empty() {
         if slot["skillIndex"].as_i64() != Some(index) || text(slot, "currentEquip") != equip {
             return Err(RuleError::bad_request("该棋子使用固定的技能与模组"));
         }
         return Ok(());
     }
-    let (id, template) = character(catalog, slot).ok_or_else(|| RuleError::bad_request("卫戍协议棋子无效"))?;
+    let (id, template) =
+        character(catalog, slot).ok_or_else(|| RuleError::bad_request("卫戍协议棋子无效"))?;
     let current = owned
         .get(id)
         .and_then(|operator| profile(operator, template))
@@ -325,7 +310,7 @@ pub(super) fn execute(
     let previous = saved_cards(state);
     let owned = roster(state)?;
     let mut cards = reconciled(package, catalog, &owned, &previous)?;
-    let rows = rows(catalog)?;
+    let rows = &catalog.activity.char_shop_chess_datas;
     match action {
         "setChessPoolDeploy" => {
             let requests = args["chessPool"]
@@ -349,7 +334,7 @@ pub(super) fn execute(
                     &owned,
                     id,
                     required_text(request, "diyChar")?,
-                    nullable_text(request, "origChessId")?,
+                    text(request, "origChessId"),
                     None,
                 )?;
                 deploy(package, catalog, &owned, &mut slot, request)?;
@@ -391,14 +376,12 @@ pub(super) fn execute(
             {
                 return Err(RuleError::bad_request("该棋位无法使用所选助战"));
             }
-            let limit = usize::try_from(number(catalog.constants(), "borrowCount"))
-                .map_err(|_| RuleError::internal("卫戍协议助战上限无效"))?;
             if occupied != Some(ASSIST)
                 && cards
                     .values()
                     .filter(|slot| kind(slot) == Some(ASSIST))
                     .count()
-                    >= limit
+                    >= catalog.activity.const_data.borrow_count
             {
                 return Err(RuleError::bad_request("卫戍协议助战已达上限"));
             }
@@ -424,7 +407,7 @@ pub(super) fn assist_candidate(
     uid: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let rows = rows(catalog)?;
+    let rows = &catalog.activity.char_shop_chess_datas;
     let chess_id = text(args, "assistChessId");
     let query = text(args, "charId");
     let (chess_id, row) = if chess_id.is_empty() {
@@ -459,7 +442,8 @@ pub(super) fn assist_candidate(
     else {
         return Ok(Value::Null);
     };
-    let current = profile(operator, template).ok_or_else(|| RuleError::bad_request("助战干员配置无效"))?;
+    let current =
+        profile(operator, template).ok_or_else(|| RuleError::bad_request("助战干员配置无效"))?;
     let mut slot = card(chess_id, ASSIST);
     populate_player_card(package, catalog, &mut slot, operator, Some(current))?;
     let equip = current["currentEquip"]

@@ -89,14 +89,7 @@ impl Member {
         self.squad_max = self.profile["modeSquadMax"][mode].as_u64().unwrap_or(10).clamp(self.squad_min as u64, 12) as usize;
         let squads = &self.profile["squads"];
         let mode = self.profile["modeSquads"][mode].as_str().unwrap_or(mode);
-        let squad = &squads[mode];
-        let squad = if squad.is_object() {
-            squad
-        } else if squads["prefer"].is_array() {
-            squads
-        } else {
-            &Value::Null
-        };
+        let squad = if squads["prefer"].is_array() { squads } else { &squads[mode] };
         let chars = &self.profile["characters"];
         self.prefer = load_cards(&squad["prefer"], chars, 10);
         self.backup = load_cards(&squad["backup"], chars, 20);
@@ -114,8 +107,9 @@ impl Member {
                     card.inst_id,
                 )
             });
-            self.prefer.extend(owned.drain(..owned.len().min(10)));
-            self.backup.extend(owned.into_iter().take(20));
+            let mut owned = owned.into_iter();
+            self.prefer.extend(owned.by_ref().take(10));
+            self.backup.extend(owned.take(20));
         }
         self.buff = squad["buffId"]
             .as_str()
@@ -316,17 +310,6 @@ impl Card {
         })
     }
 
-    pub fn identity(&self, out: &mut Writer) -> io::Result<()> {
-        out.write_i32(self.id)
-            .write_i32(self.inst_id)
-            .write_string2(&self.char_id)?
-            .write_i32(self.level)
-            .write_i32(self.phase)
-            .write_i32(self.favor)
-            .write_i32(self.potential);
-        Ok(())
-    }
-
     pub fn specialize(&self) -> i32 {
         self.skills
             .get(self.skill as usize)
@@ -514,8 +497,10 @@ impl Room {
     }
 
     pub(super) fn member_state_for(&self, viewer: &str, uid: &str, member: &Member) -> u8 {
-        // The match result page lights up when it sees its partner as STAGE_NOTREADY.
-        // Keep the viewer itself in IN_SETTLE until the room advances.
+        if self.verify2() {
+            return member.state.min(7);
+        }
+        // 结算页只对已点继续的队友显示 STAGE_NOTREADY，本人仍处于 IN_SETTLE。
         if self.matching && self.phase == END && uid != viewer && self.continued.contains(uid) {
             return 0;
         }
@@ -665,14 +650,13 @@ impl Room {
         let char_id = card.char_id.clone();
         self.disputed.remove(&char_id);
         for (other, member) in &mut self.members {
-            if other != uid {
+            if other == uid {
+                let mut out = Writer::new();
+                out.write_i32(id);
+                member.send(out.into_frame(620));
+            } else {
                 member.prefer.retain(|card| card.char_id != char_id);
             }
-        }
-        if let Some(member) = self.members.get(uid) {
-            let mut out = Writer::new();
-            out.write_i32(id);
-            member.send(out.into_frame(620));
         }
         self.pick_number += 1;
         self.picks += 1;

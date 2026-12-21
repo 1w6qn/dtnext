@@ -4,18 +4,14 @@ use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act45side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if !self
-            .resources
-            .package
-            .as_deref()
-            .is_some_and(|package| act45side::active(package, now, true))
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_ACT45SIDE, |state, package, now| {
-            act45side::refresh_for_sync(state, package, now)?;
-            dtnext_rules::mission::refresh_act45side_missions(state, package, now)
-        })
+        self.refresh_open_activity(
+            uid, now, persist::OP_ACT45SIDE,
+            |package, now| act45side::active(package, now, true),
+            |state, package, now| {
+                act45side::refresh_for_sync(state, package, now)?;
+                dtnext_rules::mission::refresh_act45side_missions(state, package, now)
+            },
+        )
     }
 
     pub(crate) fn act45side_command(

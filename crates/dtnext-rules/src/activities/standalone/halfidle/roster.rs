@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use dtnext_data::{List, Package, Record};
 use dtnext_rules_core::character::{CHARACTER_TABLE, CHARS_CONTAINER};
@@ -84,10 +85,6 @@ where
     }
 }
 
-fn dictionary<'a>(parent: Record<'a>, field: &str, id: &str) -> Option<Record<'a>> {
-    entries(parent.list(field)).find_map(|(key, record)| (key == id).then_some(record))
-}
-
 fn character<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     package.record(CHARACTER_TABLE, CHARS_CONTAINER, id)
 }
@@ -96,21 +93,19 @@ fn rarity(package: &Package, id: &str) -> Option<i64> {
     character(package, id).map(|row| row.i64("Rarity").unwrap_or(0))
 }
 
-fn owned(player: &mut PlayerState) -> BTreeMap<String, Value> {
+type OwnedInstances = BTreeMap<String, Arc<str>>;
+
+pub(super) fn owned(player: &mut PlayerState) -> OwnedInstances {
     player
-        .get(&["troop", "chars"])
-        .and_then(|value| match value {
-            Value::Object(chars) => Some(chars),
-            _ => None,
-        })
+        .object_rows(&["troop", "chars"])
         .into_iter()
-        .flat_map(|chars| chars.into_values())
-        .filter_map(|value| Some((value.get("charId")?.as_str()?.to_owned(), value)))
+        .flatten()
+        .filter_map(|(inst, row)| Some((row.get_str("charId")?.into_owned(), Arc::clone(inst))))
         .collect()
 }
 
-fn by_char_id<'a>(troop: &'a Troop, id: &str) -> Option<&'a Operator> {
-    troop.chars.values().find(|operator| operator.char_id == id)
+fn initial_operator(package: &Package, id: &str) -> bool {
+    id == AMIYA || rarity(package, id).is_some_and(|rank| rank <= 2)
 }
 
 fn recorded(recruit: &Recruit, id: &str) -> bool {
@@ -124,15 +119,21 @@ fn recorded(recruit: &Recruit, id: &str) -> bool {
 fn appointed(troop: &Troop, recruit: &Recruit, id: &str) -> bool {
     recorded(recruit, id)
         || troop.npc.iter().any(|npc| npc == id)
-        || by_char_id(troop, id).is_some_and(|operator| !operator.is_assist)
+        || troop.chars.values().any(|operator| operator.char_id == id && !operator.is_assist)
 }
 
 fn assist_id(assist: &Value) -> Option<&str> {
     assist.get("charId")?.as_str()
 }
 
-fn can_deploy_owned(
-    owned: &BTreeMap<String, Value>,
+impl Troop {
+    fn has_assist(&self, id: &str) -> bool {
+        self.assist.iter().any(|slot| assist_id(slot) == Some(id))
+    }
+}
+
+pub(super) fn can_deploy(
+    owned: &OwnedInstances,
     progress: &Progress,
     operator: &Operator,
 ) -> bool {
@@ -141,44 +142,32 @@ fn can_deploy_owned(
         return true;
     }
     if operator.is_assist {
-        return progress
-            .troop
-            .assist
-            .iter()
-            .any(|assist| assist_id(assist) == Some(id.as_str()));
+        return progress.troop.has_assist(id);
     }
     owned.contains_key(id)
 }
 
-pub(super) fn can_deploy(
-    player: &mut PlayerState,
-    progress: &Progress,
-    operator: &Operator,
-) -> bool {
-    can_deploy_owned(&owned(player), progress, operator)
-}
-
 fn add_operator(
-    troop: &mut Troop,
+    chars: &mut BTreeMap<String, Operator>,
     package: &Package,
     id: &str,
     is_assist: bool,
 ) -> Result<(), RuleError> {
-    if by_char_id(troop, id).is_some() {
+    if let Some(operator) = chars.values_mut().find(|operator| operator.char_id == id) {
+        operator.is_assist |= is_assist;
         return Ok(());
     }
     let rarity = rarity(package, id)
         .ok_or_else(|| RuleError::internal(format!("次生预案缺少干员配置 {id}")))?;
     // 活动干员使用独立实例编号，包括尚未持有的已任命干员。
-    let inst_id = troop
-        .chars
+    let inst_id = chars
         .values()
         .map(|operator| operator.inst_id)
         .max()
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("次生预案干员实例编号超限"))?;
-    troop.chars.insert(
+    chars.insert(
         inst_id.to_string(),
         Operator {
             char_id: id.to_owned(),
@@ -198,7 +187,6 @@ pub(super) fn init(
     player: &mut PlayerState,
     package: &Package,
 ) -> Result<(), RuleError> {
-    let owned = owned(player);
     for (id, pool) in entries(content.detail.list("GachaPoolData")) {
         progress
             .recruit
@@ -214,19 +202,15 @@ pub(super) fn init(
             }
         }
     }
-    for id in progress.troop.npc.clone() {
-        add_operator(&mut progress.troop, package, &id, false)?;
+    for id in &progress.troop.npc {
+        add_operator(&mut progress.troop.chars, package, id, false)?;
     }
-    for id in owned.keys() {
-        if id == AMIYA || rarity(package, id).is_some_and(|rarity| rarity <= 2) {
-            add_operator(&mut progress.troop, package, id, false)?;
+    for id in owned(player).keys() {
+        if initial_operator(package, id) {
+            add_operator(&mut progress.troop.chars, package, id, false)?;
         }
     }
-    let slots = super::tech::assist_slots(&progress.tech, content);
-    if progress.troop.assist.len() < slots {
-        progress.troop.assist.resize(slots, Value::Null);
-    }
-    Ok(())
+    super::tech::sync_assists(progress, content)
 }
 
 fn cost_for_pool(pool: Record<'_>, used: i64, count: i64) -> Result<i64, RuleError> {
@@ -286,14 +270,13 @@ fn ticket_item<'a>(content: &Content<'a>) -> Option<&'a str> {
         .str("ItemId")
 }
 
-fn eligible_char(content: &Content<'_>, owned: &BTreeMap<String, Value>, id: &str) -> bool {
-    dictionary(content.detail, "GachaCharData", id)
-        .is_some_and(|row| !row.bool("IsLinkageChar").unwrap_or(false) || owned.contains_key(id))
+fn eligible_char(row: Record<'_>, owned: &OwnedInstances, id: &str) -> bool {
+    row.bool("IsLinkageChar") != Some(true) || owned.contains_key(id)
 }
 
 fn normal_candidates<'a>(
     content: &Content<'a>,
-    owned: &BTreeMap<String, Value>,
+    owned: &OwnedInstances,
     package: &Package,
 ) -> [Vec<&'a str>; 4] {
     let reserved: BTreeSet<_> = rows(content.detail.list("GachaPoolData"))
@@ -302,9 +285,7 @@ fn normal_candidates<'a>(
         .collect();
     let mut candidates: [Vec<&str>; 4] = std::array::from_fn(|_| Vec::new());
     for (id, row) in entries(content.detail.list("GachaCharData")) {
-        if reserved.contains(id)
-            || (row.bool("IsLinkageChar").unwrap_or(false) && !owned.contains_key(id))
-        {
+        if reserved.contains(id) || !eligible_char(row, owned, id) {
             continue;
         }
         if let Some(rank @ 2..=5) = rarity(package, id) {
@@ -362,12 +343,13 @@ pub(super) fn recruit_normal(
     count: i64,
     mut seed: u64,
 ) -> Result<Value, RuleError> {
-    let pool = dictionary(content.detail, "GachaPoolData", pool_id)
+    let pool = content.detail.dict_record("GachaPoolData", pool_id)
         .ok_or_else(|| RuleError::bad_request("次生预案任命池不存在"))?;
     let kind = PoolKind::read(pool)
         .filter(|kind| *kind != PoolKind::Direct)
         .ok_or_else(|| RuleError::bad_request("该任命池不支持随机任命"))?;
-    let max = content.constants.i64("GachaNumMax").unwrap_or(99);
+    let max = content.constants.i64("GachaNumMax")
+        .ok_or_else(|| RuleError::internal("次生预案缺少任命次数上限"))?;
     if !(1..=max).contains(&count) || (kind == PoolKind::Pack && count != 1) {
         return Err(RuleError::bad_request("次生预案任命次数无效"));
     }
@@ -419,7 +401,7 @@ pub(super) fn recruit_normal(
             old.push(id);
             tickets += rebate;
         } else {
-            add_operator(&mut troop, package, id, false)?;
+            add_operator(&mut troop.chars, package, id, false)?;
             recruit
                 .pool_gain
                 .entry(pool_id.to_owned())
@@ -474,12 +456,13 @@ pub(super) fn recruit_direct(
     pool_id: &str,
     char_id: &str,
 ) -> Result<Value, RuleError> {
-    let pool = dictionary(content.detail, "GachaPoolData", pool_id)
+    let pool = content.detail.dict_record("GachaPoolData", pool_id)
         .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Direct))
         .ok_or_else(|| RuleError::bad_request("次生预案特约任命池不存在"))?;
     if !strings(pool.list("CharData")).any(|id| id == char_id)
         || rarity(package, char_id) != Some(5)
-        || !eligible_char(content, &owned(player), char_id)
+        || !content.detail.dict_record("GachaCharData", char_id)
+            .is_some_and(|row| eligible_char(row, &owned(player), char_id))
         || appointed(&progress.troop, &progress.recruit, char_id)
     {
         return Err(RuleError::bad_request("该干员无法特约任命"));
@@ -487,7 +470,7 @@ pub(super) fn recruit_direct(
     let used = upcoming_draws(progress, pool_id);
     let item = pool_item(pool)?;
     let balance = spend_balance(&progress.inventory, item, cost_for_pool(pool, used, 1)?)?;
-    add_operator(&mut progress.troop, package, char_id, false)?;
+    add_operator(&mut progress.troop.chars, package, char_id, false)?;
     progress.inventory.insert(item.to_owned(), balance);
     progress
         .recruit
@@ -510,9 +493,18 @@ fn phase_key(phase: i64) -> String {
     format!("PHASE_{phase}")
 }
 
-fn rank_cap<'a>(content: &Content<'a>, rank: i64, phase: i64) -> Option<Record<'a>> {
-    let tier = dictionary(content.detail, "CharMaxRankData", &tier(rank))?;
-    dictionary(tier, "MaxRankData", &phase_key(phase))
+struct RankCap {
+    level: i64,
+    skill: i64,
+}
+
+fn rank_cap(content: &Content<'_>, rank: i64, phase: i64) -> Option<RankCap> {
+    let tier = content.detail.dict_record("CharMaxRankData", &tier(rank))?;
+    let cap = tier.dict_record("MaxRankData", &phase_key(phase))?;
+    Some(RankCap {
+        level: cap.i64("MaxLevel")?,
+        skill: cap.i64("MaxSkillRank")?,
+    })
 }
 
 pub(super) fn battle_level_cap(
@@ -521,7 +513,7 @@ pub(super) fn battle_level_cap(
     operator: &Operator,
 ) -> Option<i64> {
     let rank = rarity(package, &operator.char_id)?;
-    rank_cap(content, rank, operator.evolve_phase)?.i64("MaxLevel")
+    Some(rank_cap(content, rank, operator.evolve_phase)?.level)
 }
 
 fn accumulated(
@@ -615,12 +607,8 @@ fn level_cost(
     dest: i64,
     discount: &TrainingDiscount,
 ) -> Result<i64, RuleError> {
-    let phase = dictionary(
-        content.detail,
-        "CharRankData",
-        &phase_key(operator.evolve_phase),
-    )
-    .ok_or_else(|| RuleError::internal("次生预案缺少等级培训表"))?;
+    let phase = content.detail.dict_record("CharRankData", &phase_key(operator.evolve_phase))
+        .ok_or_else(|| RuleError::internal("次生预案缺少等级培训表"))?;
     let list = phase.list("ExpData");
     // 等级档表示从该级升到下一级，最高等级本身没有经验档。
     let total_to = |level| {
@@ -649,7 +637,7 @@ fn skill_cost(
     dest: i64,
     discount: &TrainingDiscount,
 ) -> Result<i64, RuleError> {
-    let tier = dictionary(content.detail, "CharSkillRankData", &tier(rank))
+    let tier = content.detail.dict_record("CharSkillRankData", &tier(rank))
         .ok_or_else(|| RuleError::internal("次生预案缺少技能培训表"))?;
     let list = tier.list("SkillRankData");
     let total_to = |level| {
@@ -671,10 +659,10 @@ fn evolve_row<'a>(
     profession: i64,
     phase: i64,
 ) -> Option<Record<'a>> {
-    let tier = dictionary(content.detail, "CharEvolveData", &tier(rank))?;
+    let tier = content.detail.dict_record("CharEvolveData", &tier(rank))?;
     let profession = rows(tier.list("ProfessionEvolveData"))
         .find(|row| row.i64("Profession") == Some(profession))?;
-    dictionary(profession, "EvolveData", &phase_key(phase))
+    profession.dict_record("EvolveData", &phase_key(phase))
 }
 
 fn evolve(
@@ -682,14 +670,14 @@ fn evolve(
     content: &Content<'_>,
     character: Record<'_>,
     rank: i64,
-    cap: Record<'_>,
+    cap: RankCap,
     operator: &mut Operator,
     dest: i64,
     discount: &TrainingDiscount,
 ) -> Result<Value, RuleError> {
     if operator.evolve_phase.checked_add(1) != Some(dest)
         || rank_cap(content, rank, dest).is_none()
-        || Some(operator.level) != cap.i64("MaxLevel")
+        || operator.level != cap.level
     {
         return Err(RuleError::bad_request("干员尚未满足本次精英化条件"));
     }
@@ -753,7 +741,7 @@ pub(super) fn upgrade(
         .chars
         .iter()
         .find(|(_, operator)| {
-            operator.char_id == char_id && can_deploy_owned(&owned, progress, operator)
+            operator.char_id == char_id && can_deploy(&owned, progress, operator)
         })
         .map(|(key, operator)| (key.clone(), operator.clone()))
         .ok_or_else(|| RuleError::bad_request("干员尚未加入战备"))?;
@@ -762,14 +750,15 @@ pub(super) fn upgrade(
     let rank = character.i64("Rarity").unwrap_or(0);
     let cap = rank_cap(content, rank, operator.evolve_phase)
         .ok_or_else(|| RuleError::internal("次生预案缺少干员培训上限配置"))?;
+    let profile = owned.get(char_id).and_then(|inst| player.get(&["troop", "chars", inst]));
     let discount = TrainingDiscount::for_operator(
         content,
-        owned.get(char_id),
+        profile.as_ref(),
         progress.troop.npc.iter().any(|id| id == char_id),
     );
     let (item_field, cost) = match kind {
         Upgrade::Level => {
-            if dest <= operator.level || dest > cap.i64("MaxLevel").unwrap_or(0) {
+            if dest <= operator.level || dest > cap.level {
                 return Err(RuleError::bad_request("次生预案目标培训等级无效"));
             }
             let cost = level_cost(content, &operator, dest, &discount)?;
@@ -777,7 +766,7 @@ pub(super) fn upgrade(
             ("LevelExpItemId", cost)
         }
         Upgrade::Skill => {
-            if dest <= operator.skill_lvl.max(1) || dest > cap.i64("MaxSkillRank").unwrap_or(0) {
+            if dest <= operator.skill_lvl.max(1) || dest > cap.skill {
                 return Err(RuleError::bad_request("次生预案目标技能等级无效"));
             }
             let cost = skill_cost(content, &operator, rank, dest, &discount)?;
@@ -812,14 +801,15 @@ pub(super) fn upgrade(
 fn remove_assist(
     troop: &mut Troop,
     recruit: &Recruit,
-    owned: &BTreeMap<String, Value>,
+    owned: &OwnedInstances,
     package: &Package,
     char_id: &str,
 ) {
+    let mobile = troop.npc.iter().any(|id| id == char_id);
+    let owned = owned.contains_key(char_id);
     let keep_appointment = recorded(recruit, char_id)
-        || troop.npc.iter().any(|id| id == char_id)
-        || (owned.contains_key(char_id)
-            && (char_id == AMIYA || rarity(package, char_id).is_some_and(|rank| rank <= 2)));
+        || mobile
+        || (owned && initial_operator(package, char_id));
     let Some((key, operator)) = troop
         .chars
         .iter_mut()
@@ -833,7 +823,7 @@ fn remove_assist(
         return;
     }
     operator.is_assist = false;
-    if !owned.contains_key(char_id) && !troop.npc.iter().any(|id| id == char_id) {
+    if !owned && !mobile {
         operator.level = 1;
         operator.evolve_phase = 0;
         operator.skill_lvl = i64::from(rarity(package, char_id).is_some_and(|rarity| rarity >= 2));
@@ -850,7 +840,7 @@ pub(super) fn set_assist(
     index: i64,
     assist_friend: &Value,
 ) -> Result<Value, RuleError> {
-    let slots = super::tech::assist_slots(&progress.tech, content);
+    let slots = super::tech::assist_slots(&progress.tech, content)?;
     let index = usize::try_from(index)
         .ok()
         .filter(|index| *index < slots)
@@ -858,42 +848,32 @@ pub(super) fn set_assist(
     let selected = if assist_friend.is_null() {
         None
     } else {
-        let assist = assist_friend
-            .get("assistChar")
-            .and_then(Value::as_object)
-            .ok_or_else(|| RuleError::bad_request("次生预案助战干员数据无效"))?;
-        let id = assist
-            .get("charId")
-            .and_then(Value::as_str)
+        let assist = &assist_friend["assistChar"];
+        let id = assist_id(assist)
             .ok_or_else(|| RuleError::bad_request("次生预案助战干员缺少编号"))?;
-        Some((id, Value::Object(assist.clone())))
+        Some((id, assist))
     };
     let owned = owned(player);
-    let mut troop = progress.troop.clone();
-    let mut recruit = progress.recruit.clone();
-    if troop.assist.len() < slots {
-        troop.assist.resize(slots, Value::Null);
-    }
+    let troop = &mut progress.troop;
+    let recruit = &mut progress.recruit;
     let old = assist_id(&troop.assist[index]).map(str::to_owned);
     if let Some((id, assist)) = selected {
-        let is_appointed = appointed(&troop, &recruit, id);
-        let is_previous_assist = troop
-            .assist
-            .iter()
-            .any(|assist| assist_id(assist) == Some(id));
+        let is_appointed = appointed(troop, recruit, id);
         let is_pack = rows(content.detail.list("GachaPoolData"))
             .filter(|pool| PoolKind::read(*pool) == Some(PoolKind::Pack))
             .any(|pool| strings(pool.list("CharData")).any(|char_id| char_id == id));
         if strings(content.constants.list("ForbiddenAssistCharIds")).any(|char_id| char_id == id)
             || is_pack
-            || !eligible_char(content, &owned, id)
+            || !content.detail.dict_record("GachaCharData", id)
+                .is_some_and(|row| eligible_char(row, &owned, id))
             || troop.npc.iter().any(|npc| npc == id)
             || (!troop.extra_assist && !is_appointed)
-            || (is_appointed && owned.contains_key(id) && !is_previous_assist)
+            || (is_appointed && owned.contains_key(id) && !troop.has_assist(id))
         {
             return Err(RuleError::bad_request("该干员无法加入助战"));
         }
-        if is_appointed && !recorded(&recruit, id) {
+        add_operator(&mut troop.chars, package, id, true)?;
+        if is_appointed && !recorded(recruit, id) {
             // 导入存档可能只在活动编队中保存随机任命记录。
             if let Some((pool, _)) = entries(content.detail.list("GachaPoolData"))
                 .find(|(_, pool)| PoolKind::read(*pool) == Some(PoolKind::Normal))
@@ -905,33 +885,17 @@ pub(super) fn set_assist(
                     .push(id.to_owned());
             }
         }
-        add_operator(&mut troop, package, id, true)?;
-        if let Some(operator) = troop
-            .chars
-            .values_mut()
-            .find(|operator| operator.char_id == id)
-        {
-            operator.is_assist = true;
-        }
         for slot in &mut troop.assist {
             if assist_id(slot) == Some(id) {
                 *slot = Value::Null;
             }
         }
-        troop.assist[index] = assist;
+        troop.assist[index] = assist.clone();
     } else {
         troop.assist[index] = Value::Null;
     }
-    if let Some(old) = old {
-        if !troop
-            .assist
-            .iter()
-            .any(|assist| assist_id(assist) == Some(&old))
-        {
-            remove_assist(&mut troop, &recruit, &owned, package, &old);
-        }
+    if let Some(old) = old.filter(|id| !troop.has_assist(id)) {
+        remove_assist(troop, recruit, &owned, package, &old);
     }
-    progress.recruit = recruit;
-    progress.troop = troop;
     Ok(json!({}))
 }

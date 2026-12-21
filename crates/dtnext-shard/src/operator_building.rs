@@ -10,6 +10,15 @@ use serde_json::json;
 const SERIAL: &[&str] = &["building", "fastForwardSerial"];
 
 impl ShardWorker {
+    fn building_for_edit(&mut self, uid: &str) -> anyhow::Result<Option<&mut crate::PlayerState>> {
+        anyhow::ensure!(self.store.is_some() && self.resources.package.is_some(), "基建管理需要状态库和内容包");
+        if !self.known_player(uid)? {
+            return Ok(None);
+        }
+        let player = &mut self.player_mut(uid)?.player;
+        Ok(player.contains(&["building"]).then_some(player))
+    }
+
     pub(super) fn control_building_fast_forward(
         &mut self, uid: &str, now: i64, edit: FastForward,
     ) -> FastForwardResult {
@@ -21,23 +30,19 @@ impl ShardWorker {
         {
             return Err(Error::Invalid);
         }
-        if self.store.is_none() || self.resources.package.is_none() {
-            return Err(Error::Unavailable);
-        }
-        if !self.known_player(uid).map_err(|_| Error::Unavailable)? {
-            return Err(Error::Missing);
-        }
-        let player = &mut self.player_mut(uid).map_err(|_| Error::Unavailable)?.player;
-        if !player.contains(&["building"]) {
-            return Err(Error::Missing);
-        }
+        let player = self.building_for_edit(uid)
+            .map_err(|_| Error::Unavailable)?
+            .ok_or(Error::Missing)?;
         if dtnext_rules::accrue::building_clock(player).is_some_and(|clock| clock > now) {
             return Err(Error::Conflict);
         }
         let serial = ext_get_i64(player, SERIAL).unwrap_or(0);
+        let response = |serial, applied| json!({
+            "uid":uid, "deltaTime":edit.delta_time, "serial":serial,
+            "applied":applied, "serverTime":now,
+        });
         let Some(expected) = edit.expected_serial else {
-            return Ok(json!({"uid": uid, "deltaTime": edit.delta_time, "serial": serial,
-                "applied": false, "serverTime": now}));
+            return Ok(response(serial, false));
         };
         if expected != serial {
             return Err(Error::Conflict);
@@ -59,7 +64,6 @@ impl ShardWorker {
             Ok(())
         })
         .map_err(|_| Error::Unavailable)?;
-        Ok(json!({"uid": uid, "deltaTime": edit.delta_time, "serial": serial,
-            "applied": true, "serverTime": now}))
+        Ok(response(serial, true))
     }
 }

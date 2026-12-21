@@ -6,10 +6,11 @@ use super::{persist, response, ShardError, ShardReply, ShardResult, ShardWorker}
 
 impl ShardWorker {
     pub(super) fn refresh_arkodc(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if !self.resources.package.as_deref().is_some_and(|package| arkodc::rewarding(package, now)) {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_ARKODC, arkodc::refresh)
+        self.refresh_open_activity(
+            uid, now, persist::OP_ARKODC,
+            arkodc::rewarding,
+            arkodc::refresh,
+        )
     }
 
     pub(super) fn arkodc_command(

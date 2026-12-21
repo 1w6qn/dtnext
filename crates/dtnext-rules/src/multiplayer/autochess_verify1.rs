@@ -3,13 +3,14 @@ mod pool;
 pub(crate) mod progression;
 mod run;
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use dtnext_data::Package;
 use dtnext_rules_core::tables::{ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
 use dtnext_state::PlayerState;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
@@ -19,6 +20,7 @@ pub const ID: &str = "act1vautochess";
 pub const FAMILY: &str = "AUTOCHESS_VERIFY1";
 const PATH: &[&str] = &["activity", FAMILY, ID];
 const EXT: &[&str] = &["dnExt", "autochessVerify1"];
+const RUN: &[&str] = &[EXT[0], EXT[1], "run"];
 const TRAINING: &str = "mode_training";
 
 #[derive(Deserialize)]
@@ -27,8 +29,64 @@ pub(crate) struct Catalog {
     start_time: i64,
     end_time: i64,
     reward_end_time: i64,
-    pub(crate) activity: Value,
-    pub(crate) missions: Vec<Value>,
+    activity: Activity,
+    missions: Vec<progression::Mission>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Activity {
+    const_data: Constants,
+    mode_data_list: Vec<progression::Mode>,
+    base_reward_data_dict: BTreeMap<String, Vec<progression::DamageReward>>,
+    mile_stone_list: Vec<progression::Milestone>,
+    shop_level_data_dict: BTreeMap<String, Vec<ShopLevel>>,
+    band_data_list_dict: Map<String, Value>,
+    stage_datas_dict: Map<String, Value>,
+    force_data_list_dict: Map<String, Value>,
+    char_shop_chess_datas: Map<String, Value>,
+    trap_shop_chess_datas: Map<String, Value>,
+    effect_info_data_dict: Map<String, Value>,
+    effect_buff_info_data_dict: Value,
+    force_level_detailed_data_dict: Value,
+    char_chess_data_dict: Value,
+    trap_chess_data_dict: Value,
+    chess_normal_id_lookup_dict: Value,
+    char_faction_dict: Value,
+    diy_chess_slot_data_dict: Value,
+    cultivate_effect_list: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Constants {
+    chess_sold_price: i64,
+    shop_refresh_price: i64,
+    bonus_round: i64,
+    max_deck_cnt: i64,
+    max_chess_cnt: i64,
+    delta_shop_upgrade_price: i64,
+    shield_to_dmg_scale: i64,
+    spell_cnt_limit: i64,
+    cost_player_hp_limit: i64,
+    additional_award_count1: i64,
+    additional_award_count2: i64,
+    milestone_id: String,
+    start_cd: i64,
+    borrow_count: usize,
+    daily_mission_param: i64,
+    daily_mission_reward_count: i64,
+    special_rescuit_ids: [String; 5],
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShopLevel {
+    shop_level: i64,
+    initial_upgrade_price: i64,
+    chess_count: i64,
+    item_count: i64,
+    base_shield_value: i64,
 }
 
 impl Catalog {
@@ -47,7 +105,9 @@ impl Catalog {
 
     fn window(&self, package: &Package) -> Option<(i64, i64, i64)> {
         if let Some(row) = package.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ID) {
-            if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?) != Some(FAMILY) {
+            if package.enum_name(dtnext_data::enums::ACTIVITY_TYPE, row.i64("Type")?)
+                != Some(FAMILY)
+            {
                 return None;
             }
             let start = row.i64("StartTime")?;
@@ -68,8 +128,12 @@ impl Catalog {
             .is_some_and(|(start, _, end)| (start..=end).contains(&now))
     }
 
-    fn constants(&self) -> &Value {
-        &self.activity["constData"]
+    fn shop_level(&self, mode: &str, level: i64) -> Option<&ShopLevel> {
+        self.activity
+            .shop_level_data_dict
+            .get(mode)?
+            .iter()
+            .find(|row| row.shop_level == level)
     }
 }
 
@@ -82,27 +146,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if !catalog.rewarding(package, now) {
         return Ok(());
     }
-    let mut activity = state
-        .get(PATH)
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    for (key, value) in progression::initial(catalog, now)?
-        .as_object()
-        .ok_or_else(|| RuleError::internal("卫戍协议初始进度无效"))?
-    {
-        if activity[key].is_null() {
-            activity[key] = value.clone();
-        }
-    }
-    if activity["chessPool"].is_null() {
-        activity["chessPool"] = json!({});
-    }
-    if !state.contains(&[EXT[0], EXT[1], "run"]) {
-        activity["game"] = Value::Null;
-    }
-    state.set_value(PATH, activity)?;
-    progression::refresh(state, now)?;
-    Ok(())
+    progression::refresh(state, catalog, now)
 }
 
 pub fn assist_candidate(
@@ -138,11 +182,10 @@ pub fn execute(
     if !catalog.playing(package, now) && !matches!(action, "settleGame" | "syncChessPool") {
         return Err(RuleError::bad_request("卫戍协议作战时间已结束"));
     }
-    refresh(state, package, now)?;
+    progression::refresh(state, catalog, now)?;
     match action {
         "syncChessPool" => {
-            let (mut changed, diy_changed) = pool::refresh(state, package, catalog)?;
-            changed.extend(diy_changed);
+            let changed = pool::refresh(state, package, catalog)?;
             Ok(json!({"changed":changed}))
         }
         "getFriendCharAssistList" => Ok(json!({"assistList":args["assistList"]})),
@@ -150,7 +193,7 @@ pub fn execute(
         | "setChessPoolDiyChar"
         | "removeChessPoolChar"
         | "setChessPoolAssist" => {
-            if state.contains(&[EXT[0], EXT[1], "run"]) {
+            if state.contains(RUN) {
                 return Err(RuleError::bad_request("正在模拟，无法调整卫戍棋池"));
             }
             pool::execute(state, package, catalog, action, args)

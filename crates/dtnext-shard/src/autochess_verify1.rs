@@ -11,15 +11,11 @@ impl ShardWorker {
         uid: &str,
         now: i64,
     ) -> Result<(), ShardError> {
-        if !self
-            .resources
-            .package
-            .as_deref()
-            .is_some_and(|package| autochess_verify1::reward_open(package, now))
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_AUTOCHESS_VERIFY1, autochess_verify1::refresh)
+        self.refresh_open_activity(
+            uid, now, persist::OP_AUTOCHESS_VERIFY1,
+            autochess_verify1::reward_open,
+            autochess_verify1::refresh,
+        )
     }
 
     pub(super) fn autochess_verify1_command(

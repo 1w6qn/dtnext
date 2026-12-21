@@ -1,16 +1,29 @@
 use super::{ENDED, RuleError, Run, Value, inc, json, number};
 
-const STAT_COUNTS: &[&str] = &[
-    "complete_battle",
-    "cost_hp",
-    "recruit_char",
-    "into_node_nobattle",
-    "shop_cost_gold",
-    "upgrade_char",
+const STABLE_STATS: &[(&str, &str)] = &[
+    ("StableCompleteBattle", "complete_battle"),
+    ("StableCostHP", "cost_hp"),
+    ("StableRecruitChar", "recruit_char"),
+    ("StableIntoNodeNoBattle", "into_node_nobattle"),
+    ("StableShopCostGold", "shop_cost_gold"),
+    ("StableUpgradeChar", "upgrade_char"),
+    ("StableEnemyKillCount", "enemy_kill"),
+    ("StableGainResource", "gain_resource"),
+    ("StableSceneCount", "scene_count"),
+    ("StableChoiceCount", "choice_count"),
 ];
-const STAT_MAPS: &[&str] = &["enemy_kill", "gain_resource", "scene_count", "choice_count"];
 
-pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) {
+fn played_mode<'r, 'a>(run: &'r Run<'a>) -> Result<(&'r str, &'a Value), RuleError> {
+    let id = run.current["status"]["mode"]
+        .as_str()
+        .filter(|id| run.content["modes"][*id].is_object())
+        .ok_or_else(|| RuleError::internal("灰蕈迷境结算缺少有效难度"))?;
+    Ok((id, &run.content["modes"][id]))
+}
+
+pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) -> Result<(), RuleError> {
+    let (_, mode) = played_mode(run)?;
+    let score = score(run, mode)?;
     run.set_phase(ENDED);
     let status = &mut run.current["status"];
     status["endTime"] = json!(run.now);
@@ -18,48 +31,31 @@ pub(super) fn end(run: &mut Run<'_>, ending: Option<&str>) {
         status["ending"] = json!(ending);
     }
     let seconds = run.now.saturating_sub(number(&status["startTime"]));
-    let score = score(run);
     let record = &mut run.current["record"];
     record["ending"] = json!(ending.unwrap_or_default());
     record["isDead"] = json!(ending.is_none());
     record["totalSeconds"] = json!(seconds.clamp(0, i64::from(i32::MAX)));
     record["totalScore"] = json!(score);
-    let stats = merged_stats(run);
-    refresh_unlocks(run, &stats);
+    refresh_unlocks(run, mode)?;
+    Ok(())
 }
 
 pub(super) fn settle(run: &mut Run<'_>) -> Result<(), RuleError> {
-    let status = &run.current["status"];
-    let mode = status["mode"]
-        .as_str()
-        .filter(|mode| run.content["modes"][*mode].is_object())
-        .ok_or_else(|| RuleError::internal("灰蕈迷境结算缺少有效难度"))?
-        .to_owned();
-    let end_time = number(&status["endTime"]);
-    let stats = merged_stats(run);
-    refresh_unlocks(run, &stats);
-    run.stable["stats"] = stats;
+    let (mode_id, mode) = played_mode(run)?;
+    let mode_id = mode_id.to_owned();
+    let end_time = number(&run.current["status"]["endTime"]);
+    run.stable["stats"] = refresh_unlocks(run, mode)?;
 
     let record = &run.current["record"];
-    for id in record["unlockRelic"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let relic = &mut run.stable["relic"][id];
-        relic["uts"] = json!(end_time);
-        relic["cnt"] = json!(number(&relic["cnt"]));
-    }
-    for id in record["unlockMode"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let mode = &mut run.stable["mode"][id];
-        mode["uts"] = json!(end_time.clamp(0, i64::from(i32::MAX)));
-        mode["cnt"] = json!(number(&mode["cnt"]));
+    for (field, section, timestamp) in [
+        ("unlockRelic", "relic", end_time),
+        ("unlockMode", "mode", end_time.clamp(0, i64::from(i32::MAX))),
+    ] {
+        for id in record[field].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let entry = &mut run.stable[section][id];
+            entry["uts"] = json!(timestamp);
+            entry["cnt"] = json!(number(&entry["cnt"]));
+        }
     }
     if let Some(ending) = cleared_ending(run).map(str::to_owned) {
         let ending = &mut run.stable["ending"][ending];
@@ -67,19 +63,20 @@ pub(super) fn settle(run: &mut Run<'_>) -> Result<(), RuleError> {
         if let Some(initial) = record["initialRelic"].as_str().filter(|id| !id.is_empty()) {
             inc(&mut ending["initialRelic"][initial], 1);
         }
-        let played = &mut run.stable["mode"][mode];
+        let played = &mut run.stable["mode"][mode_id];
         played["uts"] = json!(number(&played["uts"]));
         inc(&mut played["cnt"], 1);
     }
     Ok(())
 }
 
-fn score(run: &Run<'_>) -> i64 {
+fn score(run: &Run<'_>, mode: &Value) -> Result<i64, RuleError> {
     let record = &run.current["record"];
     let constants = &run.content["constTable"];
     let passed_zone = number(&record["passedZone"]).max(0) as usize;
-    let floors = &constants["clearZoneScores"];
-    let mut total = number(&floors[passed_zone]);
+    let mut total = constants["clearZoneScores"][passed_zone]
+        .as_i64()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境缺少楼层得分"))?;
     for (count, points) in [
         ("moveTimes", "moveToNodeScore"),
         ("battleNormalTimes", "clearNormalBattleScore"),
@@ -88,40 +85,28 @@ fn score(run: &Run<'_>) -> i64 {
         ("holdRelicCount", "gainRelicScore"),
         ("recruitChars", "gainCharacterScore"),
     ] {
-        total =
-            total.saturating_add(number(&record[count]).saturating_mul(number(&constants[points])));
+        let points = constants[points]
+            .as_i64()
+            .ok_or_else(|| RuleError::internal(format!("灰蕈迷境缺少计分项 {points}")))?;
+        total = total.saturating_add(number(&record[count]).saturating_mul(points));
     }
-    let mode = run.current["status"]["mode"].as_str().unwrap_or_default();
-    let factor = run.content["modes"][mode]["scoreFactor"]
+    let factor = mode["scoreFactor"]
         .as_f64()
-        .unwrap_or(1.0);
-    ((total as f64 * factor).round() as i64).clamp(0, i64::from(i32::MAX))
+        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少得分倍率"))?;
+    Ok(((total as f64 * factor).round() as i64).clamp(0, i64::from(i32::MAX)))
 }
 
-fn mode_allows_relic_unlocks(run: &Run<'_>) -> bool {
-    let mode = run.current["status"]["mode"].as_str().unwrap_or_default();
-    number(&run.content["modes"][mode]["canUnlockItem"]) > 0
-}
-
-fn merged_stats(run: &Run<'_>) -> Value {
-    let mut stats = run.stable["stats"]
-        .as_object()
-        .map_or_else(|| json!({}), |_| run.stable["stats"].clone());
-    if !mode_allows_relic_unlocks(run) {
-        return stats;
-    }
-    for &field in STAT_COUNTS {
-        let count = number(&run.meta.counters[field]);
-        if count > 0 {
-            inc(&mut stats[field], count);
+fn merge_stats(stats: &mut Value, counters: &Value) {
+    for &(_, field) in STABLE_STATS {
+        let value = &counters[field];
+        if let Some(counts) = value.as_object() {
+            for (id, count) in counts {
+                inc(&mut stats[field][id], number(count));
+            }
+        } else if number(value) > 0 {
+            inc(&mut stats[field], number(value));
         }
     }
-    for &field in STAT_MAPS {
-        for (id, count) in run.meta.counters[field].as_object().into_iter().flatten() {
-            inc(&mut stats[field][id], number(count));
-        }
-    }
-    stats
 }
 
 fn cleared_ending<'a>(run: &'a Run<'_>) -> Option<&'a str> {
@@ -130,10 +115,19 @@ fn cleared_ending<'a>(run: &'a Run<'_>) -> Option<&'a str> {
         .filter(|ending| run.content["endings"][*ending].is_object())
 }
 
-fn refresh_unlocks(run: &mut Run<'_>, stats: &Value) {
+fn refresh_unlocks(run: &mut Run<'_>, mode: &Value) -> Result<Value, RuleError> {
+    let allowed = mode["canUnlockItem"]
+        .as_i64()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境难度缺少解锁规则"))? > 0;
+    let mut stats = run.stable["stats"]
+        .as_object()
+        .map_or_else(|| json!({}), |_| run.stable["stats"].clone());
+    if allowed {
+        merge_stats(&mut stats, &run.meta.counters);
+    }
     let mut relics = Vec::new();
     let mut modes = Vec::new();
-    if !run.meta.full_unlock && mode_allows_relic_unlocks(run) {
+    if allowed && !run.meta.full_unlock {
         for (id, item) in run.content["itemTable"]["items"]
             .as_object()
             .into_iter()
@@ -141,7 +135,7 @@ fn refresh_unlocks(run: &mut Run<'_>, stats: &Value) {
         {
             if item["type"] == "RELIC"
                 && number(&run.stable["relic"][id]["uts"]) <= 0
-                && unlocks_relic(run, stats, item)
+                && unlocks_relic(run, &stats, item)
             {
                 relics.push(id.as_str());
             }
@@ -158,35 +152,22 @@ fn refresh_unlocks(run: &mut Run<'_>, stats: &Value) {
     }
     run.current["record"]["unlockRelic"] = json!(relics);
     run.current["record"]["unlockMode"] = json!(modes);
+    Ok(stats)
 }
 
 fn unlocks_relic(run: &Run<'_>, stats: &Value, item: &Value) -> bool {
-    let condition = item["unlockCond"].as_str().unwrap_or_default();
-    let stable_field = match condition {
-        "StableCompleteBattle" => "complete_battle",
-        "StableCostHP" => "cost_hp",
-        "StableRecruitChar" => "recruit_char",
-        "StableIntoNodeNoBattle" => "into_node_nobattle",
-        "StableShopCostGold" => "shop_cost_gold",
-        "StableUpgradeChar" => "upgrade_char",
-        "StableEnemyKillCount" => "enemy_kill",
-        "StableGainResource" => "gain_resource",
-        "StableSceneCount" => "scene_count",
-        "StableChoiceCount" => "choice_count",
-        _ => "",
+    let Some(condition) = item["unlockCond"].as_str() else {
+        return false;
     };
-    if !stable_field.is_empty() {
+    if let Some(&(_, stable_field)) = STABLE_STATS.iter().find(|(name, _)| *name == condition) {
         let stable_unlock = &item["stableUnlockCond"];
-        let detail = stable_unlock["unlockCondDetail"]
-            .as_str()
-            .unwrap_or_default();
-        let count = if detail.is_empty() {
-            &stats[stable_field]
-        } else {
-            &stats[stable_field][detail]
+        let count = match stable_unlock["unlockCondDetail"].as_str() {
+            Some("") => &stats[stable_field],
+            Some(detail) => &stats[stable_field][detail],
+            None => return false,
         };
-        return number(&stable_unlock["unlockCnt"]) > 0
-            && number(count) >= number(&stable_unlock["unlockCnt"]);
+        let required = number(&stable_unlock["unlockCnt"]);
+        return required > 0 && number(count) >= required;
     }
 
     let params: Vec<_> = item["unlockCondParams"]

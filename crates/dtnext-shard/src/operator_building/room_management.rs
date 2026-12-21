@@ -21,31 +21,15 @@ impl ShardWorker {
         {
             return Err(Error::Invalid);
         }
-        if self.store.is_none() || self.resources.package.is_none() {
-            return Err(Error::Unavailable);
-        }
-        if !self.known_player(uid).map_err(|_| Error::Unavailable)? {
-            return Err(Error::Missing);
-        }
+        let player = self.building_for_edit(uid)
+            .map_err(|_| Error::Unavailable)?
+            .ok_or(Error::Missing)?;
         let id = edit.slot.as_str();
         let path = ["building", "roomSlots", id];
-        let player = &mut self.player_mut(uid).map_err(|_| Error::Unavailable)?.player;
-        if !player.contains(&["building"]) {
-            return Err(Error::Missing);
-        }
         let view = player.get(&path);
         let (state, level, room) = stamp(view.as_ref());
         if (state, level, room) != (edit.expected_state, edit.expected_level, edit.expected_room.as_str()) {
             return Err(Error::Conflict);
-        }
-        if matches!(&edit.action, RoomAction::Downgrade) {
-            let staff = view.as_ref().and_then(|v| v["charInstIds"].as_array())
-                .into_iter().flatten().filter(|id| id.as_i64().is_some_and(|n| n > 0)).count() as i64;
-            let capacity = self.resources.package.as_ref().and_then(|package|
-                dtnext_rules::room::room_capacity(package, room, level - 1)).unwrap_or(0);
-            if staff > capacity {
-                return Err(Error::Rejected);
-            }
         }
         let result = match &edit.action {
             RoomAction::Clean if state == -1 => self.clean_room_slot(uid, now, id).map(drop),
@@ -68,17 +52,13 @@ impl ShardWorker {
                 }),
             _ => return Err(Error::Invalid),
         };
-        match result {
-            Ok(_) => {},
-            Err(err) if err.status < 500 => return Err(Error::Rejected),
-            Err(_) => return Err(Error::Unavailable),
-        }
-        let player = &mut self.player_mut(uid).map_err(|_| Error::Unavailable)?.player;
-        let updated = player.get(&path);
-        if stamp(updated.as_ref()) == (state, level, room) {
+        result.map_err(|err| if err.status < 500 { Error::Rejected } else { Error::Unavailable })?;
+        let updated = self.player_mut(uid).map_err(|_| Error::Unavailable)?.player.get(&path);
+        let after = stamp(updated.as_ref());
+        if after == (state, level, room) {
             return Err(Error::Rejected);
         }
-        let (state, level, room) = stamp(updated.as_ref());
+        let (state, level, room) = after;
         tracing::info!(uid, slot=id, state, level, room, "local operator base room edited");
         Ok(json!({"id":id, "state":state, "level":level, "roomId":room}))
     }

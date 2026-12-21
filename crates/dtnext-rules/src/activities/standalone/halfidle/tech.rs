@@ -21,17 +21,26 @@ impl Tech {
     }
 }
 
-pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> usize {
+pub(super) fn assist_slots(tech: &Tech, content: &Content<'_>) -> Result<usize, RuleError> {
     let base = content
         .constants
         .i64("AssistBaseNum")
-        .unwrap_or(1)
-        .clamp(0, 4) as usize;
+        .filter(|base| (0..=4).contains(base))
+        .ok_or_else(|| RuleError::internal("次生预案助战初始槽位配置无效"))?;
     let bonus = ASSIST_SLOT_NODES
         .iter()
         .filter(|node| tech.has(node))
         .count();
-    (base + bonus).min(4)
+    Ok((base as usize + bonus).min(4))
+}
+
+pub(super) fn sync_assists(progress: &mut Progress, content: &Content<'_>) -> Result<(), RuleError> {
+    let slots = assist_slots(&progress.tech, content)?;
+    if progress.troop.assist.len() < slots {
+        progress.troop.assist.resize(slots, Value::Null);
+    }
+    progress.troop.extra_assist |= progress.tech.has(UNRESTRICTED_ASSIST);
+    Ok(())
 }
 
 pub(super) fn initialize(progress: &mut Progress, content: &Content<'_>) {
@@ -42,7 +51,6 @@ pub(super) fn initialize(progress: &mut Progress, content: &Content<'_>) {
             progress.troop.trap.push(plot.to_owned());
         }
     }
-    progress.troop.extra_assist |= progress.tech.has(UNRESTRICTED_ASSIST);
 }
 
 pub(super) fn unlock(
@@ -50,8 +58,7 @@ pub(super) fn unlock(
     content: &Content<'_>,
     node: &str,
 ) -> Result<(Value, BTreeMap<String, i64>), RuleError> {
-    let config = entries(content.detail.list("TechTreeData"))
-        .find_map(|(id, row)| (id == node).then_some(row))
+    let config = content.detail.dict_record("TechTreeData", node)
         .ok_or_else(|| RuleError::bad_request("营建策略节点不存在"))?;
     if progress.tech.has(node) {
         return Err(RuleError::bad_request("营建策略节点已点亮"));
@@ -94,10 +101,8 @@ pub(super) fn unlock(
         })
         .transpose()?;
     let plot = plot_reward(node);
-    if let Some(plot) = plot {
-        if !entries(content.detail.list("PlotData")).any(|(id, _)| id == plot) {
-            return Err(RuleError::internal("次生预案缺少营建策略生产模块"));
-        }
+    if plot.is_some_and(|id| content.detail.dict_record("PlotData", id).is_none()) {
+        return Err(RuleError::internal("次生预案缺少营建策略生产模块"));
     }
 
     if cost > 0 {
@@ -119,12 +124,8 @@ pub(super) fn unlock(
     }
     progress.tech.unlock.push(node.to_owned());
     if ASSIST_SLOT_NODES.contains(&node) {
-        let slots = assist_slots(&progress.tech, content);
-        if progress.troop.assist.len() < slots {
-            progress.troop.assist.resize(slots, Value::Null);
-        }
+        sync_assists(progress, content)?;
     }
-    progress.troop.extra_assist |= node == UNRESTRICTED_ASSIST;
     Ok((json!({"items": items, "traps": traps}), gained))
 }
 

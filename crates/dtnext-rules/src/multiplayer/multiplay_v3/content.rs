@@ -94,17 +94,12 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
         }
     }
     // 一期沿用二期的常量引用，实际关卡和代币仍取各赛季的关卡与奖励记录。
-    if let Some((_, stage)) = key_values(row.list("MapDataDict"))
-        .find(|(_, stage)| stage.str("ModeId") == Some("mode_normal_training"))
-    {
-        if let Some(stage_id) = stage.str("StageId") {
-            let existing = data["ConstData"]["TeamUnlockStageId"]
-                .as_str()
-                .unwrap_or("");
-            if data["MapDataDict"].get(existing).is_none() {
-                data["ConstData"]["TeamUnlockStageId"] = json!(stage_id);
-            }
-        }
+    let unlock_stage = data["ConstData"]["TeamUnlockStageId"].as_str();
+    if !unlock_stage.is_some_and(|id| data["MapDataDict"].get(id).is_some()) {
+        let training = key_values(row.list("MapDataDict"))
+            .find(|(_, stage)| stage.str("ModeId") == Some("mode_normal_training"))
+            .and_then(|(_, stage)| stage.str("StageId"));
+        data["ConstData"]["TeamUnlockStageId"] = json!(training);
     }
     let token = data["DiffStarRewardDict"]
         .as_object()
@@ -148,8 +143,7 @@ fn record_value(package: &Package, record: Record<'_>, depth: usize) -> Value {
         return Value::Null;
     }
     if record.class_name() == "clz_Torappu_ItemBundle" {
-        let reward = RewardBundle::from_record(package, record);
-        return json!({"id": reward.id, "count": reward.count, "type": reward.item_type});
+        return json!(RewardBundle::from_record(package, record));
     }
     let Some(class) = package.class(record.class_name()) else {
         return Value::Null;

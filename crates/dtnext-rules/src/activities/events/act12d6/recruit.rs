@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use dtnext_data::Record;
 
 use dtnext_rules_core::character::{
     official_skills, profession_from_mask, CHARACTER_TABLE, CHARS_CONTAINER,
 };
-use super::dungeon::{amount, blackboard};
+use super::dungeon::{amount, blackboard, relic_buffs};
 use super::*;
 use crate::char_ops::max_potential_rank;
 use crate::random::next_u64;
@@ -31,8 +31,7 @@ impl<'a> Ticket<'a> {
             .as_str()
             .filter(|_| count > 0)
             .ok_or_else(|| RuleError::bad_request("招募券或进阶券不存在"))?;
-        let content = run.content;
-        let items = &content["itemTable"];
+        let items = &run.content["itemTable"];
         let (feature, upgrade_only) = match items["items"][id]["type"].as_str() {
             Some("RECRUIT_TICKET") => (&items["recruitTickets"][id], false),
             Some("UPGRADE_TICKET") => (&items["upgradeTickets"][id], true),
@@ -115,31 +114,25 @@ struct Rules<'a> {
 
 impl<'a> Rules<'a> {
     fn new(run: &'a Run<'_>, package: &'a Package) -> Self {
-        let held: BTreeSet<_> = run.current["inventory"]
-            .as_object()
-            .into_iter()
-            .flat_map(|items| items.values())
-            .filter(|item| number(&item["count"]) > 0)
-            .filter_map(|item| item["id"].as_str())
-            .collect();
-        let relics = &run.content["itemTable"]["relics"];
-        let buffs = held
-            .into_iter()
-            .flat_map(|id| relics[id]["buffs"].as_array().into_iter().flatten())
-            .collect();
         Self {
             package,
             constants: &run.content["constTable"],
-            buffs,
+            buffs: relic_buffs(run)
+                .filter(|buff| buff["key"] == "recruit_cost" || buff["key"] == "dynamic_update")
+                .collect(),
             now: run.now,
         }
     }
 
-    fn cost(&self, operator: &Operator<'_>, upgrade: bool) -> i64 {
+    fn cost(&self, operator: &Operator<'_>, upgrade: bool) -> Result<i64, RuleError> {
         let rarity = operator.rarity.to_string();
-        let cost = &self.constants["recruitPopulationTable"][&rarity];
+        let field = if upgrade { "upgradePopulation" } else { "recruitPopulation" };
+        let cost = self.constants["recruitPopulationTable"][&rarity][field]
+            .as_i64()
+            .filter(|cost| *cost >= 0)
+            .ok_or_else(|| RuleError::internal(format!("灰蕈迷境稀有度 {rarity} 的 {field} 无效")))?;
         if upgrade {
-            return number(&cost["upgradePopulation"]).max(0);
+            return Ok(cost);
         }
         let rarity_name = format!("TIER_{}", operator.rarity + 1);
         let discounts = self.buffs.iter().filter_map(|buff| {
@@ -154,9 +147,7 @@ impl<'a> Rules<'a> {
             (matches("profession", operator.profession) && matches("rarity", &rarity_name))
                 .then(|| amount(blackboard(buff, "delta")))
         });
-        discounts
-            .fold(number(&cost["recruitPopulation"]), i64::saturating_add)
-            .max(0)
+        Ok(discounts.fold(cost, i64::saturating_add).max(0))
     }
 
     fn direct_upgrade(&self, operator: &Operator<'_>) -> bool {
@@ -189,16 +180,11 @@ impl<'a> Rules<'a> {
         let level = use_owned_level.map_or(level_cap, |source| {
             number(&source["level"]).clamp(1, level_cap)
         });
-        let value = |key: &str| {
-            source
-                .and_then(|source| source.get(key))
-                .cloned()
-                .unwrap_or_default()
-        };
-        let existing_skills = value("skills");
+        let value = |key: &str| source.and_then(|source| source.get(key)).unwrap_or(&Value::Null);
+        let existing_skills = value("skills").as_array();
         let mastery = number(&phase_rules["skillSpecializeLevel"]);
         let skills = official_skills(self.package, operator.id).iter().map(|(id, required)| {
-            let skill = existing_skills.as_array().into_iter().flatten().find(|skill| skill["skillId"] == id.as_str());
+            let skill = existing_skills.into_iter().flatten().find(|skill| skill["skillId"] == id.as_str());
             let specialize = skill.map_or(source.map_or(mastery, |_| 0), |skill| number(&skill["specializeLevel"]).min(mastery));
             json!({"skillId":id,"unlock":i64::from(*required <= phase),
                 "specializeLevel":if phase >= 2 && *required <= phase { specialize.max(0) } else { 0 }})
@@ -209,8 +195,7 @@ impl<'a> Rules<'a> {
             .filter(|&index| skills.get(index).is_some_and(|skill| skill["unlock"] == 1))
             .or_else(|| skills.iter().position(|skill| skill["unlock"] == 1))
             .map_or(-1, |index| index as i64);
-        let skin = value("skin");
-        let skin = skin
+        let skin = value("skin")
             .as_str()
             .filter(|id| !id.is_empty())
             .map_or_else(|| format!("{}#1", operator.id), str::to_owned);
@@ -242,13 +227,12 @@ fn require_recruitment(run: &Run<'_>) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn characters(value: &Value) -> BTreeMap<&str, &Value> {
+fn characters(value: &Value) -> impl Iterator<Item = (&str, &Value)> {
     value
         .as_object()
         .into_iter()
         .flat_map(|chars| chars.values())
         .filter_map(|char| Some((char["charId"].as_str()?, char)))
-        .collect()
 }
 
 pub(super) fn clear_active(run: &mut Run<'_>) {
@@ -272,8 +256,8 @@ pub(super) fn activate(
         return Ok(json!({}));
     }
     let account = state.get(&["troop", "chars"]).unwrap_or_default();
-    let owned = characters(&account);
-    let hired = characters(&run.current["chars"]);
+    let owned: BTreeMap<_, _> = characters(&account).collect();
+    let hired: BTreeMap<_, _> = characters(&run.current["chars"]).collect();
     let rules = Rules::new(run, package);
     let mut recruit = Vec::new();
     let mut upgrades = Vec::new();
@@ -301,7 +285,7 @@ pub(super) fn activate(
             candidate["population"] = json!(if ticket.upgrade_only {
                 0
             } else {
-                rules.cost(&operator, true)
+                rules.cost(&operator, true)?
             });
             upgrades.push(candidate);
         }
@@ -320,7 +304,7 @@ pub(super) fn activate(
         if let Some(rarities) = free_rarities.filter(|rarities| !rarities.is_empty()) {
             let mut pool = package
                 .keys(CHARACTER_TABLE, CHARS_CONTAINER)
-                .unwrap_or_default();
+                .ok_or_else(|| RuleError::internal("灰蕈迷境临时招募缺少干员表"))?;
             pool.retain(|id| {
                 id.starts_with("char_")
                     && !id.contains("amiya")
@@ -376,7 +360,7 @@ pub(super) fn activate(
                 Origin::Owned,
                 rules.direct_upgrade(&operator),
             ) {
-                candidate["population"] = json!(rules.cost(&operator, false));
+                candidate["population"] = json!(rules.cost(&operator, false)?);
                 recruit.push(candidate);
             }
         }
@@ -412,8 +396,8 @@ pub(super) fn activate(
     }
     clear_active(run);
     let entry = &mut run.current["inventory"][ticket_index];
-    entry["recruit"] = json!(recruit);
-    entry["upgrade"] = json!(upgrades);
+    entry["recruit"] = Value::Array(recruit);
+    entry["upgrade"] = Value::Array(upgrades);
     run.meta.active_ticket = Some(ticket_index.to_owned());
     Ok(json!({}))
 }
@@ -442,31 +426,22 @@ pub(super) fn select(
     }
     let id = inst_id
         .parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .ok_or_else(|| RuleError::bad_request("候选干员编号无效"))?;
+        .map_err(|_| RuleError::bad_request("候选干员编号无效"))?;
     let list = if upgrade_ticket { "upgrade" } else { "recruit" };
     let mut candidate = run.current["inventory"][ticket_index][list]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["instId"] == id))
         .cloned()
         .ok_or_else(|| RuleError::bad_request("候选干员不在该券的列表中"))?;
-    let char_id = candidate["charId"].as_str().unwrap_or_default();
+    let char_id = candidate["charId"]
+        .as_str()
+        .ok_or_else(|| RuleError::internal("灰蕈迷境候选干员缺少编号"))?;
     let origin = Origin::of(&candidate);
     let operator =
         Operator::load(package, char_id).ok_or_else(|| RuleError::internal("候选干员数据缺失"))?;
-    let reserves = ticket.feature["extraCharIds"].as_array();
-    if !ticket.allows(&operator)
-        && !(!upgrade_ticket
-            && matches!(origin, Origin::Reserve)
-            && ticket.allows_rarity(operator.rarity)
-            && reserves.is_some_and(|ids| ids.contains(&json!(char_id))))
-    {
-        return Err(RuleError::bad_request("该券不适用于此干员"));
-    }
     if matches!(origin, Origin::Owned) {
         let account = state.get(&["troop", "chars"]).unwrap_or_default();
-        if !characters(&account).contains_key(char_id) {
+        if !characters(&account).any(|(id, _)| id == char_id) {
             return Err(RuleError::bad_request("该干员未加入账号干员名册"));
         }
     }
@@ -476,14 +451,13 @@ pub(super) fn select(
     if (upgrade_ticket || upgrading) && (!upgrading || hired[&key]["upgradeLimited"] != true) {
         return Err(RuleError::bad_request("该干员当前无法进阶"));
     }
-    if !upgrading && (hired.get(&key).is_some() || characters(hired).contains_key(char_id)) {
+    if !upgrading && (hired.get(&key).is_some() || characters(hired).any(|(id, _)| id == char_id)) {
         return Err(RuleError::bad_request("该干员已在探险队伍中"));
     }
-    let rules = Rules::new(run, package);
     let cost = if upgrade_ticket || (!upgrading && !matches!(origin, Origin::Owned)) {
         0
     } else {
-        rules.cost(&operator, upgrading)
+        Rules::new(run, package).cost(&operator, upgrading)?
     };
     let status = &mut run.current["status"];
     let available =

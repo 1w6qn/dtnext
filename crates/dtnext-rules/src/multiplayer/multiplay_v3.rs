@@ -1,5 +1,5 @@
 mod battle;
-pub(crate) mod collection;
+mod collection;
 mod content;
 mod invitation;
 pub(crate) mod missions;
@@ -16,6 +16,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use self::content::Season;
+use super::{multiplay_battle::string, multiplay_squad};
 use crate::{GrantedItem, RuleError};
 
 pub(crate) const FAMILY: &str = content::ACTIVITY_TYPE;
@@ -218,13 +219,6 @@ pub(crate) fn deliver_like(
     notify_unlocks(state, &season, now, Some(before), coin)
 }
 
-fn string<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
-    args.get(name)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| RuleError::bad_request(format!("缺少或无效的促融共竞参数 {name}")))
-}
-
 fn list<'a>(args: &'a Value, name: &str) -> Result<&'a [Value], RuleError> {
     args.get(name)
         .and_then(Value::as_array)
@@ -254,7 +248,7 @@ fn mode_stars(state: &mut PlayerState, season: &Season, mode: &str) -> i64 {
 
 fn mode_unlocked(state: &mut PlayerState, season: &Season, mode: &str, now: i64) -> bool {
     let data = &season.data["MapTypeDataDict"][mode];
-    if !data.is_object() || !season.mode_open(mode, now) {
+    if !season.mode_open(mode, now) {
         return false;
     }
     let required = number(data, "MatchUnlockParam");
@@ -269,8 +263,9 @@ fn mentor_open(state: &mut PlayerState, season: &Season) -> bool {
     cond.is_object() && season.data["MapDataDict"]
         .as_object().into_iter().flatten()
         .filter(|(stage, row)| {
-            let mode = row["ModeId"].as_str().unwrap_or_default();
-            season.data["MapTypeDataDict"][mode]["Difficulty"] == cond["Diff"]
+            row["ModeId"].as_str().is_some_and(|mode| {
+                season.data["MapTypeDataDict"][mode]["Difficulty"] == cond["Diff"]
+            })
                 && stage_value(state, &season.id, stage, "star") >= number(cond, "RequireMapStar")
         })
         .count() as i64 >= number(cond, "CompleteMapCount")
@@ -351,11 +346,11 @@ fn admission(
         return Ok(json!({"result":2,"team":null}));
     }
     let constants = &season.data["ConstData"];
-    if let Some(stage) = constants["TeamUnlockStageId"]
-        .as_str()
-        .filter(|stage| !stage.is_empty())
-    {
-        if stage_value(state, id, stage, "star") < number(constants, "TeamUnlockParam") {
+    let required_stars = number(constants, "TeamUnlockParam");
+    if required_stars > 0 {
+        let stage = constants["TeamUnlockStageId"].as_str()
+            .ok_or_else(|| RuleError::internal("促融共竞缺少入门训练关卡"))?;
+        if stage_value(state, id, stage, "star") < required_stars {
             return Err(RuleError::bad_request("请先完成促融共竞入门训练"));
         }
     }
@@ -370,8 +365,11 @@ fn admission(
     let required_chars = number(constants, "MaxUnlockNum").max(0) as usize;
     if let Some(modes) = season.data["MapTypeDataDict"].as_object() {
         for (mode_id, mode) in modes {
-            let mode_type = mode["Mode"].as_str().unwrap_or_default();
-            if mode["Difficulty"] == "TRAINING"
+            let mode_type = mode["Mode"].as_str()
+                .ok_or_else(|| RuleError::internal(format!("促融共竞项目 {mode_id} 缺少模式类型")))?;
+            let difficulty = mode["Difficulty"].as_str()
+                .ok_or_else(|| RuleError::internal(format!("促融共竞项目 {mode_id} 缺少难度")))?;
+            if difficulty == "TRAINING"
                 || !mode_unlocked(state, season, mode_id, now)
                 || !roster_eligible(&squads[mode_type], &characters, required_chars)
             {
@@ -406,10 +404,7 @@ fn admission(
                     .collect();
                 stage_selection.insert(mode_id.as_str(), selectable);
                 mode_squads.insert(mode_id.as_str(), mode_type);
-                mode_difficulty.insert(
-                    mode_id.as_str(),
-                    mode["Difficulty"].as_str().unwrap_or_default(),
-                );
+                mode_difficulty.insert(mode_id.as_str(), difficulty);
                 stages.insert(mode_id.as_str(), available);
             }
         }
@@ -450,38 +445,27 @@ fn admission(
         response["matchOptions"] = json!({"mentor": mentor, "reverse": reverse == 1});
     }
     let mut profile = crate::social_profile(state, uid);
-    if let Some(profile) = profile.as_object_mut() {
-        profile.insert(
-            "title".into(),
-            state
-                .get(&["activity", FAMILY, id, "collection", "title", "select"])
-                .unwrap_or(json!([])),
-        );
-        profile.insert("squads".into(), squads);
-        profile.insert(
-            "buffs".into(),
-            state
-                .get(&["activity", FAMILY, id, "troop", "buff"])
-                .unwrap_or(json!({})),
-        );
-        profile.insert("characters".into(), characters);
-        profile.insert("modeSquads".into(), json!(mode_squads));
-        profile.insert("modeDifficulty".into(), json!(mode_difficulty));
-        profile.insert("stageSelection".into(), json!(stage_selection));
-        profile.insert("stageReverseUnlocked".into(), json!(reverse_unlocked));
-        let temporary_max = season.data["IdentityDataList"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|identity| identity["Type"] == "TEMPORARY")
-            .map_or(0, |identity| number(identity, "MaxNum"));
-        profile.insert("tempCharMax".into(), json!(temporary_max));
-        profile.insert("tempChars".into(), temporary_operators(package, season));
-        profile.insert(
-            "nameCard".into(),
-            state.get(&["nameCardStyle"]).unwrap_or(json!({})),
-        );
-    }
+    profile["title"] = state
+        .get(&["activity", FAMILY, id, "collection", "title", "select"])
+        .unwrap_or(json!([]));
+    profile["squads"] = squads;
+    profile["buffs"] = state
+        .get(&["activity", FAMILY, id, "troop", "buff"])
+        .unwrap_or(json!({}));
+    profile["characters"] = characters;
+    profile["modeSquads"] = json!(mode_squads);
+    profile["modeDifficulty"] = json!(mode_difficulty);
+    profile["stageSelection"] = json!(stage_selection);
+    profile["stageReverseUnlocked"] = json!(reverse_unlocked);
+    let temporary_max = season.data["IdentityDataList"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|identity| identity["Type"] == "TEMPORARY")
+        .map_or(0, |identity| number(identity, "MaxNum"));
+    profile["tempCharMax"] = json!(temporary_max);
+    profile["tempChars"] = temporary_operators(package, season);
+    profile["nameCard"] = state.get(&["nameCardStyle"]).unwrap_or(json!({}));
     response["profile"] = profile;
     response["stages"] = json!(stages);
     Ok(response)
@@ -504,23 +488,15 @@ fn temporary_operators(package: &Package, season: &Season) -> Value {
 }
 
 fn roster_eligible(squad: &Value, characters: &Value, required: usize) -> bool {
-    let slots: Vec<_> = ["prefer", "backup"]
-        .into_iter()
-        .flat_map(|side| squad[side].as_array().into_iter().flatten())
-        .collect();
-    let available: BTreeSet<_> = if slots.is_empty() {
+    if let Some(count) = multiplay_squad::selected_count(squad, characters) {
+        return count >= required;
+    }
+    let owned: BTreeSet<_> =
         characters
             .as_object()
             .into_iter()
             .flat_map(|chars| chars.values())
             .filter_map(|character| character["charId"].as_str())
-            .collect()
-    } else {
-        slots
-            .iter()
-            .filter_map(|slot| slot["charInstId"].as_i64())
-            .filter_map(|instance| characters[instance.to_string()]["charId"].as_str())
-            .collect()
-    };
-    available.len() >= required
+            .collect();
+    owned.len() >= required
 }
